@@ -685,13 +685,12 @@ plugin/src/main/helpers-store.test.ts"
             <div
               class="lane"
               title="server/src/image-cache.ts
-server/src/image-size.ts
 server/src/schema.ts
 server/src/tools.ts
-server/src/image-cache.test.ts
-server/src/image-size.test.ts"
+server/src/image-size.ts
+server/src/image-cache.test.ts"
             >
-              <span class="n">6</span><b>Relay server</b><small>6 files</small>
+              <span class="n">5</span><b>Relay server</b><small>5 files</small>
             </div>
             <div class="lane off" title="">
               <span class="n">0</span><b>Status page</b><small>untouched</small>
@@ -871,9 +870,9 @@ server/src/image-size.test.ts"
               <code>plugin/src/main/script-runner.ts</code>, <code>plugin/src/main/code.ts</code>.
             </li>
             <li>
-              <strong>Server:</strong> <code>server/src/image-cache.ts</code>,
-              <code>server/src/image-size.ts</code> (new), <code>server/src/schema.ts</code>,
-              <code>server/src/tools.ts</code>.
+              <strong>Server:</strong> <code>server/src/image-cache.ts</code> (new),
+              <code>server/src/schema.ts</code>, <code>server/src/tools.ts</code>;
+              <code>server/src/image-size.ts</code> comes from 1c.
             </li>
             <li>
               <strong>Docs:</strong> <code>README.md</code> tool row,
@@ -1150,10 +1149,6 @@ server/src/image-size.test.ts"
             <h4 class="lab">Files</h4>
             <ul>
               <li>
-                Create: <code>server/src/image-size.ts</code>,
-                <code>server/src/image-size.test.ts</code>
-              </li>
-              <li>
                 Modify: <code>server/src/tools.ts</code> (<code>create_image</code>),
                 <code>server/src/schema.ts</code> (<code>create_image.downscale?</code>),
                 <code>plugin/src/main/code.ts</code> (resize through
@@ -1164,15 +1159,13 @@ server/src/image-size.test.ts"
             <h4 class="lab">Interfaces</h4>
             <ul>
               <li>
-                Produces:
-                <code
-                  >export function readImageSize(bytes: Uint8Array): { width: number; height:
-                  number; format: &quot;png&quot; | &quot;jpeg&quot; | &quot;gif&quot; |
-                  &quot;webp&quot; } | null</code
-                >
-                (reads headers only). <code>create_image.downscale?: boolean</code>, default true.
-                Over 4096 px it downscales and reports <code>{ originalSize, finalSize }</code>, or
-                with <code>downscale: false</code> refuses with both numbers.
+                Consumes: <code>readImageSize</code> from 1c
+                (<code>server/src/image-size.ts</code>).
+              </li>
+              <li>
+                Produces: <code>create_image.downscale?: boolean</code>, default true. Over 4096 px
+                it downscales and reports <code>{ originalSize, finalSize }</code>, or with
+                <code>downscale: false</code> refuses with both numbers.
               </li>
             </ul>
             <ul>
@@ -1181,10 +1174,10 @@ server/src/image-size.test.ts"
                 <div>
                   <strong>Step 1: Write the failing tests:</strong>
                   <ul>
-                    <li>Header fixtures for PNG, JPEG, GIF and WebP.</li>
                     <li>
                       <code>6000 px PNG is flagged</code>;
-                      <code>downscale false refuses with the limit</code>.
+                      <code>downscale false refuses with the limit</code> (in the
+                      <code>create_image</code> handler's test file).
                     </li>
                   </ul>
                 </div>
@@ -1197,18 +1190,20 @@ server/src/image-size.test.ts"
                     <li class="run">
                       <span class="k">Run</span
                       ><span
-                        ><code>cd server &amp;&amp; bun test src/image-size.test.ts</code></span
+                        ><code>cd server &amp;&amp; bun test</code> (the new
+                        <code>create_image</code> cases)</span
                       >
                     </li>
                     <li class="expected">
-                      <span class="k">Expected</span><span>FAIL, module not found.</span>
+                      <span class="k">Expected</span
+                      ><span>FAIL, <code>downscale</code> is not in the schema.</span>
                     </li>
                   </ul>
                 </div>
               </li>
               <li class="step">
                 <span class="box" aria-hidden="true"></span>
-                <div><strong>Step 3: Implement</strong> the reader and the downscale path.</div>
+                <div><strong>Step 3: Implement</strong> the downscale path.</div>
               </li>
               <li class="step">
                 <span class="box" aria-hidden="true"></span>

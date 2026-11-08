@@ -46,8 +46,8 @@ and 3b's `runScript` scope.
 
 - **Plugin:** `plugin/src/main/helpers-store.ts` (new), `plugin/src/main/script-runner.ts`,
   `plugin/src/main/code.ts`.
-- **Server:** `server/src/image-cache.ts`, `server/src/image-size.ts` (new),
-  `server/src/schema.ts`, `server/src/tools.ts`.
+- **Server:** `server/src/image-cache.ts` (new), `server/src/schema.ts`, `server/src/tools.ts`;
+  `server/src/image-size.ts` comes from 1c.
 - **Docs:** `README.md` tool row, `.claude/CLAUDE.md` tool count (70).
 - Helpers are data stored in the user's own file (R-X-04). They are evaluated only when a script
   names them in `use`.
@@ -125,25 +125,24 @@ and 3b's `runScript` scope.
 
 **Files:**
 
-- Create: `server/src/image-size.ts`, `server/src/image-size.test.ts`
 - Modify: `server/src/tools.ts` (`create_image`), `server/src/schema.ts`
   (`create_image.downscale?`), `plugin/src/main/code.ts` (resize through
   `requestUiTask("resize-image")` before `figma.createImage`)
 
 **Interfaces:**
 
-- Produces: `export function readImageSize(bytes: Uint8Array): { width: number; height: number; format: "png" | "jpeg" | "gif" | "webp" } | null`
-  (reads headers only). `create_image.downscale?: boolean`, default true. Over 4096 px it
+- Consumes: `readImageSize` from 1c (`server/src/image-size.ts`).
+- Produces: `create_image.downscale?: boolean`, default true. Over 4096 px it
   downscales and reports `{ originalSize, finalSize }`, or with `downscale: false` refuses with
   both numbers.
 
 - [ ] **Step 1: Write the failing tests:**
-  - Header fixtures for PNG, JPEG, GIF and WebP.
-  - `6000 px PNG is flagged`; `downscale false refuses with the limit`.
+  - `6000 px PNG is flagged`; `downscale false refuses with the limit` (in the `create_image`
+    handler's test file).
 - [ ] **Step 2: Run them and see them fail.**
-  - Run: `cd server && bun test src/image-size.test.ts`
-  - Expected: FAIL, module not found.
-- [ ] **Step 3: Implement** the reader and the downscale path.
+  - Run: `cd server && bun test` (the new `create_image` cases)
+  - Expected: FAIL, `downscale` is not in the schema.
+- [ ] **Step 3: Implement** the downscale path.
 - [ ] **Step 4: Run them and see them pass.**
   - Run: `cd server && bun test && bun run build`
   - Expected: PASS; no type errors.
