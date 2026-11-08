@@ -21,8 +21,10 @@ Every tip carries a mark:
   _fixed in v0.12.0_ for the common slip: an unknown or stale `fileKey` is routed to the only
   open file, or to the one whose name matches, and the reply carries a notice saying so.
 - **Use whichever Figma server is connected this session.** The upstream bridge and this relay
-  expose the same tool names, but `run_script`, `save_screenshots` and the others added by the
-  relay exist only here. Check the tool list before you rely on one. _still needed_ (a fact about
+  expose most of the same tool names, but not all of them: the relay adds tools the upstream
+  server lacks (for example `create_svg`, `import_html_layers` and `search_design_system`
+  across several files), and some tools differ in detail. Check the tool list before you rely
+  on one. _still needed_ (a fact about
   setup, not a bug)
 - **Write tools do not run in Dev Mode.** See the capability notes in [`layout.md`](layout.md)
   and [`slides.md`](slides.md) for each editor. _still needed_
@@ -33,7 +35,9 @@ Every tip carries a mark:
   `set_node_properties`, the placement helpers in [`layout.md`](layout.md)). Reach for
   `run_script` only for what they cannot do. _fixed in v0.12.0_ (the instructions say so)
 - **Each editing call is one undo step.** A designer can undo a whole call with one Ctrl+Z, so
-  prefer one batched call over many small ones. _fixed in v0.12.0_
+  prefer one batched call over many small ones. _fixed in v0.12.0_ This holds while one agent
+  edits at a time. Two agents editing the same file at once can split each other's undo steps
+  until call queueing ships. _still needed_
 - **Scripts are not atomic.** If one throws or times out halfway, its earlier edits stay. Return
   the ids of everything you create, and clean up by id. See [`run-script.md`](run-script.md).
   _fixed in v0.12.0_ (documented; no rollback exists in Figma)
@@ -47,7 +51,10 @@ Every tip carries a mark:
   grows later. Resize it after layout has settled. _still needed_
 - **Keep helpers on `globalThis`.** It persists between `run_script` calls, so define a helper
   prelude (auto-layout frame, text, image-from-node) once and call it from later scripts instead
-  of pasting it each time. A named, saved helper library is planned, not shipped. _still needed_
+  of pasting it each time. Storing the helpers in `figma.root` plugin data so they survive a
+  plugin restart is not shipped (a named, saved helper library is planned as R-SCRIPT-04);
+  until then use this `globalThis` tip, or paste the helpers again after a restart.
+  _still needed_
 - **Do not spend awaits.** Fetch the nodes you need in one batch, then edit them with
   synchronous code. A loop that awaits once per node can stall behind Figma's re-render and run
   into the 3-minute limit. _fixed in v0.12.0_ (in the instructions and the `run_script`
@@ -75,11 +82,13 @@ Every tip carries a mark:
 - **Local files work.** Pass a local path to `create_image`. Check for 0-byte files first: they
   fail with "String must contain at least 1 character(s)". _still needed_
 - **Upload each photo once.** Put uploads in an `_assets` frame, then copy the image hash onto
-  other nodes by name from a script (`{ type: 'IMAGE', imageHash, scaleMode: 'FILL' }`). A
-  per-file cache and a fill-an-existing-node option are planned. _still needed_
+  other nodes by name from a script (`{ type: 'IMAGE', imageHash, scaleMode: 'FILL' }`). Keep
+  imported photos in that library frame and reuse them rather than importing the same photo
+  again. A per-file cache and a fill-an-existing-node option are planned. _still needed_
 - **Resize large photos before upload.** An "Image is too large" error means over about
-  4096 px on a side; the error now says to resize. Downscaling inside the relay is planned, so
-  resize locally for now. _fixed in v0.12.0_ for the message; _still needed_ for auto-resize
+  4096 px on a side; the error now says to resize the image to 4096 px or less on its longest
+  side and call `create_image` again. Downscaling inside the relay is planned, so resize
+  locally for now. _fixed in v0.12.0_ for the message; _still needed_ for auto-resize
 - **"Unable to establish connection to Figma"** during an upload is transient. The relay now
   retries it. If it still fails, call once more rather than changing the input. _fixed in v0.12.0_
 - **Keep image fills on rectangles,** not on frames, so the artwork can be swapped without
@@ -108,32 +117,32 @@ Every tip carries a mark:
 
 The importer is a vendored `html-figma`. Several fidelity problems were seen on an earlier
 build; the plan is to re-test them on the current build and add a preflight that lists
-unsupported CSS. Until then, treat all of these as _still needed_ workarounds:
+unsupported CSS. None is fixed in v0.12.0; each item is marked _still needed_ below:
 
 - **Bundle the library yourself.** It ships unbundled ESM with extensionless imports; bundle it
   (for example with esbuild, `--format=iife --global-name=htmlFigma`) and run `htmlToFigma()` in
-  a browser to produce the JSON.
+  a browser to produce the JSON. _still needed_
 - **The `source` path is relative to the MCP server's working directory,** the folder the
-  agent session started in.
+  agent session started in. _still needed_
 - **Image fills (data URLs) can arrive as grey solids.** Name each image rectangle
   `img:<path>`, upload each unique file once with `create_image`, then set the fill from a
-  script by name.
+  script by name. _still needed_
 - **Stacking order can invert:** later siblings end up under earlier ones. Sort children by
-  z-index, then by reverse DOM index, before exporting.
+  z-index, then by reverse DOM index, before exporting. _still needed_
 - **Font weights collapse to Regular.** Record each text node's computed weight in the browser,
-  match nodes by characters and position afterwards, and set the weight in Figma.
+  match nodes by characters and position afterwards, and set the weight in Figma. _still needed_
 - **SVG `<polygon fill="rgb(...)">` imports with no fill.** Set those vector fills afterwards.
-  Stroke icons are fine once `currentColor` is replaced with a real colour.
+  Stroke icons are fine once `currentColor` is replaced with a real colour. _still needed_
 - **Not imported:** CSS gradients, `::before` and `::after`, transforms, clip-path. Flatten
   photo-plus-gradient blocks by screenshotting the element with its text hidden; turn
   pseudo-elements into real spans; replace rotated squares with SVG diamonds; flatten
-  wrapped paragraphs that mix text and inline spans.
+  wrapped paragraphs that mix text and inline spans. _still needed_
 - **Limit and prep:** the JSON is capped at 16 MB. Hide scrollbars and make sticky headers
-  static before exporting.
+  static before exporting. _still needed_
 - **Headless-browser scripts often have no `require` or `fs`.** POST the data to a small local
-  server that writes the file.
+  server that writes the file. _still needed_
 - **Often simpler:** skip HTML and build the layout directly with `run_script` and a helper
-  prelude (see _Building layouts_). It avoids every item above.
+  prelude (see _Building layouts_). It avoids every item above. _still needed_
 
 ## Variables and plans
 
@@ -141,15 +150,17 @@ unsupported CSS. Until then, treat all of these as _still needed_ workarounds:
   "Limited to 1 modes". The error now says so and suggests the workaround. _fixed in v0.12.0_
   for the message. A check in `whoami` or `list_files` before a script starts is planned.
   _still needed_
-- **Workaround: a twin collection.** Make a second collection with the same variable names (for
+- **Workaround: a twin collection.** _still needed_ Make a second collection with the same variable names (for
   example `Roles` and `Roles dark`) aliased to the alternate palette, and bind the alternate
   design to the twin. If the plan is upgraded, fold the twin into a mode on the original.
 - **Do bulk paint edits as one loop with no awaits.** Load fonts first, then loop. Awaiting
-  inside the loop stalls behind Figma's re-render and times out.
+  inside the loop stalls behind Figma's re-render and times out. _fixed in v0.12.0_ (the
+  instructions and the `run_script` description say so)
 - **Dev Mode cannot be tried by hand on a free plan.** Verify Dev Mode behaviour by unit-testing
   the editor gate with the editor type passed in. _still needed_ (applies to contributors)
 - **Libraries and permissions:** see [`libraries.md`](libraries.md) for `whoami`,
-  `get_libraries`, plan limits and permission refusals.
+  `get_libraries`, plan limits and permission refusals. _fixed in v0.12.0_ (that guide covers
+  them)
 
 ## Timeouts and duplicates
 
@@ -161,8 +172,9 @@ unsupported CSS. Until then, treat all of these as _still needed_ workarounds:
   them with `delete_nodes`. _still needed_ (no change record yet)
 - **Script jobs** (a job id on timeout, `get_job`, cancel, deadline extended by progress) are
   planned. Until they ship, a script cannot be stopped from outside. _still needed_
-- **Script length is not the cause.** Scripts from about 140 to 10,000 characters timed out and
-  one of about 25,000 characters succeeded; what mattered was awaits and font loads.
+- **Script length is not the cause; awaits and font loads are.** A long script with no awaits
+  in a loop runs fine, and a short one that awaits per node can time out. _fixed in v0.12.0_
+  (the instructions say so)
 
 ## Figma in the background
 
