@@ -79,6 +79,8 @@ import { parseMermaid } from "./mermaid/parse.js";
 import { fetchImageBytes, MAX_IMAGE_BYTES } from "./image-fetch.js";
 import { isInsideWorkspace, resolveWorkspacePath } from "./workspace-path.js";
 import { loadSvgSource } from "./svg.js";
+import { VERSION } from "./version.js";
+import { versionWarnings } from "./versions.js";
 
 export const RUN_SCRIPT_DESCRIPTION = `Execute JavaScript against the Figma Plugin API inside the connected file. This is the escape hatch: anything the Plugin API can do — components, variants, instances, variables and modes, styles, boolean operations, vector edits, prototyping, per-segment text styling, arbitrary reads — is reachable here, and nowhere else in this server.
 
@@ -302,12 +304,16 @@ export function registerTools(server: McpServer, node: Node, port: number): void
 
   server.tool(
     "list_files",
-    "List all currently connected Figma files. Returns fileKey, fileName and editorType (figma, figjam or slides) for each — which tools work depends on the editor, so check it before picking one. Use the fileKey to target a specific file in other tools.",
+    "List all currently connected Figma files. Returns fileKey, fileName and editorType (figma, figjam or slides) for each — which tools work depends on the editor, so check it before picking one. Also pluginVersion and build (stable, or dev:<slot>:<port>), with the relay server version and any version mismatch warning in a second text block. Use the fileKey to target a specific file in other tools.",
     async (): Promise<ToolResult> => {
       try {
         const files = await connectedFiles();
+        const summary = [`Relay server v${VERSION}`, ...versionWarnings(VERSION, files)];
         return {
-          content: [{ type: "text", text: JSON.stringify(files) }],
+          content: [
+            { type: "text", text: JSON.stringify(files) },
+            { type: "text", text: summary.join("\n") },
+          ],
         };
       } catch (err) {
         return {

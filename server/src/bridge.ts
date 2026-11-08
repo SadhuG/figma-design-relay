@@ -35,11 +35,21 @@ interface ConnectionEntry {
   fileKey: string;
   fileName: string;
   editorType?: EditorType;
+  pluginVersion?: string;
+  build?: string;
   isAlive: boolean;
   /** Dialled with `relayStatus=1`: the plugin understands `relay-status` frames. */
   wantsStatus: boolean;
   connectedAt: number;
   lastCallAt?: number;
+}
+
+const MAX_LABEL_LENGTH = 64;
+
+/** A version or build label from the socket URL: untrusted, so capped; empty counts as absent. */
+function cleanLabel(value: string | undefined): string | undefined {
+  const label = value?.slice(0, MAX_LABEL_LENGTH);
+  return label ? label : undefined;
 }
 
 export class Bridge {
@@ -83,6 +93,8 @@ export class Bridge {
       fileName = "Unknown",
       editorType,
       relayStatus,
+      pluginVersion,
+      build,
     } = Object.fromEntries(url.searchParams);
     const editor = EDITOR_TYPES.find((known) => known === editorType);
 
@@ -93,7 +105,10 @@ export class Bridge {
     }
 
     this.wss.handleUpgrade(request, socket, head, (ws) => {
-      this.handleConnection(ws, fileKey, fileName, editor, relayStatus === "1");
+      this.handleConnection(ws, fileKey, fileName, editor, relayStatus === "1", {
+        pluginVersion: cleanLabel(pluginVersion),
+        build: cleanLabel(build),
+      });
     });
   }
 
@@ -102,7 +117,8 @@ export class Bridge {
     fileKey: string,
     fileName: string,
     editorType: EditorType | undefined,
-    wantsStatus: boolean
+    wantsStatus: boolean,
+    versions: { pluginVersion?: string; build?: string } = {}
   ): void {
     // Replace existing connection for the same file
     const existing = this.connections.get(fileKey);
@@ -114,6 +130,7 @@ export class Bridge {
       fileKey,
       fileName,
       editorType,
+      ...versions,
       isAlive: true,
       wantsStatus,
       connectedAt: Date.now(),
@@ -250,6 +267,8 @@ export class Bridge {
       fileKey: entry.fileKey,
       fileName: entry.fileName,
       ...(entry.editorType ? { editorType: entry.editorType } : {}),
+      ...(entry.pluginVersion ? { pluginVersion: entry.pluginVersion } : {}),
+      ...(entry.build ? { build: entry.build } : {}),
     }));
   }
 

@@ -50,6 +50,10 @@ export interface ConnectedFile {
   fileName: string;
   /** Absent when the plugin predates phase 6 or sent a value this server does not know. */
   editorType?: EditorType;
+  /** Absent when the plugin predates 0.12.0. */
+  pluginVersion?: string;
+  /** `stable`, or `dev:<slot>:<port>` for a Dev slot build. Absent on older plugins. */
+  build?: string;
 }
 
 export enum Role {

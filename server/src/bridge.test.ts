@@ -524,3 +524,37 @@ describe("matchFile guards", () => {
     expect(notice).toContain('"we\\"ird"');
   });
 });
+
+test("query params land in listConnectedFiles()", async () => {
+  const port = leader.address()!.port;
+  const socket = new WebSocket(
+    `ws://127.0.0.1:${port}/ws?fileKey=target&pluginVersion=0.12.0&build=${encodeURIComponent("dev:quick-wins:1996")}`
+  );
+  sockets.push(socket);
+  await new Promise<void>((resolve, reject) => {
+    socket.once("open", resolve);
+    socket.once("error", reject);
+  });
+  expect(leader.getBridge().listConnectedFiles()).toEqual([
+    {
+      fileKey: "target",
+      fileName: "Unknown",
+      pluginVersion: "0.12.0",
+      build: "dev:quick-wins:1996",
+    },
+  ]);
+});
+
+test("caps the length of untrusted version params", async () => {
+  const port = leader.address()!.port;
+  const socket = new WebSocket(
+    `ws://127.0.0.1:${port}/ws?fileKey=target&pluginVersion=${"9".repeat(500)}`
+  );
+  sockets.push(socket);
+  await new Promise<void>((resolve, reject) => {
+    socket.once("open", resolve);
+    socket.once("error", reject);
+  });
+  const [file] = leader.getBridge().listConnectedFiles();
+  expect(file.pluginVersion).toHaveLength(64);
+});
