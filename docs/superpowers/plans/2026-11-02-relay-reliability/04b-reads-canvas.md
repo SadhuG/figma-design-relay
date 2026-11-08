@@ -45,7 +45,7 @@ From the [spec](../../specs/2026-11-02-relay-reliability-requirements.md):
   `plugin/src/main/error-hints.ts`, `plugin/src/main/code.ts`.
 - **Server:** `server/src/schema.ts`, `server/src/tools.ts` (the 200,000-character truncation
   becomes paging).
-- **Docs:** `README.md` tool rows, `.claude/CLAUDE.md` tool count (70, then 71).
+- **Docs:** `README.md` tool rows, `.claude/CLAUDE.md` tool count (71, then 72).
 - A cursor carries a `version` the plugin bumps on each `nodechange` of the current page, so a
   page read after an edit is refused rather than stitched from two states.
 
@@ -84,7 +84,7 @@ From the [spec](../../specs/2026-11-02-relay-reliability-requirements.md):
 
 - Create: `plugin/src/main/free-space.ts`, `plugin/src/main/free-space.test.ts`
 - Modify: `server/src/schema.ts`, `server/src/tools.ts`, `plugin/src/main/code.ts`, `README.md`,
-  `.claude/CLAUDE.md` (tool count 70)
+  `.claude/CLAUDE.md` (tool count 71)
 
 **Interfaces:**
 
@@ -112,7 +112,7 @@ From the [spec](../../specs/2026-11-02-relay-reliability-requirements.md):
 
 - Create: `plugin/src/main/file-notes.ts`, `plugin/src/main/file-notes.test.ts`
 - Modify: `server/src/schema.ts`, `server/src/tools.ts`, `plugin/src/main/code.ts` (`list_files`
-  status gains `hasNotes`), `README.md`, `.claude/CLAUDE.md` (tool count 71)
+  status gains `hasNotes`), `README.md`, `.claude/CLAUDE.md` (tool count 72)
 
 **Interfaces:**
 
@@ -158,5 +158,5 @@ From the [spec](../../specs/2026-11-02-relay-reliability-requirements.md):
 
 ## Acceptance checks
 
-- Server and plugin tests green; typecheck zero errors; CLAUDE.md says 71 tools.
+- Server and plugin tests green; typecheck zero errors; CLAUDE.md says 72 tools.
 - The live checks run in 4d's last task.

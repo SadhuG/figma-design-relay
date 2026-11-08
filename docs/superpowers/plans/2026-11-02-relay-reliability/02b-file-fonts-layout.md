@@ -43,7 +43,7 @@ From the [spec](../../specs/2026-11-02-relay-reliability-requirements.md):
 - **Plugin:** `plugin/src/main/file-identity.ts`, `plugin/src/main/fonts.ts`,
   `plugin/src/main/layout-check.ts` (new), `plugin/src/main/code.ts`, `plugin/src/ui/App.tsx`.
 - **Server:** `server/src/bridge.ts`, `server/src/schema.ts`, `server/src/tools.ts`.
-- **Docs:** `README.md` tool rows, `.claude/CLAUDE.md` tool count (64 → 66).
+- **Docs:** `README.md` tool rows, `.claude/CLAUDE.md` tool count (65 → 67).
 - Spec deviation, recorded in the overview: a duplicate is re-keyed permanently (a fresh id
   written into its document) rather than given a session suffix. The newcomer is re-keyed before
   it is listed, so no agent ever holds the key it loses.
@@ -93,7 +93,7 @@ From the [spec](../../specs/2026-11-02-relay-reliability-requirements.md):
 - Create: `plugin/src/main/fonts.ts`, `plugin/src/main/fonts.test.ts`
 - Modify: `server/src/schema.ts` (`run_script.fonts`, `run_script.fontsOptional`; new
   `list_fonts`), `server/src/tools.ts`, `plugin/src/main/code.ts`, `README.md`,
-  `.claude/CLAUDE.md` (tool count 65)
+  `.claude/CLAUDE.md` (tool count 66)
 
 **Interfaces:**
 
@@ -125,7 +125,7 @@ From the [spec](../../specs/2026-11-02-relay-reliability-requirements.md):
 - Create: `plugin/src/main/layout-check.ts`, `plugin/src/main/layout-check.test.ts`
 - Modify: `server/src/schema.ts`, `server/src/tools.ts`, `plugin/src/main/code.ts` (snapshot
   walker, at most 5,000 nodes, yielding with `read-progress`' batching), `README.md`,
-  `.claude/CLAUDE.md` (tool count 66)
+  `.claude/CLAUDE.md` (tool count 67)
 
 **Interfaces:**
 
@@ -169,6 +169,6 @@ From the [spec](../../specs/2026-11-02-relay-reliability-requirements.md):
 
 ## Acceptance checks
 
-- `bun test` passes in `server/` and `plugin/`; typecheck zero errors; CLAUDE.md says 66 tools.
+- `bun test` passes in `server/` and `plugin/`; typecheck zero errors; CLAUDE.md says 67 tools.
 - `live-check.md` records every case in Task 4 as passed, with the tested commit.
 - The release-2 PR is merged into `dev` after its review rounds.

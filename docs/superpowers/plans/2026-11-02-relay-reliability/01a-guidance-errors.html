@@ -596,9 +596,11 @@
       <nav>
         <b>This plan</b><a class="" href="00-overview.html"><span>Overview</span></a
         ><a class="cur" href="01a-guidance-errors.html"
-          ><span>1a · Guidance and errors</span><small>0/23</small></a
+          ><span>1a · Guidance and errors</span><small>22/23</small></a
         ><a class="" href="01b-files-versions-guide.html"
-          ><span>1b · Files, versions, guide</span><small>0/21</small></a
+          ><span>1b · Files, versions, guide</span><small>17/21</small></a
+        ><a class="" href="01c-native-image-data.html"
+          ><span>1c · Built-in image and data tools</span><small>0/20</small></a
         ><a class="" href="02a-screenshots.html"
           ><span>2a · Screenshots that fit</span><small>0/17</small></a
         ><a class="" href="02b-file-fonts-layout.html"
@@ -630,8 +632,8 @@
             0.12.0 (branch <code>feat/relay-quick-wins</code>).
           </p>
           <div class="meta">
-            <span class="chip s-todo">not started</span><span class="chip">5 tasks</span
-            ><span class="chip">0 of 23 steps done</span
+            <span class="chip s-prog">in progress</span><span class="chip">5 tasks</span
+            ><span class="chip">22 of 23 steps done</span
             ><a
               class="rq p-must"
               href="../../specs/2026-11-02-relay-reliability-requirements.html#R-GUIDE-01"
@@ -663,7 +665,7 @@
               >R-SCRIPT-02</a
             >
           </div>
-          <div class="sun todo" aria-hidden="true"></div>
+          <div class="sun half" aria-hidden="true"></div>
         </div>
         <section class="viz">
           <h4>Where this phase works</h4>
@@ -719,28 +721,28 @@ server/src/node.test.ts"
               class="seg"
               href="#task-0"
               style="flex: 2"
-              title="Task 0: Worktree and the undo spike · 0/2 steps"
-              ><i style="width: 0%"></i><span>T0</span></a
+              title="Task 0: Worktree and the undo spike · 1/2 steps"
+              ><i style="width: 50%"></i><span>T0</span></a
             ><a
               class="seg"
               href="#task-1"
               style="flex: 6"
-              title="Task 1: Script guidance and rules on connect · 0/6 steps"
-              ><i style="width: 0%"></i><span>T1</span></a
-            ><a class="seg" href="#task-2" style="flex: 5" title="Task 2: Error hints · 0/5 steps"
-              ><i style="width: 0%"></i><span>T2</span></a
+              title="Task 1: Script guidance and rules on connect · 6/6 steps"
+              ><i style="width: 100%"></i><span>T1</span></a
+            ><a class="seg" href="#task-2" style="flex: 5" title="Task 2: Error hints · 5/5 steps"
+              ><i style="width: 100%"></i><span>T2</span></a
             ><a
               class="seg"
               href="#task-3"
               style="flex: 5"
-              title="Task 3: A timeout that prevents duplicates · 0/5 steps"
-              ><i style="width: 0%"></i><span>T3</span></a
+              title="Task 3: A timeout that prevents duplicates · 5/5 steps"
+              ><i style="width: 100%"></i><span>T3</span></a
             ><a
               class="seg"
               href="#task-4"
               style="flex: 5"
-              title="Task 4: One undo step per editing call · 0/5 steps"
-              ><i style="width: 0%"></i><span>T4</span></a
+              title="Task 4: One undo step per editing call · 5/5 steps"
+              ><i style="width: 100%"></i><span>T4</span></a
             >
           </div>
         </section>
@@ -919,10 +921,10 @@ server/src/node.test.ts"
                 href="../../specs/2026-11-02-relay-reliability-requirements.html#R-SCRIPT-02"
                 title="Each script is one undo step (must)"
                 >R-SCRIPT-02</a
-              ><span class="count">0/2 steps</span>
+              ><span class="count">1/2 steps</span>
             </header>
             <ul>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 1: Claim the worktree.</strong> Run the
@@ -950,7 +952,7 @@ server/src/node.test.ts"
               </li>
             </ul>
           </article>
-          <article class="task" id="task-1">
+          <article class="task complete" id="task-1">
             <header>
               <span class="tn">TASK 1</span>
               <h3>Script guidance and rules on connect</h3>
@@ -965,7 +967,7 @@ server/src/node.test.ts"
                 href="../../specs/2026-11-02-relay-reliability-requirements.html#R-GUIDE-02"
                 title="Rules sent to every agent on connect (must)"
                 >R-GUIDE-02</a
-              ><span class="count">0/6 steps</span>
+              ><span class="count">6/6 steps</span>
             </header>
             <h4 class="lab">Files</h4>
             <ul>
@@ -987,7 +989,7 @@ server/src/node.test.ts"
               </li>
             </ul>
             <ul>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 1: Measure the current description.</strong> Print
@@ -995,7 +997,7 @@ server/src/node.test.ts"
                   <code>OLD_LENGTH</code> in the test.
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 2: Write the failing tests</strong> in
@@ -1020,7 +1022,7 @@ server/src/node.test.ts"
                   </ul>
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 3: Run them and see them fail.</strong>
@@ -1038,7 +1040,7 @@ server/src/node.test.ts"
                   </ul>
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 4: Write both texts.</strong> Replace the per-segment font rule with:
@@ -1050,7 +1052,7 @@ server/src/node.test.ts"
                   it.
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 5: Run them and see them pass.</strong>
@@ -1071,7 +1073,7 @@ server/src/node.test.ts"
                   </ul>
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 6: Commit</strong>
@@ -1080,7 +1082,7 @@ server/src/node.test.ts"
               </li>
             </ul>
           </article>
-          <article class="task" id="task-2">
+          <article class="task complete" id="task-2">
             <header>
               <span class="tn">TASK 2</span>
               <h3>Error hints</h3>
@@ -1089,7 +1091,7 @@ server/src/node.test.ts"
                 href="../../specs/2026-11-02-relay-reliability-requirements.html#R-GUIDE-03"
                 title="Script errors that say what to do (must)"
                 >R-GUIDE-03</a
-              ><span class="count">0/5 steps</span>
+              ><span class="count">5/5 steps</span>
             </header>
             <h4 class="lab">Files</h4>
             <ul>
@@ -1119,7 +1121,7 @@ server/src/node.test.ts"
               </li>
             </ul>
             <ul>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 1: Write the failing tests</strong>, one per spec row, each asserting
@@ -1153,7 +1155,7 @@ server/src/node.test.ts"
                   </ul>
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 2: Run them and see them fail.</strong>
@@ -1172,7 +1174,7 @@ server/src/node.test.ts"
                   </ul>
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 3: Implement</strong> the table and <code>withHint</code>, and wrap
@@ -1180,7 +1182,7 @@ server/src/node.test.ts"
                   <code>handleRequest</code>'s catch.
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 4: Run them and see them pass.</strong>
@@ -1200,7 +1202,7 @@ server/src/node.test.ts"
                   </ul>
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 5: Commit</strong>
@@ -1209,7 +1211,7 @@ server/src/node.test.ts"
               </li>
             </ul>
           </article>
-          <article class="task" id="task-3">
+          <article class="task complete" id="task-3">
             <header>
               <span class="tn">TASK 3</span>
               <h3>A timeout that prevents duplicates</h3>
@@ -1218,7 +1220,7 @@ server/src/node.test.ts"
                 href="../../specs/2026-11-02-relay-reliability-requirements.html#R-SCRIPT-01"
                 title="Timeout message that prevents duplicates (must)"
                 >R-SCRIPT-01</a
-              ><span class="count">0/5 steps</span>
+              ><span class="count">5/5 steps</span>
             </header>
             <h4 class="lab">Files</h4>
             <ul>
@@ -1238,7 +1240,7 @@ server/src/node.test.ts"
               </li>
             </ul>
             <ul>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 1: Write the failing tests:</strong>
@@ -1260,7 +1262,7 @@ server/src/node.test.ts"
                   </ul>
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 2: Run them and see them fail.</strong>
@@ -1280,14 +1282,14 @@ server/src/node.test.ts"
                   </ul>
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 3: Implement</strong> <code>timeoutMessage</code> and use it in
                   <code>sendWithParams</code>' timer.
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 4: Run them and see them pass.</strong>
@@ -1304,7 +1306,7 @@ server/src/node.test.ts"
                   </ul>
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 5: Commit</strong>
@@ -1313,7 +1315,7 @@ server/src/node.test.ts"
               </li>
             </ul>
           </article>
-          <article class="task" id="task-4">
+          <article class="task complete" id="task-4">
             <header>
               <span class="tn">TASK 4</span>
               <h3>One undo step per editing call</h3>
@@ -1322,7 +1324,7 @@ server/src/node.test.ts"
                 href="../../specs/2026-11-02-relay-reliability-requirements.html#R-SCRIPT-02"
                 title="Each script is one undo step (must)"
                 >R-SCRIPT-02</a
-              ><span class="count">0/5 steps</span>
+              ><span class="count">5/5 steps</span>
             </header>
             <h4 class="lab">Files</h4>
             <ul>
@@ -1347,7 +1349,7 @@ server/src/node.test.ts"
               </li>
             </ul>
             <ul>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 1: Write the failing tests:</strong>
@@ -1368,7 +1370,7 @@ server/src/node.test.ts"
                   </ul>
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 2: Run them and see them fail.</strong>
@@ -1383,7 +1385,7 @@ server/src/node.test.ts"
                   </ul>
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 3: Implement</strong> from <code>CAPABILITIES</code>. In
@@ -1394,7 +1396,7 @@ server/src/node.test.ts"
                   >.
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 4: Run them and see them pass.</strong>
@@ -1414,7 +1416,7 @@ server/src/node.test.ts"
                   </ul>
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 5: Commit</strong>

@@ -40,7 +40,7 @@ From the [spec](../../specs/2026-11-02-relay-reliability-requirements.md):
 - **Plugin:** `plugin/src/main/script-guard.ts`, `plugin/src/main/jobs.ts` (new),
   `plugin/src/main/script-runner.ts`, `plugin/src/main/code.ts`, `plugin/src/ui/App.tsx`.
 - **Server:** `server/src/bridge.ts`, `server/src/schema.ts`, `server/src/tools.ts`.
-- **Docs:** `README.md` tool row, `.claude/CLAUDE.md` tool count (68).
+- **Docs:** `README.md` tool row, `.claude/CLAUDE.md` tool count (69).
 - Cancel is cooperative: Figma has no way to stop running plugin code from outside. The script is
   given a guarded `figma` as a parameter that shadows the sandbox's `figma`, and the guard throws
   once the token is cancelled. Task 1 proves the shadowing works before anything depends on it.
@@ -100,7 +100,7 @@ From the [spec](../../specs/2026-11-02-relay-reliability-requirements.md):
   new `cancel_job` case), `server/src/bridge.ts` (`handleLocal("cancel_job")` forwards
   `{ type: "cancel_job", params: { jobId } }` to the job's file; `HARD_CEILING_MS` sends the same
   cancel), `server/src/schema.ts`, `server/src/tools.ts`, `README.md`, `.claude/CLAUDE.md` (tool
-  count 68)
+  count 69)
 - Test: `server/src/bridge.test.ts`, `server/src/node.test.ts`
 
 **Interfaces:**

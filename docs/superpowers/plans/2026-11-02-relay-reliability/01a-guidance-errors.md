@@ -52,7 +52,7 @@ None. This is the first phase.
 
 ### Task 0: Worktree and the undo spike [R-SCRIPT-02]
 
-- [ ] **Step 1: Claim the worktree.** Run the `start-feature` skill with name `quick-wins` and
+- [x] **Step 1: Claim the worktree.** Run the `start-feature` skill with name `quick-wins` and
       branch `feat/relay-quick-wins`.
 - [ ] **Step 2: Measure today's undo grouping (spec open question 1).** With the Dev plugin open in
       a scratch design file, run three `run_script` calls that each create one frame, then press
@@ -72,26 +72,26 @@ None. This is the first phase.
 - Produces: `export const RELAY_INSTRUCTIONS: string`; `RUN_SCRIPT_DESCRIPTION` becomes
   `export const RUN_SCRIPT_DESCRIPTION: string`.
 
-- [ ] **Step 1: Measure the current description.** Print `RUN_SCRIPT_DESCRIPTION.length` on
+- [x] **Step 1: Measure the current description.** Print `RUN_SCRIPT_DESCRIPTION.length` on
       `main` and pin it as `OLD_LENGTH` in the test.
-- [ ] **Step 2: Write the failing tests** in `server/src/instructions.test.ts`:
+- [x] **Step 2: Write the failing tests** in `server/src/instructions.test.ts`:
   - `instructions stay under 2500 characters`: `RELAY_INSTRUCTIONS.length <= 2500`.
   - `instructions name the core rules`: contains `list_files`, `create_image`, `save_screenshots`,
     `load fonts once`, `still be running`, `docs/guides/agent-guide.md`.
   - `run_script description carries the four speed rules`: matches `/still runs? in Figma/`,
     `/load .*fonts? once/i`, `/do not await .* loop/i`, `/create_image/`, and its length is within
     15% of `OLD_LENGTH`.
-- [ ] **Step 3: Run them and see them fail.**
+- [x] **Step 3: Run them and see them fail.**
   - Run: `cd server && bun test src/instructions.test.ts`
   - Expected: FAIL, `Cannot find module './instructions'`.
-- [ ] **Step 4: Write both texts.** Replace the per-segment font rule with: collect every font,
+- [x] **Step 4: Write both texts.** Replace the per-segment font rule with: collect every font,
       dedupe by `family|style`, then `await Promise.all(fonts.map((f) => figma.loadFontAsync(f)))`
       once, before any edit. In `index.ts` pass `{ instructions: RELAY_INSTRUCTIONS }` as
       `McpServer`'s second argument. Leaders and followers share `index.ts`, so both send it.
-- [ ] **Step 5: Run them and see them pass.**
+- [x] **Step 5: Run them and see them pass.**
   - Run: `cd server && bun test src/instructions.test.ts && bun run build`
   - Expected: PASS; `tsc` reports no errors.
-- [ ] **Step 6: Commit** `feat(server): agent rules on connect and faster-script guidance`.
+- [x] **Step 6: Commit** `feat(server): agent rules on connect and faster-script guidance`.
 
 ### Task 2: Error hints [R-GUIDE-03]
 
@@ -107,7 +107,7 @@ None. This is the first phase.
   `` `${message}\n\nNext step: ${hint}` `` for the first matching row, or the message unchanged.
   A message that already contains `Next step:` is returned as is.
 
-- [ ] **Step 1: Write the failing tests**, one per spec row, each asserting the original text
+- [x] **Step 1: Write the failing tests**, one per spec row, each asserting the original text
       stays and the hint is appended:
   - `not extensible` → hint mentions `node.type` and that text has no padding.
   - `Limited to 3 modes only` → hint contains `3 modes per collection` (the number echoed).
@@ -116,15 +116,15 @@ None. This is the first phase.
   - `Image is too large` → hint contains `4096`.
   - `unloaded font "Inter Bold"` → hint names `Inter Bold` and `fonts`.
   - `unknown message is unchanged`; `withHint is idempotent`.
-- [ ] **Step 2: Run them and see them fail.**
+- [x] **Step 2: Run them and see them fail.**
   - Run: `cd plugin && bun test src/main/error-hints.test.ts`
   - Expected: FAIL, module not found.
-- [ ] **Step 3: Implement** the table and `withHint`, and wrap `error.message` with `withHint` in
+- [x] **Step 3: Implement** the table and `withHint`, and wrap `error.message` with `withHint` in
       `handleRequest`'s catch.
-- [ ] **Step 4: Run them and see them pass.**
+- [x] **Step 4: Run them and see them pass.**
   - Run: `cd plugin && bun test src/main/error-hints.test.ts && bun run typecheck`
   - Expected: PASS; zero type errors.
-- [ ] **Step 5: Commit** `feat(plugin): plain next steps for common Figma errors`.
+- [x] **Step 5: Commit** `feat(plugin): plain next steps for common Figma errors`.
 
 ### Task 3: A timeout that prevents duplicates [R-SCRIPT-01]
 
@@ -137,20 +137,20 @@ None. This is the first phase.
 - Produces: `export const REQUEST_TIMEOUT_MS = 180_000` and
   `export function timeoutMessage(requestType: string, requestId: string): string`.
 
-- [ ] **Step 1: Write the failing tests:**
+- [x] **Step 1: Write the failing tests:**
   - `timeout message warns the work may continue`: contains `may still be running`, `inspect` and
     `before retrying`; for `run_script` it contains the request id; for `get_node` it does not.
   - `timed-out call rejects with timeoutMessage`: a fake socket that never answers, fake timers
     advanced by `REQUEST_TIMEOUT_MS`.
   - In `node.test.ts`: `follower sees the same timeout message`.
-- [ ] **Step 2: Run them and see them fail.**
+- [x] **Step 2: Run them and see them fail.**
   - Run: `cd server && bun test src/bridge.test.ts src/node.test.ts`
   - Expected: FAIL, `timeoutMessage` is not exported.
-- [ ] **Step 3: Implement** `timeoutMessage` and use it in `sendWithParams`' timer.
-- [ ] **Step 4: Run them and see them pass.**
+- [x] **Step 3: Implement** `timeoutMessage` and use it in `sendWithParams`' timer.
+- [x] **Step 4: Run them and see them pass.**
   - Run: `cd server && bun test src/bridge.test.ts src/node.test.ts`
   - Expected: PASS.
-- [ ] **Step 5: Commit** `fix(server): a timeout says the script may still be running`.
+- [x] **Step 5: Commit** `fix(server): a timeout says the script may still be running`.
 
 ### Task 4: One undo step per editing call [R-SCRIPT-02]
 
@@ -165,20 +165,20 @@ None. This is the first phase.
   `export async function withUndoStep<T>(type: string, run: () => Promise<T>, commit: () => void): Promise<T>`.
   It calls `commit` before `run` and again in `finally`, only when `isEditingRequest(type)`.
 
-- [ ] **Step 1: Write the failing tests:**
+- [x] **Step 1: Write the failing tests:**
   - `run_script and create_frame are editing`; `get_node and get_prototype_connections are not`.
   - `editing call commits before and after` (commit called twice, in order around `run`).
   - `failed call still commits after` (`run` rejects; commit still called twice; error rethrown).
   - `read call never commits`.
-- [ ] **Step 2: Run them and see them fail.**
+- [x] **Step 2: Run them and see them fail.**
   - Run: `cd plugin && bun test src/main/undo.test.ts`
   - Expected: FAIL, module not found.
-- [ ] **Step 3: Implement** from `CAPABILITIES`. In `code.ts` call
+- [x] **Step 3: Implement** from `CAPABILITIES`. In `code.ts` call
       `withUndoStep(request.type, () => handleRequest(request), () => figma.commitUndo())`.
-- [ ] **Step 4: Run them and see them pass.**
+- [x] **Step 4: Run them and see them pass.**
   - Run: `cd plugin && bun test src/main/undo.test.ts && bun run typecheck`
   - Expected: PASS; zero type errors.
-- [ ] **Step 5: Commit** `feat(plugin): each editing call is one undo step`.
+- [x] **Step 5: Commit** `feat(plugin): each editing call is one undo step`.
 
 ## Acceptance checks
 

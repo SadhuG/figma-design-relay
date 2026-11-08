@@ -1,7 +1,7 @@
 # Phase 1b: Files, versions, guide
 
 [← Overview](00-overview.md) · Previous: [← 1a Guidance and errors](01a-guidance-errors.md) · Next:
-[2a Screenshots that fit →](02a-screenshots.md)
+[1c Built-in image and data tools →](01c-native-image-data.md)
 
 ## What changes for you
 
@@ -64,21 +64,21 @@ From the [spec](../../specs/2026-11-02-relay-reliability-requirements.md):
   `BridgeResponse.notice?: string`; `RPCResponse.notice?: string`. `renderResponse` appends
   `textBlock(notice)` when present.
 
-- [ ] **Step 1: Write the failing tests:**
+- [x] **Step 1: Write the failing tests:**
   - `exact key wins` (no notice).
   - `unknown key with one file uses it and notes it`: the notice names the file and its key.
   - `unknown key matching one file name (any case) uses it`.
   - `two name matches pick nothing`; `unknown key with two files keeps the listing error`.
   - In `node.test.ts`: `notice survives the follower hop`.
-- [ ] **Step 2: Run them and see them fail.**
+- [x] **Step 2: Run them and see them fail.**
   - Run: `cd server && bun test src/bridge.test.ts src/node.test.ts`
   - Expected: FAIL, `matchFile` is not exported.
-- [ ] **Step 3: Implement.** `resolveConnection` returns `{ entry, notice? }` via `matchFile`;
+- [x] **Step 3: Implement.** `resolveConnection` returns `{ entry, notice? }` via `matchFile`;
       `sendWithParams` sets `resp.notice`; `/rpc` and `Follower` pass it through.
-- [ ] **Step 4: Run them and see them pass.**
+- [x] **Step 4: Run them and see them pass.**
   - Run: `cd server && bun test`
   - Expected: PASS, every existing test included.
-- [ ] **Step 5: Commit** `feat(server): find the file from a stale key or its name`.
+- [x] **Step 5: Commit** `feat(server): find the file from a stale key or its name`.
 
 ### Task 2: Upload retries [R-FILE-02]
 
@@ -93,20 +93,20 @@ From the [spec](../../specs/2026-11-02-relay-reliability-requirements.md):
   `export async function retryTransient<T>(run: () => T | Promise<T>, opts?: { delaysMs?: number[]; sleep?: (ms: number) => Promise<void> }): Promise<{ value: T; retries: number }>`.
   Default delays `[2000, 5000]`. On final failure it rethrows with `(after 3 attempts)` appended.
 
-- [ ] **Step 1: Write the failing tests:**
+- [x] **Step 1: Write the failing tests:**
   - `succeeds on the second try and reports 1 retry`.
   - `gives up after three attempts and names them`.
   - `does not retry other errors` (one call only).
   - `waits 2000 then 5000` (recorded by an injected `sleep`).
-- [ ] **Step 2: Run them and see them fail.**
+- [x] **Step 2: Run them and see them fail.**
   - Run: `cd plugin && bun test src/main/retry.test.ts`
   - Expected: FAIL, module not found.
-- [ ] **Step 3: Implement.** Wrap each `figma.createImage` call; add `retries` to the
+- [x] **Step 3: Implement.** Wrap each `figma.createImage` call; add `retries` to the
       `create_image` result only when it is above 0.
-- [ ] **Step 4: Run them and see them pass.**
+- [x] **Step 4: Run them and see them pass.**
   - Run: `cd plugin && bun test src/main/retry.test.ts && bun run typecheck`
   - Expected: PASS; zero type errors.
-- [ ] **Step 5: Commit** `feat(plugin): retry image uploads on Figma's connection blips`.
+- [x] **Step 5: Commit** `feat(plugin): retry image uploads on Figma's connection blips`.
 
 ### Task 3: Versions in `list_files` [R-FILE-03]
 
@@ -123,20 +123,20 @@ From the [spec](../../specs/2026-11-02-relay-reliability-requirements.md):
   The panel adds `pluginVersion=<VITE_FIGMA_DESIGN_RELAY_VERSION>` and `build=stable` or
   `build=dev:<slot>:<port>` to the WebSocket URL.
 
-- [ ] **Step 1: Write the failing tests:**
+- [x] **Step 1: Write the failing tests:**
   - `same versions warn nothing`.
   - `mismatch names the file and both versions`.
   - `missing plugin version says the plugin is older than 0.12.0`.
   - Bridge: `query params land in listConnectedFiles()`.
-- [ ] **Step 2: Run them and see them fail.**
+- [x] **Step 2: Run them and see them fail.**
   - Run: `cd server && bun test src/versions.test.ts src/bridge.test.ts`
   - Expected: FAIL, module not found.
-- [ ] **Step 3: Implement.** `list_files` keeps its JSON array block unchanged and adds a second
+- [x] **Step 3: Implement.** `list_files` keeps its JSON array block unchanged and adds a second
       text block: `Relay server v<VERSION>` plus one line per warning.
-- [ ] **Step 4: Run them and see them pass.**
+- [x] **Step 4: Run them and see them pass.**
   - Run: `cd server && bun test && cd ../plugin && bun run build`
   - Expected: PASS; the plugin build succeeds.
-- [ ] **Step 5: Commit** `feat: list_files shows relay and plugin versions`.
+- [x] **Step 5: Commit** `feat: list_files shows relay and plugin versions`.
 
 ### Task 4: Agent guide, machine tools, minimised-Figma timing [R-GUIDE-04, R-ENV-01, R-ENV-02]
 
@@ -145,7 +145,7 @@ From the [spec](../../specs/2026-11-02-relay-reliability-requirements.md):
 - Create: `docs/guides/agent-guide.md`
 - Modify: `docs/README.md` (link), `server/src/instructions.ts` (only if Step 3 says so)
 
-- [ ] **Step 1: Write the guide.** Group it by task (layouts, text and fonts, images, screenshots,
+- [x] **Step 1: Write the guide.** Group it by task (layouts, text and fonts, images, screenshots,
       HTML import, variables and plans). Include every tip from the memories the backlog names,
       each marked `still needed` or `fixed in v0.12.0`, with a "dropped because" line for any left
       out.
@@ -157,7 +157,7 @@ From the [spec](../../specs/2026-11-02-relay-reliability-requirements.md):
       minimised. Record the three times in the guide. If minimised is more than 25% slower, add
       one line to `RELAY_INSTRUCTIONS` (the length test must stay green) and to the panel's
       connected-state help text in `plugin/src/ui/panel-state.ts`.
-- [ ] **Step 4: Format and commit.**
+- [x] **Step 4: Format and commit.**
   - Run: `bun run format && bunx prettier --check --ignore-unknown "docs/**/*"`
   - Expected: all files pass. Commit `docs: agent guide for working through the relay`.
 

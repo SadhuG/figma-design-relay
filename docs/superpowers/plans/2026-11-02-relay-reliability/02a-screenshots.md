@@ -1,6 +1,6 @@
 # Phase 2a: Screenshots that fit
 
-[← Overview](00-overview.md) · Previous: [← 1b Files, versions, guide](01b-files-versions-guide.md)
+[← Overview](00-overview.md) · Previous: [← 1c Built-in image and data tools](01c-native-image-data.md)
 · Next: [2b File key, fonts, layout check →](02b-file-fonts-layout.md)
 
 ## What changes for you
@@ -17,7 +17,7 @@ Every screenshot reply fits the agent's limits. First half of release 0.13.0 (br
 `feat/relay-daily-friction`).
 
 - **In:** R-VIS-01.
-- **Out:** paged reads (4b); image downscale on upload (4a reuses Task 2's helper).
+- **Out:** paged reads (4b); image downscale on upload (4a); the panel image toolkit itself (1c).
 
 ## Requirements
 
@@ -30,12 +30,14 @@ From the [spec](../../specs/2026-11-02-relay-reliability-requirements.md):
 
 ## Dependencies
 
-Release 1 merged into `dev` (the branch starts from it).
+1c on the branch: `requestUiTask`, `settleUiTask`, `CropRect` and the panel's `cropTiles`
+(`plugin/src/main/ui-tasks.ts`, `plugin/src/ui/image-tasks.ts`). Release 1 is below it on the
+branch stack.
 
 ## Implementation notes
 
-- **Plugin:** `plugin/src/main/screenshot-budget.ts`, `plugin/src/main/ui-tasks.ts` (new),
-  `plugin/src/ui/image-tasks.ts` (new), `plugin/src/ui/App.tsx`, `plugin/src/main/code.ts`.
+- **Plugin:** `plugin/src/main/screenshot-budget.ts` (new), `plugin/src/main/code.ts`. The
+  main↔panel helper and the canvas cropping come from 1c.
 - **Server:** `server/src/screenshot-result.ts` (new), `server/src/schema.ts`,
   `server/src/tools.ts`.
 - The plugin decides scale and tiles because only it knows the node's size before exporting. The
@@ -46,8 +48,8 @@ Release 1 merged into `dev` (the branch starts from it).
 
 ### Task 0: Worktree and the image budget spike [R-VIS-01]
 
-- [ ] **Step 1: Claim the worktree.** Run `start-feature` with name `daily-friction` and branch
-      `feat/relay-daily-friction`.
+- [ ] **Step 1: Continue in 1c's worktree.** Release 2's branch `feat/relay-daily-friction` and
+      its dev slot `daily-friction` were set up in 1c Task 0; work there.
 - [ ] **Step 2: Find the image size agents accept (spec open question 3).** Through the Dev
       relay, return a 2,000 px and a 3,000 px PNG image block to Claude Code and to Codex. Record
       which display in `live-check.md`.
@@ -64,8 +66,7 @@ Release 1 merged into `dev` (the branch starts from it).
 
 - Produces: `export interface ImageBudget { maxSidePx: number; maxBytes: number }`,
   `export const DEFAULT_BUDGET: ImageBudget = { maxSidePx: 2000, maxBytes: 1_500_000 }`,
-  `export interface TileRect { x: number; y: number; width: number; height: number }` (export
-  pixels), `export function fitScale(width: number, height: number, requested: number, budget: ImageBudget): number`
+  `export type TileRect = CropRect` (export pixels; `CropRect` from 1c's `image-math.ts`), `export function fitScale(width: number, height: number, requested: number, budget: ImageBudget): number`
   and `export function planTiles(width: number, height: number, requested: number, budget: ImageBudget): { scale: number; tiles: TileRect[] }`.
 - Rule: when `height > 3 * width`, scale = `min(requested, maxSidePx / width)` and tiles are
   full-width bands `maxSidePx` pixels tall, the last one shorter. Otherwise one tile at
@@ -85,36 +86,35 @@ Release 1 merged into `dev` (the branch starts from it).
   - Expected: PASS.
 - [ ] **Step 5: Commit** `feat(plugin): screenshot size budget`.
 
-### Task 2: Panel tasks and tile cropping [R-VIS-01]
+### Task 2: Fitted exports and tile cropping [R-VIS-01]
 
 **Files:**
 
-- Create: `plugin/src/main/ui-tasks.ts`, `plugin/src/main/ui-tasks.test.ts`,
-  `plugin/src/ui/image-tasks.ts`
-- Modify: `plugin/src/ui/App.tsx` (handle `ui-task`), `plugin/src/main/code.ts` (`get_screenshot`
-  case; `onmessage` routes `ui-task-result` to `settleUiTask`)
+- Modify: `plugin/src/main/screenshot-budget.ts`, `plugin/src/main/screenshot-budget.test.ts`,
+  `plugin/src/main/code.ts` (`get_screenshot` case)
 
 **Interfaces:**
 
-- Consumes: `planTiles`, `DEFAULT_BUDGET`, `TileRect` (Task 1).
-- Produces: `export function requestUiTask<T>(kind: "crop-tiles" | "resize-image", payload: unknown, post: (msg: unknown) => void, timeoutMs?: number): Promise<T>`
-  (default 30,000 ms) and
-  `export function settleUiTask(msg: { type: "ui-task-result"; taskId: string; result?: unknown; error?: string }): boolean`.
-  Panel side: `cropTiles(png: Uint8Array, tiles: TileRect[]): Promise<Uint8Array[]>` and
-  `resizeImage(bytes: Uint8Array, maxSidePx: number): Promise<{ bytes: Uint8Array; width: number; height: number }>`
-  (canvas and `createImageBitmap`, PNG out).
+- Consumes: `planTiles`, `DEFAULT_BUDGET`, `TileRect` (Task 1); `requestUiTask("crop-tiles", { png, tiles })`
+  answering `Uint8Array[]` (1c Task 1).
+- Produces: `export async function exportWithinBudget(exportAt: (scale: number) => Promise<Uint8Array>, scale: number, budget: ImageBudget): Promise<{ bytes: Uint8Array; scaleUsed: number }>`.
+  It exports once at `scale`; if the bytes are over `maxBytes`, it exports once more at
+  `scale * sqrt(maxBytes / bytes) * 0.9` and returns that, even if it is still over.
 
-- [ ] **Step 1: Write the failing tests** in `ui-tasks.test.ts`:
-  - `resolves on its result`; `rejects on error`; `rejects after the timeout`;
-    `ignores an unknown task id` (returns false).
+- [ ] **Step 1: Write the failing tests** in `screenshot-budget.test.ts`:
+  - `under budget exports once`: a fake `exportAt` records one call at the requested scale.
+  - `over budget re-exports once at the reduced scale`: a fake returning 3,000,000 bytes, then
+    1,000,000 bytes, at 1.5 MB records two calls; the second scale is
+    `scale * sqrt(1.5 / 3) * 0.9`.
+  - `never exports a third time`.
 - [ ] **Step 2: Run them and see them fail.**
-  - Run: `cd plugin && bun test src/main/ui-tasks.test.ts`
-  - Expected: FAIL, module not found.
-- [ ] **Step 3: Implement** the helper, the panel handlers and the `get_screenshot` flow: export
-      once at the planned scale; if still over `maxBytes`, export once more at
-      `scale * sqrt(maxBytes / bytes) * 0.9`; when there are several tiles, crop through
-      `requestUiTask("crop-tiles")`. Each export gains `scaleUsed`, `width`, `height`, and
-      `tile: { index, count }` when tiled. `base64` stays.
+  - Run: `cd plugin && bun test src/main/screenshot-budget.test.ts`
+  - Expected: FAIL, `exportWithinBudget` is not exported.
+- [ ] **Step 3: Implement** `exportWithinBudget` and the `get_screenshot` flow.
+  - Export through `exportWithinBudget` at the planned scale.
+  - When there are several tiles, crop through `requestUiTask("crop-tiles")`.
+  - Each export gains `scaleUsed`, `width`, `height`, and `tile: { index, count }` when tiled.
+    `base64` stays.
 - [ ] **Step 4: Run them and see them pass.**
   - Run: `cd plugin && bun test && bun run build`
   - Expected: PASS; the build succeeds.

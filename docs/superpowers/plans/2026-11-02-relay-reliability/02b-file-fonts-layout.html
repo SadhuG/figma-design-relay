@@ -596,9 +596,11 @@
       <nav>
         <b>This plan</b><a class="" href="00-overview.html"><span>Overview</span></a
         ><a class="" href="01a-guidance-errors.html"
-          ><span>1a · Guidance and errors</span><small>0/23</small></a
+          ><span>1a · Guidance and errors</span><small>22/23</small></a
         ><a class="" href="01b-files-versions-guide.html"
-          ><span>1b · Files, versions, guide</span><small>0/21</small></a
+          ><span>1b · Files, versions, guide</span><small>17/21</small></a
+        ><a class="" href="01c-native-image-data.html"
+          ><span>1c · Built-in image and data tools</span><small>0/20</small></a
         ><a class="" href="02a-screenshots.html"
           ><span>2a · Screenshots that fit</span><small>0/17</small></a
         ><a class="cur" href="02b-file-fonts-layout.html"
@@ -867,7 +869,7 @@ server/src/bridge.test.ts"
             </li>
             <li>
               <strong>Docs:</strong> <code>README.md</code> tool rows,
-              <code>.claude/CLAUDE.md</code> tool count (64 → 66).
+              <code>.claude/CLAUDE.md</code> tool count (65 → 67).
             </li>
             <li>
               Spec deviation, recorded in the overview: a duplicate is re-keyed permanently (a fresh
@@ -1036,7 +1038,7 @@ server/src/bridge.test.ts"
                 Modify: <code>server/src/schema.ts</code> (<code>run_script.fonts</code>,
                 <code>run_script.fontsOptional</code>; new <code>list_fonts</code>),
                 <code>server/src/tools.ts</code>, <code>plugin/src/main/code.ts</code>,
-                <code>README.md</code>, <code>.claude/CLAUDE.md</code> (tool count 65)
+                <code>README.md</code>, <code>.claude/CLAUDE.md</code> (tool count 66)
               </li>
             </ul>
             <h4 class="lab">Interfaces</h4>
@@ -1165,7 +1167,7 @@ server/src/bridge.test.ts"
                 Modify: <code>server/src/schema.ts</code>, <code>server/src/tools.ts</code>,
                 <code>plugin/src/main/code.ts</code> (snapshot walker, at most 5,000 nodes, yielding
                 with <code>read-progress</code>' batching), <code>README.md</code>,
-                <code>.claude/CLAUDE.md</code> (tool count 66)
+                <code>.claude/CLAUDE.md</code> (tool count 67)
               </li>
             </ul>
             <h4 class="lab">Interfaces</h4>
@@ -1312,7 +1314,7 @@ server/src/bridge.test.ts"
           <ul>
             <li>
               <code>bun test</code> passes in <code>server/</code> and <code>plugin/</code>;
-              typecheck zero errors; CLAUDE.md says 66 tools.
+              typecheck zero errors; CLAUDE.md says 67 tools.
             </li>
             <li>
               <code>live-check.md</code> records every case in Task 4 as passed, with the tested

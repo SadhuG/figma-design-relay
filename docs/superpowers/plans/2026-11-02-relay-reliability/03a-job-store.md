@@ -43,7 +43,7 @@ Release 2 merged into `dev`. Uses release 1's `timeoutMessage` (untracked tools 
 
 - **Server only:** `server/src/jobs.ts` (new), `server/src/bridge.ts`, `server/src/leader.ts`,
   `server/src/node.ts`, `server/src/follower.ts`, `server/src/schema.ts`, `server/src/tools.ts`.
-- **Docs:** `README.md` tool row, `.claude/CLAUDE.md` tool count (67).
+- **Docs:** `README.md` tool row, `.claude/CLAUDE.md` tool count (68).
 - The job store lives on the leader. A follower reaches it through `/rpc` like any other tool, so
   the follower's HTTP wait must outlast the leader's wait limit plus the longest `waitMs`.
 - Tracked tools are the overview's list. Every other tool keeps today's 180 s timeout.
@@ -131,7 +131,7 @@ Release 2 merged into `dev`. Uses release 1's `timeoutMessage` (untracked tools 
 
 - Modify: `server/src/bridge.ts` (`handleLocal`), `server/src/leader.ts` (`/rpc` local tools),
   `server/src/node.ts`, `server/src/follower.ts`, `server/src/schema.ts`, `server/src/tools.ts`,
-  `README.md`, `.claude/CLAUDE.md` (tool count 67)
+  `README.md`, `.claude/CLAUDE.md` (tool count 68)
 - Test: `server/src/bridge.test.ts`, `server/src/node.test.ts`, `server/src/schema.test.ts`
 
 **Interfaces:**

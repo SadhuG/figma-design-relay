@@ -596,9 +596,11 @@
       <nav>
         <b>This plan</b><a class="" href="00-overview.html"><span>Overview</span></a
         ><a class="" href="01a-guidance-errors.html"
-          ><span>1a · Guidance and errors</span><small>0/23</small></a
+          ><span>1a · Guidance and errors</span><small>22/23</small></a
         ><a class="cur" href="01b-files-versions-guide.html"
-          ><span>1b · Files, versions, guide</span><small>0/21</small></a
+          ><span>1b · Files, versions, guide</span><small>17/21</small></a
+        ><a class="" href="01c-native-image-data.html"
+          ><span>1c · Built-in image and data tools</span><small>0/20</small></a
         ><a class="" href="02a-screenshots.html"
           ><span>2a · Screenshots that fit</span><small>0/17</small></a
         ><a class="" href="02b-file-fonts-layout.html"
@@ -627,8 +629,8 @@
           <h1>Files, versions, guide</h1>
           <p>The rest of release 0.12.0, on the same branch as 1a, then the live check and ship.</p>
           <div class="meta">
-            <span class="chip s-todo">not started</span><span class="chip">5 tasks</span
-            ><span class="chip">0 of 21 steps done</span
+            <span class="chip s-prog">in progress</span><span class="chip">5 tasks</span
+            ><span class="chip">17 of 21 steps done</span
             ><a
               class="rq p-must"
               href="../../specs/2026-11-02-relay-reliability-requirements.html#R-FILE-01"
@@ -666,7 +668,7 @@
               >R-ENV-02</a
             >
           </div>
-          <div class="sun todo" aria-hidden="true"></div>
+          <div class="sun half" aria-hidden="true"></div>
         </div>
         <section class="viz">
           <h4>Where this phase works</h4>
@@ -731,26 +733,26 @@ docs/README.md"
               class="seg"
               href="#task-1"
               style="flex: 5"
-              title="Task 1: Forgiving file lookup · 0/5 steps"
-              ><i style="width: 0%"></i><span>T1</span></a
+              title="Task 1: Forgiving file lookup · 5/5 steps"
+              ><i style="width: 100%"></i><span>T1</span></a
             ><a
               class="seg"
               href="#task-2"
               style="flex: 5"
-              title="Task 2: Upload retries · 0/5 steps"
-              ><i style="width: 0%"></i><span>T2</span></a
+              title="Task 2: Upload retries · 5/5 steps"
+              ><i style="width: 100%"></i><span>T2</span></a
             ><a
               class="seg"
               href="#task-3"
               style="flex: 5"
-              title="Task 3: Versions in list_files · 0/5 steps"
-              ><i style="width: 0%"></i><span>T3</span></a
+              title="Task 3: Versions in list_files · 5/5 steps"
+              ><i style="width: 100%"></i><span>T3</span></a
             ><a
               class="seg"
               href="#task-4"
               style="flex: 4"
-              title="Task 4: Agent guide, machine tools, minimised-Figma timing · 0/4 steps"
-              ><i style="width: 0%"></i><span>T4</span></a
+              title="Task 4: Agent guide, machine tools, minimised-Figma timing · 2/4 steps"
+              ><i style="width: 50%"></i><span>T4</span></a
             ><a
               class="seg"
               href="#task-5"
@@ -940,7 +942,7 @@ docs/README.md"
         </section>
         <section>
           <h2 id="tasks">Tasks</h2>
-          <article class="task" id="task-1">
+          <article class="task complete" id="task-1">
             <header>
               <span class="tn">TASK 1</span>
               <h3>Forgiving file lookup</h3>
@@ -949,7 +951,7 @@ docs/README.md"
                 href="../../specs/2026-11-02-relay-reliability-requirements.html#R-FILE-01"
                 title="Find the right file even with an unknown key (must)"
                 >R-FILE-01</a
-              ><span class="count">0/5 steps</span>
+              ><span class="count">5/5 steps</span>
             </header>
             <h4 class="lab">Files</h4>
             <ul>
@@ -975,7 +977,7 @@ docs/README.md"
               </li>
             </ul>
             <ul>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 1: Write the failing tests:</strong>
@@ -996,7 +998,7 @@ docs/README.md"
                   </ul>
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 2: Run them and see them fail.</strong>
@@ -1016,7 +1018,7 @@ docs/README.md"
                   </ul>
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 3: Implement.</strong> <code>resolveConnection</code> returns
@@ -1025,7 +1027,7 @@ docs/README.md"
                   <code>Follower</code> pass it through.
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 4: Run them and see them pass.</strong>
@@ -1041,7 +1043,7 @@ docs/README.md"
                   </ul>
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 5: Commit</strong>
@@ -1050,7 +1052,7 @@ docs/README.md"
               </li>
             </ul>
           </article>
-          <article class="task" id="task-2">
+          <article class="task complete" id="task-2">
             <header>
               <span class="tn">TASK 2</span>
               <h3>Upload retries</h3>
@@ -1059,7 +1061,7 @@ docs/README.md"
                 href="../../specs/2026-11-02-relay-reliability-requirements.html#R-FILE-02"
                 title="Retry transient Figma upload failures (must)"
                 >R-FILE-02</a
-              ><span class="count">0/5 steps</span>
+              ><span class="count">5/5 steps</span>
             </header>
             <h4 class="lab">Files</h4>
             <ul>
@@ -1089,7 +1091,7 @@ docs/README.md"
               </li>
             </ul>
             <ul>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 1: Write the failing tests:</strong>
@@ -1104,7 +1106,7 @@ docs/README.md"
                   </ul>
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 2: Run them and see them fail.</strong>
@@ -1121,7 +1123,7 @@ docs/README.md"
                   </ul>
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 3: Implement.</strong> Wrap each <code>figma.createImage</code> call;
@@ -1129,7 +1131,7 @@ docs/README.md"
                   above 0.
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 4: Run them and see them pass.</strong>
@@ -1149,7 +1151,7 @@ docs/README.md"
                   </ul>
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 5: Commit</strong>
@@ -1158,7 +1160,7 @@ docs/README.md"
               </li>
             </ul>
           </article>
-          <article class="task" id="task-3">
+          <article class="task complete" id="task-3">
             <header>
               <span class="tn">TASK 3</span>
               <h3>Versions in <code>list_files</code></h3>
@@ -1167,7 +1169,7 @@ docs/README.md"
                 href="../../specs/2026-11-02-relay-reliability-requirements.html#R-FILE-03"
                 title="Versions shown in list_files (should)"
                 >R-FILE-03</a
-              ><span class="count">0/5 steps</span>
+              ><span class="count">5/5 steps</span>
             </header>
             <h4 class="lab">Files</h4>
             <ul>
@@ -1197,7 +1199,7 @@ docs/README.md"
               </li>
             </ul>
             <ul>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 1: Write the failing tests:</strong>
@@ -1211,7 +1213,7 @@ docs/README.md"
                   </ul>
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 2: Run them and see them fail.</strong>
@@ -1231,7 +1233,7 @@ docs/README.md"
                   </ul>
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 3: Implement.</strong> <code>list_files</code> keeps its JSON array
@@ -1239,7 +1241,7 @@ docs/README.md"
                   <code>Relay server v&lt;VERSION&gt;</code> plus one line per warning.
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 4: Run them and see them pass.</strong>
@@ -1259,7 +1261,7 @@ docs/README.md"
                   </ul>
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 5: Commit</strong>
@@ -1289,7 +1291,7 @@ docs/README.md"
                 href="../../specs/2026-11-02-relay-reliability-requirements.html#R-ENV-02"
                 title="Does a minimised Figma slow scripts? (could)"
                 >R-ENV-02</a
-              ><span class="count">0/4 steps</span>
+              ><span class="count">2/4 steps</span>
             </header>
             <h4 class="lab">Files</h4>
             <ul>
@@ -1300,7 +1302,7 @@ docs/README.md"
               </li>
             </ul>
             <ul>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 1: Write the guide.</strong> Group it by task (layouts, text and
@@ -1343,7 +1345,7 @@ docs/README.md"
                   <code>plugin/src/ui/panel-state.ts</code>.
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 4: Format and commit.</strong>
@@ -1438,8 +1440,8 @@ docs/README.md"
         </section>
         <div class="pager">
           <a href="01a-guidance-errors.html"><small>← Previous</small>1a · Guidance and errors</a
-          ><a class="next" href="02a-screenshots.html"
-            ><small>Next →</small>2a · Screenshots that fit</a
+          ><a class="next" href="01c-native-image-data.html"
+            ><small>Next →</small>1c · Built-in image and data tools</a
           >
         </div>
         <footer>

@@ -39,8 +39,8 @@ From the [spec](../../specs/2026-11-02-relay-reliability-requirements.md):
 
 ## Dependencies
 
-Release 3 merged into `dev`. Uses 2a's `requestUiTask("resize-image")` and 3b's `runScript`
-scope.
+Release 3 merged into `dev`. Uses 1c's `requestUiTask("resize-image", { bytes, opts: { maxSidePx } })`
+and 3b's `runScript` scope.
 
 ## Implementation notes
 
@@ -48,7 +48,7 @@ scope.
   `plugin/src/main/code.ts`.
 - **Server:** `server/src/image-cache.ts`, `server/src/image-size.ts` (new),
   `server/src/schema.ts`, `server/src/tools.ts`.
-- **Docs:** `README.md` tool row, `.claude/CLAUDE.md` tool count (69).
+- **Docs:** `README.md` tool row, `.claude/CLAUDE.md` tool count (70).
 - Helpers are data stored in the user's own file (R-X-04). They are evaluated only when a script
   names them in `use`.
 
@@ -65,7 +65,7 @@ scope.
 
 - Create: `plugin/src/main/helpers-store.ts`, `plugin/src/main/helpers-store.test.ts`
 - Modify: `server/src/schema.ts`, `server/src/tools.ts`, `plugin/src/main/code.ts`,
-  `plugin/src/main/script-runner.ts`, `README.md`, `.claude/CLAUDE.md` (tool count 69)
+  `plugin/src/main/script-runner.ts`, `README.md`, `.claude/CLAUDE.md` (tool count 70)
 
 **Interfaces:**
 

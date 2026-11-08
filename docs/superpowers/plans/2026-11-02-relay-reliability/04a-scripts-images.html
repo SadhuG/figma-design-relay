@@ -596,9 +596,11 @@
       <nav>
         <b>This plan</b><a class="" href="00-overview.html"><span>Overview</span></a
         ><a class="" href="01a-guidance-errors.html"
-          ><span>1a · Guidance and errors</span><small>0/23</small></a
+          ><span>1a · Guidance and errors</span><small>22/23</small></a
         ><a class="" href="01b-files-versions-guide.html"
-          ><span>1b · Files, versions, guide</span><small>0/21</small></a
+          ><span>1b · Files, versions, guide</span><small>17/21</small></a
+        ><a class="" href="01c-native-image-data.html"
+          ><span>1c · Built-in image and data tools</span><small>0/20</small></a
         ><a class="" href="02a-screenshots.html"
           ><span>2a · Screenshots that fit</span><small>0/17</small></a
         ><a class="" href="02b-file-fonts-layout.html"
@@ -856,9 +858,9 @@ server/src/image-size.test.ts"
         <section>
           <h2 id="dependencies">Dependencies</h2>
           <p>
-            Release 3 merged into <code>dev</code>. Uses 2a's
-            <code>requestUiTask(&quot;resize-image&quot;)</code> and 3b's
-            <code>runScript</code> scope.
+            Release 3 merged into <code>dev</code>. Uses 1c's
+            <code>requestUiTask(&quot;resize-image&quot;, { bytes, opts: { maxSidePx } })</code> and
+            3b's <code>runScript</code> scope.
           </p>
         </section>
         <section>
@@ -875,7 +877,7 @@ server/src/image-size.test.ts"
             </li>
             <li>
               <strong>Docs:</strong> <code>README.md</code> tool row,
-              <code>.claude/CLAUDE.md</code> tool count (69).
+              <code>.claude/CLAUDE.md</code> tool count (70).
             </li>
             <li>
               Helpers are data stored in the user's own file (R-X-04). They are evaluated only when
@@ -921,7 +923,7 @@ server/src/image-size.test.ts"
               <li>
                 Modify: <code>server/src/schema.ts</code>, <code>server/src/tools.ts</code>,
                 <code>plugin/src/main/code.ts</code>, <code>plugin/src/main/script-runner.ts</code>,
-                <code>README.md</code>, <code>.claude/CLAUDE.md</code> (tool count 69)
+                <code>README.md</code>, <code>.claude/CLAUDE.md</code> (tool count 70)
               </li>
             </ul>
             <h4 class="lab">Interfaces</h4>

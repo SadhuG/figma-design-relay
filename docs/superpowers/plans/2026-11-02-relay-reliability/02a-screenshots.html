@@ -596,9 +596,11 @@
       <nav>
         <b>This plan</b><a class="" href="00-overview.html"><span>Overview</span></a
         ><a class="" href="01a-guidance-errors.html"
-          ><span>1a · Guidance and errors</span><small>0/23</small></a
+          ><span>1a · Guidance and errors</span><small>22/23</small></a
         ><a class="" href="01b-files-versions-guide.html"
-          ><span>1b · Files, versions, guide</span><small>0/21</small></a
+          ><span>1b · Files, versions, guide</span><small>17/21</small></a
+        ><a class="" href="01c-native-image-data.html"
+          ><span>1c · Built-in image and data tools</span><small>0/20</small></a
         ><a class="cur" href="02a-screenshots.html"
           ><span>2a · Screenshots that fit</span><small>0/17</small></a
         ><a class="" href="02b-file-fonts-layout.html"
@@ -650,20 +652,15 @@
           <div class="lanes">
             <div
               class="lane"
-              title="plugin/src/main/screenshot-budget.ts
-plugin/src/main/ui-tasks.ts
+              title="plugin/src/main/ui-tasks.ts
+plugin/src/main/screenshot-budget.ts
 plugin/src/main/code.ts
-plugin/src/main/screenshot-budget.test.ts
-plugin/src/main/ui-tasks.test.ts"
+plugin/src/main/screenshot-budget.test.ts"
             >
-              <span class="n">5</span><b>Plugin in Figma</b><small>5 files</small>
+              <span class="n">4</span><b>Plugin in Figma</b><small>4 files</small>
             </div>
-            <div
-              class="lane"
-              title="plugin/src/ui/image-tasks.ts
-plugin/src/ui/App.tsx"
-            >
-              <span class="n">2</span><b>Plugin panel</b><small>2 files</small>
+            <div class="lane" title="plugin/src/ui/image-tasks.ts">
+              <span class="n">1</span><b>Plugin panel</b><small>1 file</small>
             </div>
             <div
               class="lane"
@@ -708,7 +705,7 @@ server/src/screenshot-result.test.ts"
               class="seg"
               href="#task-2"
               style="flex: 5"
-              title="Task 2: Panel tasks and tile cropping · 0/5 steps"
+              title="Task 2: Fitted exports and tile cropping · 0/5 steps"
               ><i style="width: 0%"></i><span>T2</span></a
             ><a
               class="seg"
@@ -753,8 +750,8 @@ server/src/screenshot-result.test.ts"
               >.
             </li>
             <li>
-              <strong>Out:</strong> paged reads (4b); image downscale on upload (4a reuses Task 2's
-              helper).
+              <strong>Out:</strong> paged reads (4b); image downscale on upload (4a); the panel
+              image toolkit itself (1c).
             </li>
           </ul>
         </section>
@@ -783,16 +780,20 @@ server/src/screenshot-result.test.ts"
         </section>
         <section>
           <h2 id="dependencies">Dependencies</h2>
-          <p>Release 1 merged into <code>dev</code> (the branch starts from it).</p>
+          <p>
+            1c on the branch: <code>requestUiTask</code>, <code>settleUiTask</code>,
+            <code>CropRect</code> and the panel's
+            <code>cropTiles</code> (<code>plugin/src/main/ui-tasks.ts</code>,
+            <code>plugin/src/ui/image-tasks.ts</code>). Release 1 is below it on the branch stack.
+          </p>
         </section>
         <section>
           <h2 id="implementation-notes">Implementation notes</h2>
           <ul>
             <li>
-              <strong>Plugin:</strong> <code>plugin/src/main/screenshot-budget.ts</code>,
-              <code>plugin/src/main/ui-tasks.ts</code> (new),
-              <code>plugin/src/ui/image-tasks.ts</code> (new), <code>plugin/src/ui/App.tsx</code>,
-              <code>plugin/src/main/code.ts</code>.
+              <strong>Plugin:</strong> <code>plugin/src/main/screenshot-budget.ts</code> (new),
+              <code>plugin/src/main/code.ts</code>. The main↔panel helper and the canvas cropping
+              come from 1c.
             </li>
             <li>
               <strong>Server:</strong> <code>server/src/screenshot-result.ts</code> (new),
@@ -825,9 +826,9 @@ server/src/screenshot-result.test.ts"
               <li class="step">
                 <span class="box" aria-hidden="true"></span>
                 <div>
-                  <strong>Step 1: Claim the worktree.</strong> Run <code>start-feature</code> with
-                  name <code>daily-friction</code> and branch
-                  <code>feat/relay-daily-friction</code>.
+                  <strong>Step 1: Continue in 1c's worktree.</strong> Release 2's branch
+                  <code>feat/relay-daily-friction</code> and its dev slot
+                  <code>daily-friction</code> were set up in 1c Task 0; work there.
                 </div>
               </li>
               <li class="step">
@@ -876,12 +877,8 @@ server/src/screenshot-result.test.ts"
                 <code
                   >export const DEFAULT_BUDGET: ImageBudget = { maxSidePx: 2000, maxBytes: 1_500_000
                   }</code
-                >,
-                <code
-                  >export interface TileRect { x: number; y: number; width: number; height: number
-                  }</code
-                >
-                (export pixels),
+                >, <code>export type TileRect = CropRect</code> (export pixels;
+                <code>CropRect</code> from 1c's <code>image-math.ts</code>),
                 <code
                   >export function fitScale(width: number, height: number, requested: number,
                   budget: ImageBudget): number</code
@@ -974,7 +971,7 @@ server/src/screenshot-result.test.ts"
           <article class="task" id="task-2">
             <header>
               <span class="tn">TASK 2</span>
-              <h3>Panel tasks and tile cropping</h3>
+              <h3>Fitted exports and tile cropping</h3>
               <a
                 class="rq p-must"
                 href="../../specs/2026-11-02-relay-reliability-requirements.html#R-VIS-01"
@@ -985,57 +982,48 @@ server/src/screenshot-result.test.ts"
             <h4 class="lab">Files</h4>
             <ul>
               <li>
-                Create: <code>plugin/src/main/ui-tasks.ts</code>,
-                <code>plugin/src/main/ui-tasks.test.ts</code>,
-                <code>plugin/src/ui/image-tasks.ts</code>
-              </li>
-              <li>
-                Modify: <code>plugin/src/ui/App.tsx</code> (handle <code>ui-task</code>),
-                <code>plugin/src/main/code.ts</code> (<code>get_screenshot</code> case;
-                <code>onmessage</code> routes <code>ui-task-result</code> to
-                <code>settleUiTask</code>)
+                Modify: <code>plugin/src/main/screenshot-budget.ts</code>,
+                <code>plugin/src/main/screenshot-budget.test.ts</code>,
+                <code>plugin/src/main/code.ts</code> (<code>get_screenshot</code> case)
               </li>
             </ul>
             <h4 class="lab">Interfaces</h4>
             <ul>
               <li>
                 Consumes: <code>planTiles</code>, <code>DEFAULT_BUDGET</code>,
-                <code>TileRect</code> (Task 1).
+                <code>TileRect</code> (Task 1);
+                <code>requestUiTask(&quot;crop-tiles&quot;, { png, tiles })</code> answering
+                <code>Uint8Array[]</code> (1c Task 1).
               </li>
               <li>
                 Produces:
                 <code
-                  >export function requestUiTask&lt;T&gt;(kind: &quot;crop-tiles&quot; |
-                  &quot;resize-image&quot;, payload: unknown, post: (msg: unknown) =&gt; void,
-                  timeoutMs?: number): Promise&lt;T&gt;</code
-                >
-                (default 30,000 ms) and
-                <code
-                  >export function settleUiTask(msg: { type: &quot;ui-task-result&quot;; taskId:
-                  string; result?: unknown; error?: string }): boolean</code
-                >. Panel side:
-                <code
-                  >cropTiles(png: Uint8Array, tiles: TileRect[]): Promise&lt;Uint8Array[]&gt;</code
-                >
-                and
-                <code
-                  >resizeImage(bytes: Uint8Array, maxSidePx: number): Promise&lt;{ bytes:
-                  Uint8Array; width: number; height: number }&gt;</code
-                >
-                (canvas and <code>createImageBitmap</code>, PNG out).
+                  >export async function exportWithinBudget(exportAt: (scale: number) =&gt;
+                  Promise&lt;Uint8Array&gt;, scale: number, budget: ImageBudget): Promise&lt;{
+                  bytes: Uint8Array; scaleUsed: number }&gt;</code
+                >. It exports once at <code>scale</code>; if the bytes are over
+                <code>maxBytes</code>, it exports once more at
+                <code>scale * sqrt(maxBytes / bytes) * 0.9</code> and returns that, even if it is
+                still over.
               </li>
             </ul>
             <ul>
               <li class="step">
                 <span class="box" aria-hidden="true"></span>
                 <div>
-                  <strong>Step 1: Write the failing tests</strong> in <code>ui-tasks.test.ts</code>:
+                  <strong>Step 1: Write the failing tests</strong> in
+                  <code>screenshot-budget.test.ts</code>:
                   <ul>
                     <li>
-                      <code>resolves on its result</code>; <code>rejects on error</code>;
-                      <code>rejects after the timeout</code>;
-                      <code>ignores an unknown task id</code> (returns false).
+                      <code>under budget exports once</code>: a fake <code>exportAt</code> records
+                      one call at the requested scale.
                     </li>
+                    <li>
+                      <code>over budget re-exports once at the reduced scale</code>: a fake
+                      returning 3,000,000 bytes, then 1,000,000 bytes, at 1.5 MB records two calls;
+                      the second scale is <code>scale * sqrt(1.5 / 3) * 0.9</code>.
+                    </li>
+                    <li><code>never exports a third time</code>.</li>
                   </ul>
                 </div>
               </li>
@@ -1047,11 +1035,14 @@ server/src/screenshot-result.test.ts"
                     <li class="run">
                       <span class="k">Run</span
                       ><span
-                        ><code>cd plugin &amp;&amp; bun test src/main/ui-tasks.test.ts</code></span
+                        ><code
+                          >cd plugin &amp;&amp; bun test src/main/screenshot-budget.test.ts</code
+                        ></span
                       >
                     </li>
                     <li class="expected">
-                      <span class="k">Expected</span><span>FAIL, module not found.</span>
+                      <span class="k">Expected</span
+                      ><span>FAIL, <code>exportWithinBudget</code> is not exported.</span>
                     </li>
                   </ul>
                 </div>
@@ -1059,13 +1050,20 @@ server/src/screenshot-result.test.ts"
               <li class="step">
                 <span class="box" aria-hidden="true"></span>
                 <div>
-                  <strong>Step 3: Implement</strong> the helper, the panel handlers and the
-                  <code>get_screenshot</code> flow: export once at the planned scale; if still over
-                  <code>maxBytes</code>, export once more at
-                  <code>scale * sqrt(maxBytes / bytes) * 0.9</code>; when there are several tiles,
-                  crop through <code>requestUiTask(&quot;crop-tiles&quot;)</code>. Each export gains
-                  <code>scaleUsed</code>, <code>width</code>, <code>height</code>, and
-                  <code>tile: { index, count }</code> when tiled. <code>base64</code> stays.
+                  <strong>Step 3: Implement</strong> <code>exportWithinBudget</code> and the
+                  <code>get_screenshot</code> flow.
+                  <ul>
+                    <li>Export through <code>exportWithinBudget</code> at the planned scale.</li>
+                    <li>
+                      When there are several tiles, crop through
+                      <code>requestUiTask(&quot;crop-tiles&quot;)</code>.
+                    </li>
+                    <li>
+                      Each export gains <code>scaleUsed</code>, <code>width</code>,
+                      <code>height</code>, and <code>tile: { index, count }</code> when tiled.
+                      <code>base64</code> stays.
+                    </li>
+                  </ul>
                 </div>
               </li>
               <li class="step">
@@ -1237,8 +1235,8 @@ server/src/screenshot-result.test.ts"
           </ul>
         </section>
         <div class="pager">
-          <a href="01b-files-versions-guide.html"
-            ><small>← Previous</small>1b · Files, versions, guide</a
+          <a href="01c-native-image-data.html"
+            ><small>← Previous</small>1c · Built-in image and data tools</a
           ><a class="next" href="02b-file-fonts-layout.html"
             ><small>Next →</small>2b · File key, fonts, layout check</a
           >
