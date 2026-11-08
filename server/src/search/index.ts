@@ -26,7 +26,7 @@ export const searchAcrossFiles = async (
     );
   }
 
-  const { selected, skipped } = selectSearchFiles(await io.listFiles(), args);
+  const { selected, skipped, notice } = selectSearchFiles(await io.listFiles(), args);
   // Exactly what a single-file search sends today, so the plugin needs no change.
   const params = { query: args.query, limit: args.limit, allPages: args.allPages };
   const settled = await Promise.allSettled(selected.map((file) => io.send(params, file.fileKey)));
@@ -41,5 +41,11 @@ export const searchAcrossFiles = async (
     return { file, result: outcome.value.data };
   });
 
-  return mergeSearchResults({ outcomes, skipped, limit: args.limit, allPages: args.allPages });
+  const merged = mergeSearchResults({
+    outcomes,
+    skipped,
+    limit: args.limit,
+    allPages: args.allPages,
+  });
+  return notice ? { ...merged, notice } : merged;
 };

@@ -51,6 +51,8 @@ export interface MergedSearchResult {
   instanceError?: string;
   instanceErrors?: Array<{ fileName: string; message: string }>;
   note: string;
+  /** The file-lookup notice, when `fileKey` was not connected and another file was searched. */
+  notice?: string;
 }
 
 export const DEFAULT_SEARCH_LIMIT = 50;

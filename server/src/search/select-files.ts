@@ -1,3 +1,4 @@
+import { matchFile } from "../bridge.js";
 import type { ConnectedFile } from "../types.js";
 
 /** A file that was not searched, and why — reported, never thrown. */
@@ -11,6 +12,8 @@ export interface SkippedFile {
 export interface FileSelection {
   selected: ConnectedFile[];
   skipped: SkippedFile[];
+  /** Set when `fileKey` was not a connected key and a file was picked for it (R-FILE-01). */
+  notice?: string;
 }
 
 /** Design files hold components; FigJam boards and Slides decks do not. */
@@ -44,9 +47,11 @@ export const selectSearchFiles = (
 
   // fileKey keeps its old meaning — exactly this file — so it bypasses the editor filter.
   if (request.fileKey !== undefined) {
-    const file = connected.find((entry) => entry.fileKey === request.fileKey);
-    if (file) selected.push(file);
-    else {
+    const { file, notice } = matchFile([...connected], request.fileKey);
+    if (file) {
+      selected.push(file);
+      return { selected, skipped, ...(notice ? { notice } : {}) };
+    } else {
       skipped.push({
         fileName: request.fileKey,
         reason: `No plugin connected for fileKey "${request.fileKey}". ${openFiles(connected)}`,

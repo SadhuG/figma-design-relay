@@ -79,4 +79,19 @@ describe("searchAcrossFiles", () => {
       /Q3 Brainstorm.*FigJam board/
     );
   });
+
+  test("a stale fileKey with one design file open searches it and says so", async () => {
+    const { io, sent } = stub([system], async () => ok(empty));
+    const result = await searchAcrossFiles(io, { query: "button", fileKey: "stale" });
+    expect(sent.map((s) => s.fileKey)).toEqual(["k-sys"]);
+    expect(result.notice).toContain("Acme Design System");
+    expect(result.notice).toContain("stale");
+    expect(result.files.skipped).toEqual([]);
+  });
+
+  test("a connected fileKey adds no notice", async () => {
+    const { io } = stub([system, checkout], async () => ok(empty));
+    const result = await searchAcrossFiles(io, { query: "button", fileKey: "k-co" });
+    expect(result.notice).toBeUndefined();
+  });
 });
