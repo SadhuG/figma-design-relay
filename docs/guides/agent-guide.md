@@ -86,13 +86,14 @@ Every tip carries a mark:
   imported photos in that library frame and reuse them rather than importing the same photo
   again. A per-file cache and a fill-an-existing-node option are planned. _still needed_
 - **Resize large photos before upload.** An "Image is too large" error means over about
-  4096 px on a side, and the error says to resize and call `create_image` again. _fixed in
-  v0.12.0_ for the message. Call `process_image` with `maxSidePx: 4096`, then pass the result
-  to `create_image`. _fixed in v0.13.0_ It needs a Figma file open with the relay plugin and
-  changes nothing in the document. The source is a working-directory path, a URL or base64. An
-  inline result over 5 MB is refused, so pass `output.path`: it writes inside the working
-  directory and never overwrites. Resizing inside `create_image` itself is planned. _still
-  needed_ for auto-resize
+  4096 px on a side; the error says to resize and call `create_image` again. _fixed in v0.12.0_
+  for the message.
+  Call `process_image` with `maxSidePx: 4096`, then pass the result to `create_image`. _fixed in
+  v0.13.0_. It needs a Figma file open with the relay plugin and changes nothing in the
+  document. The source is a working-directory path, a URL or base64. An inline result over 5 MB
+  is refused, so pass `output.path`: it writes inside the working directory and never
+  overwrites.
+  Resizing inside `create_image` itself is planned. _still needed_ for auto-resize.
 - **"Unable to establish connection to Figma"** during an upload is transient. The relay now
   retries it. If it still fails, call once more rather than changing the input. _fixed in v0.12.0_
 - **Keep image fills on rectangles,** not on frames, so the artwork can be swapped without
@@ -104,14 +105,13 @@ Every tip carries a mark:
 ## Reading large files
 
 - **Ask only for the keys you need.** `get_document`, `get_node`, `get_selection`,
-  `get_layout_tree`, `get_variable_defs` and `get_styles` take `fields: ["id","name","type"]`.
-  It keeps those keys on every object at every depth, plus `children`, so list `type` and
-  `color` too if you want fills (otherwise each fill comes back `{}`). Wrapper keys must be
-  listed: `nodes` for `get_layout_tree`, `collections` and `variables` for `get_variable_defs`
-  (its values are keyed by mode id, so read without `fields` when you need them), `paints`,
-  `text`, `effects` and `grids` for `get_styles`. Up to 30 names. If nothing matches, a second
-  block lists the top-level keys. A 1,000-node tree dropped from 264,385 to 36,385 characters.
-  This replaces piping replies through `jq`. _fixed in v0.13.0_
+  `get_layout_tree`, `get_variable_defs` and `get_styles` take up to 30 key names, such as
+  `fields: ["id","name","type"]`. Each object keeps only those keys, at every depth, plus
+  `children`; list `type` and `color` too or fills come back `{}`. List wrapper keys:
+  `nodes` (`get_layout_tree`), `collections` and `variables` (`get_variable_defs`, whose values
+  are keyed by mode id: read without `fields` for them), `paints`, `text`, `effects`, `grids`
+  (`get_styles`). No match adds a block listing the top-level keys. A 1,000-node tree fell from
+  264,385 to 36,385 characters. This replaces piping replies through `jq`. _fixed in v0.13.0_
 
 ## Screenshots
 
@@ -127,11 +127,10 @@ Every tip carries a mark:
 - **Long frames:** screenshot a shorter frame instead. Clone the tall frame into clipped
   temporary frames about 2,200 px high, screenshot each, and delete the clones. _still needed_
 - **Resizing, cropping and converting** an image no longer needs ImageMagick: use
-  `process_image` (`maxSidePx`, `crop`, `format`, or `info: true` to just measure). It needs
-  a Figma file open with the relay plugin, and results over 5 MB inline need `output.path`.
-  _fixed in v0.13.0_ **Contact sheets** (combining images into one) are not a relay feature; use
-  ImageMagick (`magick`) or a script, and install status is tracked on the machine, not in the
-  relay. _still needed_
+  `process_image` (`maxSidePx`, `crop`, `format`, or `info: true` to just measure). See the
+  resize tip under Images for its limits. _fixed in v0.13.0_. **Contact sheets** (combining
+  images into one) are not a relay feature; use ImageMagick (`magick`) or a script. Install
+  status is tracked on the machine, not in the relay. _still needed_
 
 ## Importing HTML (`import_html_layers`)
 
