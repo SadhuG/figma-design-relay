@@ -1,0 +1,195 @@
+import { stat } from "node:fs/promises";
+import path from "node:path";
+import { readImageSize } from "./image-size.js";
+import { resolveWorkspacePath } from "./workspace-path.js";
+
+/** Largest source file process_image reads, from any source kind. */
+export const MAX_IMAGE_INPUT_BYTES = 64 * 1024 * 1024;
+export const MAX_SOURCE_SIDE_PX = 32_767;
+export const MAX_SOURCE_PIXELS = 100_000_000;
+/** Largest result; it travels back through the socket as base64. */
+export const MAX_RESULT_BYTES = 64 * 1024 * 1024;
+/** Largest result returned inline as an image block. */
+export const MAX_INLINE_RESULT_BYTES = 5 * 1024 * 1024;
+
+export interface ImageSourceInput {
+  path?: string;
+  url?: string;
+  base64?: string;
+}
+
+export interface ImageSourceDeps {
+  cwd: string;
+  fetchImage: (url: string) => Promise<Uint8Array>;
+  readFile: (p: string) => Promise<Uint8Array>;
+}
+
+export interface LoadedImage {
+  bytes: Uint8Array;
+  width: number;
+  height: number;
+  format: string;
+}
+
+const mb = (bytes: number) => (bytes / (1024 * 1024)).toFixed(1);
+
+/**
+ * Loads one image source and checks its header before anything is sent to the panel.
+ * @param src - Exactly one of a workspace path, an http(s) URL or base64 (a data URI is accepted).
+ * @param deps - Working directory root and the fetch and read functions.
+ * @returns The bytes with the size and format read from the header.
+ */
+export async function loadImageSource(
+  src: ImageSourceInput,
+  deps: ImageSourceDeps
+): Promise<LoadedImage> {
+  const given = [src.path, src.url, src.base64].filter((v) => v !== undefined && v !== "");
+  if (given.length !== 1) {
+    throw new Error("Pass exactly one of source.path, source.url or source.base64.");
+  }
+
+  let bytes: Uint8Array;
+  if (src.path !== undefined) {
+    const resolved = await resolveWorkspacePath(deps.cwd, src.path, "source.path");
+    const info = await stat(resolved).catch(() => {
+      throw new Error(
+        `Image file not found: ${src.path}. Check the path, relative to ${deps.cwd}.`
+      );
+    });
+    if (!info.isFile()) throw new Error(`source.path is not a regular file: ${src.path}`);
+    tooBigCheck(info.size);
+    bytes = await deps.readFile(resolved);
+  } else if (src.url !== undefined) {
+    if (!/^https?:\/\//i.test(src.url)) {
+      throw new Error("source.url must start with http:// or https://. Use source.path for files.");
+    }
+    bytes = await deps.fetchImage(src.url);
+  } else {
+    const encoded = src.base64!.replace(/^data:[^,]*;base64,/i, "");
+    tooBigCheck(Math.floor((encoded.length * 3) / 4));
+    bytes = Buffer.from(encoded, "base64");
+  }
+  tooBigCheck(bytes.length);
+
+  const size = readImageSize(bytes);
+  if (!size) {
+    throw new Error(
+      "Could not read this image's size. process_image reads PNG, JPEG, WebP and GIF files; check the file or convert it first."
+    );
+  }
+  const pixels = size.width * size.height;
+  if (
+    size.width > MAX_SOURCE_SIDE_PX ||
+    size.height > MAX_SOURCE_SIDE_PX ||
+    pixels > MAX_SOURCE_PIXELS
+  ) {
+    throw new Error(
+      `This image is ${size.width}×${size.height} px (${Number((pixels / 1_000_000).toFixed(1))} million pixels). process_image handles up to 32,767 px on a side and 100 million pixels.`
+    );
+  }
+  return { bytes, ...size };
+}
+
+function tooBigCheck(size: number): void {
+  if (size > MAX_IMAGE_INPUT_BYTES) {
+    throw new Error(
+      `This image file is ${mb(size)} MB, over the ${MAX_IMAGE_INPUT_BYTES / (1024 * 1024)} MB limit process_image reads. Use a smaller or more compressed file.`
+    );
+  }
+}
+
+export type OutImageFormat = "png" | "jpeg" | "webp";
+
+const EXTENSION_FORMATS: Record<string, OutImageFormat> = {
+  ".png": "png",
+  ".jpg": "jpeg",
+  ".jpeg": "jpeg",
+  ".webp": "webp",
+};
+
+/** The output format a file name asks for, or undefined when its extension says nothing. */
+export function formatFromPath(file: string): OutImageFormat | undefined {
+  return EXTENSION_FORMATS[path.extname(file).toLowerCase()];
+}
+
+export interface ProcessImageArgs {
+  maxSidePx?: number;
+  width?: number;
+  height?: number;
+  crop?: { x: number; y: number; width: number; height: number };
+  format?: OutImageFormat;
+  quality?: number;
+  info?: boolean;
+  output?: { path: string };
+}
+
+/**
+ * Builds the wire `op`: the tool's settings, with the format taken from the output file's
+ * extension when none was given. A format that contradicts the extension is refused.
+ */
+export function buildProcessOp(args: ProcessImageArgs): Record<string, unknown> {
+  const fromPath = args.output ? formatFromPath(args.output.path) : undefined;
+  if (args.format && fromPath && args.format !== fromPath) {
+    throw new Error(
+      `format ${args.format} conflicts with the output.path extension (${fromPath}). Change one of them.`
+    );
+  }
+  const op: Record<string, unknown> = {
+    maxSidePx: args.maxSidePx,
+    width: args.width,
+    height: args.height,
+    crop: args.crop,
+    format: args.format ?? fromPath,
+    quality: args.quality,
+    info: args.info,
+  };
+  for (const key of Object.keys(op)) if (op[key] === undefined) delete op[key];
+  return op;
+}
+
+export interface ImageFacts {
+  width: number;
+  height: number;
+  format: string;
+  bytes: number;
+}
+
+export interface ProcessImageResult extends ImageFacts {
+  original: ImageFacts;
+}
+
+const MIME: Record<string, string> = {
+  png: "image/png",
+  jpeg: "image/jpeg",
+  webp: "image/webp",
+};
+
+/**
+ * Checks the plugin's answer and splits it into the summary and the image bytes.
+ * @param data - The plugin's response data.
+ * @param inline - True when the image would be returned as an image block.
+ */
+export function readProcessResult(
+  data: unknown,
+  inline: boolean
+): { summary: ProcessImageResult; base64?: string; mimeType?: string } {
+  const d = data as (Partial<ProcessImageResult> & { base64?: string }) | undefined;
+  if (!d || typeof d.width !== "number" || typeof d.bytes !== "number" || !d.original) {
+    throw new Error(
+      "The plugin returned an unreadable process_image result. Reopen the plugin and retry."
+    );
+  }
+  const { base64, ...summary } = d as ProcessImageResult & { base64?: string };
+  if (base64 === undefined) return { summary };
+  if (summary.bytes > MAX_RESULT_BYTES) {
+    throw new Error(
+      `Result is ${mb(summary.bytes)} MB, over the 64 MB limit. Use format jpeg or webp, or a smaller size.`
+    );
+  }
+  if (inline && summary.bytes > MAX_INLINE_RESULT_BYTES) {
+    throw new Error(
+      `Result is ${mb(summary.bytes)} MB. Pass output.path to save it as a file instead.`
+    );
+  }
+  return { summary, base64, mimeType: MIME[summary.format] ?? "image/png" };
+}

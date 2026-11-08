@@ -32,6 +32,10 @@ const node = {
     const validation = validateRpc(type, nodeIds, params);
     if (validation.error) return { type, requestId: "r", error: validation.error };
     sent.push({ type, nodeIds, params: validation.params ?? params, fileKey });
+    if (type === "process_image") {
+      const facts = { width: 20, height: 10, format: "png", bytes: 33 };
+      return { type, requestId: "r", data: { ...facts, original: facts } };
+    }
     return { type, requestId: "r", data: { ok: true } };
   },
 };
@@ -62,6 +66,7 @@ const NEW_TOOLS = [
   "get_prototype_connections",
   "trace_prototype_flow",
   "create_svg",
+  "process_image",
   "fit_to_content",
   "distribute_horizontally",
   "distribute_vertically",
@@ -168,6 +173,89 @@ describe("create_svg", () => {
 
   test("markup without an svg root never reaches the plugin", async () => {
     const result = await call("create_svg", { source: "<html/>", fileKey: "k" });
+    expect(result.isError).toBe(true);
+    expect(sent).toEqual([]);
+  });
+});
+
+describe("process_image", () => {
+  const be32 = (n: number) => [(n >>> 24) & 255, (n >>> 16) & 255, (n >>> 8) & 255, n & 255];
+  const pngBase64 = Buffer.from([
+    0x89,
+    0x50,
+    0x4e,
+    0x47,
+    0x0d,
+    0x0a,
+    0x1a,
+    0x0a,
+    ...be32(13),
+    0x49,
+    0x48,
+    0x44,
+    0x52,
+    ...be32(20),
+    ...be32(10),
+    8,
+    6,
+    0,
+    0,
+    0,
+  ]).toString("base64");
+
+  test("base64 and op survive the follower hop with the fileKey beside them", async () => {
+    const result = await call("process_image", {
+      source: { base64: pngBase64 },
+      maxSidePx: 8,
+      format: "webp",
+      fileKey: "k",
+    });
+    expect(result.isError).toBeUndefined();
+    expect(sent).toEqual([
+      {
+        type: "process_image",
+        nodeIds: undefined,
+        params: { base64: pngBase64, op: { maxSidePx: 8, format: "webp" } },
+        fileKey: "k",
+      },
+    ]);
+  });
+
+  test("a source over the pixel limit never reaches the plugin", async () => {
+    const huge = Buffer.from([
+      0x89,
+      0x50,
+      0x4e,
+      0x47,
+      0x0d,
+      0x0a,
+      0x1a,
+      0x0a,
+      ...be32(13),
+      0x49,
+      0x48,
+      0x44,
+      0x52,
+      ...be32(40000),
+      ...be32(10),
+      8,
+      6,
+      0,
+      0,
+      0,
+    ]).toString("base64");
+    const result = await call("process_image", { source: { base64: huge } });
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toContain("40000×10 px");
+    expect(sent).toEqual([]);
+  });
+
+  test("a format that contradicts the output extension is refused before loading", async () => {
+    const result = await call("process_image", {
+      source: { base64: pngBase64 },
+      format: "png",
+      output: { path: "out.jpg" },
+    });
     expect(result.isError).toBe(true);
     expect(sent).toEqual([]);
   });

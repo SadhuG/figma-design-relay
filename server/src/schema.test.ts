@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { validateRpc } from "./schema.js";
+import { processImageInput, validateRpc } from "./schema.js";
 
 describe("validateRpc get_layout_tree", () => {
   test("retains the root and bounded budget on the follower hop", () => {
@@ -551,5 +551,32 @@ describe("FigJam creator extensions", () => {
       startAnchor: "bottom",
     };
     expect(params("create_connector", connector).params).toEqual(connector);
+  });
+});
+
+describe("process_image schema", () => {
+  const source = { base64: "AAAA" };
+  test("maxSidePx above 16384 is refused", () => {
+    expect(processImageInput.safeParse({ source, maxSidePx: 16385 }).success).toBe(false);
+    expect(processImageInput.safeParse({ source, maxSidePx: 16384 }).success).toBe(true);
+  });
+  test("crop needs a positive size", () => {
+    const crop = { x: 0, y: 0, width: 0, height: 10 };
+    expect(processImageInput.safeParse({ source, crop }).success).toBe(false);
+    expect(processImageInput.safeParse({ source, crop: { ...crop, width: 5 } }).success).toBe(true);
+  });
+  test("quality stays within 0.1 to 1 and the source takes exactly one kind", () => {
+    expect(processImageInput.safeParse({ source, quality: 0.05 }).success).toBe(false);
+    expect(processImageInput.safeParse({ source: {} }).success).toBe(false);
+    expect(processImageInput.safeParse({ source: { path: "a", url: "b" } }).success).toBe(false);
+  });
+  test("the wire form passes the follower hop and keeps base64 and op", () => {
+    const op = { maxSidePx: 800, format: "webp", quality: 0.8 };
+    const result = validateRpc("process_image", undefined, { base64: "AAAA", op });
+    expect(result.error).toBeNull();
+    expect(result.params).toEqual({ base64: "AAAA", op });
+  });
+  test("the wire form refuses a missing payload", () => {
+    expect(validateRpc("process_image", undefined, { op: {} }).error).not.toBeNull();
   });
 });

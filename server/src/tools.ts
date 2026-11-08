@@ -7,6 +7,7 @@ import {
   createFrameInput,
   createImageInput,
   createSvgInput,
+  processImageInput,
   createPageInput,
   importHtmlLayersInput,
   createShapeShape,
@@ -79,6 +80,7 @@ import { parseMermaid } from "./mermaid/parse.js";
 import { fetchImageBytes, MAX_IMAGE_BYTES } from "./image-fetch.js";
 import { isInsideWorkspace, resolveWorkspacePath } from "./workspace-path.js";
 import { loadSvgSource } from "./svg.js";
+import { buildProcessOp, loadImageSource, readProcessResult } from "./image-source.js";
 import { VERSION } from "./version.js";
 import { versionSummary } from "./versions.js";
 
@@ -744,6 +746,56 @@ export function registerTools(server: McpServer, node: Node, port: number): void
               text: err instanceof Error ? err.message : String(err),
             },
           ],
+          isError: true,
+        };
+      }
+    }
+  );
+
+  server.tool(
+    "process_image",
+    "Resize, crop, convert or measure an image inside the Figma plugin panel — a Figma file must be open with the relay plugin, and only PNG, JPEG and WebP (plus GIF's first frame) can be read. The source is one of a file path inside the MCP server working directory, an http(s) URL (up to 32 MB) or base64 / a data URI, up to 64 MB, 32,767 px on a side and 100 million pixels. Crop (in source pixels) runs first, then resize (maxSidePx, or width and/or height, which keep the aspect ratio and never enlarge); results are limited to 16,384 px on a side and 100 million pixels. format (png, jpeg, webp) and quality (0.1-1, jpeg and webp) apply to the final encode; format defaults to output.path's extension. Pass info: true, or no changes, to get the size and format only. Returns { width, height, format, bytes, original } and either the image (up to 5 MB) or, with output.path inside the working directory, savedTo (an existing file is never overwritten). When multiple files are connected, specify fileKey.",
+    processImageInput.shape,
+    async (args): Promise<ToolResult> => {
+      const parsed = parseToolInput(processImageInput, args);
+      if (!parsed.success) return parsed.error;
+      const { source, fileKey, output, ...settings } = parsed.data;
+      try {
+        const workspaceRoot = process.cwd();
+        const op = buildProcessOp({ ...settings, output });
+        const outputPath = output
+          ? await resolveAndValidateOutputPath(output.path, workspaceRoot)
+          : undefined;
+        const image = await loadImageSource(source, {
+          cwd: workspaceRoot,
+          fetchImage: fetchImageBytes,
+          readFile,
+        });
+        const resp = await node.sendWithParams(
+          "process_image",
+          undefined,
+          { base64: Buffer.from(image.bytes).toString("base64"), op },
+          fileKey
+        );
+        if (resp.error) return { content: [textBlock(resp.error)], isError: true };
+
+        const result = readProcessResult(resp.data, outputPath === undefined);
+        const summary: Record<string, unknown> = { ...result.summary };
+        const content: ContentBlock[] = [];
+        if (result.base64 !== undefined && outputPath !== undefined) {
+          // The plugin call can take a while; revalidate before writing.
+          await resolveAndValidateOutputPath(outputPath, workspaceRoot);
+          await writeBase64ToFile(result.base64, outputPath);
+          summary.savedTo = outputPath;
+        }
+        content.push(textBlock(JSON.stringify(summary)));
+        if (result.base64 !== undefined && outputPath === undefined) {
+          content.push({ type: "image", data: result.base64, mimeType: result.mimeType! });
+        }
+        return { content: appendNotice(content, resp.notice) };
+      } catch (err) {
+        return {
+          content: [textBlock(err instanceof Error ? err.message : String(err))],
           isError: true,
         };
       }

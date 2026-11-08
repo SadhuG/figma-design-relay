@@ -1,4 +1,5 @@
 import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
+import { settleUiTask } from "./ui-tasks";
 
 const previousFigma = globalThis.figma;
 const previousHtml = (globalThis as any).__html__;
@@ -289,6 +290,44 @@ test("create_svg builds editable layers through the helper in a design file", as
   const response = await dispatch("create_svg", undefined, { svgText: "<svg/>", width: 30 });
   expect(response.error).toBeUndefined();
   expect(response.data).toMatchObject({ nodeId: "9:1", nodeType: "FRAME", width: 30, height: 10 });
+});
+
+test("process_image info asks the panel for image-info", async () => {
+  stub("base64Decode", (data: string) => Uint8Array.from(Buffer.from(data, "base64")));
+  stub("base64Encode", (bytes: Uint8Array) => Buffer.from(bytes).toString("base64"));
+  messages.length = 0;
+  const requestId = "process-image-info";
+  const pending = api.ui.onmessage({
+    type: "server-request",
+    payload: {
+      type: "process_image",
+      requestId,
+      params: { base64: Buffer.from([1, 2, 3, 4]).toString("base64"), op: { info: true } },
+    },
+  });
+  // The request waits on the panel, so answer it before awaiting the dispatch.
+  let task: any;
+  for (let i = 0; i < 50 && !task; i++) {
+    task = messages.find((message) => message.type === "ui-task");
+    if (!task) await Bun.sleep(0);
+  }
+  expect(task).toMatchObject({ kind: "image-info" });
+  expect(Array.from(task.payload.bytes)).toEqual([1, 2, 3, 4]);
+  settleUiTask({
+    type: "ui-task-result",
+    taskId: task.taskId,
+    result: { width: 30, height: 20, format: "png" },
+  });
+  await pending;
+  const response = messages.find((m) => m.requestId === requestId && m.type === "process_image");
+  expect(response.error).toBeUndefined();
+  expect(response.data).toEqual({
+    width: 30,
+    height: 20,
+    format: "png",
+    bytes: 4,
+    original: { width: 30, height: 20, format: "png", bytes: 4 },
+  });
 });
 
 test("create_svg is refused in FigJam before anything is created", async () => {

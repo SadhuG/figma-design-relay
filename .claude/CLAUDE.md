@@ -63,11 +63,13 @@ server/src/
   dashboard-http.ts guard, headers and file table for the status page
   election.ts   leader election
   schema.ts     Zod input schemas + the RPC validation layer
-  tools.ts      all 64 MCP tool registrations
+  tools.ts      all 65 MCP tool registrations
   content.ts    typed MCP content blocks (text + image) for tool results
   assets.ts     writes exported design assets inside the working directory
   workspace-path.ts shared filesystem containment checks for file tools and assets
   svg.ts        create_svg's source loader: inline markup or one bounded, contained file read
+  image-source.ts process_image's source loader and result checks: one source, byte and pixel limits
+  image-size.ts reads width, height and format from PNG, JPEG, GIF and WebP headers alone
   image-fetch.ts DNS-pinned remote image downloads with redirect and address checks
   codegen/      tokens, then React / HTML / CSS reference code behind index.ts's dispatcher
   code-connect/ discovers, parses, indexes, suggests and writes local *.figma.tsx mappings
@@ -90,6 +92,8 @@ plugin/src/
   main/figjam-serializer.ts stickies, connectors (with endpoints), shapes, code blocks, tables
   main/diagram.ts           render_diagram's payload check, shape/cap mapping, placement,
                             connector attaching and label fonts
+  main/ui-tasks.ts          main-to-panel requests (image work needs the panel's canvas)
+  main/process-image.ts     process_image's pipeline: info, then crop, then resize or convert
   main/script-runner.ts     run_script; eval-direct.ts + script-result.ts beside it
   main/prototype.ts         get_prototype_connections / trace_prototype_flow, via PrototypeContext
   main/svg.ts               create_svg's placement and cleanup
@@ -102,6 +106,8 @@ plugin/src/
   main/panel-size.ts        the window's width and heights: 121 open (145 in a dev build), 36 collapsed
   theme-override.ts         a dev build's stored theme override, shared by main and ui
   html-figma/               vendored html-to-figma importer
+  ui/image-tasks.ts         the panel's canvas image work: info, resize, crop, tiles
+  ui/image-math.ts          its pure maths: target size, crop clamp, size limits, format sniffing
   ui/                       React panel; panel-state.ts holds its text and timing rules, theme.ts
                             the theme rules, index.css the Rising sun roles, fonts.css the fonts
 scripts/        check-version.mjs; dev-slot.mjs claims a worktree's dev slot; package-release.mjs

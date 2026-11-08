@@ -23,6 +23,7 @@ const READ_ONLY_CASES = new Set([
   "whoami",
   "get_libraries",
   "search_design_system",
+  "process_image",
 ]);
 
 describe("capability guard", () => {
@@ -41,5 +42,10 @@ describe("capability guard", () => {
       return !cap || cap.editors.includes("dev");
     });
     expect(ungated).toEqual([]);
+  });
+
+  test("process_image is read-only and runs in every editor", () => {
+    expect(cases).toContain("process_image");
+    expect(CAPABILITIES.process_image).toBeUndefined();
   });
 });

@@ -845,6 +845,82 @@ export const createSvgInput = z.object({
   fileKey: fileKeyField,
 });
 
+const imageSidePx = z.number().int().min(1).max(16384);
+
+/** The resize, crop and convert settings; the same fields ride on the wire inside `op`. */
+const processImageOpFields = {
+  maxSidePx: imageSidePx
+    .optional()
+    .describe("Shrink so the longer side is at most this many px (1-16384). Never enlarges."),
+  width: imageSidePx
+    .optional()
+    .describe("Target width in px (1-16384). Alone, it keeps the aspect ratio. Never enlarges."),
+  height: imageSidePx
+    .optional()
+    .describe("Target height in px (1-16384). Alone, it keeps the aspect ratio. Never enlarges."),
+  crop: z
+    .object({
+      x: z.number().min(0),
+      y: z.number().min(0),
+      width: z.number().positive(),
+      height: z.number().positive(),
+    })
+    .optional()
+    .describe(
+      "Crop rectangle in source pixels, applied before any resize. Trimmed to the image; refused when nothing is left."
+    ),
+  format: z
+    .enum(["png", "jpeg", "webp"])
+    .optional()
+    .describe(
+      "Output format. Defaults to output.path's extension, else the source's format (PNG for a GIF)."
+    ),
+  quality: z
+    .number()
+    .min(0.1)
+    .max(1)
+    .optional()
+    .describe("JPEG or WebP quality, 0.1-1. Ignored for PNG."),
+  info: z
+    .boolean()
+    .optional()
+    .describe(
+      "Report the image's size and format only. Also the result when nothing else is asked."
+    ),
+};
+
+export const processImageInput = z.object({
+  source: z
+    .object({
+      path: z
+        .string()
+        .min(1)
+        .optional()
+        .describe("Local file path, absolute or relative to the MCP server cwd, inside it."),
+      url: z.string().min(1).optional().describe("http or https URL, up to 32 MB."),
+      base64: z
+        .string()
+        .min(1)
+        .optional()
+        .describe("Base64 image bytes, or a data:...;base64, URI."),
+    })
+    .refine(
+      (s) => [s.path, s.url, s.base64].filter((v) => v !== undefined).length === 1,
+      "Pass exactly one of source.path, source.url or source.base64."
+    ),
+  ...processImageOpFields,
+  output: z
+    .object({
+      path: z
+        .string()
+        .min(1)
+        .describe("File to write, inside the MCP server cwd. An existing file is not overwritten."),
+    })
+    .optional()
+    .describe("Save the result as a file instead of returning the image."),
+  fileKey: fileKeyField,
+});
+
 /**
  * A serialized layer tree produced by html-figma's browser `htmlToFigma()`.
  * The tree is validated loosely here (root must at least carry a node type);
@@ -1114,6 +1190,8 @@ export const toolInputSchemas = {
   create_image: createImageInput,
 
   create_svg: createSvgInput,
+
+  process_image: processImageInput,
 
   import_html_layers: importHtmlLayersInput,
 
@@ -1462,10 +1540,17 @@ const importHtmlLayersRpcInput = importHtmlLayersInput
     layers: htmlLayerTree,
   });
 
+/** process_image on the wire: the handler loads `source` and sends its bytes with the settings. */
+const processImageRpcInput = z.object({
+  base64: z.string().min(1).describe("Base64 image bytes loaded from `source` by the tool handler"),
+  op: z.object(processImageOpFields),
+});
+
 const rpcInputSchemas = {
   ...toolInputSchemas,
   create_image: createImageRpcInput,
   create_svg: createSvgRpcInput,
+  process_image: processImageRpcInput,
   import_html_layers: importHtmlLayersRpcInput,
 } as const;
 
@@ -1510,6 +1595,7 @@ const rpcToArgs: Record<
   create_shape: (_nodeIds, params) => ({ ...params }),
   create_image: (_nodeIds, params) => ({ ...params }),
   create_svg: (_nodeIds, params) => ({ ...params }),
+  process_image: (_nodeIds, params) => ({ ...params }),
   import_html_layers: (_nodeIds, params) => ({ ...params }),
   duplicate_nodes: (nodeIds, params) => ({ nodeIds, ...params }),
   fit_to_content: (nodeIds, params) => ({ ...params, nodeId: nodeIds?.[0] }),
