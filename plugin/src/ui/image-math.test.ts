@@ -11,6 +11,22 @@ describe("targetSize", () => {
   test("width alone derives height", () => {
     expect(targetSize(1000, 500, { width: 400 })).toEqual({ width: 400, height: 200 });
   });
+  test("width and height are bounds: the image fits inside both", () => {
+    expect(targetSize(2400, 1600, { width: 1200, height: 630 })).toEqual({
+      width: 945,
+      height: 630,
+    });
+    expect(targetSize(2000, 1000, { width: 3000, height: 500 })).toEqual({
+      width: 1000,
+      height: 500,
+    });
+  });
+  test("maxSidePx and width together use the tighter bound", () => {
+    expect(targetSize(6000, 4000, { maxSidePx: 2000, width: 500 })).toEqual({
+      width: 500,
+      height: 333,
+    });
+  });
   test("height alone derives width and is at least 1", () => {
     expect(targetSize(1000, 500, { height: 100 })).toEqual({ width: 200, height: 100 });
     expect(targetSize(1000, 1, { maxSidePx: 10 }).height).toBe(1);
@@ -53,7 +69,7 @@ describe("checkResultSize", () => {
   });
   test("checkResultSize refuses 10001×10000 and names both numbers", () => {
     expect(() => checkResultSize(10001, 10000)).toThrow(
-      "The result would be 10001×10000 px (100.0 million pixels). The limit is 16,384 px on a side and 100 million pixels; ask for a smaller size."
+      "The result would be 10001×10000 px (100.1 million pixels). The limit is 16,384 px on a side and 100 million pixels; ask for a smaller size."
     );
   });
 });

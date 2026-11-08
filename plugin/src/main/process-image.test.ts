@@ -54,63 +54,63 @@ test("no requested work behaves as info", async () => {
   expect(result.base64).toBeUndefined();
 });
 
-test("resize asks for resize-image with the source format and returns base64", async () => {
-  const panel = fakePanel((t) => (t.kind === "image-info" ? info : out(100, 50, "png", 7)));
-  const result = await processImage({ base64: b64(10), op: { maxSidePx: 100 } }, panel.deps);
-  expect(panel.tasks[1].kind).toBe("resize-image");
-  expect(panel.tasks[1].payload.opts).toMatchObject({ maxSidePx: 100, format: "png" });
-  expect(result).toMatchObject({ width: 100, height: 50, format: "png", bytes: 7 });
-  expect(result.base64).toBe(Buffer.alloc(7).toString("base64"));
-  expect(result.original).toEqual({ ...info, bytes: 10 });
+/** A source that sniffs as PNG; the panel's own result carries the decoded size. */
+const PNG_B64 = Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3, 4]).toString("base64");
+const GIF_B64 = Buffer.from([0x47, 0x49, 0x46, 0x38, 1, 2]).toString("base64");
+const withSource = (o: ReturnType<typeof out>, w = 400, h = 200) => ({
+  ...o,
+  sourceWidth: w,
+  sourceHeight: h,
 });
 
-test("a GIF source resizes to PNG unless a format is given", async () => {
-  const panel = fakePanel((t) =>
-    t.kind === "image-info" ? { ...info, format: "gif" } : out(10, 5, "png")
-  );
-  await processImage({ base64: b64(4), op: { width: 10 } }, panel.deps);
-  expect(panel.tasks[1].payload.opts.format).toBe("png");
+test("resize is one resize-image task, with the original built from its result", async () => {
+  const panel = fakePanel(() => withSource(out(100, 50, "png", 7)));
+  const result = await processImage({ base64: PNG_B64, op: { maxSidePx: 100 } }, panel.deps);
+  expect(panel.tasks.map((t) => t.kind)).toEqual(["resize-image"]);
+  expect(panel.tasks[0].payload.opts).toMatchObject({ maxSidePx: 100, format: "png" });
+  expect(result).toMatchObject({ width: 100, height: 50, format: "png", bytes: 7 });
+  expect(result.base64).toBe(Buffer.alloc(7).toString("base64"));
+  expect(result.original).toEqual({ width: 400, height: 200, format: "png", bytes: 8 });
+});
+
+test("a GIF source resizes to PNG unless a format is given, and original says gif", async () => {
+  const panel = fakePanel(() => withSource(out(10, 5, "png")));
+  const result = await processImage({ base64: GIF_B64, op: { width: 10 } }, panel.deps);
+  expect(panel.tasks[0].payload.opts.format).toBe("png");
+  expect(result.original.format).toBe("gif");
 });
 
 test("convert-only is one resize-image with just format and quality", async () => {
-  const panel = fakePanel((t) => (t.kind === "image-info" ? info : out(400, 200, "webp")));
-  await processImage({ base64: b64(4), op: { format: "webp", quality: 0.7 } }, panel.deps);
-  expect(panel.tasks.map((t) => t.kind)).toEqual(["image-info", "resize-image"]);
-  expect(panel.tasks[1].payload.opts).toMatchObject({ format: "webp", quality: 0.7 });
+  const panel = fakePanel(() => withSource(out(400, 200, "webp")));
+  await processImage({ base64: PNG_B64, op: { format: "webp", quality: 0.7 } }, panel.deps);
+  expect(panel.tasks.map((t) => t.kind)).toEqual(["resize-image"]);
+  expect(panel.tasks[0].payload.opts).toMatchObject({ format: "webp", quality: 0.7 });
 });
 
 test("crop alone is one crop-image call carrying the requested format", async () => {
-  const panel = fakePanel((t) => (t.kind === "image-info" ? info : out(50, 40, "jpeg")));
+  const panel = fakePanel(() => withSource(out(50, 40, "jpeg")));
   const crop = { x: 1, y: 2, width: 50, height: 40 };
-  await processImage({ base64: b64(4), op: { crop, format: "jpeg" } }, panel.deps);
-  expect(panel.tasks.map((t) => t.kind)).toEqual(["image-info", "crop-image"]);
-  expect(panel.tasks[1].payload).toMatchObject({ rect: crop, format: "jpeg" });
+  await processImage({ base64: PNG_B64, op: { crop, format: "jpeg" } }, panel.deps);
+  expect(panel.tasks.map((t) => t.kind)).toEqual(["crop-image"]);
+  expect(panel.tasks[0].payload).toMatchObject({ rect: crop, format: "jpeg" });
 });
 
-test("crop then resize crops to PNG, then resizes the cropped bytes with the final format", async () => {
-  const panel = fakePanel((t) => {
-    if (t.kind === "image-info") return { ...info, format: "jpeg" };
-    if (t.kind === "crop-image")
-      return { bytes: new Uint8Array([9, 9, 9]), width: 50, height: 40, format: "png" };
-    return out(25, 20, "jpeg");
-  });
+test("crop + resize is one resize-image task carrying the crop", async () => {
+  const panel = fakePanel(() => withSource(out(25, 20, "jpeg")));
   const crop = { x: 0, y: 0, width: 50, height: 40 };
-  await processImage({ base64: b64(4), op: { crop, maxSidePx: 25, quality: 0.8 } }, panel.deps);
-  expect(panel.tasks.map((t) => t.kind)).toEqual(["image-info", "crop-image", "resize-image"]);
-  expect(panel.tasks[1].payload.format).toBe("png");
-  expect(Array.from(panel.tasks[2].payload.bytes)).toEqual([9, 9, 9]);
-  expect(panel.tasks[2].payload.opts).toMatchObject({
+  await processImage({ base64: PNG_B64, op: { crop, maxSidePx: 25, quality: 0.8 } }, panel.deps);
+  expect(panel.tasks.map((t) => t.kind)).toEqual(["resize-image"]);
+  expect(panel.tasks[0].payload.opts).toMatchObject({
+    crop,
     maxSidePx: 25,
     quality: 0.8,
-    format: "jpeg",
+    format: "png",
   });
 });
 
 test("a result over 64 MB is refused with the next step", async () => {
-  const panel = fakePanel((t) =>
-    t.kind === "image-info"
-      ? info
-      : { ...out(400, 200, "png", 0), bytes: new Uint8Array(65 * 1024 * 1024) }
+  const panel = fakePanel(() =>
+    withSource({ ...out(400, 200, "png", 0), bytes: new Uint8Array(65 * 1024 * 1024) })
   );
   await expect(processImage({ base64: b64(4), op: { format: "png" } }, panel.deps)).rejects.toThrow(
     "Result is 65.0 MB, over the 64 MB limit. Use format jpeg or webp, or a smaller size."

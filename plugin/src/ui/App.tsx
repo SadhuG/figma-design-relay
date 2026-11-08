@@ -30,7 +30,7 @@ import {
   workingLabel,
   type ChipTone,
 } from "./panel-state";
-import { runImageTask } from "./image-tasks";
+import { queuedImageTask } from "./image-tasks";
 import { nextOverride, resolveTheme, type Theme, themeRowText, watchFigmaTheme } from "./theme";
 import { parseThemeOverride, type ThemeOverride } from "../theme-override";
 
@@ -334,7 +334,7 @@ export default function App() {
             { pluginMessage: { type: "ui-task-result", taskId: msg.taskId, ...rest } },
             "*"
           );
-        runImageTask(msg.kind, msg.payload).then(
+        queuedImageTask(msg.kind, msg.payload).then(
           (result) => reply({ result }),
           (error) => reply({ error: error instanceof Error ? error.message : String(error) })
         );

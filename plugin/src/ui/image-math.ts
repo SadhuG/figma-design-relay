@@ -32,31 +32,23 @@ export function sniffFormat(bytes: Uint8Array): SniffedFormat {
   return "unknown";
 }
 
-/** Keeps the aspect ratio when one side is given, never upscales, whole pixels, at least 1. */
+/**
+ * The largest size that keeps the aspect ratio, fits every bound given (`maxSidePx` on the
+ * longer side, `width`, `height`) and never enlarges. Whole pixels, at least 1.
+ */
 export function targetSize(
   width: number,
   height: number,
   opts: { maxSidePx?: number; width?: number; height?: number }
 ): { width: number; height: number } {
-  let w = width;
-  let h = height;
-  if (opts.width !== undefined && opts.height !== undefined) {
-    w = opts.width;
-    h = opts.height;
-  } else if (opts.width !== undefined) {
-    w = opts.width;
-    h = (height * opts.width) / width;
-  } else if (opts.height !== undefined) {
-    h = opts.height;
-    w = (width * opts.height) / height;
-  } else if (opts.maxSidePx !== undefined) {
-    const scale = opts.maxSidePx / Math.max(width, height);
-    w = width * scale;
-    h = height * scale;
-  }
+  let scale = 1;
+  if (opts.maxSidePx !== undefined)
+    scale = Math.min(scale, opts.maxSidePx / Math.max(width, height));
+  if (opts.width !== undefined) scale = Math.min(scale, opts.width / width);
+  if (opts.height !== undefined) scale = Math.min(scale, opts.height / height);
   return {
-    width: Math.max(1, Math.round(Math.min(w, width))),
-    height: Math.max(1, Math.round(Math.min(h, height))),
+    width: Math.max(1, Math.round(width * scale)),
+    height: Math.max(1, Math.round(height * scale)),
   };
 }
 
@@ -66,7 +58,11 @@ export const MAX_PIXELS = 100_000_000;
 /** Refuses a result over the per-side or total pixel limit; millions shown to one decimal. */
 export function checkResultSize(width: number, height: number): void {
   if (width > MAX_RESULT_SIDE_PX || height > MAX_RESULT_SIDE_PX || width * height > MAX_PIXELS) {
-    const millions = ((width * height) / 1_000_000).toFixed(1);
+    const pixels = width * height;
+    // Rounded up when over the limit, so an over-limit result never reads as exactly 100.0.
+    const millions = (
+      pixels > MAX_PIXELS ? Math.ceil(pixels / 100_000) / 10 : pixels / 1_000_000
+    ).toFixed(1);
     throw new Error(
       `The result would be ${width}×${height} px (${millions} million pixels). The limit is 16,384 px on a side and 100 million pixels; ask for a smaller size.`
     );

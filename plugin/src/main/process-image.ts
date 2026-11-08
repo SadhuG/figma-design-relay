@@ -1,12 +1,16 @@
 /**
- * process_image's pipeline: asks the panel's canvas for the size, then the crop and resize.
+ * process_image's pipeline: asks the panel's canvas for the size, then the work in one pass.
  * Never names the `figma` global; code.ts passes the panel poster and the base64 codecs.
  */
+import { sniffFormat } from "../ui/image-math";
 import { requestUiTask } from "./ui-tasks";
 
 /** One budget for the whole call, so several panel steps stay inside the bridge's 180 s timeout. */
 const DEADLINE_MS = 150_000;
-/** The result travels back through the socket as base64, so it must stay under this. */
+/**
+ * The result travels back through the socket as base64, so it must stay under this.
+ * Keep in step with MAX_RESULT_BYTES in server/src/image-source.ts (no code is shared across packages).
+ */
 const MAX_RESULT_BYTES = 64 * 1024 * 1024;
 
 type OutFormat = "png" | "jpeg" | "webp";
@@ -51,6 +55,8 @@ interface ImageInfo {
 
 interface ImageOut extends ImageInfo {
   bytes: Uint8Array;
+  sourceWidth: number;
+  sourceHeight: number;
 }
 
 /** Resizes, crops, converts or measures one image. */
@@ -80,45 +86,44 @@ export async function processImage(
     }
   };
 
-  const info = await ask<ImageInfo>("image-info", { bytes });
-  const original: Facts = { ...info, bytes: bytes.length };
-
   const resizing = op.maxSidePx !== undefined || op.width !== undefined || op.height !== undefined;
   const converting = op.format !== undefined || op.quality !== undefined;
   if (op.info || (!resizing && !converting && !op.crop)) {
+    const info = await ask<ImageInfo>("image-info", { bytes });
+    const original: Facts = { ...info, bytes: bytes.length };
     return { ...original, original };
   }
 
-  // Crop first, in source pixels. A crop followed by anything else goes through PNG so the
-  // intermediate loses nothing; the last step applies the format and quality.
-  const needsSecondStep = resizing || op.quality !== undefined;
-  let current = bytes;
-  let result: ImageOut | undefined;
-  if (op.crop) {
-    result = await ask<ImageOut>("crop-image", {
-      bytes: current,
-      rect: op.crop,
-      format: needsSecondStep ? "png" : op.format,
-    });
-    current = result.bytes;
-  }
-  if (!op.crop || needsSecondStep) {
+  // One panel task per call: each decodes the source, and a big image is expensive to decode.
+  // The result carries the decoded size, so no separate image-info is needed.
+  let result: ImageOut;
+  if (op.crop && !resizing && op.quality === undefined) {
+    result = await ask<ImageOut>("crop-image", { bytes, rect: op.crop, format: op.format });
+  } else {
+    // Keep in step with sourceFormat in plugin/src/ui/image-tasks.ts: png, jpeg and webp keep
+    // their format, anything else (GIF) becomes png. The packages share no code.
+    const sniffed = sniffFormat(bytes);
     const format: OutFormat =
       op.format ??
-      (info.format === "png" || info.format === "jpeg" || info.format === "webp"
-        ? info.format
-        : "png");
+      (sniffed === "png" || sniffed === "jpeg" || sniffed === "webp" ? sniffed : "png");
     result = await ask<ImageOut>("resize-image", {
-      bytes: current,
+      bytes,
       opts: {
         maxSidePx: op.maxSidePx,
         width: op.width,
         height: op.height,
+        crop: op.crop,
         format,
         quality: op.quality,
       },
     });
   }
+  const original: Facts = {
+    width: result.sourceWidth,
+    height: result.sourceHeight,
+    format: sniffFormat(bytes),
+    bytes: bytes.length,
+  };
 
   const out = result!;
   if (out.bytes.length > MAX_RESULT_BYTES) {
