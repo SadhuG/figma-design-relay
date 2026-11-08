@@ -1,0 +1,56 @@
+import { describe, expect, test } from "bun:test";
+import { retryTransient } from "./retry";
+
+const BLIP = "Unable to establish connection to Figma after 10 seconds";
+
+function flaky(failures: number, message = BLIP) {
+  let calls = 0;
+  const run = () => {
+    calls += 1;
+    if (calls <= failures) throw new Error(message);
+    return "ok";
+  };
+  return { run, calls: () => calls };
+}
+
+describe("retryTransient", () => {
+  test("succeeds on the second try and reports 1 retry", async () => {
+    const f = flaky(1);
+    const out = await retryTransient(f.run, { sleep: async () => {} });
+    expect(out).toEqual({ value: "ok", retries: 1 });
+    expect(f.calls()).toBe(2);
+  });
+
+  test("returns 0 retries when the first try works", async () => {
+    const out = await retryTransient(() => 7, { sleep: async () => {} });
+    expect(out).toEqual({ value: 7, retries: 0 });
+  });
+
+  test("gives up after three attempts and names them", async () => {
+    const f = flaky(10);
+    await expect(retryTransient(f.run, { sleep: async () => {} })).rejects.toThrow(
+      `${BLIP} (after 3 attempts)`
+    );
+    expect(f.calls()).toBe(3);
+  });
+
+  test("does not retry other errors", async () => {
+    const f = flaky(10, "Image is too large");
+    await expect(retryTransient(f.run, { sleep: async () => {} })).rejects.toThrow(
+      /^Image is too large$/
+    );
+    expect(f.calls()).toBe(1);
+  });
+
+  test("waits 2000 then 5000", async () => {
+    const waits: number[] = [];
+    const f = flaky(2);
+    const out = await retryTransient(f.run, {
+      sleep: async (ms) => {
+        waits.push(ms);
+      },
+    });
+    expect(waits).toEqual([2000, 5000]);
+    expect(out.retries).toBe(2);
+  });
+});

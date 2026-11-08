@@ -5,6 +5,7 @@ import { addLayersToFrame } from "../html-figma/figma";
 import { runScript } from "./script-runner";
 import { assertEditorSupports, type EditorType } from "./capabilities";
 import { withUndoStep } from "./undo";
+import { retryTransient } from "./retry";
 import {
   attachConnector,
   capFor,
@@ -1633,7 +1634,8 @@ const handleRequest = async (request: ServerRequest): Promise<PluginResponse> =>
           throw new Error("imageBase64 is required for create_image");
         }
 
-        const image = figma.createImage(decodeBase64ToBytes(params.imageBase64));
+        const imageBytes = decodeBase64ToBytes(params.imageBase64);
+        const { value: image, retries } = await retryTransient(() => figma.createImage(imageBytes));
         const imageSize = await image.getSizeAsync();
         const node = figma.createRectangle();
 
@@ -1683,6 +1685,7 @@ const handleRequest = async (request: ServerRequest): Promise<PluginResponse> =>
             width: node.width,
             height: node.height,
             imageHash: image.hash,
+            ...(retries > 0 ? { retries } : {}),
           },
         };
       }
