@@ -764,7 +764,7 @@ export function registerTools(server: McpServer, node: Node, port: number): void
         const workspaceRoot = process.cwd();
         const op = buildProcessOp({ ...settings, output });
         const outputPath = output
-          ? await resolveAndValidateOutputPath(output.path, workspaceRoot)
+          ? await resolveAndValidateOutputPath(output.path, workspaceRoot, "output.path")
           : undefined;
         const image = await loadImageSource(source, {
           cwd: workspaceRoot,
@@ -782,10 +782,15 @@ export function registerTools(server: McpServer, node: Node, port: number): void
         const result = readProcessResult(resp.data, outputPath === undefined);
         const summary: Record<string, unknown> = { ...result.summary };
         const content: ContentBlock[] = [];
-        if (result.base64 !== undefined && outputPath !== undefined) {
+        if (outputPath !== undefined) {
+          if (result.base64 === undefined) {
+            throw new Error(
+              "The plugin returned no image to save to output.path. Reopen the plugin and retry."
+            );
+          }
           // The plugin call can take a while; revalidate before writing.
-          await resolveAndValidateOutputPath(outputPath, workspaceRoot);
-          await writeBase64ToFile(result.base64, outputPath);
+          await resolveAndValidateOutputPath(outputPath, workspaceRoot, "output.path");
+          await writeBase64ToFile(result.base64, outputPath, "output.path");
           summary.savedTo = outputPath;
         }
         content.push(textBlock(JSON.stringify(summary)));
@@ -1542,8 +1547,12 @@ function parseToolInput<T>(
  * @param workspaceRoot - Root directory that must contain the resolved path.
  * @returns Absolute path inside the workspace root.
  */
-function resolveAndValidateOutputPath(outputPath: string, workspaceRoot: string): Promise<string> {
-  return resolveWorkspacePath(workspaceRoot, outputPath, "outputPath");
+function resolveAndValidateOutputPath(
+  outputPath: string,
+  workspaceRoot: string,
+  label = "outputPath"
+): Promise<string> {
+  return resolveWorkspacePath(workspaceRoot, outputPath, label);
 }
 
 /**
@@ -1777,14 +1786,22 @@ async function saveScreenshotItemToFile(
  * @param outputPath - Destination file path.
  * @returns Number of bytes written.
  */
-async function writeBase64ToFile(base64: string, outputPath: string): Promise<number> {
+async function writeBase64ToFile(
+  base64: string,
+  outputPath: string,
+  label?: string
+): Promise<number> {
   const bytes = Buffer.from(base64, "base64");
   await mkdir(path.dirname(outputPath), { recursive: true });
   try {
     await writeFile(outputPath, bytes, { flag: "wx" });
   } catch (err) {
     if (isNodeError(err) && err.code === "EEXIST") {
-      throw new Error(`File already exists at outputPath: ${outputPath}`);
+      throw new Error(
+        label
+          ? `File already exists at ${label}: ${outputPath}. Choose a new file name or delete the old file first.`
+          : `File already exists at outputPath: ${outputPath}`
+      );
     }
     throw err;
   }

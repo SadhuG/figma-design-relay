@@ -1,4 +1,7 @@
-import { beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 import { validateRpc } from "./schema.js";
 import { registerTools } from "./tools.js";
 
@@ -34,7 +37,11 @@ const node = {
     sent.push({ type, nodeIds, params: validation.params ?? params, fileKey });
     if (type === "process_image") {
       const facts = { width: 20, height: 10, format: "png", bytes: 33 };
-      return { type, requestId: "r", data: { ...facts, original: facts } };
+      const op = (params?.op ?? {}) as { info?: boolean; format?: string };
+      const data = op.info
+        ? { ...facts, original: facts }
+        : { ...facts, format: op.format ?? "png", bytes: 3, base64: "QUJD", original: facts };
+      return { type, requestId: "r", data };
     }
     return { type, requestId: "r", data: { ok: true } };
   },
@@ -219,6 +226,86 @@ describe("process_image", () => {
         fileKey: "k",
       },
     ]);
+  });
+
+  describe("output.path and inline results", () => {
+    const originalCwd = process.cwd();
+    let dir: string;
+    beforeEach(async () => {
+      dir = await mkdtemp(path.join(os.tmpdir(), "proc-img-"));
+      process.chdir(dir);
+    });
+    afterEach(async () => {
+      process.chdir(originalCwd);
+      await rm(dir, { recursive: true, force: true });
+    });
+
+    test("output.path writes the file, reports savedTo and returns no image block", async () => {
+      const result = await call("process_image", {
+        source: { base64: pngBase64 },
+        output: { path: "out/a.webp" },
+      });
+      expect(result.isError).toBeUndefined();
+      expect(sent[0].params).toMatchObject({ op: { format: "webp" } });
+      const summary = JSON.parse(result.content[0].text);
+      expect(summary.savedTo).toEndWith(path.join("out", "a.webp"));
+      expect((await readFile(path.join(dir, "out", "a.webp"))).toString()).toBe("ABC");
+      expect(result.content.some((b: any) => b.type === "image")).toBe(false);
+    });
+
+    test("a second write to the same path is refused with a next step", async () => {
+      const args = { source: { base64: pngBase64 }, output: { path: "a.png" } };
+      expect((await call("process_image", args)).isError).toBeUndefined();
+      const again = await call("process_image", args);
+      expect(again.isError).toBe(true);
+      expect(again.content[0].text).toContain("output.path");
+      expect(again.content[0].text).toMatch(/new file name|delete/);
+    });
+
+    test("an extension that names no format is refused before loading, unless format is given", async () => {
+      const refused = await call("process_image", {
+        source: { base64: pngBase64 },
+        output: { path: "a.bin" },
+      });
+      expect(refused.isError).toBe(true);
+      expect(refused.content[0].text).toMatch(/\.png, \.jpg, \.jpeg or \.webp.*format/);
+      expect(sent).toEqual([]);
+      const ok = await call("process_image", {
+        source: { base64: pngBase64 },
+        format: "png",
+        output: { path: "a.bin" },
+      });
+      expect(ok.isError).toBeUndefined();
+    });
+
+    test("info with output is refused before loading", async () => {
+      const result = await call("process_image", {
+        source: { base64: pngBase64 },
+        info: true,
+        output: { path: "a.png" },
+      });
+      expect(result.isError).toBe(true);
+      expect(result.content[0].text).toContain("info only reports the size");
+      expect(sent).toEqual([]);
+    });
+
+    test("an inline result carries an image block with the format's mime type", async () => {
+      const result = await call("process_image", {
+        source: { base64: pngBase64 },
+        format: "webp",
+      });
+      expect(result.content[1]).toEqual({ type: "image", data: "QUJD", mimeType: "image/webp" });
+    });
+
+    test("an output path outside the working directory is named output.path", async () => {
+      const result = await call("process_image", {
+        source: { base64: pngBase64 },
+        output: { path: path.join(os.tmpdir(), "elsewhere.png") },
+      });
+      expect(result.isError).toBe(true);
+      expect(result.content[0].text).toContain("output.path");
+      expect(sent).toEqual([]);
+    });
   });
 
   test("a source over the pixel limit never reaches the plugin", async () => {

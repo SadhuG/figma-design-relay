@@ -128,7 +128,17 @@ export interface ProcessImageArgs {
  * extension when none was given. A format that contradicts the extension is refused.
  */
 export function buildProcessOp(args: ProcessImageArgs): Record<string, unknown> {
+  if (args.output && args.info) {
+    throw new Error(
+      "info only reports the size and writes no file, so it cannot be combined with output.path. Drop info to save the image, or drop output.path to measure it."
+    );
+  }
   const fromPath = args.output ? formatFromPath(args.output.path) : undefined;
+  if (args.output && !args.format && !fromPath) {
+    throw new Error(
+      `output.path "${args.output.path}" does not end in .png, .jpg, .jpeg or .webp. Rename it with one of those extensions, or pass format (png, jpeg or webp).`
+    );
+  }
   if (args.format && fromPath && args.format !== fromPath) {
     throw new Error(
       `format ${args.format} conflicts with the output.path extension (${fromPath}). Change one of them.`

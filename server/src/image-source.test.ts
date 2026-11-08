@@ -141,8 +141,15 @@ describe("buildProcessOp", () => {
     expect(buildProcessOp({ format: "webp", output: { path: "a.webp" } }).format).toBe("webp");
     expect(() => buildProcessOp({ format: "png", output: { path: "a.jpg" } })).toThrow(/conflicts/);
   });
-  test("an unknown extension leaves the format to the panel", () => {
-    expect(buildProcessOp({ width: 10, output: { path: "a.bin" } })).toEqual({ width: 10 });
+  test("an unknown extension needs a format, and info cannot be saved", () => {
+    expect(() => buildProcessOp({ width: 10, output: { path: "a.bin" } })).toThrow(/pass format/);
+    expect(buildProcessOp({ format: "png", output: { path: "a.bin" } })).toEqual({ format: "png" });
+    expect(() => buildProcessOp({ info: true, output: { path: "a.png" } })).toThrow(
+      /info only reports the size/
+    );
+  });
+  test("output alone always converts to the extension's format", () => {
+    expect(buildProcessOp({ output: { path: "a.png" } })).toEqual({ format: "png" });
   });
 });
 

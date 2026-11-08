@@ -133,3 +133,29 @@ test("a panel error reaches the caller", async () => {
     )
   ).rejects.toThrow("could not be decoded");
 });
+
+test("a panel that never answers fails with the shared deadline message", async () => {
+  await expect(
+    processImage(
+      { base64: b64(4), op: { info: true } },
+      {
+        post: () => {},
+        decodeBase64: () => new Uint8Array(1),
+        encodeBase64: () => "",
+        deadlineMs: 20,
+      }
+    )
+  ).rejects.toThrow(/took longer than .* smaller size/);
+});
+
+test("a step that starts after the deadline is not sent", async () => {
+  let clock = 0;
+  const panel = fakePanel(() => info);
+  await expect(
+    processImage(
+      { base64: b64(4), op: { info: true } },
+      { ...panel.deps, deadlineMs: 1000, now: () => (clock += 2000) }
+    )
+  ).rejects.toThrow(/took longer/);
+  expect(panel.tasks).toEqual([]);
+});

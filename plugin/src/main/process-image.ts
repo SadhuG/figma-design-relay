@@ -4,8 +4,8 @@
  */
 import { requestUiTask } from "./ui-tasks";
 
-/** The panel can take a while to decode and encode a large image. */
-const PANEL_TIMEOUT_MS = 120_000;
+/** One budget for the whole call, so several panel steps stay inside the bridge's 180 s timeout. */
+const DEADLINE_MS = 150_000;
 /** The result travels back through the socket as base64, so it must stay under this. */
 const MAX_RESULT_BYTES = 64 * 1024 * 1024;
 
@@ -25,6 +25,9 @@ export interface ProcessImageDeps {
   post: (msg: unknown) => void;
   decodeBase64: (data: string) => Uint8Array;
   encodeBase64: (bytes: Uint8Array) => string;
+  /** Total time for all panel steps; tests shorten it. */
+  deadlineMs?: number;
+  now?: () => number;
 }
 
 interface Facts {
@@ -57,8 +60,25 @@ export async function processImage(
 ): Promise<ProcessImageResult> {
   const op = params.op ?? {};
   const bytes = deps.decodeBase64(params.base64);
-  const ask = <T>(kind: "image-info" | "resize-image" | "crop-image", payload: unknown) =>
-    requestUiTask<T>(kind, payload, deps.post, PANEL_TIMEOUT_MS);
+  const deadlineMs = deps.deadlineMs ?? DEADLINE_MS;
+  const now = deps.now ?? Date.now;
+  const started = now();
+  const tooSlow = () =>
+    new Error(
+      `The image work took longer than ${deadlineMs / 1000} s. Ask for a smaller size or split the work into smaller steps.`
+    );
+  const ask = async <T>(kind: "image-info" | "resize-image" | "crop-image", payload: unknown) => {
+    const left = deadlineMs - (now() - started);
+    if (left <= 0) throw tooSlow();
+    try {
+      return await requestUiTask<T>(kind, payload, deps.post, Math.max(1, left));
+    } catch (err) {
+      if (err instanceof Error && err.message.startsWith("The plugin panel did not answer")) {
+        throw tooSlow();
+      }
+      throw err;
+    }
+  };
 
   const info = await ask<ImageInfo>("image-info", { bytes });
   const original: Facts = { ...info, bytes: bytes.length };
