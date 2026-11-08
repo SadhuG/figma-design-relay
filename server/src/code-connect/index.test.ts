@@ -7,6 +7,7 @@ import {
   buildCodeConnectIndex,
   mappingsForFile,
   mappingsForTree,
+  pickCodeConnectKey,
   pickFigmaFileKey,
   selectMappings,
 } from "./index.js";
@@ -166,5 +167,35 @@ describe("mappingsForFile", () => {
   test("returns every mapping for a session key rather than none", async () => {
     const index = await buildCodeConnectIndex(root);
     expect(mappingsForFile(index, "unsaved-abc-123")).toHaveLength(3);
+  });
+});
+
+describe("pickCodeConnectKey", () => {
+  const files = [{ fileKey: "AbCdEfGhIjKlMnOpQrStUv", fileName: "Website" }];
+  const unsaved = [{ fileKey: "unsaved-1-2", fileName: "Draft" }];
+
+  test("a file name is never taken as a Figma key; the connected file's key is", () => {
+    expect(pickCodeConnectKey("Website", files)).toBe("AbCdEfGhIjKlMnOpQrStUv");
+  });
+
+  test("a stale key with one file open resolves to that file's key", () => {
+    expect(pickCodeConnectKey("stale", files)).toBe("AbCdEfGhIjKlMnOpQrStUv");
+  });
+
+  test("a rerouted call to an unsaved file has no key", () => {
+    expect(pickCodeConnectKey("Draft", unsaved)).toBeUndefined();
+    expect(pickCodeConnectKey("stale", unsaved)).toBeUndefined();
+  });
+
+  test("a name with no match is not a key", () => {
+    expect(pickCodeConnectKey("Website", [])).toBeUndefined();
+  });
+
+  test("a real-looking key that is not connected is trusted", () => {
+    expect(pickCodeConnectKey("ZyXwVuTsRqPoNmLkJiHgFe", [])).toBe("ZyXwVuTsRqPoNmLkJiHgFe");
+  });
+
+  test("no explicit key uses the only connected file", () => {
+    expect(pickCodeConnectKey(undefined, files)).toBe("AbCdEfGhIjKlMnOpQrStUv");
   });
 });

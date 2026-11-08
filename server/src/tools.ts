@@ -68,7 +68,7 @@ import {
   buildCodeConnectIndex,
   mappingsForFile,
   mappingsForTree,
-  pickFigmaFileKey,
+  pickCodeConnectKey,
   selectMappings,
 } from "./code-connect/index.js";
 import type { Mapping } from "./code-connect/parse.js";
@@ -1371,17 +1371,13 @@ async function resolveFileKey(
   port: number,
   fileKey?: string
 ): Promise<string | undefined> {
-  if (fileKey) return pickFigmaFileKey(fileKey, []);
   try {
     const files =
       node.listConnectedFiles() ??
       (await new Follower(`http://${LOOPBACK_HOST}:${port}`).listConnectedFiles());
-    return pickFigmaFileKey(
-      undefined,
-      files.map((file) => file.fileKey)
-    );
+    return pickCodeConnectKey(fileKey, files);
   } catch {
-    return undefined;
+    return pickCodeConnectKey(fileKey, []);
   }
 }
 
