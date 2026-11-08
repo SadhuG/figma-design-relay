@@ -86,13 +86,13 @@ Every tip carries a mark:
   imported photos in that library frame and reuse them rather than importing the same photo
   again. A per-file cache and a fill-an-existing-node option are planned. _still needed_
 - **Resize large photos before upload.** An "Image is too large" error means over about
-  4096 px on a side; the error says to resize and call `create_image` again. _fixed in v0.12.0_
-  for the message.
-  Call `process_image` with `maxSidePx: 4096`, then pass the result to `create_image`. _fixed in
-  v0.13.0_. It needs a Figma file open with the relay plugin and changes nothing in the
+  4096 px on a side; the error says to resize and call `create_image` again (_fixed in v0.12.0_, for the message).
+  Call `process_image` with `maxSidePx: 4096` and `output.path`, then pass that saved path to
+  `create_image`. _fixed in v0.13.0_. It needs a Figma file open with the relay plugin and changes nothing in the
   document. The source is a working-directory path, a URL or base64. An inline result over 5 MB
-  is refused, so pass `output.path`: it writes inside the working directory and never
-  overwrites.
+  (or over 8,000 px on a side) is refused, so pass `output.path`: it writes inside the working
+  directory and never overwrites. `maxSidePx`, `width` and `height` are upper bounds: the image
+  fits inside every size given and keeps its proportions.
   Resizing inside `create_image` itself is planned. _still needed_ for auto-resize.
 - **"Unable to establish connection to Figma"** during an upload is transient. The relay now
   retries it. If it still fails, call once more rather than changing the input. _fixed in v0.12.0_
@@ -110,8 +110,8 @@ Every tip carries a mark:
   `children`; list `type` and `color` too or fills come back `{}`. List wrapper keys:
   `nodes` (`get_layout_tree`), `collections` and `variables` (`get_variable_defs`, whose values
   are keyed by mode id: read without `fields` for them), `paints`, `text`, `effects`, `grids`
-  (`get_styles`). No match adds a block listing the top-level keys. A 1,000-node tree fell from
-  264,385 to 36,385 characters. This replaces piping replies through `jq`. _fixed in v0.13.0_
+  (`get_styles`). No match adds a block listing the top-level keys. In a 1,000-node test tree the
+  reply fell from 264,385 to 36,385 characters (a real file's numbers will replace this). This replaces piping replies through `jq`. _fixed in v0.13.0_
 
 ## Screenshots
 
