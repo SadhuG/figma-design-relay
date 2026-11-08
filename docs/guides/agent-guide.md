@@ -6,7 +6,7 @@ workarounds. Per-tool contracts live in the other guides, linked where they appl
 
 Every tip carries a mark:
 
-- **fixed in v0.12.0**: the relay now does the right thing or says what to do. The tip explains
+- **fixed in v0.12.0** (or a later version, named in the mark): the relay now does the right thing or says what to do. The tip explains
   the behaviour so you can rely on it.
 - **still needed**: the relay does not cover this yet. The tip gives today's workaround. Each
   release that changes a tip updates its mark.
@@ -21,9 +21,9 @@ Every tip carries a mark:
   _fixed in v0.12.0_ for the common slip: an unknown or stale `fileKey` is routed to the only
   open file, or to the one whose name matches, and the reply carries a notice saying so.
 - **Use whichever Figma server is connected this session.** The upstream bridge and this relay
-  expose most of the same tool names, but not all of them: the relay adds tools the upstream
-  server lacks (for example `create_svg`, `import_html_layers` and `search_design_system`
-  across several files), and some tools differ in detail. Check the tool list before you rely
+  expose most of the same tool names, but not all of them: the relay adds tools and options the
+  upstream server lacks (for example `process_image`, and `search_design_system` across
+  several files), and some tools differ in detail. Check the tool list before you rely
   on one. _still needed_ (a fact about
   setup, not a bug)
 - **Write tools do not run in Dev Mode.** See the capability notes in [`layout.md`](layout.md)
@@ -86,9 +86,11 @@ Every tip carries a mark:
   imported photos in that library frame and reuse them rather than importing the same photo
   again. A per-file cache and a fill-an-existing-node option are planned. _still needed_
 - **Resize large photos before upload.** An "Image is too large" error means over about
-  4096 px on a side; the error now says to resize the image to 4096 px or less on its longest
-  side and call `create_image` again. Downscaling inside the relay is planned, so resize
-  locally for now. _fixed in v0.12.0_ for the message; _still needed_ for auto-resize
+  4096 px on a side. Call `process_image` with `maxSidePx: 4096` (and `output.path` to save the
+  result), then pass that file to `create_image`. It reads PNG, JPEG, WebP and a GIF's first
+  frame, and never upscales. No ImageMagick needed. _fixed in v0.13.0_ Resizing inside
+  `create_image` itself is planned, so the two calls are still yours to chain. _still needed_
+  for auto-resize
 - **"Unable to establish connection to Figma"** during an upload is transient. The relay now
   retries it. If it still fails, call once more rather than changing the input. _fixed in v0.12.0_
 - **Keep image fills on rectangles,** not on frames, so the artwork can be swapped without
@@ -96,6 +98,16 @@ Every tip carries a mark:
 - **No gradient scrims over photos** unless the design asks for them: they wash the photo out.
   Get legibility from layout (text beside or under the image, solid chips). Design preference,
   not a relay fact, kept here because it shapes how images are placed. _still needed_
+
+## Reading large files
+
+- **Ask only for the keys you need.** `get_document`, `get_node`, `get_selection`,
+  `get_layout_tree`, `get_variable_defs` and `get_styles` take `fields: ["id","name","type"]`.
+  It keeps those keys on every object at every depth, plus `children`, so list `type` and
+  `color` too if you want fills (otherwise each fill comes back `{}`). Wrapper keys must be
+  listed: `nodes` for `get_layout_tree`, `collections` and `variables` for `get_variable_defs`,
+  `paints`, `text`, `effects` and `grids` for `get_styles`. A 1,000-node tree dropped from
+  264,385 to 36,385 characters. This replaces piping replies through `jq`. _fixed in v0.13.0_
 
 ## Screenshots
 
@@ -110,8 +122,11 @@ Every tip carries a mark:
   the file afterwards. _still needed_
 - **Long frames:** screenshot a shorter frame instead. Clone the tall frame into clipped
   temporary frames about 2,200 px high, screenshot each, and delete the clones. _still needed_
-- **Contact sheets and resizing** are quicker with ImageMagick (`magick`) than with PowerShell
-  detours; install status is tracked on the machine, not in the relay. _still needed_
+- **Resizing, cropping and converting** an image no longer needs ImageMagick: use
+  `process_image` (`maxSidePx`, `crop`, `format`, or `info: true` to just measure). _fixed in
+  v0.13.0_ **Contact sheets** (combining images into one) are not a relay feature; use
+  ImageMagick (`magick`) or a script, and install status is tracked on the machine, not in the
+  relay. _still needed_
 
 ## Importing HTML (`import_html_layers`)
 
