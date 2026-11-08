@@ -1,6 +1,7 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { Leader } from "./leader.js";
 import { Node } from "./node.js";
+import { REQUEST_TIMEOUT_MS, timeoutMessage } from "./bridge.js";
 import { WebSocket } from "ws";
 import type { BridgeRequest } from "./types.js";
 
@@ -359,5 +360,66 @@ describe("relay-status", () => {
       { type: "relay-status", followers: 0 },
       { type: "relay-status", followers: 1 },
     ]);
+  });
+});
+
+/**
+ * Run `body` with the request timeout made manual: the bridge's 180 s timer is captured
+ * instead of scheduled, so the test fires it by hand and never waits. Other timers pass through.
+ */
+async function withManualRequestTimeout(body: (fire: () => void) => Promise<void>): Promise<void> {
+  const realSetTimeout = globalThis.setTimeout;
+  const captured: Array<() => void> = [];
+  const spy = spyOn(globalThis, "setTimeout").mockImplementation(((
+    handler: () => void,
+    ms?: number,
+    ...rest: unknown[]
+  ) => {
+    if (ms === REQUEST_TIMEOUT_MS) {
+      captured.push(handler);
+      return 0 as unknown as ReturnType<typeof setTimeout>;
+    }
+    return (realSetTimeout as any)(handler, ms, ...rest);
+  }) as typeof setTimeout);
+  try {
+    await body(() => {
+      expect(captured).toHaveLength(1);
+      captured[0]();
+    });
+  } finally {
+    spy.mockRestore();
+  }
+}
+
+describe("timeout message", () => {
+  test("warns the work may continue", () => {
+    const script = timeoutMessage("run_script", "req-101010-7");
+    expect(script).toContain("may still be running");
+    expect(script).toContain("inspect");
+    expect(script).toContain("before retrying");
+    expect(script).toContain("req-101010-7");
+    const other = timeoutMessage("get_node", "req-101010-8");
+    expect(other).toContain("may still be running");
+    expect(other).toContain("inspect");
+    expect(other).toContain("before retrying");
+    expect(other).not.toContain("req-101010-8");
+  });
+
+  test("a timed-out call rejects with timeoutMessage", async () => {
+    const target = await connect("target");
+    const received = new Promise<BridgeRequest>((resolve) =>
+      target.once("message", (data) => resolve(JSON.parse(data.toString())))
+    );
+    await withManualRequestTimeout(async (fire) => {
+      const result = leader
+        .getBridge()
+        .sendWithParams("run_script", undefined, { code: "1" }, "target");
+      const caught = result.catch((err: Error) => err);
+      const request = await received;
+      fire();
+      const err = await caught;
+      expect(err).toBeInstanceOf(Error);
+      expect((err as Error).message).toBe(timeoutMessage("run_script", request.requestId));
+    });
   });
 });

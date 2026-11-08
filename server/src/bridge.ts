@@ -6,6 +6,23 @@ import { ActivityLog } from "./activity.js";
 import type { CallOrigin } from "./activity.js";
 import type { BridgeRequest, BridgeResponse, ConnectedFile, EditorType } from "./types.js";
 
+/** How long a request may wait for the plugin before the relay stops waiting. */
+export const REQUEST_TIMEOUT_MS = 180_000;
+
+/**
+ * The error for a request the relay stopped waiting on. The plugin is not told, so the work may
+ * still finish: say so, to keep agents from re-running a script and duplicating its output.
+ */
+export function timeoutMessage(requestType: string, requestId: string): string {
+  const id = requestType === "run_script" ? ` Request id: ${requestId}.` : "";
+  return (
+    "Request timed out (3 minutes). Figma may still be running it, and its edits may continue " +
+    "to appear. Do not re-run the same call blindly: inspect the result first (the ids you " +
+    "planned to create, or the page) before retrying." +
+    id
+  );
+}
+
 interface PendingRequest {
   resolve: (resp: BridgeResponse) => void;
   reject: (err: Error) => void;
@@ -304,8 +321,8 @@ export class Bridge {
 
       const timeout = setTimeout(() => {
         this.pending.delete(requestId);
-        reject(new Error("Request timed out (3 minutes)"));
-      }, 180_000);
+        reject(new Error(timeoutMessage(requestType, requestId)));
+      }, REQUEST_TIMEOUT_MS);
 
       this.pending.set(requestId, { resolve, reject, timeout, ws: conn });
 
