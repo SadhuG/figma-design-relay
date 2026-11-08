@@ -667,13 +667,15 @@ plugin/src/ui/image-math.test.ts"
               class="lane"
               title="server/src/fields.ts
 server/src/image-source.ts
+server/src/image-size.ts
 server/src/schema.ts
 server/src/tools.ts
 server/src/image-source.test.ts
+server/src/image-size.test.ts
 server/src/image-fetch.ts
 server/src/fields.test.ts"
             >
-              <span class="n">7</span><b>Relay server</b><small>7 files</small>
+              <span class="n">9</span><b>Relay server</b><small>9 files</small>
             </div>
             <div class="lane off" title="">
               <span class="n">0</span><b>Status page</b><small>untouched</small>
@@ -766,6 +768,10 @@ docs/reference/&lt;date&gt;-native-image-data-live-check.md"
                   CMYK.
                 </li>
                 <li>Filters and effects.</li>
+                <li>
+                  Images over 100 million pixels. The panel would need about 400 MB per copy, and a
+                  crash drops the file's connection, so those need a real image library.
+                </li>
                 <li>A jq language: <code>fields</code> is a list of key names, nothing more.</li>
                 <li>Paged reads (4b).</li>
               </ul>
@@ -790,11 +796,20 @@ docs/reference/&lt;date&gt;-native-image-data-live-check.md"
               <strong>N-02</strong> A <code>process_image</code> tool:
               <ul>
                 <li>
-                  <strong>Sources:</strong> a workspace file, a URL (fetched DNS-pinned like
-                  <code>create_image</code>) or base64, at most 25 MB in.
+                  <strong>Sources:</strong> a workspace file or base64 up to 64 MB, or a URL up to
+                  32 MB (fetched DNS-pinned, <code>create_image</code>'s limit).
                 </li>
                 <li>
-                  <strong>Work:</strong> info, resize (longest side ≤ 8,192 px), crop and convert.
+                  <strong>Source pixels:</strong> at most 32,767 px on a side and 100 million
+                  pixels, checked from the file's header before anything is sent to the panel.
+                </li>
+                <li><strong>Work:</strong> info, resize, crop and convert.</li>
+                <li>
+                  <strong>Result:</strong> up to 16,384 px on a side, 100 million pixels and 64 MB.
+                </li>
+                <li>
+                  <strong>Over a limit:</strong> refused with the image's size, the limit and a next
+                  step.
                 </li>
                 <li>
                   <strong>Output:</strong> an image block, or a file inside the working directory.
@@ -835,9 +850,22 @@ docs/reference/&lt;date&gt;-native-image-data-live-check.md"
               </ul>
             </li>
             <li>
-              <strong>Server:</strong> <code>server/src/fields.ts</code> and
-              <code>server/src/image-source.ts</code> (both new), <code>server/src/schema.ts</code>,
-              <code>server/src/tools.ts</code>.
+              <strong>Server:</strong>
+              <ul>
+                <li>
+                  <code>server/src/fields.ts</code>, <code>server/src/image-source.ts</code> and
+                  <code>server/src/image-size.ts</code> (all new). <code>image-size.ts</code> is the
+                  header reader that 4a reuses for upload downscaling.
+                </li>
+                <li><code>server/src/schema.ts</code>, <code>server/src/tools.ts</code>.</li>
+              </ul>
+            </li>
+            <li>
+              <strong>Why the limits:</strong> decoded images take 4 bytes a pixel, and a resize
+              holds the source and the result at once. 100 million pixels is about 400 MB per copy.
+              16,384 px per side covers A1 print at 300 dpi, 8K and big posters. 64 MB in keeps a
+              request under the relay socket's 100 MB message limit after base64 (64 MB → about 85
+              MB).
             </li>
             <li>
               <strong>Docs:</strong> <code>README.md</code> tool row,
@@ -992,7 +1020,14 @@ docs/reference/&lt;date&gt;-native-image-data-live-check.md"
                   >Crop area is outside the image (&lt;w&gt;×&lt;h&gt;). Pass x, y, width, height
                   inside it.</code
                 >
-                when nothing is left).
+                when nothing is left); <code>export const MAX_RESULT_SIDE_PX = 16_384</code>,
+                <code>export const MAX_PIXELS = 100_000_000</code>,
+                <code>export function checkResultSize(width: number, height: number): void</code>.
+                Over a limit it throws
+                <code
+                  >The result would be &lt;w&gt;×&lt;h&gt; px (&lt;n&gt; million pixels). The limit
+                  is 16,384 px on a side and 100 million pixels; ask for a smaller size.</code
+                >
               </li>
               <li>
                 Produces (panel, canvas):
@@ -1040,6 +1075,13 @@ docs/reference/&lt;date&gt;-native-image-data-live-check.md"
                         </li>
                         <li><code>clampCrop trims to the image</code>.</li>
                         <li><code>clampCrop throws when nothing is left</code>.</li>
+                        <li>
+                          <code>checkResultSize allows 16384×6100</code> (99.9 million pixels).
+                        </li>
+                        <li><code>checkResultSize refuses 16385 px on a side</code>.</li>
+                        <li>
+                          <code>checkResultSize refuses 10001×10000 and names both numbers</code>.
+                        </li>
                       </ul>
                     </li>
                   </ul>
@@ -1076,6 +1118,10 @@ docs/reference/&lt;date&gt;-native-image-data-live-check.md"
                       <code>OffscreenCanvas</code> with
                       <code>imageSmoothingQuality = &quot;high&quot;</code>, and encodes with
                       <code>convertToBlob</code>.
+                    </li>
+                    <li>
+                      <code>resizeImage</code> and <code>cropImage</code> call
+                      <code>checkResultSize</code> before drawing.
                     </li>
                     <li><code>quality</code> applies to jpeg and webp only.</li>
                     <li>
@@ -1138,7 +1184,8 @@ docs/reference/&lt;date&gt;-native-image-data-live-check.md"
             <ul>
               <li>
                 Create: <code>server/src/image-source.ts</code>,
-                <code>server/src/image-source.test.ts</code>
+                <code>server/src/image-source.test.ts</code>, <code>server/src/image-size.ts</code>,
+                <code>server/src/image-size.test.ts</code>
               </li>
               <li>
                 Modify:
@@ -1164,23 +1211,64 @@ docs/reference/&lt;date&gt;-native-image-data-live-check.md"
                 <code>server/src/image-fetch.ts</code>.
               </li>
               <li>
-                Produces: <code>export const MAX_IMAGE_INPUT_BYTES = 25_000_000</code>;
-                <code
-                  >export async function loadImageSource(src: { path?: string; url?: string;
-                  base64?: string }, deps: { cwd: string; fetchImage: (url: string) =&gt;
-                  Promise&lt;Uint8Array&gt;; readFile: (p: string) =&gt; Promise&lt;Uint8Array&gt;
-                  }): Promise&lt;Uint8Array&gt;</code
-                >
-                (exactly one source; a path must be inside <code>cwd</code>; over the cap it refuses
-                with the size and the limit).
+                Produces:
+                <ul>
+                  <li>
+                    <code>image-size.ts</code>:
+                    <code
+                      >export function readImageSize(bytes: Uint8Array): { width: number; height:
+                      number; format: &quot;png&quot; | &quot;jpeg&quot; | &quot;gif&quot; |
+                      &quot;webp&quot; } | null</code
+                    >
+                    (headers only: PNG IHDR, JPEG SOF, GIF screen descriptor, WebP VP8/VP8L/VP8X).
+                  </li>
+                  <li>
+                    <code>image-source.ts</code>:
+                    <code>export const MAX_IMAGE_INPUT_BYTES = 64 * 1024 * 1024</code>,
+                    <code>export const MAX_SOURCE_SIDE_PX = 32_767</code>,
+                    <code>export const MAX_SOURCE_PIXELS = 100_000_000</code>,
+                    <code>export const MAX_RESULT_BYTES = 64 * 1024 * 1024</code>.
+                  </li>
+                  <li>
+                    <code>image-source.ts</code>:
+                    <code
+                      >export async function loadImageSource(src: { path?: string; url?: string;
+                      base64?: string }, deps: { cwd: string; fetchImage: (url: string) =&gt;
+                      Promise&lt;Uint8Array&gt;; readFile: (p: string) =&gt;
+                      Promise&lt;Uint8Array&gt; }): Promise&lt;{ bytes: Uint8Array; width: number;
+                      height: number; format: string }&gt;</code
+                    >.
+                    <ul>
+                      <li>It takes exactly one source.</li>
+                      <li>A path must be inside <code>cwd</code>.</li>
+                      <li>URLs keep <code>image-fetch.ts</code>'s 32 MB cap.</li>
+                      <li>
+                        It reads the header with <code>readImageSize</code> and refuses before
+                        sending to the panel:
+                        <ul>
+                          <li>over the byte cap, with the size and the limit;</li>
+                          <li>
+                            over the pixel limits, with
+                            <code
+                              >This image is &lt;w&gt;×&lt;h&gt; px (&lt;n&gt; million pixels).
+                              process_image handles up to 32,767 px on a side and 100 million
+                              pixels.</code
+                            >;
+                          </li>
+                          <li>an unreadable header, with the formats it reads.</li>
+                        </ul>
+                      </li>
+                    </ul>
+                  </li>
+                </ul>
               </li>
               <li>
                 Tool input:
                 <ul>
                   <li><code>source: { path?; url?; base64? }</code>, exactly one of them.</li>
                   <li>
-                    <code>maxSidePx?</code> (1–8192), <code>width?</code>, <code>height?</code>,
-                    <code>crop?: { x; y; width; height }</code>.
+                    <code>maxSidePx?</code>, <code>width?</code>, <code>height?</code> (each
+                    1–16384), <code>crop?: { x; y; width; height }</code>.
                   </li>
                   <li>
                     <code>format?: &quot;png&quot; | &quot;jpeg&quot; | &quot;webp&quot;</code>,
@@ -1202,9 +1290,23 @@ docs/reference/&lt;date&gt;-native-image-data-live-check.md"
                 <code
                   >{ width, height, format, bytes, original: { width, height, format, bytes }
                   }</code
-                >, plus either an image block or <code>savedTo: &lt;path&gt;</code>. An image block
-                over 5 MB is refused with
-                <code>Result is &lt;n&gt; MB. Pass output.path to save it as a file instead.</code>
+                >, plus either an image block or <code>savedTo: &lt;path&gt;</code>.
+                <ul>
+                  <li>
+                    An image block over 5 MB is refused with
+                    <code
+                      >Result is &lt;n&gt; MB. Pass output.path to save it as a file instead.</code
+                    >
+                  </li>
+                  <li>
+                    A result over 64 MB (<code>MAX_RESULT_BYTES</code>, so it fits back through the
+                    socket) is refused with
+                    <code
+                      >Result is &lt;n&gt; MB, over the 64 MB limit. Use format jpeg or webp, or a
+                      smaller size.</code
+                    >
+                  </li>
+                </ul>
               </li>
               <li>
                 Description, first sentence:
@@ -1222,15 +1324,33 @@ docs/reference/&lt;date&gt;-native-image-data-live-check.md"
                   <strong>Step 1: Write the failing tests.</strong>
                   <ul>
                     <li>
+                      <code>image-size.test.ts</code>: header fixtures for PNG, JPEG, GIF and WebP
+                      (lossy, lossless, extended) give the right size and format;
+                      <code>garbage returns null</code>.
+                    </li>
+                    <li>
                       <code>image-source.test.ts</code>:
-                      <code>exactly one source is required</code>;
-                      <code>path outside the workspace is refused</code> (<code>mkdtemp</code> dir);
-                      <code>over 25 MB is refused with both numbers</code>;
-                      <code>base64 decodes</code>.
+                      <ul>
+                        <li><code>exactly one source is required</code>.</li>
+                        <li>
+                          <code>path outside the workspace is refused</code> (<code>mkdtemp</code>
+                          dir).
+                        </li>
+                        <li><code>over 64 MB is refused with both numbers</code>.</li>
+                        <li>
+                          <code
+                            >a 12,000×10,000 PNG header (120 million pixels) is refused before it is
+                            sent</code
+                          >.
+                        </li>
+                        <li><code>a 40,000 px wide header is refused</code>.</li>
+                        <li><code>a 30,000×3,000 header is accepted</code> (90 million pixels).</li>
+                        <li><code>base64 decodes</code>.</li>
+                      </ul>
                     </li>
                     <li>
                       Schema (<code>schema.test.ts</code>):
-                      <code>maxSidePx above 8192 is refused</code>;
+                      <code>maxSidePx above 16384 is refused</code>;
                       <code>crop needs a positive size</code>.
                     </li>
                     <li>
@@ -1254,8 +1374,9 @@ docs/reference/&lt;date&gt;-native-image-data-live-check.md"
                       <span class="k">Run</span
                       ><span
                         ><code
-                          >cd server &amp;&amp; bun test src/image-source.test.ts src/schema.test.ts
-                          &amp;&amp; cd ../plugin &amp;&amp; bun test src/main/dispatcher.test.ts
+                          >cd server &amp;&amp; bun test src/image-size.test.ts
+                          src/image-source.test.ts src/schema.test.ts &amp;&amp; cd ../plugin
+                          &amp;&amp; bun test src/main/dispatcher.test.ts
                           src/main/capabilities.guard.test.ts</code
                         ></span
                       >
@@ -1482,6 +1603,11 @@ docs/reference/&lt;date&gt;-native-image-data-live-check.md"
                       the reported sizes.
                     </li>
                     <li>Crop it, and check the result's size.</li>
+                    <li>
+                      A 14,000×7,000 PNG (98 million pixels) resized to
+                      <code>maxSidePx: 12000</code> succeeds, and the panel stays connected.
+                    </li>
+                    <li>A 12,000×10,000 PNG is refused before it is sent, with both numbers.</li>
                     <li><code>info</code> on a JPEG URL.</li>
                     <li>
                       <code>output.path</code> writes inside the working directory and refuses a

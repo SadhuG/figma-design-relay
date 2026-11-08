@@ -23,6 +23,8 @@ the user's request, after the 0.12.0 work. It runs on release 2's branch
 - **Out:**
   - Formats a browser canvas cannot decode (HEIC, TIFF, PSD, RAW), colour profiles and CMYK.
   - Filters and effects.
+  - Images over 100 million pixels. The panel would need about 400 MB per copy, and a crash
+    drops the file's connection, so those need a real image library.
   - A jq language: `fields` is a list of key names, nothing more.
   - Paged reads (4b).
 
@@ -36,9 +38,13 @@ steps) still apply.
   resize, crop, crop into tiles, and convert between PNG, JPEG and WebP. It uses the panel's
   canvas, with no new dependency.
 - **N-02** A `process_image` tool:
-  - **Sources:** a workspace file, a URL (fetched DNS-pinned like `create_image`) or base64, at
-    most 25 MB in.
-  - **Work:** info, resize (longest side ≤ 8,192 px), crop and convert.
+  - **Sources:** a workspace file or base64 up to 64 MB, or a URL up to 32 MB (fetched
+    DNS-pinned, `create_image`'s limit).
+  - **Source pixels:** at most 32,767 px on a side and 100 million pixels, checked from the
+    file's header before anything is sent to the panel.
+  - **Work:** info, resize, crop and convert.
+  - **Result:** up to 16,384 px on a side, 100 million pixels and 64 MB.
+  - **Over a limit:** refused with the image's size, the limit and a next step.
   - **Output:** an image block, or a file inside the working directory.
   - It changes nothing in the Figma document.
 - **N-03** An opt-in `fields` list on the JSON read tools keeps only those keys on every object,
@@ -56,8 +62,14 @@ steps) still apply.
     `plugin/src/ui/image-tasks.ts` (new).
   - `plugin/src/ui/App.tsx` handles `ui-task` messages.
   - `plugin/src/main/code.ts` routes `ui-task-result` and gets the `process_image` case.
-- **Server:** `server/src/fields.ts` and `server/src/image-source.ts` (both new),
-  `server/src/schema.ts`, `server/src/tools.ts`.
+- **Server:**
+  - `server/src/fields.ts`, `server/src/image-source.ts` and `server/src/image-size.ts` (all new).
+    `image-size.ts` is the header reader that 4a reuses for upload downscaling.
+  - `server/src/schema.ts`, `server/src/tools.ts`.
+- **Why the limits:** decoded images take 4 bytes a pixel, and a resize holds the source and the
+  result at once. 100 million pixels is about 400 MB per copy. 16,384 px per side covers A1 print
+  at 300 dpi, 8K and big posters. 64 MB in keeps a request under the relay socket's 100 MB message
+  limit after base64 (64 MB → about 85 MB).
 - **Docs:** `README.md` tool row, `.claude/CLAUDE.md` tool count (64 → 65), the agent guide.
 - **Why the panel does the image work:** it is a browser page, so `createImageBitmap` and
   `OffscreenCanvas` decode, scale and encode with no library. The plugin's main thread has no
@@ -108,7 +120,10 @@ steps) still apply.
   `export function targetSize(width: number, height: number, opts: { maxSidePx?: number; width?: number; height?: number }): { width: number; height: number }`
   (keeps the aspect ratio when one side is given, never upscales, rounds to whole pixels, at least 1);
   `export function clampCrop(rect: CropRect, width: number, height: number): CropRect` (throws
-  `Crop area is outside the image (<w>×<h>). Pass x, y, width, height inside it.` when nothing is left).
+  `Crop area is outside the image (<w>×<h>). Pass x, y, width, height inside it.` when nothing is left);
+  `export const MAX_RESULT_SIDE_PX = 16_384`, `export const MAX_PIXELS = 100_000_000`,
+  `export function checkResultSize(width: number, height: number): void`. Over a limit it throws
+  `The result would be <w>×<h> px (<n> million pixels). The limit is 16,384 px on a side and 100 million pixels; ask for a smaller size.`
 - Produces (panel, canvas): `imageInfo(bytes: Uint8Array): Promise<{ width: number; height: number; format: string }>`,
   `resizeImage(bytes: Uint8Array, opts: { maxSidePx?: number; width?: number; height?: number; format?: OutFormat; quality?: number }): Promise<{ bytes: Uint8Array; width: number; height: number; format: OutFormat }>`
   (format defaults to the source's when it is png, jpeg or webp, else png),
@@ -124,12 +139,16 @@ steps) still apply.
     - `width alone derives height`: 1000×500 to width 400 → 400×200.
     - `clampCrop trims to the image`.
     - `clampCrop throws when nothing is left`.
+    - `checkResultSize allows 16384×6100` (99.9 million pixels).
+    - `checkResultSize refuses 16385 px on a side`.
+    - `checkResultSize refuses 10001×10000 and names both numbers`.
 - [ ] **Step 2: Run them and see them fail.**
   - Run: `cd plugin && bun test src/main/ui-tasks.test.ts src/ui/image-math.test.ts`
   - Expected: FAIL, modules not found.
 - [ ] **Step 3: Implement.**
   - `image-tasks.ts` decodes with `createImageBitmap(new Blob([bytes]))`, draws on an
     `OffscreenCanvas` with `imageSmoothingQuality = "high"`, and encodes with `convertToBlob`.
+  - `resizeImage` and `cropImage` call `checkResultSize` before drawing.
   - `quality` applies to jpeg and webp only.
   - Converting to jpeg fills the canvas white first, so transparent areas don't turn black.
   - A source that cannot be decoded is refused with
@@ -147,7 +166,8 @@ Follow `.claude/skills/add-mcp-tool` for the wiring list.
 
 **Files:**
 
-- Create: `server/src/image-source.ts`, `server/src/image-source.test.ts`
+- Create: `server/src/image-source.ts`, `server/src/image-source.test.ts`,
+  `server/src/image-size.ts`, `server/src/image-size.test.ts`
 - Modify:
   - Server: `server/src/schema.ts`, `server/src/tools.ts`.
   - Plugin: `plugin/src/main/code.ts` (`process_image` case) and
@@ -158,31 +178,53 @@ Follow `.claude/skills/add-mcp-tool` for the wiring list.
 
 - Consumes: `requestUiTask` and the kinds from Task 1; `isInsideWorkspace` / the workspace-path
   helpers; the DNS-pinned fetch in `server/src/image-fetch.ts`.
-- Produces: `export const MAX_IMAGE_INPUT_BYTES = 25_000_000`;
-  `export async function loadImageSource(src: { path?: string; url?: string; base64?: string }, deps: { cwd: string; fetchImage: (url: string) => Promise<Uint8Array>; readFile: (p: string) => Promise<Uint8Array> }): Promise<Uint8Array>`
-  (exactly one source; a path must be inside `cwd`; over the cap it refuses with the size and the
-  limit).
+- Produces:
+  - `image-size.ts`: `export function readImageSize(bytes: Uint8Array): { width: number; height: number; format: "png" | "jpeg" | "gif" | "webp" } | null`
+    (headers only: PNG IHDR, JPEG SOF, GIF screen descriptor, WebP VP8/VP8L/VP8X).
+  - `image-source.ts`: `export const MAX_IMAGE_INPUT_BYTES = 64 * 1024 * 1024`,
+    `export const MAX_SOURCE_SIDE_PX = 32_767`, `export const MAX_SOURCE_PIXELS = 100_000_000`,
+    `export const MAX_RESULT_BYTES = 64 * 1024 * 1024`.
+  - `image-source.ts`: `export async function loadImageSource(src: { path?: string; url?: string; base64?: string }, deps: { cwd: string; fetchImage: (url: string) => Promise<Uint8Array>; readFile: (p: string) => Promise<Uint8Array> }): Promise<{ bytes: Uint8Array; width: number; height: number; format: string }>`.
+    - It takes exactly one source.
+    - A path must be inside `cwd`.
+    - URLs keep `image-fetch.ts`'s 32 MB cap.
+    - It reads the header with `readImageSize` and refuses before sending to the panel:
+      - over the byte cap, with the size and the limit;
+      - over the pixel limits, with
+        `This image is <w>×<h> px (<n> million pixels). process_image handles up to 32,767 px on a side and 100 million pixels.`;
+      - an unreadable header, with the formats it reads.
 - Tool input:
   - `source: { path?; url?; base64? }`, exactly one of them.
-  - `maxSidePx?` (1–8192), `width?`, `height?`, `crop?: { x; y; width; height }`.
+  - `maxSidePx?`, `width?`, `height?` (each 1–16384), `crop?: { x; y; width; height }`.
   - `format?: "png" | "jpeg" | "webp"`, `quality?` (0.1–1), `info?: boolean` (report size only).
   - `output?: { path: string }`, inside the working directory. `fileKey?`.
 - Plugin request: `{ type: "process_image", params: { base64, op } }`, where `op` is the
   resize/crop/convert settings.
 - Result: a text block `{ width, height, format, bytes, original: { width, height, format, bytes } }`,
-  plus either an image block or `savedTo: <path>`. An image block over 5 MB is refused with
-  `Result is <n> MB. Pass output.path to save it as a file instead.`
+  plus either an image block or `savedTo: <path>`.
+  - An image block over 5 MB is refused with
+    `Result is <n> MB. Pass output.path to save it as a file instead.`
+  - A result over 64 MB (`MAX_RESULT_BYTES`, so it fits back through the socket) is refused with
+    `Result is <n> MB, over the 64 MB limit. Use format jpeg or webp, or a smaller size.`
 - Description, first sentence: `Resize, crop, convert or measure an image inside the Figma plugin panel — a Figma file must be open with the relay plugin, and only PNG, JPEG and WebP (plus GIF's first frame) can be read.`
 
 - [ ] **Step 1: Write the failing tests.**
-  - `image-source.test.ts`: `exactly one source is required`; `path outside the workspace is refused`
-    (`mkdtemp` dir); `over 25 MB is refused with both numbers`; `base64 decodes`.
-  - Schema (`schema.test.ts`): `maxSidePx above 8192 is refused`; `crop needs a positive size`.
+  - `image-size.test.ts`: header fixtures for PNG, JPEG, GIF and WebP (lossy, lossless,
+    extended) give the right size and format; `garbage returns null`.
+  - `image-source.test.ts`:
+    - `exactly one source is required`.
+    - `path outside the workspace is refused` (`mkdtemp` dir).
+    - `over 64 MB is refused with both numbers`.
+    - `a 12,000×10,000 PNG header (120 million pixels) is refused before it is sent`.
+    - `a 40,000 px wide header is refused`.
+    - `a 30,000×3,000 header is accepted` (90 million pixels).
+    - `base64 decodes`.
+  - Schema (`schema.test.ts`): `maxSidePx above 16384 is refused`; `crop needs a positive size`.
   - Plugin (`dispatcher.test.ts`): `process_image info asks the panel for image-info` (fake
     `post` captures the `ui-task`, then `settleUiTask` answers it).
   - Guard test: `process_image` is read-only and runs in every editor.
 - [ ] **Step 2: Run them and see them fail.**
-  - Run: `cd server && bun test src/image-source.test.ts src/schema.test.ts && cd ../plugin && bun test src/main/dispatcher.test.ts src/main/capabilities.guard.test.ts`
+  - Run: `cd server && bun test src/image-size.test.ts src/image-source.test.ts src/schema.test.ts && cd ../plugin && bun test src/main/dispatcher.test.ts src/main/capabilities.guard.test.ts`
   - Expected: FAIL, module not found and unknown request type.
 - [ ] **Step 3: Implement** the loader, schema, `rpcToArgs`, registration, the dispatcher case and
       the result.
@@ -244,6 +286,9 @@ Follow `.claude/skills/add-mcp-tool` for the wiring list.
       slot's leader with `hold-leader.mjs`, and calls tools through followers. The cases:
   - Shrink a 6,000×4,000 PNG to `maxSidePx: 2000` as WebP, and check the reported sizes.
   - Crop it, and check the result's size.
+  - A 14,000×7,000 PNG (98 million pixels) resized to `maxSidePx: 12000` succeeds, and the panel
+    stays connected.
+  - A 12,000×10,000 PNG is refused before it is sent, with both numbers.
   - `info` on a JPEG URL.
   - `output.path` writes inside the working directory and refuses a path outside it.
   - `process_image` works in FigJam and Slides.
