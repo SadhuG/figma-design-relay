@@ -38,6 +38,7 @@ import {
   type PrototypeContext,
 } from "./prototype";
 import { createSvg, type SvgPlacement } from "./svg";
+import { settleUiTask } from "./ui-tasks";
 import {
   applyNodeProperties,
   preflightNodeProperties,
@@ -2606,6 +2607,11 @@ const showNodes = async (nodeIds: unknown, select: boolean) => {
 };
 
 figma.ui.onmessage = async (message) => {
+  if (message.type === "ui-task-result") {
+    settleUiTask(message);
+    return;
+  }
+
   if (message.type === "ui-ready") {
     sendStatus();
     return;

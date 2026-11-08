@@ -1,0 +1,45 @@
+import { describe, expect, test } from "bun:test";
+import { clampCrop, sniffFormat, targetSize } from "./image-math";
+
+describe("targetSize", () => {
+  test("maxSidePx keeps the aspect ratio", () => {
+    expect(targetSize(6000, 4000, { maxSidePx: 2000 })).toEqual({ width: 2000, height: 1333 });
+  });
+  test("never upscales", () => {
+    expect(targetSize(800, 600, { maxSidePx: 2000 })).toEqual({ width: 800, height: 600 });
+  });
+  test("width alone derives height", () => {
+    expect(targetSize(1000, 500, { width: 400 })).toEqual({ width: 400, height: 200 });
+  });
+  test("height alone derives width and is at least 1", () => {
+    expect(targetSize(1000, 500, { height: 100 })).toEqual({ width: 200, height: 100 });
+    expect(targetSize(1000, 1, { maxSidePx: 10 }).height).toBe(1);
+  });
+});
+
+describe("clampCrop", () => {
+  test("clampCrop trims to the image", () => {
+    expect(clampCrop({ x: -10, y: 50, width: 200, height: 200 }, 100, 100)).toEqual({
+      x: 0,
+      y: 50,
+      width: 100,
+      height: 50,
+    });
+  });
+  test("clampCrop throws when nothing is left", () => {
+    expect(() => clampCrop({ x: 500, y: 0, width: 10, height: 10 }, 100, 100)).toThrow(
+      "Crop area is outside the image (100×100). Pass x, y, width, height inside it."
+    );
+  });
+});
+
+describe("sniffFormat", () => {
+  test("recognises magic bytes", () => {
+    expect(sniffFormat(Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0]))).toBe("png");
+    expect(sniffFormat(Uint8Array.from([0xff, 0xd8, 0xff, 0xe0]))).toBe("jpeg");
+    expect(sniffFormat(new TextEncoder().encode("GIF89a"))).toBe("gif");
+    expect(sniffFormat(new TextEncoder().encode("RIFF\0\0\0\0WEBPVP8 "))).toBe("webp");
+    expect(sniffFormat(new TextEncoder().encode("hello world!!"))).toBe("unknown");
+    expect(sniffFormat(new Uint8Array(0))).toBe("unknown");
+  });
+});
