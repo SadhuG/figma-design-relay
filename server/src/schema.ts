@@ -871,13 +871,19 @@ const imageSidePx = z.number().int().min(1).max(16384);
 const processImageOpFields = {
   maxSidePx: imageSidePx
     .optional()
-    .describe("Shrink so the longer side is at most this many px (1-16384). Never enlarges."),
+    .describe(
+      "Upper bound for the longer side in px (1-16384). The image fits inside every size given and keeps its proportions. Never enlarges."
+    ),
   width: imageSidePx
     .optional()
-    .describe("Target width in px (1-16384). Alone, it keeps the aspect ratio. Never enlarges."),
+    .describe(
+      "Upper bound for the width in px (1-16384). The image fits inside every size given and keeps its proportions. Never enlarges."
+    ),
   height: imageSidePx
     .optional()
-    .describe("Target height in px (1-16384). Alone, it keeps the aspect ratio. Never enlarges."),
+    .describe(
+      "Upper bound for the height in px (1-16384). The image fits inside every size given and keeps its proportions. Never enlarges."
+    ),
   crop: z
     .object({
       x: z.number().min(0),

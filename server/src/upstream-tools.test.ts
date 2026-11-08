@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { validateRpc } from "./schema.js";
@@ -316,6 +316,31 @@ describe("process_image", () => {
       expect(again.isError).toBe(true);
       expect(again.content[0].text).toContain("output.path");
       expect(again.content[0].text).toMatch(/new file name|delete/);
+    });
+
+    test("an existing output file is refused before the source is loaded", async () => {
+      await writeFile(path.join(dir, "taken.png"), "old");
+      const result = await call("process_image", {
+        source: { base64: pngBase64 },
+        output: { path: "taken.png" },
+      });
+      expect(result.isError).toBe(true);
+      expect(result.content[0].text).toContain("already exists");
+      expect(result.content[0].text).toMatch(/new file name|delete/);
+      expect(sent).toEqual([]);
+      expect((await readFile(path.join(dir, "taken.png"))).toString()).toBe("old");
+    });
+
+    test("an output path that is a folder is refused with an example file name", async () => {
+      await mkdir(path.join(dir, "out.png"));
+      const result = await call("process_image", {
+        source: { base64: pngBase64 },
+        output: { path: "out.png" },
+      });
+      expect(result.isError).toBe(true);
+      expect(result.content[0].text).toContain("must name a file");
+      expect(result.content[0].text).toContain("out/result.webp");
+      expect(sent).toEqual([]);
     });
 
     test("an extension that names no format is refused before loading, unless format is given", async () => {

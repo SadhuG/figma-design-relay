@@ -3,14 +3,22 @@ import path from "node:path";
 import { readImageSize } from "./image-size.js";
 import { resolveWorkspacePath } from "./workspace-path.js";
 
-/** Largest source file process_image reads, from any source kind. */
+/**
+ * Largest source file process_image reads, from any source kind.
+ * Keep in step with MAX_RESULT_BYTES in plugin/src/main/process-image.ts (no code is shared across packages).
+ */
 export const MAX_IMAGE_INPUT_BYTES = 64 * 1024 * 1024;
 export const MAX_SOURCE_SIDE_PX = 32_767;
 export const MAX_SOURCE_PIXELS = 100_000_000;
-/** Largest result; it travels back through the socket as base64. */
+/**
+ * Largest result; it travels back through the socket as base64.
+ * Keep in step with MAX_RESULT_BYTES in plugin/src/main/process-image.ts.
+ */
 export const MAX_RESULT_BYTES = 64 * 1024 * 1024;
 /** Largest result returned inline as an image block. */
 export const MAX_INLINE_RESULT_BYTES = 5 * 1024 * 1024;
+/** Longest side of an inline image block; larger images are refused by Anthropic's API. */
+export const MAX_INLINE_SIDE_PX = 8_000;
 
 export interface ImageSourceInput {
   path?: string;
@@ -56,14 +64,25 @@ export async function loadImageSource(
         `Image file not found: ${src.path}. Check the path, relative to ${deps.cwd}.`
       );
     });
-    if (!info.isFile()) throw new Error(`source.path is not a regular file: ${src.path}`);
+    if (!info.isFile()) {
+      throw new Error(
+        `source.path is not a regular file: ${src.path}. Pass an image file, not a folder.`
+      );
+    }
     tooBigCheck(info.size);
     bytes = await deps.readFile(resolved);
   } else if (src.url !== undefined) {
     if (!/^https?:\/\//i.test(src.url)) {
       throw new Error("source.url must start with http:// or https://. Use source.path for files.");
     }
-    bytes = await deps.fetchImage(src.url);
+    try {
+      bytes = await deps.fetchImage(src.url);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      throw new Error(
+        `${message}. Download it into the working directory and pass source.path instead (up to ${MAX_IMAGE_INPUT_BYTES / (1024 * 1024)} MB).`
+      );
+    }
   } else {
     const encoded = src.base64!.replace(/^data:[^,]*;base64,/i, "");
     tooBigCheck(Math.floor((encoded.length * 3) / 4));
@@ -84,10 +103,17 @@ export async function loadImageSource(
     pixels > MAX_SOURCE_PIXELS
   ) {
     throw new Error(
-      `This image is ${size.width}×${size.height} px (${Number((pixels / 1_000_000).toFixed(1))} million pixels). process_image handles up to 32,767 px on a side and 100 million pixels.`
+      `This image is ${size.width}×${size.height} px (${millions(pixels)} million pixels). process_image handles up to 32,767 px on a side and 100 million pixels. Shrink it in an image editor first, or pass a smaller source.`
     );
   }
   return { bytes, ...size };
+}
+
+/** Millions of pixels to one decimal; rounded up when over the limit so it never reads as 100.0. */
+function millions(pixels: number): number {
+  return pixels > MAX_SOURCE_PIXELS
+    ? Math.ceil(pixels / 100_000) / 10
+    : Number((pixels / 1_000_000).toFixed(1));
 }
 
 function tooBigCheck(size: number): void {
@@ -196,9 +222,15 @@ export function readProcessResult(
       `Result is ${mb(summary.bytes)} MB, over the 64 MB limit. Use format jpeg or webp, or a smaller size.`
     );
   }
-  if (inline && summary.bytes > MAX_INLINE_RESULT_BYTES) {
+  if (inline && Math.max(summary.width, summary.height) > MAX_INLINE_SIDE_PX) {
     throw new Error(
-      `Result is ${mb(summary.bytes)} MB. Pass output.path to save it as a file instead.`
+      `Result is ${summary.width}×${summary.height} px; inline images are limited to 8,000 px on a side. Pass output.path to save it as a file, or a smaller maxSidePx.`
+    );
+  }
+  // The 5 MB cap counts the base64 text, which is what the agent actually receives.
+  if (inline && base64.length > MAX_INLINE_RESULT_BYTES) {
+    throw new Error(
+      `Result is ${mb(base64.length)} MB. Pass output.path to save it as a file instead.`
     );
   }
   return { summary, base64, mimeType: MIME[summary.format] ?? "image/png" };

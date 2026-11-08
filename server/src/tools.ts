@@ -761,7 +761,7 @@ export function registerTools(server: McpServer, node: Node, port: number): void
 
   server.tool(
     "process_image",
-    "Resize, crop, convert or measure an image inside the Figma plugin panel — a Figma file must be open with the relay plugin, and only PNG, JPEG and WebP (plus GIF's first frame) can be read. The source is one of a file path inside the MCP server working directory, an http(s) URL (up to 32 MB) or base64 / a data URI, up to 64 MB, 32,767 px on a side and 100 million pixels. Crop (in source pixels) runs first, then resize (maxSidePx, or width and/or height, which keep the aspect ratio and never enlarge); results are limited to 16,384 px on a side and 100 million pixels. format (png, jpeg, webp) and quality (0.1-1, jpeg and webp) apply to the final encode; format defaults to output.path's extension. Pass info: true, or no changes, to get the size and format only. Returns { width, height, format, bytes, original } and either the image (up to 5 MB) or, with output.path inside the working directory, savedTo (an existing file is never overwritten). When multiple files are connected, specify fileKey.",
+    "Resize, crop, convert or measure an image inside the Figma plugin panel — a Figma file must be open with the relay plugin, and only PNG, JPEG and WebP (plus GIF's first frame) can be read. The source is one of a file path inside the MCP server working directory, an http(s) URL (up to 32 MB) or base64 / a data URI, up to 64 MB, 32,767 px on a side and 100 million pixels. Crop (in source pixels) runs first, then resize: maxSidePx, width and height are upper bounds, and the image fits inside every one given, keeps its proportions and is never enlarged; results are limited to 16,384 px on a side and 100 million pixels. format (png, jpeg, webp) and quality (0.1-1, jpeg and webp) apply to the final encode; format defaults to output.path's extension. Pass info: true, or no changes, to get the size and format only. Returns { width, height, format, bytes, original } and either the image (up to 5 MB and 8,000 px on a side) or, with output.path inside the working directory, savedTo (an existing file is never overwritten). When multiple files are connected, specify fileKey.",
     processImageInput.shape,
     async (args): Promise<ToolResult> => {
       const parsed = parseToolInput(processImageInput, args);
@@ -773,6 +773,7 @@ export function registerTools(server: McpServer, node: Node, port: number): void
         const outputPath = output
           ? await resolveAndValidateOutputPath(output.path, workspaceRoot, "output.path")
           : undefined;
+        if (outputPath !== undefined) await assertOutputPathFree(outputPath, "output.path");
         const image = await loadImageSource(source, {
           cwd: workspaceRoot,
           fetchImage: fetchImageBytes,
@@ -1570,6 +1571,23 @@ function resolveAndValidateOutputPath(
   label = "outputPath"
 ): Promise<string> {
   return resolveWorkspacePath(workspaceRoot, outputPath, label);
+}
+
+/**
+ * Refuses an output path that already holds a file or folder, before any work is done.
+ * The `wx` write stays the final guard against a race.
+ */
+async function assertOutputPathFree(outputPath: string, label: string): Promise<void> {
+  const existing = await stat(outputPath).catch(() => undefined);
+  if (!existing) return;
+  if (existing.isDirectory()) {
+    throw new Error(
+      `${label} must name a file, such as out/result.webp; ${outputPath} is a folder.`
+    );
+  }
+  throw new Error(
+    `File already exists at ${label}: ${outputPath}. Choose a new file name or delete the old file first.`
+  );
 }
 
 /**

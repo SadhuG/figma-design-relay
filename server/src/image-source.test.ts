@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import {
@@ -109,6 +109,58 @@ describe("loadImageSource", () => {
     );
   });
 
+  test("an over-limit pixel count never reads as exactly 100 million, and says what to do", async () => {
+    const b64 = Buffer.from(png(10_001, 10_000)).toString("base64");
+    await expect(loadImageSource({ base64: b64 }, deps())).rejects.toThrow(
+      "This image is 10001×10000 px (100.1 million pixels). process_image handles up to 32,767 px on a side and 100 million pixels. Shrink it in an image editor first, or pass a smaller source."
+    );
+  });
+
+  test("a URL download error keeps its message and adds the path fallback", async () => {
+    const error = await loadImageSource(
+      { url: "https://x/y.png" },
+      {
+        ...deps(),
+        fetchImage: async () => {
+          throw new Error("Download failed: HTTP 403");
+        },
+      }
+    ).catch((e: Error) => e);
+    expect((error as Error).message).toBe(
+      "Download failed: HTTP 403. Download it into the working directory and pass source.path instead (up to 64 MB)."
+    );
+  });
+
+  test("a folder as source.path says to pass a file", async () => {
+    await mkdir(path.join(root, "folder"));
+    await expect(loadImageSource({ path: "folder" }, deps())).rejects.toThrow(
+      /not a regular file.*pass an image file/i
+    );
+  });
+
+  test("a file over 64 MB is refused from its size, before it is read", async () => {
+    await writeFile(path.join(root, "big.bin"), Buffer.alloc(MAX_IMAGE_INPUT_BYTES + 1));
+    let read = false;
+    const error = await loadImageSource(
+      { path: "big.bin" },
+      {
+        ...deps(),
+        readFile: async () => {
+          read = true;
+          return new Uint8Array();
+        },
+      }
+    ).catch((e: Error) => e);
+    expect((error as Error).message).toContain("64 MB");
+    expect(read).toBe(false);
+  });
+
+  test("a base64 string over the cap is refused from its length, without decoding", async () => {
+    const encoded = "A".repeat(Math.ceil(((MAX_IMAGE_INPUT_BYTES + 1) * 4) / 3) + 4);
+    const error = await loadImageSource({ base64: encoded }, deps()).catch((e: Error) => e);
+    expect((error as Error).message).toContain("over the 64 MB limit");
+  });
+
   test("a 40,000 px wide header is refused", async () => {
     const b64 = Buffer.from(png(40_000, 100)).toString("base64");
     await expect(loadImageSource({ base64: b64 }, deps())).rejects.toThrow(/40000×100 px/);
@@ -159,15 +211,25 @@ describe("readProcessResult", () => {
     const r = readProcessResult({ ...facts, bytes: 10, original: { ...facts, bytes: 10 } }, true);
     expect(r.base64).toBeUndefined();
   });
-  test("an inline image over 5 MB is refused, a saved one is not", () => {
+  test("an inline image over 5 MB of base64 is refused, a saved one is not", () => {
+    const base64 = "A".repeat(6 * 1024 * 1024);
+    const data = { ...facts, bytes: 4_500_000, base64, original: { ...facts, bytes: 1 } };
+    expect(() => readProcessResult(data, true)).toThrow(
+      "Result is 6.0 MB. Pass output.path to save it as a file instead."
+    );
+    expect(readProcessResult(data, false).base64).toBe(base64);
+  });
+  test("an inline image over 8,000 px on a side is refused with the next step", () => {
     const data = {
-      ...facts,
-      bytes: 6 * 1024 * 1024,
+      width: 8001,
+      height: 100,
+      format: "png",
+      bytes: 10,
       base64: "AAAA",
       original: { ...facts, bytes: 1 },
     };
     expect(() => readProcessResult(data, true)).toThrow(
-      "Result is 6.0 MB. Pass output.path to save it as a file instead."
+      "Result is 8001×100 px; inline images are limited to 8,000 px on a side. Pass output.path to save it as a file, or a smaller maxSidePx."
     );
     expect(readProcessResult(data, false).base64).toBe("AAAA");
   });
