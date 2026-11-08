@@ -1,0 +1,1934 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Relay reliability and speed: requirements · Figma Design Relay</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link
+      href="https://fonts.googleapis.com/css2?family=M+PLUS+1+Code:wght@400;500&family=Zen+Kaku+Gothic+New:wght@400;500;700&display=swap"
+      rel="stylesheet"
+    />
+    <style>
+      :root {
+        --paper: #f7f4ee;
+        --well: #ede7db;
+        --raised: #fff;
+        --ink: #1a1a1a;
+        --muted: #635c4e;
+        --sun: #bc002d;
+        --set: #7a7364;
+        --line: #dcd4c4;
+        --ok: #446c33;
+        --ui: "Zen Kaku Gothic New", system-ui, sans-serif;
+        --mono: "M PLUS 1 Code", ui-monospace, Consolas, monospace;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html {
+        scroll-behavior: smooth;
+      }
+      body {
+        margin: 0;
+        background: var(--paper);
+        color: var(--ink);
+        font: 400 16px/1.65 var(--ui);
+      }
+      .wrap {
+        max-width: 1180px;
+        margin: 0 auto;
+        padding: 64px 32px 96px;
+        display: grid;
+        grid-template-columns: 220px 1fr;
+        gap: 56px;
+      }
+      nav {
+        position: sticky;
+        top: 32px;
+        align-self: start;
+        font-size: 13px;
+      }
+      nav b {
+        font: 500 11px var(--mono);
+        letter-spacing: 0.14em;
+        text-transform: uppercase;
+        color: var(--sun);
+      }
+      nav a {
+        display: block;
+        color: var(--muted);
+        text-decoration: none;
+        padding: 4px 0;
+        border-left: 2px solid var(--line);
+        padding-left: 12px;
+      }
+      nav a:hover {
+        color: var(--ink);
+        border-color: var(--sun);
+      }
+      .hero {
+        position: relative;
+        border-bottom: 2px solid var(--ink);
+        padding-bottom: 36px;
+        margin-bottom: 40px;
+      }
+      .sun {
+        position: absolute;
+        right: 0;
+        bottom: -2px;
+        width: 150px;
+        height: 75px;
+        border-radius: 150px 150px 0 0;
+        background: var(--sun);
+      }
+      .eyebrow {
+        font: 500 12px var(--mono);
+        letter-spacing: 0.14em;
+        text-transform: uppercase;
+        color: var(--sun);
+      }
+      h1 {
+        font-size: 42px;
+        line-height: 1.1;
+        margin: 12px 0;
+        max-width: 640px;
+      }
+      .hero p {
+        color: var(--muted);
+        max-width: 620px;
+        margin: 0;
+      }
+      .map {
+        background: var(--raised);
+        border: 1px solid var(--line);
+        padding: 24px 24px 0;
+        margin: 0 0 8px;
+      }
+      .map h4 {
+        margin: 0 0 4px;
+        font-size: 15px;
+      }
+      .map .k {
+        font: 400 12px var(--mono);
+        color: var(--set);
+        margin: 0 0 18px;
+      }
+      .cols {
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        border-top: 2px solid var(--ink);
+      }
+      .col {
+        padding: 16px 12px 16px 0;
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+      }
+      .dots {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        align-content: flex-start;
+        min-height: 120px;
+      }
+      .dot {
+        font: 500 10px/1 var(--mono);
+        padding: 7px 7px;
+        color: var(--paper);
+        background: var(--ink);
+        text-decoration: none;
+        border-radius: 999px;
+      }
+      .d-must {
+        background: var(--sun);
+      }
+      .d-should {
+        background: var(--ink);
+      }
+      .d-could {
+        background: transparent;
+        color: var(--set);
+        box-shadow: inset 0 0 0 1px var(--set);
+      }
+      .colfoot {
+        margin-top: 14px;
+        font-size: 13px;
+      }
+      .colfoot b {
+        display: block;
+      }
+      .colfoot span {
+        color: var(--muted);
+      }
+      .legend {
+        display: flex;
+        gap: 18px;
+        font: 400 12px var(--mono);
+        color: var(--set);
+        padding: 12px 0;
+        border-top: 1px solid var(--line);
+      }
+      .legend i {
+        display: inline-block;
+        width: 10px;
+        height: 10px;
+        border-radius: 50%;
+        margin-right: 6px;
+        vertical-align: -1px;
+      }
+      h2 {
+        font-size: 26px;
+        margin: 64px 0 16px;
+        padding-top: 12px;
+        border-top: 1px solid var(--line);
+      }
+      h3.plain {
+        font-size: 18px;
+        margin: 28px 0 8px;
+      }
+      p,
+      li {
+        max-width: 760px;
+      }
+      ul,
+      ol {
+        padding-left: 22px;
+      }
+      li {
+        margin: 4px 0;
+      }
+      code {
+        font: 500 0.86em var(--mono);
+        background: var(--well);
+        padding: 1px 5px;
+      }
+      a {
+        color: var(--sun);
+      }
+      table {
+        border-collapse: collapse;
+        width: 100%;
+        margin: 12px 0 20px;
+        font-size: 14px;
+        background: var(--raised);
+      }
+      th {
+        text-align: left;
+        font: 500 11px var(--mono);
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: var(--set);
+        border-bottom: 2px solid var(--ink);
+        padding: 10px 12px;
+      }
+      td {
+        border-bottom: 1px solid var(--line);
+        padding: 9px 12px;
+        vertical-align: top;
+      }
+      .n {
+        text-align: right;
+        font-family: var(--mono);
+      }
+      .req {
+        background: var(--raised);
+        border: 1px solid var(--line);
+        border-left: 5px solid var(--ink);
+        padding: 22px 26px 10px;
+        margin: 18px 0;
+      }
+      .req.p-must {
+        border-left-color: var(--sun);
+      }
+      .req.p-could {
+        border-left-color: var(--line);
+      }
+      .req header {
+        margin-bottom: 10px;
+      }
+      .rid {
+        font: 500 12px var(--mono);
+        color: var(--sun);
+        letter-spacing: 0.06em;
+      }
+      .req h3 {
+        margin: 2px 0 10px;
+        font-size: 19px;
+      }
+      .chips {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+      }
+      .chip {
+        font: 400 11px var(--mono);
+        border: 1px solid var(--line);
+        padding: 2px 8px;
+        color: var(--muted);
+      }
+      .chip.rel {
+        background: var(--ink);
+        color: var(--paper);
+        border-color: var(--ink);
+      }
+      .p-must .chip.prio {
+        background: var(--sun);
+        color: var(--paper);
+        border-color: var(--sun);
+      }
+      .lab span {
+        display: inline-block;
+        font: 500 10px var(--mono);
+        letter-spacing: 0.12em;
+        text-transform: uppercase;
+        margin-right: 10px;
+        color: var(--set);
+      }
+      .lab-acceptance {
+        background: var(--well);
+        padding: 10px 14px;
+        max-width: none;
+      }
+      .lab-acceptance span {
+        color: var(--ok);
+      }
+      footer {
+        margin-top: 64px;
+        border-top: 1px solid var(--line);
+        padding-top: 14px;
+        font: 400 12px var(--mono);
+        color: var(--set);
+      }
+      @media (max-width: 900px) {
+        .wrap {
+          grid-template-columns: 1fr;
+        }
+        nav {
+          position: static;
+        }
+        .cols {
+          grid-template-columns: 1fr 1fr;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <nav>
+        <b>Contents</b><a href="#1-purpose-and-scope">1. Purpose and scope</a
+        ><a href="#2-cross-cutting-requirements">2. Cross-cutting requirements</a
+        ><a href="#3-agent-guidance-guide">3. Agent guidance (GUIDE)</a
+        ><a href="#4-script-running-script">4. Script running (SCRIPT)</a
+        ><a href="#5-script-jobs-job">5. Script jobs (JOB)</a
+        ><a href="#6-screenshots-and-reads-vis">6. Screenshots and reads (VIS)</a
+        ><a href="#7-files-and-connection-file">7. Files and connection (FILE)</a
+        ><a href="#8-images-img">8. Images (IMG)</a
+        ><a href="#9-canvas-helpers-canvas">9. Canvas helpers (CANVAS)</a
+        ><a href="#10-capabilities-import-observability-setup"
+          >10. Capabilities, import, observability, setup</a
+        ><a href="#11-releases">11. Releases</a><a href="#12-traceability">12. Traceability</a
+        ><a href="#13-open-questions">13. Open questions</a>
+      </nav>
+      <main>
+        <div class="hero">
+          <div class="eyebrow">Figma Design Relay · Spec · Requirements</div>
+          <h1>Relay reliability and speed: requirements</h1>
+          <p>
+            35 requirements built from the reliability backlog and the agent-experience suggestions,
+            each with the evidence behind it and the checks that decide it is done.
+          </p>
+          <div class="sun" aria-hidden="true"></div>
+        </div>
+        <section class="map">
+          <h4>Every requirement, by release</h4>
+          <p class="k">
+            35 requirements · 16 Must · 14 Should · 5 Could · click a dot to jump to it
+          </p>
+          <div class="cols">
+            <div class="col">
+              <div class="dots">
+                <a
+                  class="dot d-must"
+                  href="#R-GUIDE-01"
+                  title="R-GUIDE-01 · Script guidance that prevents slow scripts (Must)"
+                  >GUIDE-01</a
+                ><a
+                  class="dot d-must"
+                  href="#R-GUIDE-02"
+                  title="R-GUIDE-02 · Rules sent to every agent on connect (Must)"
+                  >GUIDE-02</a
+                ><a
+                  class="dot d-must"
+                  href="#R-GUIDE-03"
+                  title="R-GUIDE-03 · Script errors that say what to do (Must)"
+                  >GUIDE-03</a
+                ><a
+                  class="dot d-must"
+                  href="#R-SCRIPT-01"
+                  title="R-SCRIPT-01 · Timeout message that prevents duplicates (Must)"
+                  >SCRIPT-01</a
+                ><a
+                  class="dot d-must"
+                  href="#R-SCRIPT-02"
+                  title="R-SCRIPT-02 · Each script is one undo step (Must)"
+                  >SCRIPT-02</a
+                ><a
+                  class="dot d-must"
+                  href="#R-FILE-01"
+                  title="R-FILE-01 · Find the right file even with an unknown key (Must)"
+                  >FILE-01</a
+                ><a
+                  class="dot d-must"
+                  href="#R-FILE-02"
+                  title="R-FILE-02 · Retry transient Figma upload failures (Must)"
+                  >FILE-02</a
+                ><a
+                  class="dot d-should"
+                  href="#R-GUIDE-04"
+                  title="R-GUIDE-04 · One agent guide in the repo (Should)"
+                  >GUIDE-04</a
+                ><a
+                  class="dot d-should"
+                  href="#R-FILE-03"
+                  title="R-FILE-03 · Versions shown in `list_files` (Should)"
+                  >FILE-03</a
+                ><a
+                  class="dot d-should"
+                  href="#R-ENV-01"
+                  title="R-ENV-01 · Image tools on this PC (Should)"
+                  >ENV-01</a
+                ><a
+                  class="dot d-could"
+                  href="#R-ENV-02"
+                  title="R-ENV-02 · Does a minimised Figma slow scripts? (Could)"
+                  >ENV-02</a
+                >
+              </div>
+              <div class="colfoot"><b>Release 1</b><span>Quick wins · 11</span></div>
+            </div>
+            <div class="col">
+              <div class="dots">
+                <a
+                  class="dot d-must"
+                  href="#R-VIS-01"
+                  title="R-VIS-01 · Screenshots come back as images (Must)"
+                  >VIS-01</a
+                ><a
+                  class="dot d-must"
+                  href="#R-FILE-04"
+                  title="R-FILE-04 · A file key that survives restarts (Must)"
+                  >FILE-04</a
+                ><a
+                  class="dot d-should"
+                  href="#R-SCRIPT-03"
+                  title="R-SCRIPT-03 · Fonts loaded before the script starts (Should)"
+                  >SCRIPT-03</a
+                ><a
+                  class="dot d-should"
+                  href="#R-VIS-03"
+                  title="R-VIS-03 · Layout check without a screenshot (Should)"
+                  >VIS-03</a
+                ><a
+                  class="dot d-should"
+                  href="#R-CANVAS-03"
+                  title="R-CANVAS-03 · Remembered font list (Should)"
+                  >CANVAS-03</a
+                >
+              </div>
+              <div class="colfoot"><b>Release 2</b><span>Daily friction · 5</span></div>
+            </div>
+            <div class="col">
+              <div class="dots">
+                <a
+                  class="dot d-must"
+                  href="#R-JOB-01"
+                  title="R-JOB-01 · Every script is a job, and a timeout is not a failure (Must)"
+                  >JOB-01</a
+                ><a
+                  class="dot d-must"
+                  href="#R-JOB-02"
+                  title="R-JOB-02 · Check a job and fetch its result (Must)"
+                  >JOB-02</a
+                ><a
+                  class="dot d-must"
+                  href="#R-JOB-03"
+                  title="R-JOB-03 · The same request never runs twice (Must)"
+                  >JOB-03</a
+                ><a class="dot d-must" href="#R-JOB-04" title="R-JOB-04 · Cancel a job (Must)"
+                  >JOB-04</a
+                ><a
+                  class="dot d-must"
+                  href="#R-JOB-07"
+                  title="R-JOB-07 · One script at a time per file (Must)"
+                  >JOB-07</a
+                ><a
+                  class="dot d-must"
+                  href="#R-JOB-08"
+                  title="R-JOB-08 · Jobs survive restarts honestly (Must)"
+                  >JOB-08</a
+                ><a
+                  class="dot d-must"
+                  href="#R-OPS-02"
+                  title="R-OPS-02 · Live checks for the new paths (Must)"
+                  >OPS-02</a
+                ><a
+                  class="dot d-should"
+                  href="#R-JOB-05"
+                  title="R-JOB-05 · Progress keeps a healthy job alive (Should)"
+                  >JOB-05</a
+                ><a
+                  class="dot d-should"
+                  href="#R-JOB-06"
+                  title="R-JOB-06 · What a job changed (Should)"
+                  >JOB-06</a
+                >
+              </div>
+              <div class="colfoot"><b>Release 3</b><span>Script jobs · 9</span></div>
+            </div>
+            <div class="col">
+              <div class="dots">
+                <a
+                  class="dot d-should"
+                  href="#R-VIS-02"
+                  title="R-VIS-02 · Large reads in pages (Should)"
+                  >VIS-02</a
+                ><a
+                  class="dot d-should"
+                  href="#R-IMG-01"
+                  title="R-IMG-01 · Upload each image once per file (Should)"
+                  >IMG-01</a
+                ><a
+                  class="dot d-should"
+                  href="#R-IMG-02"
+                  title="R-IMG-02 · Fill an existing layer with an image (Should)"
+                  >IMG-02</a
+                ><a
+                  class="dot d-should"
+                  href="#R-IMG-03"
+                  title="R-IMG-03 · Size check and downscale before upload (Should)"
+                  >IMG-03</a
+                ><a
+                  class="dot d-should"
+                  href="#R-CAP-01"
+                  title="R-CAP-01 · Plan limits known before editing (Should)"
+                  >CAP-01</a
+                ><a
+                  class="dot d-should"
+                  href="#R-OPS-01"
+                  title="R-OPS-01 · Reliability panel on the dashboard (Should)"
+                  >OPS-01</a
+                ><a
+                  class="dot d-could"
+                  href="#R-SCRIPT-04"
+                  title="R-SCRIPT-04 · Saved helper library per file (Could)"
+                  >SCRIPT-04</a
+                ><a
+                  class="dot d-could"
+                  href="#R-CANVAS-01"
+                  title="R-CANVAS-01 · Find free space on a page (Could)"
+                  >CANVAS-01</a
+                ><a
+                  class="dot d-could"
+                  href="#R-CANVAS-02"
+                  title="R-CANVAS-02 · Project notes kept in the file (Could)"
+                  >CANVAS-02</a
+                ><a
+                  class="dot d-could"
+                  href="#R-CAP-02"
+                  title="R-CAP-02 · HTML import fidelity (Could)"
+                  >CAP-02</a
+                >
+              </div>
+              <div class="colfoot"><b>Release 4</b><span>Polish · 10</span></div>
+            </div>
+          </div>
+          <div class="legend">
+            <span><i style="background: var(--sun)"></i>Must</span
+            ><span><i style="background: var(--ink)"></i>Should</span
+            ><span><i style="box-shadow: inset 0 0 0 1px var(--set)"></i>Could</span>
+          </div>
+        </section>
+        <p>
+          Date: 2026-11-02 · Baseline: <code>main</code> at <code>8dda8db</code> (v0.11.1) · Status:
+          draft for review
+        </p>
+        <h2 id="1-purpose-and-scope">1. Purpose and scope</h2>
+        <p>
+          This turns the
+          <a href="2026-11-02-relay-reliability-backlog.html">reliability backlog</a> (items A1–A6,
+          B1–B6, C1–C8) and the agent-experience suggestions (D1–D8) into testable requirements. It
+          says <strong>what</strong> the relay must do and how we will know it does it. It does not
+          fix the implementation; each release gets its own folder plan (<code
+            >docs/superpowers/plans/…/00-overview.md</code
+          >
+          plus phase files).
+        </p>
+        <p>
+          <strong>In scope:</strong> the MCP server (<code>server/</code>), the Figma plugin
+          (<code>plugin/</code>), the dashboard, the agent guidance the relay ships, the smoke
+          harness, and setup on this PC.
+        </p>
+        <p>
+          <strong>Out of scope:</strong> Figma's own limits (plan limits, no plugin rollback,
+          <code>figma.fileKey</code> being private-plugin only), the upstream Bridge package, and
+          agent-side tooling outside this repo.
+        </p>
+        <h3 class="plain">Sources and evidence</h3>
+        <p>
+          Numbers come from about 3,300 recorded relay calls in past Claude sessions, counted by
+          Claude and by Codex (GPT-6.1-Sol). Codex's deduplicated totals are used where both
+          counted.
+        </p>
+        <table>
+          <thead>
+            <tr>
+              <th>Evidence</th>
+              <th class="n">Count</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Replies too large to read (176 screenshots)</td>
+              <td class="n">196</td>
+            </tr>
+            <tr>
+              <td><code>run_script</code> timed out after 3 minutes</td>
+              <td class="n">65</td>
+            </tr>
+            <tr>
+              <td>Connection or wrong-file errors</td>
+              <td class="n">61</td>
+            </tr>
+            <tr>
+              <td>Python commands failed (now fixed)</td>
+              <td class="n">34</td>
+            </tr>
+            <tr>
+              <td>Agents cleaning up duplicate frames</td>
+              <td class="n">29</td>
+            </tr>
+            <tr>
+              <td>"Unable to establish connection to Figma"</td>
+              <td class="n">23</td>
+            </tr>
+            <tr>
+              <td>Confusing script errors (4 kinds)</td>
+              <td class="n">24</td>
+            </tr>
+            <tr>
+              <td>Screenshot calls in total</td>
+              <td class="n">~780</td>
+            </tr>
+          </tbody>
+        </table>
+        <h3 class="plain">How to read a requirement</h3>
+        <p>
+          Each requirement has an ID (<code>R-&lt;AREA&gt;-NN</code>), a
+          <strong>release</strong> (1–4, see §11), a <strong>priority</strong> (Must, Should,
+          Could), its <strong>source</strong> (backlog item and who proposed it), the
+          <strong>problem</strong> it answers, the <strong>requirement</strong> itself ("must"
+          statements), and <strong>acceptance</strong> checks that decide it is done. Defaults
+          written as <em>(default N, tunable)</em> are starting values to confirm in the release
+          plan.
+        </p>
+        <p>
+          Areas: GUIDE agent guidance · SCRIPT script running · JOB script jobs · VIS screenshots
+          and reads · FILE files and connection · IMG images · CANVAS canvas helpers · CAP
+          capabilities and import · OPS observability and testing · ENV this PC.
+        </p>
+        <h2 id="2-cross-cutting-requirements">2. Cross-cutting requirements</h2>
+        <p>These apply to every requirement below.</p>
+        <ul>
+          <li>
+            <strong>R-X-01 Compatibility.</strong> An existing call that is valid today must keep
+            working with the same result shape. New behaviour is opt-in or additive. A tool's name
+            never changes.
+          </li>
+          <li>
+            <strong>R-X-02 Follower parity.</strong> Every new tool and parameter must work the same
+            through a follower (HTTP <code>/rpc</code>) as on the leader. Each release's live check
+            includes one follower call per new path.
+          </li>
+          <li>
+            <strong>R-X-03 Editors.</strong> Each new tool declares where it runs (design, FigJam,
+            Slides, Dev Mode) in <code>plugin/src/main/capabilities.ts</code>, and refuses elsewhere
+            with an error that says where it works.
+          </li>
+          <li>
+            <strong>R-X-04 Security.</strong> The leader stays bound to <code>127.0.0.1</code>. No
+            new network access in the plugin manifest. Any file the relay writes stays inside the
+            working directory (<code>workspace-path.ts</code>). Stored helper code and notes are
+            data in the user's own file; the relay never fetches code.
+          </li>
+          <li>
+            <strong>R-X-05 Descriptions and errors.</strong> A tool's first sentence says where it
+            is narrower than Figma's own server. Every error says what to do next.
+          </li>
+          <li>
+            <strong>R-X-06 Overhead.</strong> Tracking added for jobs, queueing or caching must add
+            no more than 10 ms to a quick call (median, measured on the dashboard).
+          </li>
+          <li>
+            <strong>R-X-07 Tests and live checks.</strong> Test-first for new behaviour. Each
+            release passes the <code>live-figma-check</code> skill in every affected editor before
+            its PR, and the GPT-6.1-Sol review gate.
+          </li>
+          <li>
+            <strong>R-X-08 Docs.</strong> Each release updates the README tool list,
+            <code>docs/reference/</code>, the CHANGELOG, CLAUDE.md's drifting facts, and the agent
+            guide (R-GUIDE-04), and bumps the version.
+          </li>
+        </ul>
+        <h2 id="3-agent-guidance-guide">3. Agent guidance (GUIDE)</h2>
+        <article class="req p-must" id="R-GUIDE-01">
+          <header>
+            <span class="rid">R-GUIDE-01</span>
+            <h3>Script guidance that prevents slow scripts</h3>
+            <div class="chips">
+              <span class="chip rel">Release 1</span><span class="chip prio">Must</span
+              ><span class="chip">Backlog A1</span><span class="chip">both</span>
+            </div>
+          </header>
+          <p class="lab lab-problem">
+            <span>Problem</span>Script length does not predict timeouts (138 to 10,029 characters
+            timed out; 25,704 succeeded). The timed-out scripts waited on Figma inside loops and
+            loaded fonts once per text segment. The current <code>run_script</code> text tells
+            agents to load fonts per segment and only says the relay "times out after 3 minutes".
+          </p>
+          <p class="lab lab-requirement"><span>Requirement</span></p>
+          <ul>
+            <li>
+              The <code>run_script</code> description must state that a script still runs in Figma
+              after the relay stops waiting, and that the agent must inspect the file (or the job,
+              once R-JOB-02 ships) before re-running.
+            </li>
+            <li>
+              It must tell agents to collect every font a script needs, dedupe the list, and load it
+              once before any edits, using <code>Promise.all</code>.
+            </li>
+            <li>
+              It must tell agents not to <code>await</code> once per item in loops over many nodes;
+              batch lookups first.
+            </li>
+            <li>
+              It must point web images at <code>create_image</code>, since
+              <code>figma.createImageAsync(url)</code> is blocked.
+            </li>
+            <li>It must stay within the description's current length, give or take 15%.</li>
+          </ul>
+          <p class="lab lab-acceptance">
+            <span>Acceptance</span>A schema test asserts the four rules appear. In a live check, a
+            300-text-node restyle script written to the new guidance finishes in under 30 s.
+          </p>
+        </article>
+        <article class="req p-must" id="R-GUIDE-02">
+          <header>
+            <span class="rid">R-GUIDE-02</span>
+            <h3>Rules sent to every agent on connect</h3>
+            <div class="chips">
+              <span class="chip rel">Release 1</span><span class="chip prio">Must</span
+              ><span class="chip">Suggestion D1</span><span class="chip">Claude</span>
+            </div>
+          </header>
+          <p class="lab lab-problem">
+            <span>Problem</span>The relay sends no MCP server instructions
+            (<code>server/src/index.ts</code>). Agents in new projects relearn the same gotchas,
+            which today live only in scattered memory notes.
+          </p>
+          <p class="lab lab-requirement"><span>Requirement</span></p>
+          <ul>
+            <li>
+              The MCP server must send an <code>instructions</code> text at connection, at most
+              2,500 characters.
+            </li>
+            <li>
+              It must cover: call <code>list_files</code> first; file keys can change (until
+              R-FILE-04); prefer dedicated tools over <code>run_script</code>; load fonts once;
+              check before re-running a timed-out script; save large screenshots to files (until
+              R-VIS-01); use <code>create_image</code> for web images; and a link to the agent guide
+              (R-GUIDE-04).
+            </li>
+            <li>The same text must be served by followers.</li>
+          </ul>
+          <p class="lab lab-acceptance">
+            <span>Acceptance</span>A test reads the server's <code>instructions</code> and checks
+            length and the listed rules. Live: a fresh Claude Code session shows the instructions
+            under the relay's MCP server entry.
+          </p>
+        </article>
+        <article class="req p-must" id="R-GUIDE-03">
+          <header>
+            <span class="rid">R-GUIDE-03</span>
+            <h3>Script errors that say what to do</h3>
+            <div class="chips">
+              <span class="chip rel">Release 1</span><span class="chip prio">Must</span
+              ><span class="chip">Backlog A3</span><span class="chip">both</span>
+            </div>
+          </header>
+          <p class="lab lab-problem">
+            <span>Problem</span>Agents spent turns decoding Figma messages:
+            <code>object is not extensible</code> (8), <code>Limited to 1 modes only</code> (6),
+            sync calls under <code>dynamic-page</code> (6), <code>allowedDomains</code> (4),
+            <code>Image is too large</code> (1).
+          </p>
+          <p class="lab lab-requirement">
+            <span>Requirement</span>When a script or tool fails with one of these messages, the
+            relay must keep Figma's original text and add one plain next step:
+          </p>
+          <table>
+            <thead>
+              <tr>
+                <th>Figma says</th>
+                <th>Relay adds</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><code>object is not extensible</code></td>
+                <td>
+                  That property does not exist on this layer type; check
+                  <code>node.type</code> (text has no padding).
+                </td>
+              </tr>
+              <tr>
+                <td><code>Limited to N modes only</code></td>
+                <td>
+                  The file's Figma plan allows N modes per collection. Use a second collection, or
+                  upgrade.
+                </td>
+              </tr>
+              <tr>
+                <td><code>Cannot call with documentAccess: dynamic-page</code></td>
+                <td>Use the <code>…Async</code> version named in the message.</td>
+              </tr>
+              <tr>
+                <td><code>does not satisfy the allowedDomains</code></td>
+                <td>
+                  Scripts cannot fetch web images. Call <code>create_image</code> with the URL
+                  instead.
+                </td>
+              </tr>
+              <tr>
+                <td><code>Image is too large</code></td>
+                <td>
+                  Figma's limit is 4096 px per side. Resize first, or let
+                  <code>create_image</code> downscale (R-IMG-03).
+                </td>
+              </tr>
+              <tr>
+                <td><code>unloaded font</code></td>
+                <td>
+                  Load that font first (named in the hint), or pass it in
+                  <code>fonts</code> (R-SCRIPT-03).
+                </td>
+              </tr>
+            </tbody>
+          </table>
+          <p>The table must live in one module, with a unit test per row.</p>
+          <p class="lab lab-acceptance">
+            <span>Acceptance</span>Unit tests per row; one live check that triggers
+            <code>not extensible</code>.
+          </p>
+        </article>
+        <article class="req p-should" id="R-GUIDE-04">
+          <header>
+            <span class="rid">R-GUIDE-04</span>
+            <h3>One agent guide in the repo</h3>
+            <div class="chips">
+              <span class="chip rel">Release 1</span><span class="chip prio">Should</span
+              ><span class="chip">Suggestion D-habits</span><span class="chip">Claude</span>
+            </div>
+          </header>
+          <p class="lab lab-problem">
+            <span>Problem</span>Proven workarounds (HTML import fixes, screenshot decoding, the
+            photo upload pattern, helper preludes) sit in project memories that other projects
+            cannot see.
+          </p>
+          <p class="lab lab-requirement">
+            <span>Requirement</span>A guide at <code>docs/guides/agent-guide.md</code> must collect
+            them, grouped by task (building layouts, text and fonts, images, screenshots, importing
+            HTML, variables and plans). Each tip is marked "still needed" or "fixed in vX.Y" and is
+            updated by every release that changes one.
+          </p>
+          <p class="lab lab-acceptance">
+            <span>Acceptance</span>The guide exists, R-GUIDE-02's instructions link to it, and every
+            tip from the memory notes listed in the backlog has an entry or a "dropped because"
+            line.
+          </p>
+        </article>
+        <h2 id="4-script-running-script">4. Script running (SCRIPT)</h2>
+        <article class="req p-must" id="R-SCRIPT-01">
+          <header>
+            <span class="rid">R-SCRIPT-01</span>
+            <h3>Timeout message that prevents duplicates</h3>
+            <div class="chips">
+              <span class="chip rel">Release 1</span><span class="chip prio">Must</span
+              ><span class="chip">Backlog A2</span><span class="chip">both</span>
+            </div>
+          </header>
+          <p class="lab lab-problem">
+            <span>Problem</span>"Request timed out (3 minutes)" reads as "failed". Agents re-ran
+            scripts, creating duplicates (29 recorded clean-ups).
+          </p>
+          <p class="lab lab-requirement">
+            <span>Requirement</span>A timed-out call's error must say: Figma may still be running
+            it; edits may continue to appear; inspect the result (ids the agent planned to create,
+            or the page) before retrying; and do not re-run the same script blindly. For
+            <code>run_script</code> it must include the request id. Once R-JOB-01 ships, this
+            message is replaced by the job response.
+          </p>
+          <p class="lab lab-acceptance">
+            <span>Acceptance</span>Bridge unit test with a fake socket that never answers asserts
+            the message, on the leader and through a follower.
+          </p>
+        </article>
+        <article class="req p-must" id="R-SCRIPT-02">
+          <header>
+            <span class="rid">R-SCRIPT-02</span>
+            <h3>Each script is one undo step</h3>
+            <div class="chips">
+              <span class="chip rel">Release 1</span><span class="chip prio">Must</span
+              ><span class="chip">Suggestion D2</span><span class="chip">Claude</span>
+            </div>
+          </header>
+          <p class="lab lab-problem">
+            <span>Problem</span>A wrong or half-finished script is cleaned up layer by layer. The
+            relay never calls <code>figma.commitUndo()</code>, so undo history follows Figma's
+            default grouping for a long-running plugin.
+          </p>
+          <p class="lab lab-requirement"><span>Requirement</span></p>
+          <ul>
+            <li>
+              The plugin must call <code>figma.commitUndo()</code> before and after every editing
+              tool call, so one Ctrl+Z (Cmd+Z) undoes exactly that call's changes, no more and no
+              less.
+            </li>
+            <li>Read-only tools must not create undo steps.</li>
+            <li>If a call fails part-way, the changes it made must still form one undo step.</li>
+          </ul>
+          <p class="lab lab-acceptance">
+            <span>Acceptance</span>Live check in a design file: run three scripts that each add a
+            frame; one undo removes only the third frame, a second undo only the second. Repeat with
+            a script that throws after adding a frame. Confirm in FigJam.
+          </p>
+        </article>
+        <article class="req p-should" id="R-SCRIPT-03">
+          <header>
+            <span class="rid">R-SCRIPT-03</span>
+            <h3>Fonts loaded before the script starts</h3>
+            <div class="chips">
+              <span class="chip rel">Release 2</span><span class="chip prio">Should</span
+              ><span class="chip">Backlog B3</span><span class="chip">Claude</span>
+            </div>
+          </header>
+          <p class="lab lab-requirement"><span>Requirement</span></p>
+          <ul>
+            <li>
+              <code>run_script</code> must accept an optional <code>fonts</code> list of
+              <code>{ family, style }</code> (at most 50).
+            </li>
+            <li>
+              The plugin must load them all in parallel before the code runs, and report which
+              failed with the closest available styles of that family (R-CANVAS-03).
+            </li>
+            <li>
+              A font that fails to load must stop the script before any edit, unless
+              <code>fontsOptional: true</code>.
+            </li>
+          </ul>
+          <p class="lab lab-acceptance">
+            <span>Acceptance</span>Unit tests for the schema and the failure report; a live script
+            that sets 200 text nodes with <code>fonts</code> passed runs with no in-script font
+            loading.
+          </p>
+        </article>
+        <article class="req p-could" id="R-SCRIPT-04">
+          <header>
+            <span class="rid">R-SCRIPT-04</span>
+            <h3>Saved helper library per file</h3>
+            <div class="chips">
+              <span class="chip rel">Release 4</span><span class="chip prio">Could</span
+              ><span class="chip">Backlog B4</span><span class="chip">Claude</span>
+            </div>
+          </header>
+          <p class="lab lab-problem">
+            <span>Problem</span>Sessions rebuilt the same helpers (frame, text, button) in every
+            script, or hid them in plugin data and evaluated them by hand.
+          </p>
+          <p class="lab lab-requirement"><span>Requirement</span></p>
+          <ul>
+            <li>
+              New calls to save, list and delete a named helper set in the current file (stored in
+              the document's plugin data under the relay's namespace, at most 50,000 characters
+              each).
+            </li>
+            <li>
+              <code>run_script</code> must accept <code>use: ["&lt;name&gt;", …]</code>; the
+              helpers' exports are in scope for the script.
+            </li>
+            <li>An error inside a helper must name the helper and line.</li>
+            <li>Helpers must never be loaded from anywhere but the current file.</li>
+          </ul>
+          <p class="lab lab-acceptance">
+            <span>Acceptance</span>Unit tests for storage limits and scoping; live: save a helper,
+            use it in two scripts across a plugin restart.
+          </p>
+        </article>
+        <h2 id="5-script-jobs-job">5. Script jobs (JOB)</h2>
+        <p>
+          Release 3 delivers this area together. Terms: a <strong>job</strong> is one tracked tool
+          call; its <strong>state</strong> is <code>queued</code>, <code>running</code>,
+          <code>done</code>, <code>failed</code>, <code>cancelled</code> or <code>lost</code>.
+        </p>
+        <article class="req p-must" id="R-JOB-01">
+          <header>
+            <span class="rid">R-JOB-01</span>
+            <h3>Every script is a job, and a timeout is not a failure</h3>
+            <div class="chips">
+              <span class="chip rel">Release 3</span><span class="chip prio">Must</span
+              ><span class="chip">Backlog C1</span><span class="chip">both</span>
+            </div>
+          </header>
+          <p class="lab lab-problem">
+            <span>Problem</span>65 timeouts. When the server stops waiting it drops the request, the
+            plugin keeps going, and the result is thrown away.
+          </p>
+          <p class="lab lab-requirement"><span>Requirement</span></p>
+          <ul>
+            <li>
+              Every <code>run_script</code> call must get a job id at dispatch, recorded on the
+              leader.
+            </li>
+            <li>
+              If the call is still running at the wait limit <em>(default 170 s, tunable)</em>, the
+              tool must return a normal, non-error result:
+              <code>{ state: "running", jobId, elapsedMs, progress? }</code> and a sentence telling
+              the agent to check the job before doing anything else to the same nodes.
+            </li>
+            <li>The plugin's eventual result must be stored against the job, not discarded.</li>
+            <li>
+              Other long tools (<code>import_html_layers</code>, <code>save_screenshots</code>,
+              <code>generate_diagram</code>, <code>search_design_system</code> with
+              <code>allPages</code>) should use the same mechanism.
+            </li>
+          </ul>
+          <p class="lab lab-acceptance">
+            <span>Acceptance</span>Unit tests with a slow fake plugin: the tool returns
+            <code>running</code> with a job id; the late result is stored. Live: a script that waits
+            200 s returns <code>running</code>, then its result is fetched with R-JOB-02.
+          </p>
+        </article>
+        <article class="req p-must" id="R-JOB-02">
+          <header>
+            <span class="rid">R-JOB-02</span>
+            <h3>Check a job and fetch its result</h3>
+            <div class="chips">
+              <span class="chip rel">Release 3</span><span class="chip prio">Must</span
+              ><span class="chip">Backlog C1</span><span class="chip">both</span>
+            </div>
+          </header>
+          <p class="lab lab-requirement"><span>Requirement</span></p>
+          <ul>
+            <li>
+              A new tool <code>get_job</code> must return a job's state, timings, progress, and,
+              once finished, its result or error exactly as the original call would have returned
+              it.
+            </li>
+            <li>
+              It must accept <code>waitMs</code> <em>(default 0, max 60,000)</em> to wait for the
+              job to finish before answering.
+            </li>
+            <li>
+              With no id, it must list recent jobs for a file (id, tool, state, age, short code
+              preview).
+            </li>
+            <li>
+              Finished jobs must be kept for
+              <em>(default 30 minutes and the last 100 per file, tunable)</em>, then answer
+              "expired" with the time they finished.
+            </li>
+          </ul>
+          <p class="lab lab-acceptance">
+            <span>Acceptance</span>Unit tests for each state, <code>waitMs</code>, listing and
+            expiry; follower round trip test.
+          </p>
+        </article>
+        <article class="req p-must" id="R-JOB-03">
+          <header>
+            <span class="rid">R-JOB-03</span>
+            <h3>The same request never runs twice</h3>
+            <div class="chips">
+              <span class="chip rel">Release 3</span><span class="chip prio">Must</span
+              ><span class="chip">Backlog C1</span><span class="chip">both</span>
+            </div>
+          </header>
+          <p class="lab lab-requirement"><span>Requirement</span></p>
+          <ul>
+            <li>
+              <code>run_script</code> (and every job-tracked tool) must accept an optional
+              <code>requestKey</code> chosen by the agent.
+            </li>
+            <li>
+              A second call with the same key and file within the retention window must not run
+              again; it returns the existing job's state or result, marked
+              <code>duplicate: true</code>.
+            </li>
+            <li>The same key with different code must be refused with an error.</li>
+            <li>
+              The description must tell agents to set a <code>requestKey</code> on any script that
+              creates layers.
+            </li>
+          </ul>
+          <p class="lab lab-acceptance">
+            <span>Acceptance</span>Unit tests for repeat, mismatch and expiry; live: sending the
+            same frame-creating script twice yields one frame.
+          </p>
+        </article>
+        <article class="req p-must" id="R-JOB-04">
+          <header>
+            <span class="rid">R-JOB-04</span>
+            <h3>Cancel a job</h3>
+            <div class="chips">
+              <span class="chip rel">Release 3</span><span class="chip prio">Must</span
+              ><span class="chip">Backlog C2</span><span class="chip">both</span>
+            </div>
+          </header>
+          <p class="lab lab-problem"><span>Problem</span>Nothing can stop a script once sent.</p>
+          <p class="lab lab-requirement"><span>Requirement</span></p>
+          <ul>
+            <li>
+              A new tool <code>cancel_job</code> must mark a queued job cancelled (it never starts)
+              and signal a running one to stop.
+            </li>
+            <li>
+              A running script must stop at its next call into the <code>figma</code> API, which
+              throws <code>Cancelled by request</code>. The plugin must provide this by running the
+              script with a guarded <code>figma</code> in scope; the guard must keep
+              <code>figma.mixed</code> and other constants identical and bind methods to the real
+              <code>figma</code>.
+            </li>
+            <li>
+              The cancelled job's result must list what it had changed (R-JOB-06) and say the
+              changes remain and can be undone in one step (R-SCRIPT-02).
+            </li>
+            <li>
+              Limit, stated in the description: property writes on nodes the script already holds
+              can run until the next <code>figma.*</code> call; a script that never calls
+              <code>figma</code> again runs to the end.
+            </li>
+          </ul>
+          <p class="lab lab-acceptance">
+            <span>Acceptance</span>Unit test of the guard (constants, <code>this</code> binding,
+            throw after cancel). Live: a script creating 500 frames one by one is cancelled after
+            about 2 s and stops within one iteration; undo removes what it made. The live check must
+            confirm a guarded <code>figma</code> resolves inside the direct eval
+            (<code>eval-direct.ts</code>).
+          </p>
+        </article>
+        <article class="req p-should" id="R-JOB-05">
+          <header>
+            <span class="rid">R-JOB-05</span>
+            <h3>Progress keeps a healthy job alive</h3>
+            <div class="chips">
+              <span class="chip rel">Release 3</span><span class="chip prio">Should</span
+              ><span class="chip">Backlog C3</span><span class="chip">both</span>
+            </div>
+          </header>
+          <p class="lab lab-requirement"><span>Requirement</span></p>
+          <ul>
+            <li>
+              Scripts must be able to report progress (<code
+                >relay.progress(done, total, note?)</code
+              >), passed in alongside <code>figma</code>. Long built-in tools report it
+              automatically, as reads already do for the panel (<code>read-progress.ts</code>).
+            </li>
+            <li>
+              Progress must travel plugin → panel → server at most 5 times a second and show in
+              <code>get_job</code>, the panel and the dashboard.
+            </li>
+            <li>
+              The leader's hard ceiling for a job <em>(default 15 minutes, tunable)</em> must be
+              extended only while progress arrives; with no progress for <em>(default 120 s)</em> it
+              is reported as <code>stalled</code> (still running, still cancellable).
+            </li>
+            <li>
+              The follower's HTTP wait (<code>AbortSignal.timeout(210_000)</code> in
+              <code>follower.ts</code>) must always end after the leader's wait limit, so a follower
+              never gives up before the leader answers <code>running</code>.
+            </li>
+          </ul>
+          <p class="lab lab-acceptance">
+            <span>Acceptance</span>Unit tests for throttling, stall detection and the
+            follower/leader timing order; live: a 6-minute script that reports progress completes as
+            one job.
+          </p>
+        </article>
+        <article class="req p-should" id="R-JOB-06">
+          <header>
+            <span class="rid">R-JOB-06</span>
+            <h3>What a job changed</h3>
+            <div class="chips">
+              <span class="chip rel">Release 3</span><span class="chip prio">Should</span
+              ><span class="chip">Backlog C4</span><span class="chip">Claude</span>
+            </div>
+          </header>
+          <p class="lab lab-requirement"><span>Requirement</span></p>
+          <ul>
+            <li>
+              Each editing job must record the ids of nodes it created, changed and removed, capped
+              at <em>(default 2,000 ids, then a count)</em>.
+            </li>
+            <li>The record must appear in the job's result, including on failure and cancel.</li>
+            <li>
+              Collection must work under <code>documentAccess: "dynamic-page"</code>, which requires
+              <code>loadAllPagesAsync</code> before document-wide change events. The plan must
+              choose between page-level <code>nodechange</code> events on the pages a job touches
+              and a one-off <code>loadAllPagesAsync</code>, and measure its cost.
+            </li>
+          </ul>
+          <p class="lab lab-acceptance">
+            <span>Acceptance</span>Unit tests for the cap and summary; live: a script that creates
+            3, changes 2 and deletes 1 node reports exactly those, and a cancelled job reports its
+            partial set.
+          </p>
+        </article>
+        <article class="req p-must" id="R-JOB-07">
+          <header>
+            <span class="rid">R-JOB-07</span>
+            <h3>One script at a time per file</h3>
+            <div class="chips">
+              <span class="chip rel">Release 3</span><span class="chip prio">Must</span
+              ><span class="chip">Suggestion D4</span><span class="chip">Claude</span>
+            </div>
+          </header>
+          <p class="lab lab-problem">
+            <span>Problem</span>The plugin's message handler is
+            <code>async</code> (<code>code.ts</code>, <code>figma.ui.onmessage</code>), so two
+            agents' scripts on one file interleave whenever either waits. In the Lavish work, three
+            agents built in one file at once.
+          </p>
+          <p class="lab lab-requirement"><span>Requirement</span></p>
+          <ul>
+            <li>
+              Editing calls to the same file must run one at a time, in arrival order. Read-only
+              calls may run alongside.
+            </li>
+            <li>Calls to different files must not block each other.</li>
+            <li>
+              A queued job reports <code>queued</code> with its position; the queue wait counts
+              toward the wait limit and the answer is <code>queued</code>/<code>running</code> with
+              a job id, never a timeout.
+            </li>
+            <li>The dashboard and panel must show the running job's agent and the queue length.</li>
+          </ul>
+          <p class="lab lab-acceptance">
+            <span>Acceptance</span>Unit test: two scripts that each await between writes produce
+            non-interleaved writes. Live: two agents send scripts to one file; both finish, in
+            order, with no interleaving.
+          </p>
+        </article>
+        <article class="req p-must" id="R-JOB-08">
+          <header>
+            <span class="rid">R-JOB-08</span>
+            <h3>Jobs survive restarts honestly</h3>
+            <div class="chips">
+              <span class="chip rel">Release 3</span><span class="chip prio">Must</span
+              ><span class="chip">Backlog C1</span><span class="chip">both</span>
+            </div>
+          </header>
+          <p class="lab lab-requirement"><span>Requirement</span></p>
+          <ul>
+            <li>
+              If the plugin closes, reloads or disconnects while a job runs, the job must become
+              <code>lost</code> with the reason, and what it had changed so far if known.
+            </li>
+            <li>
+              If the leader restarts or hands over, unfinished jobs must be reported as
+              <code>lost</code> by the new leader on request, never silently forgotten. (Durable job
+              storage across restarts is not required.)
+            </li>
+            <li>
+              When the plugin reconnects, it must tell the leader about any job still running in it,
+              so the job is re-attached rather than lost.
+            </li>
+          </ul>
+          <p class="lab lab-acceptance">
+            <span>Acceptance</span>Unit tests for each transition; live: closing the plugin
+            mid-script makes the job <code>lost</code> within 5 s.
+          </p>
+        </article>
+        <h2 id="6-screenshots-and-reads-vis">6. Screenshots and reads (VIS)</h2>
+        <article class="req p-must" id="R-VIS-01">
+          <header>
+            <span class="rid">R-VIS-01</span>
+            <h3>Screenshots come back as images</h3>
+            <div class="chips">
+              <span class="chip rel">Release 2</span><span class="chip prio">Must</span
+              ><span class="chip">Backlog B1</span><span class="chip">both</span>
+            </div>
+          </header>
+          <p class="lab lab-problem">
+            <span>Problem</span>The largest single failure: 176 oversized screenshots, one 3.4
+            million characters. <code>get_screenshot</code> returns base64 inside JSON text (<code
+              >renderResponse</code
+            >
+            in <code>tools.ts</code>), although <code>content.ts</code> already defines an image
+            block.
+          </p>
+          <p class="lab lab-requirement"><span>Requirement</span></p>
+          <ul>
+            <li>
+              <code>get_screenshot</code> must return each image as an MCP image block, with a short
+              text block of metadata (node id, name, size, scale).
+            </li>
+            <li>
+              Each image must fit a budget
+              <em>(default long side ≤ 2,000 px and ≤ 1.5 MB, tunable)</em>; the relay lowers the
+              scale to fit and reports the scale used.
+            </li>
+            <li>
+              A frame taller than 3× its width (or above the budget at scale 0.5) must be split into
+              tiles in reading order, each labelled <code>tile 2 of 5</code>.
+            </li>
+            <li>
+              Above a total budget per call <em>(default 5 images or 6 MB)</em>, the relay must save
+              the files with <code>save_screenshots</code>' logic and return their paths plus one
+              small preview.
+            </li>
+            <li>
+              <code>format: "SVG"</code> and <code>"PDF"</code> keep returning text or a file path.
+            </li>
+            <li>
+              The old shape must remain available with <code>raw: true</code> for callers that
+              decode it (R-X-01).
+            </li>
+          </ul>
+          <p class="lab lab-acceptance">
+            <span>Acceptance</span>Unit tests for scaling, tiling and the fallback; live: a
+            1440×9000 homepage returns readable tiles and no reply exceeds the budget.
+          </p>
+        </article>
+        <article class="req p-should" id="R-VIS-02">
+          <header>
+            <span class="rid">R-VIS-02</span>
+            <h3>Large reads in pages</h3>
+            <div class="chips">
+              <span class="chip rel">Release 4</span><span class="chip prio">Should</span
+              ><span class="chip">Backlog B6</span><span class="chip">Codex</span>
+            </div>
+          </header>
+          <p class="lab lab-requirement">
+            <span>Requirement</span><code>get_design_context</code>, <code>get_document</code> and
+            <code>get_metadata</code> must stop at a size budget
+            <em>(default 150,000 characters)</em> and return a <code>cursor</code> for the next
+            page, instead of truncating at 200,000 characters. A page must end on a whole node.
+            Passing <code>cursor</code> continues the same snapshot or says the document changed.
+          </p>
+          <p class="lab lab-acceptance">
+            <span>Acceptance</span>Unit tests on a synthetic 5,000-node tree; live on the largest
+            page in the brand file.
+          </p>
+        </article>
+        <article class="req p-should" id="R-VIS-03">
+          <header>
+            <span class="rid">R-VIS-03</span>
+            <h3>Layout check without a screenshot</h3>
+            <div class="chips">
+              <span class="chip rel">Release 2</span><span class="chip prio">Should</span
+              ><span class="chip">Suggestion D3</span><span class="chip">Claude</span>
+            </div>
+          </header>
+          <p class="lab lab-problem">
+            <span>Problem</span>Most of about 780 screenshots were taken only to confirm a change
+            worked.
+          </p>
+          <p class="lab lab-requirement">
+            <span>Requirement</span>A new tool <code>check_layout</code> must inspect a node and its
+            descendants and return a list of findings, each with node id, name, kind and a one-line
+            explanation:
+          </p>
+          <ul>
+            <li>text that overflows or is clipped by its frame, or has an auto-resize mismatch</li>
+            <li>
+              unintended overlaps between siblings in a non-auto-layout frame (over a threshold)
+            </li>
+            <li>children outside their parent's bounds where the parent clips content</li>
+            <li>fonts missing in the file, and mixed fonts where a style is applied</li>
+            <li>empty frames and zero-size or invisible-but-exported layers</li>
+            <li>
+              hard-coded colours where a variable or style with the same value exists (optional,
+              <code>deep: true</code>)
+            </li>
+          </ul>
+          <p>
+            It must cap findings <em>(default 200)</em>, run on at least 5,000 nodes in under 10 s,
+            and change nothing.
+          </p>
+          <p class="lab lab-acceptance">
+            <span>Acceptance</span>Unit tests per finding kind on fixtures; live on a wireframe with
+            planted issues finds each one and nothing else.
+          </p>
+        </article>
+        <h2 id="7-files-and-connection-file">7. Files and connection (FILE)</h2>
+        <article class="req p-must" id="R-FILE-01">
+          <header>
+            <span class="rid">R-FILE-01</span>
+            <h3>Find the right file even with an unknown key</h3>
+            <div class="chips">
+              <span class="chip rel">Release 1</span><span class="chip prio">Must</span
+              ><span class="chip">Backlog A5</span><span class="chip">both</span>
+            </div>
+          </header>
+          <p class="lab lab-requirement">
+            <span>Requirement</span>When a call names a <code>fileKey</code> the relay doesn't know:
+          </p>
+          <ul>
+            <li>
+              if exactly one file is connected, use it and add a note to the result naming the file
+              used;
+            </li>
+            <li>
+              else, if the value matches one connected file's name (case-insensitive), use that
+              file, with the note;
+            </li>
+            <li>else, keep today's error listing connected files (<code>bridge.ts</code>).</li>
+          </ul>
+          <p>It must never pick a file when two or more could match.</p>
+          <p class="lab lab-acceptance">
+            <span>Acceptance</span>Unit tests for each branch, on the leader and through a follower.
+          </p>
+        </article>
+        <article class="req p-must" id="R-FILE-02">
+          <header>
+            <span class="rid">R-FILE-02</span>
+            <h3>Retry transient Figma upload failures</h3>
+            <div class="chips">
+              <span class="chip rel">Release 1</span><span class="chip prio">Must</span
+              ><span class="chip">Backlog A4</span><span class="chip">Claude</span>
+            </div>
+          </header>
+          <p class="lab lab-requirement">
+            <span>Requirement</span>When creating an image fails with Figma's "Unable to establish
+            connection to Figma after 10 seconds", the plugin must retry twice, waiting 2 s and then
+            5 s, before reporting the failure. The result reports retries used. Other errors are not
+            retried. The same retry wraps any relay-initiated image upload
+            (<code>create_image</code>, HTML import images, helper uploads).
+          </p>
+          <p class="lab lab-acceptance">
+            <span>Acceptance</span>Unit test with an injected failing uploader; the final error
+            names the attempts.
+          </p>
+        </article>
+        <article class="req p-should" id="R-FILE-03">
+          <header>
+            <span class="rid">R-FILE-03</span>
+            <h3>Versions shown in <code>list_files</code></h3>
+            <div class="chips">
+              <span class="chip rel">Release 1</span><span class="chip prio">Should</span
+              ><span class="chip">Suggestion D8</span><span class="chip">Claude</span>
+            </div>
+          </header>
+          <p class="lab lab-requirement">
+            <span>Requirement</span><code>list_files</code> must report the server version, and for
+            each file the plugin's version and whether it is the stable or a Dev build (with the Dev
+            slot name and port). It must warn when plugin and server versions differ.
+          </p>
+          <p class="lab lab-acceptance">
+            <span>Acceptance</span>Unit test for the mismatch warning; live with the stable and one
+            Dev plugin.
+          </p>
+        </article>
+        <article class="req p-must" id="R-FILE-04">
+          <header>
+            <span class="rid">R-FILE-04</span>
+            <h3>A file key that survives restarts</h3>
+            <div class="chips">
+              <span class="chip rel">Release 2</span><span class="chip prio">Must</span
+              ><span class="chip">Backlog B2</span><span class="chip">both</span>
+            </div>
+          </header>
+          <p class="lab lab-problem">
+            <span>Problem</span>Every file uses a random <code>unsaved-…</code> key that changes on
+            reconnect, because <code>figma.fileKey</code> is only given to private plugins (<code
+              >getFileKey</code
+            >
+            in <code>code.ts</code>). Saving the file in Figma does not help.
+          </p>
+          <p class="lab lab-requirement"><span>Requirement</span></p>
+          <ul>
+            <li>
+              On first connect the plugin must store a relay id in the document's plugin data and
+              use it as the file key from then on, across plugin restarts and Figma restarts.
+            </li>
+            <li>
+              A duplicated Figma file carries the same stored id; when two connected files report
+              the same id, the relay must tell them apart (append a suffix to the newer one and
+              warn) rather than mix them up.
+            </li>
+            <li>
+              In files the user cannot edit, fall back to today's session key and say so in
+              <code>list_files</code>.
+            </li>
+            <li>Keys already handed out this session keep working until the plugin closes.</li>
+          </ul>
+          <p class="lab lab-acceptance">
+            <span>Acceptance</span>Unit tests for duplicates and read-only fallback; live: reconnect
+            and restart Figma, the key is unchanged; duplicate the file, both connect with distinct
+            keys.
+          </p>
+        </article>
+        <h2 id="8-images-img">8. Images (IMG)</h2>
+        <article class="req p-should" id="R-IMG-01">
+          <header>
+            <span class="rid">R-IMG-01</span>
+            <h3>Upload each image once per file</h3>
+            <div class="chips">
+              <span class="chip rel">Release 4</span><span class="chip prio">Should</span
+              ><span class="chip">Backlog B5</span><span class="chip">both</span>
+            </div>
+          </header>
+          <p class="lab lab-requirement">
+            <span>Requirement</span>The relay must remember, per file, the image hash for each
+            uploaded source (file path plus modified time, or URL, or a hash of the bytes) and reuse
+            it instead of uploading again, for the life of the connection.
+            <code>create_image</code> reports <code>reused: true</code>.
+          </p>
+          <p class="lab lab-acceptance">
+            <span>Acceptance</span>Unit test; live: placing the same photo 20 times uploads once.
+          </p>
+        </article>
+        <article class="req p-should" id="R-IMG-02">
+          <header>
+            <span class="rid">R-IMG-02</span>
+            <h3>Fill an existing layer with an image</h3>
+            <div class="chips">
+              <span class="chip rel">Release 4</span><span class="chip prio">Should</span
+              ><span class="chip">Backlog B5</span><span class="chip">both</span>
+            </div>
+          </header>
+          <p class="lab lab-requirement">
+            <span>Requirement</span><code>create_image</code> must accept
+            <code>targetNodeId</code> to set the image as the fill of an existing shape or frame,
+            with the chosen fit mode, keeping its other fills unless
+            <code>replaceFills: true</code>.
+          </p>
+          <p class="lab lab-acceptance">
+            <span>Acceptance</span>Unit test for fills handling; live on a rectangle and a frame.
+          </p>
+        </article>
+        <article class="req p-should" id="R-IMG-03">
+          <header>
+            <span class="rid">R-IMG-03</span>
+            <h3>Size check and downscale before upload</h3>
+            <div class="chips">
+              <span class="chip rel">Release 4</span><span class="chip prio">Should</span
+              ><span class="chip">Backlog A3</span><span class="chip">both</span>
+            </div>
+          </header>
+          <p class="lab lab-requirement">
+            <span>Requirement</span>Before sending an image to the plugin, the server must read its
+            dimensions; if a side exceeds 4096 px it must downscale (keeping aspect ratio) when
+            <code>downscale</code> is true (the default), else refuse with the size and the limit.
+            The result reports the original and final size.
+          </p>
+          <p class="lab lab-acceptance">
+            <span>Acceptance</span>Unit tests with a 6000 px fixture; live upload of the same file.
+          </p>
+        </article>
+        <h2 id="9-canvas-helpers-canvas">9. Canvas helpers (CANVAS)</h2>
+        <article class="req p-could" id="R-CANVAS-01">
+          <header>
+            <span class="rid">R-CANVAS-01</span>
+            <h3>Find free space on a page</h3>
+            <div class="chips">
+              <span class="chip rel">Release 4</span><span class="chip prio">Could</span
+              ><span class="chip">Suggestion D6</span><span class="chip">Claude</span>
+            </div>
+          </header>
+          <p class="lab lab-requirement">
+            <span>Requirement</span>A new tool <code>find_free_space</code> must return a position
+            on a page (or inside a section) where a box of a given size fits without overlapping
+            existing top-level content, with a gap <em>(default 200 px)</em>, preferring right of,
+            below, or near a given node. It changes nothing.
+          </p>
+          <p class="lab lab-acceptance">
+            <span>Acceptance</span>Unit tests on synthetic layouts; live: three placements in a busy
+            page never overlap.
+          </p>
+        </article>
+        <article class="req p-could" id="R-CANVAS-02">
+          <header>
+            <span class="rid">R-CANVAS-02</span>
+            <h3>Project notes kept in the file</h3>
+            <div class="chips">
+              <span class="chip rel">Release 4</span><span class="chip prio">Could</span
+              ><span class="chip">Suggestion D7</span><span class="chip">Claude</span>
+            </div>
+          </header>
+          <p class="lab lab-requirement">
+            <span>Requirement</span>New calls to read and update short notes stored in the file
+            (document plugin data, at most 20,000 characters): what was built, where (node ids and
+            names) and its status. Each entry records the time and agent.
+            <code>list_files</code> says when a file has notes.
+          </p>
+          <p class="lab lab-acceptance">
+            <span>Acceptance</span>Unit tests for limits; live: notes written in one session are
+            read in a fresh one.
+          </p>
+        </article>
+        <article class="req p-should" id="R-CANVAS-03">
+          <header>
+            <span class="rid">R-CANVAS-03</span>
+            <h3>Remembered font list</h3>
+            <div class="chips">
+              <span class="chip rel">Release 2</span><span class="chip prio">Should</span
+              ><span class="chip">Suggestion D5</span><span class="chip">Claude</span>
+            </div>
+          </header>
+          <p class="lab lab-requirement">
+            <span>Requirement</span>The plugin must load the available-font list once per connection
+            and answer "is this font available?" and "which styles does this family have?" from it,
+            through a new tool <code>list_fonts</code> (filter by family) and inside R-SCRIPT-03's
+            failure report. It refreshes on request.
+          </p>
+          <p class="lab lab-acceptance">
+            <span>Acceptance</span>Unit test for lookup; live: second query answers in under 100 ms.
+          </p>
+        </article>
+        <h2 id="10-capabilities-import-observability-setup">
+          10. Capabilities, import, observability, setup
+        </h2>
+        <article class="req p-should" id="R-CAP-01">
+          <header>
+            <span class="rid">R-CAP-01</span>
+            <h3>Plan limits known before editing</h3>
+            <div class="chips">
+              <span class="chip rel">Release 4</span><span class="chip prio">Should</span
+              ><span class="chip">Backlog C5</span><span class="chip">Codex</span>
+            </div>
+          </header>
+          <p class="lab lab-requirement">
+            <span>Requirement</span><code>whoami</code> (or <code>list_files</code>) must report
+            limits that scripts commonly hit, learned by probing once per file or from the first
+            refusal and remembered for the connection: variable modes per collection first.
+            R-GUIDE-03's message names the remembered limit.
+          </p>
+          <p class="lab lab-acceptance">
+            <span>Acceptance</span>Live on the brand file reports 1 mode per collection.
+          </p>
+        </article>
+        <article class="req p-could" id="R-CAP-02">
+          <header>
+            <span class="rid">R-CAP-02</span>
+            <h3>HTML import fidelity</h3>
+            <div class="chips">
+              <span class="chip rel">Release 4</span><span class="chip prio">Could</span
+              ><span class="chip">Backlog C6</span><span class="chip">both</span>
+            </div>
+          </header>
+          <p class="lab lab-requirement"><span>Requirement</span></p>
+          <ul>
+            <li>
+              Each problem in the HTML-import memory must be re-tested on the current build and
+              recorded in the agent guide as fixed or still open: image fills, stacking order, font
+              weights, polygon fills, gradients, pseudo-elements, transforms, text width.
+            </li>
+            <li>
+              Still-open problems that the importer can solve (image formats beyond
+              <code>intArr</code>, stacking order) must be fixed.
+            </li>
+            <li>
+              <code>import_html_layers</code> must return a list of unsupported CSS features it
+              skipped, with counts.
+            </li>
+          </ul>
+          <p class="lab lab-acceptance">
+            <span>Acceptance</span>A fixture page exercising each feature imports with the listed
+            problems fixed or reported.
+          </p>
+        </article>
+        <article class="req p-should" id="R-OPS-01">
+          <header>
+            <span class="rid">R-OPS-01</span>
+            <h3>Reliability panel on the dashboard</h3>
+            <div class="chips">
+              <span class="chip rel">Release 4</span><span class="chip prio">Should</span
+              ><span class="chip">Backlog C7</span><span class="chip">Claude</span>
+            </div>
+          </header>
+          <p class="lab lab-requirement">
+            <span>Requirement</span>The dashboard must show, per tool for the current session and
+            the last 7 days: calls, errors by kind (timeout, not connected, plugin error,
+            validation), median and slowest duration, jobs running, queued, stalled, lost, and
+            duplicates prevented (R-JOB-03). History is kept in a small local file in the relay's
+            data folder, capped <em>(default 5 MB)</em>.
+          </p>
+          <p class="lab lab-acceptance">
+            <span>Acceptance</span>Render tests (<code>render.js</code>); live: the panel matches a
+            scripted run of known calls.
+          </p>
+        </article>
+        <article class="req p-must" id="R-OPS-02">
+          <header>
+            <span class="rid">R-OPS-02</span>
+            <h3>Live checks for the new paths</h3>
+            <div class="chips">
+              <span class="chip rel">Release 3</span><span class="chip prio">Must</span
+              ><span class="chip">Backlog C8</span><span class="chip">Claude</span>
+            </div>
+          </header>
+          <p class="lab lab-requirement">
+            <span>Requirement</span>The smoke harness (<code>server/.smoke/</code>) must script,
+            against real Figma: timeout → <code>running</code> → <code>get_job</code> result; repeat
+            with the same <code>requestKey</code>; cancel; queueing two agents; plugin close →
+            <code>lost</code>; a 1440×9000 screenshot; reconnect keeps the file key; one undo per
+            script. Each runs on the leader and through a follower.
+          </p>
+          <p class="lab lab-acceptance">
+            <span>Acceptance</span>The suite passes on the release candidate and its output is
+            recorded in the PR.
+          </p>
+        </article>
+        <article class="req p-should" id="R-ENV-01">
+          <header>
+            <span class="rid">R-ENV-01</span>
+            <h3>Image tools on this PC</h3>
+            <div class="chips">
+              <span class="chip rel">Release 1</span><span class="chip prio">Should</span
+              ><span class="chip">Backlog A6</span><span class="chip">both</span>
+            </div>
+          </header>
+          <p class="lab lab-requirement">
+            <span>Requirement</span>Install ImageMagick and jq (<code>winget</code>), confirm
+            <code>magick -version</code> and <code>jq --version</code> from Git Bash and PowerShell,
+            and record them in the global CLAUDE.md's machine list.
+          </p>
+          <p class="lab lab-acceptance">
+            <span>Acceptance</span>Both commands work in a fresh agent session.
+          </p>
+        </article>
+        <article class="req p-could" id="R-ENV-02">
+          <header>
+            <span class="rid">R-ENV-02</span>
+            <h3>Does a minimised Figma slow scripts?</h3>
+            <div class="chips">
+              <span class="chip rel">Release 1</span><span class="chip prio">Could</span
+              ><span class="chip">Suggestion D-habits</span><span class="chip">Claude</span>
+            </div>
+          </header>
+          <p class="lab lab-requirement">
+            <span>Requirement</span>Time the same 60-second script with Figma focused, behind
+            another window, and minimised. If minimised is more than 25% slower, add the advice to
+            R-GUIDE-02 and the panel.
+          </p>
+          <p class="lab lab-acceptance">
+            <span>Acceptance</span>Timings recorded in the agent guide.
+          </p>
+        </article>
+        <h2 id="11-releases">11. Releases</h2>
+        <table>
+          <thead>
+            <tr>
+              <th class="n">Release</th>
+              <th>Theme</th>
+              <th>Requirements</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td class="n">1</td>
+              <td>Quick wins</td>
+              <td>R-GUIDE-01–04, R-SCRIPT-01–02, R-FILE-01–03, R-ENV-01–02</td>
+            </tr>
+            <tr>
+              <td class="n">2</td>
+              <td>Daily friction</td>
+              <td>R-VIS-01, R-VIS-03, R-FILE-04, R-SCRIPT-03, R-CANVAS-03</td>
+            </tr>
+            <tr>
+              <td class="n">3</td>
+              <td>Script jobs</td>
+              <td>R-JOB-01–08, R-OPS-02</td>
+            </tr>
+            <tr>
+              <td class="n">4</td>
+              <td>Polish</td>
+              <td>R-SCRIPT-04, R-VIS-02, R-IMG-01–03, R-CANVAS-01–02, R-CAP-01–02, R-OPS-01</td>
+            </tr>
+          </tbody>
+        </table>
+        <p>
+          New tools across all releases: <code>get_job</code>, <code>cancel_job</code>,
+          <code>check_layout</code>, <code>list_fonts</code>, <code>find_free_space</code>,
+          helper-library and notes calls (count settled in each plan; each follows the
+          <code>add-mcp-tool</code> skill).
+        </p>
+        <h2 id="12-traceability">12. Traceability</h2>
+        <table>
+          <thead>
+            <tr>
+              <th>Backlog / suggestion</th>
+              <th>Requirements</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>A1 script guidance</td>
+              <td>R-GUIDE-01</td>
+            </tr>
+            <tr>
+              <td>A2 timeout message</td>
+              <td>R-SCRIPT-01</td>
+            </tr>
+            <tr>
+              <td>A3 error translations</td>
+              <td>R-GUIDE-03, R-IMG-03</td>
+            </tr>
+            <tr>
+              <td>A4 upload retries</td>
+              <td>R-FILE-02</td>
+            </tr>
+            <tr>
+              <td>A5 file lookup</td>
+              <td>R-FILE-01</td>
+            </tr>
+            <tr>
+              <td>A6 image tools</td>
+              <td>R-ENV-01</td>
+            </tr>
+            <tr>
+              <td>B1 screenshots</td>
+              <td>R-VIS-01</td>
+            </tr>
+            <tr>
+              <td>B2 file identity</td>
+              <td>R-FILE-04</td>
+            </tr>
+            <tr>
+              <td>B3 font preload</td>
+              <td>R-SCRIPT-03</td>
+            </tr>
+            <tr>
+              <td>B4 helper library</td>
+              <td>R-SCRIPT-04</td>
+            </tr>
+            <tr>
+              <td>B5 image reuse</td>
+              <td>R-IMG-01, R-IMG-02</td>
+            </tr>
+            <tr>
+              <td>B6 paged reads</td>
+              <td>R-VIS-02</td>
+            </tr>
+            <tr>
+              <td>C1 script jobs</td>
+              <td>R-JOB-01, 02, 03, 08</td>
+            </tr>
+            <tr>
+              <td>C2 cancel</td>
+              <td>R-JOB-04</td>
+            </tr>
+            <tr>
+              <td>C3 progress</td>
+              <td>R-JOB-05</td>
+            </tr>
+            <tr>
+              <td>C4 change record</td>
+              <td>R-JOB-06</td>
+            </tr>
+            <tr>
+              <td>C5 plan preflight</td>
+              <td>R-CAP-01</td>
+            </tr>
+            <tr>
+              <td>C6 HTML import</td>
+              <td>R-CAP-02</td>
+            </tr>
+            <tr>
+              <td>C7 dashboard</td>
+              <td>R-OPS-01</td>
+            </tr>
+            <tr>
+              <td>C8 live checks</td>
+              <td>R-OPS-02</td>
+            </tr>
+            <tr>
+              <td>D1 rules on connect</td>
+              <td>R-GUIDE-02</td>
+            </tr>
+            <tr>
+              <td>D2 one undo per script</td>
+              <td>R-SCRIPT-02</td>
+            </tr>
+            <tr>
+              <td>D3 layout check</td>
+              <td>R-VIS-03</td>
+            </tr>
+            <tr>
+              <td>D4 one script per file</td>
+              <td>R-JOB-07</td>
+            </tr>
+            <tr>
+              <td>D5 font list</td>
+              <td>R-CANVAS-03</td>
+            </tr>
+            <tr>
+              <td>D6 free space</td>
+              <td>R-CANVAS-01</td>
+            </tr>
+            <tr>
+              <td>D7 notes in file</td>
+              <td>R-CANVAS-02</td>
+            </tr>
+            <tr>
+              <td>D8 versions</td>
+              <td>R-FILE-03</td>
+            </tr>
+            <tr>
+              <td>Habits</td>
+              <td>R-GUIDE-04, R-ENV-02</td>
+            </tr>
+          </tbody>
+        </table>
+        <h2 id="13-open-questions">13. Open questions</h2>
+        <ol>
+          <li>
+            <strong>Undo grouping</strong> (R-SCRIPT-02): confirm live how Figma groups a
+            long-running plugin's edits today and that <code>commitUndo</code> before and after
+            gives exactly one step per call.
+          </li>
+          <li>
+            <strong>Guarded <code>figma</code></strong> (R-JOB-04): confirm a parameter named
+            <code>figma</code> shadows the sandbox's scope proxy inside the direct eval without
+            breaking any API.
+          </li>
+          <li>
+            <strong>Image budget</strong> (R-VIS-01): the largest image Claude Code and Codex accept
+            per block; set the default from that.
+          </li>
+          <li>
+            <strong>Change record cost</strong> (R-JOB-06): page events versus
+            <code>loadAllPagesAsync</code> on the brand file.
+          </li>
+          <li>
+            <strong>Queue scope</strong> (R-JOB-07): should reads that walk the whole document also
+            wait behind an editing job, to avoid reading half-finished work?
+          </li>
+          <li>
+            <strong>Retention</strong> (R-JOB-02): are 30 minutes and 100 jobs per file enough for
+            subagent fan-outs?
+          </li>
+          <li>
+            <strong>Tool budget:</strong> five or more new tools grows the list past 70; consider
+            folding the helper and notes calls into one tool each with an
+            <code>action</code> parameter.
+          </li>
+        </ol>
+        <footer>
+          Source of truth: 2026-11-02-relay-reliability-requirements.md · rendered from the markdown
+        </footer>
+      </main>
+    </div>
+  </body>
+</html>

@@ -1,0 +1,1261 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>4a Scripts and images · Figma Design Relay</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link
+      href="https://fonts.googleapis.com/css2?family=M+PLUS+1+Code:wght@400;500&family=Zen+Kaku+Gothic+New:wght@400;500;700&display=swap"
+      rel="stylesheet"
+    />
+    <style>
+      :root {
+        --paper: #f7f4ee;
+        --well: #ede7db;
+        --raised: #fff;
+        --ink: #1a1a1a;
+        --muted: #635c4e;
+        --sun: #bc002d;
+        --set: #7a7364;
+        --line: #dcd4c4;
+        --ok: #446c33;
+        --ui: "Zen Kaku Gothic New", system-ui, sans-serif;
+        --mono: "M PLUS 1 Code", ui-monospace, Consolas, monospace;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html {
+        scroll-behavior: smooth;
+      }
+      body {
+        margin: 0;
+        background: var(--paper);
+        color: var(--ink);
+        font: 400 16px/1.65 var(--ui);
+      }
+      .wrap {
+        max-width: 1240px;
+        margin: 0 auto;
+        padding: 56px 32px 96px;
+        display: grid;
+        grid-template-columns: 230px minmax(0, 1fr);
+        gap: 56px;
+      }
+      nav {
+        position: sticky;
+        top: 28px;
+        align-self: start;
+        font-size: 13px;
+        max-height: calc(100vh - 56px);
+        overflow: auto;
+      }
+      nav b {
+        display: block;
+        font: 500 11px var(--mono);
+        letter-spacing: 0.14em;
+        text-transform: uppercase;
+        color: var(--sun);
+        margin: 18px 0 6px;
+      }
+      nav a {
+        display: flex;
+        gap: 8px;
+        justify-content: space-between;
+        color: var(--muted);
+        text-decoration: none;
+        padding: 5px 0 5px 12px;
+        border-left: 2px solid var(--line);
+      }
+      nav a:hover {
+        color: var(--ink);
+        border-color: var(--ink);
+      }
+      nav a.cur {
+        color: var(--ink);
+        border-color: var(--sun);
+        font-weight: 700;
+      }
+      nav a small {
+        font: 400 11px var(--mono);
+        color: var(--set);
+      }
+      .hero {
+        position: relative;
+        border-bottom: 2px solid var(--ink);
+        padding-bottom: 32px;
+        margin-bottom: 36px;
+      }
+      .sun {
+        position: absolute;
+        right: 0;
+        bottom: -2px;
+        width: 140px;
+        height: 70px;
+        border-radius: 140px 140px 0 0;
+        background: var(--sun);
+      }
+      .sun.half {
+        clip-path: inset(0 50% 0 0);
+      }
+      .sun.todo {
+        background: transparent;
+        box-shadow: inset 0 0 0 2px var(--sun);
+      }
+      .eyebrow {
+        font: 500 12px var(--mono);
+        letter-spacing: 0.14em;
+        text-transform: uppercase;
+        color: var(--sun);
+      }
+      h1 {
+        font-size: 40px;
+        line-height: 1.12;
+        margin: 12px 0;
+        max-width: 720px;
+      }
+      .hero p {
+        color: var(--muted);
+        max-width: 640px;
+        margin: 0 0 12px;
+      }
+      .meta {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        max-width: 700px;
+      }
+      .chip {
+        font: 400 11px var(--mono);
+        border: 1px solid var(--line);
+        padding: 2px 8px;
+        color: var(--muted);
+        background: var(--raised);
+      }
+      .chip.s-done {
+        background: var(--ok);
+        border-color: var(--ok);
+        color: #fff;
+      }
+      .chip.s-prog {
+        background: var(--ink);
+        border-color: var(--ink);
+        color: var(--paper);
+      }
+      h2 {
+        font-size: 24px;
+        margin: 56px 0 14px;
+        padding-top: 12px;
+        border-top: 1px solid var(--line);
+      }
+      h3 {
+        font-size: 18px;
+        margin: 26px 0 8px;
+      }
+      p,
+      li {
+        max-width: 780px;
+      }
+      ul,
+      ol {
+        padding-left: 22px;
+      }
+      li {
+        margin: 4px 0;
+      }
+      code {
+        font: 500 0.84em var(--mono);
+        background: var(--well);
+        padding: 1px 5px;
+        overflow-wrap: anywhere;
+      }
+      pre {
+        background: var(--well);
+        padding: 14px;
+        overflow: auto;
+      }
+      pre code {
+        background: none;
+        padding: 0;
+      }
+      a {
+        color: var(--sun);
+      }
+      a.rq {
+        font: 500 0.8em var(--mono);
+        text-decoration: none;
+        padding: 1px 6px;
+        border-radius: 999px;
+        white-space: nowrap;
+        color: var(--paper);
+        background: var(--ink);
+      }
+      a.rq.p-must {
+        background: var(--sun);
+      }
+      a.rq.p-could {
+        background: transparent;
+        color: var(--set);
+        box-shadow: inset 0 0 0 1px var(--set);
+      }
+      .tablewrap {
+        overflow-x: auto;
+        margin: 12px 0 20px;
+      }
+      table {
+        border-collapse: collapse;
+        width: 100%;
+        font-size: 14px;
+        background: var(--raised);
+      }
+      th {
+        text-align: left;
+        font: 500 11px var(--mono);
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: var(--set);
+        border-bottom: 2px solid var(--ink);
+        padding: 10px 12px;
+      }
+      td {
+        border-bottom: 1px solid var(--line);
+        padding: 9px 12px;
+        vertical-align: top;
+      }
+      aside.note {
+        border-left: 3px solid var(--set);
+        padding: 8px 14px;
+        color: var(--muted);
+        background: var(--well);
+        font-size: 14px;
+      }
+      .foryou {
+        background: var(--raised);
+        border: 1px solid var(--line);
+        border-top: 4px solid var(--sun);
+        padding: 20px 26px;
+        margin: 0 0 8px;
+      }
+      .foryou h2 {
+        border: 0;
+        margin: 0 0 8px;
+        padding: 0;
+        font-size: 20px;
+      }
+      .foryou li {
+        margin: 8px 0;
+      }
+      .task {
+        background: var(--raised);
+        border: 1px solid var(--line);
+        border-left: 5px solid var(--ink);
+        padding: 18px 24px 10px;
+        margin: 18px 0;
+      }
+      .task.complete {
+        border-left-color: var(--ok);
+      }
+      .task header {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: baseline;
+        gap: 10px;
+        margin-bottom: 6px;
+      }
+      .task .tn {
+        font: 500 12px var(--mono);
+        color: var(--sun);
+        letter-spacing: 0.06em;
+      }
+      .task h3 {
+        margin: 0;
+        font-size: 19px;
+        flex: 1 1 300px;
+      }
+      .task .count {
+        font: 400 12px var(--mono);
+        color: var(--set);
+      }
+      h4.lab {
+        font: 500 10px var(--mono);
+        letter-spacing: 0.14em;
+        text-transform: uppercase;
+        color: var(--set);
+        margin: 14px 0 2px;
+      }
+      li.step {
+        list-style: none;
+        display: flex;
+        gap: 10px;
+        margin: 10px 0 10px -22px;
+      }
+      li.step .box {
+        flex: 0 0 14px;
+        height: 14px;
+        margin-top: 5px;
+        border: 1.5px solid var(--ink);
+        background: var(--raised);
+      }
+      li.step.done .box {
+        background: var(--ok);
+        border-color: var(--ok);
+      }
+      li.step.done > div {
+        color: var(--muted);
+      }
+      li.step ul {
+        padding-left: 18px;
+      }
+      li.run,
+      li.expected {
+        list-style: none;
+        margin: 4px 0 4px -18px;
+        display: flex;
+        gap: 10px;
+        font-size: 14px;
+      }
+      li.run .k,
+      li.expected .k {
+        flex: 0 0 72px;
+        font: 500 10px/2.2 var(--mono);
+        letter-spacing: 0.12em;
+        text-transform: uppercase;
+        color: var(--set);
+      }
+      li.expected .k {
+        color: var(--ok);
+      }
+      .viz {
+        background: var(--raised);
+        border: 1px solid var(--line);
+        padding: 20px 22px;
+        margin: 0 0 28px;
+      }
+      .viz h4 {
+        margin: 0 0 2px;
+        font-size: 15px;
+      }
+      .viz .k {
+        font: 400 12px var(--mono);
+        color: var(--set);
+        margin: 0 0 16px;
+      }
+      .lanes {
+        display: grid;
+        grid-template-columns: repeat(6, 1fr);
+        gap: 8px;
+      }
+      .lane {
+        border: 1.5px solid var(--ink);
+        padding: 10px 10px 8px;
+        min-height: 92px;
+        position: relative;
+      }
+      .lane.off {
+        border-color: var(--line);
+        color: var(--set);
+      }
+      .lane b {
+        display: block;
+        font-size: 13px;
+        line-height: 1.25;
+      }
+      .lane .n {
+        font: 500 26px var(--mono);
+        color: var(--sun);
+      }
+      .lane.off .n {
+        color: var(--line);
+      }
+      .lane small {
+        display: block;
+        font: 400 11px var(--mono);
+        color: var(--set);
+      }
+      .lane:not(:last-child)::after {
+        content: "";
+        position: absolute;
+        right: -9px;
+        top: 50%;
+        width: 10px;
+        border-top: 1.5px solid var(--line);
+      }
+      .strip {
+        display: flex;
+        gap: 3px;
+        height: 34px;
+        margin-top: 4px;
+      }
+      .seg {
+        position: relative;
+        background: var(--well);
+        text-decoration: none;
+        color: var(--ink);
+        font: 500 11px/34px var(--mono);
+        text-align: center;
+        min-width: 26px;
+        overflow: hidden;
+      }
+      .seg i {
+        position: absolute;
+        inset: 0 auto 0 0;
+        background: var(--ok);
+        opacity: 0.85;
+      }
+      .seg span {
+        position: relative;
+      }
+      .road {
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        border-top: 2px solid var(--ink);
+      }
+      .rel {
+        padding: 14px 12px 4px 0;
+      }
+      .rel > b {
+        display: block;
+        font-size: 15px;
+      }
+      .rel > small {
+        display: block;
+        font: 400 12px var(--mono);
+        color: var(--set);
+        margin-bottom: 10px;
+      }
+      .card {
+        display: block;
+        text-decoration: none;
+        color: var(--ink);
+        background: var(--paper);
+        border: 1px solid var(--line);
+        border-left: 4px solid var(--ink);
+        padding: 10px 12px;
+        margin: 0 0 8px;
+      }
+      .card:hover {
+        border-color: var(--ink);
+      }
+      .card.s-done {
+        border-left-color: var(--ok);
+      }
+      .card.s-prog {
+        border-left-color: var(--sun);
+      }
+      .card .id {
+        font: 500 11px var(--mono);
+        color: var(--sun);
+      }
+      .card b {
+        display: block;
+        font-size: 14px;
+        line-height: 1.3;
+        margin: 2px 0 6px;
+      }
+      .card .bar {
+        height: 6px;
+        background: var(--well);
+        margin: 6px 0;
+      }
+      .card .bar i {
+        display: block;
+        height: 100%;
+        background: var(--ink);
+      }
+      .card .bar i.fill {
+        background: var(--ok);
+      }
+      .card small {
+        display: block;
+        font: 400 11px/1.5 var(--mono);
+        color: var(--set);
+      }
+      .dots {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px;
+        margin-top: 6px;
+      }
+      .dot {
+        width: 10px;
+        height: 10px;
+        border-radius: 50%;
+        background: var(--ink);
+      }
+      .dot.p-must {
+        background: var(--sun);
+      }
+      .dot.p-could {
+        background: transparent;
+        box-shadow: inset 0 0 0 1.5px var(--set);
+      }
+      .cover {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+      }
+      .cover a {
+        font: 500 10px/1 var(--mono);
+        padding: 7px;
+        border-radius: 999px;
+        text-decoration: none;
+        color: var(--paper);
+        background: var(--ink);
+      }
+      .cover a.p-must {
+        background: var(--sun);
+      }
+      .cover a.p-could {
+        background: transparent;
+        color: var(--set);
+        box-shadow: inset 0 0 0 1px var(--set);
+      }
+      .cover a.miss {
+        background: transparent;
+        color: var(--sun);
+        box-shadow: inset 0 0 0 1.5px var(--sun);
+        outline: 2px dashed var(--sun);
+        outline-offset: 2px;
+      }
+      .legend {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 18px;
+        font: 400 12px var(--mono);
+        color: var(--set);
+        padding-top: 12px;
+        margin-top: 14px;
+        border-top: 1px solid var(--line);
+      }
+      .legend i {
+        display: inline-block;
+        width: 10px;
+        height: 10px;
+        border-radius: 50%;
+        margin-right: 6px;
+        vertical-align: -1px;
+      }
+      .pager {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 12px;
+        margin-top: 56px;
+      }
+      .pager a {
+        display: block;
+        border: 1px solid var(--line);
+        background: var(--raised);
+        padding: 14px 16px;
+        text-decoration: none;
+        color: var(--ink);
+      }
+      .pager a:hover {
+        border-color: var(--sun);
+      }
+      .pager small {
+        display: block;
+        font: 400 11px var(--mono);
+        color: var(--set);
+        text-transform: uppercase;
+        letter-spacing: 0.1em;
+      }
+      .pager .next {
+        text-align: right;
+        grid-column: 2;
+      }
+      footer {
+        margin-top: 40px;
+        border-top: 1px solid var(--line);
+        padding-top: 14px;
+        font: 400 12px var(--mono);
+        color: var(--set);
+      }
+      @media (max-width: 960px) {
+        .wrap {
+          grid-template-columns: 1fr;
+        }
+        nav {
+          position: static;
+          max-height: none;
+        }
+        .lanes {
+          grid-template-columns: repeat(3, 1fr);
+        }
+        .road {
+          grid-template-columns: 1fr 1fr;
+        }
+        .lane::after {
+          display: none;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <nav>
+        <b>This plan</b><a class="" href="00-overview.html"><span>Overview</span></a
+        ><a class="" href="01a-guidance-errors.html"
+          ><span>1a · Guidance and errors</span><small>0/23</small></a
+        ><a class="" href="01b-files-versions-guide.html"
+          ><span>1b · Files, versions, guide</span><small>0/21</small></a
+        ><a class="" href="02a-screenshots.html"
+          ><span>2a · Screenshots that fit</span><small>0/17</small></a
+        ><a class="" href="02b-file-fonts-layout.html"
+          ><span>2b · File key, fonts, layout check</span><small>0/17</small></a
+        ><a class="" href="03a-job-store.html"><span>3a · Job store</span><small>0/21</small></a
+        ><a class="" href="03b-cancel-progress.html"
+          ><span>3b · Cancel and progress</span><small>0/17</small></a
+        ><a class="" href="03c-queue-changes-restarts.html"
+          ><span>3c · Queue, changes, restarts</span><small>0/21</small></a
+        ><a class="" href="03d-live-suite.html"
+          ><span>3d · Live suite and ship</span><small>0/6</small></a
+        ><a class="cur" href="04a-scripts-images.html"
+          ><span>4a · Scripts and images</span><small>0/16</small></a
+        ><a class="" href="04b-reads-canvas.html"
+          ><span>4b · Reads and canvas</span><small>0/20</small></a
+        ><a class="" href="04c-html-import.html"><span>4c · HTML import</span><small>0/13</small></a
+        ><a class="" href="04d-dashboard.html"
+          ><span>4d · Reliability dashboard and ship</span><small>0/12</small></a
+        ><b>Spec</b
+        ><a href="../../specs/2026-11-02-relay-reliability-requirements.html">Requirements</a
+        ><a href="../../specs/2026-11-02-relay-reliability-backlog.html">Backlog</a>
+      </nav>
+      <main>
+        <div class="hero">
+          <div class="eyebrow">Relay reliability and speed · Phase 4a · Release 4 · 0.15.0</div>
+          <h1>Scripts and images</h1>
+          <p>
+            Helpers saved per file, each image uploaded once, images filling existing layers,
+            oversized images downscaled. First part of release 0.15.0 (branch
+            <code>feat/relay-polish</code>, dev slot <code>polish</code>). Re-read the interfaces
+            below against the code at phase start, since releases 1–3 may have moved them.
+          </p>
+          <div class="meta">
+            <span class="chip s-todo">not started</span><span class="chip">4 tasks</span
+            ><span class="chip">0 of 16 steps done</span
+            ><a
+              class="rq p-could"
+              href="../../specs/2026-11-02-relay-reliability-requirements.html#R-SCRIPT-04"
+              title="Saved helper library per file (could)"
+              >R-SCRIPT-04</a
+            >
+            <a
+              class="rq p-should"
+              href="../../specs/2026-11-02-relay-reliability-requirements.html#R-IMG-01"
+              title="Upload each image once per file (should)"
+              >R-IMG-01</a
+            >
+            <a
+              class="rq p-should"
+              href="../../specs/2026-11-02-relay-reliability-requirements.html#R-IMG-02"
+              title="Fill an existing layer with an image (should)"
+              >R-IMG-02</a
+            >
+            <a
+              class="rq p-should"
+              href="../../specs/2026-11-02-relay-reliability-requirements.html#R-IMG-03"
+              title="Size check and downscale before upload (should)"
+              >R-IMG-03</a
+            >
+          </div>
+          <div class="sun todo" aria-hidden="true"></div>
+        </div>
+        <section class="viz">
+          <h4>Where this phase works</h4>
+          <p class="k">
+            Files this phase creates or changes, by part of the relay, from Figma to the agent's
+            side. Hover a box for the list.
+          </p>
+          <div class="lanes">
+            <div
+              class="lane"
+              title="plugin/src/main/helpers-store.ts
+plugin/src/main/script-runner.ts
+plugin/src/main/code.ts
+plugin/src/main/helpers-store.test.ts"
+            >
+              <span class="n">4</span><b>Plugin in Figma</b><small>4 files</small>
+            </div>
+            <div class="lane off" title="">
+              <span class="n">0</span><b>Plugin panel</b><small>untouched</small>
+            </div>
+            <div
+              class="lane"
+              title="server/src/image-cache.ts
+server/src/image-size.ts
+server/src/schema.ts
+server/src/tools.ts
+server/src/image-cache.test.ts
+server/src/image-size.test.ts"
+            >
+              <span class="n">6</span><b>Relay server</b><small>6 files</small>
+            </div>
+            <div class="lane off" title="">
+              <span class="n">0</span><b>Status page</b><small>untouched</small>
+            </div>
+            <div class="lane off" title="">
+              <span class="n">0</span><b>Live tests</b><small>untouched</small>
+            </div>
+            <div
+              class="lane"
+              title="README.md
+.claude/CLAUDE.md"
+            >
+              <span class="n">2</span><b>Docs and rules</b><small>2 files</small>
+            </div>
+          </div>
+        </section>
+        <section class="viz">
+          <h4>Tasks, sized by their steps</h4>
+          <p class="k">
+            Each block is one task; its width is its number of steps and the green fill is how many
+            are ticked. Click to jump.
+          </p>
+          <div class="strip">
+            <a class="seg" href="#task-0" style="flex: 1" title="Task 0: Worktree · 0/1 steps"
+              ><i style="width: 0%"></i><span>T0</span></a
+            ><a
+              class="seg"
+              href="#task-1"
+              style="flex: 5"
+              title="Task 1: script_helpers and run_script.use · 0/5 steps"
+              ><i style="width: 0%"></i><span>T1</span></a
+            ><a
+              class="seg"
+              href="#task-2"
+              style="flex: 5"
+              title="Task 2: Upload once, fill an existing layer · 0/5 steps"
+              ><i style="width: 0%"></i><span>T2</span></a
+            ><a
+              class="seg"
+              href="#task-3"
+              style="flex: 5"
+              title="Task 3: Size check and downscale · 0/5 steps"
+              ><i style="width: 0%"></i><span>T3</span></a
+            >
+          </div>
+        </section>
+        <section class="foryou">
+          <h2 id="what-changes-for-you">What changes for you</h2>
+          <ul>
+            <li>
+              An agent saves its &quot;make a button / make a card&quot; helpers in the file once.
+              Every later script, even in a new session, can use them by name.
+            </li>
+            <li>
+              A photo placed twenty times uploads once. The rest reuse it, so image-heavy screens
+              build much faster.
+            </li>
+            <li>
+              An agent can drop a photo into an existing rectangle or frame instead of making a new
+              layer.
+            </li>
+            <li>
+              An image over Figma's 4096 px limit is scaled down automatically, and the reply says
+              from what size to what size.
+            </li>
+          </ul>
+        </section>
+        <section>
+          <h2 id="goal-and-scope">Goal and scope</h2>
+          <p>
+            Helpers saved per file, each image uploaded once, images filling existing layers,
+            oversized images downscaled. First part of release 0.15.0 (branch
+            <code>feat/relay-polish</code>, dev slot <code>polish</code>). Re-read the interfaces
+            below against the code at phase start, since releases 1–3 may have moved them.
+          </p>
+          <ul>
+            <li>
+              <strong>In:</strong>
+              <a
+                class="rq p-could"
+                href="../../specs/2026-11-02-relay-reliability-requirements.html#R-SCRIPT-04"
+                title="Saved helper library per file (could)"
+                >R-SCRIPT-04</a
+              >,
+              <a
+                class="rq p-should"
+                href="../../specs/2026-11-02-relay-reliability-requirements.html#R-IMG-01"
+                title="Upload each image once per file (should)"
+                >R-IMG-01</a
+              >,
+              <a
+                class="rq p-should"
+                href="../../specs/2026-11-02-relay-reliability-requirements.html#R-IMG-02"
+                title="Fill an existing layer with an image (should)"
+                >R-IMG-02</a
+              >,
+              <a
+                class="rq p-should"
+                href="../../specs/2026-11-02-relay-reliability-requirements.html#R-IMG-03"
+                title="Size check and downscale before upload (should)"
+                >R-IMG-03</a
+              >.
+            </li>
+            <li><strong>Out:</strong> reads, canvas helpers and plan limits (4b).</li>
+          </ul>
+        </section>
+        <section>
+          <h2 id="requirements">Requirements</h2>
+          <p>
+            From the <a href="../../specs/2026-11-02-relay-reliability-requirements.html">spec</a>:
+          </p>
+          <ul>
+            <li>
+              <strong
+                ><a
+                  class="rq p-could"
+                  href="../../specs/2026-11-02-relay-reliability-requirements.html#R-SCRIPT-04"
+                  title="Saved helper library per file (could)"
+                  >R-SCRIPT-04</a
+                ></strong
+              >
+              Save, list and delete named helpers in the file's plugin data (at most 50,000
+              characters each); <code>run_script.use</code>; helper errors name the helper and line;
+              never loaded from outside the current file.
+            </li>
+            <li>
+              <strong
+                ><a
+                  class="rq p-should"
+                  href="../../specs/2026-11-02-relay-reliability-requirements.html#R-IMG-01"
+                  title="Upload each image once per file (should)"
+                  >R-IMG-01</a
+                ></strong
+              >
+              Reuse the image hash per file for the same path and modified time, URL or bytes;
+              report <code>reused: true</code>.
+            </li>
+            <li>
+              <strong
+                ><a
+                  class="rq p-should"
+                  href="../../specs/2026-11-02-relay-reliability-requirements.html#R-IMG-02"
+                  title="Fill an existing layer with an image (should)"
+                  >R-IMG-02</a
+                ></strong
+              >
+              <code>create_image.targetNodeId</code> fills an existing shape or frame, keeping other
+              fills unless <code>replaceFills: true</code>.
+            </li>
+            <li>
+              <strong
+                ><a
+                  class="rq p-should"
+                  href="../../specs/2026-11-02-relay-reliability-requirements.html#R-IMG-03"
+                  title="Size check and downscale before upload (should)"
+                  >R-IMG-03</a
+                ></strong
+              >
+              Read dimensions before upload; over 4096 px, downscale (default) or refuse with both
+              numbers; report original and final size.
+            </li>
+          </ul>
+        </section>
+        <section>
+          <h2 id="dependencies">Dependencies</h2>
+          <p>
+            Release 3 merged into <code>dev</code>. Uses 2a's
+            <code>requestUiTask(&quot;resize-image&quot;)</code> and 3b's
+            <code>runScript</code> scope.
+          </p>
+        </section>
+        <section>
+          <h2 id="implementation-notes">Implementation notes</h2>
+          <ul>
+            <li>
+              <strong>Plugin:</strong> <code>plugin/src/main/helpers-store.ts</code> (new),
+              <code>plugin/src/main/script-runner.ts</code>, <code>plugin/src/main/code.ts</code>.
+            </li>
+            <li>
+              <strong>Server:</strong> <code>server/src/image-cache.ts</code>,
+              <code>server/src/image-size.ts</code> (new), <code>server/src/schema.ts</code>,
+              <code>server/src/tools.ts</code>.
+            </li>
+            <li>
+              <strong>Docs:</strong> <code>README.md</code> tool row,
+              <code>.claude/CLAUDE.md</code> tool count (69).
+            </li>
+            <li>
+              Helpers are data stored in the user's own file (R-X-04). They are evaluated only when
+              a script names them in <code>use</code>.
+            </li>
+          </ul>
+        </section>
+        <section>
+          <h2 id="tasks">Tasks</h2>
+          <article class="task" id="task-0">
+            <header>
+              <span class="tn">TASK 0</span>
+              <h3>Worktree</h3>
+              <span class="count">0/1 steps</span>
+            </header>
+            <ul>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  <strong>Step 1: Claim the worktree.</strong> Run <code>start-feature</code> with
+                  name <code>polish</code> and branch <code>feat/relay-polish</code>.
+                </div>
+              </li>
+            </ul>
+          </article>
+          <article class="task" id="task-1">
+            <header>
+              <span class="tn">TASK 1</span>
+              <h3><code>script_helpers</code> and <code>run_script.use</code></h3>
+              <a
+                class="rq p-could"
+                href="../../specs/2026-11-02-relay-reliability-requirements.html#R-SCRIPT-04"
+                title="Saved helper library per file (could)"
+                >R-SCRIPT-04</a
+              ><span class="count">0/5 steps</span>
+            </header>
+            <h4 class="lab">Files</h4>
+            <ul>
+              <li>
+                Create: <code>plugin/src/main/helpers-store.ts</code>,
+                <code>plugin/src/main/helpers-store.test.ts</code>
+              </li>
+              <li>
+                Modify: <code>server/src/schema.ts</code>, <code>server/src/tools.ts</code>,
+                <code>plugin/src/main/code.ts</code>, <code>plugin/src/main/script-runner.ts</code>,
+                <code>README.md</code>, <code>.claude/CLAUDE.md</code> (tool count 69)
+              </li>
+            </ul>
+            <h4 class="lab">Interfaces</h4>
+            <ul>
+              <li>
+                <code>script_helpers</code> input
+                <code
+                  >{ action: &quot;save&quot; | &quot;list&quot; | &quot;delete&quot;; name?:
+                  string; code?: string; fileKey?: string }</code
+                >; <code>name</code> matches <code>/^[a-z][a-z0-9-]{0,39}$/</code>,
+                <code>code</code> at most 50,000 characters. Stored in
+                <code>figma.root</code> plugin data under <code>relayHelper:&lt;name&gt;</code>.
+              </li>
+              <li>
+                <code>run_script.use?: string[]</code> (at most 5). Each helper's source is
+                evaluated as <code>(async (figma, relay) =&gt; { &lt;helper&gt; })</code> and must
+                return an object. Its keys become extra parameters of the script. A thrown helper
+                error is prefixed <code>helper &quot;&lt;name&gt;&quot; line &lt;n&gt;:</code>.
+              </li>
+              <li>
+                Produces:
+                <code
+                  >export function helperParams(helpers: Array&lt;{ name: string; exports:
+                  Record&lt;string, unknown&gt; }&gt;): { names: string[]; values: unknown[] }</code
+                >, which refuses duplicate export names.
+              </li>
+            </ul>
+            <ul>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  <strong>Step 1: Write the failing tests:</strong>
+                  <ul>
+                    <li>
+                      <code>save, list and delete round trip</code>;
+                      <code>name and size limits</code>.
+                    </li>
+                    <li><code>script sees helper exports</code>.</li>
+                    <li><code>duplicate export names are refused with both helper names</code>.</li>
+                    <li><code>helper error names the helper and line</code>.</li>
+                  </ul>
+                </div>
+              </li>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  <strong>Step 2: Run them and see them fail.</strong>
+                  <ul>
+                    <li class="run">
+                      <span class="k">Run</span
+                      ><span
+                        ><code
+                          >cd plugin &amp;&amp; bun test src/main/helpers-store.test.ts</code
+                        ></span
+                      >
+                    </li>
+                    <li class="expected">
+                      <span class="k">Expected</span><span>FAIL, module not found.</span>
+                    </li>
+                  </ul>
+                </div>
+              </li>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  <strong>Step 3: Implement</strong> the store, <code>helperParams</code>,
+                  <code>use</code> and the tool (<code>add-mcp-tool</code>).
+                </div>
+              </li>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  <strong>Step 4: Run them and see them pass.</strong>
+                  <ul>
+                    <li class="run">
+                      <span class="k">Run</span
+                      ><span
+                        ><code>cd plugin &amp;&amp; bun test &amp;&amp; bun run typecheck</code>,
+                        then <code>cd server &amp;&amp; bun test</code></span
+                      >
+                    </li>
+                    <li class="expected">
+                      <span class="k">Expected</span><span>PASS everywhere.</span>
+                    </li>
+                  </ul>
+                </div>
+              </li>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div><strong>Step 5: Commit</strong> <code>feat: saved script helpers</code>.</div>
+              </li>
+            </ul>
+          </article>
+          <article class="task" id="task-2">
+            <header>
+              <span class="tn">TASK 2</span>
+              <h3>Upload once, fill an existing layer</h3>
+              <a
+                class="rq p-should"
+                href="../../specs/2026-11-02-relay-reliability-requirements.html#R-IMG-01"
+                title="Upload each image once per file (should)"
+                >R-IMG-01</a
+              >
+              <a
+                class="rq p-should"
+                href="../../specs/2026-11-02-relay-reliability-requirements.html#R-IMG-02"
+                title="Fill an existing layer with an image (should)"
+                >R-IMG-02</a
+              ><span class="count">0/5 steps</span>
+            </header>
+            <h4 class="lab">Files</h4>
+            <ul>
+              <li>
+                Create: <code>server/src/image-cache.ts</code>,
+                <code>server/src/image-cache.test.ts</code>
+              </li>
+              <li>
+                Modify: <code>server/src/schema.ts</code> (<code>create_image.targetNodeId?</code>,
+                <code>create_image.replaceFills?</code>), <code>server/src/tools.ts</code>,
+                <code>plugin/src/main/code.ts</code>
+              </li>
+            </ul>
+            <h4 class="lab">Interfaces</h4>
+            <ul>
+              <li>
+                Produces:
+                <code
+                  >export class ImageCache { key(source: { path?: string; mtimeMs?: number; url?:
+                  string; bytes?: Uint8Array }): string; get(fileKey: string, key: string): string |
+                  undefined; set(fileKey: string, key: string, hash: string): void;
+                  forgetFile(fileKey: string): void }</code
+                >.
+              </li>
+              <li>
+                On a hit the server sends <code>{ imageHash }</code> instead of bytes. The plugin
+                uses <code>figma.getImageByHash</code>, answers the error
+                <code>image-missing</code> when it is gone, and the server resends the bytes once.
+                The result gains <code>reused</code>. With <code>targetNodeId</code> the image fill
+                is appended, or replaces the fills with <code>replaceFills: true</code>.
+              </li>
+            </ul>
+            <ul>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  <strong>Step 1: Write the failing tests:</strong>
+                  <ul>
+                    <li>
+                      <code>same path and mtime hit</code>; <code>changed mtime misses</code>;
+                      <code>url keys</code>; <code>bytes key by hash</code>.
+                    </li>
+                    <li>
+                      <code>cache forgets a disconnected file</code>;
+                      <code>image-missing triggers one resend</code>.
+                    </li>
+                    <li>Plugin: <code>fill keeps other fills unless replaceFills</code>.</li>
+                  </ul>
+                </div>
+              </li>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  <strong>Step 2: Run them and see them fail.</strong>
+                  <ul>
+                    <li class="run">
+                      <span class="k">Run</span
+                      ><span
+                        ><code>cd server &amp;&amp; bun test src/image-cache.test.ts</code></span
+                      >
+                    </li>
+                    <li class="expected">
+                      <span class="k">Expected</span><span>FAIL, module not found.</span>
+                    </li>
+                  </ul>
+                </div>
+              </li>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  <strong>Step 3: Implement</strong> the cache, the hash path and
+                  <code>targetNodeId</code>.
+                </div>
+              </li>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  <strong>Step 4: Run them and see them pass.</strong>
+                  <ul>
+                    <li class="run">
+                      <span class="k">Run</span
+                      ><span
+                        ><code>cd server &amp;&amp; bun test</code>, then
+                        <code
+                          >cd plugin &amp;&amp; bun test &amp;&amp; bun run typecheck</code
+                        ></span
+                      >
+                    </li>
+                    <li class="expected">
+                      <span class="k">Expected</span><span>PASS everywhere.</span>
+                    </li>
+                  </ul>
+                </div>
+              </li>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  <strong>Step 5: Commit</strong>
+                  <code>feat: images upload once and can fill layers</code>.
+                </div>
+              </li>
+            </ul>
+          </article>
+          <article class="task" id="task-3">
+            <header>
+              <span class="tn">TASK 3</span>
+              <h3>Size check and downscale</h3>
+              <a
+                class="rq p-should"
+                href="../../specs/2026-11-02-relay-reliability-requirements.html#R-IMG-03"
+                title="Size check and downscale before upload (should)"
+                >R-IMG-03</a
+              ><span class="count">0/5 steps</span>
+            </header>
+            <h4 class="lab">Files</h4>
+            <ul>
+              <li>
+                Create: <code>server/src/image-size.ts</code>,
+                <code>server/src/image-size.test.ts</code>
+              </li>
+              <li>
+                Modify: <code>server/src/tools.ts</code> (<code>create_image</code>),
+                <code>server/src/schema.ts</code> (<code>create_image.downscale?</code>),
+                <code>plugin/src/main/code.ts</code> (resize through
+                <code>requestUiTask(&quot;resize-image&quot;)</code> before
+                <code>figma.createImage</code>)
+              </li>
+            </ul>
+            <h4 class="lab">Interfaces</h4>
+            <ul>
+              <li>
+                Produces:
+                <code
+                  >export function readImageSize(bytes: Uint8Array): { width: number; height:
+                  number; format: &quot;png&quot; | &quot;jpeg&quot; | &quot;gif&quot; |
+                  &quot;webp&quot; } | null</code
+                >
+                (reads headers only). <code>create_image.downscale?: boolean</code>, default true.
+                Over 4096 px it downscales and reports <code>{ originalSize, finalSize }</code>, or
+                with <code>downscale: false</code> refuses with both numbers.
+              </li>
+            </ul>
+            <ul>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  <strong>Step 1: Write the failing tests:</strong>
+                  <ul>
+                    <li>Header fixtures for PNG, JPEG, GIF and WebP.</li>
+                    <li>
+                      <code>6000 px PNG is flagged</code>;
+                      <code>downscale false refuses with the limit</code>.
+                    </li>
+                  </ul>
+                </div>
+              </li>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  <strong>Step 2: Run them and see them fail.</strong>
+                  <ul>
+                    <li class="run">
+                      <span class="k">Run</span
+                      ><span
+                        ><code>cd server &amp;&amp; bun test src/image-size.test.ts</code></span
+                      >
+                    </li>
+                    <li class="expected">
+                      <span class="k">Expected</span><span>FAIL, module not found.</span>
+                    </li>
+                  </ul>
+                </div>
+              </li>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div><strong>Step 3: Implement</strong> the reader and the downscale path.</div>
+              </li>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  <strong>Step 4: Run them and see them pass.</strong>
+                  <ul>
+                    <li class="run">
+                      <span class="k">Run</span
+                      ><span
+                        ><code>cd server &amp;&amp; bun test &amp;&amp; bun run build</code></span
+                      >
+                    </li>
+                    <li class="expected">
+                      <span class="k">Expected</span><span>PASS; no type errors.</span>
+                    </li>
+                  </ul>
+                </div>
+              </li>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  <strong>Step 5: Commit</strong>
+                  <code>feat: oversized images are downscaled</code>.
+                </div>
+              </li>
+            </ul>
+          </article>
+        </section>
+        <section>
+          <h2 id="acceptance-checks">Acceptance checks</h2>
+          <ul>
+            <li>Server and plugin tests green; typecheck zero errors.</li>
+            <li>The live checks for these requirements run in 4d's last task.</li>
+          </ul>
+        </section>
+        <div class="pager">
+          <a href="03d-live-suite.html"><small>← Previous</small>3d · Live suite and ship</a
+          ><a class="next" href="04b-reads-canvas.html"
+            ><small>Next →</small>4b · Reads and canvas</a
+          >
+        </div>
+        <footer>
+          Source of truth: 04a-scripts-images.md · rebuild with
+          <code
+            >node docs/superpowers/_src/build-folder-plan.mjs
+            docs/superpowers/plans/2026-11-02-relay-reliability</code
+          >
+        </footer>
+      </main>
+    </div>
+  </body>
+</html>

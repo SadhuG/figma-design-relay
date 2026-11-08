@@ -1,0 +1,1416 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>3a Job store · Figma Design Relay</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link
+      href="https://fonts.googleapis.com/css2?family=M+PLUS+1+Code:wght@400;500&family=Zen+Kaku+Gothic+New:wght@400;500;700&display=swap"
+      rel="stylesheet"
+    />
+    <style>
+      :root {
+        --paper: #f7f4ee;
+        --well: #ede7db;
+        --raised: #fff;
+        --ink: #1a1a1a;
+        --muted: #635c4e;
+        --sun: #bc002d;
+        --set: #7a7364;
+        --line: #dcd4c4;
+        --ok: #446c33;
+        --ui: "Zen Kaku Gothic New", system-ui, sans-serif;
+        --mono: "M PLUS 1 Code", ui-monospace, Consolas, monospace;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html {
+        scroll-behavior: smooth;
+      }
+      body {
+        margin: 0;
+        background: var(--paper);
+        color: var(--ink);
+        font: 400 16px/1.65 var(--ui);
+      }
+      .wrap {
+        max-width: 1240px;
+        margin: 0 auto;
+        padding: 56px 32px 96px;
+        display: grid;
+        grid-template-columns: 230px minmax(0, 1fr);
+        gap: 56px;
+      }
+      nav {
+        position: sticky;
+        top: 28px;
+        align-self: start;
+        font-size: 13px;
+        max-height: calc(100vh - 56px);
+        overflow: auto;
+      }
+      nav b {
+        display: block;
+        font: 500 11px var(--mono);
+        letter-spacing: 0.14em;
+        text-transform: uppercase;
+        color: var(--sun);
+        margin: 18px 0 6px;
+      }
+      nav a {
+        display: flex;
+        gap: 8px;
+        justify-content: space-between;
+        color: var(--muted);
+        text-decoration: none;
+        padding: 5px 0 5px 12px;
+        border-left: 2px solid var(--line);
+      }
+      nav a:hover {
+        color: var(--ink);
+        border-color: var(--ink);
+      }
+      nav a.cur {
+        color: var(--ink);
+        border-color: var(--sun);
+        font-weight: 700;
+      }
+      nav a small {
+        font: 400 11px var(--mono);
+        color: var(--set);
+      }
+      .hero {
+        position: relative;
+        border-bottom: 2px solid var(--ink);
+        padding-bottom: 32px;
+        margin-bottom: 36px;
+      }
+      .sun {
+        position: absolute;
+        right: 0;
+        bottom: -2px;
+        width: 140px;
+        height: 70px;
+        border-radius: 140px 140px 0 0;
+        background: var(--sun);
+      }
+      .sun.half {
+        clip-path: inset(0 50% 0 0);
+      }
+      .sun.todo {
+        background: transparent;
+        box-shadow: inset 0 0 0 2px var(--sun);
+      }
+      .eyebrow {
+        font: 500 12px var(--mono);
+        letter-spacing: 0.14em;
+        text-transform: uppercase;
+        color: var(--sun);
+      }
+      h1 {
+        font-size: 40px;
+        line-height: 1.12;
+        margin: 12px 0;
+        max-width: 720px;
+      }
+      .hero p {
+        color: var(--muted);
+        max-width: 640px;
+        margin: 0 0 12px;
+      }
+      .meta {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        max-width: 700px;
+      }
+      .chip {
+        font: 400 11px var(--mono);
+        border: 1px solid var(--line);
+        padding: 2px 8px;
+        color: var(--muted);
+        background: var(--raised);
+      }
+      .chip.s-done {
+        background: var(--ok);
+        border-color: var(--ok);
+        color: #fff;
+      }
+      .chip.s-prog {
+        background: var(--ink);
+        border-color: var(--ink);
+        color: var(--paper);
+      }
+      h2 {
+        font-size: 24px;
+        margin: 56px 0 14px;
+        padding-top: 12px;
+        border-top: 1px solid var(--line);
+      }
+      h3 {
+        font-size: 18px;
+        margin: 26px 0 8px;
+      }
+      p,
+      li {
+        max-width: 780px;
+      }
+      ul,
+      ol {
+        padding-left: 22px;
+      }
+      li {
+        margin: 4px 0;
+      }
+      code {
+        font: 500 0.84em var(--mono);
+        background: var(--well);
+        padding: 1px 5px;
+        overflow-wrap: anywhere;
+      }
+      pre {
+        background: var(--well);
+        padding: 14px;
+        overflow: auto;
+      }
+      pre code {
+        background: none;
+        padding: 0;
+      }
+      a {
+        color: var(--sun);
+      }
+      a.rq {
+        font: 500 0.8em var(--mono);
+        text-decoration: none;
+        padding: 1px 6px;
+        border-radius: 999px;
+        white-space: nowrap;
+        color: var(--paper);
+        background: var(--ink);
+      }
+      a.rq.p-must {
+        background: var(--sun);
+      }
+      a.rq.p-could {
+        background: transparent;
+        color: var(--set);
+        box-shadow: inset 0 0 0 1px var(--set);
+      }
+      .tablewrap {
+        overflow-x: auto;
+        margin: 12px 0 20px;
+      }
+      table {
+        border-collapse: collapse;
+        width: 100%;
+        font-size: 14px;
+        background: var(--raised);
+      }
+      th {
+        text-align: left;
+        font: 500 11px var(--mono);
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: var(--set);
+        border-bottom: 2px solid var(--ink);
+        padding: 10px 12px;
+      }
+      td {
+        border-bottom: 1px solid var(--line);
+        padding: 9px 12px;
+        vertical-align: top;
+      }
+      aside.note {
+        border-left: 3px solid var(--set);
+        padding: 8px 14px;
+        color: var(--muted);
+        background: var(--well);
+        font-size: 14px;
+      }
+      .foryou {
+        background: var(--raised);
+        border: 1px solid var(--line);
+        border-top: 4px solid var(--sun);
+        padding: 20px 26px;
+        margin: 0 0 8px;
+      }
+      .foryou h2 {
+        border: 0;
+        margin: 0 0 8px;
+        padding: 0;
+        font-size: 20px;
+      }
+      .foryou li {
+        margin: 8px 0;
+      }
+      .task {
+        background: var(--raised);
+        border: 1px solid var(--line);
+        border-left: 5px solid var(--ink);
+        padding: 18px 24px 10px;
+        margin: 18px 0;
+      }
+      .task.complete {
+        border-left-color: var(--ok);
+      }
+      .task header {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: baseline;
+        gap: 10px;
+        margin-bottom: 6px;
+      }
+      .task .tn {
+        font: 500 12px var(--mono);
+        color: var(--sun);
+        letter-spacing: 0.06em;
+      }
+      .task h3 {
+        margin: 0;
+        font-size: 19px;
+        flex: 1 1 300px;
+      }
+      .task .count {
+        font: 400 12px var(--mono);
+        color: var(--set);
+      }
+      h4.lab {
+        font: 500 10px var(--mono);
+        letter-spacing: 0.14em;
+        text-transform: uppercase;
+        color: var(--set);
+        margin: 14px 0 2px;
+      }
+      li.step {
+        list-style: none;
+        display: flex;
+        gap: 10px;
+        margin: 10px 0 10px -22px;
+      }
+      li.step .box {
+        flex: 0 0 14px;
+        height: 14px;
+        margin-top: 5px;
+        border: 1.5px solid var(--ink);
+        background: var(--raised);
+      }
+      li.step.done .box {
+        background: var(--ok);
+        border-color: var(--ok);
+      }
+      li.step.done > div {
+        color: var(--muted);
+      }
+      li.step ul {
+        padding-left: 18px;
+      }
+      li.run,
+      li.expected {
+        list-style: none;
+        margin: 4px 0 4px -18px;
+        display: flex;
+        gap: 10px;
+        font-size: 14px;
+      }
+      li.run .k,
+      li.expected .k {
+        flex: 0 0 72px;
+        font: 500 10px/2.2 var(--mono);
+        letter-spacing: 0.12em;
+        text-transform: uppercase;
+        color: var(--set);
+      }
+      li.expected .k {
+        color: var(--ok);
+      }
+      .viz {
+        background: var(--raised);
+        border: 1px solid var(--line);
+        padding: 20px 22px;
+        margin: 0 0 28px;
+      }
+      .viz h4 {
+        margin: 0 0 2px;
+        font-size: 15px;
+      }
+      .viz .k {
+        font: 400 12px var(--mono);
+        color: var(--set);
+        margin: 0 0 16px;
+      }
+      .lanes {
+        display: grid;
+        grid-template-columns: repeat(6, 1fr);
+        gap: 8px;
+      }
+      .lane {
+        border: 1.5px solid var(--ink);
+        padding: 10px 10px 8px;
+        min-height: 92px;
+        position: relative;
+      }
+      .lane.off {
+        border-color: var(--line);
+        color: var(--set);
+      }
+      .lane b {
+        display: block;
+        font-size: 13px;
+        line-height: 1.25;
+      }
+      .lane .n {
+        font: 500 26px var(--mono);
+        color: var(--sun);
+      }
+      .lane.off .n {
+        color: var(--line);
+      }
+      .lane small {
+        display: block;
+        font: 400 11px var(--mono);
+        color: var(--set);
+      }
+      .lane:not(:last-child)::after {
+        content: "";
+        position: absolute;
+        right: -9px;
+        top: 50%;
+        width: 10px;
+        border-top: 1.5px solid var(--line);
+      }
+      .strip {
+        display: flex;
+        gap: 3px;
+        height: 34px;
+        margin-top: 4px;
+      }
+      .seg {
+        position: relative;
+        background: var(--well);
+        text-decoration: none;
+        color: var(--ink);
+        font: 500 11px/34px var(--mono);
+        text-align: center;
+        min-width: 26px;
+        overflow: hidden;
+      }
+      .seg i {
+        position: absolute;
+        inset: 0 auto 0 0;
+        background: var(--ok);
+        opacity: 0.85;
+      }
+      .seg span {
+        position: relative;
+      }
+      .road {
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        border-top: 2px solid var(--ink);
+      }
+      .rel {
+        padding: 14px 12px 4px 0;
+      }
+      .rel > b {
+        display: block;
+        font-size: 15px;
+      }
+      .rel > small {
+        display: block;
+        font: 400 12px var(--mono);
+        color: var(--set);
+        margin-bottom: 10px;
+      }
+      .card {
+        display: block;
+        text-decoration: none;
+        color: var(--ink);
+        background: var(--paper);
+        border: 1px solid var(--line);
+        border-left: 4px solid var(--ink);
+        padding: 10px 12px;
+        margin: 0 0 8px;
+      }
+      .card:hover {
+        border-color: var(--ink);
+      }
+      .card.s-done {
+        border-left-color: var(--ok);
+      }
+      .card.s-prog {
+        border-left-color: var(--sun);
+      }
+      .card .id {
+        font: 500 11px var(--mono);
+        color: var(--sun);
+      }
+      .card b {
+        display: block;
+        font-size: 14px;
+        line-height: 1.3;
+        margin: 2px 0 6px;
+      }
+      .card .bar {
+        height: 6px;
+        background: var(--well);
+        margin: 6px 0;
+      }
+      .card .bar i {
+        display: block;
+        height: 100%;
+        background: var(--ink);
+      }
+      .card .bar i.fill {
+        background: var(--ok);
+      }
+      .card small {
+        display: block;
+        font: 400 11px/1.5 var(--mono);
+        color: var(--set);
+      }
+      .dots {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px;
+        margin-top: 6px;
+      }
+      .dot {
+        width: 10px;
+        height: 10px;
+        border-radius: 50%;
+        background: var(--ink);
+      }
+      .dot.p-must {
+        background: var(--sun);
+      }
+      .dot.p-could {
+        background: transparent;
+        box-shadow: inset 0 0 0 1.5px var(--set);
+      }
+      .cover {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+      }
+      .cover a {
+        font: 500 10px/1 var(--mono);
+        padding: 7px;
+        border-radius: 999px;
+        text-decoration: none;
+        color: var(--paper);
+        background: var(--ink);
+      }
+      .cover a.p-must {
+        background: var(--sun);
+      }
+      .cover a.p-could {
+        background: transparent;
+        color: var(--set);
+        box-shadow: inset 0 0 0 1px var(--set);
+      }
+      .cover a.miss {
+        background: transparent;
+        color: var(--sun);
+        box-shadow: inset 0 0 0 1.5px var(--sun);
+        outline: 2px dashed var(--sun);
+        outline-offset: 2px;
+      }
+      .legend {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 18px;
+        font: 400 12px var(--mono);
+        color: var(--set);
+        padding-top: 12px;
+        margin-top: 14px;
+        border-top: 1px solid var(--line);
+      }
+      .legend i {
+        display: inline-block;
+        width: 10px;
+        height: 10px;
+        border-radius: 50%;
+        margin-right: 6px;
+        vertical-align: -1px;
+      }
+      .pager {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 12px;
+        margin-top: 56px;
+      }
+      .pager a {
+        display: block;
+        border: 1px solid var(--line);
+        background: var(--raised);
+        padding: 14px 16px;
+        text-decoration: none;
+        color: var(--ink);
+      }
+      .pager a:hover {
+        border-color: var(--sun);
+      }
+      .pager small {
+        display: block;
+        font: 400 11px var(--mono);
+        color: var(--set);
+        text-transform: uppercase;
+        letter-spacing: 0.1em;
+      }
+      .pager .next {
+        text-align: right;
+        grid-column: 2;
+      }
+      footer {
+        margin-top: 40px;
+        border-top: 1px solid var(--line);
+        padding-top: 14px;
+        font: 400 12px var(--mono);
+        color: var(--set);
+      }
+      @media (max-width: 960px) {
+        .wrap {
+          grid-template-columns: 1fr;
+        }
+        nav {
+          position: static;
+          max-height: none;
+        }
+        .lanes {
+          grid-template-columns: repeat(3, 1fr);
+        }
+        .road {
+          grid-template-columns: 1fr 1fr;
+        }
+        .lane::after {
+          display: none;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <nav>
+        <b>This plan</b><a class="" href="00-overview.html"><span>Overview</span></a
+        ><a class="" href="01a-guidance-errors.html"
+          ><span>1a · Guidance and errors</span><small>0/23</small></a
+        ><a class="" href="01b-files-versions-guide.html"
+          ><span>1b · Files, versions, guide</span><small>0/21</small></a
+        ><a class="" href="02a-screenshots.html"
+          ><span>2a · Screenshots that fit</span><small>0/17</small></a
+        ><a class="" href="02b-file-fonts-layout.html"
+          ><span>2b · File key, fonts, layout check</span><small>0/17</small></a
+        ><a class="cur" href="03a-job-store.html"><span>3a · Job store</span><small>0/21</small></a
+        ><a class="" href="03b-cancel-progress.html"
+          ><span>3b · Cancel and progress</span><small>0/17</small></a
+        ><a class="" href="03c-queue-changes-restarts.html"
+          ><span>3c · Queue, changes, restarts</span><small>0/21</small></a
+        ><a class="" href="03d-live-suite.html"
+          ><span>3d · Live suite and ship</span><small>0/6</small></a
+        ><a class="" href="04a-scripts-images.html"
+          ><span>4a · Scripts and images</span><small>0/16</small></a
+        ><a class="" href="04b-reads-canvas.html"
+          ><span>4b · Reads and canvas</span><small>0/20</small></a
+        ><a class="" href="04c-html-import.html"><span>4c · HTML import</span><small>0/13</small></a
+        ><a class="" href="04d-dashboard.html"
+          ><span>4d · Reliability dashboard and ship</span><small>0/12</small></a
+        ><b>Spec</b
+        ><a href="../../specs/2026-11-02-relay-reliability-requirements.html">Requirements</a
+        ><a href="../../specs/2026-11-02-relay-reliability-backlog.html">Backlog</a>
+      </nav>
+      <main>
+        <div class="hero">
+          <div class="eyebrow">Relay reliability and speed · Phase 3a · Release 3 · 0.14.0</div>
+          <h1>Job store</h1>
+          <p>
+            A tracked call that outlives the wait limit answers <code>running</code> with a job id;
+            its late result is kept; <code>get_job</code> reads it; <code>requestKey</code> stops
+            double runs. First part of release 0.14.0 (branch <code>feat/relay-script-jobs</code>,
+            dev slot <code>script-jobs</code>).
+          </p>
+          <div class="meta">
+            <span class="chip s-todo">not started</span><span class="chip">5 tasks</span
+            ><span class="chip">0 of 21 steps done</span
+            ><a
+              class="rq p-must"
+              href="../../specs/2026-11-02-relay-reliability-requirements.html#R-JOB-01"
+              title="Every script is a job, and a timeout is not a failure (must)"
+              >R-JOB-01</a
+            >
+            <a
+              class="rq p-must"
+              href="../../specs/2026-11-02-relay-reliability-requirements.html#R-JOB-02"
+              title="Check a job and fetch its result (must)"
+              >R-JOB-02</a
+            >
+            <a
+              class="rq p-must"
+              href="../../specs/2026-11-02-relay-reliability-requirements.html#R-JOB-03"
+              title="The same request never runs twice (must)"
+              >R-JOB-03</a
+            >
+          </div>
+          <div class="sun todo" aria-hidden="true"></div>
+        </div>
+        <section class="viz">
+          <h4>Where this phase works</h4>
+          <p class="k">
+            Files this phase creates or changes, by part of the relay, from Figma to the agent's
+            side. Hover a box for the list.
+          </p>
+          <div class="lanes">
+            <div class="lane off" title="">
+              <span class="n">0</span><b>Plugin in Figma</b><small>untouched</small>
+            </div>
+            <div class="lane off" title="">
+              <span class="n">0</span><b>Plugin panel</b><small>untouched</small>
+            </div>
+            <div
+              class="lane"
+              title="server/src/jobs.ts
+server/src/bridge.ts
+server/src/leader.ts
+server/src/node.ts
+server/src/follower.ts
+server/src/schema.ts
+server/src/tools.ts
+server/src/jobs.test.ts
+server/src/bridge.test.ts
+server/src/node.test.ts
+server/src/schema.test.ts
+server/src/instructions.test.ts"
+            >
+              <span class="n">12</span><b>Relay server</b><small>12 files</small>
+            </div>
+            <div class="lane off" title="">
+              <span class="n">0</span><b>Status page</b><small>untouched</small>
+            </div>
+            <div class="lane off" title="">
+              <span class="n">0</span><b>Live tests</b><small>untouched</small>
+            </div>
+            <div
+              class="lane"
+              title="README.md
+.claude/CLAUDE.md"
+            >
+              <span class="n">2</span><b>Docs and rules</b><small>2 files</small>
+            </div>
+          </div>
+        </section>
+        <section class="viz">
+          <h4>Tasks, sized by their steps</h4>
+          <p class="k">
+            Each block is one task; its width is its number of steps and the green fill is how many
+            are ticked. Click to jump.
+          </p>
+          <div class="strip">
+            <a class="seg" href="#task-0" style="flex: 1" title="Task 0: Worktree · 0/1 steps"
+              ><i style="width: 0%"></i><span>T0</span></a
+            ><a class="seg" href="#task-1" style="flex: 5" title="Task 1: JobStore · 0/5 steps"
+              ><i style="width: 0%"></i><span>T1</span></a
+            ><a
+              class="seg"
+              href="#task-2"
+              style="flex: 5"
+              title="Task 2: The bridge answers running and keeps late results · 0/5 steps"
+              ><i style="width: 0%"></i><span>T2</span></a
+            ><a
+              class="seg"
+              href="#task-3"
+              style="flex: 5"
+              title="Task 3: get_job and leader-local routing · 0/5 steps"
+              ><i style="width: 0%"></i><span>T3</span></a
+            ><a class="seg" href="#task-4" style="flex: 5" title="Task 4: requestKey · 0/5 steps"
+              ><i style="width: 0%"></i><span>T4</span></a
+            >
+          </div>
+        </section>
+        <section class="foryou">
+          <h2 id="what-changes-for-you">What changes for you</h2>
+          <ul>
+            <li>
+              A long script no longer ends with &quot;timed out&quot;. The agent hears &quot;still
+              running in Figma as job 42&quot; and knows not to send it again.
+            </li>
+            <li>
+              The agent can ask how job 42 is doing, or wait for it, and gets the same result the
+              script would have returned.
+            </li>
+            <li>
+              If the agent sends the same script twice by mistake, the second copy doesn't run. You
+              get one set of frames, not two.
+            </li>
+          </ul>
+        </section>
+        <section>
+          <h2 id="goal-and-scope">Goal and scope</h2>
+          <p>
+            A tracked call that outlives the wait limit answers <code>running</code> with a job id;
+            its late result is kept; <code>get_job</code> reads it; <code>requestKey</code> stops
+            double runs. First part of release 0.14.0 (branch <code>feat/relay-script-jobs</code>,
+            dev slot <code>script-jobs</code>).
+          </p>
+          <ul>
+            <li>
+              <strong>In:</strong>
+              <a
+                class="rq p-must"
+                href="../../specs/2026-11-02-relay-reliability-requirements.html#R-JOB-01"
+                title="Every script is a job, and a timeout is not a failure (must)"
+                >R-JOB-01</a
+              >,
+              <a
+                class="rq p-must"
+                href="../../specs/2026-11-02-relay-reliability-requirements.html#R-JOB-02"
+                title="Check a job and fetch its result (must)"
+                >R-JOB-02</a
+              >,
+              <a
+                class="rq p-must"
+                href="../../specs/2026-11-02-relay-reliability-requirements.html#R-JOB-03"
+                title="The same request never runs twice (must)"
+                >R-JOB-03</a
+              >.
+            </li>
+            <li>
+              <strong>Out:</strong> cancel and progress (3b); queue, change record and restarts
+              (3c).
+            </li>
+          </ul>
+        </section>
+        <section>
+          <h2 id="requirements">Requirements</h2>
+          <p>
+            From the <a href="../../specs/2026-11-02-relay-reliability-requirements.html">spec</a>:
+          </p>
+          <ul>
+            <li>
+              <strong
+                ><a
+                  class="rq p-must"
+                  href="../../specs/2026-11-02-relay-reliability-requirements.html#R-JOB-01"
+                  title="Every script is a job, and a timeout is not a failure (must)"
+                  >R-JOB-01</a
+                ></strong
+              >
+              Every tracked call gets a job id at dispatch; at 170 s it answers a normal
+              <code>{ state: &quot;running&quot;, jobId, elapsedMs, progress? }</code> result; the
+              late result is stored.
+            </li>
+            <li>
+              <strong
+                ><a
+                  class="rq p-must"
+                  href="../../specs/2026-11-02-relay-reliability-requirements.html#R-JOB-02"
+                  title="Check a job and fetch its result (must)"
+                  >R-JOB-02</a
+                ></strong
+              >
+              <code>get_job</code> returns state, timings, progress and the original result;
+              <code>waitMs</code> up to 60,000; lists recent jobs without an id; keeps finished jobs
+              30 minutes and 100 per file, then answers &quot;expired&quot;.
+            </li>
+            <li>
+              <strong
+                ><a
+                  class="rq p-must"
+                  href="../../specs/2026-11-02-relay-reliability-requirements.html#R-JOB-03"
+                  title="The same request never runs twice (must)"
+                  >R-JOB-03</a
+                ></strong
+              >
+              <code>requestKey</code>: a repeat with the same key and file returns the existing job
+              marked <code>duplicate: true</code>; the same key with different code is refused; the
+              description asks for it on layer-creating scripts.
+            </li>
+          </ul>
+        </section>
+        <section>
+          <h2 id="dependencies">Dependencies</h2>
+          <p>
+            Release 2 merged into <code>dev</code>. Uses release 1's
+            <code>timeoutMessage</code> (untracked tools keep it) and <code>matchFile</code>.
+          </p>
+        </section>
+        <section>
+          <h2 id="implementation-notes">Implementation notes</h2>
+          <ul>
+            <li>
+              <strong>Server only:</strong> <code>server/src/jobs.ts</code> (new),
+              <code>server/src/bridge.ts</code>, <code>server/src/leader.ts</code>,
+              <code>server/src/node.ts</code>, <code>server/src/follower.ts</code>,
+              <code>server/src/schema.ts</code>, <code>server/src/tools.ts</code>.
+            </li>
+            <li>
+              <strong>Docs:</strong> <code>README.md</code> tool row,
+              <code>.claude/CLAUDE.md</code> tool count (67).
+            </li>
+            <li>
+              The job store lives on the leader. A follower reaches it through
+              <code>/rpc</code> like any other tool, so the follower's HTTP wait must outlast the
+              leader's wait limit plus the longest <code>waitMs</code>.
+            </li>
+            <li>
+              Tracked tools are the overview's list. Every other tool keeps today's 180 s timeout.
+            </li>
+          </ul>
+        </section>
+        <section>
+          <h2 id="tasks">Tasks</h2>
+          <article class="task" id="task-0">
+            <header>
+              <span class="tn">TASK 0</span>
+              <h3>Worktree</h3>
+              <span class="count">0/1 steps</span>
+            </header>
+            <ul>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  <strong>Step 1: Claim the worktree.</strong> Run <code>start-feature</code> with
+                  name <code>script-jobs</code> and branch <code>feat/relay-script-jobs</code>.
+                </div>
+              </li>
+            </ul>
+          </article>
+          <article class="task" id="task-1">
+            <header>
+              <span class="tn">TASK 1</span>
+              <h3><code>JobStore</code></h3>
+              <a
+                class="rq p-must"
+                href="../../specs/2026-11-02-relay-reliability-requirements.html#R-JOB-01"
+                title="Every script is a job, and a timeout is not a failure (must)"
+                >R-JOB-01</a
+              >
+              <a
+                class="rq p-must"
+                href="../../specs/2026-11-02-relay-reliability-requirements.html#R-JOB-02"
+                title="Check a job and fetch its result (must)"
+                >R-JOB-02</a
+              ><span class="count">0/5 steps</span>
+            </header>
+            <h4 class="lab">Files</h4>
+            <ul>
+              <li>Create: <code>server/src/jobs.ts</code>, <code>server/src/jobs.test.ts</code></li>
+            </ul>
+            <h4 class="lab">Interfaces</h4>
+            <ul>
+              <li>
+                Produces:
+                <ul>
+                  <li>
+                    <code
+                      >export type JobState = &quot;queued&quot; | &quot;running&quot; |
+                      &quot;stalled&quot; | &quot;done&quot; | &quot;failed&quot; |
+                      &quot;cancelled&quot; | &quot;lost&quot; | &quot;expired&quot;</code
+                    >
+                  </li>
+                  <li>
+                    <code
+                      >export interface JobProgress { done?: number; total?: number; percent?:
+                      number; note?: string; queuePosition?: number }</code
+                    >
+                  </li>
+                  <li>
+                    <code
+                      >export interface JobRecord { jobId: string; tool: string; fileKey: string;
+                      fileName: string; agent?: string; requestKey?: string; paramsHash: string;
+                      preview: string; state: JobState; createdAt: number; startedAt?: number;
+                      finishedAt?: number; lastProgressAt?: number; progress?: JobProgress;
+                      response?: BridgeResponse; reason?: string }</code
+                    >
+                  </li>
+                  <li>
+                    <code
+                      >export type JobSummary = Pick&lt;JobRecord, &quot;jobId&quot; |
+                      &quot;tool&quot; | &quot;state&quot; | &quot;createdAt&quot; |
+                      &quot;finishedAt&quot; | &quot;preview&quot;&gt;</code
+                    >
+                  </li>
+                  <li>
+                    <code>export const JOB_TRACKED_TOOLS: ReadonlySet&lt;string&gt;</code>
+                    (<code>run_script</code>, <code>import_html_layers</code>,
+                    <code>render_diagram</code>, <code>search_design_system</code>)
+                  </li>
+                  <li>
+                    <code>export const WAIT_LIMIT_MS = 170_000</code>,
+                    <code>HARD_CEILING_MS = 900_000</code>, <code>STALL_MS = 120_000</code>,
+                    <code>RETENTION_MS = 1_800_000</code>, <code>PER_FILE_LIMIT = 100</code>
+                  </li>
+                  <li>
+                    <code
+                      >export class JobStore { constructor(opts?: { now?: () =&gt; number;
+                      retentionMs?: number; perFileLimit?: number }); create(input:
+                      Omit&lt;JobRecord, &quot;state&quot; | &quot;createdAt&quot;&gt;): JobRecord;
+                      get(jobId: string): JobRecord | undefined; findByKey(fileKey: string,
+                      requestKey: string): JobRecord | undefined; list(fileKey?: string):
+                      JobSummary[]; progress(jobId: string, p: JobProgress): void; settle(jobId:
+                      string, resp: BridgeResponse): void; fail(jobId: string, state:
+                      &quot;failed&quot; | &quot;cancelled&quot; | &quot;lost&quot;, reason:
+                      string): void; waitFor(jobId: string, ms: number): Promise&lt;JobRecord&gt;;
+                      sweep(): void }</code
+                    >
+                  </li>
+                </ul>
+              </li>
+              <li>
+                <code>state</code> reads <code>stalled</code> while running with no progress for
+                <code>STALL_MS</code>. <code>preview</code> is the first 120 characters of the code
+                (or the tool name for non-script tools).
+              </li>
+            </ul>
+            <ul>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  <strong>Step 1: Write the failing tests:</strong>
+                  <ul>
+                    <li>
+                      <code>create then settle reaches done with the response</code>;
+                      <code>error response settles failed</code>.
+                    </li>
+                    <li>
+                      <code>stalled after 120 s without progress</code>;
+                      <code>progress clears stalled</code>.
+                    </li>
+                    <li>
+                      <code>waitFor resolves on settle</code>;
+                      <code>waitFor returns the running record at its deadline</code>.
+                    </li>
+                    <li>
+                      <code
+                        >sweep expires after 30 min and keeps an expired tombstone with
+                        finishedAt</code
+                      >.
+                    </li>
+                    <li>
+                      <code>keeps only the last 100 per file</code>;
+                      <code>findByKey matches file and key only</code>.
+                    </li>
+                    <li><code>preview is the first 120 characters of code</code>.</li>
+                  </ul>
+                </div>
+              </li>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  <strong>Step 2: Run them and see them fail.</strong>
+                  <ul>
+                    <li class="run">
+                      <span class="k">Run</span
+                      ><span><code>cd server &amp;&amp; bun test src/jobs.test.ts</code></span>
+                    </li>
+                    <li class="expected">
+                      <span class="k">Expected</span><span>FAIL, module not found.</span>
+                    </li>
+                  </ul>
+                </div>
+              </li>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  <strong>Step 3: Implement</strong> <code>JobStore</code> with an injected clock.
+                </div>
+              </li>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  <strong>Step 4: Run them and see them pass.</strong>
+                  <ul>
+                    <li class="run">
+                      <span class="k">Run</span
+                      ><span><code>cd server &amp;&amp; bun test src/jobs.test.ts</code></span>
+                    </li>
+                    <li class="expected"><span class="k">Expected</span><span>PASS.</span></li>
+                  </ul>
+                </div>
+              </li>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div><strong>Step 5: Commit</strong> <code>feat(server): job store</code>.</div>
+              </li>
+            </ul>
+          </article>
+          <article class="task" id="task-2">
+            <header>
+              <span class="tn">TASK 2</span>
+              <h3>The bridge answers <code>running</code> and keeps late results</h3>
+              <a
+                class="rq p-must"
+                href="../../specs/2026-11-02-relay-reliability-requirements.html#R-JOB-01"
+                title="Every script is a job, and a timeout is not a failure (must)"
+                >R-JOB-01</a
+              ><span class="count">0/5 steps</span>
+            </header>
+            <h4 class="lab">Files</h4>
+            <ul>
+              <li>
+                Modify: <code>server/src/bridge.ts</code>, <code>server/src/bridge.test.ts</code>
+              </li>
+            </ul>
+            <h4 class="lab">Interfaces</h4>
+            <ul>
+              <li>
+                Consumes: <code>JobStore</code>, <code>JOB_TRACKED_TOOLS</code>,
+                <code>WAIT_LIMIT_MS</code>, <code>HARD_CEILING_MS</code> (Task 1).
+              </li>
+              <li>
+                Produces: <code>Bridge.jobs: JobStore</code> (read-only);
+                <code>nextId()</code> returns
+                <code>req-&lt;hhmmss&gt;-&lt;n&gt;-&lt;tag4&gt;</code>. For a tracked tool,
+                <code>sendWithParams</code> creates the job, keeps the pending entry past
+                <code>WAIT_LIMIT_MS</code>, and resolves with
+                <code
+                  >{ type, requestId, data: { state, jobId, elapsedMs, progress?, message } }</code
+                >
+                (not an error). <code>message</code> reads:
+                <code
+                  >Still running in Figma as job &lt;id&gt;. Call get_job with this jobId before
+                  changing these layers or re-running.</code
+                >
+                The late plugin answer settles the job. At <code>HARD_CEILING_MS</code> the job
+                fails with <code>exceeded 15 minutes</code> (3b adds the cancel).
+              </li>
+            </ul>
+            <ul>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  <strong>Step 1: Write the failing tests:</strong>
+                  <ul>
+                    <li><code>tracked call answers running at the wait limit</code>.</li>
+                    <li>
+                      <code>running answer names get_job and the job id</code> (review focus 1).
+                    </li>
+                    <li><code>late answer settles the job</code>.</li>
+                    <li>
+                      <code>quick tracked call returns its normal result unchanged</code>
+                      (deep-equal to today's shape).
+                    </li>
+                    <li><code>untracked call still times out at 180 s</code>.</li>
+                    <li>
+                      <code>ids are unique across two bridges</code>;
+                      <code>job failed at the hard ceiling</code>.
+                    </li>
+                  </ul>
+                </div>
+              </li>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  <strong>Step 2: Run them and see them fail.</strong>
+                  <ul>
+                    <li class="run">
+                      <span class="k">Run</span
+                      ><span><code>cd server &amp;&amp; bun test src/bridge.test.ts</code></span>
+                    </li>
+                    <li class="expected">
+                      <span class="k">Expected</span
+                      ><span>FAIL on the new cases; existing cases still pass.</span>
+                    </li>
+                  </ul>
+                </div>
+              </li>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  <strong>Step 3: Implement</strong> the tracked path in
+                  <code>sendWithParams</code> and the tagged <code>nextId()</code>.
+                </div>
+              </li>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  <strong>Step 4: Run them and see them pass.</strong>
+                  <ul>
+                    <li class="run">
+                      <span class="k">Run</span
+                      ><span><code>cd server &amp;&amp; bun test</code></span>
+                    </li>
+                    <li class="expected">
+                      <span class="k">Expected</span
+                      ><span>PASS, every existing test included.</span>
+                    </li>
+                  </ul>
+                </div>
+              </li>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  <strong>Step 5: Commit</strong>
+                  <code>feat(server): long scripts answer running instead of timing out</code>.
+                </div>
+              </li>
+            </ul>
+          </article>
+          <article class="task" id="task-3">
+            <header>
+              <span class="tn">TASK 3</span>
+              <h3><code>get_job</code> and leader-local routing</h3>
+              <a
+                class="rq p-must"
+                href="../../specs/2026-11-02-relay-reliability-requirements.html#R-JOB-02"
+                title="Check a job and fetch its result (must)"
+                >R-JOB-02</a
+              ><span class="count">0/5 steps</span>
+            </header>
+            <h4 class="lab">Files</h4>
+            <ul>
+              <li>
+                Modify: <code>server/src/bridge.ts</code> (<code>handleLocal</code>),
+                <code>server/src/leader.ts</code> (<code>/rpc</code> local tools),
+                <code>server/src/node.ts</code>, <code>server/src/follower.ts</code>,
+                <code>server/src/schema.ts</code>, <code>server/src/tools.ts</code>,
+                <code>README.md</code>, <code>.claude/CLAUDE.md</code> (tool count 67)
+              </li>
+              <li>
+                Test: <code>server/src/bridge.test.ts</code>, <code>server/src/node.test.ts</code>,
+                <code>server/src/schema.test.ts</code>
+              </li>
+            </ul>
+            <h4 class="lab">Interfaces</h4>
+            <ul>
+              <li>
+                Produces:
+                <code>export const LOCAL_TOOLS: ReadonlySet&lt;string&gt;</code>
+                (<code>list_files</code>, <code>get_job</code>, <code>cancel_job</code>);
+                <code
+                  >Bridge.handleLocal(tool: string, params: Record&lt;string, unknown&gt; |
+                  undefined, fileKey?: string): Promise&lt;BridgeResponse&gt;</code
+                >; <code>export const FOLLOWER_RPC_TIMEOUT_MS = 210_000</code> in
+                <code>follower.ts</code>.
+              </li>
+              <li>
+                <code>get_job</code> input:
+                <code>{ jobId?: string; waitMs?: number; fileKey?: string }</code>,
+                <code>waitMs</code> 0–60,000, default 0. With <code>jobId</code> it returns the
+                record with the original call's <code>response.data</code> or
+                <code>error</code> inline. Without one it returns <code>list(fileKey)</code>. An
+                unknown id returns
+                <code
+                  >{ state: &quot;lost&quot;, reason: &quot;unknown to this relay — it may have
+                  restarted&quot; }</code
+                >.
+              </li>
+            </ul>
+            <ul>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  <strong>Step 1: Write the failing tests:</strong>
+                  <ul>
+                    <li>
+                      <code>get_job returns a finished result exactly as the call would</code>.
+                    </li>
+                    <li>
+                      <code>waitMs waits for completion</code>;
+                      <code>waitMs above 60000 is refused by the schema</code>.
+                    </li>
+                    <li>
+                      <code>lists a file's recent jobs</code>; <code>unknown id reads lost</code>.
+                    </li>
+                    <li>
+                      In <code>node.test.ts</code>:
+                      <code>get_job round-trips through a follower</code>.
+                    </li>
+                    <li>
+                      <code>follower timeout outlasts the wait limit plus the longest waitMs</code>:
+                      <code>FOLLOWER_RPC_TIMEOUT_MS &gt; WAIT_LIMIT_MS</code> and
+                      <code>FOLLOWER_RPC_TIMEOUT_MS &gt; 60_000</code>.
+                    </li>
+                  </ul>
+                </div>
+              </li>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  <strong>Step 2: Run them and see them fail.</strong>
+                  <ul>
+                    <li class="run">
+                      <span class="k">Run</span
+                      ><span
+                        ><code
+                          >cd server &amp;&amp; bun test src/bridge.test.ts src/node.test.ts
+                          src/schema.test.ts</code
+                        ></span
+                      >
+                    </li>
+                    <li class="expected">
+                      <span class="k">Expected</span
+                      ><span>FAIL, <code>get_job</code> unknown.</span>
+                    </li>
+                  </ul>
+                </div>
+              </li>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  <strong>Step 3: Implement</strong> <code>handleLocal</code>, the routing and the
+                  tool (<code>add-mcp-tool</code>).
+                </div>
+              </li>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  <strong>Step 4: Run them and see them pass.</strong>
+                  <ul>
+                    <li class="run">
+                      <span class="k">Run</span
+                      ><span
+                        ><code>cd server &amp;&amp; bun test &amp;&amp; bun run build</code></span
+                      >
+                    </li>
+                    <li class="expected">
+                      <span class="k">Expected</span><span>PASS; no type errors.</span>
+                    </li>
+                  </ul>
+                </div>
+              </li>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div><strong>Step 5: Commit</strong> <code>feat: get_job</code>.</div>
+              </li>
+            </ul>
+          </article>
+          <article class="task" id="task-4">
+            <header>
+              <span class="tn">TASK 4</span>
+              <h3><code>requestKey</code></h3>
+              <a
+                class="rq p-must"
+                href="../../specs/2026-11-02-relay-reliability-requirements.html#R-JOB-03"
+                title="The same request never runs twice (must)"
+                >R-JOB-03</a
+              ><span class="count">0/5 steps</span>
+            </header>
+            <h4 class="lab">Files</h4>
+            <ul>
+              <li>
+                Modify: <code>server/src/schema.ts</code> (<code
+                  >requestKey: z.string().min(1).max(128).optional()</code
+                >
+                on every tracked tool), <code>server/src/bridge.ts</code>,
+                <code>server/src/tools.ts</code> (one <code>RUN_SCRIPT_DESCRIPTION</code> sentence:
+                set a <code>requestKey</code> on any script that creates layers)
+              </li>
+              <li>
+                Test: <code>server/src/bridge.test.ts</code>,
+                <code>server/src/instructions.test.ts</code>
+              </li>
+            </ul>
+            <h4 class="lab">Interfaces</h4>
+            <ul>
+              <li>
+                <code>paramsHash</code> is the SHA-256 of the canonical JSON (sorted keys) of the
+                params without <code>requestKey</code>. A repeat returns the existing job's current
+                answer with <code>duplicate: true</code>.
+              </li>
+            </ul>
+            <ul>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  <strong>Step 1: Write the failing tests:</strong>
+                  <ul>
+                    <li>
+                      <code
+                        >same key and params returns the existing job with duplicate: true and sends
+                        nothing to the plugin</code
+                      >.
+                    </li>
+                    <li>
+                      <code>same key with different code is refused</code> (the error names the
+                      original job).
+                    </li>
+                    <li><code>expired key runs again</code>; <code>keys are per file</code>.</li>
+                    <li>
+                      <code>run_script description asks for requestKey</code> (keeps the ±15% length
+                      test green).
+                    </li>
+                  </ul>
+                </div>
+              </li>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  <strong>Step 2: Run them and see them fail.</strong>
+                  <ul>
+                    <li class="run">
+                      <span class="k">Run</span
+                      ><span
+                        ><code
+                          >cd server &amp;&amp; bun test src/bridge.test.ts
+                          src/instructions.test.ts</code
+                        ></span
+                      >
+                    </li>
+                    <li class="expected">
+                      <span class="k">Expected</span><span>FAIL on the new cases.</span>
+                    </li>
+                  </ul>
+                </div>
+              </li>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  <strong>Step 3: Implement</strong> the lookup before dispatch and the description
+                  sentence.
+                </div>
+              </li>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  <strong>Step 4: Run them and see them pass.</strong>
+                  <ul>
+                    <li class="run">
+                      <span class="k">Run</span
+                      ><span><code>cd server &amp;&amp; bun test</code></span>
+                    </li>
+                    <li class="expected"><span class="k">Expected</span><span>PASS.</span></li>
+                  </ul>
+                </div>
+              </li>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  <strong>Step 5: Commit</strong> <code>feat: requestKey stops double runs</code>.
+                </div>
+              </li>
+            </ul>
+          </article>
+        </section>
+        <section>
+          <h2 id="acceptance-checks">Acceptance checks</h2>
+          <ul>
+            <li>Server tests green; <code>bun run build</code> clean.</li>
+            <li>
+              A fake-plugin test runs a 200 s script to <code>running</code>, then
+              <code>get_job</code> returns its result.
+            </li>
+            <li>
+              Untracked tools behave exactly as before (their existing tests unchanged and passing).
+            </li>
+          </ul>
+        </section>
+        <div class="pager">
+          <a href="02b-file-fonts-layout.html"
+            ><small>← Previous</small>2b · File key, fonts, layout check</a
+          ><a class="next" href="03b-cancel-progress.html"
+            ><small>Next →</small>3b · Cancel and progress</a
+          >
+        </div>
+        <footer>
+          Source of truth: 03a-job-store.md · rebuild with
+          <code
+            >node docs/superpowers/_src/build-folder-plan.mjs
+            docs/superpowers/plans/2026-11-02-relay-reliability</code
+          >
+        </footer>
+      </main>
+    </div>
+  </body>
+</html>

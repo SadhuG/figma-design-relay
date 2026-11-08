@@ -1,0 +1,1493 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Relay reliability and speed · Figma Design Relay</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link
+      href="https://fonts.googleapis.com/css2?family=M+PLUS+1+Code:wght@400;500&family=Zen+Kaku+Gothic+New:wght@400;500;700&display=swap"
+      rel="stylesheet"
+    />
+    <style>
+      :root {
+        --paper: #f7f4ee;
+        --well: #ede7db;
+        --raised: #fff;
+        --ink: #1a1a1a;
+        --muted: #635c4e;
+        --sun: #bc002d;
+        --set: #7a7364;
+        --line: #dcd4c4;
+        --ok: #446c33;
+        --ui: "Zen Kaku Gothic New", system-ui, sans-serif;
+        --mono: "M PLUS 1 Code", ui-monospace, Consolas, monospace;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html {
+        scroll-behavior: smooth;
+      }
+      body {
+        margin: 0;
+        background: var(--paper);
+        color: var(--ink);
+        font: 400 16px/1.65 var(--ui);
+      }
+      .wrap {
+        max-width: 1240px;
+        margin: 0 auto;
+        padding: 56px 32px 96px;
+        display: grid;
+        grid-template-columns: 230px minmax(0, 1fr);
+        gap: 56px;
+      }
+      nav {
+        position: sticky;
+        top: 28px;
+        align-self: start;
+        font-size: 13px;
+        max-height: calc(100vh - 56px);
+        overflow: auto;
+      }
+      nav b {
+        display: block;
+        font: 500 11px var(--mono);
+        letter-spacing: 0.14em;
+        text-transform: uppercase;
+        color: var(--sun);
+        margin: 18px 0 6px;
+      }
+      nav a {
+        display: flex;
+        gap: 8px;
+        justify-content: space-between;
+        color: var(--muted);
+        text-decoration: none;
+        padding: 5px 0 5px 12px;
+        border-left: 2px solid var(--line);
+      }
+      nav a:hover {
+        color: var(--ink);
+        border-color: var(--ink);
+      }
+      nav a.cur {
+        color: var(--ink);
+        border-color: var(--sun);
+        font-weight: 700;
+      }
+      nav a small {
+        font: 400 11px var(--mono);
+        color: var(--set);
+      }
+      .hero {
+        position: relative;
+        border-bottom: 2px solid var(--ink);
+        padding-bottom: 32px;
+        margin-bottom: 36px;
+      }
+      .sun {
+        position: absolute;
+        right: 0;
+        bottom: -2px;
+        width: 140px;
+        height: 70px;
+        border-radius: 140px 140px 0 0;
+        background: var(--sun);
+      }
+      .sun.half {
+        clip-path: inset(0 50% 0 0);
+      }
+      .sun.todo {
+        background: transparent;
+        box-shadow: inset 0 0 0 2px var(--sun);
+      }
+      .eyebrow {
+        font: 500 12px var(--mono);
+        letter-spacing: 0.14em;
+        text-transform: uppercase;
+        color: var(--sun);
+      }
+      h1 {
+        font-size: 40px;
+        line-height: 1.12;
+        margin: 12px 0;
+        max-width: 720px;
+      }
+      .hero p {
+        color: var(--muted);
+        max-width: 640px;
+        margin: 0 0 12px;
+      }
+      .meta {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        max-width: 700px;
+      }
+      .chip {
+        font: 400 11px var(--mono);
+        border: 1px solid var(--line);
+        padding: 2px 8px;
+        color: var(--muted);
+        background: var(--raised);
+      }
+      .chip.s-done {
+        background: var(--ok);
+        border-color: var(--ok);
+        color: #fff;
+      }
+      .chip.s-prog {
+        background: var(--ink);
+        border-color: var(--ink);
+        color: var(--paper);
+      }
+      h2 {
+        font-size: 24px;
+        margin: 56px 0 14px;
+        padding-top: 12px;
+        border-top: 1px solid var(--line);
+      }
+      h3 {
+        font-size: 18px;
+        margin: 26px 0 8px;
+      }
+      p,
+      li {
+        max-width: 780px;
+      }
+      ul,
+      ol {
+        padding-left: 22px;
+      }
+      li {
+        margin: 4px 0;
+      }
+      code {
+        font: 500 0.84em var(--mono);
+        background: var(--well);
+        padding: 1px 5px;
+        overflow-wrap: anywhere;
+      }
+      pre {
+        background: var(--well);
+        padding: 14px;
+        overflow: auto;
+      }
+      pre code {
+        background: none;
+        padding: 0;
+      }
+      a {
+        color: var(--sun);
+      }
+      a.rq {
+        font: 500 0.8em var(--mono);
+        text-decoration: none;
+        padding: 1px 6px;
+        border-radius: 999px;
+        white-space: nowrap;
+        color: var(--paper);
+        background: var(--ink);
+      }
+      a.rq.p-must {
+        background: var(--sun);
+      }
+      a.rq.p-could {
+        background: transparent;
+        color: var(--set);
+        box-shadow: inset 0 0 0 1px var(--set);
+      }
+      .tablewrap {
+        overflow-x: auto;
+        margin: 12px 0 20px;
+      }
+      table {
+        border-collapse: collapse;
+        width: 100%;
+        font-size: 14px;
+        background: var(--raised);
+      }
+      th {
+        text-align: left;
+        font: 500 11px var(--mono);
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: var(--set);
+        border-bottom: 2px solid var(--ink);
+        padding: 10px 12px;
+      }
+      td {
+        border-bottom: 1px solid var(--line);
+        padding: 9px 12px;
+        vertical-align: top;
+      }
+      aside.note {
+        border-left: 3px solid var(--set);
+        padding: 8px 14px;
+        color: var(--muted);
+        background: var(--well);
+        font-size: 14px;
+      }
+      .foryou {
+        background: var(--raised);
+        border: 1px solid var(--line);
+        border-top: 4px solid var(--sun);
+        padding: 20px 26px;
+        margin: 0 0 8px;
+      }
+      .foryou h2 {
+        border: 0;
+        margin: 0 0 8px;
+        padding: 0;
+        font-size: 20px;
+      }
+      .foryou li {
+        margin: 8px 0;
+      }
+      .task {
+        background: var(--raised);
+        border: 1px solid var(--line);
+        border-left: 5px solid var(--ink);
+        padding: 18px 24px 10px;
+        margin: 18px 0;
+      }
+      .task.complete {
+        border-left-color: var(--ok);
+      }
+      .task header {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: baseline;
+        gap: 10px;
+        margin-bottom: 6px;
+      }
+      .task .tn {
+        font: 500 12px var(--mono);
+        color: var(--sun);
+        letter-spacing: 0.06em;
+      }
+      .task h3 {
+        margin: 0;
+        font-size: 19px;
+        flex: 1 1 300px;
+      }
+      .task .count {
+        font: 400 12px var(--mono);
+        color: var(--set);
+      }
+      h4.lab {
+        font: 500 10px var(--mono);
+        letter-spacing: 0.14em;
+        text-transform: uppercase;
+        color: var(--set);
+        margin: 14px 0 2px;
+      }
+      li.step {
+        list-style: none;
+        display: flex;
+        gap: 10px;
+        margin: 10px 0 10px -22px;
+      }
+      li.step .box {
+        flex: 0 0 14px;
+        height: 14px;
+        margin-top: 5px;
+        border: 1.5px solid var(--ink);
+        background: var(--raised);
+      }
+      li.step.done .box {
+        background: var(--ok);
+        border-color: var(--ok);
+      }
+      li.step.done > div {
+        color: var(--muted);
+      }
+      li.step ul {
+        padding-left: 18px;
+      }
+      li.run,
+      li.expected {
+        list-style: none;
+        margin: 4px 0 4px -18px;
+        display: flex;
+        gap: 10px;
+        font-size: 14px;
+      }
+      li.run .k,
+      li.expected .k {
+        flex: 0 0 72px;
+        font: 500 10px/2.2 var(--mono);
+        letter-spacing: 0.12em;
+        text-transform: uppercase;
+        color: var(--set);
+      }
+      li.expected .k {
+        color: var(--ok);
+      }
+      .viz {
+        background: var(--raised);
+        border: 1px solid var(--line);
+        padding: 20px 22px;
+        margin: 0 0 28px;
+      }
+      .viz h4 {
+        margin: 0 0 2px;
+        font-size: 15px;
+      }
+      .viz .k {
+        font: 400 12px var(--mono);
+        color: var(--set);
+        margin: 0 0 16px;
+      }
+      .lanes {
+        display: grid;
+        grid-template-columns: repeat(6, 1fr);
+        gap: 8px;
+      }
+      .lane {
+        border: 1.5px solid var(--ink);
+        padding: 10px 10px 8px;
+        min-height: 92px;
+        position: relative;
+      }
+      .lane.off {
+        border-color: var(--line);
+        color: var(--set);
+      }
+      .lane b {
+        display: block;
+        font-size: 13px;
+        line-height: 1.25;
+      }
+      .lane .n {
+        font: 500 26px var(--mono);
+        color: var(--sun);
+      }
+      .lane.off .n {
+        color: var(--line);
+      }
+      .lane small {
+        display: block;
+        font: 400 11px var(--mono);
+        color: var(--set);
+      }
+      .lane:not(:last-child)::after {
+        content: "";
+        position: absolute;
+        right: -9px;
+        top: 50%;
+        width: 10px;
+        border-top: 1.5px solid var(--line);
+      }
+      .strip {
+        display: flex;
+        gap: 3px;
+        height: 34px;
+        margin-top: 4px;
+      }
+      .seg {
+        position: relative;
+        background: var(--well);
+        text-decoration: none;
+        color: var(--ink);
+        font: 500 11px/34px var(--mono);
+        text-align: center;
+        min-width: 26px;
+        overflow: hidden;
+      }
+      .seg i {
+        position: absolute;
+        inset: 0 auto 0 0;
+        background: var(--ok);
+        opacity: 0.85;
+      }
+      .seg span {
+        position: relative;
+      }
+      .road {
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        border-top: 2px solid var(--ink);
+      }
+      .rel {
+        padding: 14px 12px 4px 0;
+      }
+      .rel > b {
+        display: block;
+        font-size: 15px;
+      }
+      .rel > small {
+        display: block;
+        font: 400 12px var(--mono);
+        color: var(--set);
+        margin-bottom: 10px;
+      }
+      .card {
+        display: block;
+        text-decoration: none;
+        color: var(--ink);
+        background: var(--paper);
+        border: 1px solid var(--line);
+        border-left: 4px solid var(--ink);
+        padding: 10px 12px;
+        margin: 0 0 8px;
+      }
+      .card:hover {
+        border-color: var(--ink);
+      }
+      .card.s-done {
+        border-left-color: var(--ok);
+      }
+      .card.s-prog {
+        border-left-color: var(--sun);
+      }
+      .card .id {
+        font: 500 11px var(--mono);
+        color: var(--sun);
+      }
+      .card b {
+        display: block;
+        font-size: 14px;
+        line-height: 1.3;
+        margin: 2px 0 6px;
+      }
+      .card .bar {
+        height: 6px;
+        background: var(--well);
+        margin: 6px 0;
+      }
+      .card .bar i {
+        display: block;
+        height: 100%;
+        background: var(--ink);
+      }
+      .card .bar i.fill {
+        background: var(--ok);
+      }
+      .card small {
+        display: block;
+        font: 400 11px/1.5 var(--mono);
+        color: var(--set);
+      }
+      .dots {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px;
+        margin-top: 6px;
+      }
+      .dot {
+        width: 10px;
+        height: 10px;
+        border-radius: 50%;
+        background: var(--ink);
+      }
+      .dot.p-must {
+        background: var(--sun);
+      }
+      .dot.p-could {
+        background: transparent;
+        box-shadow: inset 0 0 0 1.5px var(--set);
+      }
+      .cover {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+      }
+      .cover a {
+        font: 500 10px/1 var(--mono);
+        padding: 7px;
+        border-radius: 999px;
+        text-decoration: none;
+        color: var(--paper);
+        background: var(--ink);
+      }
+      .cover a.p-must {
+        background: var(--sun);
+      }
+      .cover a.p-could {
+        background: transparent;
+        color: var(--set);
+        box-shadow: inset 0 0 0 1px var(--set);
+      }
+      .cover a.miss {
+        background: transparent;
+        color: var(--sun);
+        box-shadow: inset 0 0 0 1.5px var(--sun);
+        outline: 2px dashed var(--sun);
+        outline-offset: 2px;
+      }
+      .legend {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 18px;
+        font: 400 12px var(--mono);
+        color: var(--set);
+        padding-top: 12px;
+        margin-top: 14px;
+        border-top: 1px solid var(--line);
+      }
+      .legend i {
+        display: inline-block;
+        width: 10px;
+        height: 10px;
+        border-radius: 50%;
+        margin-right: 6px;
+        vertical-align: -1px;
+      }
+      .pager {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 12px;
+        margin-top: 56px;
+      }
+      .pager a {
+        display: block;
+        border: 1px solid var(--line);
+        background: var(--raised);
+        padding: 14px 16px;
+        text-decoration: none;
+        color: var(--ink);
+      }
+      .pager a:hover {
+        border-color: var(--sun);
+      }
+      .pager small {
+        display: block;
+        font: 400 11px var(--mono);
+        color: var(--set);
+        text-transform: uppercase;
+        letter-spacing: 0.1em;
+      }
+      .pager .next {
+        text-align: right;
+        grid-column: 2;
+      }
+      footer {
+        margin-top: 40px;
+        border-top: 1px solid var(--line);
+        padding-top: 14px;
+        font: 400 12px var(--mono);
+        color: var(--set);
+      }
+      @media (max-width: 960px) {
+        .wrap {
+          grid-template-columns: 1fr;
+        }
+        nav {
+          position: static;
+          max-height: none;
+        }
+        .lanes {
+          grid-template-columns: repeat(3, 1fr);
+        }
+        .road {
+          grid-template-columns: 1fr 1fr;
+        }
+        .lane::after {
+          display: none;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <nav>
+        <b>This plan</b><a class="cur" href="00-overview.html"><span>Overview</span></a
+        ><a class="" href="01a-guidance-errors.html"
+          ><span>1a · Guidance and errors</span><small>0/23</small></a
+        ><a class="" href="01b-files-versions-guide.html"
+          ><span>1b · Files, versions, guide</span><small>0/21</small></a
+        ><a class="" href="02a-screenshots.html"
+          ><span>2a · Screenshots that fit</span><small>0/17</small></a
+        ><a class="" href="02b-file-fonts-layout.html"
+          ><span>2b · File key, fonts, layout check</span><small>0/17</small></a
+        ><a class="" href="03a-job-store.html"><span>3a · Job store</span><small>0/21</small></a
+        ><a class="" href="03b-cancel-progress.html"
+          ><span>3b · Cancel and progress</span><small>0/17</small></a
+        ><a class="" href="03c-queue-changes-restarts.html"
+          ><span>3c · Queue, changes, restarts</span><small>0/21</small></a
+        ><a class="" href="03d-live-suite.html"
+          ><span>3d · Live suite and ship</span><small>0/6</small></a
+        ><a class="" href="04a-scripts-images.html"
+          ><span>4a · Scripts and images</span><small>0/16</small></a
+        ><a class="" href="04b-reads-canvas.html"
+          ><span>4b · Reads and canvas</span><small>0/20</small></a
+        ><a class="" href="04c-html-import.html"><span>4c · HTML import</span><small>0/13</small></a
+        ><a class="" href="04d-dashboard.html"
+          ><span>4d · Reliability dashboard and ship</span><small>0/12</small></a
+        ><b>Spec</b
+        ><a href="../../specs/2026-11-02-relay-reliability-requirements.html">Requirements</a
+        ><a href="../../specs/2026-11-02-relay-reliability-backlog.html">Backlog</a>
+      </nav>
+      <main>
+        <div class="hero">
+          <div class="eyebrow">Figma Design Relay · Plan · Overview</div>
+          <h1>Relay reliability and speed</h1>
+          <p>
+            <strong>Goal:</strong> Long scripts never silently duplicate work, screenshots and big
+            reads always fit, files keep one identity, and agents get rules and errors that say what
+            to do. Shipped in four releases.
+          </p>
+          <div class="meta">
+            <span class="chip">12 phases</span><span class="chip">47 tasks</span
+            ><span class="chip">0 of 204 steps done</span
+            ><span class="chip">35 of 35 requirements placed</span>
+          </div>
+          <div class="sun todo" aria-hidden="true"></div>
+        </div>
+        <section class="viz">
+          <h4>The road, release by release</h4>
+          <p class="k">
+            Each card is a phase; its bar is its number of steps (the longest phase fills it). Dots
+            are the requirements it builds, coloured by priority.
+          </p>
+          <div class="road">
+            <div class="rel">
+              <b>Release 1</b><small>0.12.0 · 44 steps</small
+              ><a class="card s-todo" href="01a-guidance-errors.html"
+                ><span class="id">1a</span><b>Guidance and errors</b>
+                <div class="bar"><i style="width: 100%"></i></div>
+                <small>5 tasks · 23 steps · not started</small>
+                <div class="dots">
+                  <span
+                    class="dot p-must"
+                    title="R-GUIDE-01 · Script guidance that prevents slow scripts"
+                  ></span
+                  ><span
+                    class="dot p-must"
+                    title="R-GUIDE-02 · Rules sent to every agent on connect"
+                  ></span
+                  ><span
+                    class="dot p-must"
+                    title="R-GUIDE-03 · Script errors that say what to do"
+                  ></span
+                  ><span
+                    class="dot p-must"
+                    title="R-SCRIPT-01 · Timeout message that prevents duplicates"
+                  ></span
+                  ><span
+                    class="dot p-must"
+                    title="R-SCRIPT-02 · Each script is one undo step"
+                  ></span></div></a
+              ><a class="card s-todo" href="01b-files-versions-guide.html"
+                ><span class="id">1b</span><b>Files, versions, guide</b>
+                <div class="bar"><i style="width: 91.30434782608695%"></i></div>
+                <small>5 tasks · 21 steps · not started</small>
+                <div class="dots">
+                  <span
+                    class="dot p-must"
+                    title="R-FILE-01 · Find the right file even with an unknown key"
+                  ></span
+                  ><span
+                    class="dot p-must"
+                    title="R-FILE-02 · Retry transient Figma upload failures"
+                  ></span
+                  ><span
+                    class="dot p-should"
+                    title="R-FILE-03 · Versions shown in list_files"
+                  ></span
+                  ><span
+                    class="dot p-should"
+                    title="R-GUIDE-04 · One agent guide in the repo"
+                  ></span
+                  ><span class="dot p-should" title="R-ENV-01 · Image tools on this PC"></span
+                  ><span
+                    class="dot p-could"
+                    title="R-ENV-02 · Does a minimised Figma slow scripts?"
+                  ></span></div
+              ></a>
+            </div>
+            <div class="rel">
+              <b>Release 2</b><small>0.13.0 · 34 steps</small
+              ><a class="card s-todo" href="02a-screenshots.html"
+                ><span class="id">2a</span><b>Screenshots that fit</b>
+                <div class="bar"><i style="width: 73.91304347826087%"></i></div>
+                <small>4 tasks · 17 steps · not started</small>
+                <div class="dots">
+                  <span
+                    class="dot p-must"
+                    title="R-VIS-01 · Screenshots come back as images"
+                  ></span></div></a
+              ><a class="card s-todo" href="02b-file-fonts-layout.html"
+                ><span class="id">2b</span><b>File key, fonts, layout check</b>
+                <div class="bar"><i style="width: 73.91304347826087%"></i></div>
+                <small>4 tasks · 17 steps · not started</small>
+                <div class="dots">
+                  <span
+                    class="dot p-must"
+                    title="R-FILE-04 · A file key that survives restarts"
+                  ></span
+                  ><span
+                    class="dot p-should"
+                    title="R-SCRIPT-03 · Fonts loaded before the script starts"
+                  ></span
+                  ><span class="dot p-should" title="R-CANVAS-03 · Remembered font list"></span
+                  ><span
+                    class="dot p-should"
+                    title="R-VIS-03 · Layout check without a screenshot"
+                  ></span></div
+              ></a>
+            </div>
+            <div class="rel">
+              <b>Release 3</b><small>0.14.0 · 65 steps</small
+              ><a class="card s-todo" href="03a-job-store.html"
+                ><span class="id">3a</span><b>Job store</b>
+                <div class="bar"><i style="width: 91.30434782608695%"></i></div>
+                <small>5 tasks · 21 steps · not started</small>
+                <div class="dots">
+                  <span
+                    class="dot p-must"
+                    title="R-JOB-01 · Every script is a job, and a timeout is not a failure"
+                  ></span
+                  ><span
+                    class="dot p-must"
+                    title="R-JOB-02 · Check a job and fetch its result"
+                  ></span
+                  ><span
+                    class="dot p-must"
+                    title="R-JOB-03 · The same request never runs twice"
+                  ></span></div></a
+              ><a class="card s-todo" href="03b-cancel-progress.html"
+                ><span class="id">3b</span><b>Cancel and progress</b>
+                <div class="bar"><i style="width: 73.91304347826087%"></i></div>
+                <small>4 tasks · 17 steps · not started</small>
+                <div class="dots">
+                  <span class="dot p-must" title="R-JOB-04 · Cancel a job"></span
+                  ><span
+                    class="dot p-should"
+                    title="R-JOB-05 · Progress keeps a healthy job alive"
+                  ></span></div></a
+              ><a class="card s-todo" href="03c-queue-changes-restarts.html"
+                ><span class="id">3c</span><b>Queue, changes, restarts</b>
+                <div class="bar"><i style="width: 91.30434782608695%"></i></div>
+                <small>4 tasks · 21 steps · not started</small>
+                <div class="dots">
+                  <span class="dot p-should" title="R-JOB-06 · What a job changed"></span
+                  ><span class="dot p-must" title="R-JOB-07 · One script at a time per file"></span
+                  ><span class="dot p-must" title="R-JOB-08 · Jobs survive restarts honestly"></span
+                  ><span
+                    class="dot p-should"
+                    title="R-JOB-05 · Progress keeps a healthy job alive"
+                  ></span></div></a
+              ><a class="card s-todo" href="03d-live-suite.html"
+                ><span class="id">3d</span><b>Live suite and ship</b>
+                <div class="bar"><i style="width: 26.08695652173913%"></i></div>
+                <small>2 tasks · 6 steps · not started</small>
+                <div class="dots">
+                  <span
+                    class="dot p-must"
+                    title="R-OPS-02 · Live checks for the new paths"
+                  ></span></div
+              ></a>
+            </div>
+            <div class="rel">
+              <b>Release 4</b><small>0.15.0 · 61 steps</small
+              ><a class="card s-todo" href="04a-scripts-images.html"
+                ><span class="id">4a</span><b>Scripts and images</b>
+                <div class="bar"><i style="width: 69.56521739130434%"></i></div>
+                <small>4 tasks · 16 steps · not started</small>
+                <div class="dots">
+                  <span
+                    class="dot p-could"
+                    title="R-SCRIPT-04 · Saved helper library per file"
+                  ></span
+                  ><span
+                    class="dot p-should"
+                    title="R-IMG-01 · Upload each image once per file"
+                  ></span
+                  ><span
+                    class="dot p-should"
+                    title="R-IMG-02 · Fill an existing layer with an image"
+                  ></span
+                  ><span
+                    class="dot p-should"
+                    title="R-IMG-03 · Size check and downscale before upload"
+                  ></span></div></a
+              ><a class="card s-todo" href="04b-reads-canvas.html"
+                ><span class="id">4b</span><b>Reads and canvas</b>
+                <div class="bar"><i style="width: 86.95652173913044%"></i></div>
+                <small>4 tasks · 20 steps · not started</small>
+                <div class="dots">
+                  <span class="dot p-should" title="R-VIS-02 · Large reads in pages"></span
+                  ><span class="dot p-could" title="R-CANVAS-01 · Find free space on a page"></span
+                  ><span
+                    class="dot p-could"
+                    title="R-CANVAS-02 · Project notes kept in the file"
+                  ></span
+                  ><span
+                    class="dot p-should"
+                    title="R-CAP-01 · Plan limits known before editing"
+                  ></span></div></a
+              ><a class="card s-todo" href="04c-html-import.html"
+                ><span class="id">4c</span><b>HTML import</b>
+                <div class="bar"><i style="width: 56.52173913043478%"></i></div>
+                <small>3 tasks · 13 steps · not started</small>
+                <div class="dots">
+                  <span class="dot p-could" title="R-CAP-02 · HTML import fidelity"></span></div></a
+              ><a class="card s-todo" href="04d-dashboard.html"
+                ><span class="id">4d</span><b>Reliability dashboard and ship</b>
+                <div class="bar"><i style="width: 52.17391304347826%"></i></div>
+                <small>3 tasks · 12 steps · not started</small>
+                <div class="dots">
+                  <span
+                    class="dot p-should"
+                    title="R-OPS-01 · Reliability panel on the dashboard"
+                  ></span></div
+              ></a>
+            </div>
+          </div>
+          <div class="legend">
+            <span><i style="background: var(--sun)"></i>Must</span
+            ><span><i style="background: var(--ink)"></i>Should</span
+            ><span><i style="box-shadow: inset 0 0 0 1.5px var(--set)"></i>Could</span
+            ><span>Card edge: black not started · red in progress · green done</span>
+          </div>
+        </section>
+        <section class="viz">
+          <h4>Every requirement has a home</h4>
+          <p class="k">
+            All 35 spec requirements (the cross-cutting R-X rules apply everywhere and sit under
+            Global constraints). Click one to open the phase that builds it. None is left without a
+            phase.
+          </p>
+          <div class="cover">
+            <a
+              class="p-must"
+              href="01a-guidance-errors.html"
+              title="Script guidance that prevents slow scripts → phase 1a"
+              >GUIDE-01</a
+            ><a
+              class="p-must"
+              href="01a-guidance-errors.html"
+              title="Rules sent to every agent on connect → phase 1a"
+              >GUIDE-02</a
+            ><a
+              class="p-must"
+              href="01a-guidance-errors.html"
+              title="Script errors that say what to do → phase 1a"
+              >GUIDE-03</a
+            ><a
+              class="p-should"
+              href="01b-files-versions-guide.html"
+              title="One agent guide in the repo → phase 1b"
+              >GUIDE-04</a
+            ><a
+              class="p-must"
+              href="01a-guidance-errors.html"
+              title="Timeout message that prevents duplicates → phase 1a"
+              >SCRIPT-01</a
+            ><a
+              class="p-must"
+              href="01a-guidance-errors.html"
+              title="Each script is one undo step → phase 1a"
+              >SCRIPT-02</a
+            ><a
+              class="p-should"
+              href="02b-file-fonts-layout.html"
+              title="Fonts loaded before the script starts → phase 2b"
+              >SCRIPT-03</a
+            ><a
+              class="p-could"
+              href="04a-scripts-images.html"
+              title="Saved helper library per file → phase 4a"
+              >SCRIPT-04</a
+            ><a
+              class="p-must"
+              href="03a-job-store.html"
+              title="Every script is a job, and a timeout is not a failure → phase 3a"
+              >JOB-01</a
+            ><a
+              class="p-must"
+              href="03a-job-store.html"
+              title="Check a job and fetch its result → phase 3a"
+              >JOB-02</a
+            ><a
+              class="p-must"
+              href="03a-job-store.html"
+              title="The same request never runs twice → phase 3a"
+              >JOB-03</a
+            ><a class="p-must" href="03b-cancel-progress.html" title="Cancel a job → phase 3b"
+              >JOB-04</a
+            ><a
+              class="p-should"
+              href="03b-cancel-progress.html"
+              title="Progress keeps a healthy job alive → phase 3b"
+              >JOB-05</a
+            ><a
+              class="p-should"
+              href="03c-queue-changes-restarts.html"
+              title="What a job changed → phase 3c"
+              >JOB-06</a
+            ><a
+              class="p-must"
+              href="03c-queue-changes-restarts.html"
+              title="One script at a time per file → phase 3c"
+              >JOB-07</a
+            ><a
+              class="p-must"
+              href="03c-queue-changes-restarts.html"
+              title="Jobs survive restarts honestly → phase 3c"
+              >JOB-08</a
+            ><a
+              class="p-must"
+              href="02a-screenshots.html"
+              title="Screenshots come back as images → phase 2a"
+              >VIS-01</a
+            ><a
+              class="p-should"
+              href="04b-reads-canvas.html"
+              title="Large reads in pages → phase 4b"
+              >VIS-02</a
+            ><a
+              class="p-should"
+              href="02b-file-fonts-layout.html"
+              title="Layout check without a screenshot → phase 2b"
+              >VIS-03</a
+            ><a
+              class="p-must"
+              href="01b-files-versions-guide.html"
+              title="Find the right file even with an unknown key → phase 1b"
+              >FILE-01</a
+            ><a
+              class="p-must"
+              href="01b-files-versions-guide.html"
+              title="Retry transient Figma upload failures → phase 1b"
+              >FILE-02</a
+            ><a
+              class="p-should"
+              href="01b-files-versions-guide.html"
+              title="Versions shown in list_files → phase 1b"
+              >FILE-03</a
+            ><a
+              class="p-must"
+              href="02b-file-fonts-layout.html"
+              title="A file key that survives restarts → phase 2b"
+              >FILE-04</a
+            ><a
+              class="p-should"
+              href="04a-scripts-images.html"
+              title="Upload each image once per file → phase 4a"
+              >IMG-01</a
+            ><a
+              class="p-should"
+              href="04a-scripts-images.html"
+              title="Fill an existing layer with an image → phase 4a"
+              >IMG-02</a
+            ><a
+              class="p-should"
+              href="04a-scripts-images.html"
+              title="Size check and downscale before upload → phase 4a"
+              >IMG-03</a
+            ><a
+              class="p-could"
+              href="04b-reads-canvas.html"
+              title="Find free space on a page → phase 4b"
+              >CANVAS-01</a
+            ><a
+              class="p-could"
+              href="04b-reads-canvas.html"
+              title="Project notes kept in the file → phase 4b"
+              >CANVAS-02</a
+            ><a
+              class="p-should"
+              href="02b-file-fonts-layout.html"
+              title="Remembered font list → phase 2b"
+              >CANVAS-03</a
+            ><a
+              class="p-should"
+              href="04b-reads-canvas.html"
+              title="Plan limits known before editing → phase 4b"
+              >CAP-01</a
+            ><a class="p-could" href="04c-html-import.html" title="HTML import fidelity → phase 4c"
+              >CAP-02</a
+            ><a
+              class="p-should"
+              href="04d-dashboard.html"
+              title="Reliability panel on the dashboard → phase 4d"
+              >OPS-01</a
+            ><a
+              class="p-must"
+              href="03d-live-suite.html"
+              title="Live checks for the new paths → phase 3d"
+              >OPS-02</a
+            ><a
+              class="p-should"
+              href="01b-files-versions-guide.html"
+              title="Image tools on this PC → phase 1b"
+              >ENV-01</a
+            ><a
+              class="p-could"
+              href="01b-files-versions-guide.html"
+              title="Does a minimised Figma slow scripts? → phase 1b"
+              >ENV-02</a
+            >
+          </div>
+        </section>
+        <aside class="note">
+          <strong>For agentic workers:</strong> REQUIRED SUB-SKILL: Use
+          superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to
+          implement this plan task by task. Load this file plus the one phase file you are working
+          on, not the whole folder. Steps use checkbox (<code>- [ ]</code>) syntax for tracking.
+        </aside>
+        <section>
+          <h2 id="project">Project</h2>
+          <p>
+            <strong>Goal:</strong> Long scripts never silently duplicate work, screenshots and big
+            reads always fit, files keep one identity, and agents get rules and errors that say what
+            to do. Shipped in four releases.
+          </p>
+          <p>
+            <strong>Architecture:</strong> The leader's <code>Bridge</code> gains a job store, so a
+            long call answers &quot;still running&quot; instead of failing, and keeps the late
+            result. The plugin gains a guarded <code>figma</code> (for cancel), an edit queue (one
+            editing call at a time per file) and a change recorder. Image work (tiles, resizing)
+            runs in the plugin panel's canvas, so the server keeps no image dependencies.
+          </p>
+          <p>
+            <strong>Tech stack:</strong> TypeScript, Bun (tests, scripts),
+            <code>@modelcontextprotocol/sdk</code>, <code>ws</code>, <code>zod</code>; plugin built
+            with Vite; React panel. No new runtime dependencies in any phase.
+          </p>
+          <p>
+            <strong>Spec:</strong>
+            <a href="../../specs/2026-11-02-relay-reliability-requirements.html">requirements</a>
+            (the source of every <code>R-…</code> id in these files), built from the
+            <a href="../../specs/2026-11-02-relay-reliability-backlog.html">backlog</a>.
+          </p>
+          <h3>What you'll notice, release by release</h3>
+          <ul>
+            <li>
+              <strong>Release 1 (0.12.0).</strong> Agents write faster scripts and get errors in
+              plain words with a next step. One Ctrl+Z undoes one whole script. A key copied from a
+              figma.com link still finds the file. <code>list_files</code> shows which plugin
+              version each file runs.
+            </li>
+            <li>
+              <strong>Release 2 (0.13.0).</strong> Screenshots of tall pages come back as readable
+              tiles, never a reply too big to read. A file keeps the same key after you restart the
+              plugin or Figma. Agents can check a layout for overflow and overlaps without taking a
+              screenshot.
+            </li>
+            <li>
+              <strong>Release 3 (0.14.0).</strong> A long script no longer &quot;times out&quot; and
+              gets re-sent, so no more duplicate frames. The agent is told &quot;still running, job
+              42&quot; and can check it, wait for it or cancel it. Two agents in one file take turns
+              instead of mixing their edits. The panel shows the running script's progress.
+            </li>
+            <li>
+              <strong>Release 4 (0.15.0).</strong> Each photo uploads once. Agents keep saved
+              helpers and project notes in the file and find empty canvas space. HTML import reports
+              what it skipped. The dashboard shows which tools fail and how often.
+            </li>
+          </ul>
+          <h3>Context (found 2026-11-02, <code>main</code> at <code>8dda8db</code>, v0.11.1)</h3>
+          <ul>
+            <li>
+              <code>bridge.ts</code> <code>sendWithParams</code> deletes the pending request at 180
+              s and rejects <code>&quot;Request timed out (3 minutes)&quot;</code>. The plugin keeps
+              running and its late answer is dropped.
+            </li>
+            <li>
+              The plugin's <code>figma.ui.onmessage</code> is <code>async</code>, so two editing
+              requests interleave at every <code>await</code>.
+            </li>
+            <li>
+              <code>runScript</code> (<code>script-runner.ts</code>) evaluates
+              <code>(async () =&gt; {code})</code> through <code>evalDirect</code>. Scripts see the
+              sandbox's <code>figma</code> through the realm's <code>with</code> scope.
+            </li>
+            <li>
+              <code>getFileKey</code> (<code>code.ts</code>) falls back to a random
+              <code>unsaved-…</code> key on every plugin run, because <code>figma.fileKey</code> is
+              private-plugin only.
+            </li>
+            <li>
+              <code>get_screenshot</code> returns <code>JSON.stringify(resp.data)</code> text,
+              although <code>content.ts</code> already has <code>imageBlock</code>.
+            </li>
+            <li>
+              The server sends no MCP <code>instructions</code> (<code
+                >new McpServer({ name, version })</code
+              >
+              in <code>index.ts</code>).
+            </li>
+            <li>
+              Reads report progress to the panel only (<code>read-progress.ts</code>, message
+              <code>read-progress</code>, <code>PROGRESS_INTERVAL_MS = 200</code>).
+            </li>
+            <li>
+              The follower's <code>/rpc</code> fetch aborts at 210 s (<code>follower.ts</code>). The
+              leader answers <code>list_files</code> and <code>save_screenshots</code> itself in
+              <code>leader.ts</code>.
+            </li>
+            <li>Nothing calls <code>figma.commitUndo()</code>.</li>
+          </ul>
+        </section>
+        <section>
+          <h2 id="decisions">Decisions</h2>
+          <div class="tablewrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Topic</th>
+                  <th>Decision</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>Releases</td>
+                  <td>
+                    One release = one feature branch, worktree and dev slot
+                    (<code>start-feature</code>), one PR → <code>dev</code>, a minor bump: 0.12.0,
+                    0.13.0, 0.14.0, 0.15.0. Sub-phases (1a–1b, 2a–2b, 3a–3d, 4a–4d) are commits on
+                    their release's branch.
+                  </td>
+                </tr>
+                <tr>
+                  <td>Job id</td>
+                  <td>
+                    <code>jobId</code> is the bridge <code>requestId</code>.
+                    <code>nextId()</code> gains a per-process tag
+                    (<code>req-&lt;hhmmss&gt;-&lt;n&gt;-&lt;tag4&gt;</code>) so ids never repeat
+                    across restarts.
+                  </td>
+                </tr>
+                <tr>
+                  <td>Tracked tools</td>
+                  <td>
+                    Plugin request types <code>run_script</code>, <code>import_html_layers</code>,
+                    <code>render_diagram</code> (what <code>generate_diagram</code> sends) and
+                    <code>search_design_system</code>. <code>save_screenshots</code> stays
+                    untracked: it fans out into per-node <code>get_screenshot</code> calls that each
+                    fit.
+                  </td>
+                </tr>
+                <tr>
+                  <td>Where jobs live</td>
+                  <td>
+                    Server: <code>JobStore</code> on the leader's <code>Bridge</code>. Plugin:
+                    <code>PluginJobs</code> (cancel tokens, running list) and
+                    <code>EditQueue</code>.
+                  </td>
+                </tr>
+                <tr>
+                  <td>Leader-local tools</td>
+                  <td>
+                    <code>list_files</code>, <code>get_job</code>, <code>cancel_job</code> run in
+                    <code>Bridge.handleLocal</code>. <code>leader.ts</code> <code>/rpc</code> and
+                    <code>Node.sendWithParams</code> route them there instead of to the plugin.
+                  </td>
+                </tr>
+                <tr>
+                  <td>Editing vs read</td>
+                  <td>
+                    <code>isEditingRequest(type)</code> is true for a
+                    <code>CAPABILITIES</code> entry whose <code>editors</code> exclude
+                    <code>&quot;dev&quot;</code> (plugin, <code>undo.ts</code>). Undo steps and the
+                    edit queue both use it.
+                  </td>
+                </tr>
+                <tr>
+                  <td>Queue scope</td>
+                  <td>
+                    Reads never wait behind an editing job, even document-wide ones (spec open
+                    question 5). A read during a job may see half-finished work, and
+                    <code>get_job</code> says a job is running.
+                  </td>
+                </tr>
+                <tr>
+                  <td>Images in the panel</td>
+                  <td>
+                    Cropping into tiles and resizing use the panel iframe's canvas through one
+                    main↔panel request helper (<code>ui-tasks.ts</code>).
+                  </td>
+                </tr>
+                <tr>
+                  <td>Progress transport</td>
+                  <td>
+                    main → panel <code>job-progress</code> (throttled by
+                    <code>PROGRESS_INTERVAL_MS</code>, 200 ms = at most 5 a second) → WebSocket
+                    frame <code>relay-progress</code> → <code>Bridge</code>. Reads'
+                    <code>read-progress</code> travels the same way.
+                  </td>
+                </tr>
+                <tr>
+                  <td>Defaults</td>
+                  <td>
+                    Wait limit 170 s; hard ceiling 15 min; stall 120 s; retention 30 min and 100
+                    jobs per file; screenshot 2,000 px long side and 1.5 MB per image, 5 images or 6
+                    MB per call; read page 150,000 chars. All exported constants.
+                  </td>
+                </tr>
+                <tr>
+                  <td>Duplicated files</td>
+                  <td>
+                    A newcomer with the same stored file id gets a fresh id written into its
+                    document (a permanent re-key), instead of the spec's per-session suffix, so the
+                    two files never share a key again.
+                  </td>
+                </tr>
+                <tr>
+                  <td>Tool count</td>
+                  <td>
+                    +7: <code>list_fonts</code>, <code>check_layout</code>, <code>get_job</code>,
+                    <code>cancel_job</code>, <code>script_helpers</code> (actions save, list,
+                    delete), <code>find_free_space</code>, <code>file_notes</code> (actions read,
+                    append, replace). 64 → 71.
+                  </td>
+                </tr>
+                <tr>
+                  <td>Dashboard history</td>
+                  <td>
+                    <code>~/.figma-design-relay/history.jsonl</code>, capped at 5 MB. It is the
+                    relay's own data, so the working-directory rule (which covers design assets)
+                    does not apply.
+                  </td>
+                </tr>
+                <tr>
+                  <td>HTML pages</td>
+                  <td>
+                    Each <code>.md</code> here has an <code>.html</code> page beside it, built by
+                    <code
+                      >node docs/superpowers/_src/build-folder-plan.mjs
+                      docs/superpowers/plans/2026-11-02-relay-reliability</code
+                    >. Tick steps in the markdown, then rebuild.
+                  </td>
+                </tr>
+                <tr>
+                  <td>Attribution</td>
+                  <td>
+                    Commits end with
+                    <code>Co-Authored-By: Claude Opus 5.5 &lt;noreply@anthropic.com&gt;</code>, as
+                    this repo's history does.
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+        <section>
+          <h2 id="global-constraints">Global constraints</h2>
+          <ul>
+            <li>
+              Bun for every repo command; never <code>npm</code> or <code>yarn</code>. LF line
+              endings. Prettier via <code>bun run format</code>.
+            </li>
+            <li>
+              The leader binds <code>127.0.0.1</code>. No new <code>allowedDomains</code>. No new
+              runtime dependencies.
+            </li>
+            <li>
+              Every call that is valid today keeps its result shape (R-X-01). Additions are opt-in
+              fields or extra content blocks.
+            </li>
+            <li>
+              A tool description's first sentence says where the relay is narrower than Figma's
+              server; every error says what to do next (R-X-05).
+            </li>
+            <li>
+              New tools follow <code>.claude/skills/add-mcp-tool</code>: schema,
+              <code>rpcToArgs</code>, registration, dispatcher case, <code>CAPABILITIES</code>,
+              README row, CLAUDE.md tool count, one live follower call.
+            </li>
+            <li>
+              Job tracking, queueing and caching add at most 10 ms to a quick call, median (R-X-06).
+            </li>
+            <li>Write regex-bearing source with the Edit or Write tools, never a heredoc.</li>
+            <li>Tests that delete anything use <code>mkdtemp</code> directories only.</li>
+            <li>
+              Each release ends with <code>live-figma-check</code> in every affected editor, then
+              <code>finish-task</code>: facts, bump, GPT-6.1-Sol review rounds, PR →
+              <code>dev</code>, and the <code>dev</code> → <code>main</code> PR left for the user.
+            </li>
+          </ul>
+        </section>
+        <section>
+          <h2 id="review-focus">Review focus</h2>
+          <p>
+            The five situations the spec implies but no requirement spells out, most likely first.
+            Each has a test in the task that owns it.
+          </p>
+          <ol>
+            <li>
+              <strong
+                >An agent re-sends a timed-out script out of habit, without
+                <code>requestKey</code>.</strong
+              >
+              Expected: the <code>running</code> answer tells it to call <code>get_job</code> first.
+              Pinned in 3a Task 2 (<code>running answer names get_job and the job id</code>).
+            </li>
+            <li>
+              <strong>A script declares its own <code>relay</code></strong> (or uses
+              <code>relay</code> as a variable name). Expected: it still runs. Pinned in 3b Task 2
+              (<code>script declaring const relay still runs</code>).
+            </li>
+            <li>
+              <strong>The user edits by hand while a job runs.</strong> Expected: undo stays one
+              step per call, and the change record says it may include other people's edits. Pinned
+              in 3c Task 2 (<code>recorder ignores events after stop</code>, and the
+              <code>note</code> text).
+            </li>
+            <li>
+              <strong>The same stored file id arrives twice</strong> (a duplicated file, or one file
+              open in two windows). Expected: the newcomer is re-keyed and nothing mixes. Pinned in
+              2b Task 1 (<code>connectionDecision rekeys a live duplicate</code>).
+            </li>
+            <li>
+              <strong>The plugin is relaunched mid-job</strong> (every Dev rebuild does this).
+              Expected: the job reads <code>lost</code> within 5 s, or is re-attached if it is still
+              running after the reconnect. Pinned in 3c Task 3.
+            </li>
+          </ol>
+        </section>
+        <section>
+          <h2 id="phases">Phases</h2>
+          <div class="tablewrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>Phase</th>
+                  <th>Summary</th>
+                  <th>Release</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>1a</td>
+                  <td><a href="01a-guidance-errors.html">Guidance and errors</a></td>
+                  <td>
+                    Faster-script guidance, rules sent on connect, plain error hints, an honest
+                    timeout, one undo per call.
+                  </td>
+                  <td>1</td>
+                  <td>not started</td>
+                </tr>
+                <tr>
+                  <td>1b</td>
+                  <td><a href="01b-files-versions-guide.html">Files, versions, guide</a></td>
+                  <td>
+                    Find the file from a stale key or its name, retry uploads, versions in
+                    <code>list_files</code>, the agent guide.
+                  </td>
+                  <td>1</td>
+                  <td>not started</td>
+                </tr>
+                <tr>
+                  <td>2a</td>
+                  <td><a href="02a-screenshots.html">Screenshots that fit</a></td>
+                  <td>
+                    Screenshots sized to a budget, tall frames as tiles, returned as real images.
+                  </td>
+                  <td>2</td>
+                  <td>not started</td>
+                </tr>
+                <tr>
+                  <td>2b</td>
+                  <td><a href="02b-file-fonts-layout.html">File key, fonts, layout check</a></td>
+                  <td>
+                    A file key that survives restarts, font preload and <code>list_fonts</code>,
+                    <code>check_layout</code>.
+                  </td>
+                  <td>2</td>
+                  <td>not started</td>
+                </tr>
+                <tr>
+                  <td>3a</td>
+                  <td><a href="03a-job-store.html">Job store</a></td>
+                  <td>
+                    Server <code>JobStore</code>, a <code>running</code> answer instead of a
+                    timeout, <code>get_job</code>, <code>requestKey</code> against double runs.
+                  </td>
+                  <td>3</td>
+                  <td>not started</td>
+                </tr>
+                <tr>
+                  <td>3b</td>
+                  <td><a href="03b-cancel-progress.html">Cancel and progress</a></td>
+                  <td>
+                    A guarded <code>figma</code>, <code>relay.progress</code>,
+                    <code>cancel_job</code>, progress that keeps a healthy job alive.
+                  </td>
+                  <td>3</td>
+                  <td>not started</td>
+                </tr>
+                <tr>
+                  <td>3c</td>
+                  <td><a href="03c-queue-changes-restarts.html">Queue, changes, restarts</a></td>
+                  <td>
+                    One editing call at a time per file, a change record, lost and re-attached jobs,
+                    jobs on panel and status.
+                  </td>
+                  <td>3</td>
+                  <td>not started</td>
+                </tr>
+                <tr>
+                  <td>3d</td>
+                  <td><a href="03d-live-suite.html">Live suite and ship</a></td>
+                  <td>
+                    Smoke scenarios for every job path, leader and follower, then release 0.14.0.
+                  </td>
+                  <td>3</td>
+                  <td>not started</td>
+                </tr>
+                <tr>
+                  <td>4a</td>
+                  <td><a href="04a-scripts-images.html">Scripts and images</a></td>
+                  <td>
+                    Saved helpers, upload once, fill an existing layer, size check and downscale.
+                  </td>
+                  <td>4</td>
+                  <td>not started</td>
+                </tr>
+                <tr>
+                  <td>4b</td>
+                  <td><a href="04b-reads-canvas.html">Reads and canvas</a></td>
+                  <td>
+                    Paged reads, <code>find_free_space</code>, <code>file_notes</code>, learned plan
+                    limits.
+                  </td>
+                  <td>4</td>
+                  <td>not started</td>
+                </tr>
+                <tr>
+                  <td>4c</td>
+                  <td><a href="04c-html-import.html">HTML import</a></td>
+                  <td>
+                    Re-test old import problems, fix what the importer can, report skipped CSS.
+                  </td>
+                  <td>4</td>
+                  <td>not started</td>
+                </tr>
+                <tr>
+                  <td>4d</td>
+                  <td><a href="04d-dashboard.html">Reliability dashboard and ship</a></td>
+                  <td>
+                    Per-tool errors, durations, job states and duplicates prevented; release 0.15.0.
+                  </td>
+                  <td>4</td>
+                  <td>not started</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+        <div class="pager">
+          <a class="next" href="01a-guidance-errors.html"
+            ><small>Start →</small>1a · Guidance and errors</a
+          >
+        </div>
+        <footer>
+          Source of truth: 00-overview.md · rebuild with
+          <code
+            >node docs/superpowers/_src/build-folder-plan.mjs
+            docs/superpowers/plans/2026-11-02-relay-reliability</code
+          >
+        </footer>
+      </main>
+    </div>
+  </body>
+</html>

@@ -8,7 +8,8 @@ agents read and is the source of truth; open [`index.html`](index.html) to read 
 specs/   what and why — numbered requirements, decision records
 plans/   how — task-by-task TDD plans, one per phase, each citing the requirements it satisfies
 assets/  doc.css + doc.js, shared by every HTML page
-_src/    build-plans.mjs, which renders the phase 2–6 plan pages from their markdown
+_src/    build-plans.mjs, which renders the phase 2–6 plan pages from their markdown;
+         build-folder-plan.mjs, which renders a folder plan's linked pages
 ```
 
 New specs and plans go in the same folders, named `YYYY-MM-DD-<slug>.md`. Plans that belong to a
@@ -144,3 +145,12 @@ Drive it with `superpowers:subagent-driven-development` or `superpowers:executin
   GitHub Release with one Node-only archive (`figma-design-relay.zip`) for every version merged to
   `main`, and README download, setup and update instructions. A folder plan; delivered in 0.11.1,
   live check in `live-check.md` beside the plan.
+- [`plans/2026-11-02-relay-reliability/`](plans/2026-11-02-relay-reliability/00-overview.md):
+  script jobs (no more timeouts and duplicate frames), screenshots that fit, a lasting file key,
+  plain error hints and the agent guide, in four releases (0.12.0–0.15.0) and twelve phases. It
+  implements
+  [`specs/2026-11-02-relay-reliability-requirements.md`](specs/2026-11-02-relay-reliability-requirements.md)
+  (35 requirements), built from
+  [`specs/2026-11-02-relay-reliability-backlog.md`](specs/2026-11-02-relay-reliability-backlog.md).
+  The first folder plan with linked HTML pages (`00-overview.html` to start); rebuild them with
+  `build-folder-plan.mjs`. Not started.
