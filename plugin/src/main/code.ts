@@ -4,6 +4,7 @@ import { countNodes, progressReporter, type Countable } from "./read-progress";
 import { addLayersToFrame } from "../html-figma/figma";
 import { runScript } from "./script-runner";
 import { assertEditorSupports, type EditorType } from "./capabilities";
+import { withUndoStep } from "./undo";
 import {
   attachConnector,
   capFor,
@@ -2625,7 +2626,12 @@ figma.ui.onmessage = async (message) => {
   }
 
   if (message.type === "server-request") {
-    const response = await handleRequest(message.payload as ServerRequest);
+    const request = message.payload as ServerRequest;
+    const response = await withUndoStep(
+      request.type,
+      () => handleRequest(request),
+      () => figma.commitUndo()
+    );
     try {
       figma.ui.postMessage(response);
     } catch (err) {
