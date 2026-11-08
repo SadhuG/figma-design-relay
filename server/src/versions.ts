@@ -3,12 +3,12 @@ import type { ConnectedFile } from "./types.js";
 /** The first release whose panel reports its version and build when it connects. */
 const FIRST_REPORTING_VERSION = "0.12.0";
 
-/** One warning per file whose plugin is not the same version as the relay server. */
 /** Cap and quote text from a plugin before it goes into a message. */
 function label(value: string): string {
   return JSON.stringify(value.slice(0, 64));
 }
 
+/** One warning per file whose plugin is not the same version as the relay server. */
 export function versionWarnings(serverVersion: string, files: ConnectedFile[]): string[] {
   const warnings: string[] = [];
   for (const file of files) {

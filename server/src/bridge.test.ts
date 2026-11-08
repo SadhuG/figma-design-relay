@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { Leader } from "./leader.js";
 import { Node } from "./node.js";
 import { REQUEST_TIMEOUT_MS, matchFile, timeoutMessage } from "./bridge.js";
+import { Follower } from "./follower.js";
 import { WebSocket } from "ws";
 import type { BridgeRequest } from "./types.js";
 
@@ -497,6 +498,30 @@ describe("forgiving file lookup", () => {
     expect(resp.notice).toBeUndefined();
   });
 
+  test("a plugin error on a rerouted call still carries the notice", async () => {
+    const only = await connectNamed("only", "Solo File");
+    only.once("message", (raw) => {
+      const request = JSON.parse(raw.toString());
+      only.send(JSON.stringify({ ...request, error: "Node 1:2 not found" }));
+    });
+    const resp = await leader.getBridge().send("get_node", ["1:2"], "stale-key");
+    expect(resp.error).toContain("Node 1:2 not found");
+    expect(resp.error).toContain("Solo File");
+    expect(resp.error).toContain("stale-key");
+  });
+
+  test("a plugin error through a follower still carries the notice", async () => {
+    const only = await connectNamed("only", "Solo File");
+    only.once("message", (raw) => {
+      const request = JSON.parse(raw.toString());
+      only.send(JSON.stringify({ ...request, error: "Node 1:2 not found" }));
+    });
+    const follower = new Follower(`http://127.0.0.1:${leader.address()!.port}`);
+    const err = await follower.send("get_node", ["1:2"], "stale-key").catch((e: Error) => e);
+    expect((err as Error).message).toContain("Node 1:2 not found");
+    expect((err as Error).message).toContain("Solo File");
+  });
+
   test("the bridge keeps the listing error for two files and names a next step", async () => {
     await connectNamed("k1", "Brand Kit");
     await connectNamed("k2", "Website");
@@ -517,6 +542,15 @@ describe("matchFile guards", () => {
       { fileKey: "b", fileName: "Other" },
     ];
     expect(matchFile(blank, "  ")).toEqual({});
+  });
+
+  test("the notice quotes the matched file name safely", () => {
+    const { notice } = matchFile(
+      [{ fileKey: "k", fileName: 'a"b' + String.fromCharCode(10) + "c" }],
+      "x"
+    );
+    expect(notice).toContain(JSON.stringify('a"b' + String.fromCharCode(10) + "c"));
+    expect(notice).not.toContain(String.fromCharCode(10));
   });
 
   test("the notice quotes the caller's string safely", () => {
@@ -545,10 +579,10 @@ test("query params land in listConnectedFiles()", async () => {
   ]);
 });
 
-test("caps the length of untrusted version params", async () => {
+test("drops untrusted version params that are too long or carry odd characters", async () => {
   const port = leader.address()!.port;
   const socket = new WebSocket(
-    `ws://127.0.0.1:${port}/ws?fileKey=target&pluginVersion=${"9".repeat(500)}`
+    `ws://127.0.0.1:${port}/ws?fileKey=target&pluginVersion=${"9".repeat(500)}&build=${encodeURIComponent("a" + String.fromCharCode(10) + "b")}`
   );
   sockets.push(socket);
   await new Promise<void>((resolve, reject) => {
@@ -556,5 +590,6 @@ test("caps the length of untrusted version params", async () => {
     socket.once("error", reject);
   });
   const [file] = leader.getBridge().listConnectedFiles();
-  expect(file.pluginVersion).toHaveLength(64);
+  expect(file.pluginVersion).toBeUndefined();
+  expect(file.build).toBeUndefined();
 });

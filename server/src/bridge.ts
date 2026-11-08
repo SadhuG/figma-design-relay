@@ -46,10 +46,11 @@ interface ConnectionEntry {
 
 const MAX_LABEL_LENGTH = 64;
 
-/** A version or build label from the socket URL: untrusted, so capped; empty counts as absent. */
+const LABEL_PATTERN = new RegExp(String.raw`^[\w.:+-]{1,${MAX_LABEL_LENGTH}}$`);
+
+/** A version or build label from the socket URL: untrusted, so anything but a plain token is dropped. */
 function cleanLabel(value: string | undefined): string | undefined {
-  const label = value?.slice(0, MAX_LABEL_LENGTH);
-  return label ? label : undefined;
+  return value !== undefined && LABEL_PATTERN.test(value) ? value : undefined;
 }
 
 export class Bridge {
@@ -308,11 +309,28 @@ export class Bridge {
       });
       const resolve = (resp: BridgeResponse): void => {
         finish(resp.error);
-        resolveCall(notice ? { ...resp, notice } : resp);
+        if (!notice) return resolveCall(resp);
+        // The error text survives the follower hop, so the notice rides in it too.
+        resolveCall({
+          ...resp,
+          notice,
+          ...(resp.error
+            ? {
+                error: `${resp.error}
+
+${notice}`,
+              }
+            : {}),
+        });
       };
       const reject = (err: Error): void => {
         finish(err.message);
-        rejectCall(err);
+        if (!notice) return rejectCall(err);
+        const withNotice = new Error(`${err.message}
+
+${notice}`);
+        withNotice.cause = err;
+        rejectCall(withNotice);
       };
       const conn = entry.ws;
 
@@ -400,7 +418,7 @@ export function matchFile(
   if (exact) return { file: exact };
   const used = (f: ConnectedFile, why: string): { file: ConnectedFile; notice: string } => ({
     file: f,
-    notice: `Note: ${JSON.stringify(requested)} is not a connected fileKey, so this call used "${f.fileName}" (fileKey: ${f.fileKey}) ${why}. Pass fileKey "${f.fileKey}" next time.`,
+    notice: `Note: ${JSON.stringify(requested)} is not a connected fileKey, so this call used ${JSON.stringify(f.fileName)} (fileKey: ${f.fileKey}) ${why}. Pass fileKey "${f.fileKey}" next time.`,
   });
   if (files.length === 1) return used(files[0], "because it is the only connected file");
   const wanted = requested.trim().toLowerCase();
