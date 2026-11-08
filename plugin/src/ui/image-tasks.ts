@@ -1,5 +1,12 @@
 /** Canvas image work, run in the panel iframe (Figma's main thread has no canvas). */
-import { clampCrop, sniffFormat, targetSize, type CropRect, type OutFormat } from "./image-math";
+import {
+  checkResultSize,
+  clampCrop,
+  sniffFormat,
+  targetSize,
+  type CropRect,
+  type OutFormat,
+} from "./image-math";
 
 export interface ImageResult {
   bytes: Uint8Array;
@@ -80,6 +87,7 @@ export async function resizeImage(bytes: Uint8Array, opts: ResizeOpts): Promise<
   try {
     const format = opts.format ?? sourceFormat(bytes);
     const size = targetSize(bitmap.width, bitmap.height, opts);
+    checkResultSize(size.width, size.height);
     const full = { x: 0, y: 0, width: bitmap.width, height: bitmap.height };
     const canvas = draw(bitmap, full, size.width, size.height, format);
     return { bytes: await encode(canvas, format, opts.quality), ...size, format };
@@ -97,6 +105,7 @@ export async function cropImage(
   try {
     const out = format ?? sourceFormat(bytes);
     const r = clampCrop(rect, bitmap.width, bitmap.height);
+    checkResultSize(r.width, r.height);
     const canvas = draw(bitmap, r, r.width, r.height, out);
     return { bytes: await encode(canvas, out), width: r.width, height: r.height, format: out };
   } finally {

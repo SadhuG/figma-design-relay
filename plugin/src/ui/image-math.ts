@@ -60,6 +60,19 @@ export function targetSize(
   };
 }
 
+export const MAX_RESULT_SIDE_PX = 16_384;
+export const MAX_PIXELS = 100_000_000;
+
+/** Refuses a result over the per-side or total pixel limit; millions shown to one decimal. */
+export function checkResultSize(width: number, height: number): void {
+  if (width > MAX_RESULT_SIDE_PX || height > MAX_RESULT_SIDE_PX || width * height > MAX_PIXELS) {
+    const millions = ((width * height) / 1_000_000).toFixed(1);
+    throw new Error(
+      `The result would be ${width}×${height} px (${millions} million pixels). The limit is 16,384 px on a side and 100 million pixels; ask for a smaller size.`
+    );
+  }
+}
+
 /** Trims a rectangle to the image; throws when nothing is left. */
 export function clampCrop(rect: CropRect, width: number, height: number): CropRect {
   const x0 = Math.max(0, Math.floor(rect.x));

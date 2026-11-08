@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { clampCrop, sniffFormat, targetSize } from "./image-math";
+import { checkResultSize, clampCrop, sniffFormat, targetSize } from "./image-math";
 
 describe("targetSize", () => {
   test("maxSidePx keeps the aspect ratio", () => {
@@ -41,5 +41,19 @@ describe("sniffFormat", () => {
     expect(sniffFormat(new TextEncoder().encode("RIFF\0\0\0\0WEBPVP8 "))).toBe("webp");
     expect(sniffFormat(new TextEncoder().encode("hello world!!"))).toBe("unknown");
     expect(sniffFormat(new Uint8Array(0))).toBe("unknown");
+  });
+});
+
+describe("checkResultSize", () => {
+  test("checkResultSize allows 16384×6100", () => {
+    expect(() => checkResultSize(16384, 6100)).not.toThrow();
+  });
+  test("checkResultSize refuses 16385 px on a side", () => {
+    expect(() => checkResultSize(16385, 10)).toThrow(/16385×10 px/);
+  });
+  test("checkResultSize refuses 10001×10000 and names both numbers", () => {
+    expect(() => checkResultSize(10001, 10000)).toThrow(
+      "The result would be 10001×10000 px (100.0 million pixels). The limit is 16,384 px on a side and 100 million pixels; ask for a smaller size."
+    );
   });
 });
