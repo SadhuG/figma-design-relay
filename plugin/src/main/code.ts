@@ -1743,9 +1743,15 @@ const handleRequest = async (request: ServerRequest): Promise<PluginResponse> =>
         // html-figma renderer: walks the tree, creates frames/text/rects/SVG
         // vectors, matches installed fonts (including weights carried by the
         // serialization), and resolves image fills.
-        await addLayersToFrame([root as never], wrapper, () => {
-          layerCount += 1;
-        });
+        const tally = { imageRetries: 0 };
+        await addLayersToFrame(
+          [root as never],
+          wrapper,
+          () => {
+            layerCount += 1;
+          },
+          tally
+        );
 
         return {
           type: request.type,
@@ -1760,6 +1766,7 @@ const handleRequest = async (request: ServerRequest): Promise<PluginResponse> =>
             height: wrapper.height,
             layerCount,
             expectedLayerCount,
+            ...(tally.imageRetries > 0 ? { imageRetries: tally.imageRetries } : {}),
             ...(layerCount < expectedLayerCount
               ? {
                   warning: `Partial import: ${expectedLayerCount - layerCount} of ${expectedLayerCount} layers failed to render (see the plugin console for per-layer errors). Delete node ${wrapper.id} and retry if completeness matters.`,

@@ -1,4 +1,4 @@
-import { processImages } from "./images";
+import { processImages, type RetryTally } from "./images";
 import { getMatchingFont } from "./getFont";
 import { assign } from "./helpers";
 import { LayerNode, PlainLayerNode, WithRef } from "../types";
@@ -50,7 +50,8 @@ const SIMPLE_TYPES = ["FRAME", "GROUP", "SVG", "RECTANGLE", "COMPONENT"];
 export const processLayer = async (
   layer: PlainLayerNode,
   parent: WithRef<LayerNode> | null,
-  baseFrame: PageNode | FrameNode
+  baseFrame: PageNode | FrameNode,
+  tally?: RetryTally
 ) => {
   const parentFrame = (parent?.ref as FrameNode) || baseFrame;
 
@@ -65,7 +66,7 @@ export const processLayer = async (
   }
 
   if (layer.type === "RECTANGLE") {
-    await processImages(layer as RectangleNode);
+    await processImages(layer as RectangleNode, tally);
   }
 
   if (SIMPLE_TYPES.includes(layer.type as string)) {

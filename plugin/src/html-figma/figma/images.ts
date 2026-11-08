@@ -1,7 +1,15 @@
 import { getImageFills } from "../utils";
 import { retryTransient } from "../../main/retry";
 
-export async function processImages(layer: RectangleNode | TextNode) {
+export interface RetryTally {
+  imageRetries: number;
+}
+
+export async function processImages(
+  layer: RectangleNode | TextNode,
+  tally?: RetryTally,
+  retryOpts?: Parameters<typeof retryTransient>[1]
+) {
   const images = getImageFills(layer);
   return (
     images &&
@@ -9,7 +17,12 @@ export async function processImages(layer: RectangleNode | TextNode) {
       images.map(async (image: any) => {
         if (image && image.intArr) {
           const bytes = new Uint8Array(image.intArr);
-          image.imageHash = (await retryTransient(() => figma.createImage(bytes))).value.hash;
+          const { value, retries } = await retryTransient(
+            () => figma.createImage(bytes),
+            retryOpts
+          );
+          if (tally) tally.imageRetries += retries;
+          image.imageHash = value.hash;
           delete image.intArr;
         }
       })

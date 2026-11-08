@@ -54,3 +54,17 @@ describe("retryTransient", () => {
     expect(out.retries).toBe(2);
   });
 });
+
+test("honours custom delaysMs", async () => {
+  const waits: number[] = [];
+  const f = flaky(10);
+  await expect(
+    retryTransient(f.run, {
+      delaysMs: [10],
+      sleep: async (ms) => {
+        waits.push(ms);
+      },
+    })
+  ).rejects.toThrow("(after 2 attempts)");
+  expect(waits).toEqual([10]);
+});
