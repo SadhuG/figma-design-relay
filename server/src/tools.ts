@@ -1418,9 +1418,9 @@ async function renderResponse(fn: () => Promise<BridgeResponse>): Promise<ToolRe
         isError: true,
       };
     }
-    return {
-      content: [{ type: "text", text: JSON.stringify(resp.data) }],
-    };
+    const content: ContentBlock[] = [textBlock(JSON.stringify(resp.data))];
+    if (resp.notice) content.push(textBlock(resp.notice));
+    return { content };
   } catch (err) {
     return {
       content: [

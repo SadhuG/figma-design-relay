@@ -78,3 +78,28 @@ test("follower sees the same timeout message", async () => {
     leader.stop();
   }
 });
+
+test("notice survives the follower hop", async () => {
+  const leader = new Leader(0);
+  await leader.start();
+  const port = leader.address()!.port;
+  const plugin = new WebSocket(`ws://127.0.0.1:${port}/ws?fileKey=real&fileName=Real%20File`);
+  await new Promise<void>((resolve, reject) => {
+    plugin.once("open", resolve);
+    plugin.once("error", reject);
+  });
+  plugin.once("message", (raw) => {
+    const request = JSON.parse(raw.toString());
+    plugin.send(JSON.stringify({ ...request, data: { shape: "unchanged" } }));
+  });
+  try {
+    const node = new Node(port); // never became leader, so it proxies over /rpc
+    const resp = await node.sendWithParams("get_node", ["1:1"], undefined, "stale-key");
+    expect(resp.data).toEqual({ shape: "unchanged" });
+    expect(resp.notice).toContain("Real File");
+    expect(resp.notice).toContain("real");
+  } finally {
+    plugin.terminate();
+    leader.stop();
+  }
+});

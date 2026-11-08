@@ -53,6 +53,7 @@ export class Follower {
       type: requestType,
       requestId: "",
       data: rpcResp.data,
+      ...(rpcResp.notice ? { notice: rpcResp.notice } : {}),
     };
   }
 

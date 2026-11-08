@@ -180,22 +180,24 @@ export class Bridge {
 
   /**
    * Resolve which connection to use.
-   * - If fileKey is provided, use that specific connection.
-   * - If only one file is connected and no fileKey given, use it (backward compat).
-   * - If multiple files connected and no fileKey, throw with a helpful message.
+   * - A known fileKey selects that connection.
+   * - An unknown fileKey falls back to the only connected file, or to the one file whose
+   *   name matches (see matchFile); the notice says which file was used.
+   * - With no fileKey, one connected file is used; several throw with a helpful message.
    */
-  private resolveConnection(fileKey?: string): ConnectionEntry {
+  private resolveConnection(fileKey?: string): { entry: ConnectionEntry; notice?: string } {
     if (fileKey) {
-      const entry = this.connections.get(fileKey);
-      if (!entry) {
-        const available = this.listConnectedFiles();
-        const hint =
-          available.length > 0
-            ? ` Connected files: ${available.map((f) => `"${f.fileName}" (fileKey: ${f.fileKey})`).join(", ")}`
-            : " No files are currently connected.";
-        throw new Error(`No plugin connected for fileKey "${fileKey}".${hint}`);
-      }
-      return entry;
+      const exact = this.connections.get(fileKey);
+      if (exact) return { entry: exact };
+      const available = this.listConnectedFiles();
+      const { file, notice } = matchFile(available, fileKey);
+      const matched = file && this.connections.get(file.fileKey);
+      if (matched) return { entry: matched, notice };
+      const hint =
+        available.length > 0
+          ? ` Connected files: ${available.map((f) => `"${f.fileName}" (fileKey: ${f.fileKey})`).join(", ")}. Call list_files and pass one of these fileKeys.`
+          : " No files are currently connected.";
+      throw new Error(`No plugin connected for fileKey "${fileKey}".${hint}`);
     }
 
     if (this.connections.size === 0) {
@@ -203,8 +205,7 @@ export class Bridge {
     }
 
     if (this.connections.size === 1) {
-      const entry = this.connections.values().next().value!;
-      return entry;
+      return { entry: this.connections.values().next().value! };
     }
 
     const files = this.listConnectedFiles();
@@ -271,8 +272,9 @@ export class Bridge {
   ): Promise<BridgeResponse> {
     return new Promise((resolveCall, rejectCall) => {
       let entry: ConnectionEntry;
+      let notice: string | undefined;
       try {
-        entry = this.resolveConnection(fileKey);
+        ({ entry, notice } = this.resolveConnection(fileKey));
       } catch (err) {
         this.activity.start(requestType, origin, null)((err as Error).message);
         rejectCall(err);
@@ -287,7 +289,7 @@ export class Bridge {
       });
       const resolve = (resp: BridgeResponse): void => {
         finish(resp.error);
-        resolveCall(resp);
+        resolveCall(notice ? { ...resp, notice } : resp);
       };
       const reject = (err: Error): void => {
         finish(err.message);
@@ -364,4 +366,26 @@ export class Bridge {
     this.connections.clear();
     this.wss.close();
   }
+}
+
+/**
+ * Pick the connected file a call meant when its fileKey is not connected.
+ * An exact key wins silently. Otherwise the only connected file, or the one file whose name
+ * matches (any case), is used with a notice. Two or more candidates pick nothing.
+ */
+export function matchFile(
+  files: ConnectedFile[],
+  requested: string
+): { file?: ConnectedFile; notice?: string } {
+  const exact = files.find((f) => f.fileKey === requested);
+  if (exact) return { file: exact };
+  const used = (f: ConnectedFile, why: string): { file: ConnectedFile; notice: string } => ({
+    file: f,
+    notice: `Note: "${requested}" is not a connected fileKey, so this call used "${f.fileName}" (fileKey: ${f.fileKey}) ${why}. Pass fileKey "${f.fileKey}" next time.`,
+  });
+  if (files.length === 1) return used(files[0], "because it is the only connected file");
+  const wanted = requested.trim().toLowerCase();
+  const named = files.filter((f) => f.fileName.toLowerCase() === wanted);
+  if (named.length === 1) return used(named[0], "because its name matches");
+  return {};
 }

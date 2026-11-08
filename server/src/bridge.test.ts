@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { Leader } from "./leader.js";
 import { Node } from "./node.js";
-import { REQUEST_TIMEOUT_MS, timeoutMessage } from "./bridge.js";
+import { REQUEST_TIMEOUT_MS, matchFile, timeoutMessage } from "./bridge.js";
 import { WebSocket } from "ws";
 import type { BridgeRequest } from "./types.js";
 
@@ -421,5 +421,91 @@ describe("timeout message", () => {
       expect(err).toBeInstanceOf(Error);
       expect((err as Error).message).toBe(timeoutMessage("run_script", request.requestId));
     });
+  });
+});
+
+describe("forgiving file lookup", () => {
+  async function connectNamed(fileKey: string, fileName: string): Promise<WebSocket> {
+    const socket = new WebSocket(
+      `ws://127.0.0.1:${leader.address()!.port}/ws?fileKey=${fileKey}&fileName=${encodeURIComponent(fileName)}`
+    );
+    sockets.push(socket);
+    await new Promise<void>((resolve, reject) => {
+      socket.once("open", resolve);
+      socket.once("error", reject);
+    });
+    return socket;
+  }
+
+  /** Answer the next request on a socket with the given data. */
+  function answerOnce(socket: WebSocket, data: unknown): void {
+    socket.once("message", (raw) => {
+      const request = JSON.parse(raw.toString());
+      socket.send(JSON.stringify({ ...request, data }));
+    });
+  }
+
+  const files = [
+    { fileKey: "k1", fileName: "Brand Kit" },
+    { fileKey: "k2", fileName: "Website" },
+  ];
+
+  test("exact key wins, with no notice", () => {
+    expect(matchFile(files, "k2")).toEqual({ file: files[1] });
+  });
+
+  test("unknown key with one file uses it and notes it", () => {
+    const { file, notice } = matchFile([files[0]], "stale-key");
+    expect(file).toEqual(files[0]);
+    expect(notice).toContain("Brand Kit");
+    expect(notice).toContain("k1");
+    expect(notice).toContain("stale-key");
+  });
+
+  test("unknown key matching one file name (any case) uses it", () => {
+    const { file, notice } = matchFile(files, "WEBSITE");
+    expect(file).toEqual(files[1]);
+    expect(notice).toContain("Website");
+    expect(notice).toContain("k2");
+  });
+
+  test("two name matches pick nothing", () => {
+    const twins = [
+      { fileKey: "a", fileName: "Draft" },
+      { fileKey: "b", fileName: "draft" },
+    ];
+    expect(matchFile(twins, "DRAFT")).toEqual({});
+  });
+
+  test("unknown key with two files and no name match picks nothing", () => {
+    expect(matchFile(files, "nope")).toEqual({});
+  });
+
+  test("the bridge sends an unknown key to the only file and returns the notice", async () => {
+    const only = await connectNamed("only", "Solo File");
+    answerOnce(only, { ok: true });
+    const resp = await leader.getBridge().send("get_node", ["1:1"], "stale-key");
+    expect(resp.data).toEqual({ ok: true });
+    expect(resp.notice).toContain("Solo File");
+    expect(resp.notice).toContain("only");
+  });
+
+  test("a known key gets no notice", async () => {
+    const only = await connectNamed("only", "Solo File");
+    answerOnce(only, 1);
+    const resp = await leader.getBridge().send("get_node", ["1:1"], "only");
+    expect(resp.notice).toBeUndefined();
+  });
+
+  test("the bridge keeps the listing error for two files and names a next step", async () => {
+    await connectNamed("k1", "Brand Kit");
+    await connectNamed("k2", "Website");
+    const err = await leader
+      .getBridge()
+      .send("get_node", ["1:1"], "nope")
+      .catch((e: Error) => e);
+    expect((err as Error).message).toContain('No plugin connected for fileKey "nope"');
+    expect((err as Error).message).toContain('"Brand Kit" (fileKey: k1)');
+    expect((err as Error).message).toContain("list_files");
   });
 });

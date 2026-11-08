@@ -227,7 +227,13 @@ export class Leader {
           origin
         );
 
-        this.sendJSON(res, 200, resp.error ? { error: resp.error } : { data: resp.data });
+        this.sendJSON(
+          res,
+          200,
+          resp.error
+            ? { error: resp.error }
+            : { data: resp.data, ...(resp.notice ? { notice: resp.notice } : {}) }
+        );
       } catch (err) {
         this.sendJSON(res, 200, {
           error: err instanceof Error ? err.message : String(err),

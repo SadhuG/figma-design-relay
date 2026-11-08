@@ -21,6 +21,8 @@ export interface BridgeResponse {
   requestId: string;
   data?: unknown;
   error?: string;
+  /** Set when the relay chose a different file than the fileKey named. */
+  notice?: string;
 }
 
 export interface RPCRequest {
@@ -35,6 +37,7 @@ export interface RPCRequest {
 export interface RPCResponse {
   data?: unknown;
   error?: string;
+  notice?: string;
 }
 
 /** The Figma editor a plugin instance runs in, as `figma.editorType` reports it. */
