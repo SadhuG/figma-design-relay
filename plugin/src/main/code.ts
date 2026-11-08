@@ -48,6 +48,7 @@ import {
   type LayoutParams,
 } from "./layout-actions";
 import { assertTextPropertiesSupported, getTextTargetById, type TextTarget } from "./text-target";
+import { withHint } from "./error-hints";
 import { UI_COLLAPSED_HEIGHT, UI_WIDTH, uiExpandedHeight } from "./panel-size";
 import { createThemeOverrideSaver, loadThemeOverride, type ThemeOverride } from "../theme-override";
 
@@ -2500,7 +2501,7 @@ const handleRequest = async (request: ServerRequest): Promise<PluginResponse> =>
     return {
       type: request.type,
       requestId: request.requestId,
-      error: error instanceof Error ? error.message : String(error),
+      error: withHint(error instanceof Error ? error.message : String(error)),
     };
   }
 };
