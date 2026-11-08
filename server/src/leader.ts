@@ -176,6 +176,7 @@ export class Leader {
         if (rpcReq.tool === "list_files") {
           this.sendJSON(res, 200, {
             data: this.bridge.listConnectedFiles(),
+            serverVersion: VERSION,
           });
           return;
         }

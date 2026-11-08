@@ -59,6 +59,11 @@ export class Follower {
 
   /** Fetch public connected-file identities via RPC, counting this process as a follower caller. */
   async listConnectedFiles(): Promise<ConnectedFile[]> {
+    return (await this.listFiles()).files;
+  }
+
+  /** Connected files plus the leader's version (absent from a leader that predates it). */
+  async listFiles(): Promise<{ files: ConnectedFile[]; serverVersion?: string }> {
     const response = await fetch(`${this.leaderUrl}/rpc`, {
       method: "POST",
       headers: { "Content-Type": "application/json", [INSTANCE_HEADER]: INSTANCE_ID },
@@ -75,7 +80,10 @@ export class Follower {
       throw new Error(rpcResp.error);
     }
 
-    return (rpcResp.data as ConnectedFile[]) ?? [];
+    return {
+      files: (rpcResp.data as ConnectedFile[]) ?? [],
+      ...(rpcResp.serverVersion ? { serverVersion: rpcResp.serverVersion } : {}),
+    };
   }
 
   /** Send an identified heartbeat; report false on timeout, transport failure or non-OK response. */

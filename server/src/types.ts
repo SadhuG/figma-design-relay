@@ -38,6 +38,8 @@ export interface RPCResponse {
   data?: unknown;
   error?: string;
   notice?: string;
+  /** `list_files` only: the leader's version, since plugins are connected to the leader. */
+  serverVersion?: string;
 }
 
 /** The Figma editor a plugin instance runs in, as `figma.editorType` reports it. */

@@ -202,4 +202,16 @@ describe("relaySocketUrl", () => {
     expect(url.searchParams.get("pluginVersion")).toBe("0.12.0");
     expect(url.searchParams.get("build")).toBe("dev:quick-wins:1996");
   });
+
+  test("omits pluginVersion when it is empty", () => {
+    const url = new URL(
+      relaySocketUrl("ws://localhost:1994/ws", {
+        fileKey: "k",
+        fileName: "F",
+        pluginVersion: "",
+        build: "stable",
+      })
+    );
+    expect(url.searchParams.has("pluginVersion")).toBe(false);
+  });
 });

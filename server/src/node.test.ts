@@ -3,6 +3,8 @@ import { WebSocket } from "ws";
 import { REQUEST_TIMEOUT_MS, timeoutMessage } from "./bridge.js";
 import { Leader } from "./leader.js";
 import { Node } from "./node.js";
+import { registerTools } from "./tools.js";
+import { VERSION } from "./version.js";
 
 test("failed leader attempts release their heartbeat intervals", async () => {
   const leader = new Leader(0);
@@ -100,6 +102,50 @@ test("notice survives the follower hop", async () => {
     expect(resp.notice).toContain("real");
   } finally {
     plugin.terminate();
+    leader.stop();
+  }
+});
+
+test("a follower reports and compares against the leader's version, not its own", async () => {
+  const fakeLeader = Bun.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    fetch: () =>
+      Response.json({
+        data: [{ fileKey: "k1", fileName: "Brand", pluginVersion: "9.9.9", build: "stable" }],
+        serverVersion: "9.9.9",
+      }),
+  });
+  try {
+    const handlers = new Map<string, (...args: any[]) => Promise<any>>();
+    registerTools(
+      { tool: (name: string, ...args: any[]) => handlers.set(name, args.at(-1)) } as any,
+      { listConnectedFiles: () => undefined } as any,
+      fakeLeader.port
+    );
+    const result = await handlers.get("list_files")!();
+    const text: string = result.content[1].text;
+    expect(text.split("\n")[0]).toBe("Relay server v9.9.9");
+    expect(text).toContain("the leader is v9.9.9");
+    expect(text).toContain("Restart the older one");
+    // The plugin matches the leader, so no per-file warning.
+    expect(text).not.toContain("plugin v9.9.9 but");
+  } finally {
+    fakeLeader.stop(true);
+  }
+});
+
+test("a real leader answers list_files with its own version", async () => {
+  const leader = new Leader(0);
+  await leader.start();
+  try {
+    const response = await fetch(`http://127.0.0.1:${leader.address()!.port}/rpc`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ tool: "list_files" }),
+    });
+    expect((await response.json()).serverVersion).toBe(VERSION);
+  } finally {
     leader.stop();
   }
 });

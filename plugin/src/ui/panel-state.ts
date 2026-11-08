@@ -47,9 +47,10 @@ export function relaySocketUrl(base: string, identity: SocketIdentity): string {
     fileName: identity.fileName,
     editorType: identity.editorType ?? "",
     relayStatus: "1",
-    pluginVersion: identity.pluginVersion,
     build: identity.build,
   });
+  // An unset build-time version is left out, not sent empty.
+  if (identity.pluginVersion) query.set("pluginVersion", identity.pluginVersion);
   return `${base}?${query.toString()}`;
 }
 

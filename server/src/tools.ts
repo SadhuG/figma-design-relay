@@ -80,7 +80,7 @@ import { fetchImageBytes, MAX_IMAGE_BYTES } from "./image-fetch.js";
 import { isInsideWorkspace, resolveWorkspacePath } from "./workspace-path.js";
 import { loadSvgSource } from "./svg.js";
 import { VERSION } from "./version.js";
-import { versionWarnings } from "./versions.js";
+import { versionSummary } from "./versions.js";
 
 export const RUN_SCRIPT_DESCRIPTION = `Execute JavaScript against the Figma Plugin API inside the connected file. This is the escape hatch: anything the Plugin API can do — components, variants, instances, variables and modes, styles, boolean operations, vector edits, prototyping, per-segment text styling, arbitrary reads — is reachable here, and nowhere else in this server.
 
@@ -298,17 +298,20 @@ export function composeDesignContext(input: DesignContextInput): ContentBlock[] 
  */
 export function registerTools(server: McpServer, node: Node, port: number): void {
   // The leader knows its files; a follower asks the leader.
-  const connectedFiles = async (): Promise<ConnectedFile[]> =>
-    node.listConnectedFiles() ??
-    new Follower(`http://${LOOPBACK_HOST}:${port}`).listConnectedFiles();
+  // Plugins connect to the leader, so its version is the relay server's version.
+  const connectedFiles = async (): Promise<{ files: ConnectedFile[]; serverVersion?: string }> => {
+    const local = node.listConnectedFiles();
+    if (local) return { files: local, serverVersion: VERSION };
+    return new Follower(`http://${LOOPBACK_HOST}:${port}`).listFiles();
+  };
 
   server.tool(
     "list_files",
     "List all currently connected Figma files. Returns fileKey, fileName and editorType (figma, figjam or slides) for each — which tools work depends on the editor, so check it before picking one. Also pluginVersion and build (stable, or dev:<slot>:<port>), with the relay server version and any version mismatch warning in a second text block. Use the fileKey to target a specific file in other tools.",
     async (): Promise<ToolResult> => {
       try {
-        const files = await connectedFiles();
-        const summary = [`Relay server v${VERSION}`, ...versionWarnings(VERSION, files)];
+        const { files, serverVersion } = await connectedFiles();
+        const summary = versionSummary(VERSION, serverVersion, files);
         return {
           content: [
             { type: "text", text: JSON.stringify(files) },
@@ -1100,7 +1103,7 @@ export function registerTools(server: McpServer, node: Node, port: number): void
       try {
         const result = await searchAcrossFiles(
           {
-            listFiles: connectedFiles,
+            listFiles: async () => (await connectedFiles()).files,
             send: (params, key) =>
               node.sendWithParams("search_design_system", undefined, params, key),
           },
