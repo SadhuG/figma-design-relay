@@ -6,8 +6,8 @@ workarounds. Per-tool contracts live in the other guides, linked where they appl
 
 Every tip carries a mark:
 
-- **fixed in v0.12.0** (or a later version, named in the mark): the relay now does the right thing or says what to do. The tip explains
-  the behaviour so you can rely on it.
+- **fixed in vX.Y.Z**: the relay now does the right thing or says what to do, from that version on.
+  The tip explains the behaviour so you can rely on it.
 - **still needed**: the relay does not cover this yet. The tip gives today's workaround. Each
   release that changes a tip updates its mark.
 
@@ -86,11 +86,13 @@ Every tip carries a mark:
   imported photos in that library frame and reuse them rather than importing the same photo
   again. A per-file cache and a fill-an-existing-node option are planned. _still needed_
 - **Resize large photos before upload.** An "Image is too large" error means over about
-  4096 px on a side. Call `process_image` with `maxSidePx: 4096` (and `output.path` to save the
-  result), then pass that file to `create_image`. It reads PNG, JPEG, WebP and a GIF's first
-  frame, and never upscales. No ImageMagick needed. _fixed in v0.13.0_ Resizing inside
-  `create_image` itself is planned, so the two calls are still yours to chain. _still needed_
-  for auto-resize
+  4096 px on a side, and the error says to resize and call `create_image` again. _fixed in
+  v0.12.0_ for the message. Call `process_image` with `maxSidePx: 4096`, then pass the result
+  to `create_image`. _fixed in v0.13.0_ It needs a Figma file open with the relay plugin and
+  changes nothing in the document. The source is a working-directory path, a URL or base64. An
+  inline result over 5 MB is refused, so pass `output.path`: it writes inside the working
+  directory and never overwrites. Resizing inside `create_image` itself is planned. _still
+  needed_ for auto-resize
 - **"Unable to establish connection to Figma"** during an upload is transient. The relay now
   retries it. If it still fails, call once more rather than changing the input. _fixed in v0.12.0_
 - **Keep image fills on rectangles,** not on frames, so the artwork can be swapped without
@@ -105,9 +107,11 @@ Every tip carries a mark:
   `get_layout_tree`, `get_variable_defs` and `get_styles` take `fields: ["id","name","type"]`.
   It keeps those keys on every object at every depth, plus `children`, so list `type` and
   `color` too if you want fills (otherwise each fill comes back `{}`). Wrapper keys must be
-  listed: `nodes` for `get_layout_tree`, `collections` and `variables` for `get_variable_defs`,
-  `paints`, `text`, `effects` and `grids` for `get_styles`. A 1,000-node tree dropped from
-  264,385 to 36,385 characters. This replaces piping replies through `jq`. _fixed in v0.13.0_
+  listed: `nodes` for `get_layout_tree`, `collections` and `variables` for `get_variable_defs`
+  (its values are keyed by mode id, so read without `fields` when you need them), `paints`,
+  `text`, `effects` and `grids` for `get_styles`. Up to 30 names. If nothing matches, a second
+  block lists the top-level keys. A 1,000-node tree dropped from 264,385 to 36,385 characters.
+  This replaces piping replies through `jq`. _fixed in v0.13.0_
 
 ## Screenshots
 
@@ -123,8 +127,9 @@ Every tip carries a mark:
 - **Long frames:** screenshot a shorter frame instead. Clone the tall frame into clipped
   temporary frames about 2,200 px high, screenshot each, and delete the clones. _still needed_
 - **Resizing, cropping and converting** an image no longer needs ImageMagick: use
-  `process_image` (`maxSidePx`, `crop`, `format`, or `info: true` to just measure). _fixed in
-  v0.13.0_ **Contact sheets** (combining images into one) are not a relay feature; use
+  `process_image` (`maxSidePx`, `crop`, `format`, or `info: true` to just measure). It needs
+  a Figma file open with the relay plugin, and results over 5 MB inline need `output.path`.
+  _fixed in v0.13.0_ **Contact sheets** (combining images into one) are not a relay feature; use
   ImageMagick (`magick`) or a script, and install status is tracked on the machine, not in the
   relay. _still needed_
 
