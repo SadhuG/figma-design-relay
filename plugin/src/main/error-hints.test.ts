@@ -36,12 +36,14 @@ describe("withHint", () => {
   test("Image is too large: mentions 4096", () => {
     const hint = hinted("Image is too large");
     expect(hint).toContain("4096");
+    expect(hint).not.toContain("downscale");
   });
 
-  test("unloaded font: names the font and the fonts option", () => {
+  test("unloaded font: names the font and how to load it", () => {
     const hint = hinted('Cannot write to node with unloaded font "Inter Bold"');
     expect(hint).toContain("Inter Bold");
-    expect(hint).toContain("fonts");
+    expect(hint).toContain("loadFontAsync");
+    expect(hint).not.toContain("in fonts");
   });
 
   test("an unknown message is unchanged", () => {

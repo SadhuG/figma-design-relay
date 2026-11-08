@@ -33,3 +33,19 @@ export async function retryTransient<T>(
     }
   }
 }
+
+/**
+ * The upload step of create_image: `createImage` is synchronous, but Figma's transient
+ * connection error surfaces on the async round trip of `getSizeAsync`, so both belong in
+ * one retried function. The same bytes give the same hash, so a retry is harmless.
+ */
+export async function uploadImage<
+  I extends { getSizeAsync(): Promise<{ width: number; height: number }> },
+>(
+  createImage: (bytes: Uint8Array) => I,
+  bytes: Uint8Array
+): Promise<{ image: I; imageSize: { width: number; height: number } }> {
+  const image = createImage(bytes);
+  const imageSize = await image.getSizeAsync();
+  return { image, imageSize };
+}

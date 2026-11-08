@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { retryTransient } from "./retry";
+import { retryTransient, uploadImage } from "./retry";
 
 const BLIP = "Unable to establish connection to Figma after 10 seconds";
 
@@ -67,4 +67,23 @@ test("honours custom delaysMs", async () => {
     })
   ).rejects.toThrow("(after 2 attempts)");
   expect(waits).toEqual([10]);
+});
+
+describe("uploadImage with retryTransient", () => {
+  test("retries when getSizeAsync hits the transient error", async () => {
+    let sizeCalls = 0;
+    const create = () => ({
+      hash: "h",
+      getSizeAsync: async () => {
+        sizeCalls += 1;
+        if (sizeCalls === 1) throw new Error(BLIP);
+        return { width: 3, height: 4 };
+      },
+    });
+    const out = await retryTransient(() => uploadImage(create, new Uint8Array(1)), {
+      sleep: async () => {},
+    });
+    expect(out.retries).toBe(1);
+    expect(out.value.imageSize).toEqual({ width: 3, height: 4 });
+  });
 });

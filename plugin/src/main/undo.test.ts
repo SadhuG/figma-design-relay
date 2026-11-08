@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { isEditingRequest, withUndoStep } from "./undo";
+import { isEditingRequest, safeCommit, withUndoStep } from "./undo";
 
 describe("isEditingRequest", () => {
   test("run_script and create_frame are editing", () => {
@@ -52,5 +52,44 @@ describe("withUndoStep", () => {
     );
     expect(result).toBe("ok");
     expect(commits).toBe(0);
+  });
+});
+
+describe("withUndoStep when commit throws", () => {
+  const boom = () => {
+    throw new Error("commit failed");
+  };
+  const quiet = () => {};
+
+  test("commits that throw do not replace the result", async () => {
+    const result = await withUndoStep("run_script", async () => 42, boom, quiet);
+    expect(result).toBe(42);
+  });
+
+  test("commits that throw do not replace run's own error", async () => {
+    await expect(
+      withUndoStep(
+        "run_script",
+        async () => {
+          throw new Error("own");
+        },
+        boom,
+        quiet
+      )
+    ).rejects.toThrow("own");
+  });
+});
+
+describe("safeCommit", () => {
+  test("Dev Mode makes no commit", () => {
+    let commits = 0;
+    safeCommit("dev", () => commits++)();
+    expect(commits).toBe(0);
+  });
+
+  test("other editors commit", () => {
+    let commits = 0;
+    safeCommit("figma", () => commits++)();
+    expect(commits).toBe(1);
   });
 });

@@ -31,11 +31,12 @@ export const ERROR_HINTS: ReadonlyArray<ErrorHint> = [
   {
     match: /Image is too large/,
     hint: () =>
-      "Figma's limit is 4096 px per side. Resize first, or let create_image downscale it.",
+      "Figma's limit is 4096 px per side. Resize the image to 4096 px or less on its longest side and call create_image again.",
   },
   {
     match: /unloaded font "([^"]+)"/,
-    hint: (m) => `Load that font first (figma.loadFontAsync for ${m[1]}), or pass it in fonts.`,
+    hint: (m) =>
+      `Load it before editing: await figma.loadFontAsync({ family: "<family>", style: "<style>" }) for ${m[1]}. Collect every font the script uses and load them once with Promise.all.`,
   },
 ];
 

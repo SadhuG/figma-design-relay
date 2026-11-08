@@ -4,8 +4,8 @@ import { countNodes, progressReporter, type Countable } from "./read-progress";
 import { addLayersToFrame } from "../html-figma/figma";
 import { runScript } from "./script-runner";
 import { assertEditorSupports, type EditorType } from "./capabilities";
-import { withUndoStep } from "./undo";
-import { retryTransient } from "./retry";
+import { safeCommit, withUndoStep } from "./undo";
+import { retryTransient, uploadImage } from "./retry";
 import {
   attachConnector,
   capFor,
@@ -1635,8 +1635,10 @@ const handleRequest = async (request: ServerRequest): Promise<PluginResponse> =>
         }
 
         const imageBytes = decodeBase64ToBytes(params.imageBase64);
-        const { value: image, retries } = await retryTransient(() => figma.createImage(imageBytes));
-        const imageSize = await image.getSizeAsync();
+        const {
+          value: { image, imageSize },
+          retries,
+        } = await retryTransient(() => uploadImage((b) => figma.createImage(b), imageBytes));
         const node = figma.createRectangle();
 
         if (typeof params.name === "string") {
@@ -2640,7 +2642,7 @@ figma.ui.onmessage = async (message) => {
     const response = await withUndoStep(
       request.type,
       () => handleRequest(request),
-      () => figma.commitUndo()
+      safeCommit(figma.editorType, () => figma.commitUndo())
     );
     try {
       figma.ui.postMessage(response);
