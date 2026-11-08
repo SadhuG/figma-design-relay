@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { processImageInput, validateRpc } from "./schema.js";
+import { processImageInput, toolInputSchemas, validateRpc } from "./schema.js";
 
 describe("validateRpc get_layout_tree", () => {
   test("retains the root and bounded budget on the follower hop", () => {
@@ -578,5 +578,41 @@ describe("process_image schema", () => {
   });
   test("the wire form refuses a missing payload", () => {
     expect(validateRpc("process_image", undefined, { op: {} }).error).not.toBeNull();
+  });
+});
+
+describe("fields on JSON read tools", () => {
+  const tools = [
+    "get_document",
+    "get_node",
+    "get_selection",
+    "get_layout_tree",
+    "get_variable_defs",
+    "get_styles",
+  ] as const;
+  const base: Record<string, Record<string, unknown>> = {
+    get_node: { nodeId: "1:2" },
+    get_layout_tree: { rootId: "1:2" },
+  };
+
+  test("every JSON read tool accepts fields, optionally", () => {
+    for (const tool of tools) {
+      const schema = toolInputSchemas[tool];
+      expect(schema.safeParse({ ...base[tool] }).success, tool).toBe(true);
+      expect(schema.safeParse({ ...base[tool], fields: ["id", "name"] }).success, tool).toBe(true);
+    }
+  });
+
+  test("fields holds 1 to 30 names of 1 to 64 characters", () => {
+    for (const tool of tools) {
+      const schema = toolInputSchemas[tool];
+      const ok = (fields: string[]) => schema.safeParse({ ...base[tool], fields }).success;
+      expect(ok([]), tool).toBe(false);
+      expect(ok(Array.from({ length: 30 }, (_, i) => `k${i}`)), tool).toBe(true);
+      expect(ok(Array.from({ length: 31 }, (_, i) => `k${i}`)), tool).toBe(false);
+      expect(ok([""]), tool).toBe(false);
+      expect(ok(["a".repeat(64)]), tool).toBe(true);
+      expect(ok(["a".repeat(65)]), tool).toBe(false);
+    }
   });
 });

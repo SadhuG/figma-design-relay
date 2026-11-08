@@ -81,6 +81,7 @@ import { fetchImageBytes, MAX_IMAGE_BYTES } from "./image-fetch.js";
 import { isInsideWorkspace, resolveWorkspacePath } from "./workspace-path.js";
 import { loadSvgSource } from "./svg.js";
 import { buildProcessOp, loadImageSource, readProcessResult } from "./image-source.js";
+import { noMatchHint, pickFields } from "./fields.js";
 import { VERSION } from "./version.js";
 import { versionSummary } from "./versions.js";
 
@@ -338,8 +339,8 @@ export function registerTools(server: McpServer, node: Node, port: number): void
     "get_document",
     "Get the current Figma page document tree. When multiple files are connected, specify fileKey.",
     toolInputSchemas.get_document.shape,
-    async ({ fileKey }): Promise<ToolResult> => {
-      return renderResponse(() => node.send("get_document", undefined, fileKey));
+    async ({ fileKey, fields }): Promise<ToolResult> => {
+      return renderResponse(() => node.send("get_document", undefined, fileKey), fields);
     }
   );
 
@@ -347,8 +348,8 @@ export function registerTools(server: McpServer, node: Node, port: number): void
     "get_selection",
     "Get the currently selected nodes in Figma. When multiple files are connected, specify fileKey.",
     toolInputSchemas.get_selection.shape,
-    async ({ fileKey }): Promise<ToolResult> => {
-      return renderResponse(() => node.send("get_selection", undefined, fileKey));
+    async ({ fileKey, fields }): Promise<ToolResult> => {
+      return renderResponse(() => node.send("get_selection", undefined, fileKey), fields);
     }
   );
 
@@ -356,16 +357,22 @@ export function registerTools(server: McpServer, node: Node, port: number): void
     "get_layout_tree",
     "Read absolute layout geometry for a scene root; screenshots are separate and non-atomic, and masks and painted visibility are not evaluated. Returns up to maxNodes (default 2000, maximum 10000), with truncated indicating a node or depth limit. When multiple files are connected, specify fileKey.",
     toolInputSchemas.get_layout_tree.shape,
-    async ({ rootId, maxNodes, fileKey }): Promise<ToolResult> =>
-      renderResponse(() => node.sendWithParams("get_layout_tree", [rootId], { maxNodes }, fileKey))
+    async ({ rootId, maxNodes, fileKey, fields }): Promise<ToolResult> =>
+      renderResponse(
+        () => node.sendWithParams("get_layout_tree", [rootId], { maxNodes }, fileKey),
+        fields
+      )
   );
 
   server.tool(
     "get_node",
     "Get a specific Figma node by ID. Accepts top-level IDs like '4029:12345' and instance-child IDs like 'I12740:17806;12740:17793'. Never use hyphens. Pass includePrototype: true to add a `prototype` field with the reactions on the node and its descendants, as get_prototype_connections returns them — design files only; plain get_node works in every editor. When multiple files are connected, specify fileKey.",
     toolInputSchemas.get_node.shape,
-    async ({ nodeId, fileKey, ...params }): Promise<ToolResult> => {
-      return renderResponse(() => node.sendWithParams("get_node", [nodeId], params, fileKey));
+    async ({ nodeId, fileKey, fields, ...params }): Promise<ToolResult> => {
+      return renderResponse(
+        () => node.sendWithParams("get_node", [nodeId], params, fileKey),
+        fields
+      );
     }
   );
 
@@ -400,8 +407,8 @@ export function registerTools(server: McpServer, node: Node, port: number): void
     "get_styles",
     "Get all local styles in the document. When multiple files are connected, specify fileKey.",
     toolInputSchemas.get_styles.shape,
-    async ({ fileKey }): Promise<ToolResult> => {
-      return renderResponse(() => node.send("get_styles", undefined, fileKey));
+    async ({ fileKey, fields }): Promise<ToolResult> => {
+      return renderResponse(() => node.send("get_styles", undefined, fileKey), fields);
     }
   );
 
@@ -521,8 +528,8 @@ export function registerTools(server: McpServer, node: Node, port: number): void
     "get_variable_defs",
     "Get all local variable definitions including variable collections, modes, and variable values. Variables are Figma's system for design tokens (colors, numbers, strings, booleans). When multiple files are connected, specify fileKey.",
     toolInputSchemas.get_variable_defs.shape,
-    async ({ fileKey }): Promise<ToolResult> => {
-      return renderResponse(() => node.send("get_variable_defs", undefined, fileKey));
+    async ({ fileKey, fields }): Promise<ToolResult> => {
+      return renderResponse(() => node.send("get_variable_defs", undefined, fileKey), fields);
     }
   );
 
@@ -1490,9 +1497,13 @@ export async function executeSaveScreenshots(
 /**
  * Wraps a bridge call and converts the result into a tool result.
  * @param fn - Bridge call to execute.
+ * @param fields - Optional keys to keep in the reply; applied here, after the plugin answers.
  * @returns Tool result with the bridge response or an error message.
  */
-async function renderResponse(fn: () => Promise<BridgeResponse>): Promise<ToolResult> {
+async function renderResponse(
+  fn: () => Promise<BridgeResponse>,
+  fields?: readonly string[]
+): Promise<ToolResult> {
   try {
     const resp = await fn();
     if (resp.error) {
@@ -1501,7 +1512,13 @@ async function renderResponse(fn: () => Promise<BridgeResponse>): Promise<ToolRe
         isError: true,
       };
     }
-    return { content: appendNotice([textBlock(JSON.stringify(resp.data))], resp.notice) };
+    if (!fields) {
+      return { content: appendNotice([textBlock(JSON.stringify(resp.data))], resp.notice) };
+    }
+    const picked = pickFields(resp.data, fields);
+    const blocks = [textBlock(JSON.stringify(picked.value))];
+    if (!picked.matched) blocks.push(textBlock(noMatchHint(resp.data)));
+    return { content: appendNotice(blocks, resp.notice) };
   } catch (err) {
     return {
       content: [

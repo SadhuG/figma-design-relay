@@ -156,6 +156,8 @@ The paths do not change, so your MCP config and the Figma import keep working wi
 
 ## Available Tools
 
+`get_document`, `get_node`, `get_selection`, `get_layout_tree`, `get_variable_defs` and `get_styles` accept an optional `fields` list (1-30 key names) that trims the reply to those keys, plus `children`.
+
 | Tool                           | Description                                                                                                                                                                                      |
 | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `list_files`                   | List all connected Figma files (supports multi-file workflows)                                                                                                                                   |

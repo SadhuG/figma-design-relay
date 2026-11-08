@@ -20,6 +20,7 @@ interface SentRequest {
 const handlers = new Map<string, (...args: any[]) => Promise<any>>();
 const registrations: string[] = [];
 const sent: SentRequest[] = [];
+let nextData: unknown;
 
 const node = {
   listConnectedFiles: () => [],
@@ -43,7 +44,7 @@ const node = {
         : { ...facts, format: op.format ?? "png", bytes: 3, base64: "QUJD", original: facts };
       return { type, requestId: "r", data };
     }
-    return { type, requestId: "r", data: { ok: true } };
+    return { type, requestId: "r", data: nextData ?? { ok: true } };
   },
 };
 
@@ -51,6 +52,7 @@ beforeEach(() => {
   handlers.clear();
   registrations.length = 0;
   sent.length = 0;
+  nextData = undefined;
   registerTools(
     {
       tool(name: string, ...args: any[]) {
@@ -117,6 +119,60 @@ describe("node-addressed requests survive the follower hop", () => {
         nodeIds: ["1:2", "I1:3;4:5"],
         params: { visible: false },
         fileKey: "k",
+      },
+    ]);
+  });
+});
+
+describe("fields on JSON reads", () => {
+  const tree = {
+    id: "1:2",
+    name: "A",
+    fills: [1],
+    children: [{ id: "1:3", name: "B", fills: [2] }],
+  };
+
+  test("tools without fields return exactly today's text", async () => {
+    nextData = tree;
+    const result = await call("get_node", { nodeId: "1:2" });
+    expect(result.content).toEqual([{ type: "text", text: JSON.stringify(tree) }]);
+  });
+
+  test("fields filters the reply and is not forwarded", async () => {
+    nextData = tree;
+    const result = await call("get_node", {
+      nodeId: "1:2",
+      fields: ["id", "name"],
+      includePrototype: true,
+      fileKey: "k",
+    });
+    expect(result.content).toEqual([
+      {
+        type: "text",
+        text: JSON.stringify({ id: "1:2", name: "A", children: [{ id: "1:3", name: "B" }] }),
+      },
+    ]);
+    expect(sent).toEqual([
+      { type: "get_node", nodeIds: ["1:2"], params: { includePrototype: true }, fileKey: "k" },
+    ]);
+  });
+
+  test("fields on a node-free read is not forwarded either", async () => {
+    nextData = [tree];
+    await call("get_selection", { fields: ["id"] });
+    expect(sent).toEqual([
+      { type: "get_selection", nodeIds: undefined, params: {}, fileKey: undefined },
+    ]);
+  });
+
+  test("no match adds a second block naming the top-level keys", async () => {
+    nextData = tree;
+    const result = await call("get_node", { nodeId: "1:2", fields: ["bogus"] });
+    expect(result.content).toEqual([
+      { type: "text", text: JSON.stringify({ children: [{}] }) },
+      {
+        type: "text",
+        text: "None of these fields exist here. Keys at the top level: id, name, fills, children.",
       },
     ]);
   });

@@ -92,6 +92,26 @@ const fileKeyField = z
     "The fileKey of the Figma file to query. Required when multiple files are connected. Use list_files to see connected files."
   );
 
+/** Wire-free `fields` filter shared by the JSON read tools; the server applies it after the reply. */
+const fieldsListSchema = z
+  .array(
+    z
+      .string()
+      .min(1, "Each field name needs at least 1 character. Remove empty names from fields.")
+      .max(64, "Each field name can be at most 64 characters. Shorten or remove the long name.")
+  )
+  .min(1, "fields needs at least one name. Omit fields to get the full reply.")
+  .max(30, "fields lists at most 30 names. Keep the ones you need.");
+
+function fieldsField(wrapperHint: string) {
+  return fieldsListSchema
+    .optional()
+    .describe(
+      "Optional: keep only these keys (plus children) in the reply, at every depth, to make big reads smaller. " +
+        wrapperHint
+    );
+}
+
 const gradientStop = z.object({
   position: z
     .number()
@@ -1002,16 +1022,25 @@ export const duplicateWithOffsetInput = z.object({
 
 export const toolInputSchemas = {
   get_document: z.object({
+    fields: fieldsField(
+      "Children are always kept, so list only the per-node keys you want, such as id, name and type."
+    ),
     fileKey: fileKeyField,
   }),
 
   get_selection: z.object({
+    fields: fieldsField(
+      "The reply is a list of nodes; children are always kept, so list only the per-node keys you want, such as id, name and type."
+    ),
     fileKey: fileKeyField,
   }),
 
   get_layout_tree: z.object({
     rootId: createFigmaNodeIdSchema(),
     maxNodes: z.number().int().min(1).max(10000).optional(),
+    fields: fieldsField(
+      "Include nodes (the flat list of layers), and truncated if you want to know whether the list was cut, plus the per-node keys you want."
+    ),
     fileKey: fileKeyField,
   }),
 
@@ -1025,6 +1054,9 @@ export const toolInputSchemas = {
       .describe(
         "When true, adds a `prototype` field with the reactions on this node and its descendants (the scan get_prototype_connections returns). Design files and Dev Mode only."
       ),
+    fields: fieldsField(
+      "Children are always kept, so list only the per-node keys you want, such as id, name and type."
+    ),
     fileKey: fileKeyField,
   }),
 
@@ -1070,6 +1102,9 @@ export const toolInputSchemas = {
   }),
 
   get_styles: z.object({
+    fields: fieldsField(
+      "Include the categories you want (paints, text, effects, grids), plus the keys you want from each."
+    ),
     fileKey: fileKeyField,
   }),
 
@@ -1101,6 +1136,7 @@ export const toolInputSchemas = {
   }),
 
   get_variable_defs: z.object({
+    fields: fieldsField("Include collections and variables, plus the keys you want from each."),
     fileKey: fileKeyField,
   }),
 
