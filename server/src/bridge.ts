@@ -381,10 +381,11 @@ export function matchFile(
   if (exact) return { file: exact };
   const used = (f: ConnectedFile, why: string): { file: ConnectedFile; notice: string } => ({
     file: f,
-    notice: `Note: "${requested}" is not a connected fileKey, so this call used "${f.fileName}" (fileKey: ${f.fileKey}) ${why}. Pass fileKey "${f.fileKey}" next time.`,
+    notice: `Note: ${JSON.stringify(requested)} is not a connected fileKey, so this call used "${f.fileName}" (fileKey: ${f.fileKey}) ${why}. Pass fileKey "${f.fileKey}" next time.`,
   });
   if (files.length === 1) return used(files[0], "because it is the only connected file");
   const wanted = requested.trim().toLowerCase();
+  if (!wanted) return {};
   const named = files.filter((f) => f.fileName.toLowerCase() === wanted);
   if (named.length === 1) return used(named[0], "because its name matches");
   return {};

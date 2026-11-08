@@ -509,3 +509,18 @@ describe("forgiving file lookup", () => {
     expect((err as Error).message).toContain("list_files");
   });
 });
+
+describe("matchFile guards", () => {
+  test("a blank key never matches an empty file name", () => {
+    const blank = [
+      { fileKey: "a", fileName: "" },
+      { fileKey: "b", fileName: "Other" },
+    ];
+    expect(matchFile(blank, "  ")).toEqual({});
+  });
+
+  test("the notice quotes the caller's string safely", () => {
+    const { notice } = matchFile([{ fileKey: "k", fileName: "F" }], 'we"ird');
+    expect(notice).toContain('"we\\"ird"');
+  });
+});

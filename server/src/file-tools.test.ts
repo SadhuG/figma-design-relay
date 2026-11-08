@@ -152,3 +152,46 @@ test("create_svg reads a workspace file and sends only its markup", async () => 
   expect(result.isError).toBeUndefined();
   expect(sentTypes).toEqual(["create_svg"]);
 });
+
+test("get_design_context and save_screenshots carry the file-lookup notice", async () => {
+  const notice =
+    'Note: "stale" is not a connected fileKey, so this call used "Solo" (fileKey: solo).';
+  const noticing = {
+    async sendWithParams(type: string, ids?: string[]) {
+      if (type === "get_design_context") {
+        return {
+          type,
+          requestId: "r",
+          notice,
+          data: { context: [{ id: "1:1", name: "Card", type: "FRAME", width: 10, height: 10 }] },
+        };
+      }
+      const resp = await sender.sendWithParams(type, ids);
+      return { ...resp, notice };
+    },
+    async listConnectedFiles() {
+      return [{ fileKey: "solo", fileName: "Solo" }];
+    },
+  };
+  const local = new Map<string, (...args: any[]) => Promise<any>>();
+  registerTools(
+    {
+      tool(name: string, ...args: any[]) {
+        local.set(name, args.at(-1));
+      },
+    } as any,
+    noticing as any,
+    0
+  );
+
+  const context = await local.get("get_design_context")!({ fileKey: "stale" });
+  expect(context.isError).toBeUndefined();
+  expect(context.content.at(-1)).toEqual({ type: "text", text: notice });
+
+  const shots = await local.get("save_screenshots")!({
+    items: [{ nodeId: "1:1", outputPath: "a.png" }],
+    fileKey: "stale",
+  });
+  expect(shots.content.at(-1)).toEqual({ type: "text", text: notice });
+  expect(shots.content.filter((block: any) => block.text === notice)).toHaveLength(1);
+});

@@ -199,13 +199,24 @@ export class Leader {
         if (rpcReq.tool === "save_screenshots") {
           const params = validatedParams ?? {};
           // Create a sender bound to the specific fileKey
+          let notice: string | undefined;
           const sender = {
-            sendWithParams: (
+            sendWithParams: async (
               requestType: string,
               nodeIds?: string[],
               sendParams?: Record<string, unknown>
-            ) =>
-              this.bridge.sendWithParams(requestType, nodeIds, sendParams, fileKey, agent, origin),
+            ) => {
+              const resp = await this.bridge.sendWithParams(
+                requestType,
+                nodeIds,
+                sendParams,
+                fileKey,
+                agent,
+                origin
+              );
+              notice ??= resp.notice;
+              return resp;
+            },
           };
           const result = await executeSaveScreenshots(
             sender,
@@ -214,7 +225,7 @@ export class Leader {
             params.scale as number | undefined,
             params.clip as boolean | undefined
           );
-          this.sendJSON(res, 200, { data: result });
+          this.sendJSON(res, 200, { data: result, ...(notice ? { notice } : {}) });
           return;
         }
 

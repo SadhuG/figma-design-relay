@@ -48,7 +48,14 @@ import { LOOPBACK_HOST } from "./types.js";
 import type { BridgeResponse, ConnectedFile } from "./types.js";
 import { Follower } from "./follower.js";
 import { searchAcrossFiles } from "./search/index.js";
-import { imageBlock, textBlock, type ContentBlock, type ToolResult } from "./content.js";
+import {
+  appendNotice,
+  imageBlock,
+  noticeCollector,
+  textBlock,
+  type ContentBlock,
+  type ToolResult,
+} from "./content.js";
 import { generateCode, type CodeFormat } from "./codegen/index.js";
 import { collectTokens, type SerializedNode, type TokenUse } from "./codegen/tokens.js";
 import {
@@ -402,16 +409,19 @@ export function registerTools(server: McpServer, node: Node, port: number): void
     toolInputSchemas.get_design_context.shape,
     async ({ nodeId, depth, format, assetDir, fileKey }): Promise<ToolResult> => {
       try {
+        const lookup = noticeCollector();
         const params: Record<string, unknown> = {};
         if (depth !== undefined && depth > 0) params.depth = depth;
 
         // The node id rides on the transport-level nodeIds, not inside params:
         // validateRpc strips `nodeId` from params on the follower → leader hop.
-        const response = await node.sendWithParams(
-          "get_design_context",
-          nodeId ? [nodeId] : undefined,
-          params,
-          fileKey
+        const response = lookup.note(
+          await node.sendWithParams(
+            "get_design_context",
+            nodeId ? [nodeId] : undefined,
+            params,
+            fileKey
+          )
         );
         if (response.error) {
           return { content: [textBlock(response.error)], isError: true };
@@ -442,11 +452,13 @@ export function registerTools(server: McpServer, node: Node, port: number): void
         const shot =
           tree.type === "PAGE"
             ? undefined
-            : await node.sendWithParams(
-                "get_screenshot",
-                [tree.id],
-                { format: "PNG", scale: 2, clip: true },
-                fileKey
+            : lookup.note(
+                await node.sendWithParams(
+                  "get_screenshot",
+                  [tree.id],
+                  { format: "PNG", scale: 2, clip: true },
+                  fileKey
+                )
               );
         const first = (shot?.data as { exports?: Array<{ base64: string }> } | undefined)
           ?.exports?.[0];
@@ -472,15 +484,18 @@ export function registerTools(server: McpServer, node: Node, port: number): void
         }
 
         return {
-          content: composeDesignContext({
-            tree,
-            format: format ?? "react",
-            assets,
-            screenshot: first ? { base64: first.base64, format: "PNG" } : undefined,
-            notes,
-            assetDir,
-            mappings,
-          }),
+          content: appendNotice(
+            composeDesignContext({
+              tree,
+              format: format ?? "react",
+              assets,
+              screenshot: first ? { base64: first.base64, format: "PNG" } : undefined,
+              notes,
+              assetDir,
+              mappings,
+            }),
+            lookup.notice
+          ),
         };
       } catch (err) {
         return {
@@ -997,13 +1012,14 @@ export function registerTools(server: McpServer, node: Node, port: number): void
     async ({ items, format, scale, clip, fileKey }): Promise<ToolResult> => {
       try {
         // Create a sender bound to the specific fileKey
+        const lookup = noticeCollector();
         const sender: ScreenshotSender = {
-          sendWithParams: (requestType, nodeIds, params) =>
-            node.sendWithParams(requestType, nodeIds, params, fileKey),
+          sendWithParams: async (requestType, nodeIds, params) =>
+            lookup.note(await node.sendWithParams(requestType, nodeIds, params, fileKey)),
         };
         const result = await executeSaveScreenshots(sender, items, format, scale, clip);
         return {
-          content: [{ type: "text", text: JSON.stringify(result) }],
+          content: appendNotice([textBlock(JSON.stringify(result))], lookup.notice),
         };
       } catch (err) {
         return {
@@ -1217,13 +1233,11 @@ export function registerTools(server: McpServer, node: Node, port: number): void
           resolveFileKey(node, port, fileKey),
         ]);
 
+        const lookup = noticeCollector();
         const results: Array<Record<string, unknown>> = [];
         for (const id of nodeIds) {
-          const response = await node.sendWithParams(
-            "get_context_for_code_connect",
-            [id],
-            undefined,
-            fileKey
+          const response = lookup.note(
+            await node.sendWithParams("get_context_for_code_connect", [id], undefined, fileKey)
           );
           if (response.error) {
             results.push({ nodeId: id, error: response.error });
@@ -1245,15 +1259,18 @@ export function registerTools(server: McpServer, node: Node, port: number): void
         }
 
         return {
-          content: [
-            textBlock(
-              JSON.stringify(
-                { suggestions: results, exportsScanned: exported.length, errors: index.errors },
-                null,
-                2
-              )
-            ),
-          ],
+          content: appendNotice(
+            [
+              textBlock(
+                JSON.stringify(
+                  { suggestions: results, exportsScanned: exported.length, errors: index.errors },
+                  null,
+                  2
+                )
+              ),
+            ],
+            lookup.notice
+          ),
         };
       } catch (err) {
         return {
@@ -1294,6 +1311,7 @@ export function registerTools(server: McpServer, node: Node, port: number): void
           fileKey
         );
         if (response.error) throw new Error(response.error);
+        const lookupNotice = response.notice;
         const target = response.data as { id: string; name?: string };
 
         const slug = encodeURIComponent((target.name ?? "").replace(/\s+/g, "-"));
@@ -1306,16 +1324,19 @@ export function registerTools(server: McpServer, node: Node, port: number): void
           file,
         });
         return {
-          content: [
-            textBlock(
-              JSON.stringify({
-                ...result,
-                nodeId: target.id,
-                url,
-                note: "Local file only — commit it to share the mapping.",
-              })
-            ),
-          ],
+          content: appendNotice(
+            [
+              textBlock(
+                JSON.stringify({
+                  ...result,
+                  nodeId: target.id,
+                  url,
+                  note: "Local file only — commit it to share the mapping.",
+                })
+              ),
+            ],
+            lookupNotice
+          ),
         };
       } catch (err) {
         return {
@@ -1418,9 +1439,7 @@ async function renderResponse(fn: () => Promise<BridgeResponse>): Promise<ToolRe
         isError: true,
       };
     }
-    const content: ContentBlock[] = [textBlock(JSON.stringify(resp.data))];
-    if (resp.notice) content.push(textBlock(resp.notice));
-    return { content };
+    return { content: appendNotice([textBlock(JSON.stringify(resp.data))], resp.notice) };
   } catch (err) {
     return {
       content: [
