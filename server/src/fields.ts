@@ -58,5 +58,9 @@ export function topLevelKeys(value: unknown): string[] {
  * @returns Hint text naming the keys the agent could list.
  */
 export function noMatchHint(value: unknown): string {
-  return `None of these fields exist here. Keys at the top level: ${topLevelKeys(value).join(", ")}.`;
+  const keys = topLevelKeys(value);
+  if (keys.length === 0) {
+    return "None of these fields exist here. Nothing to filter: the reply has no objects.";
+  }
+  return `None of these fields exist here. Keys at the top level: ${keys.join(", ")}.`;
 }

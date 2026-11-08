@@ -95,6 +95,13 @@ describe("pickFields", () => {
     );
   });
 
+  test("an empty or object-free reply says there is nothing to filter", () => {
+    const hint = "None of these fields exist here. Nothing to filter: the reply has no objects.";
+    expect(noMatchHint([])).toBe(hint);
+    expect(noMatchHint("text")).toBe(hint);
+    expect(noMatchHint([1, 2])).toBe(hint);
+  });
+
   test("a 1,000-node fixture filtered to id and name is under half its JSON length", () => {
     const tree = buildTree(1000);
     expect(countNodes(tree)).toBe(1000);
