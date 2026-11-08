@@ -107,7 +107,7 @@ function fieldsField(wrapperHint: string) {
   return fieldsListSchema
     .optional()
     .describe(
-      "Optional: keep only these keys (plus children) in the reply, at every depth, to make big reads smaller. " +
+      "Optional: keep only these keys (plus children) in the reply, at every depth, to make big reads smaller. Nested values are filtered by the same list, so for fills also list type and color, or each fill comes back empty. " +
         wrapperHint
     );
 }
@@ -1136,7 +1136,9 @@ export const toolInputSchemas = {
   }),
 
   get_variable_defs: z.object({
-    fields: fieldsField("Include collections and variables, plus the keys you want from each."),
+    fields: fieldsField(
+      "Include collections and variables, plus the keys you want from each. Variable values are keyed by mode id and cannot survive a filter; read without fields to get them."
+    ),
     fileKey: fileKeyField,
   }),
 

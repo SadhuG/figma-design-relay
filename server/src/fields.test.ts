@@ -65,6 +65,17 @@ describe("pickFields", () => {
     expect(matched).toBe(true);
   });
 
+  test("listing only children is not a match", () => {
+    const { matched } = pickFields({ id: "1", children: [{ id: "2" }] }, ["children"]);
+    expect(matched).toBe(false);
+  });
+
+  test("nested values are filtered by the same list", () => {
+    const input = { fills: [{ type: "SOLID", color: { r: 1 } }] };
+    expect(pickFields(input, ["fills"]).value).toEqual({ fills: [{}] });
+    expect(pickFields(input, ["fills", "type"]).value).toEqual({ fills: [{ type: "SOLID" }] });
+  });
+
   test("wrapper keys must be listed to survive", () => {
     const reply = { truncated: false, nodes: [{ id: "1", x: 5 }] };
     expect(pickFields(reply, ["id"]).value).toEqual({});
@@ -92,6 +103,5 @@ describe("pickFields", () => {
     const after = JSON.stringify(value).length;
     expect(countNodes(value)).toBe(1000);
     expect(after).toBeLessThan(before / 2);
-    console.log(`fixture JSON length: before ${before}, after ${after}`);
   });
 });

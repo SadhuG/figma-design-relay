@@ -30,7 +30,7 @@ export function pickFields(value: unknown, keep: readonly string[]): PickedField
     const out: Record<string, unknown> = {};
     for (const [key, child] of Object.entries(input as Record<string, unknown>)) {
       const listed = wanted.has(key);
-      if (listed) matched = true;
+      if (listed && key !== ALWAYS_KEPT) matched = true;
       if (listed || key === ALWAYS_KEPT) out[key] = walk(child);
     }
     return out;
