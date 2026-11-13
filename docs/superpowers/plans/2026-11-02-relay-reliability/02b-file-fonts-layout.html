@@ -872,9 +872,11 @@ server/src/bridge.test.ts"
               <code>.claude/CLAUDE.md</code> tool count (65 → 67).
             </li>
             <li>
-              Spec deviation, recorded in the overview: a duplicate is re-keyed permanently (a fresh
-              id written into its document) rather than given a session suffix. The newcomer is
-              re-keyed before it is listed, so no agent ever holds the key it loses.
+              Spec approach, recorded in the overview: a second window or duplicate takes a
+              per-session key <code>&lt;key&gt;-w&lt;4 random&gt;</code> and writes nothing into the
+              document (the permanent re-key was dropped: two windows share one document). The
+              newcomer takes it before it is listed, so no agent ever holds the key it loses. The
+              socket carries <code>durable=0</code> and <code>keyReason=duplicate|readonly</code>.
             </li>
             <li>
               <code>check_layout</code> works on a plain snapshot (<code>CheckNode</code>) built by
@@ -930,8 +932,9 @@ server/src/bridge.test.ts"
                   } | undefined, session: string): &quot;accept&quot; | &quot;replace&quot; |
                   &quot;rekey&quot;</code
                 >. On <code>rekey</code> the bridge sends
-                <code>{ type: &quot;relay-rekey&quot; }</code> and closes; the plugin writes a fresh
-                id and reconnects.
+                <code>{ type: &quot;relay-rekey&quot; }</code> and closes; the plugin takes a
+                session key (<code>&lt;key&gt;-w&lt;4 random&gt;</code>, nothing written) and
+                reconnects.
               </li>
             </ul>
             <ul>

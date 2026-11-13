@@ -1,10 +1,13 @@
 /**
  * The key the relay files this document under. It lasts across plugin and Figma restarts by
- * living in the document itself, and two copies open at once are told apart by re-keying.
+ * living in the document itself. A second window or duplicate open at once gets a session key
+ * (`<key>-w<suffix>`); only the first window ever writes the document.
  */
 
 /** Plugin-data name the document's own id is stored under. */
 export const FILE_ID_KEY = "relayFileId";
+
+export type KeyReason = "duplicate" | "readonly";
 
 export type KeySource = "figma" | "stored" | "session";
 
@@ -13,6 +16,8 @@ export interface FileKey {
   /** False when the key lasts only this plugin run. */
   durable: boolean;
   keySource: KeySource;
+  /** Why the key is session-only: a second window or duplicate, or a file that cannot be written. */
+  keyReason?: KeyReason;
 }
 
 export interface FileIdentityDeps {
@@ -57,7 +62,7 @@ const storeNewId = (deps: FileIdentityDeps): FileKey => {
     deps.writeStored(id);
     return { fileKey: id, durable: true, keySource: "stored" };
   } catch {
-    return { fileKey: id, durable: false, keySource: "session" };
+    return { fileKey: id, durable: false, keySource: "session", keyReason: "readonly" };
   }
 };
 
@@ -75,7 +80,7 @@ export interface FileIdentity {
   readonly session: string;
   /** Resolved once, then cached, so a read-only file is not retried on every status. */
   current(): FileKey;
-  /** The relay found a live duplicate: take a different key. */
+  /** The relay found a live duplicate: take a session key and write nothing. */
   rekey(): FileKey;
 }
 
@@ -89,15 +94,15 @@ export function createFileIdentity(deps: FileIdentityDeps): FileIdentity {
       return cached;
     },
     rekey() {
+      // Never writes the document: two windows can share it, and the first keeps the stored id.
       const now = identity.current();
-      if (now.keySource === "stored") {
-        cached = storeNewId(deps);
-      } else if (now.keySource === "figma") {
-        const suffix = (deps.newSuffix ?? (() => randomBase36(4)))();
-        cached = { fileKey: `${now.fileKey}-w${suffix}`, durable: false, keySource: "session" };
-      } else {
-        cached = { fileKey: deps.newId(), durable: false, keySource: "session" };
-      }
+      const suffix = (deps.newSuffix ?? (() => randomBase36(4)))();
+      cached = {
+        fileKey: `${now.fileKey}-w${suffix}`,
+        durable: false,
+        keySource: "session",
+        keyReason: "duplicate",
+      };
       return cached;
     },
   };

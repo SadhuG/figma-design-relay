@@ -1239,9 +1239,12 @@
                 <tr>
                   <td>Duplicated files</td>
                   <td>
-                    A newcomer with the same stored file id gets a fresh id written into its
-                    document (a permanent re-key), instead of the spec's per-session suffix, so the
-                    two files never share a key again.
+                    A newcomer with the same file id takes a session key
+                    <code>&lt;key&gt;-w&lt;4 random&gt;</code>, the spec's per-session suffix, and
+                    writes nothing into the document. A permanent re-key is dropped: two windows of
+                    one file share one document, so a written id would move the first window's key
+                    too. A nonce check that gives a true duplicate its own lasting key is later
+                    work.
                   </td>
                 </tr>
                 <tr>
@@ -1348,8 +1351,10 @@
             </li>
             <li>
               <strong>The same stored file id arrives twice</strong> (a duplicated file, or one file
-              open in two windows). Expected: the newcomer is re-keyed and nothing mixes. Pinned in
-              2b Task 1 (<code>connectionDecision rekeys a live duplicate</code>).
+              open in two windows). Expected: the newcomer takes a session key, writes nothing, and
+              nothing mixes. Pinned in 2b Task 1 (<code
+                >connectionDecision rekeys a live duplicate</code
+              >).
             </li>
             <li>
               <strong>The plugin is relaunched mid-job</strong> (every Dev rebuild does this).

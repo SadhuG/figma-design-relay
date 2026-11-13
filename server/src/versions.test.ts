@@ -78,4 +78,19 @@ describe("durability notes", () => {
     );
     expect(lines.filter((line) => line.includes("key lasts only"))).toHaveLength(1);
   });
+
+  test("a duplicate window names itself as one", () => {
+    const lines = versionSummary("0.12.0", "0.12.0", [
+      {
+        ...file({ pluginVersion: "0.12.0" }),
+        fileKey: "relay-a-wxy12",
+        fileName: "Brand",
+        durable: false,
+        keyReason: "duplicate",
+      },
+    ]);
+    expect(lines).toContain(
+      "Brand (relay-a-wxy12): a second window or a duplicate of an open file; its key lasts this session."
+    );
+  });
 });

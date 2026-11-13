@@ -29,10 +29,12 @@ export function versionWarnings(serverVersion: string, files: ConnectedFile[]): 
 export function durabilityNotes(files: ConnectedFile[]): string[] {
   return files
     .filter((file) => file.durable === false)
-    .map(
-      (file) =>
-        `${file.fileName.slice(0, 64)} (${file.fileKey.slice(0, 64)}): key lasts only this session (the file is read-only or its id could not be saved).`
-    );
+    .map((file) => {
+      const who = `${file.fileName.slice(0, 64)} (${file.fileKey.slice(0, 64)})`;
+      return file.keyReason === "duplicate"
+        ? `${who}: a second window or a duplicate of an open file; its key lasts this session.`
+        : `${who}: key lasts only this session (the file is read-only or its id could not be saved).`;
+    });
 }
 
 /**

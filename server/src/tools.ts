@@ -1516,7 +1516,7 @@ export function registerTools(
 
 /**
  * The Figma file key a Code Connect lookup should match against: the caller's,
- * or the only connected file's, and never a session `relay-` key (see
+ * or the only connected file's, and never a `relay-` key (a stored document id, or a second window's session-only variant) (see
  * `pickFigmaFileKey`). Undefined when none is known, in which case a lookup
  * falls back to node ids that are unique across every mapping.
  * @param node - The node coordinator, for the connected-file list.

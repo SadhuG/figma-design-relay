@@ -58,6 +58,8 @@ export interface ConnectedFile {
   build?: string;
   /** False when the key lasts only this plugin run (view-only file, or a second window). */
   durable?: boolean;
+  /** With `durable: false`: a second window or duplicate, or a file that cannot be written. */
+  keyReason?: "duplicate" | "readonly";
 }
 
 export enum Role {

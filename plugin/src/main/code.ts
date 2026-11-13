@@ -182,6 +182,7 @@ const sendStatus = () => {
       fileName: figma.root.name,
       fileKey: fileIdentity.current().fileKey,
       durable: fileIdentity.current().durable,
+      keyReason: fileIdentity.current().keyReason,
       session: fileIdentity.session,
       editorType: figma.editorType,
       selectionCount: figma.currentPage.selection.length,
@@ -2727,7 +2728,7 @@ figma.ui.onmessage = async (message) => {
   }
 
   if (message.type === "relay-rekey") {
-    // The relay found another live copy of this file under our key: take a new one.
+    // The relay found another live copy of this file under our key: take a session key.
     fileIdentity.rekey();
     sendStatus();
     return;

@@ -87,6 +87,8 @@ type PluginStatus = {
   session?: string;
   /** False when the key lasts only this plugin run. */
   durable?: boolean;
+  /** Why a non-durable key lasts only this session. */
+  keyReason?: "duplicate" | "readonly";
   /** Tells the relay which editor this file is open in, so list_files can say. */
   editorType?: string;
   selectionCount: number;
@@ -411,6 +413,7 @@ export default function App() {
         editorType: status.editorType,
         session: status.session,
         durable: status.durable,
+        keyReason: status.keyReason,
         pluginVersion: VERSION,
         build: BUILD,
       });
@@ -463,7 +466,7 @@ export default function App() {
         if (disposed || socketRef.current !== ws) return;
         const payload = JSON.parse(event.data) as ServerRequest | RelayStatus | RelayRekey;
         if (payload.type === "relay-rekey") {
-          // Another live copy of this file holds our key: the plugin picks a new one and
+          // Another live copy of this file holds our key: the plugin takes a session key and
           // re-sends its status, which reconnects this panel.
           parent.postMessage({ pluginMessage: { type: "relay-rekey" } }, "*");
           return;

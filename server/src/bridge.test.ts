@@ -669,6 +669,17 @@ describe("duplicate file keys", () => {
     expect(leader.getBridge().listConnectedFiles()).toHaveLength(1);
   });
 
+  test("keyReason rides along with a non-durable key and is ignored otherwise", async () => {
+    await connectWith("fileKey=k&session=s1&durable=0&keyReason=duplicate");
+    await connectWith("fileKey=j&session=s2&durable=1&keyReason=duplicate");
+    await connectWith("fileKey=h&session=s3&durable=0&keyReason=bogus");
+    expect(leader.getBridge().listConnectedFiles()).toEqual([
+      { fileKey: "k", fileName: "Unknown", durable: false, keyReason: "duplicate" },
+      { fileKey: "j", fileName: "Unknown", durable: true },
+      { fileKey: "h", fileName: "Unknown", durable: false },
+    ]);
+  });
+
   test("durable=0 is listed as non-durable", async () => {
     await connectWith("fileKey=k&session=s1&durable=0");
     expect(leader.getBridge().listConnectedFiles()).toEqual([

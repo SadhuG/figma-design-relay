@@ -42,6 +42,7 @@ interface ConnectionEntry {
   session?: string;
   /** False when the key lasts only this plugin run. Absent on older plugins. */
   durable?: boolean;
+  keyReason?: "duplicate" | "readonly";
   /** Dialled with `relayStatus=1`: the plugin understands `relay-status` frames. */
   wantsStatus: boolean;
   connectedAt: number;
@@ -141,6 +142,7 @@ export class Bridge {
       relayStatus,
       session,
       durable,
+      keyReason,
       pluginVersion,
       build,
     } = Object.fromEntries(url.searchParams);
@@ -158,6 +160,7 @@ export class Bridge {
         build: cleanLabel(build),
         session: cleanLabel(session),
         durable: durable === "1" ? true : durable === "0" ? false : undefined,
+        keyReason: keyReason === "duplicate" || keyReason === "readonly" ? keyReason : undefined,
       });
     });
   }
@@ -173,9 +176,10 @@ export class Bridge {
       build?: string;
       session?: string;
       durable?: boolean;
+      keyReason?: "duplicate" | "readonly";
     } = {}
   ): void {
-    const { session, durable, ...labels } = versions;
+    const { session, durable, keyReason, ...labels } = versions;
     const existing = this.connections.get(fileKey);
     // An older plugin sends no session: keep replacing, as before.
     const decision =
@@ -222,6 +226,7 @@ export class Bridge {
       ...labels,
       ...(session === undefined ? {} : { session }),
       ...(durable === undefined ? {} : { durable }),
+      ...(durable === false && keyReason ? { keyReason } : {}),
       isAlive: true,
       wantsStatus,
       connectedAt: Date.now(),
@@ -362,6 +367,7 @@ export class Bridge {
       ...(entry.pluginVersion ? { pluginVersion: entry.pluginVersion } : {}),
       ...(entry.build ? { build: entry.build } : {}),
       ...(entry.durable === undefined ? {} : { durable: entry.durable }),
+      ...(entry.keyReason ? { keyReason: entry.keyReason } : {}),
     }));
   }
 

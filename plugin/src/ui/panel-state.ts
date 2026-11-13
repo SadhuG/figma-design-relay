@@ -42,6 +42,8 @@ export interface SocketIdentity {
   session?: string;
   /** False when the key lasts only this plugin run. */
   durable?: boolean;
+  /** Why a non-durable key lasts only this session. */
+  keyReason?: "duplicate" | "readonly";
 }
 
 /** The WebSocket URL: the file's identity plus the plugin's version and build. */
@@ -55,6 +57,9 @@ export function relaySocketUrl(base: string, identity: SocketIdentity): string {
   });
   if (identity.session) query.set("session", identity.session);
   if (identity.durable !== undefined) query.set("durable", identity.durable ? "1" : "0");
+  if (identity.durable === false && identity.keyReason) {
+    query.set("keyReason", identity.keyReason);
+  }
   // An unset build-time version is left out, not sent empty.
   if (identity.pluginVersion) query.set("pluginVersion", identity.pluginVersion);
   return `${base}?${query.toString()}`;

@@ -192,6 +192,11 @@ describe("relaySocketUrl", () => {
     expect(url.searchParams.get("durable")).toBe("0");
     const kept = new URL(relaySocketUrl("ws://x/ws", { ...base, session: "s1", durable: true }));
     expect(kept.searchParams.get("durable")).toBe("1");
+    expect(kept.searchParams.has("keyReason")).toBe(false);
+    const dup = new URL(
+      relaySocketUrl("ws://x/ws", { ...base, durable: false, keyReason: "duplicate" })
+    );
+    expect(dup.searchParams.get("keyReason")).toBe("duplicate");
     expect(new URL(relaySocketUrl("ws://x/ws", base)).searchParams.has("session")).toBe(false);
   });
 

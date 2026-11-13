@@ -97,32 +97,21 @@ describe("createFileIdentity", () => {
     expect(identity.session.length).toBeGreaterThan(0);
   });
 
-  test("rekey replaces a stored id with a fresh one written to the document", () => {
+  test("rekey of a stored key never writes the document", () => {
     const d = deps({ readStored: () => "relay-old" });
     const identity = createFileIdentity(d.deps);
     expect(identity.current().keySource).toBe("stored");
+    const writesBefore = d.writes.length;
     const next = identity.rekey();
-    expect(next.keySource).toBe("stored");
-    expect(next.durable).toBe(true);
-    expect(next.fileKey).not.toBe("relay-old");
-    expect(d.writes).toEqual([next.fileKey]);
-    expect(identity.current()).toEqual(next);
-  });
-
-  test("rekey of a stored id on a read-only file drops to a session key", () => {
-    let fail = false;
-    const d = deps({
-      readStored: () => "relay-old",
-      writeStored: () => {
-        if (fail) throw new Error("read-only");
-      },
+    expect(next).toEqual({
+      fileKey: "relay-old-wab12",
+      durable: false,
+      keySource: "session",
+      keyReason: "duplicate",
     });
-    const identity = createFileIdentity(d.deps);
-    identity.current();
-    fail = true;
-    const next = identity.rekey();
-    expect(next.keySource).toBe("session");
-    expect(next.durable).toBe(false);
+    expect(d.writes.length).toBe(writesBefore);
+    expect(d.writes).toEqual([]);
+    expect(identity.current()).toEqual(next);
   });
 
   test("rekey of a figma key switches to a non-durable window key", () => {
@@ -133,8 +122,18 @@ describe("createFileIdentity", () => {
       fileKey: "figkey-wab12",
       durable: false,
       keySource: "session",
+      keyReason: "duplicate",
     });
     expect(d.writes).toEqual([]);
+  });
+
+  test("a read-only file's first key is session-only with the readonly reason", () => {
+    const d = deps({
+      writeStored: () => {
+        throw new Error("read-only");
+      },
+    });
+    expect(createFileIdentity(d.deps).current().keyReason).toBe("readonly");
   });
 
   test("rekey of a session key gives a fresh session key", () => {

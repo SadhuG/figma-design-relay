@@ -1506,7 +1506,7 @@ export const toolInputSchemas = {
       .regex(/^[A-Za-z0-9]+$/, "figmaFileKey is the part after /design/ in the file's URL")
       .optional()
       .describe(
-        "The Figma file key for the mapping URL — the part after /design/ in the file's URL. Needed when list_files shows an `relay-…` key: Figma only exposes the real key to private plugins."
+        "The Figma file key for the mapping URL — the part after /design/ in the file's URL. Needed when list_files shows a `relay-…` key: Figma only exposes the real key to private plugins."
       ),
     fileKey: fileKeyField,
   }),

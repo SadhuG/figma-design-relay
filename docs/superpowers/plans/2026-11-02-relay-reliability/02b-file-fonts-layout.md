@@ -44,9 +44,10 @@ From the [spec](../../specs/2026-11-02-relay-reliability-requirements.md):
   `plugin/src/main/layout-check.ts` (new), `plugin/src/main/code.ts`, `plugin/src/ui/App.tsx`.
 - **Server:** `server/src/bridge.ts`, `server/src/schema.ts`, `server/src/tools.ts`.
 - **Docs:** `README.md` tool rows, `.claude/CLAUDE.md` tool count (65 → 67).
-- Spec deviation, recorded in the overview: a duplicate is re-keyed permanently (a fresh id
-  written into its document) rather than given a session suffix. The newcomer is re-keyed before
-  it is listed, so no agent ever holds the key it loses.
+- Spec approach, recorded in the overview: a second window or duplicate takes a per-session key
+  `<key>-w<4 random>` and writes nothing into the document (the permanent re-key was dropped:
+  two windows share one document). The newcomer takes it before it is listed, so no agent ever
+  holds the key it loses. The socket carries `durable=0` and `keyReason=duplicate|readonly`.
 - `check_layout` works on a plain snapshot (`CheckNode`) built by a walker in `code.ts`, so the
   rules are pure functions tested without Figma.
 
@@ -68,8 +69,8 @@ From the [spec](../../specs/2026-11-02-relay-reliability-requirements.md):
   Order: `figma.fileKey`, then the stored id, then a new id that is written. A throwing write
   gives a session key with `durable: false`. `newId` returns `relay-<base36 time>-<8 random>`.
 - Produces (server): `export function connectionDecision(existing: { session: string; isAlive: boolean } | undefined, session: string): "accept" | "replace" | "rekey"`.
-  On `rekey` the bridge sends `{ type: "relay-rekey" }` and closes; the plugin writes a fresh id
-  and reconnects.
+  On `rekey` the bridge sends `{ type: "relay-rekey" }` and closes; the plugin takes a session key
+  (`<key>-w<4 random>`, nothing written) and reconnects.
 
 - [ ] **Step 1: Write the failing tests:**
   - Plugin: `uses figma.fileKey when present`; `reuses a stored id`;

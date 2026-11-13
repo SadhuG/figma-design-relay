@@ -45,7 +45,7 @@ Adding a tool? Use the `add-mcp-tool` skill — it is a checklist across both pa
   `rpcInputSchemas` checks that shape. `create_svg` goes through `src/svg.ts`: workspace-contained,
   one descriptor, at most `MAX_SVG_BYTES` (2 MiB) read, never a URL.
 - **The relay's `fileKey` is usually not a Figma file key.** `figma.fileKey` is exposed only to
-  private plugins, so this plugin connects under a document key starting `relay-`. Anything needing
+  private plugins, so this plugin connects under a document key starting `relay-` (a second window adds a session-only `-w…` suffix). Anything needing
   the real key (a Code Connect URL, matching a mapping) treats `relay-…` as unknown
   (`pickFigmaFileKey`) and lets the caller pass the key from the file's URL, as
   `add_code_connect_map`'s `figmaFileKey` does.

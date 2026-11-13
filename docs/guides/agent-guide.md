@@ -17,9 +17,10 @@ Every tip carries a mark:
   and its saved versions. _fixed in v0.12.0_
 - **File keys last across restarts, with limits.** The plugin saves a `relay-…` id inside the
   document, so the key survives a plugin or Figma restart, and a key copied from a figma.com link
-  does not match it. A view-only file, or a second window of the same file, gets a key that lasts
-  only this session; `list_files` says so. Only duplicates open at the same time are told apart.
-  Call `list_files` again whenever a key stops working. _fixed in this release_ for keys surviving
+  does not match it. A view-only file, or a second window or duplicate of a file that is already
+  open, gets a session-only key (the open file's key plus `-w…`); `list_files` marks it and says
+  which. The second window never writes the document, and a key that is session-only stops
+  working when its plugin closes. Only copies open at the same time are told apart. Call `list_files` again whenever a key stops working. _fixed in this release_ for keys surviving
   a restart. _fixed in v0.12.0_ for the common slip: an unknown or stale `fileKey` is routed to the only
   open file, or to the one whose name matches, and the reply carries a notice saying so.
 - **Use whichever Figma server is connected this session.** The upstream bridge and this relay
