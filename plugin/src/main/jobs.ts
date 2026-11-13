@@ -47,6 +47,20 @@ export const TRACKED_TOOLS: ReadonlySet<string> = new Set([
   "search_design_system",
 ]);
 
+/**
+ * What a read posts to the UI at each percent: the panel's own `read-progress` always, and
+ * `job-progress` (forwarded to the relay) only for a tracked request, which has a job to feed.
+ */
+export function readProgressMessages(
+  requestType: string,
+  requestId: string,
+  percent: number
+): object[] {
+  const panel = { type: "read-progress", requestId, percent };
+  if (!TRACKED_TOOLS.has(requestType)) return [panel];
+  return [panel, { type: "job-progress", jobId: requestId, progress: { percent } }];
+}
+
 /** Tracked tools whose code checks the cancel token. The others finish whatever a cancel says. */
 const STOPPABLE_TOOLS: ReadonlySet<string> = new Set(["run_script"]);
 

@@ -1,5 +1,32 @@
 import { describe, expect, test } from "bun:test";
-import { cancelJob, PluginJobs } from "./jobs";
+import { readFileSync } from "node:fs";
+import { cancelJob, PluginJobs, readProgressMessages, TRACKED_TOOLS } from "./jobs";
+
+describe("TRACKED_TOOLS", () => {
+  test("matches the server's JOB_TRACKED_TOOLS", () => {
+    const source = readFileSync(new URL("../../../server/src/jobs.ts", import.meta.url), "utf8");
+    const block = source.match(/JOB_TRACKED_TOOLS[^=]*=\s*new Set\(\[([\s\S]*?)\]\)/);
+    expect(block).not.toBeNull();
+    const server = [...block![1].matchAll(/"([a-z_]+)"/g)].map((m) => m[1]);
+    expect(server.length).toBeGreaterThan(0);
+    expect([...TRACKED_TOOLS].sort()).toEqual(server.sort());
+  });
+});
+
+describe("readProgressMessages", () => {
+  test("an untracked read posts panel progress only", () => {
+    expect(readProgressMessages("get_document", "req-1", 40)).toEqual([
+      { type: "read-progress", requestId: "req-1", percent: 40 },
+    ]);
+  });
+
+  test("a tracked request also posts job progress, keyed by jobId", () => {
+    expect(readProgressMessages("search_design_system", "req-2", 10)).toEqual([
+      { type: "read-progress", requestId: "req-2", percent: 10 },
+      { type: "job-progress", jobId: "req-2", progress: { percent: 10 } },
+    ]);
+  });
+});
 
 describe("PluginJobs", () => {
   test("start, cancel, finish lifecycle", () => {

@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
+  relayProgressFrame,
   ActivityLog,
   agentDisplayName,
   agentTooltip,
@@ -228,5 +229,17 @@ describe("relaySocketUrl", () => {
       })
     );
     expect(url.searchParams.has("pluginVersion")).toBe(false);
+  });
+});
+
+describe("relayProgressFrame", () => {
+  test("carries the id as jobId, with no top-level requestId", () => {
+    const frame = JSON.parse(relayProgressFrame("req-1", { done: 2, total: 4 }));
+    expect(frame).toEqual({
+      type: "relay-progress",
+      jobId: "req-1",
+      progress: { done: 2, total: 4 },
+    });
+    expect(Object.keys(frame)).not.toContain("requestId");
   });
 });

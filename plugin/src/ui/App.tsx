@@ -21,6 +21,7 @@ import {
   chipState,
   buildLabel,
   relayAddress,
+  relayProgressFrame,
   relaySocketUrl,
   relayPort,
   relayRowText,
@@ -329,16 +330,11 @@ export default function App() {
         return;
       }
 
-      // Progress from a running job goes to the relay as its own frame, never as a response.
+      // Progress from a running job goes to the relay as its own frame, never as a response:
+      // it carries jobId and no requestId.
       if (msg.type === "job-progress") {
-        if (socketRef.current?.readyState === WebSocket.OPEN) {
-          socketRef.current.send(
-            JSON.stringify({
-              type: "relay-progress",
-              requestId: msg.requestId,
-              progress: msg.progress,
-            })
-          );
+        if (socketRef.current?.readyState === WebSocket.OPEN && typeof msg.jobId === "string") {
+          socketRef.current.send(relayProgressFrame(msg.jobId, msg.progress));
         }
         return;
       }

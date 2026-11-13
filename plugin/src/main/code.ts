@@ -3,7 +3,7 @@ import { CHECKPOINTS_PER_NODE, serializeNode, type SerializeOptions } from "./se
 import { countNodes, progressReporter, scriptProgress, type Countable } from "./read-progress";
 import { addLayersToFrame } from "../html-figma/figma";
 import { runScript } from "./script-runner";
-import { cancelJob, PluginJobs, TRACKED_TOOLS } from "./jobs";
+import { cancelJob, PluginJobs, readProgressMessages, TRACKED_TOOLS } from "./jobs";
 import { guardFigma, type CancelToken } from "./script-guard";
 import { FontCatalogue, listFonts, runScriptWithFonts } from "./fonts";
 import {
@@ -200,7 +200,7 @@ const sendStatus = () => {
  * visit, then posts the percent done as it goes and lets the walk yield so the posts arrive.
  */
 const readOptions = (
-  requestId: string,
+  request: { type: string; requestId: string },
   roots: readonly (SceneNode | PageNode)[],
   maxDepth?: number
 ): SerializeOptions => ({
@@ -208,9 +208,10 @@ const readOptions = (
   onNode: progressReporter(
     countNodes(roots as unknown as readonly Countable[], maxDepth) * CHECKPOINTS_PER_NODE,
     (percent) => {
-      figma.ui.postMessage({ type: "read-progress", requestId, percent });
-      // The same number reaches the relay, which uses it only for a tracked job.
-      figma.ui.postMessage({ type: "job-progress", requestId, progress: { percent } });
+      // A tracked request's percent also reaches the relay as job progress.
+      for (const message of readProgressMessages(request.type, request.requestId, percent)) {
+        figma.ui.postMessage(message);
+      }
     },
     Date.now
   ),
@@ -555,14 +556,11 @@ const handleRequest = async (
         return {
           type: request.type,
           requestId: request.requestId,
-          data: await serializeNode(
-            figma.currentPage,
-            readOptions(request.requestId, [figma.currentPage])
-          ),
+          data: await serializeNode(figma.currentPage, readOptions(request, [figma.currentPage])),
         };
       case "get_selection": {
         const selection = [...figma.currentPage.selection];
-        const options = readOptions(request.requestId, selection);
+        const options = readOptions(request, selection);
         const data = await Promise.all(selection.map((node) => serializeNode(node, options)));
         postPanelEvent("selection-sent", request.requestId, selection);
         return { type: request.type, requestId: request.requestId, data };
@@ -600,7 +598,7 @@ const handleRequest = async (
         }
         const data = await serializeNode(
           node as SceneNode,
-          readOptions(request.requestId, [node as SceneNode | PageNode])
+          readOptions(request, [node as SceneNode | PageNode])
         );
         if (!includePrototype) {
           return { type: request.type, requestId: request.requestId, data };
@@ -764,7 +762,7 @@ const handleRequest = async (
           : selection.length > 0
             ? selection
             : [figma.currentPage];
-        const options = readOptions(request.requestId, roots, depth);
+        const options = readOptions(request, roots, depth);
         const contextNodes = await Promise.all(roots.map((node) => serializeNode(node, options)));
         if (!requested) postPanelEvent("selection-sent", request.requestId, selection);
 
@@ -2216,7 +2214,7 @@ const handleRequest = async (
                       progress: scriptProgress((progress) =>
                         figma.ui.postMessage({
                           type: "job-progress",
-                          requestId: request.requestId,
+                          jobId: request.requestId,
                           progress,
                         })
                       ),

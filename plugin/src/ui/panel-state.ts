@@ -382,3 +382,12 @@ export function sameNodes(a: readonly string[], b: readonly string[]): boolean {
   const set = new Set(a);
   return b.every((id) => set.has(id));
 }
+
+/**
+ * The WebSocket frame that carries a job's progress to the relay. The id rides as `jobId`,
+ * never `requestId`, so an older leader logs the frame as invalid instead of taking it for
+ * the job's answer.
+ */
+export function relayProgressFrame(jobId: string, progress: unknown): string {
+  return JSON.stringify({ type: "relay-progress", jobId, progress });
+}
