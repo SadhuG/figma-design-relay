@@ -122,6 +122,109 @@ describe("EditQueue", () => {
     expect(await b).toBe("ok");
   });
 
+  describe("an untracked call's wait budget", () => {
+    /** Timers the test fires by hand, and a clock it moves. */
+    function fakeTimers() {
+      let clock = 0;
+      const pending = new Map<number, { fn: () => void; at: number }>();
+      let next = 1;
+      return {
+        timers: {
+          set: (fn: () => void, ms: number) => {
+            pending.set(next, { fn, at: clock + ms });
+            return next++;
+          },
+          clear: (handle: unknown) => void pending.delete(handle as number),
+          now: () => clock,
+        },
+        /** Moves the clock and fires every timer now due. */
+        advance(ms: number) {
+          clock += ms;
+          for (const [id, t] of [...pending]) {
+            if (t.at <= clock) {
+              pending.delete(id);
+              t.fn();
+            }
+          }
+        },
+        get count() {
+          return pending.size;
+        },
+      };
+    }
+
+    test("an untracked edit stuck behind a long job is rejected before the relay times out, and never runs", async () => {
+      const fake = fakeTimers();
+      const reports: Array<[string, number]> = [];
+      const queue = new EditQueue((id, n) => reports.push([id, n]), fake.timers);
+      const g = gate();
+      const job = queue.run("req-job", "run_script", () => g.promise);
+      let ran = false;
+      const edit = queue.run(
+        "req-edit",
+        "create_frame",
+        async () => {
+          ran = true;
+        },
+        { waitBudgetMs: 180_000 }
+      );
+      const after = queue.run("req-after", "create_frame", async () => "after");
+      const outcome = edit.then(
+        () => "resolved",
+        (e: Error) => e.message
+      );
+      fake.advance(169_999);
+      expect(queue.length).toBe(2);
+      fake.advance(1);
+      expect(await outcome).toBe(
+        "Not run: it waited behind job req-job (run_script) for 170 s and never started. Nothing was changed. Retry once that job finishes (get_job)."
+      );
+      expect(queue.length).toBe(1);
+      // The call behind it moved up.
+      expect(reports.at(-1)).toEqual(["req-after", 1]);
+      g.open();
+      await job;
+      expect(await after).toBe("after");
+      expect(ran).toBe(false);
+    });
+
+    test("a call that starts in time clears its give-up timer", async () => {
+      const fake = fakeTimers();
+      const queue = new EditQueue(() => {}, fake.timers);
+      const g = gate();
+      const job = queue.run("a", "run_script", () => g.promise);
+      const edit = queue.run("b", "create_frame", async () => "ok", { waitBudgetMs: 180_000 });
+      expect(fake.count).toBe(1);
+      g.open();
+      await job;
+      expect(await edit).toBe("ok");
+      expect(fake.count).toBe(0);
+    });
+
+    test("a call that never waits sets no timer", async () => {
+      const fake = fakeTimers();
+      const queue = new EditQueue(() => {}, fake.timers);
+      expect(
+        await queue.run("b", "create_frame", async () => "ok", { waitBudgetMs: 180_000 })
+      ).toBe("ok");
+      expect(fake.count).toBe(0);
+    });
+
+    test("a read is never affected, even behind a long job", async () => {
+      const fake = fakeTimers();
+      const queue = new EditQueue(() => {}, fake.timers);
+      const g = gate();
+      const job = queue.run("a", "run_script", () => g.promise);
+      expect(await queue.run("r", "get_node", async () => "read", { waitBudgetMs: 0 })).toBe(
+        "read"
+      );
+      expect(fake.count).toBe(0);
+      fake.advance(1_000_000);
+      g.open();
+      await job;
+    });
+  });
+
   test("an untracked editing call queues too (reports are the caller's to filter)", async () => {
     const reports: Array<[string, number]> = [];
     const queue = new EditQueue((id, n) => reports.push([id, n]));

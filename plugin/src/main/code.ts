@@ -164,6 +164,8 @@ type ServerRequest = {
   requestId: string;
   nodeIds?: string[];
   params?: ServerRequestParams;
+  /** How long the relay waits for the answer; an untracked edit gives up in the queue before. */
+  waitBudgetMs?: number;
 };
 
 type PluginResponse = {
@@ -2848,12 +2850,17 @@ figma.ui.onmessage = async (message) => {
     if (token) sendStatus();
     let response: PluginResponse;
     try {
-      response = await editQueue.run(request.requestId, request.type, () =>
-        withUndoStep(
-          request.type,
-          () => withChangeRecord(request, () => handleRequest(request, token)),
-          safeCommit(figma.editorType, () => figma.commitUndo())
-        )
+      response = await editQueue.run(
+        request.requestId,
+        request.type,
+        () =>
+          withUndoStep(
+            request.type,
+            () => withChangeRecord(request, () => handleRequest(request, token)),
+            safeCommit(figma.editorType, () => figma.commitUndo())
+          ),
+        // A tracked job outlives the relay's wait, so only an untracked call gives up in line.
+        token ? {} : { waitBudgetMs: request.waitBudgetMs }
       );
     } catch (err) {
       // A task removed from the queue, or an error handleRequest did not answer itself.

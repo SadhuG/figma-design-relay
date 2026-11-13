@@ -14,6 +14,11 @@ export interface BridgeRequest {
   params?: Record<string, unknown>;
   /** The calling MCP client's name, for the plugin panel only (see agent.ts). */
   agent?: string;
+  /**
+   * How long the relay waits for the answer. An untracked editing call still queued in the
+   * plugin 10 s before it runs out is refused there, so it never runs after the relay gave up.
+   */
+  waitBudgetMs?: number;
 }
 
 export interface BridgeResponse {

@@ -3,10 +3,52 @@ import { isEditingRequest } from "./undo";
 /** What a task removed from the queue rejects with. */
 export const CANCELLED_BEFORE_START = "Cancelled before it started. Nothing was changed.";
 
+/**
+ * How long before the relay stops waiting an untracked editing call still in the queue gives up.
+ * The relay would otherwise time out, and the call would run later as a duplicate of a retry.
+ */
+export const QUEUE_GIVE_UP_MARGIN_MS = 10_000;
+
+/** The task a waiting one is stuck behind. */
+export interface Blocker {
+  requestId: string;
+  type: string;
+}
+
+/** What an untracked call that gave up in the queue rejects with. */
+export const notRunMessage = (blocker: Blocker, waitedMs: number): string =>
+  `Not run: it waited behind job ${blocker.requestId} (${blocker.type}) for ${Math.round(
+    waitedMs / 1000
+  )} s and never started. Nothing was changed. Retry once that job finishes (get_job).`;
+
+/** The clock and timers the queue uses; tests pass fakes. */
+export interface QueueTimers {
+  set(fn: () => void, ms: number): unknown;
+  clear(handle: unknown): void;
+  now(): number;
+}
+
+const REAL_TIMERS: QueueTimers = {
+  set: (fn, ms) => setTimeout(fn, ms),
+  clear: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
+  now: () => Date.now(),
+};
+
+export interface RunOptions {
+  /**
+   * How long the relay waits for this call. A waiting task still queued
+   * QUEUE_GIVE_UP_MARGIN_MS before then is dropped and rejects with `notRunMessage`.
+   */
+  waitBudgetMs?: number;
+}
+
 interface Waiting {
   requestId: string;
+  type: string;
   start: () => void;
   reject: (err: Error) => void;
+  /** The give-up timer, for a call with a wait budget. */
+  giveUp?: unknown;
 }
 
 /**
@@ -15,34 +57,52 @@ interface Waiting {
  * waiting task's position (1 = next) as it joins and as it moves up, and 0 when it starts.
  */
 export class EditQueue {
-  private busy = false;
+  /** The editing task running now. */
+  private current: Blocker | undefined;
   private readonly waiting: Waiting[] = [];
 
-  constructor(private readonly onQueued: (requestId: string, position: number) => void) {}
+  constructor(
+    private readonly onQueued: (requestId: string, position: number) => void,
+    private readonly timers: QueueTimers = REAL_TIMERS
+  ) {}
 
   get length(): number {
     return this.waiting.length;
   }
 
-  run<T>(requestId: string, type: string, task: () => Promise<T>): Promise<T> {
+  run<T>(
+    requestId: string,
+    type: string,
+    task: () => Promise<T>,
+    options: RunOptions = {}
+  ): Promise<T> {
     if (!isEditingRequest(type)) return Promise.resolve().then(task);
     return new Promise<T>((resolve, reject) => {
       const start = (): void => {
-        this.busy = true;
+        this.current = { requestId, type };
         // `then(task)` turns a synchronous throw into a rejection, so the queue always moves on.
         Promise.resolve()
           .then(task)
           .then(resolve, reject)
           .finally(() => {
-            this.busy = false;
+            this.current = undefined;
             this.next();
           });
       };
-      if (!this.busy && this.waiting.length === 0) {
+      if (!this.current && this.waiting.length === 0) {
         start();
         return;
       }
-      this.waiting.push({ requestId, start, reject });
+      const waiting: Waiting = { requestId, type, start, reject };
+      const budget = options.waitBudgetMs;
+      if (typeof budget === "number" && Number.isFinite(budget)) {
+        const joinedAt = this.timers.now();
+        waiting.giveUp = this.timers.set(
+          () => this.giveUp(waiting, joinedAt),
+          Math.max(0, budget - QUEUE_GIVE_UP_MARGIN_MS)
+        );
+      }
+      this.waiting.push(waiting);
       this.onQueued(requestId, this.waiting.length);
     });
   }
@@ -51,15 +111,30 @@ export class EditQueue {
   remove(requestId: string): boolean {
     const index = this.waiting.findIndex((w) => w.requestId === requestId);
     if (index < 0) return false;
-    const [removed] = this.waiting.splice(index, 1);
-    removed.reject(new Error(CANCELLED_BEFORE_START));
-    this.report(index);
+    this.drop(index, new Error(CANCELLED_BEFORE_START));
     return true;
+  }
+
+  /** A call whose wait budget is nearly spent never starts: the relay is about to give up. */
+  private giveUp(waiting: Waiting, joinedAt: number): void {
+    const index = this.waiting.indexOf(waiting);
+    if (index < 0) return;
+    // A task is always running while others wait; the fallback only keeps the types honest.
+    const blocker = this.current ?? { requestId: "unknown", type: "an editing call" };
+    this.drop(index, new Error(notRunMessage(blocker, this.timers.now() - joinedAt)));
+  }
+
+  private drop(index: number, err: Error): void {
+    const [removed] = this.waiting.splice(index, 1);
+    if (removed.giveUp !== undefined) this.timers.clear(removed.giveUp);
+    removed.reject(err);
+    this.report(index);
   }
 
   private next(): void {
     const head = this.waiting.shift();
     if (!head) return;
+    if (head.giveUp !== undefined) this.timers.clear(head.giveUp);
     this.onQueued(head.requestId, 0);
     this.report(0);
     head.start();

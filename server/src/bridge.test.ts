@@ -453,6 +453,34 @@ describe("timeout message", () => {
     expect(other).not.toContain("req-101010-8");
   });
 
+  test("says the call may have waited in the plugin's queue behind a running job", () => {
+    expect(timeoutMessage("create_frame", "req-1")).toContain(
+      "waited in the plugin's queue behind a running job"
+    );
+  });
+
+  test("each request carries the relay's wait budget", async () => {
+    const target = await connect("target");
+    const bridge = leader.getBridge();
+    const plain = nextRequest(target);
+    await bridge.sendWithParams("create_frame", undefined, { name: "a" }, "target");
+    expect((await plain).waitBudgetMs).toBe(REQUEST_TIMEOUT_MS);
+    const short = nextRequest(target);
+    await bridge.sendWithParams(
+      "get_node",
+      ["1:1"],
+      undefined,
+      "target",
+      undefined,
+      { kind: "local" },
+      10_000
+    );
+    expect((await short).waitBudgetMs).toBe(10_000);
+    const tracked = nextRequest(target);
+    await bridge.sendWithParams("run_script", undefined, { code: "1" }, "target");
+    expect((await tracked).waitBudgetMs).toBe(WAIT_LIMIT_MS);
+  });
+
   test("a timed-out call rejects with timeoutMessage", async () => {
     const target = await connect("target");
     const received = new Promise<BridgeRequest>((resolve) =>

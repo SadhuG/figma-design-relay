@@ -28,7 +28,8 @@ export const REQUEST_TIMEOUT_MS = 180_000;
 export function timeoutMessage(requestType: string, requestId: string): string {
   const id = requestType === "run_script" ? ` Request id: ${requestId}.` : "";
   return (
-    "Request timed out (3 minutes). Figma may still be running it, and its edits may continue " +
+    "Request timed out (3 minutes). It may have waited in the plugin's queue behind a running " +
+    "job (get_job lists them), or Figma may still be running it, and its edits may continue " +
     "to appear. Do not re-run the same call blindly: inspect the result first (the ids you " +
     "planned to create, or the page) before retrying." +
     id
@@ -1041,43 +1042,42 @@ ${notice}`);
       if (params && Object.keys(params).length > 0) {
         request.params = params;
       }
+      const waitMs = tracked ? this.waitLimitMs : (timeoutMs ?? REQUEST_TIMEOUT_MS);
+      request.waitBudgetMs = waitMs;
 
-      const timeout = setTimeout(
-        () => {
-          if (!tracked) {
-            this.pending.delete(requestId);
-            // A cancel waits on the script's next await, not on a 3-minute call: say that.
-            reject(
-              new Error(
-                requestType === "cancel_job"
-                  ? CANCEL_BUSY_MESSAGE
-                  : timeoutMessage(requestType, requestId)
-              )
-            );
-            return;
-          }
-          // The pending entry stays: the plugin's late answer settles the job.
-          if (answered) return;
-          answered = true;
-          resolveLogged({
-            type: requestType,
-            requestId,
-            data: {
-              ...(() => {
-                const now = this.jobs.get(requestId);
-                return now?.state === "queued"
-                  ? { state: "queued", queuePosition: now.progress?.queuePosition }
-                  : { state: "running" };
-              })(),
-              jobId: requestId,
-              elapsedMs: Date.now() - startedAt,
-              message: `Still running in Figma as job ${requestId}. Call get_job with this jobId before changing these layers or re-running.`,
-              ...(this.jobs.get(requestId)?.cancelRequested ? { cancelRequested: true } : {}),
-            },
-          });
-        },
-        tracked ? this.waitLimitMs : (timeoutMs ?? REQUEST_TIMEOUT_MS)
-      );
+      const timeout = setTimeout(() => {
+        if (!tracked) {
+          this.pending.delete(requestId);
+          // A cancel waits on the script's next await, not on a 3-minute call: say that.
+          reject(
+            new Error(
+              requestType === "cancel_job"
+                ? CANCEL_BUSY_MESSAGE
+                : timeoutMessage(requestType, requestId)
+            )
+          );
+          return;
+        }
+        // The pending entry stays: the plugin's late answer settles the job.
+        if (answered) return;
+        answered = true;
+        resolveLogged({
+          type: requestType,
+          requestId,
+          data: {
+            ...(() => {
+              const now = this.jobs.get(requestId);
+              return now?.state === "queued"
+                ? { state: "queued", queuePosition: now.progress?.queuePosition }
+                : { state: "running" };
+            })(),
+            jobId: requestId,
+            elapsedMs: Date.now() - startedAt,
+            message: `Still running in Figma as job ${requestId}. Call get_job with this jobId before changing these layers or re-running.`,
+            ...(this.jobs.get(requestId)?.cancelRequested ? { cancelRequested: true } : {}),
+          },
+        });
+      }, waitMs);
 
       const entryPending: PendingRequest = {
         resolve,
