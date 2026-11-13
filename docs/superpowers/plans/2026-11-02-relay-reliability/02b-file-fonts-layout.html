@@ -1284,6 +1284,11 @@ server/src/bridge.test.ts"
                       A 1440×9000 frame returns readable tiles; no reply exceeds the call budget.
                     </li>
                     <li>
+                      A 1440×25000 frame reaches the 40 MP cap: confirm the real export matches the
+                      plan and nothing is cropped.
+                    </li>
+                    <li>A wide FigJam board returns grid tiles.</li>
+                    <li>
                       Reconnect, then restart Figma: the key is unchanged. Duplicate the file: both
                       connect with distinct keys.
                     </li>

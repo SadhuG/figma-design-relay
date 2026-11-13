@@ -1170,6 +1170,13 @@ server/dashboard/render.test.ts"
                   string; startedAt: number }&gt; }</code
                 >.
               </li>
+              <li>
+                From 2b: a newcomer whose key is already live is held for up to
+                <code>REKEY_PROBE_MS</code> (2 s) while the bridge probes the old socket, and it has
+                no message listener during that time. Frames sent on open, such as
+                <code>relay-hello</code>, must be buffered by the bridge until the probe settles, or
+                the panel must send <code>relay-hello</code> again once the connection is accepted.
+              </li>
             </ul>
             <ul>
               <li class="step">
@@ -1180,6 +1187,7 @@ server/dashboard/render.test.ts"
                     <li>
                       <code>closing the socket marks its running jobs lost within one tick</code>.
                     </li>
+                    <li><code>a relay-hello sent during the rekey probe is not lost</code>.</li>
                     <li>
                       <code>relay-hello re-attaches a lost job and its late answer settles it</code
                       >.

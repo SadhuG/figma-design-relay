@@ -1170,8 +1170,8 @@
                     Plugin request types <code>run_script</code>, <code>import_html_layers</code>,
                     <code>render_diagram</code> (what <code>generate_diagram</code> sends) and
                     <code>search_design_system</code>. <code>save_screenshots</code> stays
-                    untracked: it fans out into per-node <code>get_screenshot</code> calls that each
-                    fit.
+                    untracked: it fans out into per-node <code>get_screenshot</code> calls that keep
+                    full resolution and do not send <code>fit</code>.
                   </td>
                 </tr>
                 <tr>

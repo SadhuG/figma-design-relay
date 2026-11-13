@@ -914,21 +914,42 @@ server/src/screenshot-result.test.ts"
                 <code>MAX_SOURCE_PIXELS</code>) and <code>export const MIN_TILED_SCALE = 0.5</code>.
               </li>
               <li>
-                Rule: when <code>height &gt; 3 * width</code>, scale =
-                <code
-                  >min(requested, maxSidePx / width, sqrt(MAX_TILED_PIXELS / (width *
-                  height)))</code
-                >
-                and tiles are full-width bands <code>maxSidePx</code> pixels tall, the last one
-                shorter. If that scale is below <code>MIN_TILED_SCALE</code>,
-                <code>planTiles</code> throws
-                <code
-                  >This frame is &lt;w&gt;×&lt;h&gt;. Even at half size it is over 40 million
-                  pixels, too large to cut into tiles. Screenshot a child frame or section
-                  instead.</code
-                >
-                Otherwise one tile at <code>fitScale</code> =
-                <code>min(requested, maxSidePx / max(width, height))</code>.
+                Rule (tiled exports never go above scale 1, R9):
+                <ul>
+                  <li>
+                    When <code>height &gt; 3 * width</code>, scale =
+                    <code
+                      >min(requested, 1, maxSidePx / width, sqrt(MAX_TILED_PIXELS / (width *
+                      height)))</code
+                    >
+                    and tiles are full-width bands <code>maxSidePx</code> pixels tall, the last one
+                    shorter.
+                  </li>
+                  <li>
+                    Otherwise, when <code>maxSidePx / max(width, height) &lt; 0.5</code> (a single
+                    image would drop under half size, R10), scale =
+                    <code>min(requested, 0.5, sqrt(MAX_TILED_PIXELS / (width * height)))</code> and
+                    tiles are a row-major grid of cells at most <code>maxSidePx</code> on each side.
+                  </li>
+                  <li>
+                    In both, if the 40 MP cap alone forces the scale below
+                    <code>MIN_TILED_SCALE</code>, <code>planTiles</code> throws
+                    <code
+                      >This frame is &lt;w&gt;×&lt;h&gt;. Even at half size it is over 40 million
+                      pixels, too large to cut into tiles. Screenshot a child frame or section
+                      instead.</code
+                    >
+                    (the plugin names the node instead of &quot;This frame&quot;).
+                  </li>
+                  <li>
+                    Otherwise one tile at <code>fitScale</code> =
+                    <code>min(requested, maxSidePx / max(width, height))</code>.
+                  </li>
+                  <li>
+                    The per-call budget on the server counts raw image bytes (6,000,000), like the
+                    per-image one.
+                  </li>
+                </ul>
               </li>
             </ul>
             <ul>
@@ -941,7 +962,7 @@ server/src/screenshot-result.test.ts"
                     <li><code>1440×900 at 2 drops to 2000/1440</code>.</li>
                     <li>
                       <code
-                        >1440×9000 at 2 tiles into ceil(9000 * s / 2000) bands covering every pixel
+                        >1440×9000 at 2 tiles at scale 1 into five bands covering every pixel
                         once</code
                       >.
                     </li>
@@ -956,6 +977,9 @@ server/src/screenshot-result.test.ts"
                       >.
                     </li>
                     <li><code>1440×120000 is refused with the child-frame step</code>.</li>
+                    <li><code>20000×2000 board tiles as a grid at 0.5</code>.</li>
+                    <li><code>grid tiles cover every pixel once in reading order</code>.</li>
+                    <li><code>a 1440×900 frame stays one image</code>.</li>
                   </ul>
                 </div>
               </li>
