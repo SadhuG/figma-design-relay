@@ -3,11 +3,13 @@ import { Leader } from "./leader.js";
 import { Node } from "./node.js";
 import { REQUEST_TIMEOUT_MS, connectionDecision, matchFile, timeoutMessage } from "./bridge.js";
 import { Follower } from "./follower.js";
+import net from "node:net";
 import { WebSocket } from "ws";
 import type { BridgeRequest } from "./types.js";
 
 let leader: Leader;
 let sockets: WebSocket[];
+const silent: net.Socket[] = [];
 beforeEach(async () => {
   sockets = [];
   leader = new Leader(0);
@@ -15,6 +17,7 @@ beforeEach(async () => {
 });
 afterEach(() => {
   sockets.forEach((socket) => socket.terminate());
+  silent.splice(0).forEach((socket) => socket.destroy());
   leader.stop();
 });
 
@@ -658,4 +661,92 @@ describe("duplicate file keys", () => {
       { fileKey: "k", fileName: "Unknown", durable: false },
     ]);
   });
+});
+
+/** A hand-rolled client that completes the handshake, then never answers a ping. */
+async function connectSilent(query: string): Promise<net.Socket> {
+  const socket = net.connect(leader.address()!.port, "127.0.0.1");
+  await new Promise<void>((resolve, reject) => {
+    socket.once("connect", resolve);
+    socket.once("error", reject);
+  });
+  const request = [
+    `GET /ws?${query} HTTP/1.1`,
+    "Host: 127.0.0.1",
+    "Upgrade: websocket",
+    "Connection: Upgrade",
+    "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==",
+    "Sec-WebSocket-Version: 13",
+    "",
+    "",
+  ].join("\r\n");
+  socket.write(request);
+  await new Promise<void>((resolve) => socket.once("data", () => resolve()));
+  // The 101 can arrive a tick before the bridge lists the socket.
+  while (leader.getBridge().listConnectedFiles().length === 0) {
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  // Swallow later frames (the ping) without replying.
+  socket.on("data", () => {});
+  silent.push(socket);
+  return socket;
+}
+
+describe("the rekey probe", () => {
+  const open = (socket: WebSocket) =>
+    new Promise<void>((resolve, reject) => {
+      socket.once("open", resolve);
+      socket.once("error", reject);
+    });
+
+  test("a relaunch whose old socket no longer answers keeps the key", async () => {
+    const old = await connectSilent("fileKey=dup&fileName=A&session=s1&durable=1");
+    const received: string[] = [];
+    const fresh = new WebSocket(
+      `ws://127.0.0.1:${leader.address()!.port}/ws?fileKey=dup&fileName=A&session=s2&durable=1`
+    );
+    sockets.push(fresh);
+    fresh.on("message", (data) => received.push(data.toString()));
+    await open(fresh);
+    // Held while probing: the old entry is still the listed one.
+    expect(leader.getBridge().listConnectedFiles()[0]?.fileKey).toBe("dup");
+    await new Promise<void>((resolve) => old.once("close", () => resolve()));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(received).toEqual([]);
+    expect(fresh.readyState).toBe(WebSocket.OPEN);
+    const target = new Promise<string>((resolve) =>
+      fresh.once("message", (data) => resolve(data.toString()))
+    );
+    const result = leader.getBridge().send("get_node", ["1:1"], "dup");
+    const request = JSON.parse(await target);
+    fresh.send(JSON.stringify({ ...request, data: "ok" }));
+    expect((await result).data).toBe("ok");
+  }, 10_000);
+
+  test("a live duplicate that answers the probe is re-keyed", async () => {
+    const first = await connectWith("fileKey=dup&fileName=A&session=s1&durable=1");
+    const second = await connectWith("fileKey=dup&fileName=B&session=s2&durable=1");
+    const message = await new Promise<string>((resolve) =>
+      second.once("message", (data) => resolve(data.toString()))
+    );
+    expect(JSON.parse(message)).toEqual({ type: "relay-rekey" });
+    expect(first.readyState).toBe(WebSocket.OPEN);
+    expect(
+      leader
+        .getBridge()
+        .listConnectedFiles()
+        .map((f) => f.fileName)
+    ).toEqual(["A"]);
+  });
+
+  test("a newcomer that closes during the probe is dropped quietly", async () => {
+    const old = await connectSilent("fileKey=dup&fileName=A&session=s1");
+    const fresh = await connectWith("fileKey=dup&fileName=B&session=s2");
+    fresh.close();
+    await new Promise<void>((resolve) => fresh.once("close", () => resolve()));
+    await new Promise<void>((resolve) => old.once("close", () => resolve()));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    // The dead old socket went; the departed newcomer was never listed.
+    expect(leader.getBridge().listConnectedFiles()).toEqual([]);
+  }, 10_000);
 });

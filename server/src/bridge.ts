@@ -70,6 +70,34 @@ export function connectionDecision(
   return "rekey";
 }
 
+/** How long a possible duplicate's existing socket gets to answer before it counts as dead. */
+export const REKEY_PROBE_MS = 2000;
+
+/** Ping a socket: true if it pongs or sends anything in time, false if it closes or stays silent. */
+function probeAlive(ws: WebSocket, timeoutMs: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    if (ws.readyState !== WebSocket.OPEN) return resolve(false);
+    const finish = (alive: boolean) => {
+      clearTimeout(timer);
+      ws.off("pong", onAlive);
+      ws.off("message", onAlive);
+      ws.off("close", onDead);
+      resolve(alive);
+    };
+    const onAlive = () => finish(true);
+    const onDead = () => finish(false);
+    const timer = setTimeout(onDead, timeoutMs);
+    ws.on("pong", onAlive);
+    ws.on("message", onAlive);
+    ws.on("close", onDead);
+    try {
+      ws.ping();
+    } catch {
+      finish(false);
+    }
+  });
+}
+
 export class Bridge {
   private wss: WebSocketServer;
   private connections = new Map<string, ConnectionEntry>();
@@ -157,10 +185,29 @@ export class Bridge {
           ? "replace"
           : "accept";
     if (decision === "rekey") {
-      // A second copy of the file is open right now. Tell it to take another key before it is
-      // listed; the copy already connected keeps its socket.
-      console.error(`Duplicate file key, asking the newcomer to re-key: ${fileName} (${fileKey})`);
-      ws.send(JSON.stringify({ type: "relay-rekey" }), () => ws.close());
+      // A relaunch can reach us before the old socket's close does, so probe first. The newcomer
+      // is held, unlisted, while the old socket answers or times out.
+      const old = existing!;
+      ws.on("error", () => {});
+      void probeAlive(old.ws, REKEY_PROBE_MS).then((alive) => {
+        if (!alive) {
+          // The old socket is dead, whether or not the newcomer is still here to take its key.
+          if (this.connections.get(fileKey) === old) this.connections.delete(fileKey);
+          old.ws.terminate();
+        }
+        if (ws.readyState !== WebSocket.OPEN) return; // The newcomer gave up meanwhile.
+        if (alive) {
+          // A second copy of the file is open right now. Tell it to take another key; the copy
+          // already connected keeps its socket.
+          console.error(
+            `Duplicate file key, asking the newcomer to re-key: ${fileName} (${fileKey})`
+          );
+          ws.send(JSON.stringify({ type: "relay-rekey" }), () => ws.close());
+          return;
+        }
+        // The newcomer is a relaunch and keeps the key.
+        this.handleConnection(ws, fileKey, fileName, editorType, wantsStatus, versions);
+      });
       return;
     }
     // Replace existing connection for the same file
