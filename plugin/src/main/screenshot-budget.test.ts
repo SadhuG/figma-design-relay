@@ -59,12 +59,10 @@ describe("planTiles", () => {
   test("a small requested scale on a tall frame is honoured", () => {
     const { scale, tiles } = planTiles(1440, 9000, 0.25, DEFAULT_BUDGET);
     expect(scale).toBe(0.25);
-    expect(tiles).toEqual(
-      [{ x: 0, y: 0, width: 360, height: 2250 }].flatMap(() => [
-        { x: 0, y: 0, width: 360, height: 2000 },
-        { x: 0, y: 2000, width: 360, height: 250 },
-      ])
-    );
+    expect(tiles).toEqual([
+      { x: 0, y: 0, width: 360, height: 2000 },
+      { x: 0, y: 2000, width: 360, height: 250 },
+    ]);
   });
 
   test("the rounding loop keeps a borderline frame within 40 million pixels", () => {
