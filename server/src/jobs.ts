@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { BridgeResponse } from "./types.js";
 
 export type JobState =
@@ -62,6 +63,33 @@ export function jobPreview(tool: string, params: unknown): string {
   return tool;
 }
 
+function sortKeys(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(sortKeys);
+  if (value && typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    for (const key of Object.keys(value).sort()) {
+      out[key] = sortKeys((value as Record<string, unknown>)[key]);
+    }
+    return out;
+  }
+  return value;
+}
+
+/**
+ * SHA-256 hex of the canonical JSON (keys sorted at every depth) of a call's params without
+ * `requestKey`, plus its node ids when it has any. Two calls with the same hash are the same call.
+ */
+export function canonicalParamsHash(
+  params: Record<string, unknown> | undefined,
+  nodeIds?: string[]
+): string {
+  const { requestKey: _requestKey, ...rest } = params ?? {};
+  const canonical = JSON.stringify(
+    sortKeys({ params: rest, ...(nodeIds?.length ? { nodeIds } : {}) })
+  );
+  return createHash("sha256").update(canonical).digest("hex");
+}
+
 const FINISHED: ReadonlySet<JobState> = new Set(["done", "failed", "cancelled", "lost", "expired"]);
 
 interface Waiter {
@@ -106,13 +134,14 @@ export class JobStore {
     return record ? this.view(record) : undefined;
   }
 
+  /** The newest job of the file with this key: an older one may be an expired tombstone. */
   findByKey(fileKey: string, requestKey: string): JobRecord | undefined {
+    let found: JobRecord | undefined;
+    // Map iterates in insertion order, so the last match is the newest.
     for (const record of this.jobs.values()) {
-      if (record.fileKey === fileKey && record.requestKey === requestKey) {
-        return this.view(record);
-      }
+      if (record.fileKey === fileKey && record.requestKey === requestKey) found = record;
     }
-    return undefined;
+    return found ? this.view(found) : undefined;
   }
 
   list(fileKey?: string): JobSummary[] {

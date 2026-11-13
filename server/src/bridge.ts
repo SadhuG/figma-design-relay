@@ -4,7 +4,15 @@ import type { Duplex } from "node:stream";
 import { EDITOR_TYPES } from "./types.js";
 import { ActivityLog } from "./activity.js";
 import type { CallOrigin } from "./activity.js";
-import { HARD_CEILING_MS, JOB_TRACKED_TOOLS, JobStore, WAIT_LIMIT_MS, jobPreview } from "./jobs.js";
+import {
+  HARD_CEILING_MS,
+  JOB_TRACKED_TOOLS,
+  JobStore,
+  WAIT_LIMIT_MS,
+  canonicalParamsHash,
+  jobPreview,
+} from "./jobs.js";
+import type { JobRecord } from "./jobs.js";
 import { randomBytes } from "node:crypto";
 import type { BridgeRequest, BridgeResponse, ConnectedFile, EditorType } from "./types.js";
 
@@ -107,6 +115,42 @@ function probeAlive(ws: WebSocket, timeoutMs: number): Promise<boolean> {
 export const LOCAL_TOOLS: ReadonlySet<string> = new Set(["list_files", "get_job", "cancel_job"]);
 
 const LOST_REASON = "unknown to this relay — it may have restarted";
+
+/** Wrap a stored answer so the caller can tell it from a fresh run. */
+function markDuplicate(data: unknown): Record<string, unknown> {
+  return data && typeof data === "object" && !Array.isArray(data)
+    ? { ...(data as Record<string, unknown>), duplicate: true }
+    : { duplicate: true, data };
+}
+
+/** The answer a repeated requestKey gets: the first job's current answer, marked duplicate. */
+function duplicateAnswer(tool: string, job: JobRecord): BridgeResponse {
+  const requestId = job.jobId;
+  if (job.state === "done") {
+    return { type: tool, requestId, data: markDuplicate(job.response?.data) };
+  }
+  if (job.state === "failed" || job.state === "cancelled" || job.state === "lost") {
+    const why = job.response?.error ?? job.reason ?? `the job ${job.state}`;
+    return {
+      type: tool,
+      requestId,
+      error: `${why}
+
+This was a duplicate call: requestKey "${job.requestKey}" matched job ${job.jobId}, which ${job.state}. Nothing was sent to Figma. Use a new requestKey to run it again.`,
+    };
+  }
+  return {
+    type: tool,
+    requestId,
+    data: {
+      state: job.state === "stalled" ? "running" : job.state,
+      jobId: job.jobId,
+      elapsedMs: Date.now() - (job.startedAt ?? job.createdAt),
+      message: `Still running in Figma as job ${job.jobId}. Call get_job with this jobId before changing these layers or re-running.`,
+      duplicate: true,
+    },
+  };
+}
 
 export class Bridge {
   private wss: WebSocketServer;
@@ -513,6 +557,33 @@ ${notice}`);
       };
       const conn = entry.ws;
 
+      // A tracked call that repeats a requestKey is answered from its first job, never re-sent.
+      const requestKey =
+        JOB_TRACKED_TOOLS.has(requestType) && typeof params?.requestKey === "string"
+          ? params.requestKey
+          : undefined;
+      const paramsHash = requestKey === undefined ? "" : canonicalParamsHash(params, nodeIds);
+      if (requestKey !== undefined) {
+        const existing = this.jobs.findByKey(entry.fileKey, requestKey);
+        if (existing && existing.state !== "expired") {
+          if (existing.paramsHash !== paramsHash) {
+            resolveLogged({
+              type: requestType,
+              requestId: existing.jobId,
+              error: `requestKey "${requestKey}" was already used for job ${existing.jobId} with different parameters. Use a new requestKey for a different call, or call get_job with jobId ${existing.jobId}.`,
+            });
+          } else {
+            resolveLogged(duplicateAnswer(requestType, existing));
+          }
+          return;
+        }
+      }
+      // The key is the relay's own: the plugin never needs it.
+      if (requestKey !== undefined) {
+        const { requestKey: _own, ...forwarded } = params!;
+        params = forwarded;
+      }
+
       if (conn.readyState !== WebSocket.OPEN) {
         rejectLogged(new Error("Plugin not connected"));
         return;
@@ -533,7 +604,8 @@ ${notice}`);
           fileKey: entry.fileKey,
           fileName: entry.fileName,
           ...(agent ? { agent } : {}),
-          paramsHash: "",
+          ...(requestKey === undefined ? {} : { requestKey }),
+          paramsHash,
           preview: jobPreview(requestType, params),
         });
       }

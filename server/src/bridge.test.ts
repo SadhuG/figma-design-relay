@@ -1146,3 +1146,147 @@ describe("get_job", () => {
     expect([...LOCAL_TOOLS].sort()).toEqual(["cancel_job", "get_job", "list_files"]);
   });
 });
+
+describe("requestKey", () => {
+  function nextFrame(socket: WebSocket): Promise<BridgeRequest> {
+    return new Promise((resolve) =>
+      socket.once("message", (data) => resolve(JSON.parse(data.toString())))
+    );
+  }
+
+  /** Collects every frame the socket receives from now on. */
+  function countFrames(socket: WebSocket): { frames: BridgeRequest[] } {
+    const seen = { frames: [] as BridgeRequest[] };
+    socket.on("message", (data) => seen.frames.push(JSON.parse(data.toString())));
+    return seen;
+  }
+
+  const settleLater = () => new Promise<void>((resolve) => setTimeout(resolve, 30));
+  const run = (code: string, key: string | undefined, fileKey = "target") =>
+    leader
+      .getBridge()
+      .sendWithParams(
+        "run_script",
+        undefined,
+        key === undefined ? { code } : { code, requestKey: key },
+        fileKey
+      );
+
+  test("same key and params returns the existing job with duplicate: true and sends nothing to the plugin", async () => {
+    const target = await connect("target");
+    const first = nextFrame(target);
+    const p1 = run("1", "k");
+    const request = await first;
+    // The plugin never sees the relay's own key.
+    expect(request.params).toEqual({ code: "1" });
+    target.send(
+      JSON.stringify({ type: "run_script", requestId: request.requestId, data: { ok: true } })
+    );
+    await p1;
+    const seen = countFrames(target);
+    const dup = await leader
+      .getBridge()
+      .sendWithParams("run_script", undefined, { requestKey: "k", code: "1" }, "target");
+    await settleLater();
+    expect(seen.frames).toHaveLength(0);
+    expect(dup.error).toBeUndefined();
+    expect(dup.data).toEqual({ ok: true, duplicate: true });
+    expect(leader.getBridge().jobs.list("target")).toHaveLength(1);
+  });
+
+  test("a duplicate of a running job answers the running shape with duplicate: true", async () => {
+    const target = await connect("target");
+    const first = nextFrame(target);
+    await withManualTimers(async (fire) => {
+      const p1 = run("1", "k");
+      const request = await first;
+      fire(WAIT_LIMIT_MS);
+      await p1;
+      const dup = await run("1", "k");
+      expect(dup.data).toMatchObject({
+        state: "running",
+        jobId: request.requestId,
+        duplicate: true,
+      });
+      expect((dup.data as { message: string }).message).toContain(request.requestId);
+      expect(leader.getBridge().jobs.list("target")).toHaveLength(1);
+    });
+  });
+
+  test("a duplicate of a failed job still reads as an error", async () => {
+    const target = await connect("target");
+    const first = nextFrame(target);
+    const p1 = run("1", "k");
+    const request = await first;
+    target.send(
+      JSON.stringify({ type: "run_script", requestId: request.requestId, error: "boom" })
+    );
+    await p1;
+    const dup = await run("1", "k");
+    expect(dup.error).toContain("boom");
+    expect(dup.error).toContain("duplicate");
+    expect(dup.error).toContain(request.requestId);
+  });
+
+  test("same key with different code is refused", async () => {
+    const target = await connect("target");
+    const first = nextFrame(target);
+    void run("1", "k").catch(() => {});
+    const request = await first;
+    const seen = countFrames(target);
+    const refused = await run("2", "k");
+    await settleLater();
+    expect(seen.frames).toHaveLength(0);
+    expect(refused.error).toBe(
+      `requestKey "k" was already used for job ${request.requestId} with different parameters. Use a new requestKey for a different call, or call get_job with jobId ${request.requestId}.`
+    );
+  });
+
+  test("expired key runs again", async () => {
+    const target = await connect("target");
+    const bridge = leader.getBridge();
+    const first = nextFrame(target);
+    const p1 = run("1", "k");
+    const r1 = await first;
+    target.send(JSON.stringify({ type: "run_script", requestId: r1.requestId, data: "one" }));
+    await p1;
+    // Turn the finished job into a tombstone, as the sweep does.
+    const record = (bridge.jobs as any).jobs.get(r1.requestId);
+    record.state = "expired";
+    delete record.response;
+    const second = nextFrame(target);
+    const p2 = run("1", "k");
+    const r2 = await second;
+    expect(r2.requestId).not.toBe(r1.requestId);
+    target.send(JSON.stringify({ type: "run_script", requestId: r2.requestId, data: "two" }));
+    expect((await p2).data).toBe("two");
+    // The new job now owns the key.
+    const seen = countFrames(target);
+    const dup = await run("1", "k");
+    expect(dup.data).toEqual({ duplicate: true, data: "two" });
+    expect(seen.frames).toHaveLength(0);
+  });
+
+  test("keys are per file", async () => {
+    const a = await connect("file-a");
+    const b = await connect("file-b");
+    const fa = nextFrame(a);
+    const fb = nextFrame(b);
+    void run("1", "k", "file-a").catch(() => {});
+    void run("1", "k", "file-b").catch(() => {});
+    const ra = await fa;
+    const rb = await fb;
+    expect(ra.requestId).not.toBe(rb.requestId);
+  });
+
+  test("a call without a key never matches another", async () => {
+    const target = await connect("target");
+    const first = nextFrame(target);
+    void run("1", undefined).catch(() => {});
+    await first;
+    const second = nextFrame(target);
+    void run("1", undefined).catch(() => {});
+    await second;
+    expect(leader.getBridge().jobs.list("target")).toHaveLength(2);
+  });
+});

@@ -92,6 +92,15 @@ const fileKeyField = z
     "The fileKey of the Figma file to query. Required when multiple files are connected. Use list_files to see connected files."
   );
 
+const requestKeyField = z
+  .string()
+  .min(1)
+  .max(128)
+  .optional()
+  .describe(
+    "A key you choose for this call. Repeating the same key with the same parameters returns the first call's answer (marked duplicate: true) without running it again."
+  );
+
 /** Wire-free `fields` filter shared by the JSON read tools; the server applies it after the reply. */
 const fieldsListSchema = z
   .array(
@@ -976,6 +985,7 @@ export const importHtmlLayersInput = z.object({
     ),
   x: z.number().optional().describe("Optional x position of the wrapper frame"),
   y: z.number().optional().describe("Optional y position of the wrapper frame"),
+  requestKey: requestKeyField,
   fileKey: fileKeyField,
 });
 
@@ -1419,6 +1429,7 @@ export const toolInputSchemas = {
       .describe(
         "With fonts: run the script even if some fail to load; the result then carries fontWarnings."
       ),
+    requestKey: requestKeyField,
     fileKey: fileKeyField,
   }),
 
@@ -1572,6 +1583,7 @@ export const toolInputSchemas = {
       .describe(
         "Only search these open files, by name (as list_files shows it, ignoring case) or fileKey. Omit to search every open design file. When many files are open, check their names with list_files and pass only the relevant ones. Cannot be combined with fileKey."
       ),
+    requestKey: requestKeyField,
     fileKey: fileKeyField,
   }),
 
@@ -1588,6 +1600,7 @@ export const toolInputSchemas = {
       .describe(
         "Mermaid source. Supported: flowchart (or graph), sequenceDiagram, erDiagram, stateDiagram-v2 — see the tool description for the exact subset."
       ),
+    requestKey: requestKeyField,
     fileKey: fileKeyField,
   }),
 

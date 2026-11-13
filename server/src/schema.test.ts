@@ -694,3 +694,23 @@ describe("get_job input", () => {
     expect(toolInputSchemas.get_job.safeParse({ waitMs: -1 }).success).toBe(false);
   });
 });
+
+describe("requestKey", () => {
+  test.each(["run_script", "import_html_layers", "generate_diagram", "search_design_system"])(
+    "%s accepts a requestKey and rejects an empty or oversized one",
+    (tool) => {
+      const shape = (toolInputSchemas as Record<string, { shape: Record<string, any> }>)[tool]
+        .shape;
+      expect(shape.requestKey.safeParse("k").success).toBe(true);
+      expect(shape.requestKey.safeParse(undefined).success).toBe(true);
+      expect(shape.requestKey.safeParse("").success).toBe(false);
+      expect(shape.requestKey.safeParse("x".repeat(129)).success).toBe(false);
+    }
+  );
+
+  test("run_script requestKey survives the follower hop validation", () => {
+    const result = validateRpc("run_script", undefined, { code: "1", requestKey: "k" });
+    expect(result.error).toBeNull();
+    expect(result.params).toMatchObject({ code: "1", requestKey: "k" });
+  });
+});

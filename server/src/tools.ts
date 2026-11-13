@@ -110,6 +110,7 @@ RULES — violating these is the usual cause of confusing failures:
 - \`await\` every promise. An unawaited \`loadFontAsync\` or \`setCurrentPageAsync\` fails silently.
 - SCRIPTS ARE NOT ATOMIC. The Plugin API has no rollback, so a script that throws halfway leaves its earlier mutations in the file. On an error, read the message, inspect the current state, and clean up before retrying — do not blindly re-run.
 - Work incrementally: several small scripts that you validate between beat one large one.
+- Set a \`requestKey\` on any script that creates layers, so a re-sent script never runs twice.
 
 RESULT SHAPE: \`{ ok: true, value }\` on success, or \`{ ok: true, truncated: true, valuePreview }\` when the serialised value exceeds 200000 characters. Figma nodes in the returned value collapse to \`{ id, name, type }\`. Return ids, not whole node objects.
 
@@ -1192,9 +1193,14 @@ export function registerTools(
     "run_script",
     RUN_SCRIPT_DESCRIPTION,
     toolInputSchemas.run_script.shape,
-    async ({ code, fonts, fontsOptional, fileKey }): Promise<ToolResult> => {
+    async ({ code, fonts, fontsOptional, requestKey, fileKey }): Promise<ToolResult> => {
       return renderResponse(() =>
-        node.sendWithParams("run_script", undefined, { code, fonts, fontsOptional }, fileKey)
+        node.sendWithParams(
+          "run_script",
+          undefined,
+          { code, fonts, fontsOptional, requestKey },
+          fileKey
+        )
       );
     }
   );
@@ -1272,7 +1278,7 @@ export function registerTools(
     "search_design_system",
     "Search a NARROW slice of the design system — much narrower than Figma's own server: only components and component instances in the open design files (each file's current page, or every page with allPages: true), plus published variable collections. The Figma Plugin API cannot full-text search an organisation's published component libraries, so an empty result does NOT mean the component does not exist; retry with allPages: true, then ask the user to open the library file with the plugin and search there. Every open design file is searched at once unless files names some (by name or fileKey) — when many files are open, check their names with list_files and pass only the relevant ones; fileKey still searches exactly one file. FigJam boards and Slides decks are skipped. Each component appears once: fileKey and fileName say where the hit is, pointing at the original when an open file holds it, and alsoIn lists every other file it appears in with that file's node id. Each hit carries its kind, its key, and remote: true when it comes from a library. Only a remote hit's key is known to be importable with import_library_asset: a local component's key imports only if that component has been published, which the Plugin API cannot tell — in its own file, use its node id. Hits are ranked and capped at limit (default 50); total says how many matched when some were cut (when several files were searched it can be a lower bound, and the note then says 'at least'). files.searched and files.skipped say which files answered and why any did not; a file that failed does not fail the search. libraryError says why collections were skipped, and instanceError (instanceErrors, per file, when several were searched) why instances were skipped. allPages loads every page of every searched file first, which is slow on large files.",
     toolInputSchemas.search_design_system.shape,
-    async ({ query, limit, allPages, fileKey, files }): Promise<ToolResult> => {
+    async ({ query, limit, allPages, requestKey, fileKey, files }): Promise<ToolResult> => {
       try {
         const result = await searchAcrossFiles(
           {
@@ -1280,7 +1286,7 @@ export function registerTools(
             send: (params, key) =>
               node.sendWithParams("search_design_system", undefined, params, key),
           },
-          { query, limit, allPages, fileKey, files }
+          { query, limit, allPages, requestKey, fileKey, files }
         );
         return { content: [{ type: "text", text: JSON.stringify(result) }] };
       } catch (err) {
@@ -1350,7 +1356,7 @@ export function registerTools(
     "generate_diagram",
     "Render Mermaid source as a native, editable diagram on a FigJam board — shapes-with-text joined by connectors, placed to the right of the board's existing content. FigJam boards only; refused in design files and Slides. Narrower than Mermaid itself, by design: flowchart/graph (node shapes A[ ], A( ), A([ ]), A[[ ]], A[( )], A(( )), A{ }, A{{ }}, A[/ /], A[\\ \\], A[/ \\]; links -->, ---, -.->, ==>, --o, <-->, with -->|label| or -- label --> text; chains), sequenceDiagram (participant/actor [as Label], autonumber, messages ->>, -->>, ->, -->, -), --) — drawn with lifelines, one row per message), erDiagram (attribute blocks, relationships with crow's-foot cardinality) and stateDiagram-v2 ([*], transitions with labels, state \"…\" as X, X : description, <<choice>>, direction). Anything else — subgraphs, classDef/style, notes, loop/alt blocks, composite states, other diagram types — is refused with the line number and nothing is drawn; there is no approximate rendering. Limit 200 nodes and 400 edges per call. When multiple files are connected, specify fileKey.",
     toolInputSchemas.generate_diagram.shape,
-    async ({ mermaid, fileKey }): Promise<ToolResult> => {
+    async ({ mermaid, requestKey, fileKey }): Promise<ToolResult> => {
       let diagram;
       try {
         // Parse and lay out here, where a failing test can reach it; the
@@ -1367,7 +1373,7 @@ export function registerTools(
         };
       }
       return renderResponse(() =>
-        node.sendWithParams("render_diagram", undefined, { diagram }, fileKey)
+        node.sendWithParams("render_diagram", undefined, { diagram, requestKey }, fileKey)
       );
     }
   );

@@ -34,4 +34,10 @@ describe("agent rules on connect", () => {
     expect(RUN_SCRIPT_DESCRIPTION.length).toBeGreaterThanOrEqual(OLD_LENGTH * 0.85);
     expect(RUN_SCRIPT_DESCRIPTION.length).toBeLessThanOrEqual(OLD_LENGTH * 1.15);
   });
+
+  test("run_script description asks for requestKey", () => {
+    expect(RUN_SCRIPT_DESCRIPTION).toMatch(/requestKey/);
+    expect(RUN_SCRIPT_DESCRIPTION).toMatch(/creates? layers/);
+    expect(RUN_SCRIPT_DESCRIPTION).toMatch(/Work incrementally/);
+  });
 });

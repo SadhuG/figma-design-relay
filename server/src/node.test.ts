@@ -334,3 +334,42 @@ test("follower timeout outlasts the wait limit plus the longest waitMs", () => {
   expect(FOLLOWER_RPC_TIMEOUT_MS).toBeGreaterThan(WAIT_LIMIT_MS);
   expect(FOLLOWER_RPC_TIMEOUT_MS).toBeGreaterThan(60_000);
 });
+
+test("requestKey survives the follower hop and a repeat sends nothing to the plugin", async () => {
+  const leader = new Leader(0);
+  await leader.start();
+  const port = leader.address()!.port;
+  const plugin = new WebSocket(`ws://127.0.0.1:${port}/ws?fileKey=keyed`);
+  await new Promise<void>((resolve, reject) => {
+    plugin.once("open", resolve);
+    plugin.once("error", reject);
+  });
+  const frames: Array<{ requestId: string; type: string; params?: unknown }> = [];
+  plugin.on("message", (data) => {
+    const frame = JSON.parse(data.toString());
+    frames.push(frame);
+    plugin.send(JSON.stringify({ type: frame.type, requestId: frame.requestId, data: { n: 1 } }));
+  });
+  try {
+    const node = new Node(port); // a follower: proxies over /rpc
+    const first = await node.sendWithParams(
+      "run_script",
+      undefined,
+      { code: "1", requestKey: "k" },
+      "keyed"
+    );
+    expect(first.data).toEqual({ n: 1 });
+    const second = await node.sendWithParams(
+      "run_script",
+      undefined,
+      { code: "1", requestKey: "k" },
+      "keyed"
+    );
+    expect(second.data).toEqual({ n: 1, duplicate: true });
+    expect(frames).toHaveLength(1);
+    expect(frames[0].params).toEqual({ code: "1" });
+  } finally {
+    plugin.terminate();
+    leader.stop();
+  }
+});

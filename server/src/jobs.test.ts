@@ -7,6 +7,7 @@ import {
   RETENTION_MS,
   STALL_MS,
   WAIT_LIMIT_MS,
+  canonicalParamsHash,
   jobPreview,
   type JobRecord,
 } from "./jobs.js";
@@ -212,6 +213,13 @@ describe("JobStore", () => {
     expect(store.findByKey("file-c", "k")).toBeUndefined();
   });
 
+  test("findByKey returns the newest job for a key", () => {
+    const store = new JobStore({ now: clock().now });
+    store.create(input({ jobId: "old", requestKey: "k" }));
+    store.create(input({ jobId: "new", requestKey: "k" }));
+    expect(store.findByKey("file-a", "k")?.jobId).toBe("new");
+  });
+
   test("list returns summaries, filtered by file", () => {
     const store = new JobStore({ now: clock().now });
     store.create(input({ jobId: "j1" }));
@@ -243,5 +251,34 @@ describe("jobPreview", () => {
   test("other tools use the tool name", () => {
     expect(jobPreview("render_diagram", { code: "abc" })).toBe("render_diagram");
     expect(jobPreview("run_script", {})).toBe("run_script");
+  });
+});
+
+describe("canonicalParamsHash", () => {
+  test("is a 64-character hex SHA-256", () => {
+    expect(canonicalParamsHash({ code: "1" })).toMatch(/^[0-9a-f]{64}$/);
+  });
+
+  test("ignores key order at every depth", () => {
+    const a = canonicalParamsHash({ code: "1", fonts: [{ family: "A", style: "B" }] });
+    const b = canonicalParamsHash({ fonts: [{ style: "B", family: "A" }], code: "1" });
+    expect(a).toBe(b);
+  });
+
+  test("ignores requestKey and undefined values", () => {
+    expect(canonicalParamsHash({ code: "1", requestKey: "k" })).toBe(
+      canonicalParamsHash({ code: "1", fonts: undefined })
+    );
+  });
+
+  test("changes with the code, array order and nodeIds", () => {
+    const base = canonicalParamsHash({ code: "1" });
+    expect(canonicalParamsHash({ code: "2" })).not.toBe(base);
+    expect(canonicalParamsHash({ code: "1" }, ["1:1"])).not.toBe(base);
+    expect(canonicalParamsHash({ a: [1, 2] })).not.toBe(canonicalParamsHash({ a: [2, 1] }));
+  });
+
+  test("handles missing params", () => {
+    expect(canonicalParamsHash(undefined)).toBe(canonicalParamsHash({}));
   });
 });

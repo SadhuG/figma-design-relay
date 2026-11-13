@@ -17,7 +17,14 @@ export interface SearchIo {
  */
 export const searchAcrossFiles = async (
   io: SearchIo,
-  args: { query: string; limit?: number; allPages?: boolean; fileKey?: string; files?: string[] }
+  args: {
+    query: string;
+    limit?: number;
+    allPages?: boolean;
+    requestKey?: string;
+    fileKey?: string;
+    files?: string[];
+  }
 ): Promise<MergedSearchResult> => {
   if (args.fileKey !== undefined && args.files !== undefined) {
     throw new Error(
@@ -28,7 +35,12 @@ export const searchAcrossFiles = async (
 
   const { selected, skipped, notice } = selectSearchFiles(await io.listFiles(), args);
   // Exactly what a single-file search sends today, so the plugin needs no change.
-  const params = { query: args.query, limit: args.limit, allPages: args.allPages };
+  const params = {
+    query: args.query,
+    limit: args.limit,
+    allPages: args.allPages,
+    ...(args.requestKey === undefined ? {} : { requestKey: args.requestKey }),
+  };
   const settled = await Promise.allSettled(selected.map((file) => io.send(params, file.fileKey)));
 
   const outcomes = selected.map((file, index) => {
