@@ -1,0 +1,131 @@
+# Relay quick-wins live check — 2026-11-13
+
+Overall: Every case passed, except Case 9, which has a user exception.
+
+## Candidate and setup
+
+- Branch: `feat/relay-quick-wins`; actual candidate `13eed11650318d55d7a548bc90446b017f839a93` (the brief named an older head).
+- Both candidate builds succeeded: server `bun run build`, plugin `bun run build`.
+- SHA-256 code.js: `694e00bd4c2b080d995f34fcc45ea4eb9ec0c461d68e1dc6682d1627cc426f65`.
+- SHA-256 index.html: `a6045444bf921cebf5ed57e12f68c04ac25becd68eed41636861d251244f14cb`.
+- Stable relay: port 1994. Candidate: port 1996, held by `hold-leader.mjs`, final leader PID 34208. MCP clients spawned `server/dist/index.js` and joined as followers; the initialize leader test ran with the holder stopped.
+- Files confirmed via live list_files and UI: Screen and DS are design (`figma`); first Untitled is Slides; second Untitled is FigJam. All started with the stable plugin. Dev was launched in all four during testing.
+- Candidate reports version 0.11.1, prior to the release bump; build is `dev:quick-wins:1996`.
+
+## Blocker recovery
+
+Figma initially was minimised. Restored it and selected Screen. No environment-error message remained: the stable plugin was connected. Candidate manifest was absent from localFileExtensions. Used Ctrl+/ and clicked Import plugin from manifest. The file picker focus metadata was stale (Search Box despite a visible filename caret); initial set_value failed with `element 1669 is not available in cached app state for Figma.exe`. Dismissed the picker and retried. Clicked filename, confirmed its visible caret, entered the exact candidate plugin/dist/manifest.json, verified the path, and pressed Enter. Clicked the new quick-wins Development entry. It connected immediately, so error retry, DS fallback and tab reload were unnecessary. Nothing was typed onto the canvas.
+
+## Case 0 — PASS: stable undo baseline
+
+Three separate stable run_script calls created frames named LIVE012-before-1/2/3, IDs 37:6, 37:7, 37:8, in Screen. Each used `const n=figma.createFrame(); n.name=...; return n.id`. After clicking empty canvas and one Ctrl+Z, a probe filtering currentPage.children by the LIVE012 prefix returned `[]`: **3 frames removed**. No cleanup remained.
+
+## Case 1 — PASS: instructions on connect
+
+A temporary Node SDK client performed MCP initialize against the built candidate server. Compared Client.getInstructions() with the RELAY_INSTRUCTIONS template literal in server/src/instructions.ts (normalising source CRLF). Both leader and follower returned exact equality, **1456 characters**. Holder was stopped for leader, then restarted. Early comparison attempts extracted the comment's backtick text; corrected the extraction before recording results.
+
+## Case 2 — PASS: 300-text restyle
+
+One script loaded Inter Regular and Bold once via Promise.all and created 300 text nodes alternating the fonts. Creation: **1187 ms**. Second script collected the nodes, loaded the two fonts once via Promise.all, then synchronously changed font to Inter Bold, size to 18 and solid fill to RGB 0.2/0.4/0.8. Restyle: **898 ms**, count 300, IDs 37:9 through 37:308. Both calls returned IDs. Removed every text node afterward.
+
+## Case 3 — PASS: five error hints
+
+Each triggered error returned isError true, its original Figma message, and exactly one Next step line:
+
+- `const n=figma.createText();try{n.paddingTop=1}finally{n.remove()}`: `TypeError: object is not extensible`; hint says check node.type, text has no padding.
+- A fresh text with `fontName={family:'Roboto',style:'Black'}`: `Cannot use unloaded font "Roboto Black"`; hint names Roboto Black and batching fonts with Promise.all. Setting characters with default Inter after case 2 did not trigger an error because the font was already loaded; switched to the unloaded font.
+- Node-generated 4097×8 PNG, supplied to create_image as a data URI: `in createImage: Image is too large`; hint says 4096 px per side. Local TEMP paths first hit the expected workspace path boundary, so the same PNG bytes were sent as data URI.
+- Temporary variable collection, loop adding modes: `Error: in addMode: Limited to 1 modes only`; hint correctly echoes **1 modes per collection**. Collection removed in finally.
+- `figma.getNodeById('0:1')`: `Cannot call with documentAccess: dynamic-page. Use figma.getNodeByIdAsync instead.`; hint says use Async.
+
+All temporary text nodes and collections were removed even on error.
+
+## Case 4 — FAIL: undo across editors
+
+Three separate scripts each created a frame named LIVE012-after-1/2/3. After each UI undo, a run_script enumerated matching nodes; every remaining test node was removed at the end.
+
+- Design: IDs 37:312–314. First Ctrl+Z left 1 and 2; second left only 1. A separate script created LIVE012-throw and threw `Error: LIVE012 intentional`; one Ctrl+Z removed that frame, confirmed by a probe returning no matching nodes. PASS.
+- FigJam: IDs 45:2–4. First Ctrl+Z left 1 and 2; second left only 1. PASS.
+- Slides: IDs 47:2–4. Clicked blank slide area, then Ctrl+Z; probe still returned all three. Second Ctrl+Z left 1 and 2. Expected 2 then 1 remaining. FAIL, with a possible UI focus/selection contribution; this observation does not establish a code root cause. Cleaned all matching nodes.
+
+## Case 5 — PASS: follower file lookup
+
+With only Screen on candidate port, get_selection with `fileKey: made-up-live012` succeeded with notice naming Screen and its unsaved key. `fileKey: sCrEeN` did likewise. get_node with that made-up file key and nodeId `999999:999999` returned `Node not found: 999999:999999` plus the same notice. After launching Dev in DS, the same unknown-key get_selection returned isError true and listed both Screen and DS keys with `Call list_files and pass one of these fileKeys.` No file was guessed.
+
+## Case 6 — PASS: versions
+
+Candidate list_files returned Screen (and subsequently DS, Slides) with `pluginVersion: 0.11.1`, `build: dev:quick-wins:1996`, plus separate text `Relay server v0.11.1`. Stable relay on 1994 returned the stable FigJam file with only fileKey, fileName and editorType; no version/build fields or server-version text. Stable files did not leak into the candidate relay.
+
+## Case 7 — PASS: normal image upload
+
+Node-generated 8×8 PNG, create_image via data URI: nodeId `37:317`, name LIVE012-image-8, width/height 8, imageHash `355b4f6c27cbd3d5a46409982be856f69c4637db`. Result had **no retries field**. Removed the image node. No transient Unable to establish connection blip occurred; retry recovery could not be forced.
+
+## Case 8 — PASS: background timing measured
+
+The same 60-second wall-clock loop created and immediately removed a frame, then awaited 100 ms. Focused: **60079 ms**, 570 iterations. Minimized: **92540 ms**, 59 iterations, ratio **1.5403**. An initial 60063 ms/567-iteration trial was discarded because Notepad was launched briefly during it. Behind empty Notepad: **60028 ms**, 567 iterations. Created an empty Notepad tab for the trial and closed only that tab afterward. The >25% slowdown triggers the brief's requested follow-up advice in RELAY_INSTRUCTIONS and connected-state panel help; no code or guide changes made by this tester.
+
+## Case 9 — BLOCKED: paid Dev Mode seat unavailable
+
+Exception granted by the user on 2026-11-13: untested live (no Dev Mode seat); the refusal is covered by unit tests (`plugin/src/main/capabilities.guard.test.ts`, `plugin/src/main/dispatcher.test.ts` capability tests).
+
+Clicked Dev Mode in Screen. Figma displayed **Upgrade to work in Dev Mode**, with Upgrade to Professional and Back to Design Mode. Returned to Design without changing the account. Entering this mode closed the running plugin, so no editing call could be tested there.
+
+## Finish
+
+Stopped the held candidate leader. Relaunched stable Figma Design Relay in all four scratch files; stable list_files confirmed Screen/DS design, Untitled Slides and Untitled FigJam connected on 1994. Left the candidate Development import installed. Removed all created layers and the temporary variable collection. Closed the empty timing tab in Notepad without editing its restored existing tabs. No source/config changes or push. Screenshots were inspected in computer-use tool output; none were persisted as repository assets.
+
+## Case 4 follow-up: Slides undo investigation
+
+Investigated 2026-11-13 on candidate `4d6f24382233b95326af444941675a5b534f355b`, branch `feat/relay-quick-wins`. Only the first Untitled (Slides) tab was used; current slide `1:42`. Stable v0.11.1 on port 1994 was running initially and was restored at the end. Dev quick-wins used port 1996 with held leader PID 30840; leader stopped at completion. No source code changed. Existing plugin build was used without rebuilding it, to avoid disrupting plugins in other tabs. Server build was invoked.
+
+Each creation was a separate run_script: `const f=figma.createFrame(); f.name='UNDO-<trial>-<n>'; (await figma.getNodeByIdAsync('1:42')).appendChild(f); return f.id;`. After each shortcut, a separate run_script listed names matching that trial. Screenshots were captured in the computer-use tool transcript before clicks and after keystroke bursts, including immediately after C's grey-area click. No screenshot assets were added to the repository.
+
+| Trial                            | After first Ctrl+Z | After second Ctrl+Z | Observation                                                                                                                               |
+| -------------------------------- | ------------------ | ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| A: title bar, no canvas click    | 3                  | 3                   | A-1, A-2, A-3 remained both times.                                                                                                        |
+| B: Escape twice                  | 3                  | 3                   | B-1, B-2, B-3 remained both times.                                                                                                        |
+| C: blank grey area outside slide | 3                  | 2                   | First retained C-1 through C-3; second retained C-1 and C-2. Screenshot showed no visible selection change; plugin still reported 1 node. |
+| D: stable, title bar             | 3                  | 3                   | D-1, D-2, D-3 remained both times.                                                                                                        |
+| E: one frame, wait 2 seconds     | 0                  | Not performed       | E-1 disappeared on the first undo. Run before switching to stable for D.                                                                  |
+
+Creation IDs: A `48:5` through `48:7`; B `48:8` through `48:10`; C `48:11` through `48:13`; E `48:14`; D `48:15` through `48:17`. All successful creation and listing calls returned isError false. Cleanup ran after every trial. Final stable probe found no remaining UNDO-* nodes.
+
+Focus limitation: the accessibility focus reported Figma's outer shell document (`file:///.../shell.html`, RootWebArea), including after title-bar clicks, Escape, and the grey-area click. Thus title-bar foregrounding did not establish verified canvas keyboard focus. Quick actions initially also failed to open from that focus, then opened after a workspace click. This is evidence for a focus/test artifact, but does not prove where each ignored shortcut was consumed. No accidental document content was inserted.
+
+D harness deviation: stable probe.mjs refused all three initial calls because four files were connected; none created content. Its interface cannot supply fileKey. Used the stable checkout's generic `.smoke/call.mjs run_script` harness instead, via a temporary Node wrapper passing `fileKey: unsaved-mwesc3cg-zclbafyg`. list_files identified that exact key as Slides, avoiding other tabs. All D calls used port 1994.
+
+**Conclusion: INCONCLUSIVE, with evidence favoring a focus/test artifact.** C reproduced the original 3 then 2 pattern, while A and B ignored both shortcuts and stable D did the same. E removed its single frame immediately after the wait. These observations do not establish a universal extra undo step in Slides, nor demonstrate that two editing scripts merge. The click-created-undo-entry hypothesis is unproven. A follow-up with independently verified canvas keyboard focus is needed before declaring a real Slides grouping difference.
+
+## Recheck after aa7b2a9 and menu-driven undo
+
+Candidate HEAD: a68eb126830cf9b7a5725216c9483f97e64dd8c5, branch feat/relay-quick-wins (includes aa7b2a9). Server and plugin bun run build both succeeded.
+
+- SHA-256 plugin/dist/code.js: 694e00bd4c2b080d995f34fcc45ea4eb9ec0c461d68e1dc6682d1627cc426f65.
+- SHA-256 plugin/dist/index.html: c6936542ee469bc46894ccfe98f8f9789c1574a1c8384aa18aa3a3a50de48a47.
+- Held leader: node server/.smoke/hold-leader.mjs, PID 9324, 127.0.0.1:1996. Dev plugin relaunched through Quick actions separately in Slides and Screen after rebuilding. Stable initially ran in both. Only these two scratch tabs were touched.
+
+### 1. Case 1 recheck ? PASS
+
+TEMP/relay-live.mjs used the MCP SDK Client over stdio against the built worktree server. getInstructions() compared with the RELAY_INSTRUCTIONS template literal, normalizing source CRLF. Before holding the leader: equal true, length 1628 (leader). With holder running: equal true, length 1628 (follower). Includes the line advising keeping Figma restored, not minimised. Holder subsequently stopped at finish.
+
+### 2. Panel advice ? FAIL (visual expectation)
+
+Resolved by removing the panel tip; the advice now goes to agents only (user decision 2026-11-13).
+
+Screen Dev plugin connected on 1996. Positioned the pointer on the connected status chip by clicking the non-action chip and leaving the pointer there. Screenshots captured before the click and afterward in the tool transcript. No visible tooltip appeared in the captures. Accessibility reported the chip description: ?ws://localhost:1996/ws Keep Figma open (not minimised) during long scripts. They run about 1.5? slower minimised.? This matches current LONG_SCRIPT_ADVICE source, but the literal ?keep Figma restored? wording is absent from the panel. Advice metadata is present; visible hover presentation was not established. No screenshot files were persisted; screenshots remain in the test tool transcript.
+
+### 3. Case 4 menu-driven undo ? PASS
+
+Every undo used mouse clicks on main menu ? Edit ? Undo, never Ctrl+Z. Screenshots were taken before each click; the expanded menu path was captured in the transcript for both editors. Separate run_script calls created each frame and returned its id. Separate read-only scripts listed matching frame names after each undo.
+
+| Trial                      | Created IDs               | Remaining after each menu Undo                     | Result |
+| -------------------------- | ------------------------- | -------------------------------------------------- | ------ |
+| F, first Untitled / Slides | 48:18, 48:19, 48:20       | UNDO-F-1 and UNDO-F-2 (2); UNDO-F-1 (1); empty (0) | PASS   |
+| G, Slides, one call        | 48:21                     | empty (0)                                          | PASS   |
+| H, Screen design control   | 39:2081, 39:2082, 39:2083 | UNDO-H-1 and UNDO-H-2 (2); UNDO-H-1 (1); empty (0) | PASS   |
+
+Slides creations explicitly appended each new frame to current slide 1:42. Screen creations used the current page. All creation and listing calls succeeded without MCP errors. F was empty before G began; G ended with a page-wide UNDO-* listing returning empty; H ended empty. No cleanup deletions were required.
+
+Conclusion: Slides provides one undo step per tested run_script call when Undo is invoked through the menu. The earlier ignored/delayed keyboard shortcuts do not reproduce through this route; these results support the prior focus/test-artifact explanation without proving where the shortcuts were consumed.
+
+Finish: restored stable Figma Design Relay via Quick actions in Slides and Screen. Stable list_files on 1994 confirmed all four scratch files connected (Screen and DS: figma, first Untitled: slides, second Untitled: figjam). Stopped held leader PID 9324. No source/config edits, no Figma restart or close, no other tabs touched, no accidental document content, and no detected user-input interference. Only this record is committed; no push.

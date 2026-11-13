@@ -598,7 +598,7 @@
         ><a class="" href="01a-guidance-errors.html"
           ><span>1a · Guidance and errors</span><small>22/23</small></a
         ><a class="cur" href="01b-files-versions-guide.html"
-          ><span>1b · Files, versions, guide</span><small>17/21</small></a
+          ><span>1b · Files, versions, guide</span><small>18/21</small></a
         ><a class="" href="01c-native-image-data.html"
           ><span>1c · Built-in image and data tools</span><small>29/29</small></a
         ><a class="" href="02a-screenshots.html"
@@ -630,7 +630,7 @@
           <p>The rest of release 0.12.0, on the same branch as 1a, then the live check and ship.</p>
           <div class="meta">
             <span class="chip s-prog">in progress</span><span class="chip">5 tasks</span
-            ><span class="chip">17 of 21 steps done</span
+            ><span class="chip">18 of 21 steps done</span
             ><a
               class="rq p-must"
               href="../../specs/2026-11-02-relay-reliability-requirements.html#R-FILE-01"
@@ -685,12 +685,8 @@ plugin/src/main/retry.test.ts"
             >
               <span class="n">3</span><b>Plugin in Figma</b><small>3 files</small>
             </div>
-            <div
-              class="lane"
-              title="plugin/src/ui/App.tsx
-plugin/src/ui/panel-state.ts"
-            >
-              <span class="n">2</span><b>Plugin panel</b><small>2 files</small>
+            <div class="lane" title="plugin/src/ui/App.tsx">
+              <span class="n">1</span><b>Plugin panel</b><small>1 file</small>
             </div>
             <div
               class="lane"
@@ -751,8 +747,8 @@ docs/README.md"
               class="seg"
               href="#task-4"
               style="flex: 4"
-              title="Task 4: Agent guide, machine tools, minimised-Figma timing · 2/4 steps"
-              ><i style="width: 50%"></i><span>T4</span></a
+              title="Task 4: Agent guide, machine tools, minimised-Figma timing · 3/4 steps"
+              ><i style="width: 75%"></i><span>T4</span></a
             ><a
               class="seg"
               href="#task-5"
@@ -1291,7 +1287,7 @@ docs/README.md"
                 href="../../specs/2026-11-02-relay-reliability-requirements.html#R-ENV-02"
                 title="Does a minimised Figma slow scripts? (could)"
                 >R-ENV-02</a
-              ><span class="count">2/4 steps</span>
+              ><span class="count">3/4 steps</span>
             </header>
             <h4 class="lab">Files</h4>
             <ul>
@@ -1335,14 +1331,13 @@ docs/README.md"
                   </ul>
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 3: Time a 60-second script</strong> with Figma focused, behind
                   another window, and minimised. Record the three times in the guide. If minimised
                   is more than 25% slower, add one line to <code>RELAY_INSTRUCTIONS</code> (the
-                  length test must stay green) and to the panel's connected-state help text in
-                  <code>plugin/src/ui/panel-state.ts</code>.
+                  length test must stay green), so agents get the advice on connect.
                 </div>
               </li>
               <li class="step done">

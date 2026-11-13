@@ -216,12 +216,13 @@ Figma may throttle work when its window is not in front. The timings below are f
 
 | Figma window          | Time for the same script |
 | --------------------- | ------------------------ |
-| Focused, in front     | to be measured           |
-| Behind another window | to be measured           |
-| Minimised             | to be measured           |
+| Focused, in front     | 60.079 s                 |
+| Behind another window | 60.028 s                 |
+| Minimised             | 92.540 s (1.54× slower)  |
 
-If minimised is clearly slower, keep Figma visible during long scripts. The result is added here
-once measured.
+Minimised is 1.54× slower, over the 25% threshold. Behind another window is fine. So for long
+scripts, ask the user to keep Figma restored, not minimised. _still needed_ (agents get this advice on connect through `RELAY_INSTRUCTIONS`). Measured 2026-11-13; see
+`docs/reference/2026-11-13-relay-quick-wins-live-check.md`, Case 8.
 
 ## Dropped notes
 

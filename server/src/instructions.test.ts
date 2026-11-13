@@ -18,6 +18,7 @@ describe("agent rules on connect", () => {
       "load fonts once",
       "still be running",
       "docs/guides/agent-guide.md",
+      "minimised",
     ]) {
       expect(RELAY_INSTRUCTIONS).toContain(phrase);
     }
