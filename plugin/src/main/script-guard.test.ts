@@ -69,12 +69,98 @@ describe("guardFigma", () => {
   });
 
   test("a non-configurable, non-writable property does not trip a Proxy invariant", () => {
-    const target = {} as { x: object };
-    Object.defineProperty(target, "x", { value: {}, configurable: false, writable: false });
+    const ns = { f: () => 1 };
+    const target = {} as { x: typeof ns };
+    Object.defineProperty(target, "x", { value: ns, configurable: false, writable: false });
     const guarded = guardFigma(target, { cancelled: false });
-    // A plain object is a namespace, so it comes back wrapped rather than identical.
+    // A namespace with a method comes back wrapped rather than identical.
     expect(() => guarded.x).not.toThrow();
-    expect(typeof guarded.x).toBe("object");
+    expect(guarded.x).not.toBe(ns);
+    expect(guarded.x.f()).toBe(1);
+  });
+
+  test("plain data comes back untouched", () => {
+    const center = { x: 1, y: 2 };
+    const bounds = { x: 0, y: 0, width: 10, height: 10 };
+    const constants = { colors: { red: [1, 0, 0] } };
+    const figma = {
+      viewport: { center, bounds, scrollAndZoomIntoView: () => undefined },
+      constants,
+    };
+    const token: CancelToken = { cancelled: false };
+    const guarded = guardFigma(figma, token);
+    expect(guarded.viewport.center).toBe(center);
+    expect(guarded.viewport.bounds).toBe(bounds);
+    expect(guarded.constants).toBe(constants);
+    // The namespaces with methods are still guarded.
+    expect(guarded.viewport).not.toBe(figma.viewport);
+    token.cancelled = true;
+    expect(() => guarded.viewport).toThrow("Cancelled by request");
+  });
+
+  test("figma.variables and viewport are still guarded after a cancel", () => {
+    const token: CancelToken = { cancelled: false };
+    const figma = { ...makeFigma(), viewport: { zoom: 1, scrollAndZoomIntoView: () => 0 } };
+    const guarded = guardFigma(figma, token);
+    const variables = guarded.variables;
+    const viewport = guarded.viewport;
+    expect(variables).not.toBe(figma.variables);
+    expect(viewport).not.toBe(figma.viewport);
+    token.cancelled = true;
+    expect(() => variables.getLocalVariablesAsync).toThrow("Cancelled by request");
+    expect(() => viewport.zoom).toThrow("Cancelled by request");
+  });
+
+  test("a method is the same function on every read", () => {
+    const guarded = guardFigma(makeFigma(), { cancelled: false });
+    expect(guarded.getOwn).toBe(guarded.getOwn);
+    expect(guarded.variables.getLocalVariablesAsync).toBe(guarded.variables.getLocalVariablesAsync);
+  });
+
+  test("accessor descriptors are lazy: Object.keys never calls a getter", () => {
+    let gets = 0;
+    const seen: unknown[] = [];
+    const target = {
+      plain: 1,
+      get live() {
+        gets += 1;
+        return 5;
+      },
+      set live(v: number) {
+        seen.push(v);
+      },
+      get readOnly() {
+        gets += 1;
+        return 6;
+      },
+    };
+    const guarded = guardFigma(target, { cancelled: false });
+    expect(Object.keys(guarded)).toEqual(["plain", "live", "readOnly"]);
+    expect(gets).toBe(0);
+    const desc = Object.getOwnPropertyDescriptor(guarded, "live")!;
+    expect(gets).toBe(0);
+    expect("value" in desc).toBe(false);
+    expect(typeof desc.get).toBe("function");
+    expect(typeof desc.set).toBe("function");
+    expect(desc.get!()).toBe(5);
+    expect(gets).toBe(1);
+    desc.set!(9);
+    expect(seen).toEqual([9]);
+    expect(Object.getOwnPropertyDescriptor(guarded, "readOnly")!.set).toBeUndefined();
+  });
+
+  test("a data descriptor keeps the real writable flag", () => {
+    const target = { open: 1 } as Record<string, unknown>;
+    Object.defineProperty(target, "fixed", { value: 2, enumerable: true, writable: false });
+    const guarded = guardFigma(target, { cancelled: false });
+    expect(Object.getOwnPropertyDescriptor(guarded, "open")).toMatchObject({
+      value: 1,
+      writable: true,
+    });
+    expect(Object.getOwnPropertyDescriptor(guarded, "fixed")).toMatchObject({
+      value: 2,
+      writable: false,
+    });
   });
 
   test("set writes through to the target and throws after cancel", () => {
@@ -91,14 +177,18 @@ describe("guardFigma", () => {
   });
 
   test("Object.keys, spread and JSON.stringify match a frozen namespace", () => {
-    const ns = Object.freeze({ a: 1, b: "two" });
+    const ns = Object.freeze({ a: 1, b: "two", f: () => 3 });
     const guarded = guardFigma({ ns }, { cancelled: false }).ns;
+    expect(guarded).not.toBe(ns);
     expect(Object.keys(guarded)).toEqual(Object.keys(ns));
-    expect({ ...guarded }).toEqual({ a: 1, b: "two" });
+    const spread = { ...guarded };
+    expect(spread.a).toBe(1);
+    expect(spread.b).toBe("two");
+    expect(spread.f()).toBe(3);
     expect(JSON.stringify(guarded)).toBe(JSON.stringify(ns));
     const keys: string[] = [];
     for (const k in guarded) keys.push(k);
-    expect(keys).toEqual(["a", "b"]);
+    expect(keys).toEqual(["a", "b", "f"]);
   });
 
   test("a non-configurable property is enumerated like the real object", () => {
@@ -119,36 +209,36 @@ describe("guardFigma", () => {
 
   test("a setter receives the real object, not the guard", () => {
     const seen: unknown[] = [];
-    const center = { x: 1, y: 2 };
+    const helper = { pick: () => 1 };
     const figma = {
       viewport: {
-        center,
+        helper,
         set zoomTo(v: unknown) {
           seen.push(v);
         },
       },
-    } as { viewport: { center: { x: number; y: number }; zoomTo: unknown } };
+    } as { viewport: { helper: typeof helper; zoomTo: unknown } };
     const guarded = guardFigma(figma, { cancelled: false });
-    const c = guarded.viewport.center;
-    expect(c).not.toBe(center);
-    guarded.viewport.center = c;
-    expect(figma.viewport.center).toBe(center);
-    guarded.viewport.zoomTo = c;
-    expect(seen[0]).toBe(center);
+    const h = guarded.viewport.helper;
+    expect(h).not.toBe(helper);
+    guarded.viewport.helper = h;
+    expect(figma.viewport.helper).toBe(helper);
+    guarded.viewport.zoomTo = h;
+    expect(seen[0]).toBe(helper);
   });
 
   test("a method receives unwrapped arguments, one level deep for arrays", () => {
     const seen: unknown[][] = [];
-    const center = { x: 1 };
+    const helper = { pick: () => 1 };
     const figma = {
-      viewport: { center },
+      viewport: { helper },
       use: (...args: unknown[]) => void seen.push(args),
     };
     const guarded = guardFigma(figma, { cancelled: false });
-    const c = guarded.viewport.center;
-    guarded.use(c, [c, 3], 4);
-    expect(seen[0]![0]).toBe(center);
-    expect((seen[0]![1] as unknown[])[0]).toBe(center);
+    const h = guarded.viewport.helper;
+    guarded.use(h, [h, 3], 4);
+    expect(seen[0]![0]).toBe(helper);
+    expect((seen[0]![1] as unknown[])[0]).toBe(helper);
     expect((seen[0]![1] as unknown[])[1]).toBe(3);
     expect(seen[0]![2]).toBe(4);
   });

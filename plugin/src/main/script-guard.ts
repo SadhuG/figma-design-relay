@@ -12,11 +12,23 @@ export interface RelayScriptApi {
 
 const CANCEL_MESSAGE = "Cancelled by request";
 
+/**
+ * True for an API namespace worth guarding: a plain object (not a node) with at least one
+ * method or accessor. Plain data such as `viewport.center` has neither and passes untouched.
+ * Reads descriptors only, so no getter runs.
+ */
 const isPlainNamespace = (value: object): boolean => {
   const proto = Object.getPrototypeOf(value);
   if (proto !== Object.prototype && proto !== null) return false;
   const maybe = value as { id?: unknown; type?: unknown };
-  return typeof maybe.id !== "string" && typeof maybe.type !== "string";
+  if (typeof maybe.id === "string" || typeof maybe.type === "string") return false;
+  return Reflect.ownKeys(value).some((key) => {
+    const desc = Reflect.getOwnPropertyDescriptor(value, key);
+    return (
+      desc !== undefined &&
+      (typeof desc.value === "function" || desc.get !== undefined || desc.set !== undefined)
+    );
+  });
 };
 
 /**
@@ -33,6 +45,10 @@ const isPlainNamespace = (value: object): boolean => {
  * value for those. Reads are delegated to the real target instead, and keys
  * are reported with synthesized configurable descriptors.
  *
+ * Only namespaces with a method or accessor are wrapped; plain data (such as
+ * `viewport.center`), nodes, arrays and primitives come back untouched. Each
+ * method reads back as the same wrapper every time.
+ *
  * Wrapped namespaces handed back to Figma (as a setter value or a method
  * argument, one level deep for arrays) are unwrapped to the real object.
  *
@@ -43,6 +59,8 @@ const isPlainNamespace = (value: object): boolean => {
 export const guardFigma = <T extends object>(target: T, token: CancelToken): T => {
   const cache = new WeakMap<object, object>();
   const realOf = new WeakMap<object, object>();
+  /** One wrapper per owner and function, so `figma.createFrame === figma.createFrame`. */
+  const methods = new WeakMap<object, WeakMap<object, unknown>>();
 
   const check = (): void => {
     if (token.cancelled) throw new Error(CANCEL_MESSAGE);
@@ -60,7 +78,17 @@ export const guardFigma = <T extends object>(target: T, token: CancelToken): T =
     const value = Reflect.get(real, key, real) as unknown;
     if (typeof value === "function") {
       const fn = value as (...args: unknown[]) => unknown;
-      return (...args: unknown[]) => fn.apply(real, args.map(unwrapArg));
+      let owned = methods.get(real);
+      if (!owned) {
+        owned = new WeakMap();
+        methods.set(real, owned);
+      }
+      let wrapper = owned.get(fn);
+      if (!wrapper) {
+        wrapper = (...args: unknown[]) => fn.apply(real, args.map(unwrapArg));
+        owned.set(fn, wrapper);
+      }
+      return wrapper;
     }
     if (typeof value === "object" && value !== null && isPlainNamespace(value)) {
       return wrap(value);
@@ -97,9 +125,28 @@ export const guardFigma = <T extends object>(target: T, token: CancelToken): T =
         const desc = Reflect.getOwnPropertyDescriptor(real, key);
         if (!desc) return undefined;
         // Legal because the empty target owns nothing: report every key as configurable.
+        if (desc.get || desc.set) {
+          // Lazy, so enumerating keys (Object.keys, for-in) never runs a getter.
+          return {
+            get: desc.get
+              ? () => {
+                  check();
+                  return read(real, key);
+                }
+              : undefined,
+            set: desc.set
+              ? (value: unknown) => {
+                  check();
+                  Reflect.set(real, key, unwrap(value), real);
+                }
+              : undefined,
+            enumerable: desc.enumerable,
+            configurable: true,
+          };
+        }
         return {
           value: read(real, key),
-          writable: true,
+          writable: desc.writable,
           enumerable: desc.enumerable,
           configurable: true,
         };
