@@ -1,6 +1,7 @@
 import { expect, spyOn, test } from "bun:test";
 import { WebSocket } from "ws";
 import { REQUEST_TIMEOUT_MS, timeoutMessage } from "./bridge.js";
+import { WAIT_LIMIT_MS } from "./jobs.js";
 import { Leader } from "./leader.js";
 import { Node } from "./node.js";
 import { registerTools } from "./tools.js";
@@ -74,6 +75,48 @@ test("follower sees the same timeout message", async () => {
     const err = await caught;
     expect(err).toBeInstanceOf(Error);
     expect((err as Error).message).toBe(timeoutMessage("get_node", request.requestId));
+  } finally {
+    spy.mockRestore();
+    plugin.terminate();
+    leader.stop();
+  }
+});
+
+test("a tracked call through a follower answers running", async () => {
+  const leader = new Leader(0);
+  await leader.start();
+  const port = leader.address()!.port;
+  const plugin = new WebSocket(`ws://127.0.0.1:${port}/ws?fileKey=slow`);
+  await new Promise<void>((resolve, reject) => {
+    plugin.once("open", resolve);
+    plugin.once("error", reject);
+  });
+  const received = new Promise<{ requestId: string }>((resolve) =>
+    plugin.once("message", (data) => resolve(JSON.parse(data.toString())))
+  );
+  // Capture only the wait-limit timer so the test fires it by hand.
+  const realSetTimeout = globalThis.setTimeout;
+  const captured: Array<() => void> = [];
+  const spy = spyOn(globalThis, "setTimeout").mockImplementation(((
+    handler: () => void,
+    ms?: number,
+    ...rest: unknown[]
+  ) => {
+    if (ms === WAIT_LIMIT_MS) {
+      captured.push(handler);
+      return 0 as unknown as ReturnType<typeof setTimeout>;
+    }
+    return (realSetTimeout as any)(handler, ms, ...rest);
+  }) as typeof setTimeout);
+  try {
+    const node = new Node(port); // never became leader, so it proxies over /rpc
+    const result = node.sendWithParams("run_script", undefined, { code: "1" }, "slow");
+    const request = await received;
+    expect(captured).toHaveLength(1);
+    captured[0]();
+    const resp = await result;
+    expect(resp.error).toBeUndefined();
+    expect(resp.data).toMatchObject({ state: "running", jobId: request.requestId });
   } finally {
     spy.mockRestore();
     plugin.terminate();

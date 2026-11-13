@@ -8,7 +8,7 @@ import {
   matchFile,
   timeoutMessage,
 } from "./bridge.js";
-import { HARD_CEILING_MS, WAIT_LIMIT_MS } from "./jobs.js";
+import { HARD_CEILING_MS, JobStore, RETENTION_MS, WAIT_LIMIT_MS } from "./jobs.js";
 import { Follower } from "./follower.js";
 import net from "node:net";
 import { WebSocket } from "ws";
@@ -810,7 +810,7 @@ async function withManualTimers(
   ) => {
     if (ms !== undefined && manual.has(ms)) {
       captured.set(ms, [...(captured.get(ms) ?? []), handler]);
-      return 0 as unknown as ReturnType<typeof setTimeout>;
+      return (1000 + ms) as unknown as ReturnType<typeof setTimeout>;
     }
     return (realSetTimeout as any)(handler, ms, ...rest);
   }) as typeof setTimeout);
@@ -949,5 +949,108 @@ describe("jobs for tracked tools", () => {
       expect(job.state).toBe("failed");
       expect(job.reason).toContain("exceeded 15 minutes");
     });
+  });
+
+  const pendingOf = (): Map<string, unknown> => (leader.getBridge() as any).pending;
+
+  async function runningJob(
+    fire: (ms: number) => void
+  ): Promise<{ target: WebSocket; id: string }> {
+    const target = await connect("target");
+    const received = nextFrame(target);
+    const result = leader
+      .getBridge()
+      .sendWithParams("run_script", undefined, { code: "1" }, "target");
+    const request = await received;
+    fire(WAIT_LIMIT_MS);
+    await result;
+    return { target, id: request.requestId };
+  }
+
+  test("a socket closing after the running answer marks the job lost and clears the pending entry", async () => {
+    await withManualTimers(async (fire) => {
+      const { target, id } = await runningJob(fire);
+      expect(pendingOf().has(id)).toBe(true);
+      target.close();
+      const job = await leader.getBridge().jobs.waitFor(id, 2000);
+      expect(job.state).toBe("lost");
+      expect(job.reason).toContain("Plugin disconnected");
+      expect(pendingOf().has(id)).toBe(false);
+    });
+  });
+
+  test("Bridge.close() with a running job fails it and clears its timers", async () => {
+    await withManualTimers(async (fire) => {
+      const { id } = await runningJob(fire);
+      const cleared: unknown[] = [];
+      const spy = spyOn(globalThis, "clearTimeout").mockImplementation(((handle: unknown) => {
+        cleared.push(handle);
+      }) as typeof clearTimeout);
+      try {
+        leader.getBridge().close();
+      } finally {
+        spy.mockRestore();
+      }
+      const job = leader.getBridge().jobs.get(id)!;
+      expect(job.state).toBe("lost");
+      expect(job.reason).toBe("Bridge closed");
+      expect(pendingOf().size).toBe(0);
+      expect(cleared).toContain(1000 + WAIT_LIMIT_MS);
+      expect(cleared).toContain(1000 + HARD_CEILING_MS);
+    });
+  });
+
+  test("the hard ceiling clears the pending entry, and a plugin answer after it is ignored", async () => {
+    await withManualTimers(async (fire) => {
+      const { target, id } = await runningJob(fire);
+      fire(HARD_CEILING_MS);
+      expect(pendingOf().has(id)).toBe(false);
+      target.send(JSON.stringify({ type: "run_script", requestId: id, data: "too late" }));
+      await new Promise<void>((resolve) => {
+        target.once("pong", () => resolve());
+        target.ping();
+      });
+      const job = leader.getBridge().jobs.get(id)!;
+      expect(job.state).toBe("failed");
+      expect(job.response).toBeUndefined();
+    });
+  });
+
+  test("a heartbeat tick turns a finished job older than the retention window into expired", () => {
+    let t = 1_000;
+    const jobs = new JobStore({ now: () => t });
+    const realSetInterval = globalThis.setInterval;
+    let tick: (() => void) | undefined;
+    const spy = spyOn(globalThis, "setInterval").mockImplementation(((
+      handler: () => void,
+      ms?: number,
+      ...rest: unknown[]
+    ) => {
+      if (ms === 30_000) {
+        tick = handler;
+        return 0 as unknown as ReturnType<typeof setInterval>;
+      }
+      return (realSetInterval as any)(handler, ms, ...rest);
+    }) as typeof setInterval);
+    let bridge: Bridge;
+    try {
+      bridge = new Bridge(undefined, jobs);
+    } finally {
+      spy.mockRestore();
+    }
+    jobs.create({
+      jobId: "req-1",
+      tool: "run_script",
+      fileKey: "k",
+      fileName: "F",
+      paramsHash: "",
+      preview: "run_script",
+    });
+    jobs.settle("req-1", { type: "run_script", requestId: "req-1", data: "x" });
+    t += RETENTION_MS + 1;
+    expect(jobs.get("req-1")!.state).toBe("done");
+    tick!();
+    expect(jobs.get("req-1")!.state).toBe("expired");
+    bridge.close();
   });
 });

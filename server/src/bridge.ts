@@ -110,18 +110,21 @@ export class Bridge {
   private counter = 0;
   /** Four hex digits per bridge, so two relays never mint the same request id. */
   private readonly idTag = randomBytes(2).toString("hex");
-  /** Jobs for tracked tools: they outlive the wait limit and keep the plugin's late answer. */
-  readonly jobs: JobStore = new JobStore();
   private pingTimer: ReturnType<typeof setInterval> | null = null;
   private followerCount = 0;
 
-  constructor(private activity: ActivityLog = new ActivityLog()) {
+  constructor(
+    private activity: ActivityLog = new ActivityLog(),
+    /** Jobs for tracked tools: they outlive the wait limit and keep the plugin's late answer. */
+    readonly jobs: JobStore = new JobStore()
+  ) {
     this.wss = new WebSocketServer({ noServer: true });
     this.wss.on("error", (err) => {
       console.error("WebSocketServer error:", err);
     });
 
     this.pingTimer = setInterval(() => {
+      this.jobs.sweep();
       for (const [fileKey, entry] of this.connections) {
         if (!entry.isAlive) {
           entry.ws.terminate();
