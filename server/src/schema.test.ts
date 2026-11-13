@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { processImageInput, toolInputSchemas, validateRpc } from "./schema.js";
+import { canonicalParamsHash } from "./jobs.js";
 
 describe("validateRpc get_layout_tree", () => {
   test("retains the root and bounded budget on the follower hop", () => {
@@ -712,5 +713,26 @@ describe("requestKey", () => {
     const result = validateRpc("run_script", undefined, { code: "1", requestKey: "k" });
     expect(result.error).toBeNull();
     expect(result.params).toMatchObject({ code: "1", requestKey: "k" });
+  });
+});
+
+describe("requestKey on every tracked tool's RPC path", () => {
+  const cases: Array<[string, Record<string, unknown>]> = [
+    ["run_script", { code: "1", requestKey: "k" }],
+    ["import_html_layers", { layers: { type: "FRAME" }, requestKey: "k" }],
+    ["render_diagram", { diagram: { nodes: [] }, requestKey: "k" }],
+    ["search_design_system", { query: "button", requestKey: "k" }],
+  ];
+
+  test.each(cases)("%s keeps requestKey after validateRpc", (tool, params) => {
+    const result = validateRpc(tool, undefined, params);
+    expect(result.error).toBeNull();
+    // No schema means the leader forwards the caller's own params.
+    expect((result.params ?? params).requestKey).toBe("k");
+  });
+
+  test.each(cases)("%s validation fills no defaults, so the hash matches", (tool, params) => {
+    const result = validateRpc(tool, undefined, params);
+    expect(canonicalParamsHash(result.params ?? params)).toBe(canonicalParamsHash(params));
   });
 });

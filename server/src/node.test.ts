@@ -373,3 +373,33 @@ test("requestKey survives the follower hop and a repeat sends nothing to the plu
     leader.stop();
   }
 });
+
+test("a repeated generate_diagram key is a duplicate through a follower", async () => {
+  const leader = new Leader(0);
+  await leader.start();
+  const port = leader.address()!.port;
+  const plugin = new WebSocket(`ws://127.0.0.1:${port}/ws?fileKey=board`);
+  await new Promise<void>((resolve, reject) => {
+    plugin.once("open", resolve);
+    plugin.once("error", reject);
+  });
+  const frames: Array<{ requestId: string; type: string; params?: unknown }> = [];
+  plugin.on("message", (data) => {
+    const frame = JSON.parse(data.toString());
+    frames.push(frame);
+    plugin.send(JSON.stringify({ type: frame.type, requestId: frame.requestId, data: { n: 2 } }));
+  });
+  try {
+    const node = new Node(port);
+    const params = { diagram: { nodes: [], edges: [] }, requestKey: "d" };
+    const first = await node.sendWithParams("render_diagram", undefined, params, "board");
+    expect(first.data).toEqual({ n: 2 });
+    const second = await node.sendWithParams("render_diagram", undefined, params, "board");
+    expect(second.data).toEqual({ n: 2, duplicate: true });
+    expect(frames).toHaveLength(1);
+    expect(frames[0].params).toEqual({ diagram: { nodes: [], edges: [] } });
+  } finally {
+    plugin.terminate();
+    leader.stop();
+  }
+});
