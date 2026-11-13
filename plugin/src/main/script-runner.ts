@@ -8,10 +8,6 @@ export const MAX_SCRIPT_CHARS = 100_000;
 /** Largest serialised result returned in full, in characters. */
 export const MAX_RESULT_CHARS = 200_000;
 
-/** V8 (Figma): "Identifier 'relay' has already been declared"; JavaScriptCore (Bun): "Cannot declare a const variable twice: 'relay'". */
-const RELAY_REDECLARED =
-  /Identifier 'relay' has already been declared|Cannot declare a \w+ variable twice: 'relay'/;
-
 export type ScriptOutcome =
   | { ok: true; value?: unknown }
   | { ok: true; truncated: true; valuePreview: string }
@@ -26,7 +22,8 @@ export type ScriptOutcome =
  * @param code - The script source.
  * @param evaluate - Evaluator, injectable for tests. Defaults to direct eval.
  * @param scope - Optional `figma` and `relay` handed to the script as arguments.
- *   A script that declares its own `relay` is recompiled without that parameter.
+ *   On a SyntaxError (for example a script declaring its own `relay`) it recompiles
+ *   without that parameter.
  * @returns The sanitised script value, or a structured failure.
  */
 export const runScript = async (
@@ -55,7 +52,9 @@ export const runScript = async (
       try {
         factory = evaluate(`(async (figma, relay) => {\n${code}\n})`);
       } catch (error) {
-        if (!(error instanceof Error) || !RELAY_REDECLARED.test(error.message)) throw error;
+        // Engines word a redeclared `relay` differently (Figma: "invalid redefinition of
+        // parameter name"), so retry on any SyntaxError; a real one fails again below.
+        if (!(error instanceof Error) || error.name !== "SyntaxError") throw error;
         args = [scope.figma];
         factory = evaluate(`(async (figma) => {\n${code}\n})`);
       }

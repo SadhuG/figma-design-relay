@@ -98,6 +98,37 @@ describe("runScript", () => {
       expect(outcome).toEqual({ ok: true, value: 42 });
     });
 
+    test("retries without relay on any SyntaxError, whatever the engine words it", async () => {
+      const { relay } = makeRelay();
+      const sources: string[] = [];
+      const figmaEngine = (source: string): unknown => {
+        sources.push(source);
+        if (source.startsWith("(async (figma, relay)")) {
+          throw new SyntaxError("invalid redefinition of parameter name");
+        }
+        return (0, eval)(source);
+      };
+      const outcome = await runScript("function relay(){}; return 5", figmaEngine, {
+        figma: {},
+        relay,
+      });
+      expect(outcome).toEqual({ ok: true, value: 5 });
+      expect(sources).toHaveLength(2);
+    });
+
+    test("a real syntax error is reported from the retry and does not loop", async () => {
+      const { relay } = makeRelay();
+      let compiles = 0;
+      const counting = (source: string): unknown => {
+        compiles += 1;
+        return (0, eval)(source);
+      };
+      const outcome = await runScript("const = ;", counting, { figma: {}, relay });
+      expect(outcome.ok).toBe(false);
+      expect((outcome as { error: string }).error).toContain("SyntaxError");
+      expect(compiles).toBe(2);
+    });
+
     test("a genuine syntax error is still reported", async () => {
       const { relay } = makeRelay();
       const outcome = await runScript("const = ;", evaluate, { figma: {}, relay });
