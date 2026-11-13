@@ -158,7 +158,10 @@ export class JobStore {
     this.wake(record);
   }
 
-  /** Resolves when the job finishes, or with its current record after `ms`. */
+  /**
+   * Resolves when the job finishes, or with its current record after `ms`.
+   * Rejects with `Unknown job <id>` when the id is not in the store.
+   */
   waitFor(jobId: string, ms: number): Promise<JobRecord> {
     const record = this.jobs.get(jobId);
     if (!record) {
@@ -207,14 +210,24 @@ export class JobStore {
     }
   }
 
+  /**
+   * Drops the oldest finished jobs of a file past the limit. A job that is
+   * still running is never evicted (its late result would be lost), so a file
+   * full of unfinished jobs may exceed the limit.
+   */
   private enforceLimit(fileKey: string): void {
-    const ids: string[] = [];
-    for (const record of this.jobs.values()) {
-      if (record.fileKey === fileKey) ids.push(record.jobId);
-    }
+    let count = 0;
+    const finished: string[] = [];
     // Map iterates in insertion order, so the oldest come first.
-    for (const id of ids.slice(0, Math.max(0, ids.length - this.perFileLimit))) {
+    for (const record of this.jobs.values()) {
+      if (record.fileKey !== fileKey) continue;
+      count += 1;
+      if (FINISHED.has(record.state)) finished.push(record.jobId);
+    }
+    const excess = count - this.perFileLimit;
+    for (const id of finished.slice(0, Math.max(0, excess))) {
       this.jobs.delete(id);
+      this.waiters.delete(id);
     }
   }
 

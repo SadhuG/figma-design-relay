@@ -124,6 +124,10 @@ describe("JobStore", () => {
     expect(rec.state).toBe("done");
   });
 
+  test("waitFor rejects for an unknown job", async () => {
+    await expect(new JobStore().waitFor("nope", 10)).rejects.toThrow("Unknown job nope");
+  });
+
   test("waitFor returns immediately for a finished job", async () => {
     const store = new JobStore({ now: clock().now });
     store.create(input({ jobId: "j1" }));
@@ -172,6 +176,7 @@ describe("JobStore", () => {
     const store = new JobStore({ now: c.now });
     for (let i = 0; i < 105; i++) {
       store.create(input({ jobId: `a${i}` }));
+      store.settle(`a${i}`, { type: "x", requestId: "r", data: i });
       c.advance(1);
     }
     store.create(input({ jobId: "other", fileKey: "file-b" }));
@@ -180,6 +185,21 @@ describe("JobStore", () => {
     expect(store.get("a4")).toBeUndefined();
     expect(store.get("a5")).toBeDefined();
     expect(store.get("other")).toBeDefined();
+  });
+
+  test("a running job is never evicted by the per-file limit", () => {
+    const store = new JobStore({ now: clock().now, perFileLimit: 3 });
+    store.create(input({ jobId: "slow" }));
+    for (let i = 0; i < 6; i++) {
+      store.create(input({ jobId: `q${i}` }));
+      store.settle(`q${i}`, { type: "x", requestId: "r", data: i });
+    }
+    expect(store.get("slow")?.state).toBe("running");
+    expect(store.list("file-a")).toHaveLength(3);
+    // All unfinished: the file may exceed the limit.
+    const all = new JobStore({ now: clock().now, perFileLimit: 2 });
+    for (let i = 0; i < 4; i++) all.create(input({ jobId: `r${i}` }));
+    expect(all.list("file-a")).toHaveLength(4);
   });
 
   test("findByKey matches file and key only", () => {
