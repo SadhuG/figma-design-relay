@@ -160,6 +160,7 @@ test("a cutTiles failure returns its message and the size, not the uncut image",
   const text = (result.content[0] as { text: string }).text;
   expect(text).toContain("The image helper ran out of time.");
   expect(text).toContain("400×500");
+  expect(text).toContain("pass raw: true");
 });
 
 test("SVG stays text", async () => {
@@ -245,5 +246,7 @@ test("a failed file write returns its message, not the images", async () => {
     cutTiles,
   });
   expect(result.isError).toBe(true);
-  expect((result.content[0] as { text: string }).text).toContain("disk full");
+  const failure = (result.content[0] as { text: string }).text;
+  expect(failure).toContain("disk full");
+  expect(failure).toContain("Free some disk space");
 });

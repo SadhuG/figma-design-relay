@@ -3,7 +3,11 @@ import { WebSocket } from "ws";
 import { Leader } from "./leader.js";
 import { Node } from "./node.js";
 import { validateRpc } from "./schema.js";
-import { registerTools } from "./tools.js";
+import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { screenshotResult } from "./screenshot-result.js";
+import { registerTools, writeScreenshotFile } from "./tools.js";
 
 interface Sent {
   type: string;
@@ -99,4 +103,57 @@ test("fit reaches the plugin through a follower", async () => {
     plugin.terminate();
     leader.stop();
   }
+});
+
+const bigTiles = [0, 1, 2, 3, 4, 5].map((i) => ({ x: 0, y: i * 50, width: 400, height: 50 }));
+const withTempCwd = async (body: (dir: string) => Promise<void>) => {
+  const previous = process.cwd();
+  const root = await mkdtemp(path.join(tmpdir(), "relay-shots-"));
+  process.chdir(root);
+  try {
+    await body(path.join(process.cwd(), "figma-screenshots"));
+  } finally {
+    process.chdir(previous);
+    await rm(root, { recursive: true, force: true });
+  }
+};
+const cut = async (_png: Uint8Array, tiles: Array<{ width: number; height: number }>) =>
+  tiles.map((t) => ({ bytes: Uint8Array.from([1]), width: t.width, height: t.height }));
+
+test("a same-second repeat writes new files instead of failing", async () => {
+  await withTempCwd(async (dir) => {
+    const data = {
+      exports: [
+        { nodeId: "1:1", nodeName: "A", format: "PNG" as const, base64: png, tiles: bigTiles },
+      ],
+    };
+    const opts = {
+      raw: false,
+      dir,
+      write: writeScreenshotFile,
+      cutTiles: cut,
+      now: new Date(2026, 0, 1),
+    };
+    const first = await screenshotResult(data, opts);
+    const second = await screenshotResult(data, opts);
+    expect(first.isError).toBeUndefined();
+    expect(second.isError).toBeUndefined();
+    expect(await readdir(dir)).toHaveLength(12);
+    expect((second.content[0] as { text: string }).text).toContain("-2.png");
+  });
+});
+
+test("duplicate node ids in one call get distinct files", async () => {
+  await withTempCwd(async (dir) => {
+    const one = { nodeId: "1:1", nodeName: "A", format: "PNG" as const, base64: png };
+    const data = { exports: Array.from({ length: 6 }, () => one) };
+    const result = await screenshotResult(data, {
+      raw: false,
+      dir,
+      write: writeScreenshotFile,
+      cutTiles: cut,
+    });
+    expect(result.isError).toBeUndefined();
+    expect(new Set(await readdir(dir)).size).toBe(6);
+  });
 });

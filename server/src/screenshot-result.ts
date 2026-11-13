@@ -35,7 +35,8 @@ export interface ScreenshotResultOptions {
   raw: boolean;
   /** Where the files fallback writes. */
   dir: string;
-  write: (file: string, bytes: Uint8Array) => Promise<void>;
+  /** Writes a file; may return the path it used when it had to pick another name. */
+  write: (file: string, bytes: Uint8Array) => Promise<string | void>;
   cutTiles: (
     png: Uint8Array,
     tiles: CropRect[]
@@ -123,7 +124,7 @@ export async function screenshotResult(
       } catch (err) {
         const reason = err instanceof Error ? err.message : String(err);
         return fail(
-          `${reason} (${item.nodeId} "${item.nodeName}" exports at ${width ?? "?"}×${height ?? "?"} px.)`
+          `${reason} (${item.nodeId} "${item.nodeName}" exports at ${width ?? "?"}×${height ?? "?"} px.) Retry with a smaller scale, screenshot a child frame, or pass raw: true to get the uncut export.`
         );
       }
       cut.forEach((tile, i) =>
@@ -165,12 +166,13 @@ async function saveAsFiles(
   try {
     for (const piece of pieces) {
       const file = path.join(opts.dir, fileName(piece, time));
-      await opts.write(file, piece.bytes);
-      lines.push(`- ${file} (${piece.bytes.length} bytes) ${describe(piece)}`);
+      const used = (await opts.write(file, piece.bytes)) ?? file;
+      lines.push(`- ${used} (${piece.bytes.length} bytes) ${describe(piece)}`);
     }
   } catch (err) {
+    const saved = lines.length > 0 ? `\nAlready written:\n${lines.join("\n")}\n` : " ";
     return fail(
-      `The screenshots were too large to return inline and could not be saved: ${err instanceof Error ? err.message : String(err)}`
+      `The screenshots were too large to return inline and could not be saved: ${err instanceof Error ? err.message : String(err)}.${saved}Free some disk space or check that the working folder is writable, then retry.`
     );
   }
   const header = `${pieces.length} images (${(total / 1_000_000).toFixed(1)} MB) were too much for one reply, so they were saved as files. The first image follows as a preview.`;

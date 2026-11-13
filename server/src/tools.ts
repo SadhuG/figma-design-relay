@@ -550,7 +550,7 @@ export function registerTools(
 
   server.tool(
     "get_screenshot",
-    "Export a screenshot of the selected nodes or specific nodes by ID. Returns images sized to fit (about 2,000 px and 1.5 MB each); tall frames come back as tiles, and raw: true returns the old base64 JSON. When multiple files are connected, specify fileKey.",
+    "Returns images of the selected nodes or specific nodes by ID, sized to fit (about 2,000 px and 1.5 MB each); tall frames come back as tiles, and raw: true returns the old base64 JSON. When multiple files are connected, specify fileKey.",
     toolInputSchemas.get_screenshot.shape,
     async ({ nodeIds, format, scale, clip, raw, fileKey }): Promise<ToolResult> => {
       const params: Record<string, unknown> = {};
@@ -1922,10 +1922,26 @@ async function writeBytesToFile(
   return bytes.length;
 }
 
-/** Writes one fitted screenshot into the working directory, never over an existing file. */
-async function writeScreenshotFile(file: string, bytes: Uint8Array): Promise<void> {
-  const safe = await resolveWorkspacePath(process.cwd(), file, "screenshot file");
-  await writeBytesToFile(bytes, safe, "screenshot file");
+/**
+ * Writes one fitted screenshot into the working directory, never over an existing file: a taken
+ * name gets `-2`, `-3` and so on before the extension.
+ * @returns The path actually written.
+ */
+export async function writeScreenshotFile(file: string, bytes: Uint8Array): Promise<string> {
+  const ext = path.extname(file);
+  const stem = file.slice(0, file.length - ext.length);
+  for (let attempt = 1; attempt <= 1000; attempt++) {
+    const candidate = attempt === 1 ? file : `${stem}-${attempt}${ext}`;
+    const safe = await resolveWorkspacePath(process.cwd(), candidate, "screenshot file");
+    await mkdir(path.dirname(safe), { recursive: true });
+    try {
+      await writeFile(safe, bytes, { flag: "wx" });
+      return safe;
+    } catch (err) {
+      if (!(isNodeError(err) && (err as NodeJS.ErrnoException).code === "EEXIST")) throw err;
+    }
+  }
+  throw new Error(`Every numbered name for ${file} is already taken.`);
 }
 
 /**
