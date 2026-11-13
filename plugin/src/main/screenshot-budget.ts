@@ -34,30 +34,17 @@ export function fitScale(
   return Math.min(requested, budget.maxSidePx / Math.max(width, height));
 }
 
-/** Plan one tile (normal frames) or full-width bands (frames taller than 3x their width). */
-export function planTiles(
+/** Tiled exports never go above this scale: agents read 1x fine, and 2x only multiplies the tiles. */
+export const MAX_TILED_SCALE = 1;
+
+/** The scale a tiled plan settles on, or a refusal when only the pixel cap pushes it under the floor. */
+function tiledScale(
   width: number,
   height: number,
-  requested: number,
-  budget: ImageBudget
-): { scale: number; tiles: TileRect[] } {
-  if (height <= 3 * width) {
-    const scale = fitScale(width, height, requested, budget);
-    return {
-      scale,
-      tiles: [
-        {
-          x: 0,
-          y: 0,
-          width: Math.round(width * scale),
-          height: Math.round(height * scale),
-        },
-      ],
-    };
-  }
-
-  const wanted = Math.min(requested, budget.maxSidePx / width);
-  const capScale = Math.sqrt(MAX_TILED_PIXELS / (width * height));
+  wanted: number,
+  capScale: number,
+  subject: string
+): number {
   let scale = Math.min(wanted, capScale);
   // Only the pixel cap can force a refusal; a caller's own small scale is always honoured.
   let capForced = capScale < wanted;
@@ -68,22 +55,53 @@ export function planTiles(
   }
   if (capForced && scale < MIN_TILED_SCALE) {
     throw new Error(
-      `This frame is ${Math.round(width)}×${Math.round(height)}. Even at half size it is over 40 million pixels, too large to cut into tiles. Screenshot a child frame or section instead.`
+      `${subject} is ${Math.round(width)}×${Math.round(height)}. Even at half size it is over 40 million pixels, too large to cut into tiles. Screenshot a child frame or section instead.`
     );
   }
+  return scale;
+}
 
-  const exportW = Math.round(width * scale);
-  const exportH = Math.round(height * scale);
-  const tiles: TileRect[] = [];
-  for (let y = 0; y < exportH; y += budget.maxSidePx) {
-    tiles.push({
-      x: 0,
-      y,
-      width: exportW,
-      height: Math.min(budget.maxSidePx, exportH - y),
-    });
+/**
+ * Plan one tile (normal frames), full-width bands (frames taller than 3x their width), or a
+ * row-major grid (wide frames that would drop under half size as a single image).
+ * `subject` starts any refusal; callers pass the node's name and id.
+ */
+export function planTiles(
+  width: number,
+  height: number,
+  requested: number,
+  budget: ImageBudget,
+  subject = "This frame"
+): { scale: number; tiles: TileRect[]; kind: "single" | "bands" | "grid" } {
+  const capScale = Math.sqrt(MAX_TILED_PIXELS / (width * height));
+  if (height > 3 * width) {
+    const wanted = Math.min(requested, MAX_TILED_SCALE, budget.maxSidePx / width);
+    const scale = tiledScale(width, height, wanted, capScale, subject);
+    const tiles = bandTiles(
+      Math.round(width * scale),
+      Math.round(height * scale),
+      budget.maxSidePx
+    );
+    return { scale, tiles, kind: "bands" };
   }
-  return { scale, tiles };
+
+  if (budget.maxSidePx / Math.max(width, height) < MIN_TILED_SCALE) {
+    const wanted = Math.min(requested, MIN_TILED_SCALE);
+    const scale = tiledScale(width, height, wanted, capScale, subject);
+    const tiles = gridTiles(
+      Math.round(width * scale),
+      Math.round(height * scale),
+      budget.maxSidePx
+    );
+    return { scale, tiles, kind: "grid" };
+  }
+
+  const scale = fitScale(width, height, requested, budget);
+  return {
+    scale,
+    tiles: [{ x: 0, y: 0, width: Math.round(width * scale), height: Math.round(height * scale) }],
+    kind: "single",
+  };
 }
 
 /** A tall export plus its base64 must stay under the relay socket's 100 MB message limit. */
@@ -110,6 +128,22 @@ export function readPngSize(bytes: Uint8Array): { width: number; height: number 
   return { width: view.getUint32(16), height: view.getUint32(20) };
 }
 
+/** Row-major cells at most `maxSidePx` on each side, the last column and row shorter. */
+export function gridTiles(width: number, height: number, maxSidePx: number): TileRect[] {
+  const tiles: TileRect[] = [];
+  for (let y = 0; y < height; y += maxSidePx) {
+    for (let x = 0; x < width; x += maxSidePx) {
+      tiles.push({
+        x,
+        y,
+        width: Math.min(maxSidePx, width - x),
+        height: Math.min(maxSidePx, height - y),
+      });
+    }
+  }
+  return tiles;
+}
+
 /** Full-width bands `maxSidePx` tall, the last one shorter. */
 export function bandTiles(width: number, height: number, maxSidePx: number): TileRect[] {
   const tiles: TileRect[] = [];
@@ -117,6 +151,24 @@ export function bandTiles(width: number, height: number, maxSidePx: number): Til
     tiles.push({ x: 0, y, width, height: Math.min(maxSidePx, height - y) });
   }
   return tiles;
+}
+
+/**
+ * Tracks the bytes of every export in one call: all nodes travel in one socket message, so the
+ * total, not each node, must stay under the cap.
+ * @param count - How many frames the call exports, for the message.
+ * @returns A function to call with each export's byte length; it throws once the total passes the cap.
+ */
+export function createTotalGuard(count: number): (bytes: number) => void {
+  let total = 0;
+  return (bytes) => {
+    total += bytes;
+    if (total > MAX_TILED_EXPORT_BYTES) {
+      throw new Error(
+        `These ${count} frames export to ${Math.round(total / 1_000_000)} MB together, too large to send at once. Screenshot them in separate calls.`
+      );
+    }
+  };
 }
 
 export interface FittedExport {
@@ -135,17 +187,20 @@ export async function exportFitted(options: {
   format: "PNG" | "JPG";
   fit: "tiles" | "single";
   budget: ImageBudget;
+  /** Names the node in refusals, as `"name" (id)`. */
+  subject?: string;
   exportAt: (scale: number) => Promise<Uint8Array>;
 }): Promise<FittedExport> {
   const { width, height, requested, format, budget, exportAt } = options;
   const tiling = options.fit === "tiles" && format === "PNG";
-  const plan = tiling ? planTiles(width, height, requested, budget) : null;
+  const subject = options.subject ?? "This frame";
+  const plan = tiling ? planTiles(width, height, requested, budget, subject) : null;
 
   if (plan && plan.tiles.length > 1) {
     const bytes = await exportAt(plan.scale);
     if (bytes.length > MAX_TILED_EXPORT_BYTES) {
       throw new Error(
-        `This frame exports to ${Math.round(bytes.length / 1_000_000)} MB, too large to send. Screenshot a child frame, or pass a smaller scale.`
+        `${subject} exports to ${Math.round(bytes.length / 1_000_000)} MB, too large to send. Screenshot a child frame, or pass a smaller scale.`
       );
     }
     const real = readPngSize(bytes) ?? {
@@ -157,7 +212,10 @@ export async function exportFitted(options: {
       scaleUsed: plan.scale,
       width: real.width,
       height: real.height,
-      tiles: bandTiles(real.width, real.height, budget.maxSidePx),
+      tiles:
+        plan.kind === "grid"
+          ? gridTiles(real.width, real.height, budget.maxSidePx)
+          : bandTiles(real.width, real.height, budget.maxSidePx),
     };
   }
 

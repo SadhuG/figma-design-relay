@@ -51,7 +51,7 @@ import {
 } from "./layout-actions";
 import { assertTextPropertiesSupported, getTextTargetById, type TextTarget } from "./text-target";
 import { withHint } from "./error-hints";
-import { DEFAULT_BUDGET, exportFitted } from "./screenshot-budget";
+import { DEFAULT_BUDGET, createTotalGuard, exportFitted } from "./screenshot-budget";
 import { UI_COLLAPSED_HEIGHT, UI_WIDTH, uiExpandedHeight } from "./panel-size";
 import { createThemeOverrideSaver, loadThemeOverride, type ThemeOverride } from "../theme-override";
 
@@ -862,71 +862,79 @@ const handleRequest = async (request: ServerRequest): Promise<PluginResponse> =>
           throw new Error("No nodes to export. Select nodes or provide nodeIds.");
         }
 
-        const exports = await Promise.all(
-          targetNodes.map(async (node) => {
-            const commonSettings = clip ? { contentsOnly: true, useAbsoluteBounds: true } : {};
-            const settings: ExportSettings =
-              format === "SVG"
-                ? { format: "SVG", ...commonSettings }
-                : format === "PDF"
-                  ? { format: "PDF", ...commonSettings }
-                  : format === "JPG"
-                    ? {
-                        format: "JPG",
-                        constraint: { type: "SCALE", value: scale },
-                        ...commonSettings,
-                      }
-                    : {
-                        format: "PNG",
-                        constraint: { type: "SCALE", value: scale },
-                        ...commonSettings,
-                      };
+        // One at a time: every export travels in one socket message, so a running total of the
+        // bytes (not each node's own size) decides when to refuse.
+        const countBytes = createTotalGuard(targetNodes.length);
+        const exports: Array<Record<string, unknown>> = [];
+        for (const node of targetNodes) {
+          exports.push(
+            await (async () => {
+              const commonSettings = clip ? { contentsOnly: true, useAbsoluteBounds: true } : {};
+              const settings: ExportSettings =
+                format === "SVG"
+                  ? { format: "SVG", ...commonSettings }
+                  : format === "PDF"
+                    ? { format: "PDF", ...commonSettings }
+                    : format === "JPG"
+                      ? {
+                          format: "JPG",
+                          constraint: { type: "SCALE", value: scale },
+                          ...commonSettings,
+                        }
+                      : {
+                          format: "PNG",
+                          constraint: { type: "SCALE", value: scale },
+                          ...commonSettings,
+                        };
 
-            if (fit && (format === "PNG" || format === "JPG")) {
-              const bounds = node as Partial<
-                Pick<FrameNode, "absoluteBoundingBox" | "absoluteRenderBounds">
-              >;
-              const box = clip
-                ? bounds.absoluteBoundingBox
-                : (bounds.absoluteRenderBounds ?? bounds.absoluteBoundingBox);
-              const fitted = await exportFitted({
-                width: box?.width ?? node.width,
-                height: box?.height ?? node.height,
-                requested: scale,
-                format,
-                fit,
-                budget: DEFAULT_BUDGET,
-                exportAt: (exportScale) =>
-                  node.exportAsync({
-                    format,
-                    constraint: { type: "SCALE", value: exportScale },
-                    ...commonSettings,
-                  }),
-              });
+              if (fit && (format === "PNG" || format === "JPG")) {
+                const bounds = node as Partial<
+                  Pick<FrameNode, "absoluteBoundingBox" | "absoluteRenderBounds">
+                >;
+                const box = clip
+                  ? bounds.absoluteBoundingBox
+                  : (bounds.absoluteRenderBounds ?? bounds.absoluteBoundingBox);
+                const fitted = await exportFitted({
+                  width: box?.width ?? node.width,
+                  height: box?.height ?? node.height,
+                  requested: scale,
+                  format,
+                  fit,
+                  budget: DEFAULT_BUDGET,
+                  subject: `"${node.name}" (${node.id})`,
+                  exportAt: (exportScale) =>
+                    node.exportAsync({
+                      format,
+                      constraint: { type: "SCALE", value: exportScale },
+                      ...commonSettings,
+                    }),
+                });
+                countBytes(fitted.bytes.length);
+                return {
+                  nodeId: node.id,
+                  nodeName: node.name,
+                  format,
+                  base64: figma.base64Encode(fitted.bytes),
+                  scaleUsed: fitted.scaleUsed,
+                  width: fitted.width,
+                  height: fitted.height,
+                  ...(fitted.tiles && fitted.tiles.length > 1 ? { tiles: fitted.tiles } : {}),
+                };
+              }
+
+              const bytes = await node.exportAsync(settings);
+              const base64 = figma.base64Encode(bytes);
               return {
                 nodeId: node.id,
                 nodeName: node.name,
                 format,
-                base64: figma.base64Encode(fitted.bytes),
-                scaleUsed: fitted.scaleUsed,
-                width: fitted.width,
-                height: fitted.height,
-                ...(fitted.tiles && fitted.tiles.length > 1 ? { tiles: fitted.tiles } : {}),
+                base64,
+                width: node.width,
+                height: node.height,
               };
-            }
-
-            const bytes = await node.exportAsync(settings);
-            const base64 = figma.base64Encode(bytes);
-            return {
-              nodeId: node.id,
-              nodeName: node.name,
-              format,
-              base64,
-              width: node.width,
-              height: node.height,
-            };
-          })
-        );
+            })()
+          );
+        }
 
         if (!request.nodeIds || request.nodeIds.length === 0) {
           postPanelEvent("selection-sent", request.requestId, targetNodes);

@@ -4,6 +4,8 @@ import {
   MAX_TILED_EXPORT_BYTES,
   MAX_TILED_PIXELS,
   bandTiles,
+  createTotalGuard,
+  gridTiles,
   exportFitted,
   exportWithinBudget,
   fitScale,
@@ -28,8 +30,10 @@ describe("planTiles", () => {
     expect(plan.tiles).toEqual([{ x: 0, y: 0, width: 2000, height: 1250 }]);
   });
 
-  test("1440x9000 at 2 tiles into ceil(9000 * s / 2000) bands covering every pixel once", () => {
+  test("1440x9000 at 2 tiles at scale 1 into five bands covering every pixel once", () => {
     const { scale, tiles } = planTiles(1440, 9000, 2, DEFAULT_BUDGET);
+    expect(scale).toBe(1);
+    expect(tiles).toHaveLength(5);
     const exportW = Math.round(1440 * scale);
     const exportH = Math.round(9000 * scale);
     expect(tiles.length).toBe(Math.ceil((9000 * scale) / 2000));
@@ -43,6 +47,11 @@ describe("planTiles", () => {
       nextY += tile.height;
     }
     expect(nextY).toBe(exportH);
+  });
+
+  test("tiled exports never go above scale 1", () => {
+    expect(planTiles(1440, 9000, 3, DEFAULT_BUDGET).scale).toBe(1);
+    expect(planTiles(1440, 9000, 0.75, DEFAULT_BUDGET).scale).toBe(0.75);
   });
 
   test("tiles are in reading order", () => {
@@ -64,6 +73,61 @@ describe("planTiles", () => {
     expect(() => planTiles(1440, 120000, 2, DEFAULT_BUDGET)).toThrow(
       "This frame is 1440×120000. Even at half size it is over 40 million pixels, too large to cut into tiles. Screenshot a child frame or section instead."
     );
+  });
+
+  test("a refusal names the node when the caller gives a subject", () => {
+    expect(() => planTiles(1440, 120000, 2, DEFAULT_BUDGET, '"Long page" (1:2)')).toThrow(
+      '"Long page" (1:2) is 1440×120000. Even at half size'
+    );
+  });
+
+  test("20000x2000 board tiles as a grid at 0.5", () => {
+    const { scale, tiles } = planTiles(20000, 2000, 2, DEFAULT_BUDGET);
+    expect(scale).toBe(0.5);
+    // 10000x1000 export: five cells across, one row.
+    expect(tiles).toHaveLength(5);
+    expect(tiles[0]).toEqual({ x: 0, y: 0, width: 2000, height: 1000 });
+  });
+
+  test("grid tiles cover every pixel once in reading order", () => {
+    const { scale, tiles } = planTiles(9000, 6000, 2, DEFAULT_BUDGET);
+    expect(scale).toBe(0.5);
+    const exportW = 4500;
+    const exportH = 3000;
+    expect(tiles).toHaveLength(6);
+    const covered = new Set<string>();
+    let area = 0;
+    for (const t of tiles) {
+      expect(t.width).toBeLessThanOrEqual(2000);
+      expect(t.height).toBeLessThanOrEqual(2000);
+      area += t.width * t.height;
+      covered.add(`${t.x},${t.y}`);
+    }
+    expect(area).toBe(exportW * exportH);
+    expect(covered.size).toBe(6);
+    for (let i = 1; i < tiles.length; i++) {
+      const a = tiles[i - 1];
+      const b = tiles[i];
+      expect(b.y > a.y || (b.y === a.y && b.x > a.x)).toBe(true);
+    }
+    expect(tiles.map((t) => [t.x, t.y])).toEqual([
+      [0, 0],
+      [2000, 0],
+      [4000, 0],
+      [0, 2000],
+      [2000, 2000],
+      [4000, 2000],
+    ]);
+  });
+
+  test("a grid honours a smaller requested scale and refuses when the cap forces it under half", () => {
+    expect(planTiles(20000, 2000, 0.25, DEFAULT_BUDGET).scale).toBe(0.25);
+    expect(() => planTiles(30000, 8000, 2, DEFAULT_BUDGET)).toThrow("Even at half size");
+  });
+
+  test("a 1440x900 frame stays one image", () => {
+    expect(planTiles(1440, 900, 2, DEFAULT_BUDGET).tiles).toHaveLength(1);
+    expect(planTiles(4000, 1000, 2, DEFAULT_BUDGET).tiles).toHaveLength(1);
   });
 
   test("a small requested scale on a tall frame is honoured", () => {
@@ -177,6 +241,28 @@ describe("bandTiles", () => {
   });
 });
 
+describe("gridTiles", () => {
+  test("cuts row-major cells with shorter last column and row", () => {
+    expect(gridTiles(2500, 2200, 2000)).toEqual([
+      { x: 0, y: 0, width: 2000, height: 2000 },
+      { x: 2000, y: 0, width: 500, height: 2000 },
+      { x: 0, y: 2000, width: 2000, height: 200 },
+      { x: 2000, y: 2000, width: 500, height: 200 },
+    ]);
+  });
+});
+
+describe("createTotalGuard", () => {
+  test("lets exports through until the running total passes the cap, then names the count", () => {
+    const add = createTotalGuard(3);
+    add(MAX_TILED_EXPORT_BYTES / 2);
+    add(MAX_TILED_EXPORT_BYTES / 2);
+    expect(() => add(2_000_000)).toThrow(
+      "These 3 frames export to 62 MB together, too large to send at once. Screenshot them in separate calls."
+    );
+  });
+});
+
 describe("exportFitted", () => {
   const base = { budget: DEFAULT_BUDGET };
 
@@ -220,6 +306,34 @@ describe("exportFitted", () => {
     expect(result.tiles![6]).toEqual({ x: 0, y: 12000, width: 2000, height: 501 });
   });
 
+  test("a wide board comes back as grid cells over the real size", async () => {
+    const result = await exportFitted({
+      ...base,
+      width: 20000,
+      height: 2000,
+      requested: 2,
+      format: "PNG",
+      fit: "tiles",
+      exportAt: async () => pngHeader(10000, 1001),
+    });
+    expect(result.tiles).toHaveLength(5);
+    expect(result.tiles![4]).toEqual({ x: 8000, y: 0, width: 2000, height: 1001 });
+  });
+
+  test("a refusal names the node", async () => {
+    const promise = exportFitted({
+      ...base,
+      width: 1440,
+      height: 120000,
+      requested: 2,
+      format: "PNG",
+      fit: "tiles",
+      subject: '"Page" (1:2)',
+      exportAt: async () => sized(10),
+    });
+    await expect(promise).rejects.toThrow('"Page" (1:2) is 1440×120000.');
+  });
+
   test("a JPG asked for tiles is fitted as single", async () => {
     const result = await exportFitted({
       ...base,
@@ -242,6 +356,7 @@ describe("exportFitted", () => {
       requested: 2,
       format: "PNG",
       fit: "tiles",
+      subject: '"Page" (1:2)',
       exportAt: async () => {
         const bytes = pngHeader(2000, 12500);
         const big = new Uint8Array(MAX_TILED_EXPORT_BYTES + 1);
@@ -250,7 +365,7 @@ describe("exportFitted", () => {
       },
     });
     await expect(promise).rejects.toThrow(
-      "This frame exports to 60 MB, too large to send. Screenshot a child frame, or pass a smaller scale."
+      '"Page" (1:2) exports to 60 MB, too large to send. Screenshot a child frame, or pass a smaller scale.'
     );
   });
 });
