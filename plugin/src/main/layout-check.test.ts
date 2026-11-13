@@ -3,8 +3,10 @@ import {
   MAX_CHECK_NODES,
   checkLayout,
   colorVariableMap,
+  styleColorMap,
   loadOwningPage,
   runLayoutCheck,
+  type Box,
   type CheckNode,
   type SourceNode,
 } from "./layout-check";
@@ -42,7 +44,7 @@ describe("checkLayout rules", () => {
         type: "TEXT",
         box: box(0, 0, 100, 20),
         renderBox: box(0, 0, 100, 32),
-        textAutoResize: "WIDTH_AND_HEIGHT",
+        textAutoResize: "NONE",
       }),
     ]);
     const { findings } = checkLayout(root);
@@ -53,20 +55,56 @@ describe("checkLayout rules", () => {
     );
   });
 
-  test("text-overflow: half a pixel of slack for every text, fixed-size included", () => {
-    const grown = (autoResize: string, extra: number) =>
+  describe("text-overflow follows textAutoResize", () => {
+    const text = (mode: string, render: Box, extra: Partial<CheckNode> = {}) =>
       frame([
         node({
           id: "t",
           type: "TEXT",
           box: box(0, 0, 100, 20),
-          renderBox: box(0, 0, 100, 20 + extra),
-          textAutoResize: autoResize,
+          renderBox: render,
+          textAutoResize: mode,
+          ...extra,
         }),
       ]);
-    expect(kinds(grown("HEIGHT", 0.5))).toEqual([]);
-    expect(kinds(grown("NONE", 0.5))).toEqual([]);
-    expect(kinds(grown("NONE", 0.6))).toEqual(["text-overflow"]);
+
+    test("WIDTH_AND_HEIGHT is never flagged", () => {
+      expect(kinds(text("WIDTH_AND_HEIGHT", box(0, 0, 200, 80)))).toEqual([]);
+    });
+
+    test("HEIGHT checks the horizontal axis only", () => {
+      expect(kinds(text("HEIGHT", box(0, 0, 100, 80)))).toEqual([]);
+      expect(kinds(text("HEIGHT", box(0, 0, 130, 20)))).toEqual(["text-overflow"]);
+    });
+
+    test("NONE checks both axes", () => {
+      expect(kinds(text("NONE", box(0, 0, 100, 40)))).toEqual(["text-overflow"]);
+      expect(kinds(text("NONE", box(0, 0, 130, 20)))).toEqual(["text-overflow"]);
+    });
+
+    test("TRUNCATE checks both axes", () => {
+      expect(kinds(text("TRUNCATE", box(0, 0, 100, 40)))).toEqual(["text-overflow"]);
+      expect(kinds(text("TRUNCATE", box(0, 0, 130, 20)))).toEqual(["text-overflow"]);
+    });
+
+    test("one pixel of slack, not more", () => {
+      expect(kinds(text("NONE", box(0, 0, 100, 21)))).toEqual([]);
+      expect(kinds(text("NONE", box(0, 0, 100, 21.2)))).toEqual(["text-overflow"]);
+    });
+
+    test("a heading at 90% line height with descenders is not flagged", () => {
+      // 40 px type on a 36 px line: the glyphs paint about 4 px past each edge.
+      const heading = text("NONE", box(0, -4, 100, 44), {
+        box: box(0, 0, 100, 36),
+        maxFontSize: 40,
+      });
+      expect(kinds(heading)).toEqual([]);
+      const real = text("NONE", box(0, -4, 100, 70), {
+        box: box(0, 0, 100, 36),
+        maxFontSize: 40,
+      });
+      expect(kinds(real)).toEqual(["text-overflow"]);
+    });
   });
 
   test("overlap: partly overlapping siblings in a non-auto-layout frame", () => {
@@ -187,7 +225,7 @@ describe("checkLayout rules", () => {
     expect(kinds(root)).toEqual([]);
   });
 
-  test("hardcoded colour only with deep", () => {
+  describe("hard-coded colour", () => {
     const root = frame([
       node({ id: "r", type: "RECTANGLE", fills: ["#FF0000"], box: box(0, 0, 10, 10) }),
       node({
@@ -198,14 +236,77 @@ describe("checkLayout rules", () => {
         box: box(20, 0, 10, 10),
       }),
     ]);
-    expect(kinds(root)).toEqual([]);
-    const deep = checkLayout(root, {
-      deep: true,
-      colorVariables: new Map([["#FF0000", "brand/red"]]),
+
+    test("not flagged without deep", () => {
+      expect(kinds(root, { colorVariables: new Map([["#FF0000", "brand/red"]]) })).toEqual([]);
     });
-    expect(deep.findings.map((f) => [f.nodeId, f.kind])).toEqual([["r", "hardcoded-color"]]);
-    expect(deep.findings[0].message).toContain("brand/red");
-    expect(checkLayout(root, { deep: true }).findings[0].message).toContain("#FF0000");
+
+    test("not flagged when no variable or style holds the value", () => {
+      expect(kinds(root, { deep: true })).toEqual([]);
+      expect(kinds(root, { deep: true, colorVariables: new Map([["#00FF00", "g"]]) })).toEqual([]);
+    });
+
+    test("flagged with the matching variable's name", () => {
+      const { findings } = checkLayout(root, {
+        deep: true,
+        colorVariables: new Map([["#FF0000", "brand/red"]]),
+      });
+      expect(findings.map((f) => [f.nodeId, f.kind])).toEqual([["r", "hardcoded-color"]]);
+      expect(findings[0].message).toContain('variable "brand/red"');
+    });
+
+    test("flagged with the matching paint style's name", () => {
+      const { findings } = checkLayout(root, {
+        deep: true,
+        styleColors: new Map([["#FF0000", "Red 500"]]),
+      });
+      expect(findings.map((f) => [f.nodeId, f.kind])).toEqual([["r", "hardcoded-color"]]);
+      expect(findings[0].message).toContain('style "Red 500"');
+    });
+  });
+
+  describe("instances and spacers", () => {
+    test("below an instance only text and font rules run", () => {
+      const inside = [
+        node({ id: "zero", type: "RECTANGLE", box: box(0, 0, 0, 10) }),
+        node({ id: "empty", type: "FRAME", box: box(0, 0, 10, 10) }),
+        node({ id: "fill", type: "RECTANGLE", fills: ["#FF0000"], box: box(0, 0, 10, 10) }),
+        node({ id: "a", type: "RECTANGLE", box: box(0, 0, 50, 50) }),
+        node({ id: "b", type: "RECTANGLE", box: box(25, 0, 50, 50) }),
+        node({
+          id: "t",
+          type: "TEXT",
+          box: box(0, 0, 100, 20),
+          renderBox: box(0, 0, 100, 60),
+          textAutoResize: "NONE",
+          fontNames: ["Gone|Regular"],
+        }),
+      ];
+      const root = frame([
+        node({
+          id: "inst",
+          type: "INSTANCE",
+          layoutMode: "NONE",
+          clipsContent: true,
+          children: inside,
+        }),
+      ]);
+      const result = checkLayout(root, {
+        deep: true,
+        colorVariables: new Map([["#FF0000", "brand/red"]]),
+        missingFonts: new Set(["Gone|Regular"]),
+      });
+      expect(result.findings.map((f) => [f.nodeId, f.kind])).toEqual([
+        ["t", "text-overflow"],
+        ["t", "missing-font"],
+      ]);
+    });
+
+    test("an empty frame in an auto-layout parent is a spacer", () => {
+      const spacer = node({ id: "gap", type: "FRAME", box: box(0, 0, 10, 10) });
+      expect(kinds(frame([spacer], { layoutMode: "VERTICAL" }))).toEqual([]);
+      expect(kinds(frame([spacer], { layoutMode: "NONE" }))).toEqual(["empty-frame"]);
+    });
   });
 
   test("caps at maxFindings and reports total", () => {
@@ -234,6 +335,19 @@ describe("checkLayout rules", () => {
   });
 });
 
+describe("styleColorMap", () => {
+  test("maps a style with one visible solid paint, first style wins", () => {
+    const red = { type: "SOLID", color: { r: 1, g: 0, b: 0 } };
+    const map = styleColorMap([
+      { name: "Red 500", paints: [red] },
+      { name: "Red copy", paints: [red] },
+      { name: "Gradient", paints: [{ type: "GRADIENT_LINEAR" }] },
+      { name: "Two", paints: [red, red] },
+    ]);
+    expect([...map]).toEqual([["#FF0000", "Red 500"]]);
+  });
+});
+
 describe("colorVariableMap", () => {
   test("maps default-mode RGB values to variable names, ignoring aliases", () => {
     const map = colorVariableMap([
@@ -259,6 +373,35 @@ const source = (id: string, over: Partial<SourceNode> = {}): SourceNode => ({
 });
 
 describe("runLayoutCheck (walker)", () => {
+  test("the snapshot collects the largest font size, mixed sizes included", async () => {
+    const abs = { x: 0, y: -4, width: 100, height: 44 };
+    const mk = (id: string, over: Partial<SourceNode>) =>
+      source(id, {
+        type: "TEXT",
+        width: 100,
+        height: 36,
+        absoluteBoundingBox: { x: 0, y: 0, width: 100, height: 36 },
+        absoluteRenderBounds: abs,
+        textAutoResize: "NONE",
+        ...over,
+      });
+    const root = source("f", {
+      type: "FRAME",
+      layoutMode: "NONE",
+      children: [
+        mk("plain", { fontSize: 40 }),
+        mk("mixed", {
+          absoluteBoundingBox: { x: 0, y: 100, width: 100, height: 36 },
+          absoluteRenderBounds: { x: 0, y: 96, width: 100, height: 44 },
+          fontSize: Symbol("mixed"),
+          getStyledTextSegments: () => [{ fontSize: 12 }, { fontSize: 40 }],
+        }),
+      ],
+    });
+    const result = await runLayoutCheck([root], { fonts: { has: async () => true } });
+    expect(result.findings).toEqual([]);
+  });
+
   const fonts = { has: async (f: { family: string; style: string }) => f.family !== "Gone" };
 
   test("walks a source tree, reads fonts through the catalogue and reports findings", async () => {
@@ -360,7 +503,11 @@ describe("runLayoutCheck (walker)", () => {
     const root = source("f", { type: "FRAME", layoutMode: "NONE", children: [rect, bound] });
     const shallow = await runLayoutCheck([root], { fonts });
     expect(shallow.findings).toEqual([]);
-    const deep = await runLayoutCheck([root], { fonts, deep: true });
+    const deep = await runLayoutCheck([root], {
+      fonts,
+      deep: true,
+      colorVariables: new Map([["#0000FF", "brand/blue"]]),
+    });
     expect(deep.findings.map((f) => [f.nodeId, f.kind])).toEqual([["r", "hardcoded-color"]]);
   });
 });

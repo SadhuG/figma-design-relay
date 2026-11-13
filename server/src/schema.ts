@@ -1443,7 +1443,9 @@ export const toolInputSchemas = {
     deep: z
       .boolean()
       .optional()
-      .describe("Also flag fills that are hard-coded colours instead of variables or styles."),
+      .describe(
+        "Also flag fills that are hard-coded colours where a local colour variable or paint style has the same value."
+      ),
     maxFindings: z
       .number()
       .int()

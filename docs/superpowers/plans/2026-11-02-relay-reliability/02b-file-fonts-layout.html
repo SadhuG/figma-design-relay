@@ -1199,13 +1199,18 @@ server/src/bridge.test.ts"
                 >.
               </li>
               <li>
-                Rules: <code>maxFindings</code> defaults to 200. Text overflow means
-                <code>renderBox</code> exceeds <code>box</code> by more than 1 px, or
-                <code>textAutoResize</code> is <code>NONE</code> with clipped content. Overlap
-                counts only among siblings in a frame with
-                <code>layoutMode === &quot;NONE&quot;</code>, above an area share of
-                <code>overlapThreshold</code> (0.1). Hard-coded colours only with
-                <code>deep: true</code>.
+                Rules: <code>maxFindings</code> defaults to 200. Text overflow follows
+                <code>textAutoResize</code>: <code>WIDTH_AND_HEIGHT</code> is skipped,
+                <code>HEIGHT</code> is judged horizontally only, <code>NONE</code> and
+                <code>TRUNCATE</code> on both axes, with 1 px of slack (vertical slack also allows
+                glyph overhang up to 25% of the largest font size). A finding for an auto-resize
+                mismatch (text that would fit if its mode changed) is deferred. Below an
+                <code>INSTANCE</code> only the text and font rules run, and an empty frame in an
+                auto-layout parent is a spacer, not &quot;empty&quot;. Overlap counts only among
+                siblings in a frame with <code>layoutMode === &quot;NONE&quot;</code>, above an area
+                share of <code>overlapThreshold</code> (0.1). Hard-coded colours only with
+                <code>deep: true</code>, and only where a local colour variable, or a local paint
+                style's solid colour, has the same value (the finding names it).
               </li>
             </ul>
             <ul>

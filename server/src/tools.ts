@@ -1196,7 +1196,7 @@ export function registerTools(
 
   server.tool(
     "check_layout",
-    "Check a frame, the selection or the current page for layout problems without changing anything: text that overflows its box, overlapping layers, layers cut off by a clipping frame, missing or mixed fonts, empty or zero-size frames, and hidden layers that still have export settings; pass deep: true to also flag hard-coded colours. Overlaps are flagged only among siblings in frames without auto layout. Returns { findings: [{ nodeId, name, kind, message }], total, truncated, walkedNodes }, at most maxFindings (default 200, max 200); it checks at most 5000 nodes and says so with stoppedAt. Use it to confirm an edit worked without a screenshot. When multiple files are connected, specify fileKey.",
+    "Check a frame, the selection or the current page for layout problems without changing anything: text that overflows its box, overlapping layers, layers cut off by a clipping frame, missing or mixed fonts, empty or zero-size frames, and hidden layers that still have export settings; pass deep: true to also flag fills whose colour a local variable or paint style already holds. Overlaps are flagged only among siblings in frames without auto layout. Returns { findings: [{ nodeId, name, kind, message }], total, truncated, walkedNodes }, at most maxFindings (default 200, max 200); it checks at most 5000 nodes and says so with stoppedAt. Use it to confirm an edit worked without a screenshot. When multiple files are connected, specify fileKey.",
     toolInputSchemas.check_layout.shape,
     async ({ nodeId, deep, maxFindings, fileKey }): Promise<ToolResult> => {
       return renderResponse(() =>

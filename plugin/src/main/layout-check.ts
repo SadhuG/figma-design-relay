@@ -41,6 +41,8 @@ export interface CheckNode {
   clipsContent?: boolean;
   layoutMode?: string;
   textAutoResize?: string;
+  /** The largest font size in a text layer; glyphs may overhang the line box by a share of it. */
+  maxFontSize?: number;
   /** How many export settings the layer has. */
   exportSettings?: number;
   /** Fonts a text layer uses, as `fontKey` strings (family|style). */
@@ -67,8 +69,10 @@ export interface CheckOptions {
   missingFonts?: Set<string>;
   /** Share of the smaller layer's area two siblings must overlap by to be flagged. */
   overlapThreshold?: number;
-  /** #RRGGBB to the name of a colour variable that holds it, to name a fix. */
+  /** #RRGGBB to the name of a local colour variable that holds it. */
   colorVariables?: Map<string, string>;
+  /** #RRGGBB to the name of a local paint style whose solid colour it is. */
+  styleColors?: Map<string, string>;
 }
 
 export interface CheckResult {
@@ -84,8 +88,10 @@ export const MAX_CHECK_NODES = 5000;
 const DEFAULT_OVERLAP_THRESHOLD = 0.1;
 /** Slack for sub-pixel rounding in Figma's bounds. */
 const TOLERANCE = 1;
-/** Slack for text: glyph bounds are close to the box, so only a real spill should count. */
-const TEXT_TOLERANCE = 0.5;
+/** Slack for text, in px, on top of any glyph overhang. */
+const TEXT_TOLERANCE = 1;
+/** Glyphs (descenders, ascenders, italics) may paint past the line box by this share of the size. */
+const GLYPH_OVERHANG = 0.25;
 
 export const fontKey = (font: { family: string; style: string }): string =>
   `${font.family}|${font.style}`;
@@ -118,6 +124,16 @@ function overflowOf(box: Box, render: Box): number {
     0
   );
 }
+
+/** How far the glyphs spill past the box, per axis. */
+function textSpill(box: Box, render: Box): { x: number; y: number } {
+  return {
+    x: Math.max(box.x - render.x, render.x + render.w - (box.x + box.w), 0),
+    y: Math.max(box.y - render.y, render.y + render.h - (box.y + box.h), 0),
+  };
+}
+
+const AUTO_LAYOUT = new Set(["HORIZONTAL", "VERTICAL", "GRID"]);
 
 /**
  * Overlapping sibling pairs. Only the first `room` are kept (the findings cap leaves no use for
@@ -170,9 +186,13 @@ export function checkLayout(root: CheckNode, opts: CheckOptions = {}): CheckResu
     if (findings.length < max) findings.push({ nodeId: node.id, name: node.name, kind, message });
   };
 
-  const visit = (node: CheckNode) => {
+  /**
+   * `inInstance`: below an instance, where only text and font rules run (the rest is fixed in
+   * the main component). `parentLayout`: the parent's layout mode, to tell a spacer.
+   */
+  const visit = (node: CheckNode, inInstance = false, parentLayout?: string) => {
     if (!node.visible) {
-      if (node.exportSettings) {
+      if (node.exportSettings && !inInstance) {
         add(
           node,
           "hidden-exported",
@@ -184,6 +204,7 @@ export function checkLayout(root: CheckNode, opts: CheckOptions = {}): CheckResu
 
     const structural = STRUCTURAL.has(node.type);
     if (
+      !inInstance &&
       !structural &&
       node.type !== "LINE" &&
       node.type !== "VECTOR" &&
@@ -196,20 +217,36 @@ export function checkLayout(root: CheckNode, opts: CheckOptions = {}): CheckResu
       );
     }
 
-    if (node.type === "FRAME" && node.children.length === 0 && !node.painted && !node.partial) {
+    const spacer = parentLayout !== undefined && AUTO_LAYOUT.has(parentLayout);
+    if (
+      !inInstance &&
+      !spacer &&
+      node.type === "FRAME" &&
+      node.children.length === 0 &&
+      !node.painted &&
+      !node.partial
+    ) {
       add(node, "empty-frame", "Frame is empty and has no fill or stroke. Delete it or fill it.");
     }
 
     if (node.type === "TEXT") {
       if (node.decorated && !node.boxless) skippedText++;
       else if (node.renderBox && !node.boxless) {
-        const over = overflowOf(node.box, node.renderBox);
-        if (over > TEXT_TOLERANCE) {
-          add(
-            node,
-            "text-overflow",
-            `Text overflows its box by ${px(over)}. Set it to auto-height or widen the frame.`
-          );
+        // Follow the resize mode: auto-width text grows itself, auto-height text grows down.
+        const mode = node.textAutoResize;
+        if (mode !== "WIDTH_AND_HEIGHT") {
+          const spill = textSpill(node.box, node.renderBox);
+          const overhang = GLYPH_OVERHANG * (node.maxFontSize ?? 0);
+          const across = spill.x > TEXT_TOLERANCE ? spill.x : 0;
+          const down = mode !== "HEIGHT" && spill.y > TEXT_TOLERANCE + overhang ? spill.y : 0;
+          const over = Math.max(across, down);
+          if (over > 0) {
+            add(
+              node,
+              "text-overflow",
+              `Text overflows its box by ${px(over)}. Set it to auto-height or widen the frame.`
+            );
+          }
         }
       }
       const fonts = node.fontNames ?? [];
@@ -232,17 +269,22 @@ export function checkLayout(root: CheckNode, opts: CheckOptions = {}): CheckResu
       }
     }
 
-    if (opts.deep && node.fills && node.fills.length > 0 && !node.boundFill) {
+    if (opts.deep && !inInstance && node.fills && node.fills.length > 0 && !node.boundFill) {
+      // Only a fill that a local variable or style already holds is a fix worth making.
       const list = [...new Set(node.fills)];
-      const names = list.map((hex) => opts.colorVariables?.get(hex));
-      const named = list.find((_, i) => names[i]);
-      const fix = named
-        ? `Bind it to the variable "${opts.colorVariables?.get(named)}".`
-        : "Bind it to a colour variable or style.";
-      add(node, "hardcoded-color", `Fill ${list.join(", ")} is hard-coded. ${fix}`);
+      for (const hex of list) {
+        const variable = opts.colorVariables?.get(hex);
+        const style = opts.styleColors?.get(hex);
+        if (!variable && !style) continue;
+        const fix = variable
+          ? `The variable "${variable}" has the same value; bind it.`
+          : `The paint style "${style}" has the same value; apply it.`;
+        add(node, "hardcoded-color", `Fill ${hex} is hard-coded. ${fix}`);
+      }
     }
 
-    if (node.clipsContent && !structural && !node.boxless) {
+    const isInstance = node.type === "INSTANCE";
+    if (!inInstance && !isInstance && node.clipsContent && !structural && !node.boxless) {
       for (const child of node.children) {
         if (!child.visible || child.boxless || area(child.box) === 0) continue;
         const cut = overflowOf(node.box, child.box);
@@ -259,7 +301,7 @@ export function checkLayout(root: CheckNode, opts: CheckOptions = {}): CheckResu
       }
     }
 
-    if (node.layoutMode === "NONE") {
+    if (!inInstance && !isInstance && node.layoutMode === "NONE") {
       const room = Math.max(0, max - findings.length);
       const { pairs, extra } = overlappingPairs(node.children, threshold, room);
       total += extra;
@@ -272,7 +314,7 @@ export function checkLayout(root: CheckNode, opts: CheckOptions = {}): CheckResu
       }
     }
 
-    for (const child of node.children) visit(child);
+    for (const child of node.children) visit(child, inInstance || isInstance, node.layoutMode);
   };
 
   visit(root);
@@ -313,6 +355,22 @@ export function colorVariableMap(
   return map;
 }
 
+/** #RRGGBB to the first local paint style whose only paint is that solid colour. */
+export function styleColorMap(
+  styles: { name: string; paints: readonly unknown[] }[]
+): Map<string, string> {
+  const map = new Map<string, string>();
+  for (const style of styles) {
+    const paints = visiblePaints(style.paints);
+    if (paints.length !== 1) continue;
+    const [paint] = paints;
+    if (paint.type !== "SOLID" || !isRgb(paint.color)) continue;
+    const hex = toHex(paint.color);
+    if (!map.has(hex)) map.set(hex, style.name);
+  }
+  return map;
+}
+
 /** The slice of a Figma node the walker reads. Real SceneNodes satisfy it. */
 export interface SourceNode {
   id: string;
@@ -337,6 +395,8 @@ export interface SourceNode {
   ) => readonly { family: string; style: string }[];
   fills?: unknown;
   fillStyleId?: unknown;
+  fontSize?: unknown;
+  getStyledTextSegments?: (fields: string[]) => readonly { fontSize?: unknown }[];
   strokes?: unknown;
   effects?: unknown;
   boundVariables?: { fills?: unknown } | undefined;
@@ -373,6 +433,20 @@ function fontNamesOf(node: SourceNode): string[] | undefined {
     // A node that cannot report its fonts is left out of the font rules.
   }
   return undefined;
+}
+
+/** The largest font size in a text layer, or undefined when it cannot be read. */
+function maxFontSizeOf(node: SourceNode): number | undefined {
+  if (node.type !== "TEXT") return undefined;
+  try {
+    if (typeof node.fontSize === "number") return node.fontSize;
+    const sizes = (node.getStyledTextSegments?.(["fontSize"]) ?? [])
+      .map((s) => s.fontSize)
+      .filter((s): s is number => typeof s === "number");
+    return sizes.length > 0 ? Math.max(...sizes) : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 export interface WalkOptions {
@@ -428,6 +502,8 @@ export async function walkSnapshot(
     if (strokes.length > 0 || visiblePaints(source.effects).length > 0) node.decorated = true;
     const fontNames = fontNamesOf(source);
     if (fontNames) node.fontNames = fontNames;
+    const maxFontSize = maxFontSizeOf(source);
+    if (maxFontSize !== undefined) node.maxFontSize = maxFontSize;
 
     if (opts.deep) {
       const styled = typeof source.fillStyleId === "string" && source.fillStyleId !== "";
@@ -477,6 +553,7 @@ export interface LayoutCheckOptions {
   tick?: () => Promise<void> | undefined;
   fonts: { has: (font: { family: string; style: string }) => Promise<boolean> };
   colorVariables?: Map<string, string>;
+  styleColors?: Map<string, string>;
 }
 
 export interface LayoutCheckResult extends CheckResult {
@@ -526,6 +603,7 @@ export async function runLayoutCheck(
     deep: opts.deep,
     missingFonts,
     colorVariables: opts.colorVariables,
+    styleColors: opts.styleColors,
   });
   const { skippedText, ...rest } = result;
   const out: LayoutCheckResult = { ...rest, walkedNodes: snapshot.walkedNodes };

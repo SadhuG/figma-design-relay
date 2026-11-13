@@ -136,10 +136,15 @@ From the [spec](../../specs/2026-11-02-relay-reliability-requirements.md):
   `clipsContent?`, `layoutMode?`, `textAutoResize?`, `exportSettings?`, `fontNames?`, `fills?`,
   `boundFill?`, `children`) and
   `export function checkLayout(root: CheckNode, opts?: { maxFindings?: number; deep?: boolean; missingFonts?: Set<string>; overlapThreshold?: number; colorVariables?: Map<string, string> }): { findings: Finding[]; total: number; truncated: boolean }`.
-- Rules: `maxFindings` defaults to 200. Text overflow means `renderBox` exceeds `box` by more than
-  1 px, or `textAutoResize` is `NONE` with clipped content. Overlap counts only among siblings in
+- Rules: `maxFindings` defaults to 200. Text overflow follows `textAutoResize`: `WIDTH_AND_HEIGHT` is
+  skipped, `HEIGHT` is judged horizontally only, `NONE` and `TRUNCATE` on both axes, with 1 px of
+  slack (vertical slack also allows glyph overhang up to 25% of the largest font size). A finding
+  for an auto-resize mismatch (text that would fit if its mode changed) is deferred. Below an
+  `INSTANCE` only the text and font rules run, and an empty frame in an auto-layout parent is a
+  spacer, not "empty". Overlap counts only among siblings in
   a frame with `layoutMode === "NONE"`, above an area share of `overlapThreshold` (0.1).
-  Hard-coded colours only with `deep: true`.
+  Hard-coded colours only with `deep: true`, and only where a local colour variable, or a local
+  paint style's solid colour, has the same value (the finding names it).
 
 - [ ] **Step 1: Write the failing tests:** one fixture per kind, plus
       `clean frame has no findings`, `caps at maxFindings and reports total`,
