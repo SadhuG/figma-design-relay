@@ -41,6 +41,8 @@ interface PendingRequest {
   timeout: ReturnType<typeof setTimeout>;
   /** A tracked call's hard-ceiling timer; it outlives the wait limit. */
   ceiling?: ReturnType<typeof setTimeout>;
+  /** A tracked call's way to move its ceiling check to `ms` from now. */
+  rescheduleCeiling?: (ms: number) => void;
   ws: WebSocket;
 }
 
@@ -441,7 +443,16 @@ export class Bridge {
         : {}),
     };
     if (Object.keys(update).length === 0) return;
+    const wasQueued = this.jobs.get(jobId)?.state === "queued";
     this.jobs.progress(jobId, update);
+    // A queued job just began to run: its 15 minutes count from now, so check then rather than
+    // at the 60-minute cap the ceiling timer was parked on while it waited.
+    const job = this.jobs.get(jobId);
+    if (wasQueued && job?.ranFrom !== undefined) {
+      pending.rescheduleCeiling?.(
+        Math.min(job.ranFrom + HARD_CEILING_MS, job.createdAt + ABSOLUTE_CEILING_MS) - Date.now()
+      );
+    }
   }
 
   private rejectPendingForSocket(ws: WebSocket, reason: string): void {
@@ -966,7 +977,9 @@ ${notice}`);
           this.jobs.fail(
             requestId,
             "failed",
-            job?.state === "queued" ? QUEUED_CAP_REASON : ceilingReason(startedAt, lastProgressAt)
+            job?.state === "queued"
+              ? QUEUED_CAP_REASON
+              : ceilingReason(job?.ranFrom ?? startedAt, lastProgressAt)
           );
           // Best effort: stop a script that is still going. Nobody waits on the answer.
           this.sendWithParams(
@@ -982,6 +995,10 @@ ${notice}`);
           if (!answered) reject(new Error(timeoutMessage(requestType, requestId)));
         };
         entryPending.ceiling = setTimeout(checkCeiling, HARD_CEILING_MS);
+        entryPending.rescheduleCeiling = (ms) => {
+          clearTimeout(entryPending.ceiling);
+          entryPending.ceiling = setTimeout(checkCeiling, Math.max(0, ms));
+        };
       }
       this.pending.set(requestId, entryPending);
 

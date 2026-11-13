@@ -1285,11 +1285,31 @@ describe("job progress", () => {
       target.send(frame(id, { queuePosition: 0 }));
       await settled(target);
       advance(60_000);
-      // The rescheduled check lands on the cap; it finds the job running for one minute.
-      fire(ABSOLUTE_CEILING_MS - 20 * 60_000);
+      fire(HARD_CEILING_MS); // moved to 15 minutes after the start, so not due yet
       const job = leader.getBridge().jobs.get(id)!;
       expect(job.state).toBe("running");
       expect(pendingOf().has(id)).toBe(true);
+    });
+  });
+
+  test("a queued job that starts at minute 20 with no progress fails at minute 35, not 60", async () => {
+    await withClock(async ({ fire, advance }) => {
+      const { target, id, call } = await started();
+      fire(WAIT_LIMIT_MS);
+      await call;
+      target.send(frame(id, { queuePosition: 1 }));
+      await settled(target);
+      advance(HARD_CEILING_MS);
+      fire(HARD_CEILING_MS); // first check, still queued: parked on the 60-minute cap
+      expect(leader.getBridge().jobs.get(id)!.state).toBe("queued");
+      advance(5 * 60_000);
+      target.send(frame(id, { queuePosition: 0 }));
+      await settled(target);
+      advance(HARD_CEILING_MS + 1000);
+      fire(HARD_CEILING_MS); // rescheduled when it started
+      const job = leader.getBridge().jobs.get(id)!;
+      expect(job.state).toBe("failed");
+      expect(job.reason).toContain("hit the 15-minute limit");
     });
   });
 
