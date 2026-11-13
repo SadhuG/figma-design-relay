@@ -6,19 +6,30 @@ export type Countable = { visible?: boolean; children?: readonly Countable[] };
 
 /**
  * How many nodes `serializeNode` will visit for these roots: each root, then visible children
- * only, and no children below a node at `maxDepth`.
+ * only, and no children below a node at `maxDepth`. With a `ceiling` the walk stops once it has
+ * counted that many, so a huge page is not walked in full only to size a progress bar.
  */
-export function countNodes(roots: readonly Countable[], maxDepth?: number): number {
-  const visit = (node: Countable, depth: number): number => {
-    let count = 1;
+export function countNodes(
+  roots: readonly Countable[],
+  maxDepth?: number,
+  ceiling?: number
+): number {
+  let count = 0;
+  const full = () => ceiling !== undefined && count >= ceiling;
+  const visit = (node: Countable, depth: number): void => {
+    count++;
     if (node.children && (maxDepth === undefined || depth < maxDepth)) {
       for (const child of node.children) {
-        if (child.visible !== false) count += visit(child, depth + 1);
+        if (full()) return;
+        if (child.visible !== false) visit(child, depth + 1);
       }
     }
-    return count;
   };
-  return roots.reduce((sum, root) => sum + visit(root, 0), 0);
+  for (const root of roots) {
+    if (full()) break;
+    visit(root, 0);
+  }
+  return count;
 }
 
 /** The panel needs no more than five updates a second. */

@@ -2566,7 +2566,10 @@ const handleRequest = async (request: ServerRequest): Promise<PluginResponse> =>
             colorVariables,
             styleColors,
             tick: progressReporter(
-              Math.min(countNodes(roots as unknown as readonly Countable[]), MAX_CHECK_NODES),
+              Math.min(
+                countNodes(roots as unknown as readonly Countable[], undefined, MAX_CHECK_NODES),
+                MAX_CHECK_NODES
+              ),
               (percent) =>
                 figma.ui.postMessage({
                   type: "read-progress",

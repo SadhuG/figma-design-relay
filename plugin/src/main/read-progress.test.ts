@@ -1,5 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { MIN_BATCH, PROGRESS_INTERVAL_MS, countNodes, progressReporter } from "./read-progress";
+import {
+  MIN_BATCH,
+  PROGRESS_INTERVAL_MS,
+  countNodes,
+  progressReporter,
+  type Countable,
+} from "./read-progress";
 
 const leaf = (visible = true) => ({ visible });
 const frame = (children: object[], visible = true) => ({ visible, children });
@@ -14,6 +20,21 @@ describe("countNodes", () => {
     expect(countNodes([frame([frame([leaf(), leaf()])])], 1)).toBe(2));
   test("depth 0 counts only the roots", () =>
     expect(countNodes([frame([leaf()]), frame([leaf()])], 0)).toBe(2));
+  test("a ceiling stops the walk early", () => {
+    let visits = 0;
+    const counted = (children: Countable[] = []): Countable => ({
+      get visible() {
+        visits++;
+        return true;
+      },
+      children,
+    });
+    const page = { children: Array.from({ length: 20000 }, () => counted()) };
+    const total = countNodes([page], undefined, 5000);
+    expect(total).toBe(5000);
+    expect(visits).toBeLessThanOrEqual(5001);
+    expect(countNodes([page])).toBe(20001);
+  });
   test("several roots add up", () => expect(countNodes([leaf(), frame([leaf()])])).toBe(3));
 });
 
