@@ -67,8 +67,8 @@ Every tip carries a mark:
 - **Load each font once, up front.** Collect every family and style the script uses, dedupe, and
   load them with one `Promise.all` before any edit. Never load per segment or per node: a font
   that is already loaded can still cost a long wait on each `await`, and a text-heavy script
-  times out. _fixed in v0.12.0_ (guidance). A `fonts` option on `run_script` that preloads for
-  you is planned. _still needed_
+  times out. _fixed in v0.12.0_ (guidance). Or pass `fonts` to `run_script` and the plugin
+  loads them for you before the script runs. _fixed in v0.13.0_
 - **An unloaded font** produces an error that now says to load it first. _fixed in v0.12.0_
 - **Match weights explicitly.** If you build text from a source that records weights, set the
   style (for example Medium or Semi Bold) per text node rather than trusting a default.
@@ -132,6 +132,10 @@ Every tip carries a mark:
   5 images or 6 MB per reply, labelled "tile 2 of 5" in reading order. Tiles are made at scale 1
   at most. Past that, or past 40 million pixels at half size, it saves the tiles as files and
   asks for a child frame. _fixed in v0.13.0_
+- **Confirm edits with `check_layout`, then take a screenshot.** `check_layout` reads the layout
+  directly and reports clipped or overflowing text, overlaps, missing fonts and hard-coded
+  colours, which is faster than judging a picture. Screenshot only for how it looks.
+  _fixed in v0.13.0_
 - **Use `save_screenshots` for files.** It keeps full resolution and writes PNGs inside the
   working directory; read only the file you need. Pass `raw: true` to `get_screenshot` only for
   the old base64 JSON. _fixed in v0.12.0_

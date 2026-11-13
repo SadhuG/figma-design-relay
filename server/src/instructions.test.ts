@@ -13,6 +13,8 @@ describe("agent rules on connect", () => {
   test("instructions name the core rules", () => {
     for (const phrase of [
       "list_files",
+      "check_layout",
+      "fonts",
       "create_image",
       "save_screenshots",
       "load fonts once",
