@@ -600,7 +600,7 @@
         ><a class="" href="01b-files-versions-guide.html"
           ><span>1b · Files, versions, guide</span><small>17/21</small></a
         ><a class="" href="01c-native-image-data.html"
-          ><span>1c · Built-in image and data tools</span><small>0/20</small></a
+          ><span>1c · Built-in image and data tools</span><small>6/29</small></a
         ><a class="" href="02a-screenshots.html"
           ><span>2a · Screenshots that fit</span><small>0/17</small></a
         ><a class="" href="02b-file-fonts-layout.html"
@@ -858,8 +858,8 @@ server/src/image-cache.test.ts"
           <h2 id="dependencies">Dependencies</h2>
           <p>
             Release 3 merged into <code>dev</code>. Uses 1c's
-            <code>requestUiTask(&quot;resize-image&quot;, { bytes, opts: { maxSidePx } })</code> and
-            3b's <code>runScript</code> scope.
+            <code>imageRunner.run(bytes, { kind: &quot;transform&quot;, maxSidePx })</code> and
+            <code>readImageSize</code>, and 3b's <code>runScript</code> scope.
           </p>
         </section>
         <section>
@@ -1150,22 +1150,22 @@ server/src/image-cache.test.ts"
             <ul>
               <li>
                 Modify: <code>server/src/tools.ts</code> (<code>create_image</code>),
-                <code>server/src/schema.ts</code> (<code>create_image.downscale?</code>),
-                <code>plugin/src/main/code.ts</code> (resize through
-                <code>requestUiTask(&quot;resize-image&quot;)</code> before
-                <code>figma.createImage</code>)
+                <code>server/src/schema.ts</code> (<code>create_image.downscale?</code>). The plugin
+                is unchanged: it receives bytes that already fit.
               </li>
             </ul>
             <h4 class="lab">Interfaces</h4>
             <ul>
               <li>
-                Consumes: <code>readImageSize</code> from 1c
-                (<code>server/src/image-size.ts</code>).
+                Consumes: <code>readImageSize</code> (<code>server/src/image-size.ts</code>) and
+                <code>imageRunner</code> from 1c.
               </li>
               <li>
                 Produces: <code>create_image.downscale?: boolean</code>, default true. Over 4096 px
-                it downscales and reports <code>{ originalSize, finalSize }</code>, or with
-                <code>downscale: false</code> refuses with both numbers.
+                the server shrinks the image to 4096 px on its long side before sending it, keeping
+                PNG or JPEG (WebP becomes PNG), and reports
+                <code>{ originalSize, finalSize }</code>. With <code>downscale: false</code>, or for
+                a GIF, it refuses with both numbers.
               </li>
             </ul>
             <ul>
@@ -1175,8 +1175,9 @@ server/src/image-cache.test.ts"
                   <strong>Step 1: Write the failing tests:</strong>
                   <ul>
                     <li>
-                      <code>6000 px PNG is flagged</code>;
-                      <code>downscale false refuses with the limit</code> (in the
+                      <code>6000 px PNG is sent at 4096 px</code> (fake runner);
+                      <code>downscale false refuses with the limit</code>;
+                      <code>a 6000 px GIF is refused</code> (in the
                       <code>create_image</code> handler's test file).
                     </li>
                   </ul>

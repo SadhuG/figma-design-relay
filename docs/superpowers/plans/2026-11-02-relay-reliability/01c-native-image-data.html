@@ -600,7 +600,7 @@
         ><a class="" href="01b-files-versions-guide.html"
           ><span>1b · Files, versions, guide</span><small>17/21</small></a
         ><a class="cur" href="01c-native-image-data.html"
-          ><span>1c · Built-in image and data tools</span><small>0/20</small></a
+          ><span>1c · Built-in image and data tools</span><small>6/29</small></a
         ><a class="" href="02a-screenshots.html"
           ><span>2a · Screenshots that fit</span><small>0/17</small></a
         ><a class="" href="02b-file-fonts-layout.html"
@@ -628,15 +628,15 @@
           <div class="eyebrow">Relay reliability and speed · Phase 1c · Release 2 · 0.13.0</div>
           <h1>Built-in image and data tools</h1>
           <p>
-            Image processing in the plugin panel, plus a field filter on JSON reads. Added on
+            Image processing on the relay server, plus a field filter on JSON reads. Added on
             2026-11-08 at the user's request, after the 0.12.0 work. It runs on release 2's branch
             (<code>feat/relay-daily-friction</code>), before 2a, and ships in 0.13.0.
           </p>
           <div class="meta">
-            <span class="chip s-todo">not started</span><span class="chip">5 tasks</span
-            ><span class="chip">0 of 20 steps done</span>
+            <span class="chip s-prog">in progress</span><span class="chip">10 tasks</span
+            ><span class="chip">6 of 29 steps done</span>
           </div>
-          <div class="sun todo" aria-hidden="true"></div>
+          <div class="sun half" aria-hidden="true"></div>
         </div>
         <section class="viz">
           <h4>Where this phase works</h4>
@@ -647,35 +647,43 @@
           <div class="lanes">
             <div
               class="lane"
-              title="plugin/src/main/capabilities.guard.test.ts
-plugin/src/main/ui-tasks.ts
+              title="plugin/src/main/ui-tasks.ts
+plugin/src/main/ui-tasks.test.ts
+plugin/src/main/process-image.ts
+plugin/src/main/process-image.test.ts
 plugin/src/main/code.ts
-plugin/src/main/ui-tasks.test.ts"
+plugin/src/main/dispatcher.test.ts
+plugin/src/main/capabilities.guard.test.ts"
             >
-              <span class="n">4</span><b>Plugin in Figma</b><small>4 files</small>
+              <span class="n">7</span><b>Plugin in Figma</b><small>7 files</small>
             </div>
             <div
               class="lane"
               title="plugin/src/ui/image-math.ts
 plugin/src/ui/image-tasks.ts
-plugin/src/ui/App.tsx
-plugin/src/ui/image-math.test.ts"
+plugin/src/ui/
+plugin/src/ui/image-tasks.test.ts
+plugin/src/ui/App.tsx"
             >
-              <span class="n">4</span><b>Plugin panel</b><small>4 files</small>
+              <span class="n">5</span><b>Plugin panel</b><small>5 files</small>
             </div>
             <div
               class="lane"
-              title="server/src/fields.ts
+              title="server/src/image-math.ts
+server/src/image-codecs.ts
+server/src/image-worker.ts
+server/src/image-runner.ts
+server/src/fields.ts
 server/src/image-source.ts
 server/src/image-size.ts
 server/src/schema.ts
 server/src/tools.ts
-server/src/image-source.test.ts
-server/src/image-size.test.ts
 server/src/image-fetch.ts
-server/src/fields.test.ts"
+server/src/image-math.test.ts
+server/src/image-codecs.test.ts
+server/src/image-runner.test.ts"
             >
-              <span class="n">9</span><b>Relay server</b><small>9 files</small>
+              <span class="n">13</span><b>Relay server</b><small>13 files</small>
             </div>
             <div class="lane off" title="">
               <span class="n">0</span><b>Status page</b><small>untouched</small>
@@ -687,11 +695,9 @@ server/src/fields.test.ts"
               class="lane"
               title="README.md
 .claude/CLAUDE.md
-.claude/skills/add-mcp-tool
-docs/guides/agent-guide.md
 docs/reference/&lt;date&gt;-native-image-data-live-check.md"
             >
-              <span class="n">5</span><b>Docs and rules</b><small>5 files</small>
+              <span class="n">3</span><b>Docs and rules</b><small>3 files</small>
             </div>
           </div>
         </section>
@@ -706,28 +712,58 @@ docs/reference/&lt;date&gt;-native-image-data-live-check.md"
               class="seg"
               href="#task-0"
               style="flex: 2"
-              title="Task 0: Claim the dev slot · 0/2 steps"
-              ><i style="width: 0%"></i><span>T0</span></a
+              title="Task 0: Claim the dev slot · 2/2 steps"
+              ><i style="width: 100%"></i><span>T0</span></a
             ><a
               class="seg"
               href="#task-1"
-              style="flex: 5"
-              title="Task 1: Panel image toolkit · 0/5 steps"
-              ><i style="width: 0%"></i><span>T1</span></a
-            ><a class="seg" href="#task-2" style="flex: 5" title="Task 2: process_image · 0/5 steps"
-              ><i style="width: 0%"></i><span>T2</span></a
+              style="flex: 1"
+              title="Task 1: Panel image toolkit [N-01] (replaced by Tasks 5, 6 and 8) · 1/1 steps"
+              ><i style="width: 100%"></i><span>T1</span></a
+            ><a
+              class="seg"
+              href="#task-2"
+              style="flex: 1"
+              title="Task 2: process_image [N-02] (revised by Task 7) · 1/1 steps"
+              ><i style="width: 100%"></i><span>T2</span></a
             ><a
               class="seg"
               href="#task-3"
-              style="flex: 5"
-              title="Task 3: fields on JSON reads · 0/5 steps"
-              ><i style="width: 0%"></i><span>T3</span></a
+              style="flex: 1"
+              title="Task 3: fields on JSON reads · 1/1 steps"
+              ><i style="width: 100%"></i><span>T3</span></a
+            ><a class="seg" href="#task-4" style="flex: 1" title="Task 4: Guide · 1/1 steps"
+              ><i style="width: 100%"></i><span>T4</span></a
             ><a
               class="seg"
-              href="#task-4"
+              href="#task-5"
+              style="flex: 5"
+              title="Task 5: jSquash dependency and Node spike · 0/5 steps"
+              ><i style="width: 0%"></i><span>T5</span></a
+            ><a
+              class="seg"
+              href="#task-6"
+              style="flex: 6"
+              title="Task 6: Server image toolkit in a helper process · 0/6 steps"
+              ><i style="width: 0%"></i><span>T6</span></a
+            ><a
+              class="seg"
+              href="#task-7"
+              style="flex: 5"
+              title="Task 7: process_image runs on the server · 0/5 steps"
+              ><i style="width: 0%"></i><span>T7</span></a
+            ><a
+              class="seg"
+              href="#task-8"
+              style="flex: 4"
+              title="Task 8: Remove the panel image toolkit · 0/4 steps"
+              ><i style="width: 0%"></i><span>T8</span></a
+            ><a
+              class="seg"
+              href="#task-9"
               style="flex: 3"
-              title="Task 4: Guide, then the live check · 0/3 steps"
-              ><i style="width: 0%"></i><span>T4</span></a
+              title="Task 9: Guide, then the live check · 0/3 steps"
+              ><i style="width: 0%"></i><span>T9</span></a
             >
           </div>
         </section>
@@ -736,8 +772,13 @@ docs/reference/&lt;date&gt;-native-image-data-live-check.md"
           <ul>
             <li>
               An agent can check, shrink, crop or convert a picture (say a 6,000 px photo down to
-              2,000 px WebP) with one relay call. Nobody has to install ImageMagick, on your PC or
-              anyone else's.
+              2,000 px WebP) with one relay call, even with Figma closed. Nobody has to install
+              ImageMagick, on your PC or anyone else's.
+            </li>
+            <li>
+              A big resize never slows a Figma file's other calls and can't crash the plugin. The
+              work runs in a separate helper process on the relay server, so even a failure there
+              disconnects nothing.
             </li>
             <li>
               An agent can ask a big read for only the parts it needs, such as each layer's
@@ -754,9 +795,18 @@ docs/reference/&lt;date&gt;-native-image-data-live-check.md"
         <section>
           <h2 id="goal-and-scope">Goal and scope</h2>
           <p>
-            Image processing in the plugin panel, plus a field filter on JSON reads. Added on
+            Image processing on the relay server, plus a field filter on JSON reads. Added on
             2026-11-08 at the user's request, after the 0.12.0 work. It runs on release 2's branch
             (<code>feat/relay-daily-friction</code>), before 2a, and ships in 0.13.0.
+          </p>
+          <p>
+            <strong>Revised 2026-11-13.</strong> Tasks 1–4 first built the image work in the plugin
+            panel's canvas. The user then moved it to the server: it works with Figma closed, never
+            stalls a file's other calls, and a crash can't drop a file's connection. The server uses
+            jSquash (the codecs behind Google's Squoosh, Apache-2.0) as ordinary dependencies:
+            <code>@jsquash/png</code>, <code>@jsquash/jpeg</code>, <code>@jsquash/webp</code> and
+            <code>@jsquash/resize</code>. AVIF is left out. Tasks 5–8 make the move and remove the
+            panel code; Task 9 is the guide and the live check.
           </p>
           <ul>
             <li><strong>In:</strong> N-01, N-02, N-03 below.</li>
@@ -764,13 +814,18 @@ docs/reference/&lt;date&gt;-native-image-data-live-check.md"
               <strong>Out:</strong>
               <ul>
                 <li>
-                  Formats a browser canvas cannot decode (HEIC, TIFF, PSD, RAW), colour profiles and
-                  CMYK.
+                  Formats jSquash's four packages do not read: AVIF, HEIC, TIFF, PSD, RAW. Colour
+                  profiles and CMYK.
+                </li>
+                <li>
+                  Changing a GIF. GIFs can be measured (<code>info</code>) only; anything else is
+                  refused with a &quot;convert it to PNG first&quot; step.
                 </li>
                 <li>Filters and effects.</li>
                 <li>
-                  Images over 100 million pixels. The panel would need about 400 MB per copy, and a
-                  crash drops the file's connection, so those need a real image library.
+                  Images over 100 million pixels. jSquash holds the whole decoded picture in memory
+                  (about 400 MB per copy at that size), so larger ones need an image library that
+                  works in strips.
                 </li>
                 <li>A jq language: <code>fields</code> is a list of key names, nothing more.</li>
                 <li>Paged reads (4b).</li>
@@ -788,9 +843,11 @@ docs/reference/&lt;date&gt;-native-image-data-live-check.md"
           </p>
           <ul>
             <li>
-              <strong>N-01</strong> One main↔panel request helper and a panel image toolkit: read
-              size and format, resize, crop, crop into tiles, and convert between PNG, JPEG and
-              WebP. It uses the panel's canvas, with no new dependency.
+              <strong>N-01</strong> A server image toolkit: read size and format, resize, crop, crop
+              into tiles, and convert between PNG, JPEG and WebP. It uses jSquash's PNG, JPEG, WebP
+              and resize packages and runs each task in a helper child process, one task at a time,
+              so running out of memory ends the helper, never the relay. The release archive ships
+              the codecs, so end users install nothing.
             </li>
             <li>
               <strong>N-02</strong> A <code>process_image</code> tool:
@@ -801,7 +858,7 @@ docs/reference/&lt;date&gt;-native-image-data-live-check.md"
                 </li>
                 <li>
                   <strong>Source pixels:</strong> at most 32,767 px on a side and 100 million
-                  pixels, checked from the file's header before anything is sent to the panel.
+                  pixels, checked from the file's header before anything is decoded.
                 </li>
                 <li><strong>Work:</strong> info, resize, crop and convert.</li>
                 <li>
@@ -814,7 +871,7 @@ docs/reference/&lt;date&gt;-native-image-data-live-check.md"
                 <li>
                   <strong>Output:</strong> an image block, or a file inside the working directory.
                 </li>
-                <li>It changes nothing in the Figma document.</li>
+                <li>It needs no Figma file and changes nothing in any document.</li>
               </ul>
             </li>
             <li>
@@ -826,78 +883,88 @@ docs/reference/&lt;date&gt;-native-image-data-live-check.md"
         </section>
         <section>
           <h2 id="dependencies">Dependencies</h2>
-          <p>
-            1b on the branch: the capability guard test
-            (<code>plugin/src/main/capabilities.guard.test.ts</code>) and <code>appendNotice</code>.
-          </p>
+          <p>1b on the branch: <code>appendNotice</code> and the workspace-path helpers.</p>
         </section>
         <section>
           <h2 id="implementation-notes">Implementation notes</h2>
           <ul>
             <li>
-              <strong>Plugin:</strong>
+              <strong>Server (after the revision):</strong>
               <ul>
                 <li>
-                  <code>plugin/src/main/ui-tasks.ts</code> (new),
-                  <code>plugin/src/ui/image-math.ts</code> (new),
-                  <code>plugin/src/ui/image-tasks.ts</code> (new).
+                  <code>server/src/image-math.ts</code> (moved from the plugin),
+                  <code>server/src/image-codecs.ts</code>, <code>server/src/image-worker.ts</code>,
+                  <code>server/src/image-runner.ts</code> (all new in Tasks 5–6).
                 </li>
-                <li><code>plugin/src/ui/App.tsx</code> handles <code>ui-task</code> messages.</li>
                 <li>
-                  <code>plugin/src/main/code.ts</code> routes <code>ui-task-result</code> and gets
-                  the <code>process_image</code> case.
+                  <code>server/src/fields.ts</code>, <code>server/src/image-source.ts</code> and
+                  <code>server/src/image-size.ts</code> (from Tasks 2–3).
+                  <code>image-size.ts</code> is the header reader that 4a reuses for upload
+                  downscaling.
+                </li>
+                <li>
+                  <code>server/src/schema.ts</code>, <code>server/src/tools.ts</code>,
+                  <code>server/src/image-fetch.ts</code> (<code>Accept</code> header).
                 </li>
               </ul>
             </li>
             <li>
-              <strong>Server:</strong>
-              <ul>
-                <li>
-                  <code>server/src/fields.ts</code>, <code>server/src/image-source.ts</code> and
-                  <code>server/src/image-size.ts</code> (all new). <code>image-size.ts</code> is the
-                  header reader that 4a reuses for upload downscaling.
-                </li>
-                <li><code>server/src/schema.ts</code>, <code>server/src/tools.ts</code>.</li>
-              </ul>
+              <strong>Plugin (after the revision):</strong> nothing. Task 8 removes the panel
+              toolkit and the <code>process_image</code> case.
+            </li>
+            <li>
+              <strong>Packaging:</strong> <code>scripts/package-release.mjs</code> already runs a
+              production install into the staged <code>server/</code> and ships
+              <code>server/node_modules</code>, so the four packages and their
+              <code>.wasm</code> files travel in the release archive with no script change. Task 5
+              adds a check that they arrived.
+            </li>
+            <li>
+              <strong>Loading codecs under Node:</strong> jSquash fetches its
+              <code>.wasm</code> files by URL in a browser. On the server,
+              <code>loadCodecs</code> reads each file from the package folder (resolved with
+              <code>createRequire</code>) and passes it to the package's <code>init</code>. Nothing
+              is downloaded at run time.
+            </li>
+            <li>
+              <strong>Why a helper process:</strong> tool handlers run in the agent's own relay
+              process, which may be the leader every file connects through. A child process
+              (<code>child_process.fork</code>, <code>serialization: &quot;advanced&quot;</code> so
+              bytes travel as <code>Uint8Array</code>) keeps an out-of-memory crash away from it.
             </li>
             <li>
               <strong>Why the limits:</strong> decoded images take 4 bytes a pixel, and a resize
-              holds the source and the result at once. 100 million pixels is about 400 MB per copy.
-              16,384 px per side covers A1 print at 300 dpi, 8K and big posters. 64 MB in keeps a
-              request under the relay socket's 100 MB message limit after base64 (64 MB → about 85
-              MB).
+              holds the source and the result at once. 100 million pixels is about 400 MB per copy,
+              well inside WebAssembly's 4 GB. 16,384 px per side covers A1 print at 300 dpi, 8K and
+              big posters. 64 MB caps the input the agent sends and the file written.
+            </li>
+            <li>
+              <strong>No AVIF from the web:</strong> <code>image-fetch.ts</code> asks for PNG, JPEG,
+              WebP and GIF only, so image hosts that pick a format from the request send one of
+              those instead of AVIF. Figma can't place AVIF either, so
+              <code>create_image</code> gains from the same change.
             </li>
             <li>
               <strong>Docs:</strong> <code>README.md</code> tool row,
-              <code>.claude/CLAUDE.md</code> tool count (64 → 65), the agent guide.
-            </li>
-            <li>
-              <strong>Why the panel does the image work:</strong> it is a browser page, so
-              <code>createImageBitmap</code> and <code>OffscreenCanvas</code> decode, scale and
-              encode with no library. The plugin's main thread has no canvas, and the server has no
-              image codec without a new dependency.
-            </li>
-            <li>
-              <strong>Moving bytes:</strong> the server sends bytes as base64 in the request, and
-              the panel answers the same way.
-            </li>
-            <li>
-              <strong>Read-only:</strong> <code>process_image</code> is a read, so it gets no
-              <code>CAPABILITIES</code> entry and runs in every editor. It must be added to the
-              guard test's read-only list.
+              <code>.claude/CLAUDE.md</code> tool count (64 → 65) and layout, the agent guide.
             </li>
           </ul>
         </section>
         <section>
           <h2 id="tasks">Tasks</h2>
-          <article class="task" id="task-0">
+          <p>
+            Tasks 0–4 Step 1 were built on 2026-11-08 (commits <code>995ada4</code> to
+            <code>6073f3b</code>), with the image work in the plugin panel. Tasks 5–8 move it to the
+            server.
+          </p>
+          <article class="task complete" id="task-0">
             <header>
               <span class="tn">TASK 0</span>
               <h3>Claim the dev slot</h3>
-              N-01<span class="count">0/2 steps</span>
+              N-01<span class="count">2/2 steps</span>
             </header>
             <ul>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 1: Set up the worktree this thread runs in.</strong> Run
@@ -905,183 +972,345 @@ docs/reference/&lt;date&gt;-native-image-data-live-check.md"
                   <code>(cd plugin &amp;&amp; bun install)</code>. Check out
                   <code>bun.lock</code> if it changed without a dependency change. Then run
                   <code>bun scripts/dev-slot.mjs daily-friction</code>.
-                  <ul>
-                    <li class="expected">
-                      <span class="k">Expected</span
-                      ><span
-                        >&quot;Claimed slot daily-friction on port 1997&quot; (or the next free
-                        port).</span
-                      >
-                    </li>
-                  </ul>
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
+                <span class="box" aria-hidden="true"></span>
+                <div><strong>Step 2: Build both and confirm the baseline.</strong></div>
+              </li>
+            </ul>
+          </article>
+          <article class="task complete" id="task-1">
+            <header>
+              <span class="tn">TASK 1</span>
+              <h3>Panel image toolkit [N-01] (replaced by Tasks 5, 6 and 8)</h3>
+              <span class="count">1/1 steps</span>
+            </header>
+            <ul>
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
-                  <strong>Step 2: Build both and confirm the baseline.</strong>
-                  <ul>
-                    <li class="run">
-                      <span class="k">Run</span
-                      ><span
-                        ><code
-                          >(cd server &amp;&amp; bun run build &amp;&amp; bun test) &amp;&amp; (cd
-                          plugin &amp;&amp; bun run build &amp;&amp; bun test)</code
-                        ></span
-                      >
-                    </li>
-                    <li class="expected">
-                      <span class="k">Expected</span
-                      ><span
-                        >all pass (server 503, 2 skips; plugin 548 at the time of writing).</span
-                      >
-                    </li>
-                  </ul>
+                  Built <code>plugin/src/main/ui-tasks.ts</code>,
+                  <code>plugin/src/ui/image-math.ts</code>,
+                  <code>plugin/src/ui/image-tasks.ts</code> and the <code>App.tsx</code> /
+                  <code>code.ts</code> wiring. Task 6 moves <code>image-math.ts</code> and its tests
+                  to the server; Task 8 deletes the rest.
                 </div>
               </li>
             </ul>
           </article>
-          <article class="task" id="task-1">
+          <article class="task complete" id="task-2">
             <header>
-              <span class="tn">TASK 1</span>
-              <h3>Panel image toolkit</h3>
+              <span class="tn">TASK 2</span>
+              <h3><code>process_image</code> [N-02] (revised by Task 7)</h3>
+              <span class="count">1/1 steps</span>
+            </header>
+            <ul>
+              <li class="step done">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  Built <code>server/src/image-size.ts</code>,
+                  <code>server/src/image-source.ts</code>, the schema, the registration and the
+                  plugin's <code>process_image</code> case. Task 7 points the handler at the server
+                  toolkit; Task 8 deletes the plugin case.
+                </div>
+              </li>
+            </ul>
+          </article>
+          <article class="task complete" id="task-3">
+            <header>
+              <span class="tn">TASK 3</span>
+              <h3><code>fields</code> on JSON reads</h3>
+              N-03<span class="count">1/1 steps</span>
+            </header>
+            <ul>
+              <li class="step done">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  Built <code>server/src/fields.ts</code> (<code>pickFields</code>) and wired it
+                  into the JSON read tools. Unchanged by the revision.
+                </div>
+              </li>
+            </ul>
+          </article>
+          <article class="task complete" id="task-4">
+            <header>
+              <span class="tn">TASK 4</span>
+              <h3>Guide</h3>
+              N-01 N-02 N-03<span class="count">1/1 steps</span>
+            </header>
+            <ul>
+              <li class="step done">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  <strong>Step 1: Update the agent guide</strong> for <code>process_image</code> and
+                  <code>fields</code> (<code>c38a190</code> to <code>6073f3b</code>). Task 9 revises
+                  it for the server.
+                </div>
+              </li>
+              <li>Steps 2–3 (live check, mark done) moved to Task 9.</li>
+            </ul>
+          </article>
+          <article class="task" id="task-5">
+            <header>
+              <span class="tn">TASK 5</span>
+              <h3>jSquash dependency and Node spike</h3>
               N-01<span class="count">0/5 steps</span>
             </header>
             <h4 class="lab">Files</h4>
             <ul>
               <li>
-                Create: <code>plugin/src/main/ui-tasks.ts</code>,
-                <code>plugin/src/main/ui-tasks.test.ts</code>,
-                <code>plugin/src/ui/image-math.ts</code>,
-                <code>plugin/src/ui/image-math.test.ts</code>,
-                <code>plugin/src/ui/image-tasks.ts</code>
-              </li>
-              <li>
-                Modify: <code>plugin/src/ui/App.tsx</code> (handle
-                <code>{ type: &quot;ui-task&quot;, taskId, kind, payload }</code>, post
-                <code>{ type: &quot;ui-task-result&quot;, taskId, result? , error? }</code>),
-                <code>plugin/src/main/code.ts</code> (<code>figma.ui.onmessage</code> sends
-                <code>ui-task-result</code> to <code>settleUiTask</code> before any other branch)
-              </li>
-            </ul>
-            <h4 class="lab">Interfaces</h4>
-            <ul>
-              <li>
-                Produces (main):
-                <code
-                  >export type UiTaskKind = &quot;image-info&quot; | &quot;resize-image&quot; |
-                  &quot;crop-image&quot; | &quot;crop-tiles&quot;</code
-                >;
-                <code
-                  >export function requestUiTask&lt;T&gt;(kind: UiTaskKind, payload: unknown, post:
-                  (msg: unknown) =&gt; void, timeoutMs?: number): Promise&lt;T&gt;</code
-                >
-                (default 30,000 ms; task ids <code>uit-&lt;n&gt;</code>) and
-                <code
-                  >export function settleUiTask(msg: { type: &quot;ui-task-result&quot;; taskId:
-                  string; result?: unknown; error?: string }): boolean</code
-                >. Payloads by kind (bytes travel as <code>Uint8Array</code>, structured-cloned):
-                <ul>
-                  <li><code>image-info { bytes }</code></li>
-                  <li>
-                    <code>resize-image { bytes, opts }</code> (<code>opts</code> as
-                    <code>resizeImage</code>'s)
-                  </li>
-                  <li><code>crop-image { bytes, rect, format? }</code></li>
-                  <li><code>crop-tiles { png, tiles }</code></li>
-                </ul>
-              </li>
-            </ul>
-            <p>Each answers with the matching panel function's result.</p>
-            <ul>
-              <li>
-                Produces (panel, pure):
-                <code
-                  >export interface CropRect { x: number; y: number; width: number; height: number
-                  }</code
-                >;
-                <code
-                  >export type OutFormat = &quot;png&quot; | &quot;jpeg&quot; |
-                  &quot;webp&quot;</code
-                >;
-                <code
-                  >export function targetSize(width: number, height: number, opts: { maxSidePx?:
-                  number; width?: number; height?: number }): { width: number; height: number
-                  }</code
-                >
-                (keeps the aspect ratio when one side is given, never upscales, rounds to whole
-                pixels, at least 1);
-                <code
-                  >export function clampCrop(rect: CropRect, width: number, height: number):
-                  CropRect</code
-                >
-                (throws
-                <code
-                  >Crop area is outside the image (&lt;w&gt;×&lt;h&gt;). Pass x, y, width, height
-                  inside it.</code
-                >
-                when nothing is left); <code>export const MAX_RESULT_SIDE_PX = 16_384</code>,
-                <code>export const MAX_PIXELS = 100_000_000</code>,
-                <code>export function checkResultSize(width: number, height: number): void</code>.
-                Over a limit it throws
-                <code
-                  >The result would be &lt;w&gt;×&lt;h&gt; px (&lt;n&gt; million pixels). The limit
-                  is 16,384 px on a side and 100 million pixels; ask for a smaller size.</code
-                >
-              </li>
-              <li>
-                Produces (panel, canvas):
-                <code
-                  >imageInfo(bytes: Uint8Array): Promise&lt;{ width: number; height: number; format:
-                  string }&gt;</code
-                >,
-                <code
-                  >resizeImage(bytes: Uint8Array, opts: { maxSidePx?: number; width?: number;
-                  height?: number; format?: OutFormat; quality?: number }): Promise&lt;{ bytes:
-                  Uint8Array; width: number; height: number; format: OutFormat }&gt;</code
-                >
-                (format defaults to the source's when it is png, jpeg or webp, else png),
-                <code
-                  >cropImage(bytes: Uint8Array, rect: CropRect, format?: OutFormat): Promise&lt;{
-                  bytes: Uint8Array; width: number; height: number; format: OutFormat }&gt;</code
-                >,
-                <code
-                  >cropTiles(png: Uint8Array, tiles: CropRect[]): Promise&lt;Uint8Array[]&gt;</code
-                >.
+                Modify: <code>server/package.json</code>, <code>server/bun.lock</code>,
+                <code>scripts/package-release.mjs</code> (staged-archive check), its test in
+                <code>scripts/</code>
               </li>
             </ul>
             <ul>
               <li class="step">
                 <span class="box" aria-hidden="true"></span>
                 <div>
-                  <strong>Step 1: Write the failing tests.</strong>
+                  <strong>Step 1: Add the packages.</strong> Pick the newest version of each of
+                  <code>@jsquash/png</code>, <code>@jsquash/jpeg</code>,
+                  <code>@jsquash/webp</code> and <code>@jsquash/resize</code> that is at least two
+                  weeks old, and add them with exact versions:
+                  <code>cd server &amp;&amp; bun add --exact &lt;each&gt;@&lt;version&gt;</code>.
+                </div>
+              </li>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  <strong>Step 2: Spike under plain Node from a staged release.</strong> In a
+                  <code>mkdtemp</code> directory, run
+                  <code>bun scripts/package-release.mjs &lt;tmp&gt;/stage</code> (after both
+                  builds). Write a throwaway <code>.mjs</code> outside the repo that imports the
+                  four packages from <code>&lt;tmp&gt;/stage/server/node_modules</code>, initialises
+                  each from its <code>.wasm</code> file, then decodes a PNG, a JPEG and a WebP,
+                  resizes 6,000×4,000 to 2,000 px wide, and encodes all three formats. Run it with
+                  <code>node</code>, not <code>bun</code>. Repeat with a 14,000×7,000 PNG resized to
+                  12,000 px.
                   <ul>
-                    <li>
-                      <code>ui-tasks.test.ts</code>: <code>resolves on its result</code>;
-                      <code>rejects on error with the panel's message</code>;
-                      <code>rejects after the timeout</code>;
-                      <code>ignores an unknown task id</code> (returns false).
+                    <li class="expected">
+                      <span class="k">Expected</span
+                      ><span
+                        >every step works. Record each time and the peak
+                        <code>process.memoryUsage().rss</code> in the ledger.</span
+                      >
                     </li>
                     <li>
-                      <code>image-math.test.ts</code>:
+                      <strong>Stop and ask the user</strong> if a package won't load under Node, or
+                      the 14,000×7,000 run peaks over 2.5 GB. Say which package or number, and the
+                      options (vendor that codec, wasm-vips, or a lower pixel limit).
+                    </li>
+                  </ul>
+                </div>
+              </li>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  <strong>Step 3: Write the failing test</strong> in the release script's tests:
+                  <code>staging refuses a jSquash package without its .wasm file</code> (fake
+                  install with one package folder missing its <code>.wasm</code>).
+                  <ul>
+                    <li class="run">
+                      <span class="k">Run</span><span><code>bun test ./scripts</code></span>
+                    </li>
+                    <li class="expected"><span class="k">Expected</span><span>FAIL.</span></li>
+                  </ul>
+                </div>
+              </li>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  <strong>Step 4: Implement</strong> the check beside the existing
+                  runtime-dependency check: every <code>@jsquash/*</code> runtime dependency must
+                  have at least one <code>.wasm</code> file staged.
+                  <ul>
+                    <li class="run">
+                      <span class="k">Run</span
+                      ><span
+                        ><code
+                          >bun test ./scripts &amp;&amp; (cd server &amp;&amp; bun test)</code
+                        ></span
+                      >
+                    </li>
+                    <li class="expected"><span class="k">Expected</span><span>PASS.</span></li>
+                  </ul>
+                </div>
+              </li>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  <strong>Step 5: Commit</strong>
+                  <code>build(server): add jSquash PNG, JPEG, WebP and resize</code>.
+                </div>
+              </li>
+            </ul>
+          </article>
+          <article class="task" id="task-6">
+            <header>
+              <span class="tn">TASK 6</span>
+              <h3>Server image toolkit in a helper process</h3>
+              N-01<span class="count">0/6 steps</span>
+            </header>
+            <h4 class="lab">Files</h4>
+            <ul>
+              <li>
+                Create: <code>server/src/image-math.ts</code> and
+                <code>server/src/image-math.test.ts</code> (moved from
+                <code>plugin/src/ui/</code> with <code>git mv</code>, tests unchanged),
+                <code>server/src/image-codecs.ts</code>,
+                <code>server/src/image-codecs.test.ts</code>,
+                <code>server/src/image-worker.ts</code>, <code>server/src/image-runner.ts</code>,
+                <code>server/src/image-runner.test.ts</code>
+              </li>
+            </ul>
+            <h4 class="lab">Interfaces</h4>
+            <ul>
+              <li>
+                Keeps (<code>image-math.ts</code>): <code>CropRect</code>, <code>OutFormat</code>,
+                <code>targetSize</code>, <code>clampCrop</code>, <code>MAX_RESULT_SIDE_PX</code>,
+                <code>MAX_PIXELS</code>, <code>checkResultSize</code>, as in Task 1.
+              </li>
+              <li>
+                Produces (<code>image-codecs.ts</code>):
+                <ul>
+                  <li>
+                    <code
+                      >export type ImageOp = { kind: &quot;info&quot; } | { kind:
+                      &quot;transform&quot;; crop?: CropRect; maxSidePx?: number; width?: number;
+                      height?: number; format?: OutFormat; quality?: number } | { kind:
+                      &quot;tiles&quot;; tiles: CropRect[]; maxBytes?: number }</code
+                    >.
+                  </li>
+                  <li>
+                    <code>export async function loadCodecs(): Promise&lt;void&gt;</code>:
+                    initialises the four packages from their <code>.wasm</code> files; safe to call
+                    twice.
+                  </li>
+                  <li>
+                    <code
+                      >export async function runImageOp(bytes: Uint8Array, op: ImageOp):
+                      Promise&lt;ImageOpResult&gt;</code
+                    >, where <code>info</code> answers <code>{ width, height, format }</code>,
+                    <code>transform</code> answers <code>{ bytes, width, height, format }</code> and
+                    <code>tiles</code> answers
+                    <code>{ tiles: Array&lt;{ bytes, width, height }&gt; }</code>.
+                  </li>
+                  <li>
+                    Rules:
+                    <ul>
+                      <li>
+                        The format is read from the first bytes. A GIF is refused for anything but
+                        <code>info</code>:
+                        <code
+                          >process_image can only measure GIFs. Convert it to PNG first, then resize
+                          or crop.</code
+                        >
+                      </li>
+                      <li>
+                        Crop first, in source pixels (<code>clampCrop</code>), then resize with
+                        <code>@jsquash/resize</code>'s <code>lanczos3</code>, skipped when the size
+                        is unchanged.
+                      </li>
+                      <li><code>checkResultSize</code> runs before resizing.</li>
+                      <li>The output format defaults to the source's.</li>
+                      <li>
+                        <code>quality</code> (0.1–1) becomes jSquash's 10–100 for JPEG and WebP.
+                      </li>
+                      <li>JPEG output is drawn over white first.</li>
+                      <li>
+                        <code>tiles</code> decodes once and encodes each tile as PNG. A tile over
+                        <code>maxBytes</code> is shrunk once by
+                        <code>sqrt(maxBytes / bytes) * 0.9</code> and kept, even if it is still
+                        over.
+                      </li>
+                    </ul>
+                  </li>
+                </ul>
+              </li>
+              <li>
+                Produces (<code>image-worker.ts</code>): the child's entry. On
+                <code>{ id, bytes, op }</code> it calls <code>loadCodecs</code> then
+                <code>runImageOp</code>, and answers <code>{ id, result }</code> or
+                <code>{ id, error }</code>.
+              </li>
+              <li>
+                Produces (<code>image-runner.ts</code>):
+                <code>export const IMAGE_TASK_TIMEOUT_MS = 150_000</code>,
+                <code>export const IMAGE_HELPER_IDLE_MS = 60_000</code> and
+                <code
+                  >export class ImageRunner { constructor(opts?: { spawn?: () =&gt; HelperLike;
+                  timeoutMs?: number; idleMs?: number }); run&lt;T&gt;(bytes: Uint8Array, op:
+                  ImageOp): Promise&lt;T&gt;; close(): void }</code
+                >, plus one shared <code>export const imageRunner</code>.
+                <ul>
+                  <li>
+                    It forks lazily, beside its own module (<code>image-worker.js</code> from
+                    <code>dist/</code>, <code>.ts</code> under <code>bun test</code>), with
+                    <code>serialization: &quot;advanced&quot;</code>.
+                  </li>
+                  <li>It runs one task at a time and keeps the helper for <code>idleMs</code>.</li>
+                  <li>At the timeout, it kills the helper and rejects with the time limit.</li>
+                  <li>
+                    If the helper exits mid-task, it rejects with
+                    <code
+                      >The image helper stopped while working on this image (it may have run out of
+                      memory). Try a smaller size or a crop.</code
+                    >
+                    The next task forks a fresh helper.
+                  </li>
+                </ul>
+              </li>
+            </ul>
+            <ul>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  <strong>Step 1: Move <code>image-math.ts</code></strong> and its test with
+                  <code>git mv</code>; fix imports.
+                </div>
+              </li>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  <strong>Step 2: Write the failing tests.</strong>
+                  <ul>
+                    <li>
+                      <code>image-codecs.test.ts</code> (real codecs, small fixtures made by the
+                      codecs themselves):
                       <ul>
+                        <li><code>PNG round trip keeps its size</code>.</li>
+                        <li><code>600×400 at maxSidePx 200 gives 200×133</code>.</li>
+                        <li><code>crop then resize works in source pixels</code>.</li>
+                        <li><code>transparent pixels turn white in JPEG</code>.</li>
+                        <li><code>WebP encodes and decodes</code>.</li>
                         <li>
-                          <code>maxSidePx keeps the aspect ratio</code>: 6000×4000 at 2000 →
-                          2000×1333.
+                          <code
+                            >GIF info works and a GIF resize is refused with the convert step</code
+                          >.
                         </li>
-                        <li><code>never upscales</code>: 800×600 at 2000 → 800×600.</li>
                         <li>
-                          <code>width alone derives height</code>: 1000×500 to width 400 → 400×200.
+                          <code
+                            >a 100×700 PNG cut into three bands gives three tiles of the right
+                            heights</code
+                          >.
                         </li>
-                        <li><code>clampCrop trims to the image</code>.</li>
-                        <li><code>clampCrop throws when nothing is left</code>.</li>
+                        <li><code>an oversized tile is shrunk once</code>.</li>
+                      </ul>
+                    </li>
+                    <li>
+                      <code>image-runner.test.ts</code> (fake helper):
+                      <ul>
+                        <li><code>one task at a time</code>.</li>
                         <li>
-                          <code>checkResultSize allows 16384×6100</code> (99.9 million pixels).
+                          <code
+                            >a helper exit rejects with the memory hint, and the next task forks a
+                            new helper</code
+                          >.
                         </li>
-                        <li><code>checkResultSize refuses 16385 px on a side</code>.</li>
-                        <li>
-                          <code>checkResultSize refuses 10001×10000 and names both numbers</code>.
-                        </li>
+                        <li><code>a timeout kills the helper</code>.</li>
+                        <li><code>an idle helper is closed after idleMs</code>.</li>
+                        <li>One real fork: <code>the real helper resizes a PNG</code>.</li>
                       </ul>
                     </li>
                   </ul>
@@ -1090,14 +1319,14 @@ docs/reference/&lt;date&gt;-native-image-data-live-check.md"
               <li class="step">
                 <span class="box" aria-hidden="true"></span>
                 <div>
-                  <strong>Step 2: Run them and see them fail.</strong>
+                  <strong>Step 3: Run them and see them fail.</strong>
                   <ul>
                     <li class="run">
                       <span class="k">Run</span
                       ><span
                         ><code
-                          >cd plugin &amp;&amp; bun test src/main/ui-tasks.test.ts
-                          src/ui/image-math.test.ts</code
+                          >cd server &amp;&amp; bun test src/image-codecs.test.ts
+                          src/image-runner.test.ts</code
                         ></span
                       >
                     </li>
@@ -1110,56 +1339,23 @@ docs/reference/&lt;date&gt;-native-image-data-live-check.md"
               <li class="step">
                 <span class="box" aria-hidden="true"></span>
                 <div>
-                  <strong>Step 3: Implement.</strong>
-                  <ul>
-                    <li>
-                      <code>image-tasks.ts</code> decodes with
-                      <code>createImageBitmap(new Blob([bytes]))</code>, draws on an
-                      <code>OffscreenCanvas</code> with
-                      <code>imageSmoothingQuality = &quot;high&quot;</code>, and encodes with
-                      <code>convertToBlob</code>.
-                    </li>
-                    <li>
-                      <code>resizeImage</code> and <code>cropImage</code> call
-                      <code>checkResultSize</code> before drawing.
-                    </li>
-                    <li><code>quality</code> applies to jpeg and webp only.</li>
-                    <li>
-                      Converting to jpeg fills the canvas white first, so transparent areas don't
-                      turn black.
-                    </li>
-                    <li>
-                      A source that cannot be decoded is refused with
-                      <code
-                        >Could not read this image (&lt;format or &quot;unknown&quot;&gt;).
-                        process_image reads PNG, JPEG, WebP and GIF.</code
-                      >
-                    </li>
-                    <li>
-                      Give <code>image-tasks.ts</code> the panel's own small test of its message
-                      handling if <code>App.tsx</code> makes one easy. Otherwise the canvas paths
-                      are covered by Task 4's live check.
-                    </li>
-                  </ul>
+                  <strong>Step 4: Implement</strong> the codecs module, the worker and the runner.
                 </div>
               </li>
               <li class="step">
                 <span class="box" aria-hidden="true"></span>
                 <div>
-                  <strong>Step 4: Run them and see them pass.</strong>
+                  <strong>Step 5: Run them and see them pass.</strong>
                   <ul>
                     <li class="run">
                       <span class="k">Run</span
                       ><span
-                        ><code
-                          >cd plugin &amp;&amp; bun test &amp;&amp; bun run typecheck &amp;&amp; bun
-                          run build</code
-                        ></span
+                        ><code>cd server &amp;&amp; bun test &amp;&amp; bun run build</code>, then
+                        confirm <code>dist/image-worker.js</code> exists.</span
                       >
                     </li>
                     <li class="expected">
-                      <span class="k">Expected</span
-                      ><span>PASS; zero type errors; build succeeds.</span>
+                      <span class="k">Expected</span><span>PASS; no type errors.</span>
                     </li>
                   </ul>
                 </div>
@@ -1167,201 +1363,62 @@ docs/reference/&lt;date&gt;-native-image-data-live-check.md"
               <li class="step">
                 <span class="box" aria-hidden="true"></span>
                 <div>
-                  <strong>Step 5: Commit</strong>
-                  <code>feat(plugin): panel image toolkit and main↔panel tasks</code>.
+                  <strong>Step 6: Commit</strong>
+                  <code>feat(server): image toolkit with jSquash in a helper process</code>.
                 </div>
               </li>
             </ul>
           </article>
-          <article class="task" id="task-2">
+          <article class="task" id="task-7">
             <header>
-              <span class="tn">TASK 2</span>
-              <h3><code>process_image</code></h3>
+              <span class="tn">TASK 7</span>
+              <h3><code>process_image</code> runs on the server</h3>
               N-02<span class="count">0/5 steps</span>
             </header>
-            <p>Follow <code>.claude/skills/add-mcp-tool</code> for the wiring list.</p>
             <h4 class="lab">Files</h4>
             <ul>
               <li>
-                Create: <code>server/src/image-source.ts</code>,
-                <code>server/src/image-source.test.ts</code>, <code>server/src/image-size.ts</code>,
-                <code>server/src/image-size.test.ts</code>
-              </li>
-              <li>
-                Modify:
-                <ul>
-                  <li>
-                    Server: <code>server/src/schema.ts</code>, <code>server/src/tools.ts</code>.
-                  </li>
-                  <li>
-                    Plugin: <code>plugin/src/main/code.ts</code> (<code>process_image</code> case)
-                    and <code>plugin/src/main/capabilities.guard.test.ts</code> (read-only list).
-                  </li>
-                  <li>
-                    Docs: <code>README.md</code>, <code>.claude/CLAUDE.md</code> (tool count 65).
-                  </li>
-                </ul>
+                Modify: <code>server/src/tools.ts</code> (<code>process_image</code> handler and
+                description), <code>server/src/schema.ts</code> (drop <code>fileKey</code> from
+                <code>process_image</code>; drop its relay-to-relay schema if nothing else uses it),
+                <code>server/src/image-fetch.ts</code> (<code>Accept</code>), their tests,
+                <code>README.md</code> tool row
               </li>
             </ul>
             <h4 class="lab">Interfaces</h4>
             <ul>
               <li>
-                Consumes: <code>requestUiTask</code> and the kinds from Task 1;
-                <code>isInsideWorkspace</code> / the workspace-path helpers; the DNS-pinned fetch in
-                <code>server/src/image-fetch.ts</code>.
+                The handler runs <code>loadImageSource</code>, then
+                <code>imageRunner.run(bytes, op)</code>, then today's result rendering and
+                <code>output.path</code> writer. It never sends a plugin request.
               </li>
-              <li>
-                Produces:
-                <ul>
-                  <li>
-                    <code>image-size.ts</code>:
-                    <code
-                      >export function readImageSize(bytes: Uint8Array): { width: number; height:
-                      number; format: &quot;png&quot; | &quot;jpeg&quot; | &quot;gif&quot; |
-                      &quot;webp&quot; } | null</code
-                    >
-                    (headers only: PNG IHDR, JPEG SOF, GIF screen descriptor, WebP VP8/VP8L/VP8X).
-                  </li>
-                  <li>
-                    <code>image-source.ts</code>:
-                    <code>export const MAX_IMAGE_INPUT_BYTES = 64 * 1024 * 1024</code>,
-                    <code>export const MAX_SOURCE_SIDE_PX = 32_767</code>,
-                    <code>export const MAX_SOURCE_PIXELS = 100_000_000</code>,
-                    <code>export const MAX_RESULT_BYTES = 64 * 1024 * 1024</code>.
-                  </li>
-                  <li>
-                    <code>image-source.ts</code>:
-                    <code
-                      >export async function loadImageSource(src: { path?: string; url?: string;
-                      base64?: string }, deps: { cwd: string; fetchImage: (url: string) =&gt;
-                      Promise&lt;Uint8Array&gt;; readFile: (p: string) =&gt;
-                      Promise&lt;Uint8Array&gt; }): Promise&lt;{ bytes: Uint8Array; width: number;
-                      height: number; format: string }&gt;</code
-                    >.
-                    <ul>
-                      <li>It takes exactly one source.</li>
-                      <li>A path must be inside <code>cwd</code>.</li>
-                      <li>URLs keep <code>image-fetch.ts</code>'s 32 MB cap.</li>
-                      <li>
-                        It reads the header with <code>readImageSize</code> and refuses before
-                        sending to the panel:
-                        <ul>
-                          <li>over the byte cap, with the size and the limit;</li>
-                          <li>
-                            over the pixel limits, with
-                            <code
-                              >This image is &lt;w&gt;×&lt;h&gt; px (&lt;n&gt; million pixels).
-                              process_image handles up to 32,767 px on a side and 100 million
-                              pixels.</code
-                            >;
-                          </li>
-                          <li>an unreadable header, with the formats it reads.</li>
-                        </ul>
-                      </li>
-                    </ul>
-                  </li>
-                </ul>
-              </li>
-              <li>
-                Tool input:
-                <ul>
-                  <li><code>source: { path?; url?; base64? }</code>, exactly one of them.</li>
-                  <li>
-                    <code>maxSidePx?</code>, <code>width?</code>, <code>height?</code> (each
-                    1–16384), <code>crop?: { x; y; width; height }</code>.
-                  </li>
-                  <li>
-                    <code>format?: &quot;png&quot; | &quot;jpeg&quot; | &quot;webp&quot;</code>,
-                    <code>quality?</code> (0.1–1), <code>info?: boolean</code> (report size only).
-                  </li>
-                  <li>
-                    <code>output?: { path: string }</code>, inside the working directory.
-                    <code>fileKey?</code>.
-                  </li>
-                </ul>
-              </li>
-              <li>
-                Plugin request:
-                <code>{ type: &quot;process_image&quot;, params: { base64, op } }</code>, where
-                <code>op</code> is the resize/crop/convert settings.
-              </li>
-              <li>
-                Result: a text block
-                <code
-                  >{ width, height, format, bytes, original: { width, height, format, bytes }
-                  }</code
-                >, plus either an image block or <code>savedTo: &lt;path&gt;</code>.
-                <ul>
-                  <li>
-                    An image block over 5 MB is refused with
-                    <code
-                      >Result is &lt;n&gt; MB. Pass output.path to save it as a file instead.</code
-                    >
-                  </li>
-                  <li>
-                    A result over 64 MB (<code>MAX_RESULT_BYTES</code>, so it fits back through the
-                    socket) is refused with
-                    <code
-                      >Result is &lt;n&gt; MB, over the 64 MB limit. Use format jpeg or webp, or a
-                      smaller size.</code
-                    >
-                  </li>
-                </ul>
-              </li>
+              <li>Result shape and error texts stay as Task 2 made them.</li>
               <li>
                 Description, first sentence:
                 <code
-                  >Resize, crop, convert or measure an image inside the Figma plugin panel — a Figma
-                  file must be open with the relay plugin, and only PNG, JPEG and WebP (plus GIF's
-                  first frame) can be read.</code
+                  >Resize, crop, convert or measure an image on the relay server, with no Figma file
+                  needed — it reads PNG, JPEG and WebP (GIFs for size only), not AVIF, HEIC, TIFF or
+                  PSD.</code
                 >
+              </li>
+              <li>
+                <code>image-fetch.ts</code> sends
+                <code>Accept: image/png,image/jpeg,image/webp,image/gif;q=0.9,*/*;q=0.5</code>.
               </li>
             </ul>
             <ul>
               <li class="step">
                 <span class="box" aria-hidden="true"></span>
                 <div>
-                  <strong>Step 1: Write the failing tests.</strong>
+                  <strong>Step 1: Write the failing tests:</strong>
                   <ul>
                     <li>
-                      <code>image-size.test.ts</code>: header fixtures for PNG, JPEG, GIF and WebP
-                      (lossy, lossless, extended) give the right size and format;
-                      <code>garbage returns null</code>.
+                      <code>process_image never sends a plugin request</code> (a fake node records
+                      zero sends).
                     </li>
-                    <li>
-                      <code>image-source.test.ts</code>:
-                      <ul>
-                        <li><code>exactly one source is required</code>.</li>
-                        <li>
-                          <code>path outside the workspace is refused</code> (<code>mkdtemp</code>
-                          dir).
-                        </li>
-                        <li><code>over 64 MB is refused with both numbers</code>.</li>
-                        <li>
-                          <code
-                            >a 12,000×10,000 PNG header (120 million pixels) is refused before it is
-                            sent</code
-                          >.
-                        </li>
-                        <li><code>a 40,000 px wide header is refused</code>.</li>
-                        <li><code>a 30,000×3,000 header is accepted</code> (90 million pixels).</li>
-                        <li><code>base64 decodes</code>.</li>
-                      </ul>
-                    </li>
-                    <li>
-                      Schema (<code>schema.test.ts</code>):
-                      <code>maxSidePx above 16384 is refused</code>;
-                      <code>crop needs a positive size</code>.
-                    </li>
-                    <li>
-                      Plugin (<code>dispatcher.test.ts</code>):
-                      <code>process_image info asks the panel for image-info</code> (fake
-                      <code>post</code> captures the <code>ui-task</code>, then
-                      <code>settleUiTask</code> answers it).
-                    </li>
-                    <li>
-                      Guard test: <code>process_image</code> is read-only and runs in every editor.
-                    </li>
+                    <li><code>process_image works with no file connected</code>.</li>
+                    <li><code>process_image shrinks a real PNG end to end</code> (real runner).</li>
+                    <li><code>image downloads never ask for AVIF</code>.</li>
                   </ul>
                 </div>
               </li>
@@ -1372,157 +1429,17 @@ docs/reference/&lt;date&gt;-native-image-data-live-check.md"
                   <ul>
                     <li class="run">
                       <span class="k">Run</span
-                      ><span
-                        ><code
-                          >cd server &amp;&amp; bun test src/image-size.test.ts
-                          src/image-source.test.ts src/schema.test.ts &amp;&amp; cd ../plugin
-                          &amp;&amp; bun test src/main/dispatcher.test.ts
-                          src/main/capabilities.guard.test.ts</code
-                        ></span
-                      >
+                      ><span><code>cd server &amp;&amp; bun test</code></span>
                     </li>
                     <li class="expected">
-                      <span class="k">Expected</span
-                      ><span>FAIL, module not found and unknown request type.</span>
+                      <span class="k">Expected</span><span>FAIL on the new cases.</span>
                     </li>
                   </ul>
                 </div>
               </li>
               <li class="step">
                 <span class="box" aria-hidden="true"></span>
-                <div>
-                  <strong>Step 3: Implement</strong> the loader, schema, <code>rpcToArgs</code>,
-                  registration, the dispatcher case and the result.
-                  <ul>
-                    <li>
-                      When <code>output.path</code> is given, write it through the same contained
-                      writer <code>save_screenshots</code> uses.
-                    </li>
-                    <li>Append the file-lookup notice through <code>appendNotice</code>.</li>
-                  </ul>
-                </div>
-              </li>
-              <li class="step">
-                <span class="box" aria-hidden="true"></span>
-                <div>
-                  <strong>Step 4: Run them and see them pass.</strong>
-                  <ul>
-                    <li class="run">
-                      <span class="k">Run</span
-                      ><span
-                        ><code
-                          >cd server &amp;&amp; bun test &amp;&amp; bun run build &amp;&amp; cd
-                          ../plugin &amp;&amp; bun test &amp;&amp; bun run build</code
-                        ></span
-                      >
-                    </li>
-                    <li class="expected"><span class="k">Expected</span><span>PASS.</span></li>
-                  </ul>
-                </div>
-              </li>
-              <li class="step">
-                <span class="box" aria-hidden="true"></span>
-                <div>
-                  <strong>Step 5: Commit</strong>
-                  <code>feat: process_image resizes, crops and converts in the plugin panel</code>.
-                </div>
-              </li>
-            </ul>
-          </article>
-          <article class="task" id="task-3">
-            <header>
-              <span class="tn">TASK 3</span>
-              <h3><code>fields</code> on JSON reads</h3>
-              N-03<span class="count">0/5 steps</span>
-            </header>
-            <h4 class="lab">Files</h4>
-            <ul>
-              <li>
-                Create: <code>server/src/fields.ts</code>, <code>server/src/fields.test.ts</code>
-              </li>
-              <li>
-                Modify: <code>server/src/schema.ts</code> (<code>fields?: string[]</code>, 1–30
-                names of 1–64 characters, on <code>get_document</code>, <code>get_node</code>,
-                <code>get_selection</code>, <code>get_layout_tree</code>,
-                <code>get_variable_defs</code> and <code>get_styles</code>, but only those whose
-                <code>data</code> is JSON: check each and leave out any that return text),
-                <code>server/src/tools.ts</code> (apply the filter where the handler renders
-                <code>data</code>)
-              </li>
-            </ul>
-            <h4 class="lab">Interfaces</h4>
-            <ul>
-              <li>
-                Produces:
-                <code
-                  >export function pickFields(value: unknown, keep: readonly string[]): { value:
-                  unknown; matched: boolean }</code
-                >
-                <ul>
-                  <li>
-                    Objects keep only listed keys plus <code>children</code>, and recurse into what
-                    they keep.
-                  </li>
-                  <li>Arrays map element by element; primitives pass through.</li>
-                  <li>
-                    <code>matched</code> is false when no listed key appeared anywhere. The reply
-                    then adds
-                    <code
-                      >None of these fields exist here. Keys at the top level: &lt;keys&gt;.</code
-                    >
-                  </li>
-                </ul>
-              </li>
-            </ul>
-            <ul>
-              <li class="step">
-                <span class="box" aria-hidden="true"></span>
-                <div>
-                  <strong>Step 1: Write the failing tests</strong> in <code>fields.test.ts</code>:
-                  <ul>
-                    <li>
-                      <code>keeps listed keys at every depth</code>:
-                      <code>{ id, name, type, fills, children: [{ id, name, fills }] }</code> with
-                      <code>[&quot;id&quot;,&quot;name&quot;]</code> gives
-                      <code>{ id, name, children: [{ id, name }] }</code>.
-                    </li>
-                    <li><code>children survive without being listed</code>.</li>
-                    <li><code>arrays of objects are filtered element by element</code>.</li>
-                    <li><code>no match reports the top-level keys</code>.</li>
-                    <li>
-                      <code
-                        >a 1,000-node fixture filtered to id and name is under half its JSON
-                        length</code
-                      >.
-                    </li>
-                    <li>
-                      <code>tools without fields return exactly today's text</code>: a handler test
-                      on <code>get_node</code>.
-                    </li>
-                  </ul>
-                </div>
-              </li>
-              <li class="step">
-                <span class="box" aria-hidden="true"></span>
-                <div>
-                  <strong>Step 2: Run them and see them fail.</strong>
-                  <ul>
-                    <li class="run">
-                      <span class="k">Run</span
-                      ><span><code>cd server &amp;&amp; bun test src/fields.test.ts</code></span>
-                    </li>
-                    <li class="expected">
-                      <span class="k">Expected</span><span>FAIL, module not found.</span>
-                    </li>
-                  </ul>
-                </div>
-              </li>
-              <li class="step">
-                <span class="box" aria-hidden="true"></span>
-                <div>
-                  <strong>Step 3: Implement</strong> <code>pickFields</code> and wire it into the
-                  listed handlers.
-                </div>
+                <div><strong>Step 3: Implement.</strong></div>
               </li>
               <li class="step">
                 <span class="box" aria-hidden="true"></span>
@@ -1543,14 +1460,93 @@ docs/reference/&lt;date&gt;-native-image-data-live-check.md"
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 5: Commit</strong>
-                  <code>feat(server): fields keeps only the keys an agent asks for</code>.
+                  <code>feat(server): process_image runs on the relay server, Figma not needed</code
+                  >.
                 </div>
               </li>
             </ul>
           </article>
-          <article class="task" id="task-4">
+          <article class="task" id="task-8">
             <header>
-              <span class="tn">TASK 4</span>
+              <span class="tn">TASK 8</span>
+              <h3>Remove the panel image toolkit</h3>
+              N-01<span class="count">0/4 steps</span>
+            </header>
+            <h4 class="lab">Files</h4>
+            <ul>
+              <li>
+                Delete: <code>plugin/src/main/ui-tasks.ts</code>,
+                <code>plugin/src/main/ui-tasks.test.ts</code>,
+                <code>plugin/src/ui/image-tasks.ts</code>,
+                <code>plugin/src/ui/image-tasks.test.ts</code>,
+                <code>plugin/src/main/process-image.ts</code>,
+                <code>plugin/src/main/process-image.test.ts</code>
+              </li>
+              <li>
+                Modify: <code>plugin/src/ui/App.tsx</code> (no <code>ui-task</code> handling),
+                <code>plugin/src/main/code.ts</code> (no <code>ui-task-result</code> routing, no
+                <code>process_image</code> case),
+                <code>plugin/src/main/dispatcher.test.ts</code> and
+                <code>plugin/src/main/capabilities.guard.test.ts</code> (drop
+                <code>process_image</code>), <code>.claude/CLAUDE.md</code> (layout; tool count
+                stays 65)
+              </li>
+            </ul>
+            <ul>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div><strong>Step 1: Delete and unwire.</strong></div>
+              </li>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  <strong>Step 2: Check nothing is left.</strong>
+                  <ul>
+                    <li class="run">
+                      <span class="k">Run</span
+                      ><span
+                        ><code
+                          >git grep -n -e &quot;ui-task&quot; -e &quot;requestUiTask&quot; -e
+                          &quot;image-tasks&quot; -e &quot;process-image&quot; -- plugin/</code
+                        ></span
+                      >
+                    </li>
+                    <li class="expected"><span class="k">Expected</span><span>no output.</span></li>
+                  </ul>
+                </div>
+              </li>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  <strong>Step 3: Run everything.</strong>
+                  <ul>
+                    <li class="run">
+                      <span class="k">Run</span
+                      ><span
+                        ><code
+                          >cd plugin &amp;&amp; bun test &amp;&amp; bun run typecheck &amp;&amp; bun
+                          run build</code
+                        >, then <code>cd ../server &amp;&amp; bun test</code></span
+                      >
+                    </li>
+                    <li class="expected">
+                      <span class="k">Expected</span><span>PASS; zero type errors.</span>
+                    </li>
+                  </ul>
+                </div>
+              </li>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  <strong>Step 4: Commit</strong>
+                  <code>refactor(plugin): remove the panel image toolkit</code>.
+                </div>
+              </li>
+            </ul>
+          </article>
+          <article class="task" id="task-9">
+            <header>
+              <span class="tn">TASK 9</span>
               <h3>Guide, then the live check</h3>
               N-01 N-02 N-03<span class="count">0/3 steps</span>
             </header>
@@ -1558,12 +1554,9 @@ docs/reference/&lt;date&gt;-native-image-data-live-check.md"
               <li class="step">
                 <span class="box" aria-hidden="true"></span>
                 <div>
-                  <strong>Step 1: Update the agent guide.</strong> In
-                  <code>docs/guides/agent-guide.md</code>, replace the &quot;resize locally&quot;
-                  workarounds with <code>process_image</code> and add a <code>fields</code> tip,
-                  both marked <code>fixed in v0.13.0</code>. Fix the parked line about tools only
-                  this relay has: <code>create_svg</code> and <code>import_html_layers</code> exist
-                  upstream too.
+                  <strong>Step 1: Revise the agent guide.</strong> <code>process_image</code> runs
+                  on the relay server and works with Figma closed; it reads PNG, JPEG and WebP and
+                  measures GIFs; it doesn't read AVIF.
                   <ul>
                     <li class="run">
                       <span class="k">Run</span
@@ -1578,7 +1571,7 @@ docs/reference/&lt;date&gt;-native-image-data-live-check.md"
                       <span class="k">Expected</span
                       ><span
                         >all pass. Commit
-                        <code>docs: agent guide covers process_image and fields</code>.</span
+                        <code>docs: agent guide says process_image runs on the server</code>.</span
                       >
                     </li>
                   </ul>
@@ -1591,7 +1584,7 @@ docs/reference/&lt;date&gt;-native-image-data-live-check.md"
                   it with <code>delegate_task</code> (<code
                     >target: { providerInstanceId: &quot;codex&quot;, model: &quot;gpt-6.1-sol&quot;
                     }</code
-                  >). Base its brief on the 0.12.0 one (<code
+                  >), after asking the user. Base its brief on the 0.12.0 one (<code
                     >.superpowers/sdd/01b-files-versions-guide/live-check-brief.md</code
                   >
                   in the quick-wins worktree). It works only in the scratch files the user has open,
@@ -1605,15 +1598,25 @@ docs/reference/&lt;date&gt;-native-image-data-live-check.md"
                     <li>Crop it, and check the result's size.</li>
                     <li>
                       A 14,000×7,000 PNG (98 million pixels) resized to
-                      <code>maxSidePx: 12000</code> succeeds, and the panel stays connected.
+                      <code>maxSidePx: 12000</code> succeeds. During it, <code>list_files</code> on
+                      the leader still answers and every file stays connected.
                     </li>
-                    <li>A 12,000×10,000 PNG is refused before it is sent, with both numbers.</li>
-                    <li><code>info</code> on a JPEG URL.</li>
+                    <li>A 12,000×10,000 PNG is refused before it is decoded, with both numbers.</li>
+                    <li>
+                      <code>info</code> on a JPEG URL; a GIF resize is refused with the convert
+                      step.
+                    </li>
                     <li>
                       <code>output.path</code> writes inside the working directory and refuses a
                       path outside it.
                     </li>
-                    <li><code>process_image</code> works in FigJam and Slides.</li>
+                    <li>
+                      <code>process_image</code> works with the Dev plugin closed in every file.
+                    </li>
+                    <li>
+                      The release archive: stage it, unzip it to a <code>mkdtemp</code> folder and
+                      run one <code>process_image</code> there with <code>node</code>.
+                    </li>
                     <li>
                       <code>get_document</code> with
                       <code>fields: [&quot;id&quot;,&quot;name&quot;,&quot;type&quot;]</code> on the
@@ -1648,10 +1651,11 @@ docs/reference/&lt;date&gt;-native-image-data-live-check.md"
           <h2 id="acceptance-checks">Acceptance checks</h2>
           <ul>
             <li>
-              <code>bun test</code> passes in <code>server/</code> and <code>plugin/</code>;
-              typecheck zero errors.
+              <code>bun test</code> passes in <code>server/</code>, <code>plugin/</code> and
+              <code>./scripts</code>; typecheck zero errors.
             </li>
-            <li>The live-check record shows every Task 4 case passed, with the tested commit.</li>
+            <li><code>git grep</code> finds no panel image code in <code>plugin/</code>.</li>
+            <li>The live-check record shows every Task 9 case passed, with the tested commit.</li>
             <li><code>CLAUDE.md</code> says 65 tools.</li>
           </ul>
         </section>

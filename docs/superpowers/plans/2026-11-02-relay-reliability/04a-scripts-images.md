@@ -39,8 +39,8 @@ From the [spec](../../specs/2026-11-02-relay-reliability-requirements.md):
 
 ## Dependencies
 
-Release 3 merged into `dev`. Uses 1c's `requestUiTask("resize-image", { bytes, opts: { maxSidePx } })`
-and 3b's `runScript` scope.
+Release 3 merged into `dev`. Uses 1c's `imageRunner.run(bytes, { kind: "transform", maxSidePx })`
+and `readImageSize`, and 3b's `runScript` scope.
 
 ## Implementation notes
 
@@ -126,19 +126,19 @@ and 3b's `runScript` scope.
 **Files:**
 
 - Modify: `server/src/tools.ts` (`create_image`), `server/src/schema.ts`
-  (`create_image.downscale?`), `plugin/src/main/code.ts` (resize through
-  `requestUiTask("resize-image")` before `figma.createImage`)
+  (`create_image.downscale?`). The plugin is unchanged: it receives bytes that already fit.
 
 **Interfaces:**
 
-- Consumes: `readImageSize` from 1c (`server/src/image-size.ts`).
-- Produces: `create_image.downscale?: boolean`, default true. Over 4096 px it
-  downscales and reports `{ originalSize, finalSize }`, or with `downscale: false` refuses with
+- Consumes: `readImageSize` (`server/src/image-size.ts`) and `imageRunner` from 1c.
+- Produces: `create_image.downscale?: boolean`, default true. Over 4096 px the server shrinks the
+  image to 4096 px on its long side before sending it, keeping PNG or JPEG (WebP becomes PNG), and
+  reports `{ originalSize, finalSize }`. With `downscale: false`, or for a GIF, it refuses with
   both numbers.
 
 - [ ] **Step 1: Write the failing tests:**
-  - `6000 px PNG is flagged`; `downscale false refuses with the limit` (in the `create_image`
-    handler's test file).
+  - `6000 px PNG is sent at 4096 px` (fake runner); `downscale false refuses with the limit`;
+    `a 6000 px GIF is refused` (in the `create_image` handler's test file).
 - [ ] **Step 2: Run them and see them fail.**
   - Run: `cd server && bun test` (the new `create_image` cases)
   - Expected: FAIL, `downscale` is not in the schema.
