@@ -2225,6 +2225,52 @@ describe("lost and re-attached jobs", () => {
     }
   });
 
+  test("a re-attached job that goes quiet still hits the ceiling", async () => {
+    const { target, id } = await startJob();
+    await closeAndWaitLost(target, id);
+    const next = await connect("target");
+    const realSetTimeout = globalThis.setTimeout;
+    const ceiling: Array<() => void> = [];
+    const stall: Array<() => void> = [];
+    const spy = spyOn(globalThis, "setTimeout").mockImplementation(((
+      handler: () => void,
+      ms?: number,
+      ...rest: unknown[]
+    ) => {
+      const bucket =
+        ms === undefined
+          ? undefined
+          : ms > HARD_CEILING_MS - 60_000 && ms <= HARD_CEILING_MS
+            ? ceiling
+            : ms > STALL_MS - 5_000 && ms <= STALL_MS
+              ? stall
+              : undefined;
+      if (bucket) {
+        bucket.push(handler);
+        return 7 as unknown as ReturnType<typeof setTimeout>;
+      }
+      return (realSetTimeout as any)(handler, ms, ...rest);
+    }) as typeof setTimeout);
+    try {
+      next.send(hello(id));
+      const bridge = leader.getBridge();
+      await until(() => bridge.jobs.get(id)!.state !== "lost");
+      ceiling[0]();
+      // Fresh from the hello: kept alive, with a stall check set for two minutes on.
+      expect(bridge.jobs.get(id)!.state).toBe("running");
+      expect(stall).toHaveLength(1);
+      // The script then reports nothing for longer than the stall window.
+      setSystemTime(Date.now() + STALL_MS + 1_000);
+      stall[0]();
+      const job = bridge.jobs.get(id)!;
+      expect(job.state).toBe("failed");
+      expect(job.reason).toMatch(/15-minute limit|stopped reporting progress/);
+    } finally {
+      setSystemTime();
+      spy.mockRestore();
+    }
+  });
+
   test("a flushed late response settles a lost job, with or without a hello", async () => {
     const { target, id } = await startJob();
     await closeAndWaitLost(target, id);
@@ -2374,8 +2420,9 @@ describe("lost and re-attached jobs", () => {
     target.close();
     const err = (await caught) as Error;
     expect(err.message).toContain("Plugin disconnected");
-    expect(err.message).toContain(`job ${request.requestId}`);
-    expect(err.message).toContain("get_job");
+    expect(err.message).toEndWith(
+      `(job ${request.requestId}; call get_job: it may still finish if the plugin reconnects)`
+    );
   });
 
   test("a lost job's entry is dropped after five minutes", async () => {

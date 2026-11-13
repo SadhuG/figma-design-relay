@@ -996,7 +996,7 @@ ${notice}`);
           this.jobs.fail(requestId, state ?? (answered ? "lost" : "failed"), err.message);
           if (state === "lost") {
             err = new Error(
-              `${err.message} (job ${requestId}; call get_job � it may still finish if the plugin reconnects)`
+              `${err.message} (job ${requestId}; call get_job: it may still finish if the plugin reconnects)`
             );
           }
         }
