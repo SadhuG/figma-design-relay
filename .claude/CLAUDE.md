@@ -95,6 +95,8 @@ plugin/src/
   main/references.ts        variable + style ids → resolved names
   main/component-identity.ts component and instance identity
   main/intent.ts            layout intent, reactions, annotations, exports
+  main/file-identity.ts     the file key: figma.fileKey, else the id stored in the document, else a
+                            session key; a second window takes `<key>-w<suffix>` and writes nothing
   main/capabilities.ts      which tool runs in which editor; the dispatcher's up-front gate
   main/fonts.ts             font catalogue, list_fonts, run_script's fonts preload
   main/layout-check.ts      check_layout: pure rules over a CheckNode snapshot, plus the 5,000-node walker

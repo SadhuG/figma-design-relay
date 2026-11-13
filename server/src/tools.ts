@@ -106,13 +106,14 @@ RULES — violating these is the usual cause of confusing failures:
 - FONTS: before editing any text (characters, appendChild, setBoundVariable), collect every font the script needs (\`getStyledTextSegments(['fontName'])\`), dedupe by \`family|style\`, and load fonts once, before any edit: \`await Promise.all(fonts.map((f) => figma.loadFontAsync(f)))\`. Or pass the \`fonts\` parameter: they load in parallel first, and a missing one stops the script with that family's styles (call list_fonts to see them). Skipping this throws "Cannot write to node with unloaded font".
 - SPEED: do not await inside a loop over many nodes. Batch the lookups first (\`await Promise.all(ids.map((id) => figma.getNodeByIdAsync(id)))\`), then edit synchronously.
 - IMAGES: figma.createImageAsync(url) is blocked. Use the create_image tool for web images.
-- Switch pages with \`await figma.setCurrentPageAsync(page)\`. The sync setter throws. The switch PERSISTS across calls (get_document, get_selection, get_screenshot included) and moves the user's viewport. Switch back when you are done, or read other pages with \`await page.loadAsync()\` and leave the current page alone.
+- Switch pages with \`await figma.setCurrentPageAsync(page)\`. The sync setter throws. The switch PERSISTS across calls and moves the user's viewport. Switch back when you are done, or read other pages with \`await page.loadAsync()\` and leave the current page alone.
 - \`await\` every promise. An unawaited \`loadFontAsync\` or \`setCurrentPageAsync\` fails silently.
 - SCRIPTS ARE NOT ATOMIC. The Plugin API has no rollback, so a script that throws halfway leaves its earlier mutations in the file. On an error, read the message, inspect the current state, and clean up before retrying — do not blindly re-run.
+- Work incrementally: several small scripts that you validate between beat one large one.
 
-RESULT SHAPE: \`{ ok: true, value }\` on success, or \`{ ok: true, truncated: true, valuePreview }\` when the serialised value exceeds 200000 characters. Figma nodes in the returned value collapse to \`{ id, name, type }\`; \`figma.mixed\` serialises as "mixed"; cycles become "[circular]". Return ids, not whole node objects.
+RESULT SHAPE: \`{ ok: true, value }\` on success, or \`{ ok: true, truncated: true, valuePreview }\` when the serialised value exceeds 200000 characters. Figma nodes in the returned value collapse to \`{ id, name, type }\`. Return ids, not whole node objects.
 
-LIMITS: 100000 characters of source; results capped at depth 12 and 500 items per array; the relay stops waiting after 3 minutes, but the script still runs in Figma. Inspect the file (get_node, get_screenshot) before re-running. Runs in design files, FigJam boards and Slides decks, whose APIs differ — figma.createPage() exists only in design files, figma.createSticky() only in FigJam — so check figma.editorType (list_files shows it too) before using an editor-specific call.`;
+LIMITS: 100000 characters of source; results capped at depth 12 and 500 items per array; the relay stops waiting after 3 minutes, but the script still runs in Figma. Inspect the file (get_node, get_screenshot) before re-running. Runs in design files, FigJam boards and Slides decks, whose APIs differ — figma.createPage() exists only in design files, figma.createSticky() only in FigJam — so check figma.editorType before using an editor-specific call.`;
 
 export type ExportFormat = "PNG" | "SVG" | "JPG" | "PDF";
 
@@ -1196,7 +1197,7 @@ export function registerTools(
 
   server.tool(
     "check_layout",
-    "Check a frame, the selection or the current page for layout problems without changing anything: text that overflows its box, overlapping layers, layers cut off by a clipping frame, missing or mixed fonts, empty or zero-size frames, and hidden layers that still have export settings; pass deep: true to also flag fills whose colour a local variable or paint style already holds. Overlaps are flagged only among siblings in frames without auto layout. Returns { findings: [{ nodeId, name, kind, message }], total, truncated, walkedNodes }, at most maxFindings (default 200, max 200); it checks at most 5000 nodes and says so with stoppedAt. Use it to confirm an edit worked without a screenshot. When multiple files are connected, specify fileKey.",
+    "Check a frame, the selection or the current page for layout problems without changing anything: text that overflows its box, overlapping layers, layers cut off by a clipping frame, missing or mixed fonts, empty or zero-size frames, and hidden layers that still have export settings; pass deep: true to also flag fills whose colour a local variable or paint style already holds. Overlaps are flagged only among siblings in frames without auto layout. Returns { findings: [{ nodeId, name, kind, message }], total, truncated, walkedNodes, notes? }, at most maxFindings (default 200, max 200); notes explain anything skipped, such as text with effects or a failed font lookup. It checks at most 5000 nodes and says so with stoppedAt and a note. Use it to confirm an edit worked without a screenshot. When multiple files are connected, specify fileKey.",
     toolInputSchemas.check_layout.shape,
     async ({ nodeId, deep, maxFindings, fileKey }): Promise<ToolResult> => {
       return renderResponse(() =>

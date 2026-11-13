@@ -508,6 +508,18 @@ describe("forgiving file lookup", () => {
     expect(resp.notice).toContain("only");
   });
 
+  test("an Unknown request type error from the plugin says to relaunch it", async () => {
+    const old = await connectNamed("old", "Old Plugin");
+    old.once("message", (raw) => {
+      const request = JSON.parse(raw.toString());
+      old.send(JSON.stringify({ ...request, error: "Unknown request type: check_layout" }));
+    });
+    const resp = await leader.getBridge().send("check_layout", [], "old");
+    expect(resp.error).toBe(
+      "Unknown request type: check_layout This file's relay plugin is older than the relay server. Relaunch it in Figma; list_files shows its version."
+    );
+  });
+
   test("a known key gets no notice", async () => {
     const only = await connectNamed("only", "Solo File");
     answerOnce(only, 1);

@@ -99,6 +99,7 @@ describe("FontCatalogue", () => {
     const c = catalogue();
     expect(await c.styles("Inter")).toEqual(["Regular", "Bold"]);
     expect(await c.styles("Nope")).toEqual([]);
+    expect(await c.styles("inter")).toEqual(["Regular", "Bold"]);
     expect(await c.has({ family: "Inter", style: "Bold" })).toBe(true);
     expect(await c.has({ family: "Inter", style: "Black" })).toBe(false);
   });

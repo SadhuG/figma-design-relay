@@ -44,7 +44,13 @@ export class FontCatalogue {
   }
 
   async styles(family: string): Promise<string[]> {
-    return [...((await this.load()).get(family) ?? [])];
+    const all = await this.load();
+    const exact = all.get(family);
+    if (exact) return [...exact];
+    // A suggestion should not miss "inter" for "Inter".
+    const wanted = family.toLowerCase();
+    for (const [name, styles] of all) if (name.toLowerCase() === wanted) return [...styles];
+    return [];
   }
 
   /** Every family sorted by name; `filter` keeps those containing it, ignoring case. */

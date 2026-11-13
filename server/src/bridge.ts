@@ -255,6 +255,9 @@ export class Bridge {
         if (pending && pending.ws === ws) {
           clearTimeout(pending.timeout);
           this.pending.delete(resp.requestId);
+          if (resp.error?.includes(UNKNOWN_REQUEST) && !resp.error.includes(OLD_PLUGIN_ADVICE)) {
+            resp.error = `${resp.error} ${OLD_PLUGIN_ADVICE}`;
+          }
           pending.resolve(resp);
         }
       } catch {
@@ -502,6 +505,11 @@ ${notice}`);
     this.wss.close();
   }
 }
+
+/** What an older plugin answers for a tool it does not know. */
+const UNKNOWN_REQUEST = "Unknown request type";
+const OLD_PLUGIN_ADVICE =
+  "This file's relay plugin is older than the relay server. Relaunch it in Figma; list_files shows its version.";
 
 /**
  * Pick the connected file a call meant when its fileKey is not connected.
