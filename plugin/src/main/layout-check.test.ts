@@ -408,7 +408,7 @@ describe("runLayoutCheck (walker)", () => {
     const text = source("t", {
       type: "TEXT",
       characters: "Hello",
-      getRangeAllFontName: () => [{ family: "Gone", style: "Bold" }],
+      getStyledTextSegments: () => [{ fontName: { family: "Gone", style: "Bold" } }],
     });
     const root = source("f", {
       type: "FRAME",
@@ -474,11 +474,40 @@ describe("runLayoutCheck (walker)", () => {
     expect(result.findings.map((f) => f.kind)).toEqual(["hidden-exported"]);
   });
 
+  test("mixed Inter and Arial text is flagged mixed-font", async () => {
+    const text = source("t", {
+      type: "TEXT",
+      characters: "Inter and Arial together",
+      fontName: Symbol("mixed"),
+      getStyledTextSegments: () => [
+        { fontName: { family: "Inter", style: "Regular" } },
+        { fontName: { family: "Arial", style: "Regular" } },
+        { fontName: { family: "Inter", style: "Regular" } },
+      ],
+    });
+    const result = await runLayoutCheck([text], { fonts: { has: async () => true } });
+    expect(result.findings.map((f) => f.kind)).toEqual(["mixed-font"]);
+  });
+
+  test("a mixed text whose second font is missing is flagged missing-font", async () => {
+    const text = source("t", {
+      type: "TEXT",
+      characters: "Inter and Gone together",
+      fontName: Symbol("mixed"),
+      getStyledTextSegments: () => [
+        { fontName: { family: "Inter", style: "Regular" } },
+        { fontName: { family: "Gone", style: "Bold" } },
+      ],
+    });
+    const result = await runLayoutCheck([text], { fonts });
+    expect(result.findings.map((f) => f.kind)).toContain("missing-font");
+  });
+
   test("a failing font catalogue skips the font check and says so", async () => {
     const text = source("t", {
       type: "TEXT",
       characters: "Hi",
-      getRangeAllFontName: () => [{ family: "Gone", style: "Bold" }],
+      getStyledTextSegments: () => [{ fontName: { family: "Gone", style: "Bold" } }],
     });
     const result = await runLayoutCheck([text], {
       fonts: {

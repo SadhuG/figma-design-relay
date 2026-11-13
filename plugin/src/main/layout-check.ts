@@ -389,14 +389,12 @@ export interface SourceNode {
   exportSettings?: readonly unknown[];
   characters?: string;
   fontName?: unknown;
-  getRangeAllFontName?: (
-    start: number,
-    end: number
-  ) => readonly { family: string; style: string }[];
   fills?: unknown;
   fillStyleId?: unknown;
   fontSize?: unknown;
-  getStyledTextSegments?: (fields: string[]) => readonly { fontSize?: unknown }[];
+  getStyledTextSegments?: (
+    fields: string[]
+  ) => readonly { fontSize?: unknown; fontName?: { family: string; style: string } }[];
   strokes?: unknown;
   effects?: unknown;
   boundVariables?: { fills?: unknown } | undefined;
@@ -423,8 +421,12 @@ const visiblePaints = (paints: unknown): Record<string, unknown>[] =>
 function fontNamesOf(node: SourceNode): string[] | undefined {
   if (node.type !== "TEXT") return undefined;
   try {
-    if (node.characters && node.getRangeAllFontName) {
-      return node.getRangeAllFontName(0, node.characters.length).map(fontKey);
+    if (node.characters && node.getStyledTextSegments) {
+      const keys = new Set<string>();
+      for (const segment of node.getStyledTextSegments(["fontName"])) {
+        if (segment.fontName) keys.add(fontKey(segment.fontName));
+      }
+      if (keys.size > 0) return [...keys];
     }
     if (typeof node.fontName === "object" && node.fontName !== null) {
       return [fontKey(node.fontName as { family: string; style: string })];
