@@ -145,6 +145,32 @@ test("describes each connection with when it connected, list_files unchanged", a
   expect(bridge.listConnectedFiles()).toEqual([{ fileKey: "target", fileName: "Unknown" }]);
 });
 
+test("each file reports its running job, agent, progress and the queue length", async () => {
+  await connect("target");
+  await connect("other");
+  const bridge = leader.getBridge();
+  expect(bridge.describeConnections().find((f) => f.fileKey === "target")!.jobs).toEqual({
+    queued: 0,
+  });
+  const base = { fileKey: "target", fileName: "Unknown", paramsHash: "h", preview: "p" };
+  bridge.jobs.create({ ...base, jobId: "j1", tool: "run_script", agent: "claude-code" });
+  bridge.jobs.progress("j1", { percent: 45 });
+  bridge.jobs.create({ ...base, jobId: "j2", tool: "run_script" });
+  bridge.jobs.progress("j2", { queuePosition: 1 });
+  bridge.jobs.create({ ...base, jobId: "j3", tool: "run_script" });
+  bridge.jobs.progress("j3", { queuePosition: 2 });
+  bridge.jobs.create({ ...base, fileKey: "other", jobId: "j4", tool: "render_diagram" });
+  const files = bridge.describeConnections();
+  expect(files.find((f) => f.fileKey === "target")!.jobs).toEqual({
+    running: { jobId: "j1", tool: "run_script", agent: "claude-code", progress: { percent: 45 } },
+    queued: 2,
+  });
+  expect(files.find((f) => f.fileKey === "other")!.jobs).toEqual({
+    running: { jobId: "j4", tool: "render_diagram" },
+    queued: 0,
+  });
+});
+
 test("lastCallAt reflects receipt while calls run and cannot regress on completion", async () => {
   const target = await connect("target");
   const bridge = leader.getBridge();

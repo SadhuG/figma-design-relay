@@ -107,6 +107,44 @@ describe("renderFiles", () => {
     expect(html).toContain("last call 30s ago");
   });
 
+  test("file row shows the running job, its agent and the queue length", () => {
+    const file = (jobs: unknown) =>
+      renderFiles(
+        status({ files: [{ fileKey: "k1", fileName: "Screen", connectedAt: NOW, jobs }] })
+      );
+    const html = file({
+      running: { jobId: "j1", tool: "run_script", agent: "claude-code", progress: { percent: 45 } },
+      queued: 1,
+    });
+    expect(html).toContain("script 45% · Claude Code · 1 waiting");
+    expect(file({ queued: 0 })).toContain('class="jobs idle" title="Jobs">—');
+    expect(file(undefined)).toContain('class="jobs idle" title="Jobs">—');
+    expect(
+      file({ running: { jobId: "j", tool: "run_script", progress: { done: 12 } }, queued: 0 })
+    ).toContain("script 12 done<");
+    expect(file({ running: { jobId: "j", tool: "render_diagram" }, queued: 0 })).toContain(
+      ">diagram<"
+    );
+    expect(file({ queued: 2 })).toContain("2 waiting");
+  });
+
+  test("escapes a hostile agent and tool name in the jobs cell", () => {
+    const html = renderFiles(
+      status({
+        files: [
+          {
+            fileKey: "k1",
+            fileName: "Screen",
+            connectedAt: NOW,
+            jobs: { running: { jobId: "j", tool: HOSTILE, agent: HOSTILE }, queued: 0 },
+          },
+        ],
+      })
+    );
+    expect(html).not.toContain("<img");
+    expect(html).toContain("&lt;img");
+  });
+
   test("escapes a hostile file name and error", () => {
     const html =
       renderFiles(status({ files: [{ fileKey: HOSTILE, fileName: HOSTILE, connectedAt: NOW }] })) +

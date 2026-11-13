@@ -83,6 +83,8 @@ export type ChipTone =
 export type ChipInput = {
   /** From ReadProgressLog.percent; null when no long read is showing progress. */
   syncingPercent?: number | null;
+  /** From JobProgressLog.line; a running job wins over a read's progress in the shared row. */
+  job?: { text: string; short: string } | null;
   /** The notice to show, from NoticeBoard; diagram wins when both are current. */
   notice?: NoticeKind | null;
   /** Followers the leader heard from in the last minute. */
@@ -100,7 +102,7 @@ export type ChipInput = {
 
 /**
  * `text` is for the open panel, `short` for the collapsed bar. Connecting beats lost, so a launch
- * doesn't flash "Relay lost"; then lost > syncing > diagram > working > sent > leader > live.
+ * doesn't flash "Relay lost"; then lost > job > syncing > diagram > working > sent > leader > live.
  */
 export function chipState(input: ChipInput): { tone: ChipTone; text: string; short: string } {
   if (!input.connected && input.connecting) {
@@ -112,6 +114,9 @@ export function chipState(input: ChipInput): { tone: ChipTone; text: string; sho
       ? `Relay lost · retry in ${input.retryInSeconds} s`
       : "Relay lost · retrying…";
     return { tone: "lost", text, short: "Retrying…" };
+  }
+  if (input.job) {
+    return { tone: "syncing", text: input.job.text, short: input.job.short };
   }
   if (input.syncingPercent != null) {
     const percent = `${input.syncingPercent}%`;
@@ -447,5 +452,127 @@ export class UndeliveredResponses {
     const fresh = this.items.filter((item) => now - item.at <= UNDELIVERED_MS);
     this.items = [];
     return fresh.map((item) => item.frame);
+  }
+}
+
+/** What a tracked job's line says about it; every field is optional. */
+export interface JobView {
+  tool: string;
+  agent?: string;
+  percent?: number;
+  done?: number;
+  total?: number;
+}
+
+const JOB_NAMES: Record<string, string> = {
+  run_script: "script",
+  import_html_layers: "HTML import",
+  render_diagram: "diagram",
+  search_design_system: "search",
+};
+
+function jobName(tool: string): string {
+  return Object.prototype.hasOwnProperty.call(JOB_NAMES, tool) ? JOB_NAMES[tool] : tool;
+}
+
+/** "45%" from a percent or a done/total pair, "120 done" without a total, else null. */
+function jobAmount(job: JobView): string | null {
+  if (typeof job.percent === "number") return `${Math.round(job.percent)}%`;
+  if (typeof job.done === "number" && typeof job.total === "number" && job.total > 0) {
+    return `${Math.min(100, Math.floor((job.done / job.total) * 100))}%`;
+  }
+  if (typeof job.done === "number") return `${job.done} done`;
+  return null;
+}
+
+/** The progress row's text for the running job, for example `Running script · 45% · Claude Code · 1 waiting`. */
+export function jobLine(job: JobView, waiting: number): string {
+  const parts = [`Running ${jobName(job.tool)}`, jobAmount(job), job.agent || null];
+  if (waiting > 0) parts.push(`${waiting} waiting`);
+  return parts.filter((part): part is string => part !== null).join(" · ");
+}
+
+/** The collapsed bar's version of the job line: tool and amount only. */
+export function jobShort(job: JobView): string {
+  const name = jobName(job.tool);
+  return [name.charAt(0).toUpperCase() + name.slice(1), jobAmount(job)]
+    .filter((part): part is string => part !== null)
+    .join(" ");
+}
+
+interface TrackedJob {
+  tool: string;
+  agent: string | null;
+  startedAt: number;
+  tracked: boolean;
+  progress: { percent?: number; done?: number; total?: number; queuePosition?: number };
+}
+
+/**
+ * The jobs this panel's plugin is running or has queued, from `job-progress` and the status's
+ * running list. A request only counts once either names it, so plain calls never show here.
+ */
+export class JobProgressLog {
+  private jobs = new Map<string, TrackedJob>();
+
+  /** Every request starts here; it becomes a job when progress or the running list names it. */
+  start(requestId: string, tool: string, agent: string | null, now: number): void {
+    this.jobs.set(requestId, { tool, agent, startedAt: now, tracked: false, progress: {} });
+  }
+
+  /** Merge a `job-progress` payload; ignore updates for requests this log never saw. */
+  progress(jobId: string, update: unknown): void {
+    const job = this.jobs.get(jobId);
+    if (!job || typeof update !== "object" || update === null) return;
+    const next = update as Record<string, unknown>;
+    for (const key of ["percent", "done", "total", "queuePosition"] as const) {
+      const value = next[key];
+      if (typeof value === "number" && Number.isFinite(value)) job.progress[key] = value;
+    }
+    job.tracked = true;
+  }
+
+  /** The plugin's own list of tracked jobs: mark each as a job. */
+  noteRunning(running: readonly RunningJob[]): void {
+    for (const { requestId } of running) {
+      const job = this.jobs.get(requestId);
+      if (job) job.tracked = true;
+    }
+  }
+
+  finish(requestId: string): void {
+    this.jobs.delete(requestId);
+  }
+
+  clear(): void {
+    this.jobs.clear();
+  }
+
+  /** The running job's line plus the queue length, once past SYNC_DELAY_MS; else null. */
+  line(now: number): { text: string; short: string } | null {
+    let running: TrackedJob | null = null;
+    let waiting = 0;
+    for (const job of this.jobs.values()) {
+      if (!job.tracked) continue;
+      if ((job.progress.queuePosition ?? 0) > 0) waiting += 1;
+      else if (!running && now - job.startedAt >= SYNC_DELAY_MS) running = job;
+    }
+    if (!running) return null;
+    const view: JobView = {
+      tool: running.tool,
+      ...(running.agent ? { agent: agentDisplayName(running.agent) ?? undefined } : {}),
+      ...running.progress,
+    };
+    return { text: jobLine(view, waiting), short: jobShort(view) };
+  }
+
+  /** Milliseconds until the next job crosses SYNC_DELAY_MS, or null. */
+  nextReveal(now: number): number | null {
+    let next: number | null = null;
+    for (const { startedAt } of this.jobs.values()) {
+      const left = startedAt + SYNC_DELAY_MS - now;
+      if (left > 0 && (next === null || left < next)) next = left;
+    }
+    return next;
   }
 }

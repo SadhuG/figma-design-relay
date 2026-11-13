@@ -14,7 +14,7 @@ import {
   canonicalParamsHash,
   jobPreview,
 } from "./jobs.js";
-import type { JobRecord } from "./jobs.js";
+import type { FileJobsStatus, JobRecord } from "./jobs.js";
 import { randomBytes } from "node:crypto";
 import type { BridgeRequest, BridgeResponse, ConnectedFile, EditorType } from "./types.js";
 
@@ -634,14 +634,37 @@ export class Bridge {
   }
 
   /** Return connection and latest-dispatch times for dashboard cards, without changing list_files. */
-  describeConnections(): Array<ConnectedFile & { connectedAt: number; lastCallAt?: number }> {
+  describeConnections(): Array<
+    ConnectedFile & { connectedAt: number; lastCallAt?: number; jobs: FileJobsStatus }
+  > {
     return [...this.connections.values()].map((entry) => ({
       fileKey: entry.fileKey,
       fileName: entry.fileName,
       ...(entry.editorType ? { editorType: entry.editorType } : {}),
       connectedAt: entry.connectedAt,
       ...(entry.lastCallAt === undefined ? {} : { lastCallAt: entry.lastCallAt }),
+      jobs: this.fileJobs(entry.fileKey),
     }));
+  }
+
+  /** The file's running job (with its agent and progress) and how many jobs wait behind it. */
+  private fileJobs(fileKey: string): FileJobsStatus {
+    let running: FileJobsStatus["running"];
+    let queued = 0;
+    for (const summary of this.jobs.list(fileKey)) {
+      if (summary.state === "queued") queued += 1;
+      else if (!running && (summary.state === "running" || summary.state === "stalled")) {
+        const job = this.jobs.get(summary.jobId);
+        if (!job) continue;
+        running = {
+          jobId: job.jobId,
+          tool: job.tool,
+          ...(job.agent ? { agent: job.agent } : {}),
+          ...(job.progress ? { progress: job.progress } : {}),
+        };
+      }
+    }
+    return { ...(running ? { running } : {}), queued };
   }
 
   /** Return public file identities and editor types, omitting dashboard timing fields. */

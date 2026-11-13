@@ -15,6 +15,7 @@ import {
   ActivityLog,
   CONNECT_TIMEOUT_MS,
   NoticeBoard,
+  JobProgressLog,
   ReadProgressLog,
   agentDisplayName,
   agentTooltip,
@@ -226,6 +227,8 @@ export default function App() {
   const notices = useRef(new NoticeBoard());
   /** Long layer-tree reads and how far they have got (05). */
   const progress = useRef(new ReadProgressLog());
+  /** Tracked jobs (script, import, diagram, search) and their progress. */
+  const jobs = useRef(new JobProgressLog());
   const [followers, setFollowers] = useState(0);
   const [retryInSeconds, setRetryInSeconds] = useState<number | null>(null);
   // Bumped whenever the activity log changes or an entry leaves its window.
@@ -261,6 +264,7 @@ export default function App() {
     port: RELAY_PORT,
     workingLabel: workingLabel(agents.map(agentDisplayName)),
     retryInSeconds,
+    job: jobs.current.line(now),
     syncingPercent: progress.current.percent(now),
     notice: notice.diagram ? "diagram" : notice.sent ? "sent" : null,
     followers,
@@ -281,6 +285,7 @@ export default function App() {
       activity.current.nextExpiry(at),
       notices.current.nextExpiry(at),
       progress.current.nextReveal(at),
+      jobs.current.nextReveal(at),
     ].filter((left): left is number => left !== null);
     if (waits.length === 0) return;
     const wait = Math.min(...waits);
@@ -323,6 +328,7 @@ export default function App() {
           ? msg.payload.runningJobs
           : [];
         undelivered.current.noteRunning(runningJobs.current);
+        jobs.current.noteRunning(runningJobs.current);
         setStatus(msg.payload);
         return;
       }
@@ -346,6 +352,10 @@ export default function App() {
       // Progress from a running job goes to the relay as its own frame, never as a response:
       // it carries jobId and no requestId.
       if (msg.type === "job-progress") {
+        if (typeof msg.jobId === "string") {
+          jobs.current.progress(msg.jobId, msg.progress);
+          bumpActivity();
+        }
         if (socketRef.current?.readyState === WebSocket.OPEN && typeof msg.jobId === "string") {
           socketRef.current.send(relayProgressFrame(msg.jobId, msg.progress));
         }
@@ -368,6 +378,7 @@ export default function App() {
       activity.current.finish(msg.requestId, finishedAt);
       notices.current.requestFinished(msg.requestId, finishedAt);
       progress.current.finish(msg.requestId);
+      jobs.current.finish(msg.requestId);
       bumpActivity();
 
       const frame = JSON.stringify(msg);
@@ -411,6 +422,7 @@ export default function App() {
     activity.current.clear();
     notices.current.clear();
     progress.current.clear();
+    jobs.current.clear();
     setFollowers(0);
     bumpActivity();
   };
@@ -511,6 +523,7 @@ export default function App() {
         activity.current.start(payload.requestId, agent, startedAt);
         notices.current.requestStarted(payload.requestId, startedAt);
         progress.current.start(payload.requestId, startedAt);
+        jobs.current.start(payload.requestId, payload.type, agent, startedAt);
         bumpActivity();
         parent.postMessage({ pluginMessage: { type: "server-request", payload } }, "*");
       };

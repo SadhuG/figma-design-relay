@@ -38,6 +38,12 @@ export interface JobRecord {
   note?: string;
 }
 
+/** A file's job state for the status page. */
+export interface FileJobsStatus {
+  running?: { jobId: string; tool: string; agent?: string; progress?: JobProgress };
+  queued: number;
+}
+
 export type JobSummary = Pick<
   JobRecord,
   "jobId" | "tool" | "state" | "createdAt" | "finishedAt" | "preview"

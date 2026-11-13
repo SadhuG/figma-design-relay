@@ -1,6 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import {
   relayProgressFrame,
+  jobLine,
+  jobShort,
+  JobProgressLog,
+  SYNC_DELAY_MS,
   relayHelloFrame,
   UndeliveredResponses,
   ActivityLog,
@@ -306,5 +310,105 @@ describe("UndeliveredResponses", () => {
     kept.add("old", 0);
     kept.add("new", 200_000);
     expect(kept.take(300_001)).toEqual(["new"]);
+  });
+});
+
+describe("jobLine", () => {
+  test("jobLine shows percent, agent and waiting count", () =>
+    expect(jobLine({ tool: "run_script", agent: "Claude Code", percent: 45 }, 1)).toBe(
+      "Running script · 45% · Claude Code · 1 waiting"
+    ));
+  test("jobLine without total shows done", () =>
+    expect(jobLine({ tool: "run_script", done: 120 }, 0)).toBe("Running script · 120 done"));
+  test("percent beats done when a total is known", () =>
+    expect(jobLine({ tool: "import_html_layers", done: 3, total: 10 }, 0)).toBe(
+      "Running HTML import · 30%"
+    ));
+  test("friendly tool names, unknown tools as sent", () => {
+    expect(jobLine({ tool: "render_diagram" }, 0)).toBe("Running diagram");
+    expect(jobLine({ tool: "search_design_system" }, 0)).toBe("Running search");
+    expect(jobLine({ tool: "other_tool" }, 0)).toBe("Running other_tool");
+  });
+  test("a missing agent and no waiting leave no dangling separator", () => {
+    const text = jobLine({ tool: "run_script", percent: 7 }, 0);
+    expect(text).toBe("Running script · 7%");
+    expect(text).not.toMatch(/·\s*$|·\s*·/);
+  });
+  test("a bare job is just the tool", () =>
+    expect(jobLine({ tool: "run_script" }, 0)).toBe("Running script"));
+});
+
+describe("JobProgressLog", () => {
+  const T0 = 1_000;
+  test("shows nothing until a request is tracked and past the anti-flash delay", () => {
+    const log = new JobProgressLog();
+    log.start("r1", "run_script", "claude-code", T0);
+    expect(log.line(T0 + 1000)).toBeNull();
+    log.progress("r1", { percent: 45, queuePosition: 0 });
+    expect(log.line(T0 + SYNC_DELAY_MS - 1)).toBeNull();
+    expect(log.line(T0 + SYNC_DELAY_MS)?.text).toBe("Running script · 45% · Claude Code");
+    expect(log.nextReveal(T0)).toBe(SYNC_DELAY_MS);
+  });
+  test("counts queued jobs as waiting and never shows one as running", () => {
+    const log = new JobProgressLog();
+    log.start("r1", "run_script", null, T0);
+    log.progress("r1", { queuePosition: 0 });
+    log.start("r2", "run_script", null, T0);
+    log.progress("r2", { queuePosition: 1 });
+    expect(log.line(T0 + 600)?.text).toBe("Running script · 1 waiting");
+  });
+  test("a plugin-status running list also marks a request as a job", () => {
+    const log = new JobProgressLog();
+    log.start("r1", "render_diagram", null, T0);
+    log.noteRunning([{ requestId: "r1", type: "render_diagram", startedAt: T0 }]);
+    expect(log.line(T0 + 600)?.text).toBe("Running diagram");
+  });
+  test("finish and clear remove the job", () => {
+    const log = new JobProgressLog();
+    log.start("r1", "run_script", null, T0);
+    log.progress("r1", {});
+    log.finish("r1");
+    expect(log.line(T0 + 600)).toBeNull();
+    log.start("r2", "run_script", null, T0);
+    log.progress("r2", {});
+    log.clear();
+    expect(log.line(T0 + 600)).toBeNull();
+  });
+  test("progress for an unknown job is ignored", () => {
+    const log = new JobProgressLog();
+    log.progress("ghost", { percent: 5 });
+    expect(log.line(T0 + 600)).toBeNull();
+  });
+});
+
+describe("chipState with a job", () => {
+  const base = { connected: true, port: "1994", workingLabel: null, retryInSeconds: null };
+  test("a job wins over a read's progress in the shared row", () => {
+    const chip = chipState({
+      ...base,
+      syncingPercent: 62,
+      job: { text: "Running script · 45%", short: "Script 45%" },
+    });
+    expect(chip).toEqual({ tone: "syncing", text: "Running script · 45%", short: "Script 45%" });
+  });
+  test("a lost relay still beats a job", () =>
+    expect(
+      chipState({
+        ...base,
+        connected: false,
+        job: { text: "Running script", short: "Script" },
+      }).tone
+    ).toBe("lost"));
+  test("no job leaves a read's progress alone", () =>
+    expect(chipState({ ...base, syncingPercent: 62, job: null }).text).toBe(
+      "Reading the layer tree… 62%"
+    ));
+});
+
+describe("jobShort", () => {
+  test("is the collapsed bar's version", () => {
+    expect(jobShort({ tool: "run_script", percent: 45 })).toBe("Script 45%");
+    expect(jobShort({ tool: "run_script", done: 9 })).toBe("Script 9 done");
+    expect(jobShort({ tool: "render_diagram" })).toBe("Diagram");
   });
 });
