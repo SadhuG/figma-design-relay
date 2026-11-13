@@ -88,6 +88,7 @@ import {
   toTransformOp,
 } from "./image-source.js";
 import { imageRunner, type ImageRunner } from "./image-runner.js";
+import { IMAGE_BYTES_BUDGET, screenshotResult, type ScreenshotData } from "./screenshot-result.js";
 import { noMatchHint, pickFields } from "./fields.js";
 import { VERSION } from "./version.js";
 import { versionSummary } from "./versions.js";
@@ -488,7 +489,7 @@ export function registerTools(
                 await node.sendWithParams(
                   "get_screenshot",
                   [tree.id],
-                  { format: "PNG", scale: 2, clip: true },
+                  { format: "PNG", scale: 2, clip: true, fit: "single" },
                   fileKey
                 )
               );
@@ -549,14 +550,44 @@ export function registerTools(
 
   server.tool(
     "get_screenshot",
-    "Export a screenshot of the selected nodes or specific nodes by ID. Returns base64-encoded image data. When multiple files are connected, specify fileKey.",
+    "Export a screenshot of the selected nodes or specific nodes by ID. Returns images sized to fit (about 2,000 px and 1.5 MB each); tall frames come back as tiles, and raw: true returns the old base64 JSON. When multiple files are connected, specify fileKey.",
     toolInputSchemas.get_screenshot.shape,
-    async ({ nodeIds, format, scale, clip, fileKey }): Promise<ToolResult> => {
+    async ({ nodeIds, format, scale, clip, raw, fileKey }): Promise<ToolResult> => {
       const params: Record<string, unknown> = {};
       if (format) params.format = format;
       if (scale !== undefined && scale > 0) params.scale = scale;
       if (clip !== undefined) params.clip = clip;
-      return renderResponse(() => node.sendWithParams("get_screenshot", nodeIds, params, fileKey));
+      if (raw) {
+        return renderResponse(() =>
+          node.sendWithParams("get_screenshot", nodeIds, params, fileKey)
+        );
+      }
+      params.fit = "tiles";
+      try {
+        const resp = await node.sendWithParams("get_screenshot", nodeIds, params, fileKey);
+        if (resp.error) return { content: [textBlock(resp.error)], isError: true };
+        const result = await screenshotResult(resp.data as ScreenshotData, {
+          raw: false,
+          dir: path.join(process.cwd(), "figma-screenshots"),
+          write: writeScreenshotFile,
+          cutTiles: async (png, tiles) =>
+            (
+              await runner.run<{
+                tiles: Array<{ bytes: Uint8Array; width: number; height: number }>;
+              }>(
+                // A plain Uint8Array: a Buffer would cross the helper's IPC as a view at an offset.
+                new Uint8Array(png),
+                { kind: "tiles", tiles, maxBytes: IMAGE_BYTES_BUDGET }
+              )
+            ).tiles,
+        });
+        return { ...result, content: appendNotice(result.content, resp.notice) };
+      } catch (err) {
+        return {
+          content: [textBlock(err instanceof Error ? err.message : String(err))],
+          isError: true,
+        };
+      }
     }
   );
 
@@ -1889,6 +1920,12 @@ async function writeBytesToFile(
     throw err;
   }
   return bytes.length;
+}
+
+/** Writes one fitted screenshot into the working directory, never over an existing file. */
+async function writeScreenshotFile(file: string, bytes: Uint8Array): Promise<void> {
+  const safe = await resolveWorkspacePath(process.cwd(), file, "screenshot file");
+  await writeBytesToFile(bytes, safe, "screenshot file");
 }
 
 /**

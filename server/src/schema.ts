@@ -1166,6 +1166,12 @@ export const toolInputSchemas = {
       .describe(
         "When true, export using Figma's absolute node bounds (REST use_absolute_bounds / plugin useAbsoluteBounds) so PNGs are clipped to the node's logical bounds"
       ),
+    raw: z
+      .boolean()
+      .optional()
+      .describe(
+        "When true, skip fitting: the plugin's exports come back as base64 JSON text, uncut and unresized (large exports can overflow an agent's limits)."
+      ),
     fileKey: fileKeyField,
   }),
 
@@ -1585,8 +1591,17 @@ const importHtmlLayersRpcInput = importHtmlLayersInput
     layers: htmlLayerTree,
   });
 
+/**
+ * `fit` is set by the get_screenshot and get_design_context handlers, never by the agent, so it
+ * is not on the advertised schema. The follower hop must still carry it to the plugin.
+ */
+const getScreenshotRpcInput = toolInputSchemas.get_screenshot.extend({
+  fit: z.enum(["tiles", "single"]).optional(),
+});
+
 const rpcInputSchemas = {
   ...toolInputSchemas,
+  get_screenshot: getScreenshotRpcInput,
   create_image: createImageRpcInput,
   create_svg: createSvgRpcInput,
   import_html_layers: importHtmlLayersRpcInput,

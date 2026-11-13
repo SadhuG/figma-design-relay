@@ -1,0 +1,249 @@
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import {
+  CALL_BUDGET,
+  IMAGE_BYTES_BUDGET,
+  screenshotResult,
+  type ScreenshotData,
+} from "./screenshot-result.js";
+import { MAX_SOURCE_PIXELS } from "./image-source.js";
+import { isInsideWorkspace } from "./workspace-path.js";
+
+/** A PNG that is only a header: enough for the size check, which reads nothing else. */
+const pngHeader = (width: number, height: number, padding = 0): Uint8Array => {
+  const bytes = new Uint8Array(33 + padding);
+  bytes.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52]);
+  const view = new DataView(bytes.buffer);
+  view.setUint32(16, width);
+  view.setUint32(20, height);
+  return bytes;
+};
+const b64 = (bytes: Uint8Array) => Buffer.from(bytes).toString("base64");
+
+let dir: string;
+let written: Array<{ path: string; bytes: Uint8Array }>;
+let cutCalls: number;
+const write = async (file: string, bytes: Uint8Array) => {
+  written.push({ path: file, bytes });
+};
+const cutTiles = async (_png: Uint8Array, tiles: Array<{ width: number; height: number }>) => {
+  cutCalls += 1;
+  return tiles.map((t) => ({
+    bytes: Uint8Array.from([1, 2, 3]),
+    width: t.width,
+    height: t.height,
+  }));
+};
+
+beforeEach(async () => {
+  dir = await mkdtemp(path.join(tmpdir(), "relay-shot-"));
+  written = [];
+  cutCalls = 0;
+});
+afterEach(async () => {
+  await rm(dir, { recursive: true, force: true });
+});
+
+const single = (extra: Record<string, unknown> = {}): ScreenshotData => ({
+  exports: [
+    {
+      nodeId: "1:2",
+      nodeName: "Card",
+      format: "PNG",
+      base64: b64(pngHeader(400, 300)),
+      scaleUsed: 2,
+      width: 400,
+      height: 300,
+      ...extra,
+    },
+  ],
+});
+
+test("the byte budget matches the plugin's default and the call budget is pinned", () => {
+  expect(IMAGE_BYTES_BUDGET).toBe(1_500_000);
+  expect(CALL_BUDGET).toEqual({ images: 5, bytes: 6_000_000 });
+});
+
+test("PNG becomes an image block plus a metadata line", async () => {
+  const result = await screenshotResult(single(), { raw: false, dir, write, cutTiles });
+  expect(result.isError).toBeUndefined();
+  expect(result.content).toHaveLength(2);
+  const [meta, image] = result.content;
+  expect(meta.type).toBe("text");
+  const text = (meta as { text: string }).text;
+  expect(text).toContain("1:2");
+  expect(text).toContain("Card");
+  expect(text).toContain("400×300");
+  expect(text).toContain("scale 2");
+  expect(image).toMatchObject({ type: "image", mimeType: "image/png" });
+  expect(cutCalls).toBe(0);
+});
+
+test("an export from an older plugin is still an image, with no scale label", async () => {
+  const data = single();
+  delete (data.exports[0] as Record<string, unknown>).scaleUsed;
+  delete (data.exports[0] as Record<string, unknown>).width;
+  delete (data.exports[0] as Record<string, unknown>).height;
+  const result = await screenshotResult(data, { raw: false, dir, write, cutTiles });
+  expect(result.content[1].type).toBe("image");
+  const text = (result.content[0] as { text: string }).text;
+  expect(text).toContain("400×300");
+  expect(text).not.toContain("scale");
+});
+
+test("a tiled export is cut in reading order and labelled 'tile 2 of 5'", async () => {
+  const tiles = [0, 1, 2, 3, 4].map((i) => ({ x: 0, y: i * 100, width: 400, height: 100 }));
+  const seen: unknown[] = [];
+  const result = await screenshotResult(single({ width: 400, height: 500, tiles }), {
+    raw: false,
+    dir,
+    write,
+    cutTiles: async (png, rects) => {
+      seen.push(rects);
+      return cutTiles(png, rects);
+    },
+  });
+  expect(seen).toEqual([tiles]);
+  expect(result.content).toHaveLength(10);
+  expect((result.content[2] as { text: string }).text).toContain("tile 2 of 5");
+  expect((result.content[0] as { text: string }).text).toContain("tile 1 of 5");
+  expect(result.content.filter((b) => b.type === "image")).toHaveLength(5);
+});
+
+test("a tiled export over 40 million pixels is refused before cutTiles runs", async () => {
+  const side = Math.ceil(Math.sqrt(MAX_SOURCE_PIXELS)) + 1;
+  const data = single({
+    base64: b64(pngHeader(side, side)),
+    width: side,
+    height: side,
+    tiles: [
+      { x: 0, y: 0, width: side, height: 10 },
+      { x: 0, y: 10, width: side, height: 10 },
+    ],
+  });
+  const result = await screenshotResult(data, { raw: false, dir, write, cutTiles });
+  expect(cutCalls).toBe(0);
+  expect(result.isError).toBe(true);
+  const text = (result.content[0] as { text: string }).text;
+  expect(text).toContain("million pixels");
+  expect(text).toContain("child frame");
+});
+
+test("an untiled PNG over 40 million pixels is refused too", async () => {
+  const side = Math.ceil(Math.sqrt(MAX_SOURCE_PIXELS)) + 1;
+  const data = single({ base64: b64(pngHeader(side, side)) });
+  const result = await screenshotResult(data, { raw: false, dir, write, cutTiles });
+  expect(result.isError).toBe(true);
+});
+
+test("a cutTiles failure returns its message and the size, not the uncut image", async () => {
+  const data = single({
+    width: 400,
+    height: 500,
+    tiles: [
+      { x: 0, y: 0, width: 400, height: 250 },
+      { x: 0, y: 250, width: 400, height: 250 },
+    ],
+  });
+  const result = await screenshotResult(data, {
+    raw: false,
+    dir,
+    write,
+    cutTiles: async () => {
+      throw new Error("The image helper ran out of time.");
+    },
+  });
+  expect(result.isError).toBe(true);
+  expect(result.content.every((b) => b.type === "text")).toBe(true);
+  const text = (result.content[0] as { text: string }).text;
+  expect(text).toContain("The image helper ran out of time.");
+  expect(text).toContain("400×500");
+});
+
+test("SVG stays text", async () => {
+  const data: ScreenshotData = {
+    exports: [{ nodeId: "1:2", nodeName: "Logo", format: "SVG", base64: "PHN2Zy8+" }],
+  };
+  const result = await screenshotResult(data, { raw: false, dir, write, cutTiles });
+  expect(result.content).toEqual([{ type: "text", text: JSON.stringify(data) }]);
+});
+
+test("raw: true returns today's JSON text", async () => {
+  const data = single({
+    tiles: [
+      { x: 0, y: 0, width: 400, height: 150 },
+      { x: 0, y: 150, width: 400, height: 150 },
+    ],
+  });
+  const result = await screenshotResult(data, { raw: true, dir, write, cutTiles });
+  expect(result.content).toEqual([{ type: "text", text: JSON.stringify(data) }]);
+  expect(cutCalls).toBe(0);
+});
+
+test("over the call budget, files are written inside the working directory and one preview is returned", async () => {
+  const tiles = [0, 1, 2, 3, 4, 5].map((i) => ({ x: 0, y: i * 50, width: 400, height: 50 }));
+  const data = single({
+    nodeName: "Big: Card!",
+    nodeId: "I1:2;3:4",
+    width: 400,
+    height: 300,
+    tiles,
+  });
+  const real = async (file: string, bytes: Uint8Array) => {
+    const { mkdir, writeFile } = await import("node:fs/promises");
+    await mkdir(path.dirname(file), { recursive: true });
+    await writeFile(file, bytes);
+  };
+  const result = await screenshotResult(data, {
+    raw: false,
+    dir: path.join(dir, "figma-screenshots"),
+    write: real,
+    cutTiles,
+    now: new Date(2026, 10, 13, 9, 8, 7),
+  });
+  expect(result.isError).toBeUndefined();
+  expect(result.content).toHaveLength(2);
+  expect(result.content[1].type).toBe("image");
+  const text = (result.content[0] as { text: string }).text;
+  const paths = [...text.matchAll(/^- (.+?\.png) /gm)].map((m) => m[1]);
+  expect(paths).toHaveLength(6);
+  for (const file of paths) {
+    expect(isInsideWorkspace(dir, file)).toBe(true);
+    expect((await stat(file)).size).toBe(3);
+  }
+  expect(path.basename(paths[1])).toBe("20261113-090807-big-card-I1-2-3-4-tile-2.png");
+  expect(await readFile(paths[0])).toEqual(Buffer.from([1, 2, 3]));
+});
+
+test("more than 6 MB in total also falls back to files", async () => {
+  const big = pngHeader(400, 300, 3_000_000);
+  const data: ScreenshotData = {
+    exports: ["1:1", "1:2"].map((nodeId) => ({
+      nodeId,
+      nodeName: "N",
+      format: "PNG",
+      base64: b64(big),
+      width: 400,
+      height: 300,
+    })),
+  };
+  const result = await screenshotResult(data, { raw: false, dir, write, cutTiles });
+  expect(written).toHaveLength(2);
+  expect(result.content.filter((b) => b.type === "image")).toHaveLength(1);
+});
+
+test("a failed file write returns its message, not the images", async () => {
+  const tiles = [0, 1, 2, 3, 4, 5].map((i) => ({ x: 0, y: i * 50, width: 400, height: 50 }));
+  const result = await screenshotResult(single({ tiles }), {
+    raw: false,
+    dir,
+    write: async () => {
+      throw new Error("disk full");
+    },
+    cutTiles,
+  });
+  expect(result.isError).toBe(true);
+  expect((result.content[0] as { text: string }).text).toContain("disk full");
+});
