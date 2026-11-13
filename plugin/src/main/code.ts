@@ -17,7 +17,7 @@ import {
 import { assertEditorSupports, type EditorType } from "./capabilities";
 import { EditQueue } from "./edit-queue";
 import { safeCommit, isEditingRequest, withUndoStep } from "./undo";
-import { ChangeTracker, attachChanges, snapshotPage } from "./change-record";
+import { ChangeTracker, attachChanges, snapshotPage, type ChangeRecord } from "./change-record";
 import { retryTransient, uploadImage } from "./retry";
 import {
   attachConnector,
@@ -173,6 +173,8 @@ type PluginResponse = {
   requestId: string;
   data?: unknown;
   error?: string;
+  /** A failed tracked job's change record (see attachChanges). */
+  changes?: ChangeRecord;
 };
 
 const fileIdentity = createFileIdentity({

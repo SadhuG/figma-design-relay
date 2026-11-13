@@ -28,6 +28,11 @@ export interface BridgeResponse {
   error?: string;
   /** Set when the relay chose a different file than the fileKey named. */
   notice?: string;
+  /**
+   * A failed or cancelled tracked job's change record, from the plugin (each id list capped at
+   * 2,000). The error text names only the first 20 ids; get_job shows this in full.
+   */
+  changes?: unknown;
 }
 
 export interface RPCRequest {

@@ -1943,6 +1943,67 @@ describe("get_job", () => {
       });
     });
 
+    const CHANGES = {
+      created: ["9:1", "9:2"],
+      changed: [],
+      removed: ["3:3"],
+      counts: { created: 2, changed: null, removed: 1 },
+      truncated: false,
+    };
+    const CHANGES_LINE =
+      "\nChanges: created 2, removed 1 (ids: 9:1, 9:2, 3:3) (full list: get_job)";
+
+    test("a cancelled job keeps its change record, in its answer and in get_job", async () => {
+      await withManualTimers(async (fire) => {
+        const { target, frames } = await plugin((jobId) => ({ jobId, outcome: "cancelled" }));
+        const call = leader
+          .getBridge()
+          .sendWithParams("run_script", undefined, { code: "1" }, "target");
+        await new Promise((r) => setTimeout(r, 30));
+        const id = frames.find((f) => f.type === "run_script")!.requestId;
+        await leader.getBridge().handleLocal("cancel_job", { jobId: id });
+        target.send(
+          JSON.stringify({
+            type: "run_script",
+            requestId: id,
+            error: `Cancelled by request${CHANGES_LINE}`,
+            changes: CHANGES,
+          })
+        );
+        const resp = await call;
+        expect(resp.error).toBe(`${CANCELLED}${CHANGES_LINE}`);
+        expect(leader.getBridge().jobs.get(id)!.state).toBe("cancelled");
+        const got = await leader.getBridge().handleLocal("get_job", { jobId: id });
+        expect(got.data).toMatchObject({
+          state: "cancelled",
+          error: `${CANCELLED}${CHANGES_LINE}`,
+          changes: CHANGES,
+        });
+      });
+    });
+
+    test("a failed job keeps its change record, in its answer and in get_job", async () => {
+      const { target, frames } = await plugin();
+      const call = leader
+        .getBridge()
+        .sendWithParams("run_script", undefined, { code: "1" }, "target");
+      await new Promise((r) => setTimeout(r, 30));
+      const id = frames.find((f) => f.type === "run_script")!.requestId;
+      target.send(
+        JSON.stringify({
+          type: "run_script",
+          requestId: id,
+          error: `boom${CHANGES_LINE}`,
+          changes: CHANGES,
+        })
+      );
+      const resp = await call;
+      expect(resp.error).toBe(`boom${CHANGES_LINE}`);
+      expect(resp.changes).toEqual(CHANGES);
+      const got = await leader.getBridge().handleLocal("get_job", { jobId: id });
+      expect(got.data).toMatchObject({ state: "failed", changes: CHANGES });
+    });
+
     test("a tool the plugin cannot stop keeps running and says so", async () => {
       await withManualTimers(async (fire) => {
         const { frames } = await plugin((jobId) => ({

@@ -738,6 +738,8 @@ export class Bridge {
         ...view,
         ...running,
         ...(response?.error === undefined ? {} : { error: response.error }),
+        // A failed or cancelled job's full change record; a success carries it in data.changes.
+        ...(response?.changes === undefined ? {} : { changes: response.changes }),
         ...(response && response.error === undefined ? { data: response.data } : {}),
       },
     };
@@ -994,7 +996,9 @@ ${notice}`);
             resp.error !== undefined &&
             CANCELLED_BY_REQUEST.test(resp.error)
           ) {
-            resp = { ...resp, error: CANCELLED_MESSAGE };
+            // The relay's words, then the plugin's line of what the script changed before it stopped.
+            const changesLine = /\nChanges: [^\n]*/.exec(resp.error)?.[0] ?? "";
+            resp = { ...resp, error: `${CANCELLED_MESSAGE}${changesLine}` };
             this.jobs.settle(requestId, resp, { cancelled: CANCELLED_MESSAGE });
           } else {
             this.jobs.settle(requestId, resp, cancelling ? { note: CANCEL_TOO_LATE_NOTE } : {});

@@ -240,7 +240,18 @@ describe("attachChanges", () => {
 
   test("failure text carries the counts and the first ids", () => {
     const out = attachChanges({ type: "t", requestId: "r", error: "boom" }, record);
-    expect(out.error).toBe("boom\nChanges: created 2, removed 1 (ids: b, c, a)");
+    expect(out.error).toBe(
+      "boom\nChanges: created 2, removed 1 (ids: b, c, a) (full list: get_job)"
+    );
+  });
+
+  test("a failure carries the full record as a structured changes field", () => {
+    const many = Array.from({ length: 2500 }, (_, i) => `n${i}`);
+    const big = diffSnapshots(pageMap({ p: [] }), pageMap({ p: many }));
+    const out = attachChanges({ type: "t", requestId: "r", error: "boom" }, big);
+    expect(out.changes).toBe(big);
+    expect(out.changes!.created).toHaveLength(2000);
+    expect(out.data).toBeUndefined();
   });
 
   test("failure text shows only the first 20 ids", () => {
@@ -256,5 +267,6 @@ describe("attachChanges", () => {
     const empty = diffSnapshots(pageMap({ p: ["a"] }), pageMap({ p: ["a"] }));
     const out = attachChanges({ type: "t", requestId: "r", error: "boom" }, empty);
     expect(out.error).toBe("boom");
+    expect(out.changes).toBe(empty);
   });
 });

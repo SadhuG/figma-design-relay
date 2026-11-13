@@ -212,20 +212,24 @@ export class ChangeTracker {
 interface ResponseLike {
   data?: unknown;
   error?: string;
+  /** A failure's change record; the relay keeps it on the job for get_job. */
+  changes?: ChangeRecord;
 }
 
 /**
  * Adds the record to a response. A success gains `data.changes`, but only when `data` is an
- * object (R-X-01); a failure gains one line with the counts and the first ids.
+ * object (R-X-01). A failure gains the whole record as `changes` (each list capped at
+ * CHANGE_ID_LIMIT), plus one line of error text with the counts and the first 20 ids.
  */
 export const attachChanges = <T extends ResponseLike>(response: T, record: ChangeRecord): T => {
   if (response.error !== undefined) {
+    const withRecord: T = { ...response, changes: record };
     const { created, removed } = record.counts;
-    if (created === 0 && removed === 0) return response;
+    if (created === 0 && removed === 0) return withRecord;
     const ids = [...record.created, ...record.removed].slice(0, ERROR_ID_LIMIT).join(", ");
     return {
-      ...response,
-      error: `${response.error}\nChanges: created ${created}, removed ${removed} (ids: ${ids})`,
+      ...withRecord,
+      error: `${response.error}\nChanges: created ${created}, removed ${removed} (ids: ${ids}) (full list: get_job)`,
     };
   }
   const { data } = response;
