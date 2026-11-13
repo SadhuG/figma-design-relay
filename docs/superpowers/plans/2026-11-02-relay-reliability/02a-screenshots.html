@@ -600,7 +600,7 @@
         ><a class="" href="01b-files-versions-guide.html"
           ><span>1b · Files, versions, guide</span><small>17/21</small></a
         ><a class="" href="01c-native-image-data.html"
-          ><span>1c · Built-in image and data tools</span><small>0/20</small></a
+          ><span>1c · Built-in image and data tools</span><small>6/29</small></a
         ><a class="cur" href="02a-screenshots.html"
           ><span>2a · Screenshots that fit</span><small>0/17</small></a
         ><a class="" href="02b-file-fonts-layout.html"
@@ -652,24 +652,25 @@
           <div class="lanes">
             <div
               class="lane"
-              title="plugin/src/main/ui-tasks.ts
-plugin/src/main/screenshot-budget.ts
+              title="plugin/src/main/screenshot-budget.ts
 plugin/src/main/code.ts
 plugin/src/main/screenshot-budget.test.ts"
             >
-              <span class="n">4</span><b>Plugin in Figma</b><small>4 files</small>
+              <span class="n">3</span><b>Plugin in Figma</b><small>3 files</small>
             </div>
-            <div class="lane" title="plugin/src/ui/image-tasks.ts">
-              <span class="n">1</span><b>Plugin panel</b><small>1 file</small>
+            <div class="lane off" title="">
+              <span class="n">0</span><b>Plugin panel</b><small>untouched</small>
             </div>
             <div
               class="lane"
-              title="server/src/screenshot-result.ts
+              title="server/src/image-runner.ts
+server/src/image-codecs.ts
+server/src/screenshot-result.ts
 server/src/schema.ts
 server/src/tools.ts
 server/src/screenshot-result.test.ts"
             >
-              <span class="n">4</span><b>Relay server</b><small>4 files</small>
+              <span class="n">6</span><b>Relay server</b><small>6 files</small>
             </div>
             <div class="lane off" title="">
               <span class="n">0</span><b>Status page</b><small>untouched</small>
@@ -705,7 +706,7 @@ server/src/screenshot-result.test.ts"
               class="seg"
               href="#task-2"
               style="flex: 5"
-              title="Task 2: Fitted exports and tile cropping · 0/5 steps"
+              title="Task 2: Fitted exports and tile plans · 0/5 steps"
               ><i style="width: 0%"></i><span>T2</span></a
             ><a
               class="seg"
@@ -781,10 +782,9 @@ server/src/screenshot-result.test.ts"
         <section>
           <h2 id="dependencies">Dependencies</h2>
           <p>
-            1c on the branch: <code>requestUiTask</code>, <code>settleUiTask</code>,
-            <code>CropRect</code> and the panel's
-            <code>cropTiles</code> (<code>plugin/src/main/ui-tasks.ts</code>,
-            <code>plugin/src/ui/image-tasks.ts</code>). Release 1 is below it on the branch stack.
+            1c on the branch: the server's <code>imageRunner</code> and its
+            <code>tiles</code> operation (<code>server/src/image-runner.ts</code>,
+            <code>server/src/image-codecs.ts</code>). Release 1 is below it on the branch stack.
           </p>
         </section>
         <section>
@@ -792,16 +792,17 @@ server/src/screenshot-result.test.ts"
           <ul>
             <li>
               <strong>Plugin:</strong> <code>plugin/src/main/screenshot-budget.ts</code> (new),
-              <code>plugin/src/main/code.ts</code>. The main↔panel helper and the canvas cropping
-              come from 1c.
+              <code>plugin/src/main/code.ts</code>.
             </li>
             <li>
               <strong>Server:</strong> <code>server/src/screenshot-result.ts</code> (new),
-              <code>server/src/schema.ts</code>, <code>server/src/tools.ts</code>.
+              <code>server/src/schema.ts</code>, <code>server/src/tools.ts</code>. Tile cutting uses
+              1c's <code>imageRunner</code>.
             </li>
             <li>
               The plugin decides scale and tiles because only it knows the node's size before
-              exporting. The panel's canvas crops the tiles, so neither side needs an image library.
+              exporting. It exports a tall frame once, and the server cuts the tiles. Figma can't
+              export part of a node.
             </li>
             <li>
               The server's saved-file fallback reuses <code>save_screenshots</code>' writer and
@@ -877,8 +878,12 @@ server/src/screenshot-result.test.ts"
                 <code
                   >export const DEFAULT_BUDGET: ImageBudget = { maxSidePx: 2000, maxBytes: 1_500_000
                   }</code
-                >, <code>export type TileRect = CropRect</code> (export pixels;
-                <code>CropRect</code> from 1c's <code>image-math.ts</code>),
+                >,
+                <code
+                  >export interface TileRect { x: number; y: number; width: number; height: number
+                  }</code
+                >
+                (export pixels; the same shape as the server's <code>CropRect</code>),
                 <code
                   >export function fitScale(width: number, height: number, requested: number,
                   budget: ImageBudget): number</code
@@ -971,7 +976,7 @@ server/src/screenshot-result.test.ts"
           <article class="task" id="task-2">
             <header>
               <span class="tn">TASK 2</span>
-              <h3>Fitted exports and tile cropping</h3>
+              <h3>Fitted exports and tile plans</h3>
               <a
                 class="rq p-must"
                 href="../../specs/2026-11-02-relay-reliability-requirements.html#R-VIS-01"
@@ -991,9 +996,7 @@ server/src/screenshot-result.test.ts"
             <ul>
               <li>
                 Consumes: <code>planTiles</code>, <code>DEFAULT_BUDGET</code>,
-                <code>TileRect</code> (Task 1);
-                <code>requestUiTask(&quot;crop-tiles&quot;, { png, tiles })</code> answering
-                <code>Uint8Array[]</code> (1c Task 1).
+                <code>TileRect</code> (Task 1).
               </li>
               <li>
                 Produces:
@@ -1005,6 +1008,10 @@ server/src/screenshot-result.test.ts"
                 <code>maxBytes</code>, it exports once more at
                 <code>scale * sqrt(maxBytes / bytes) * 0.9</code> and returns that, even if it is
                 still over.
+              </li>
+              <li>
+                Produces: <code>export const MAX_TILED_EXPORT_BYTES = 60_000_000</code>, so a tall
+                export plus base64 stays under the relay socket's 100 MB message limit.
               </li>
             </ul>
             <ul>
@@ -1053,14 +1060,21 @@ server/src/screenshot-result.test.ts"
                   <strong>Step 3: Implement</strong> <code>exportWithinBudget</code> and the
                   <code>get_screenshot</code> flow.
                   <ul>
-                    <li>Export through <code>exportWithinBudget</code> at the planned scale.</li>
                     <li>
-                      When there are several tiles, crop through
-                      <code>requestUiTask(&quot;crop-tiles&quot;)</code>.
+                      One tile: export through <code>exportWithinBudget</code> at the planned scale.
+                    </li>
+                    <li>
+                      Several tiles: export once at the planned scale and send it with its
+                      <code>tiles</code> plan; the server cuts them (Task 3). A tall export over
+                      <code>MAX_TILED_EXPORT_BYTES</code> is refused with
+                      <code
+                        >This frame exports to &lt;n&gt; MB, too large to send. Screenshot a child
+                        frame, or pass a smaller scale.</code
+                      >
                     </li>
                     <li>
                       Each export gains <code>scaleUsed</code>, <code>width</code>,
-                      <code>height</code>, and <code>tile: { index, count }</code> when tiled.
+                      <code>height</code>, and <code>tiles</code> when tiled.
                       <code>base64</code> stays.
                     </li>
                   </ul>
@@ -1087,7 +1101,7 @@ server/src/screenshot-result.test.ts"
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 5: Commit</strong>
-                  <code>feat(plugin): fitted and tiled screenshots</code>.
+                  <code>feat(plugin): fitted screenshots and tile plans</code>.
                 </div>
               </li>
             </ul>
@@ -1120,19 +1134,27 @@ server/src/screenshot-result.test.ts"
                 Consumes: the plugin's
                 <code
                   >{ exports: Array&lt;{ nodeId; nodeName; format; base64; scaleUsed?; width?;
-                  height?; tile? }&gt; }</code
+                  height?; tiles? }&gt; }</code
                 >
                 (Task 2), named <code>ScreenshotData</code> here; <code>imageBlock</code>,
-                <code>textBlock</code> (<code>content.ts</code>).
+                <code>textBlock</code> (<code>content.ts</code>); 1c's
+                <code
+                  >imageRunner.run(bytes, { kind: &quot;tiles&quot;, tiles, maxBytes:
+                  IMAGE_BYTES_BUDGET })</code
+                >.
               </li>
               <li>
-                Produces:
-                <code>export const CALL_BUDGET = { images: 5, bytes: 6_000_000 }</code> and
+                Produces: <code>export const CALL_BUDGET = { images: 5, bytes: 6_000_000 }</code>,
+                <code>export const IMAGE_BYTES_BUDGET = 1_500_000</code> (matches the plugin's
+                <code>DEFAULT_BUDGET.maxBytes</code>) and
                 <code
                   >export async function screenshotResult(data: ScreenshotData, opts: { raw:
                   boolean; dir: string; write: (path: string, bytes: Uint8Array) =&gt;
-                  Promise&lt;void&gt; }): Promise&lt;ToolResult&gt;</code
-                >.
+                  Promise&lt;void&gt;; cutTiles: (png: Uint8Array, tiles: TileRect[]) =&gt;
+                  Promise&lt;Array&lt;{ bytes: Uint8Array; width: number; height: number }&gt;&gt;
+                  }): Promise&lt;ToolResult&gt;</code
+                >. The handler passes <code>cutTiles</code> backed by <code>imageRunner</code>;
+                tests pass a fake.
               </li>
             </ul>
             <ul>
@@ -1145,7 +1167,13 @@ server/src/screenshot-result.test.ts"
                       <code>PNG becomes an image block plus a metadata line</code> (id, name, size,
                       scale).
                     </li>
-                    <li><code>tile label reads &quot;tile 2 of 5&quot;</code>.</li>
+                    <li>
+                      <code
+                        >a tiled export is cut in reading order and labelled &quot;tile 2 of
+                        5&quot;</code
+                      >.
+                    </li>
+                    <li><code>raw: true sends a tiled export uncut</code>.</li>
                     <li><code>SVG stays text</code>.</li>
                     <li>
                       <code>raw: true returns today's JSON text</code> (byte-equal to the current

@@ -30,18 +30,17 @@ From the [spec](../../specs/2026-11-02-relay-reliability-requirements.md):
 
 ## Dependencies
 
-1c on the branch: `requestUiTask`, `settleUiTask`, `CropRect` and the panel's `cropTiles`
-(`plugin/src/main/ui-tasks.ts`, `plugin/src/ui/image-tasks.ts`). Release 1 is below it on the
-branch stack.
+1c on the branch: the server's `imageRunner` and its `tiles` operation
+(`server/src/image-runner.ts`, `server/src/image-codecs.ts`). Release 1 is below it on the branch
+stack.
 
 ## Implementation notes
 
-- **Plugin:** `plugin/src/main/screenshot-budget.ts` (new), `plugin/src/main/code.ts`. The
-  main↔panel helper and the canvas cropping come from 1c.
+- **Plugin:** `plugin/src/main/screenshot-budget.ts` (new), `plugin/src/main/code.ts`.
 - **Server:** `server/src/screenshot-result.ts` (new), `server/src/schema.ts`,
-  `server/src/tools.ts`.
-- The plugin decides scale and tiles because only it knows the node's size before exporting. The
-  panel's canvas crops the tiles, so neither side needs an image library.
+  `server/src/tools.ts`. Tile cutting uses 1c's `imageRunner`.
+- The plugin decides scale and tiles because only it knows the node's size before exporting. It
+  exports a tall frame once, and the server cuts the tiles. Figma can't export part of a node.
 - The server's saved-file fallback reuses `save_screenshots`' writer and `isInsideWorkspace`.
 
 ## Tasks
@@ -66,7 +65,8 @@ branch stack.
 
 - Produces: `export interface ImageBudget { maxSidePx: number; maxBytes: number }`,
   `export const DEFAULT_BUDGET: ImageBudget = { maxSidePx: 2000, maxBytes: 1_500_000 }`,
-  `export type TileRect = CropRect` (export pixels; `CropRect` from 1c's `image-math.ts`), `export function fitScale(width: number, height: number, requested: number, budget: ImageBudget): number`
+  `export interface TileRect { x: number; y: number; width: number; height: number }` (export
+  pixels; the same shape as the server's `CropRect`), `export function fitScale(width: number, height: number, requested: number, budget: ImageBudget): number`
   and `export function planTiles(width: number, height: number, requested: number, budget: ImageBudget): { scale: number; tiles: TileRect[] }`.
 - Rule: when `height > 3 * width`, scale = `min(requested, maxSidePx / width)` and tiles are
   full-width bands `maxSidePx` pixels tall, the last one shorter. Otherwise one tile at
@@ -86,7 +86,7 @@ branch stack.
   - Expected: PASS.
 - [ ] **Step 5: Commit** `feat(plugin): screenshot size budget`.
 
-### Task 2: Fitted exports and tile cropping [R-VIS-01]
+### Task 2: Fitted exports and tile plans [R-VIS-01]
 
 **Files:**
 
@@ -95,11 +95,12 @@ branch stack.
 
 **Interfaces:**
 
-- Consumes: `planTiles`, `DEFAULT_BUDGET`, `TileRect` (Task 1); `requestUiTask("crop-tiles", { png, tiles })`
-  answering `Uint8Array[]` (1c Task 1).
+- Consumes: `planTiles`, `DEFAULT_BUDGET`, `TileRect` (Task 1).
 - Produces: `export async function exportWithinBudget(exportAt: (scale: number) => Promise<Uint8Array>, scale: number, budget: ImageBudget): Promise<{ bytes: Uint8Array; scaleUsed: number }>`.
   It exports once at `scale`; if the bytes are over `maxBytes`, it exports once more at
   `scale * sqrt(maxBytes / bytes) * 0.9` and returns that, even if it is still over.
+- Produces: `export const MAX_TILED_EXPORT_BYTES = 60_000_000`, so a tall export plus base64 stays
+  under the relay socket's 100 MB message limit.
 
 - [ ] **Step 1: Write the failing tests** in `screenshot-budget.test.ts`:
   - `under budget exports once`: a fake `exportAt` records one call at the requested scale.
@@ -111,14 +112,15 @@ branch stack.
   - Run: `cd plugin && bun test src/main/screenshot-budget.test.ts`
   - Expected: FAIL, `exportWithinBudget` is not exported.
 - [ ] **Step 3: Implement** `exportWithinBudget` and the `get_screenshot` flow.
-  - Export through `exportWithinBudget` at the planned scale.
-  - When there are several tiles, crop through `requestUiTask("crop-tiles")`.
-  - Each export gains `scaleUsed`, `width`, `height`, and `tile: { index, count }` when tiled.
-    `base64` stays.
+  - One tile: export through `exportWithinBudget` at the planned scale.
+  - Several tiles: export once at the planned scale and send it with its `tiles` plan; the server
+    cuts them (Task 3). A tall export over `MAX_TILED_EXPORT_BYTES` is refused with
+    `This frame exports to <n> MB, too large to send. Screenshot a child frame, or pass a smaller scale.`
+  - Each export gains `scaleUsed`, `width`, `height`, and `tiles` when tiled. `base64` stays.
 - [ ] **Step 4: Run them and see them pass.**
   - Run: `cd plugin && bun test && bun run build`
   - Expected: PASS; the build succeeds.
-- [ ] **Step 5: Commit** `feat(plugin): fitted and tiled screenshots`.
+- [ ] **Step 5: Commit** `feat(plugin): fitted screenshots and tile plans`.
 
 ### Task 3: Screenshots as image blocks [R-VIS-01]
 
@@ -130,14 +132,18 @@ branch stack.
 
 **Interfaces:**
 
-- Consumes: the plugin's `{ exports: Array<{ nodeId; nodeName; format; base64; scaleUsed?; width?; height?; tile? }> }`
-  (Task 2), named `ScreenshotData` here; `imageBlock`, `textBlock` (`content.ts`).
-- Produces: `export const CALL_BUDGET = { images: 5, bytes: 6_000_000 }` and
-  `export async function screenshotResult(data: ScreenshotData, opts: { raw: boolean; dir: string; write: (path: string, bytes: Uint8Array) => Promise<void> }): Promise<ToolResult>`.
+- Consumes: the plugin's `{ exports: Array<{ nodeId; nodeName; format; base64; scaleUsed?; width?; height?; tiles? }> }`
+  (Task 2), named `ScreenshotData` here; `imageBlock`, `textBlock` (`content.ts`); 1c's
+  `imageRunner.run(bytes, { kind: "tiles", tiles, maxBytes: IMAGE_BYTES_BUDGET })`.
+- Produces: `export const CALL_BUDGET = { images: 5, bytes: 6_000_000 }`,
+  `export const IMAGE_BYTES_BUDGET = 1_500_000` (matches the plugin's `DEFAULT_BUDGET.maxBytes`) and
+  `export async function screenshotResult(data: ScreenshotData, opts: { raw: boolean; dir: string; write: (path: string, bytes: Uint8Array) => Promise<void>; cutTiles: (png: Uint8Array, tiles: TileRect[]) => Promise<Array<{ bytes: Uint8Array; width: number; height: number }>> }): Promise<ToolResult>`.
+  The handler passes `cutTiles` backed by `imageRunner`; tests pass a fake.
 
 - [ ] **Step 1: Write the failing tests:**
   - `PNG becomes an image block plus a metadata line` (id, name, size, scale).
-  - `tile label reads "tile 2 of 5"`.
+  - `a tiled export is cut in reading order and labelled "tile 2 of 5"`.
+  - `raw: true sends a tiled export uncut`.
   - `SVG stays text`.
   - `raw: true returns today's JSON text` (byte-equal to the current output).
   - `over the call budget, files are written inside the working directory and one preview is returned`
