@@ -1,4 +1,7 @@
 import { EventEmitter } from "node:events";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, test } from "bun:test";
 import { decodeImage, encodePixels } from "./image-codecs.js";
 import { ImageRunner, type HelperLike } from "./image-runner.js";
@@ -25,6 +28,8 @@ interface FakeOptions {
   hasAlpha?: boolean;
   format?: string;
   delayMs?: number;
+  /** The order a finished helper's events arrive in. */
+  order?: "message-exit-disconnect" | "exit-message-disconnect";
   /** Decides what the nth helper (0-based) does with its message. */
   behave?: (n: number, msg: Msg) => "answer" | "die" | "hang";
 }
@@ -48,15 +53,27 @@ function fakes(options: FakeOptions = {}) {
           const mode = options.behave?.(n, m) ?? "answer";
           if (helper.killed || mode === "hang") return;
           live--;
-          if (mode === "die") return void emitter.emit("exit", 1);
-          emitter.emit("message", { result: answer(m) });
-          emitter.emit("exit", 0);
+          if (mode === "die") {
+            emitter.emit("exit", 1);
+            emitter.emit("disconnect");
+            return;
+          }
+          const order = options.order ?? "message-exit-disconnect";
+          const events: Record<string, () => void> = {
+            message: () => emitter.emit("message", { result: answer(m) }),
+            exit: () => emitter.emit("exit", 0),
+            disconnect: () => emitter.emit("disconnect"),
+          };
+          for (const name of order.split("-")) events[name]();
         }, options.delayMs ?? 0);
         return true;
       },
       kill() {
         helper.killed = true;
-        setTimeout(() => emitter.emit("exit", null), 0);
+        setTimeout(() => {
+          emitter.emit("exit", null);
+          emitter.emit("disconnect");
+        }, 0);
         return true;
       },
     }) as unknown as Fake;
@@ -217,6 +234,50 @@ describe("ImageRunner with fake helpers", () => {
     expect(out.width).toBe(50);
   });
 
+  test("a message, then exit, then disconnect settles successfully", async () => {
+    const f = fakes({ order: "message-exit-disconnect" });
+    const runner = new ImageRunner({ spawn: f.spawn });
+    const out = await runner.run<{ width: number }>(new Uint8Array(8), {
+      kind: "transform",
+      width: 50,
+    });
+    expect(out.width).toBe(50);
+  });
+
+  test("exit, then a message, then disconnect also settles successfully", async () => {
+    const f = fakes({ order: "exit-message-disconnect" });
+    const runner = new ImageRunner({ spawn: f.spawn });
+    const out = await runner.run<{ width: number }>(new Uint8Array(8), {
+      kind: "transform",
+      width: 50,
+    });
+    expect(out.width).toBe(50);
+  });
+
+  test("an exit alone, before the channel closes, does not reject", async () => {
+    const f = fakes({ order: "exit-message-disconnect" });
+    const runner = new ImageRunner({ spawn: f.spawn });
+    const spawned = f.spawn;
+    let first = true;
+    const wrapped = new ImageRunner({
+      spawn: () => {
+        const h = spawned() as unknown as EventEmitter;
+        if (first) {
+          first = false;
+          // exit fires, and the answer only arrives afterwards
+          setTimeout(() => h.emit("exit", 0), 0);
+        }
+        return h as unknown as HelperLike;
+      },
+    });
+    const out = await wrapped.run<{ width: number }>(new Uint8Array(8), {
+      kind: "transform",
+      width: 50,
+    });
+    expect(out.width).toBe(50);
+    void runner;
+  });
+
   test("an error the helper reports passes through", async () => {
     const f = fakes();
     const runner = new ImageRunner({
@@ -327,6 +388,43 @@ describe("ImageRunner with real helpers", () => {
       expect([back.format, back.width, back.height]).toEqual(["webp", 30, 20]);
     } finally {
       runner.close();
+    }
+  }, 30_000);
+});
+
+describe("helper stdout", () => {
+  test("a helper's console.log never reaches the parent's stdout", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "relay-stdout-"));
+    try {
+      const helper = join(dir, "helper.mjs");
+      const parent = join(dir, "parent.mjs");
+      const runnerUrl = new URL("./image-runner.ts", import.meta.url).href;
+      await writeFile(
+        helper,
+        [
+          'console.log("LEAK-TO-STDOUT");',
+          "process.send({ result: 1 }, () => process.exit(0));",
+        ].join(String.fromCharCode(10))
+      );
+      await writeFile(
+        parent,
+        [
+          `import { forkHelper } from ${JSON.stringify(runnerUrl)};`,
+          `const h = forkHelper(${JSON.stringify(helper)});`,
+          'h.on("message", () => {});',
+          'h.on("exit", () => process.exit(0));',
+        ].join(String.fromCharCode(10))
+      );
+      const child = Bun.spawn([process.execPath, parent], { stdout: "pipe", stderr: "pipe" });
+      const [out, err] = await Promise.all([
+        new Response(child.stdout).text(),
+        new Response(child.stderr).text(),
+      ]);
+      await child.exited;
+      expect(out).not.toContain("LEAK-TO-STDOUT");
+      expect(err).toContain("LEAK-TO-STDOUT");
+    } finally {
+      await rm(dir, { recursive: true, force: true });
     }
   }, 30_000);
 });

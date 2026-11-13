@@ -36,7 +36,7 @@ export const IMAGE_TASK_TIMEOUT_MS = 150_000;
 export interface HelperLike {
   send(message: unknown, callback?: (error: Error | null) => void): unknown;
   on(event: "message", listener: (message: any) => void): unknown;
-  on(event: "exit", listener: (code: number | null) => void): unknown;
+  on(event: "disconnect", listener: () => void): unknown;
   on(event: "error", listener: (error: Error) => void): unknown;
   kill(): unknown;
 }
@@ -44,13 +44,21 @@ export interface HelperLike {
 const HELPER_STOPPED =
   "The image helper stopped while working on this image (it may have run out of memory). Try a smaller size or a crop.";
 
+/**
+ * Forks a helper. Its stdout goes to the relay's stderr (fd 2): the relay's own stdout is the MCP
+ * channel, and the codecs print to stdout.
+ */
+export function forkHelper(file: string) {
+  return fork(file, [], {
+    serialization: "advanced",
+    stdio: ["ignore", 2, "inherit", "ipc"],
+  });
+}
+
 function realSpawn(): HelperLike {
   const here = import.meta.url;
   const file = here.endsWith(".ts") ? "./image-worker.ts" : "./image-worker.js";
-  return fork(fileURLToPath(new URL(file, here)), [], {
-    serialization: "advanced",
-    stdio: ["ignore", "inherit", "inherit", "ipc"],
-  });
+  return forkHelper(fileURLToPath(new URL(file, here)));
 }
 
 export class ImageRunner {
@@ -234,7 +242,8 @@ export class ImageRunner {
           finish(() => resolve(reply?.result as T), false);
         }
       });
-      helper.on("exit", () => finish(() => reject(new Error(HELPER_STOPPED)), false));
+      // An exit can arrive before the last message is read; the closed channel is the end.
+      helper.on("disconnect", () => finish(() => reject(new Error(HELPER_STOPPED)), false));
       helper.on("error", (error) => finish(() => reject(startError(error)), true));
       helper.send(message, (error) => {
         if (error) finish(() => reject(startError(error)), true);
