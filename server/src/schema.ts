@@ -1406,6 +1406,31 @@ export const toolInputSchemas = {
       .describe(
         "JavaScript executed inside the Figma plugin sandbox with the full Plugin API in scope as `figma`. Top-level `await` and top-level `return` are supported."
       ),
+    fonts: z
+      .array(z.object({ family: z.string().min(1), style: z.string().min(1) }))
+      .max(50)
+      .optional()
+      .describe(
+        "Fonts to load, in parallel, before the script runs. If one is missing the script does not run and the error lists that family's available styles."
+      ),
+    fontsOptional: z
+      .boolean()
+      .optional()
+      .describe(
+        "With fonts: run the script even if some fail to load; the result then carries fontWarnings."
+      ),
+    fileKey: fileKeyField,
+  }),
+
+  list_fonts: z.object({
+    family: z
+      .string()
+      .optional()
+      .describe("Keep only families whose name contains this text (case-insensitive)."),
+    refresh: z
+      .boolean()
+      .optional()
+      .describe("Read Figma's font list again instead of the copy kept since the plugin started."),
     fileKey: fileKeyField,
   }),
 
@@ -1677,6 +1702,7 @@ const rpcToArgs: Record<
   get_context_for_code_connect: (nodeIds, params) => ({ ...params, nodeId: nodeIds?.[0] }),
   get_code_connect_suggestions: (nodeIds, params) => ({ nodeIds, ...params }),
   add_code_connect_map: (nodeIds, params) => ({ ...params, nodeId: nodeIds?.[0] }),
+  list_fonts: (_nodeIds, params) => ({ ...params }),
   whoami: (_nodeIds, params) => ({ ...params }),
   get_libraries: (_nodeIds, params) => ({ ...params }),
   import_library_asset: (_nodeIds, params) => ({ ...params }),

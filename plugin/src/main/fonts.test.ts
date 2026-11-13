@@ -1,0 +1,165 @@
+import { describe, expect, mock, test } from "bun:test";
+import { FontCatalogue, listFonts, preloadFonts, runScriptWithFonts } from "./fonts";
+
+const fontList = (): Font[] =>
+  [
+    ["Inter", "Regular"],
+    ["Inter", "Bold"],
+    ["Inter", "Bold"],
+    ["Roboto", "Regular"],
+    ["Abel", "Regular"],
+  ].map(([family, style]) => ({ fontName: { family, style } }) as Font);
+
+const catalogue = () => new FontCatalogue(async () => fontList());
+
+describe("FontCatalogue", () => {
+  test("catalogue lists once until refresh", async () => {
+    const list = mock(async () => fontList());
+    const c = new FontCatalogue(list);
+    await c.families();
+    await c.has({ family: "Inter", style: "Bold" });
+    expect(list).toHaveBeenCalledTimes(1);
+    c.refresh();
+    await c.families();
+    expect(list).toHaveBeenCalledTimes(2);
+  });
+
+  test("styles of a family", async () => {
+    const c = catalogue();
+    expect(await c.styles("Inter")).toEqual(["Regular", "Bold"]);
+    expect(await c.styles("Nope")).toEqual([]);
+    expect(await c.has({ family: "Inter", style: "Bold" })).toBe(true);
+    expect(await c.has({ family: "Inter", style: "Black" })).toBe(false);
+  });
+
+  test("families are sorted and filtered by case-insensitive substring", async () => {
+    const c = catalogue();
+    expect((await c.families()).map((f) => f.family)).toEqual(["Abel", "Inter", "Roboto"]);
+    expect((await c.families("ROB")).map((f) => f.family)).toEqual(["Roboto"]);
+  });
+});
+
+describe("listFonts", () => {
+  test("returns families, total and truncated, capped at 500", async () => {
+    const many = Array.from(
+      { length: 600 },
+      (_, i) =>
+        ({ fontName: { family: `F${String(i).padStart(3, "0")}`, style: "Regular" } }) as Font
+    );
+    const c = new FontCatalogue(async () => many);
+    const result = await listFonts(c, {});
+    expect(result.families).toHaveLength(500);
+    expect(result.total).toBe(600);
+    expect(result.truncated).toBe(true);
+    const small = await listFonts(catalogue(), { family: "inter" });
+    expect(small).toEqual({
+      families: [{ family: "Inter", styles: ["Regular", "Bold"] }],
+      total: 1,
+      truncated: false,
+    });
+  });
+
+  test("refresh: true rebuilds the catalogue", async () => {
+    const list = mock(async () => fontList());
+    const c = new FontCatalogue(list);
+    await listFonts(c, {});
+    await listFonts(c, { refresh: true });
+    expect(list).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("preloadFonts", () => {
+  test("preload loads in parallel and reports a missing style with the family's available styles", async () => {
+    let inFlight = 0;
+    let peak = 0;
+    const load = async (f: FontName) => {
+      inFlight++;
+      peak = Math.max(peak, inFlight);
+      await Promise.resolve();
+      inFlight--;
+      if (f.style === "Black") throw new Error("font not found");
+    };
+    const failures = await preloadFonts(
+      [
+        { family: "Inter", style: "Regular" },
+        { family: "Inter", style: "Black" },
+      ],
+      { load, catalogue: catalogue() }
+    );
+    expect(peak).toBe(2);
+    expect(failures).toEqual([
+      {
+        font: { family: "Inter", style: "Black" },
+        error: "font not found",
+        available: ["Regular", "Bold"],
+      },
+    ]);
+  });
+});
+
+describe("runScriptWithFonts", () => {
+  const failingLoad = async (f: FontName) => {
+    if (f.style === "Black" || f.family === "Ghost") throw new Error("nope");
+  };
+
+  test("failed font stops the script unless fontsOptional", async () => {
+    const run = mock(async () => ({ ok: true as const, value: 1 }));
+    const deps = { load: failingLoad, catalogue: catalogue(), run };
+    const outcome = await runScriptWithFonts(
+      "return 1",
+      [
+        { family: "Inter", style: "Black" },
+        { family: "Ghost", style: "Regular" },
+      ],
+      false,
+      deps
+    );
+    expect(run).not.toHaveBeenCalled();
+    expect(outcome.ok).toBe(false);
+    const error = (outcome as { error: string }).error;
+    expect(error).toContain("Inter / Black");
+    expect(error).toContain("Regular, Bold");
+    expect(error).toContain("Ghost / Regular");
+    expect(error).toContain("not installed");
+    expect(error).toContain("list_fonts");
+    expect(error).toContain("fontsOptional");
+  });
+
+  test("fontsOptional runs the script and adds fontWarnings", async () => {
+    const run = mock(async () => ({ ok: true as const, value: 1 }));
+    const outcome = await runScriptWithFonts(
+      "return 1",
+      [{ family: "Inter", style: "Black" }],
+      true,
+      { load: failingLoad, catalogue: catalogue(), run }
+    );
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(outcome).toMatchObject({ ok: true, value: 1 });
+    const warnings = (outcome as { fontWarnings: string[] }).fontWarnings;
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain("Inter / Black");
+    expect(warnings[0]).toContain("Regular, Bold");
+  });
+
+  test("without fonts the outcome is exactly the script's", async () => {
+    const run = mock(async () => ({ ok: true as const, value: 7 }));
+    const load = mock(async () => {});
+    const outcome = await runScriptWithFonts("return 7", undefined, false, {
+      load,
+      catalogue: catalogue(),
+      run,
+    });
+    expect(outcome).toEqual({ ok: true, value: 7 });
+    expect(load).not.toHaveBeenCalled();
+  });
+
+  test("all fonts load: no fontWarnings key", async () => {
+    const run = mock(async () => ({ ok: true as const, value: 1 }));
+    const outcome = await runScriptWithFonts("x", [{ family: "Inter", style: "Bold" }], true, {
+      load: async () => {},
+      catalogue: catalogue(),
+      run,
+    });
+    expect(outcome).toEqual({ ok: true, value: 1 });
+  });
+});

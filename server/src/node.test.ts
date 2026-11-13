@@ -179,3 +179,38 @@ test("a follower's list_files keeps durable and names a non-durable key", async 
     leader.stop();
   }
 });
+
+test("fonts, fontsOptional, family and refresh survive the follower hop", async () => {
+  const leader = new Leader(0);
+  await leader.start();
+  const port = leader.address()!.port;
+  const plugin = new WebSocket(`ws://127.0.0.1:${port}/ws?fileKey=real&fileName=Real%20File`);
+  await new Promise<void>((resolve, reject) => {
+    plugin.once("open", resolve);
+    plugin.once("error", reject);
+  });
+  const seen: any[] = [];
+  plugin.on("message", (raw) => {
+    const request = JSON.parse(raw.toString());
+    seen.push(request);
+    plugin.send(JSON.stringify({ ...request, data: { ok: true } }));
+  });
+  try {
+    const node = new Node(port); // never became leader, so it proxies over /rpc
+    const fonts = [{ family: "Inter", style: "Bold" }];
+    await node.sendWithParams(
+      "run_script",
+      undefined,
+      { code: "1", fonts, fontsOptional: true },
+      "real"
+    );
+    await node.sendWithParams("list_fonts", undefined, { family: "int", refresh: true }, "real");
+    const script = seen.find((r) => r.type === "run_script");
+    expect(script.params).toMatchObject({ code: "1", fonts, fontsOptional: true });
+    const listed = seen.find((r) => r.type === "list_fonts");
+    expect(listed.params).toMatchObject({ family: "int", refresh: true });
+  } finally {
+    plugin.terminate();
+    leader.stop();
+  }
+});

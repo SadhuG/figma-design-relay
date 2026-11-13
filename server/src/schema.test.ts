@@ -85,6 +85,52 @@ describe("validateRpc run_script", () => {
   });
 });
 
+describe("validateRpc run_script fonts", () => {
+  const font = { family: "Inter", style: "Bold" };
+
+  test("fonts and fontsOptional survive validation", () => {
+    const result = validateRpc("run_script", undefined, {
+      code: "return 1",
+      fonts: [font],
+      fontsOptional: true,
+    });
+    expect(result.error).toBeNull();
+    expect(result.params).toEqual({ code: "return 1", fonts: [font], fontsOptional: true });
+  });
+
+  test("fonts capped at 50", () => {
+    const fonts = (n: number) =>
+      Array.from({ length: n }, (_, i) => ({ family: `F${i}`, style: "R" }));
+    expect(validateRpc("run_script", undefined, { code: "x", fonts: fonts(50) }).error).toBeNull();
+    expect(
+      validateRpc("run_script", undefined, { code: "x", fonts: fonts(51) }).error
+    ).not.toBeNull();
+  });
+
+  test("a font needs a family and a style", () => {
+    expect(
+      validateRpc("run_script", undefined, { code: "x", fonts: [{ family: "Inter", style: "" }] })
+        .error
+    ).not.toBeNull();
+  });
+});
+
+describe("validateRpc list_fonts", () => {
+  test("family and refresh survive; fileKey is dropped", () => {
+    const result = validateRpc("list_fonts", undefined, {
+      family: "inter",
+      refresh: true,
+      fileKey: "abc",
+    });
+    expect(result.error).toBeNull();
+    expect(result.params).toEqual({ family: "inter", refresh: true });
+  });
+
+  test("accepts no params", () => {
+    expect(validateRpc("list_fonts", undefined, {}).error).toBeNull();
+  });
+});
+
 describe("validateRpc get_code_connect_map", () => {
   test("accepts node ids", () => {
     expect(validateRpc("get_code_connect_map", ["1:2"], {}).error).toBeNull();

@@ -23,6 +23,7 @@ const READ_ONLY_CASES = new Set([
   "whoami",
   "get_libraries",
   "search_design_system",
+  "list_fonts",
 ]);
 
 describe("capability guard", () => {

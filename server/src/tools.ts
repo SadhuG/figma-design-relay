@@ -103,15 +103,14 @@ RULES — violating these is the usual cause of confusing failures:
 - The plugin runs with \`documentAccess: "dynamic-page"\`, so the SYNCHRONOUS lookups throw. Use \`await figma.getNodeByIdAsync(id)\`, \`await instance.getMainComponentAsync()\`, \`await figma.getStyleByIdAsync(id)\`, \`await figma.variables.getVariableByIdAsync(id)\`, and \`await page.loadAsync()\` before reading a page other than the current one.
 - Colors are 0-1, not 0-255: \`{ r: 1, g: 0, b: 0 }\` is red.
 - \`fills\`/\`strokes\` are read-only arrays — clone, modify, then reassign the whole array.
-- FONTS: before editing any text (characters, appendChild, setBoundVariable), collect every font the script needs (\`getStyledTextSegments(['fontName'])\`), dedupe by \`family|style\`, and load fonts once, before any edit: \`await Promise.all(fonts.map((f) => figma.loadFontAsync(f)))\`. Skipping this throws "Cannot write to node with unloaded font".
+- FONTS: before editing any text (characters, appendChild, setBoundVariable), collect every font the script needs (\`getStyledTextSegments(['fontName'])\`), dedupe by \`family|style\`, and load fonts once, before any edit: \`await Promise.all(fonts.map((f) => figma.loadFontAsync(f)))\`. Or pass the \`fonts\` parameter: they load in parallel first, and a missing one stops the script with that family's styles (call list_fonts to see them). Skipping this throws "Cannot write to node with unloaded font".
 - SPEED: do not await inside a loop over many nodes. Batch the lookups first (\`await Promise.all(ids.map((id) => figma.getNodeByIdAsync(id)))\`), then edit synchronously.
 - IMAGES: figma.createImageAsync(url) is blocked. Use the create_image tool for web images.
-- Switch pages with \`await figma.setCurrentPageAsync(page)\`. The sync setter throws. The switch PERSISTS: the plugin is one long-lived session, so the page you leave current stays current for every later call — including get_document, get_selection and get_screenshot — and it moves the user's viewport. Switch back when you are done, or read other pages with \`await page.loadAsync()\` and leave the current page alone.
+- Switch pages with \`await figma.setCurrentPageAsync(page)\`. The sync setter throws. The switch PERSISTS across calls (get_document, get_selection, get_screenshot included) and moves the user's viewport. Switch back when you are done, or read other pages with \`await page.loadAsync()\` and leave the current page alone.
 - \`await\` every promise. An unawaited \`loadFontAsync\` or \`setCurrentPageAsync\` fails silently.
-- Work incrementally: several small scripts that you validate between beat one large one.
 - SCRIPTS ARE NOT ATOMIC. The Plugin API has no rollback, so a script that throws halfway leaves its earlier mutations in the file. On an error, read the message, inspect the current state, and clean up before retrying — do not blindly re-run.
 
-RESULT SHAPE: \`{ ok: true, value }\` on success, or \`{ ok: true, truncated: true, valuePreview }\` when the serialised value exceeds 200000 characters. Figma nodes in the returned value collapse to \`{ id, name, type }\`; \`figma.mixed\` serialises as "mixed"; cycles become "[circular]". Return ids and read them back rather than returning whole node objects.
+RESULT SHAPE: \`{ ok: true, value }\` on success, or \`{ ok: true, truncated: true, valuePreview }\` when the serialised value exceeds 200000 characters. Figma nodes in the returned value collapse to \`{ id, name, type }\`; \`figma.mixed\` serialises as "mixed"; cycles become "[circular]". Return ids, not whole node objects.
 
 LIMITS: 100000 characters of source; results capped at depth 12 and 500 items per array; the relay stops waiting after 3 minutes, but the script still runs in Figma. Inspect the file (get_node, get_screenshot) before re-running. Runs in design files, FigJam boards and Slides decks, whose APIs differ — figma.createPage() exists only in design files, figma.createSticky() only in FigJam — so check figma.editorType (list_files shows it too) before using an editor-specific call.`;
 
@@ -1177,8 +1176,21 @@ export function registerTools(
     "run_script",
     RUN_SCRIPT_DESCRIPTION,
     toolInputSchemas.run_script.shape,
-    async ({ code, fileKey }): Promise<ToolResult> => {
-      return renderResponse(() => node.sendWithParams("run_script", undefined, { code }, fileKey));
+    async ({ code, fonts, fontsOptional, fileKey }): Promise<ToolResult> => {
+      return renderResponse(() =>
+        node.sendWithParams("run_script", undefined, { code, fonts, fontsOptional }, fileKey)
+      );
+    }
+  );
+
+  server.tool(
+    "list_fonts",
+    "List the fonts available to Figma on this computer and in the file's organisation, not web fonts. Returns { families: [{ family, styles }], total, truncated }, sorted by family, at most 500 families. Pass `family` to filter by name (case-insensitive substring); `refresh: true` re-reads Figma's list. Use it to find the exact style names to pass in run_script's `fonts`. When multiple files are connected, specify fileKey.",
+    toolInputSchemas.list_fonts.shape,
+    async ({ family, refresh, fileKey }): Promise<ToolResult> => {
+      return renderResponse(() =>
+        node.sendWithParams("list_fonts", undefined, { family, refresh }, fileKey)
+      );
     }
   );
 

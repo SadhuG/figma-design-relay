@@ -3,6 +3,7 @@ import { CHECKPOINTS_PER_NODE, serializeNode, type SerializeOptions } from "./se
 import { countNodes, progressReporter, type Countable } from "./read-progress";
 import { addLayersToFrame } from "../html-figma/figma";
 import { runScript } from "./script-runner";
+import { FontCatalogue, listFonts, runScriptWithFonts } from "./fonts";
 import { assertEditorSupports, type EditorType } from "./capabilities";
 import { safeCommit, withUndoStep } from "./undo";
 import { retryTransient, uploadImage } from "./retry";
@@ -108,6 +109,7 @@ export type RequestType =
   | "run_script"
   | "get_context_for_code_connect"
   | "whoami"
+  | "list_fonts"
   | "get_libraries"
   | "import_library_asset"
   | "search_design_system"
@@ -361,6 +363,9 @@ const loadFontsForTextNode = async (node: TextNode | TextSublayerNode): Promise<
 
   await Promise.all([...fonts.values()].map((font) => figma.loadFontAsync(font)));
 };
+
+/** One catalogue per plugin run: filled on first use, cleared by list_fonts with refresh. */
+const fontCatalogue = new FontCatalogue(() => figma.listAvailableFontsAsync());
 
 const ensureFont = async (family: string, style: string): Promise<FontName> => {
   const font: FontName = { family, style };
@@ -2173,7 +2178,17 @@ const handleRequest = async (request: ServerRequest): Promise<PluginResponse> =>
         if (typeof code !== "string") {
           throw new Error("run_script requires a `code` string parameter.");
         }
-        const outcome = await runScript(code);
+        const fontParams = request.params?.fonts;
+        const outcome = await runScriptWithFonts(
+          code,
+          Array.isArray(fontParams) ? (fontParams as FontName[]) : undefined,
+          request.params?.fontsOptional === true,
+          {
+            load: (font) => figma.loadFontAsync(font),
+            catalogue: fontCatalogue,
+            run: (source) => runScript(source),
+          }
+        );
         // Surface failures on the response's `error` channel so the MCP layer
         // marks the tool result as an error instead of a successful payload
         // that happens to contain a failure.
@@ -2484,6 +2499,16 @@ const handleRequest = async (request: ServerRequest): Promise<PluginResponse> =>
           },
         };
       }
+      case "list_fonts":
+        // A read, so absent from CAPABILITIES: it works in every editor.
+        return {
+          type: request.type,
+          requestId: request.requestId,
+          data: await listFonts(fontCatalogue, {
+            family: typeof request.params?.family === "string" ? request.params.family : undefined,
+            refresh: request.params?.refresh === true,
+          }),
+        };
       case "whoami":
         // A read, so absent from CAPABILITIES: it works in every editor.
         return {
