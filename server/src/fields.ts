@@ -60,7 +60,10 @@ export function topLevelKeys(value: unknown): string[] {
 export function noMatchHint(value: unknown): string {
   const keys = topLevelKeys(value);
   if (keys.length === 0) {
-    return "None of these fields exist here. Nothing to filter: the reply has no objects.";
+    const empty = Array.isArray(value)
+      ? value.length === 0
+      : value !== null && typeof value === "object" && Object.keys(value).length === 0;
+    return `None of these fields exist here. Nothing to filter: the reply ${empty ? "is empty" : "has no objects"}.`;
   }
   return `None of these fields exist here. Keys at the top level: ${keys.join(", ")}.`;
 }

@@ -175,13 +175,30 @@ describe("fields on JSON reads", () => {
     ]);
   });
 
-  test("fields on a node-free read is not forwarded either", async () => {
-    nextData = [tree];
-    await call("get_selection", { fields: ["id"] });
-    expect(sent).toEqual([
-      { type: "get_selection", nodeIds: undefined, params: {}, fileKey: undefined },
-    ]);
-  });
+  // Each tool filters its reply with fields and never forwards fields to the plugin.
+  const FIELD_TOOLS: Array<{ tool: string; args: Record<string, unknown>; nodeIds?: string[] }> = [
+    { tool: "get_document", args: {} },
+    { tool: "get_node", args: { nodeId: "1:2" }, nodeIds: ["1:2"] },
+    { tool: "get_selection", args: {} },
+    { tool: "get_layout_tree", args: { rootId: "1:2" }, nodeIds: ["1:2"] },
+    { tool: "get_variable_defs", args: {} },
+    { tool: "get_styles", args: {} },
+  ];
+
+  for (const { tool, args, nodeIds } of FIELD_TOOLS) {
+    test(`${tool} filters with fields and does not forward them`, async () => {
+      nextData = tree;
+      const result = await call(tool, { ...args, fields: ["id"] });
+      expect(result.isError).toBeUndefined();
+      expect(result.content).toEqual([
+        { type: "text", text: JSON.stringify({ id: "1:2", children: [{ id: "1:3" }] }) },
+      ]);
+      expect(sent).toHaveLength(1);
+      expect(sent[0].type).toBe(tool);
+      expect(sent[0].nodeIds).toEqual(nodeIds);
+      expect(sent[0].params).not.toHaveProperty("fields");
+    });
+  }
 
   test("no match adds a second block naming the top-level keys", async () => {
     nextData = tree;
@@ -513,6 +530,8 @@ describe("process_image", () => {
   test("process_image shrinks a real PNG end to end", async () => {
     const rgba = new Uint8Array(60 * 40 * 4).fill(200);
     const png = await encodePixels(rgba, 60, 40, "png");
+    // The shared registration above injects a fake runner; this one registers the tools a second
+    // time with no runner, so process_image runs through the real helpers.
     const handlers2 = new Map<string, (...args: any[]) => Promise<any>>();
     registerTools(
       { tool: (name: string, ...a: any[]) => handlers2.set(name, a.at(-1)) } as any,

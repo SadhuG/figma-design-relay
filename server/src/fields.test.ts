@@ -95,11 +95,47 @@ describe("pickFields", () => {
     );
   });
 
-  test("an empty or object-free reply says there is nothing to filter", () => {
-    const hint = "None of these fields exist here. Nothing to filter: the reply has no objects.";
+  test("an empty object or list says the reply is empty", () => {
+    const hint = "None of these fields exist here. Nothing to filter: the reply is empty.";
+    expect(noMatchHint({})).toBe(hint);
     expect(noMatchHint([])).toBe(hint);
+  });
+
+  test("a reply with no objects in it says so", () => {
+    const hint = "None of these fields exist here. Nothing to filter: the reply has no objects.";
     expect(noMatchHint("text")).toBe(hint);
     expect(noMatchHint([1, 2])).toBe(hint);
+    expect(noMatchHint(null)).toBe(hint);
+  });
+
+  test("null values pass through, and null itself is not a match", () => {
+    const { value, matched } = pickFields({ id: "1", name: null, fills: null }, ["name"]);
+    expect(value).toEqual({ name: null });
+    expect(matched).toBe(true);
+    expect(pickFields(null, ["id"])).toEqual({ value: null, matched: false });
+    expect(pickFields({ id: "1", children: null }, ["id"]).value).toEqual({
+      id: "1",
+      children: null,
+    });
+  });
+
+  test("a children value that is not an array is kept as it is, filtered if it is an object", () => {
+    expect(pickFields({ id: "1", children: "none" }, ["id"]).value).toEqual({
+      id: "1",
+      children: "none",
+    });
+    expect(pickFields({ id: "1", children: { id: "2", x: 1 } }, ["id"]).value).toEqual({
+      id: "1",
+      children: { id: "2" },
+    });
+  });
+
+  test("arrays of primitives pass through whole, listed or inside children", () => {
+    expect(pickFields({ id: "1", tags: [1, "a", null] }, ["tags"]).value).toEqual({
+      tags: [1, "a", null],
+    });
+    expect(pickFields({ children: [1, "a"] }, ["id"]).value).toEqual({ children: [1, "a"] });
+    expect(pickFields([1, 2, 3], ["id"])).toEqual({ value: [1, 2, 3], matched: false });
   });
 
   test("a 1,000-node fixture filtered to id and name is under half its JSON length", () => {

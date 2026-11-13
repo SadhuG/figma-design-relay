@@ -212,7 +212,7 @@ export async function resizePixels(
   return fromPixels(out);
 }
 
-/** JPEG has no alpha: blend each pixel over white and make it opaque. Changes `rgba` in place. */
+/** JPEG has no alpha: blend each pixel over white and make it opaque. Changes `rgba` in place, so pass a copy. */
 function compositeOverWhite(rgba: Uint8Array): void {
   for (let i = 0; i < rgba.length; i += 4) {
     const a = rgba[i + 3];
@@ -234,7 +234,8 @@ export async function encodePixels(
   const q =
     quality === undefined ? undefined : Math.min(100, Math.max(10, Math.round(quality * 100)));
   const opts = q === undefined ? undefined : { quality: q };
-  const image = toPixels(rgba, width, height);
+  // JPEG is composited in place, so work on a copy: `toPixels` can share the caller's buffer.
+  const image = toPixels(format === "jpeg" ? new Uint8Array(rgba) : rgba, width, height);
   if (format === "jpeg") compositeOverWhite(fromPixels(image));
   const out =
     format === "png"

@@ -30,6 +30,8 @@ interface FakeOptions {
   delayMs?: number;
   /** The order a finished helper's events arrive in. */
   order?: "message-exit-disconnect" | "exit-message-disconnect";
+  /** Bytes an encode step returns for an image; default one byte per pixel. */
+  encodedSize?: (width: number, height: number) => number;
   /** Decides what the nth helper (0-based) does with its message. */
   behave?: (n: number, msg: Msg) => "answer" | "die" | "hang";
 }
@@ -94,7 +96,8 @@ function fakes(options: FakeOptions = {}) {
     }
     if (m.step === "resize") return new Uint8Array(m.targetWidth! * m.targetHeight! * 4);
     // One byte per pixel, so a tile's size follows its area.
-    return m.images!.map((image) => new Uint8Array(image.width * image.height));
+    const size = options.encodedSize ?? ((w: number, h: number) => w * h);
+    return m.images!.map((image) => new Uint8Array(size(image.width, image.height)));
   };
   return { spawn, messages, helpers, maxLive: () => maxLive };
 }
@@ -254,28 +257,25 @@ describe("ImageRunner with fake helpers", () => {
     expect(out.width).toBe(50);
   });
 
-  test("an exit alone, before the channel closes, does not reject", async () => {
-    const f = fakes({ order: "exit-message-disconnect" });
-    const runner = new ImageRunner({ spawn: f.spawn });
-    const spawned = f.spawn;
+  test("a stray exit event before the answer does not reject the step", async () => {
+    const f = fakes({ delayMs: 20 });
     let first = true;
-    const wrapped = new ImageRunner({
+    const runner = new ImageRunner({
       spawn: () => {
-        const h = spawned() as unknown as EventEmitter;
+        const helper = f.spawn() as unknown as EventEmitter;
         if (first) {
           first = false;
-          // exit fires, and the answer only arrives afterwards
-          setTimeout(() => h.emit("exit", 0), 0);
+          // The exit fires at once; only the message (20 ms later) and the channel closing end it.
+          setTimeout(() => helper.emit("exit", 0), 0);
         }
-        return h as unknown as HelperLike;
+        return helper as unknown as HelperLike;
       },
     });
-    const out = await wrapped.run<{ width: number }>(new Uint8Array(8), {
+    const out = await runner.run<{ width: number }>(new Uint8Array(8), {
       kind: "transform",
       width: 50,
     });
     expect(out.width).toBe(50);
-    void runner;
   });
 
   test("an error the helper reports passes through", async () => {
@@ -306,6 +306,41 @@ describe("ImageRunner with fake helpers", () => {
       /took longer than/
     );
     expect(f.helpers[0].killed).toBe(true);
+  });
+
+  test("a call after a timeout works, with a fresh helper", async () => {
+    const f = fakes({ behave: (n) => (n === 0 ? "hang" : "answer") });
+    const runner = new ImageRunner({ spawn: f.spawn, timeoutMs: 40 });
+    await expect(runner.run(new Uint8Array(8), { kind: "transform", width: 50 })).rejects.toThrow(
+      /took longer than/
+    );
+    expect(f.helpers[0].killed).toBe(true);
+    const out = await runner.run<{ width: number }>(new Uint8Array(8), {
+      kind: "transform",
+      width: 50,
+    });
+    expect(out.width).toBe(50);
+    expect(f.helpers.length).toBe(4); // one hung decode, then decode, resize, encode
+    expect(f.helpers[1]).not.toBe(f.helpers[0]);
+    expect(f.helpers[1].killed).toBe(false);
+  });
+
+  test("a late message after a timeout is ignored and does not throw", async () => {
+    const f = fakes({ behave: () => "hang" });
+    const runner = new ImageRunner({ spawn: f.spawn, timeoutMs: 40 });
+    const error = await runner
+      .run(new Uint8Array(8), { kind: "transform", width: 50 })
+      .catch((e: Error) => e);
+    expect((error as Error).message).toMatch(/took longer than/);
+    const stale = f.helpers[0] as unknown as EventEmitter;
+    expect(() => {
+      stale.emit("message", { result: { width: 1 } });
+      stale.emit("message", { error: "too late" });
+      stale.emit("disconnect");
+    }).not.toThrow();
+    // Still the same answer: a settled step never changes.
+    await new Promise((r) => setTimeout(r, 10));
+    expect((error as Error).message).toMatch(/took longer than/);
   });
 
   test("a call waiting in line counts its wait against its own time limit", async () => {
@@ -350,25 +385,43 @@ describe("ImageRunner with fake helpers", () => {
     ]);
   });
 
-  test("an oversized tile is shrunk once", async () => {
-    const f = fakes({ width: 100, height: 700 });
+  test("an oversized tile is shrunk once, and kept even when it is still over the limit", async () => {
+    // A fixed 50,000-byte overhead per file, like real PNG headers and tables: a smaller image
+    // then cannot shrink below it, so the shrunk tile is still over maxBytes.
+    const f = fakes({ width: 100, height: 700, encodedSize: (w, h) => w * h * 4 + 50_000 });
     const runner = new ImageRunner({ spawn: f.spawn });
     const out = await runner.run<{
       tiles: Array<{ bytes: Uint8Array; width: number; height: number }>;
     }>(new Uint8Array(8), {
       kind: "tiles",
-      maxBytes: 10_000,
+      maxBytes: 60_000,
       tiles: [
-        { x: 0, y: 0, width: 100, height: 50 },
-        { x: 0, y: 50, width: 100, height: 200 },
+        { x: 0, y: 0, width: 100, height: 10 },
+        { x: 0, y: 10, width: 100, height: 200 },
       ],
     });
-    // The first tile is 5,000 bytes and fits; the second is 20,000 and is shrunk once.
+    // Tile 0 is 54,000 bytes and fits. Tile 1 is 130,000 and is shrunk once to 79,768, still over.
     expect(steps(f.messages)).toEqual(["decode", "encode", "resize", "encode"]);
-    const scale = Math.sqrt(10_000 / 20_000) * 0.9;
-    expect(out.tiles[0]).toMatchObject({ width: 100, height: 50 });
-    expect(out.tiles[1].width).toBe(Math.round(100 * scale));
-    expect(out.tiles[1].height).toBe(Math.round(200 * scale));
+    const scale = Math.sqrt(60_000 / 130_000) * 0.9;
+    const width = Math.round(100 * scale);
+    const height = Math.round(200 * scale);
+    expect(out.tiles[0]).toMatchObject({ width: 100, height: 10 });
+    expect(out.tiles[1]).toMatchObject({ width, height });
+    expect(out.tiles[1].bytes.length).toBe(width * height * 4 + 50_000);
+    expect(out.tiles[1].bytes.length).toBeGreaterThan(60_000);
+  });
+
+  test("a shrunk tile's resize premultiplies only when the image has alpha", async () => {
+    for (const hasAlpha of [true, false]) {
+      const f = fakes({ width: 100, height: 100, hasAlpha });
+      const runner = new ImageRunner({ spawn: f.spawn });
+      await runner.run(new Uint8Array(8), {
+        kind: "tiles",
+        maxBytes: 100,
+        tiles: [{ x: 0, y: 0, width: 100, height: 100 }],
+      });
+      expect(f.messages.find((m) => m.step === "resize")!.premultiply).toBe(hasAlpha);
+    }
   });
 });
 

@@ -55,6 +55,20 @@ describe("image codecs", () => {
     expect([...back.rgba.slice(0, 4)].map((v) => v > 250)).toEqual([true, true, true, true]);
   });
 
+  test("encoding JPEG leaves the caller's pixels unchanged", async () => {
+    const input = gradient(16, 16, 100);
+    const before = input.slice();
+    await encodePixels(input, 16, 16, "jpeg", 0.9);
+    expect(input).toEqual(before);
+    // A view into a larger buffer is left alone too.
+    const backing = new Uint8Array(16 * 16 * 4 + 8).fill(50);
+    backing.set(gradient(16, 16, 100), 4);
+    const view = backing.subarray(4, 4 + 16 * 16 * 4);
+    const viewBefore = backing.slice();
+    await encodePixels(view, 16, 16, "jpeg", 0.9);
+    expect(backing).toEqual(viewBefore);
+  });
+
   test("WebP encodes and decodes", async () => {
     const webp = await encodePixels(gradient(32, 32), 32, 32, "webp", 0.8);
     const back = await decodeImage(webp);

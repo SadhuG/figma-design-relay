@@ -775,7 +775,7 @@ export function registerTools(
 
   server.tool(
     "process_image",
-    "Resize, crop, convert or measure an image on the relay server, with no Figma file needed — it reads PNG, JPEG and WebP (GIFs for size only), not AVIF, HEIC, TIFF or PSD. The source is one of a file path inside the MCP server working directory, an http(s) URL (up to 32 MB) or base64 / a data URI, up to 64 MB, 32,767 px on a side and 40 million pixels. Crop (in source pixels) runs first, then resize: maxSidePx, width and height are upper bounds, and the image fits inside every one given, keeps its proportions and is never enlarged; results are limited to 16,384 px on a side and 40 million pixels. format (png, jpeg, webp) and quality (0.1-1, jpeg and webp) apply to the final encode; format defaults to output.path's extension, and a GIF can only be measured with info: true. Pass info: true, or no changes, to get the size and format only. Returns { width, height, format, bytes, original } and either the image (up to 5 MB and 8,000 px on a side) or, with output.path inside the working directory (ending in .png, .jpg, .jpeg or .webp, or with format given), savedTo (an existing file is never overwritten).",
+    "Resize, crop, convert or measure an image on the relay server, with no Figma file needed — it reads PNG, JPEG and WebP (GIFs for size only), not AVIF, HEIC, TIFF or PSD. The source is one of a file path inside the MCP server working directory, an http(s) URL (up to 32 MB) or base64 / a data URI, up to 64 MB, 32,767 px on a side and 40 million pixels. Crop (in source pixels) runs first, then resize: maxSidePx, width and height are upper bounds, and the image fits inside every one given, keeps its proportions and is never enlarged; results are limited to 16,384 px on a side and 40 million pixels. format (png, jpeg, webp) and quality (0.1-1, jpeg and webp) apply to the final encode; format defaults to output.path's extension, and a GIF can only be measured with info: true. Pass info: true, or no changes, to get the size and format only. Returns { width, height, format, bytes, original } and either the image (up to 5 MB once base64-encoded for the reply, and 8,000 px on a side) or, with output.path inside the working directory (ending in .png, .jpg, .jpeg or .webp, or with format given), savedTo (an existing file is never overwritten).",
     processImageInput.shape,
     async (args): Promise<ToolResult> => {
       const parsed = parseToolInput(processImageInput, args);
@@ -827,11 +827,7 @@ export function registerTools(
         if (outputPath !== undefined) {
           // The helper can take a while; revalidate before writing.
           await resolveAndValidateOutputPath(outputPath, workspaceRoot, "output.path");
-          await writeBase64ToFile(
-            Buffer.from(out.bytes).toString("base64"),
-            outputPath,
-            "output.path"
-          );
+          await writeBytesToFile(out.bytes, outputPath, "output.path");
           summary.savedTo = outputPath;
           content.push(textBlock(JSON.stringify(summary)));
         } else {
@@ -1863,7 +1859,22 @@ async function writeBase64ToFile(
   outputPath: string,
   label?: string
 ): Promise<number> {
-  const bytes = Buffer.from(base64, "base64");
+  return writeBytesToFile(Buffer.from(base64, "base64"), outputPath, label);
+}
+
+/**
+ * Writes bytes to a new file, creating parent directories as needed. An existing file is never
+ * overwritten.
+ * @param bytes - File contents.
+ * @param outputPath - Destination file path.
+ * @param label - Parameter name used in the "already exists" error.
+ * @returns Number of bytes written.
+ */
+async function writeBytesToFile(
+  bytes: Uint8Array,
+  outputPath: string,
+  label?: string
+): Promise<number> {
   await mkdir(path.dirname(outputPath), { recursive: true });
   try {
     await writeFile(outputPath, bytes, { flag: "wx" });

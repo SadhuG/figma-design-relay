@@ -170,16 +170,17 @@ export function checkStaged(dir) {
   if (has("server/package.json")) {
     const pkg = JSON.parse(read("server/package.json"));
     for (const name of Object.keys(pkg.dependencies ?? {})) {
+      const installed = has(`server/node_modules/${name}/package.json`);
       need(
         `server/node_modules/${name}/package.json`,
         `runtime dependency ${name} was not installed`
       );
-    }
-    // jSquash codecs are WebAssembly: a package folder without a .wasm file loads but cannot run.
-    for (const name of Object.keys(pkg.dependencies ?? {})) {
-      if (!name.startsWith("@jsquash/") || !has(`server/node_modules/${name}/package.json`))
-        continue;
-      if (!hasWasm(join(dir, "server/node_modules", name))) {
+      // jSquash codecs are WebAssembly: a package folder without a .wasm file loads but cannot run.
+      if (
+        name.startsWith("@jsquash/") &&
+        installed &&
+        !hasWasm(join(dir, "server/node_modules", name))
+      ) {
         problems.push(
           `server/node_modules/${name} has no .wasm file — reinstall with ` +
             "`bun install --production` and check the package ships its .wasm codec"

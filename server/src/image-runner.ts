@@ -216,7 +216,7 @@ export class ImageRunner {
           height,
           targetWidth,
           targetHeight,
-          premultiply: true,
+          premultiply: decoded.hasAlpha,
         },
         deadline
       );
