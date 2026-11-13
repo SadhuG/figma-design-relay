@@ -1590,6 +1590,26 @@ export const toolInputSchemas = {
       ),
     fileKey: fileKeyField,
   }),
+
+  get_job: z.object({
+    jobId: z
+      .string()
+      .min(1)
+      .optional()
+      .describe(
+        "The jobId a `running` answer gave. Omit it to list this file's recent jobs instead."
+      ),
+    waitMs: z
+      .number()
+      .int()
+      .min(0)
+      .max(60_000)
+      .default(0)
+      .describe(
+        "With jobId: wait up to this many milliseconds (at most 60000) for the job to finish. Default 0 answers at once."
+      ),
+    fileKey: fileKeyField,
+  }),
 } as const;
 
 type ToolName = keyof typeof toolInputSchemas;
@@ -1735,6 +1755,7 @@ const rpcToArgs: Record<
   create_connector: (_nodeIds, params) => ({ ...params }),
   create_section: (_nodeIds, params) => ({ ...params }),
   generate_diagram: (_nodeIds, params) => ({ ...params }),
+  get_job: (_nodeIds, params) => ({ ...params }),
 };
 
 /**

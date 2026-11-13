@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { FollowerRegistry, INSTANCE_HEADER, readInstance } from "./activity.js";
 import type { CallOrigin } from "./activity.js";
 import { cleanAgentName } from "./agent.js";
-import { Bridge } from "./bridge.js";
+import { Bridge, LOCAL_TOOLS } from "./bridge.js";
 import {
   DASHBOARD_DIR,
   DASHBOARD_FILES,
@@ -184,6 +184,22 @@ export class Leader {
         const validation = validateRpc(rpcReq.tool, rpcReq.nodeIds, rpcReq.params);
         if (validation.error) {
           this.sendJSON(res, 400, { error: validation.error });
+          return;
+        }
+
+        if (LOCAL_TOOLS.has(rpcReq.tool)) {
+          const local = await this.bridge.handleLocal(
+            rpcReq.tool,
+            validation.params ?? rpcReq.params,
+            rpcReq.fileKey
+          );
+          this.sendJSON(
+            res,
+            200,
+            local.error
+              ? { error: local.error }
+              : { data: local.data, ...(local.notice ? { notice: local.notice } : {}) }
+          );
           return;
         }
 

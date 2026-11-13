@@ -351,6 +351,21 @@ export function registerTools(
   );
 
   server.tool(
+    "get_job",
+    "Check, wait for or list the long-running calls (such as run_script) the relay answered `running` for. With jobId it returns that job's state (queued, running, stalled, done, failed, cancelled, lost or expired), progress, and the original call's result or error inline once it has finished; without jobId it lists this file's recent jobs. waitMs (up to 60000) waits for a running job to finish before answering. A `running` answer from a script means: call get_job with this jobId before changing these layers or re-running. A job the relay no longer knows reads `lost` (the relay may have restarted), and the file need not still be connected. When multiple files are connected, specify fileKey to list one file's jobs.",
+    toolInputSchemas.get_job.shape,
+    async ({ jobId, waitMs, fileKey }): Promise<ToolResult> =>
+      renderResponse(() =>
+        node.sendWithParams(
+          "get_job",
+          undefined,
+          { ...(jobId === undefined ? {} : { jobId }), ...(waitMs ? { waitMs } : {}) },
+          fileKey
+        )
+      )
+  );
+
+  server.tool(
     "get_document",
     "Get the current Figma page document tree. When multiple files are connected, specify fileKey.",
     toolInputSchemas.get_document.shape,

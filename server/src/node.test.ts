@@ -2,6 +2,7 @@ import { expect, spyOn, test } from "bun:test";
 import { WebSocket } from "ws";
 import { REQUEST_TIMEOUT_MS, timeoutMessage } from "./bridge.js";
 import { WAIT_LIMIT_MS } from "./jobs.js";
+import { FOLLOWER_RPC_TIMEOUT_MS } from "./follower.js";
 import { Leader } from "./leader.js";
 import { Node } from "./node.js";
 import { registerTools } from "./tools.js";
@@ -283,4 +284,53 @@ test("fonts, fontsOptional, family and refresh survive the follower hop", async 
     plugin.terminate();
     leader.stop();
   }
+});
+
+test("get_job round-trips through a follower", async () => {
+  const leader = new Leader(0);
+  await leader.start();
+  const port = leader.address()!.port;
+  const jobs = leader.getBridge().jobs;
+  jobs.create({
+    jobId: "req-f",
+    tool: "run_script",
+    fileKey: "k",
+    fileName: "K",
+    paramsHash: "",
+    preview: "run_script",
+  });
+  jobs.settle("req-f", { type: "run_script", requestId: "req-f", data: "via leader" });
+  const node = new Node(port);
+  node.becomeFollower();
+  try {
+    const found = await node.sendWithParams("get_job", undefined, { jobId: "req-f" });
+    expect(found.data).toMatchObject({ state: "done", data: "via leader" });
+    const lost = await node.sendWithParams("get_job", undefined, { jobId: "nope" });
+    expect(lost.data).toMatchObject({ state: "lost" });
+    const list = await node.sendWithParams("get_job", undefined, undefined, "k");
+    expect((list.data as Array<{ jobId: string }>)[0].jobId).toBe("req-f");
+    await expect(node.sendWithParams("get_job", undefined, { waitMs: 60_001 })).rejects.toThrow();
+  } finally {
+    node.stop();
+    leader.stop();
+  }
+});
+
+test("the leader node answers get_job from its own bridge", async () => {
+  const node = new Node(0);
+  const leader = new Leader(0);
+  await leader.start();
+  (node as any).leader = leader;
+  (node as any)._role = 1;
+  try {
+    const resp = await node.sendWithParams("get_job", undefined, { jobId: "nope" });
+    expect(resp.data).toMatchObject({ state: "lost" });
+  } finally {
+    leader.stop();
+  }
+});
+
+test("follower timeout outlasts the wait limit plus the longest waitMs", () => {
+  expect(FOLLOWER_RPC_TIMEOUT_MS).toBeGreaterThan(WAIT_LIMIT_MS);
+  expect(FOLLOWER_RPC_TIMEOUT_MS).toBeGreaterThan(60_000);
 });

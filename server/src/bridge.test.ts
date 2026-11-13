@@ -3,6 +3,7 @@ import { Leader } from "./leader.js";
 import { Node } from "./node.js";
 import {
   Bridge,
+  LOCAL_TOOLS,
   REQUEST_TIMEOUT_MS,
   connectionDecision,
   matchFile,
@@ -1052,5 +1053,96 @@ describe("jobs for tracked tools", () => {
     tick!();
     expect(jobs.get("req-1")!.state).toBe("expired");
     bridge.close();
+  });
+});
+
+describe("get_job", () => {
+  const jobInput = (jobId: string, fileKey = "target") => ({
+    jobId,
+    tool: "run_script",
+    fileKey,
+    fileName: "Target",
+    paramsHash: "",
+    preview: "run_script",
+  });
+
+  test("get_job returns a finished result exactly as the call would", async () => {
+    const bridge = leader.getBridge();
+    bridge.jobs.create(jobInput("req-1"));
+    bridge.jobs.settle("req-1", { type: "run_script", requestId: "req-1", data: { ok: [1, 2] } });
+    const resp = await bridge.handleLocal("get_job", { jobId: "req-1" });
+    expect(resp.error).toBeUndefined();
+    expect(resp.data).toMatchObject({ jobId: "req-1", state: "done", data: { ok: [1, 2] } });
+    expect(resp.data).not.toHaveProperty("response");
+  });
+
+  test("a failed job carries the call's error inline, as data", async () => {
+    const bridge = leader.getBridge();
+    bridge.jobs.create(jobInput("req-2"));
+    bridge.jobs.settle("req-2", { type: "run_script", requestId: "req-2", error: "boom" });
+    const resp = await bridge.handleLocal("get_job", { jobId: "req-2" });
+    expect(resp.error).toBeUndefined();
+    expect(resp.data).toMatchObject({ state: "failed", error: "boom" });
+  });
+
+  test("waitMs waits for completion", async () => {
+    const bridge = leader.getBridge();
+    bridge.jobs.create(jobInput("req-3"));
+    const waiting = bridge.handleLocal("get_job", { jobId: "req-3", waitMs: 5000 });
+    setTimeout(
+      () =>
+        bridge.jobs.settle("req-3", { type: "run_script", requestId: "req-3", data: "finished" }),
+      20
+    );
+    expect((await waiting).data).toMatchObject({ state: "done", data: "finished" });
+  });
+
+  test("lists a file's recent jobs", async () => {
+    const bridge = leader.getBridge();
+    bridge.jobs.create(jobInput("req-4", "target"));
+    bridge.jobs.create(jobInput("req-5", "other"));
+    const resp = await bridge.handleLocal("get_job", {}, "target");
+    expect((resp.data as Array<{ jobId: string }>).map((j) => j.jobId)).toEqual(["req-4"]);
+  });
+
+  test("lists the jobs of a file that is no longer connected", async () => {
+    const bridge = leader.getBridge();
+    bridge.jobs.create(jobInput("req-6", "gone"));
+    await connect("a");
+    await connect("b");
+    const resp = await bridge.handleLocal("get_job", undefined, "gone");
+    expect((resp.data as Array<{ jobId: string }>).map((j) => j.jobId)).toEqual(["req-6"]);
+  });
+
+  test("a connected file's name resolves to its key, with the notice", async () => {
+    const bridge = leader.getBridge();
+    await connect("only");
+    bridge.jobs.create(jobInput("req-7", "only"));
+    const resp = await bridge.handleLocal("get_job", {}, "Not A Key");
+    expect((resp.data as Array<{ jobId: string }>).map((j) => j.jobId)).toEqual(["req-7"]);
+    expect(resp.notice).toContain("only");
+  });
+
+  test("unknown id reads lost", async () => {
+    const resp = await leader.getBridge().handleLocal("get_job", { jobId: "req-nope" });
+    expect(resp.error).toBeUndefined();
+    expect(resp.data).toEqual({
+      state: "lost",
+      reason: "unknown to this relay — it may have restarted",
+    });
+  });
+
+  test("an unknown id with waitMs reads lost at once", async () => {
+    const resp = await leader.getBridge().handleLocal("get_job", { jobId: "x", waitMs: 5000 });
+    expect(resp.data).toMatchObject({ state: "lost" });
+  });
+
+  test("cancel_job is not available yet", async () => {
+    const resp = await leader.getBridge().handleLocal("cancel_job", { jobId: "x" });
+    expect(resp.error).toContain("not available yet");
+  });
+
+  test("LOCAL_TOOLS names the leader-answered tools", () => {
+    expect([...LOCAL_TOOLS].sort()).toEqual(["cancel_job", "get_job", "list_files"]);
   });
 });

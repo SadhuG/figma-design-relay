@@ -682,3 +682,15 @@ describe("fields on JSON read tools", () => {
     }
   });
 });
+
+describe("get_job input", () => {
+  test("waitMs above 60000 is refused by the schema", () => {
+    expect(toolInputSchemas.get_job.safeParse({ jobId: "j", waitMs: 60_001 }).success).toBe(false);
+    expect(validateRpc("get_job", undefined, { jobId: "j", waitMs: 60_001 }).error).not.toBeNull();
+  });
+  test("waitMs defaults to 0 and 60000 is allowed", () => {
+    expect(toolInputSchemas.get_job.parse({}).waitMs).toBe(0);
+    expect(toolInputSchemas.get_job.safeParse({ waitMs: 60_000 }).success).toBe(true);
+    expect(toolInputSchemas.get_job.safeParse({ waitMs: -1 }).success).toBe(false);
+  });
+});

@@ -103,6 +103,11 @@ function probeAlive(ws: WebSocket, timeoutMs: number): Promise<boolean> {
   });
 }
 
+/** Tools the leader's bridge answers itself, without a plugin round trip. */
+export const LOCAL_TOOLS: ReadonlySet<string> = new Set(["list_files", "get_job", "cancel_job"]);
+
+const LOST_REASON = "unknown to this relay — it may have restarted";
+
 export class Bridge {
   private wss: WebSocketServer;
   private connections = new Map<string, ConnectionEntry>();
@@ -385,6 +390,66 @@ export class Bridge {
       ...(entry.durable === undefined ? {} : { durable: entry.durable }),
       ...(entry.keyReason ? { keyReason: entry.keyReason } : {}),
     }));
+  }
+
+  /**
+   * Answer a LOCAL_TOOLS call from the bridge's own state. Jobs outlive a disconnect, so
+   * `get_job` never needs its file to be connected.
+   */
+  async handleLocal(
+    tool: string,
+    params: Record<string, unknown> | undefined,
+    fileKey?: string
+  ): Promise<BridgeResponse> {
+    const requestId = "";
+    if (tool === "list_files") {
+      return { type: tool, requestId, data: this.listConnectedFiles() };
+    }
+    if (tool !== "get_job") {
+      return { type: tool, requestId, error: `${tool} is not available yet.` };
+    }
+    const jobId = typeof params?.jobId === "string" && params.jobId ? params.jobId : undefined;
+    if (jobId === undefined) {
+      try {
+        const { key, notice } = this.jobsFileKey(fileKey);
+        return { type: tool, requestId, data: this.jobs.list(key), ...(notice ? { notice } : {}) };
+      } catch (err) {
+        return { type: tool, requestId, error: (err as Error).message };
+      }
+    }
+    const waitMs = typeof params?.waitMs === "number" ? params.waitMs : 0;
+    let record;
+    try {
+      record = waitMs > 0 ? await this.jobs.waitFor(jobId, waitMs) : this.jobs.get(jobId);
+    } catch {
+      record = undefined;
+    }
+    if (!record) {
+      return { type: tool, requestId, data: { state: "lost", reason: LOST_REASON } };
+    }
+    const { response, ...view } = record;
+    return {
+      type: tool,
+      requestId,
+      data: {
+        ...view,
+        ...(response?.error === undefined ? {} : { error: response.error }),
+        ...(response && response.error === undefined ? { data: response.data } : {}),
+      },
+    };
+  }
+
+  /**
+   * The key whose jobs to list. A key the store already knows wins (jobs outlive a disconnect);
+   * otherwise the same lookup as the other tools, notice included.
+   */
+  private jobsFileKey(fileKey?: string): { key?: string; notice?: string } {
+    if (!fileKey || this.connections.has(fileKey) || this.jobs.list(fileKey).length > 0) {
+      return { key: fileKey };
+    }
+    const { file, notice, error } = matchFile(this.listConnectedFiles(), fileKey);
+    if (error) throw new Error(error);
+    return file ? { key: file.fileKey, notice } : { key: fileKey };
   }
 
   /** Send a local request without params or an agent label, using the normal activity tracking. */

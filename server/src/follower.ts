@@ -2,6 +2,12 @@ import { INSTANCE_HEADER, INSTANCE_ID } from "./activity.js";
 import type { BridgeResponse, ConnectedFile, RPCRequest, RPCResponse } from "./types.js";
 
 /**
+ * How long a follower waits for the leader. It must outlast the longest a leader holds a call:
+ * the 170 s wait limit on a tracked tool, or a `get_job` waitMs of up to 60 s.
+ */
+export const FOLLOWER_RPC_TIMEOUT_MS = 210_000;
+
+/**
  * Follower proxies MCP tool calls to the leader via HTTP /rpc.
  */
 export class Follower {
@@ -33,7 +39,7 @@ export class Follower {
       method: "POST",
       headers: { "Content-Type": "application/json", [INSTANCE_HEADER]: INSTANCE_ID },
       body: JSON.stringify(rpcReq),
-      signal: AbortSignal.timeout(210_000),
+      signal: AbortSignal.timeout(FOLLOWER_RPC_TIMEOUT_MS),
     });
 
     if (!response.ok) {
