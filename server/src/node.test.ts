@@ -345,6 +345,51 @@ test("cancel_job round-trips through a follower", async () => {
   }
 });
 
+test("cancel_job through a follower reaches a running job's plugin", async () => {
+  const leader = new Leader(0);
+  await leader.start();
+  const port = leader.address()!.port;
+  const plugin = new WebSocket(`ws://127.0.0.1:${port}/ws?fileKey=live`);
+  await new Promise<void>((resolve, reject) => {
+    plugin.once("open", resolve);
+    plugin.once("error", reject);
+  });
+  const seen: any[] = [];
+  plugin.on("message", (raw) => {
+    const request = JSON.parse(raw.toString());
+    seen.push(request);
+    // The script never answers; the cancel is confirmed at once.
+    if (request.type === "cancel_job") {
+      plugin.send(
+        JSON.stringify({
+          type: "cancel_job",
+          requestId: request.requestId,
+          data: { jobId: request.params.jobId, outcome: "cancelled", message: "ok" },
+        })
+      );
+    }
+  });
+  const node = new Node(port);
+  node.becomeFollower();
+  try {
+    void leader
+      .getBridge()
+      .sendWithParams("run_script", undefined, { code: "1" }, "live")
+      .catch(() => {});
+    await new Promise((r) => setTimeout(r, 30));
+    const jobId = seen.find((r) => r.type === "run_script").requestId as string;
+    const resp = await node.sendWithParams("cancel_job", undefined, { jobId });
+    expect(resp.error).toBeUndefined();
+    expect(resp.data).toMatchObject({ jobId, state: "running", cancelRequested: true });
+    expect(seen.find((r) => r.type === "cancel_job")?.params).toEqual({ jobId });
+    expect(leader.getBridge().jobs.get(jobId)!.cancelRequested).toBe(true);
+  } finally {
+    node.stop();
+    plugin.terminate();
+    leader.stop();
+  }
+});
+
 test("the leader node answers get_job from its own bridge", async () => {
   const node = new Node(0);
   const leader = new Leader(0);

@@ -3,6 +3,8 @@ import { Leader } from "./leader.js";
 import { Node } from "./node.js";
 import {
   Bridge,
+  CANCEL_BUSY_MESSAGE,
+  CANCEL_TIMEOUT_MS,
   LOCAL_TOOLS,
   REQUEST_TIMEOUT_MS,
   connectionDecision,
@@ -830,10 +832,11 @@ describe("the rekey probe", () => {
  * captured by its delay and fired by hand. Other timers pass through.
  */
 async function withManualTimers(
-  body: (fire: (ms: number) => void) => Promise<void>
+  body: (fire: (ms: number) => void) => Promise<void>,
+  extra: number[] = []
 ): Promise<void> {
   const realSetTimeout = globalThis.setTimeout;
-  const manual = new Set<number>([REQUEST_TIMEOUT_MS, WAIT_LIMIT_MS, HARD_CEILING_MS]);
+  const manual = new Set<number>([REQUEST_TIMEOUT_MS, WAIT_LIMIT_MS, HARD_CEILING_MS, ...extra]);
   const captured = new Map<number, Array<() => void>>();
   const spy = spyOn(globalThis, "setTimeout").mockImplementation(((
     handler: () => void,
@@ -1169,7 +1172,7 @@ describe("job progress", () => {
   }
 
   const frame = (id: string, progress: unknown) =>
-    JSON.stringify({ type: "relay-progress", requestId: id, progress });
+    JSON.stringify({ type: "relay-progress", jobId: id, progress });
 
   test("relay-progress frame updates the job and is not treated as a response", async () => {
     await withClock(async ({ fire }) => {
@@ -1219,7 +1222,7 @@ describe("job progress", () => {
     await withClock(async ({ fire }) => {
       const { target, id, call } = await started();
       target.send(frame("req-nope", { done: 1 }));
-      target.send(JSON.stringify({ type: "relay-progress", requestId: id }));
+      target.send(JSON.stringify({ type: "relay-progress", jobId: id }));
       target.send(JSON.stringify({ type: "relay-progress", progress: { done: 1 } }));
       await settled(target);
       expect(leader.getBridge().jobs.get(id)!.progress).toBeUndefined();
@@ -1233,6 +1236,50 @@ describe("job progress", () => {
       expect(job.state).toBe("done");
       expect(job.progress).toBeUndefined();
       void fire;
+    });
+  });
+
+  test("a frame carrying the id as requestId is ignored", async () => {
+    await withClock(async ({ fire }) => {
+      const { target, id, call } = await started();
+      target.send(JSON.stringify({ type: "relay-progress", requestId: id, progress: { done: 1 } }));
+      await settled(target);
+      expect(leader.getBridge().jobs.get(id)!.progress).toBeUndefined();
+      expect(pendingOf().has(id)).toBe(true);
+      fire(WAIT_LIMIT_MS);
+      await call;
+    });
+  });
+
+  test("an empty progress frame does not extend the job", async () => {
+    await withClock(async ({ fire }) => {
+      const { target, id, call } = await started();
+      target.send(frame(id, {}));
+      target.send(frame(id, { done: "3", total: Infinity, note: 4 }));
+      await settled(target);
+      const job = leader.getBridge().jobs.get(id)!;
+      expect(job.lastProgressAt).toBeUndefined();
+      expect(job.progress).toBeUndefined();
+      target.send(frame(id, { note: "only a note" }));
+      await settled(target);
+      expect(leader.getBridge().jobs.get(id)!.lastProgressAt).toBeDefined();
+      fire(WAIT_LIMIT_MS);
+      await call;
+    });
+  });
+
+  test("a progress frame from another socket is ignored on a live job", async () => {
+    await withClock(async ({ fire }) => {
+      const { id, call } = await started();
+      const other = await connect("other");
+      other.send(frame(id, { done: 4, total: 10 }));
+      await settled(other);
+      const job = leader.getBridge().jobs.get(id)!;
+      expect(job.state).toBe("running");
+      expect(job.progress).toBeUndefined();
+      expect(job.lastProgressAt).toBeUndefined();
+      fire(WAIT_LIMIT_MS);
+      await call;
     });
   });
 
@@ -1265,8 +1312,9 @@ describe("job progress", () => {
       fire(STALL_MS - 1000);
       const job = leader.getBridge().jobs.get(id)!;
       expect(job.state).toBe("failed");
-      expect(job.reason).toContain("exceeded 15 minutes");
-      expect(job.reason).toContain("Figma may still be running it");
+      expect(job.reason).toContain("ran for 17 minutes");
+      expect(job.reason).toContain("stopped reporting progress");
+      expect(job.reason).toContain("inspect the file before re-running");
       expect(pendingOf().has(id)).toBe(false);
     });
   });
@@ -1287,7 +1335,12 @@ describe("job progress", () => {
       target.send(frame(id, { done: 2 }));
       await settled(target);
       fire(60_000);
-      expect(leader.getBridge().jobs.get(id)!.state).toBe("failed");
+      const job = leader.getBridge().jobs.get(id)!;
+      expect(job.state).toBe("failed");
+      expect(job.reason).toContain("ran for 60 minutes");
+      expect(job.reason).toContain("60-minute limit");
+      expect(job.reason).not.toContain("15 minutes");
+      expect(job.reason).toContain("inspect the file before re-running");
       expect(pendingOf().has(id)).toBe(false);
     });
   });
@@ -1514,18 +1567,150 @@ describe("get_job", () => {
       return { call, id };
     }
 
-    test("cancel_job forwards to the job's file and marks the job cancelled", async () => {
+    test("cancel_job forwards to the job's file and marks the cancel requested, still running", async () => {
       await withManualTimers(async (fire) => {
         const { frames } = await plugin((jobId) => ({ jobId, outcome: "cancelled" }));
         const { id } = await startScript(frames, fire);
         const resp = await leader.getBridge().handleLocal("cancel_job", { jobId: id });
         expect(resp.error).toBeUndefined();
-        expect(resp.data).toMatchObject({ jobId: id, state: "cancelled" });
+        expect(resp.data).toMatchObject({ jobId: id, state: "running", cancelRequested: true });
+        expect((resp.data as { message: string }).message).toContain("awaits a Figma call");
         expect(frames.find((f) => f.type === "cancel_job")!.params).toEqual({ jobId: id });
         const job = leader.getBridge().jobs.get(id)!;
+        expect(job.state).toBe("running");
+        expect(job.cancelRequested).toBe(true);
+        expect(typeof job.cancelRequestedAt).toBe("number");
+      });
+    });
+
+    test("confirmed, then the script's Cancelled by request answer: the job is cancelled", async () => {
+      await withManualTimers(async (fire) => {
+        const { target, frames } = await plugin((jobId) => ({ jobId, outcome: "cancelled" }));
+        const { id } = await startScript(frames, fire);
+        await leader.getBridge().handleLocal("cancel_job", { jobId: id });
+        target.send(
+          JSON.stringify({
+            type: "run_script",
+            requestId: id,
+            error: "Error: Cancelled by request",
+          })
+        );
+        const job = await leader.getBridge().jobs.waitFor(id, 2000);
         expect(job.state).toBe("cancelled");
         expect(job.reason).toBe(CANCELLED);
+        const got = await leader.getBridge().handleLocal("get_job", { jobId: id });
+        expect(got.data).toMatchObject({ state: "cancelled", cancelRequested: true });
       });
+    });
+
+    test("confirmed, then a success: the job is done, with a note", async () => {
+      await withManualTimers(async (fire) => {
+        const { target, frames } = await plugin((jobId) => ({ jobId, outcome: "cancelled" }));
+        const { id } = await startScript(frames, fire);
+        await leader.getBridge().handleLocal("cancel_job", { jobId: id });
+        target.send(JSON.stringify({ type: "run_script", requestId: id, data: { ok: true } }));
+        const job = await leader.getBridge().jobs.waitFor(id, 2000);
+        expect(job.state).toBe("done");
+        expect(job.note).toBe("A cancel was requested, but the script finished first.");
+        const got = await leader.getBridge().handleLocal("get_job", { jobId: id });
+        expect(got.data).toMatchObject({
+          state: "done",
+          data: { ok: true },
+          note: "A cancel was requested, but the script finished first.",
+        });
+      });
+    });
+
+    test("confirmed, then a different error: the job failed, with the note", async () => {
+      await withManualTimers(async (fire) => {
+        const { target, frames } = await plugin((jobId) => ({ jobId, outcome: "cancelled" }));
+        const { id } = await startScript(frames, fire);
+        await leader.getBridge().handleLocal("cancel_job", { jobId: id });
+        target.send(JSON.stringify({ type: "run_script", requestId: id, error: "TypeError: x" }));
+        const job = await leader.getBridge().jobs.waitFor(id, 2000);
+        expect(job.state).toBe("failed");
+        expect(job.response?.error).toBe("TypeError: x");
+        expect(job.note).toBe("A cancel was requested, but the script finished first.");
+      });
+    });
+
+    test("get_job shows cancelRequested on a running job", async () => {
+      await withManualTimers(async (fire) => {
+        const { frames } = await plugin((jobId) => ({ jobId, outcome: "cancelled" }));
+        const { id } = await startScript(frames, fire);
+        await leader.getBridge().handleLocal("cancel_job", { jobId: id });
+        const got = await leader.getBridge().handleLocal("get_job", { jobId: id });
+        expect(got.data).toMatchObject({ state: "running", cancelRequested: true });
+        expect((got.data as { message: string }).message).toContain("cancel");
+      });
+    });
+
+    test("the 170 s running answer shows cancelRequested", async () => {
+      await withManualTimers(async (fire) => {
+        const { frames } = await plugin((jobId) => ({ jobId, outcome: "cancelled" }));
+        const call = leader
+          .getBridge()
+          .sendWithParams("run_script", undefined, { code: "1" }, "target");
+        await new Promise((r) => setTimeout(r, 30));
+        const id = frames.find((f) => f.type === "run_script")!.requestId;
+        await leader.getBridge().handleLocal("cancel_job", { jobId: id });
+        fire(WAIT_LIMIT_MS);
+        expect((await call).data).toMatchObject({
+          state: "running",
+          jobId: id,
+          cancelRequested: true,
+        });
+      });
+    });
+
+    test("a duplicate of a job with a cancel requested shows cancelRequested", async () => {
+      await withManualTimers(async (fire) => {
+        const { frames } = await plugin((jobId) => ({ jobId, outcome: "cancelled" }));
+        const call = leader
+          .getBridge()
+          .sendWithParams("run_script", undefined, { code: "1", requestKey: "rk" }, "target");
+        await new Promise((r) => setTimeout(r, 30));
+        const id = frames.find((f) => f.type === "run_script")!.requestId;
+        fire(WAIT_LIMIT_MS);
+        await call;
+        await leader.getBridge().handleLocal("cancel_job", { jobId: id });
+        const dup = await leader
+          .getBridge()
+          .sendWithParams("run_script", undefined, { code: "1", requestKey: "rk" }, "target");
+        expect(dup.data).toMatchObject({
+          state: "running",
+          jobId: id,
+          duplicate: true,
+          cancelRequested: true,
+        });
+      });
+    });
+
+    test("a cancel the plugin is too busy to confirm says so, without the 3-minute text", async () => {
+      await withManualTimers(
+        async (fire) => {
+          const { target, frames } = await plugin();
+          const { id } = await startScript(frames, fire);
+          const pendingCancel = leader.getBridge().handleLocal("cancel_job", { jobId: id });
+          await new Promise((r) => setTimeout(r, 30));
+          fire(CANCEL_TIMEOUT_MS);
+          const resp = await pendingCancel;
+          expect(resp.error).toBeUndefined();
+          expect(resp.data).toMatchObject({ jobId: id, state: "running" });
+          expect((resp.data as { message: string }).message).toBe(CANCEL_BUSY_MESSAGE);
+          expect(CANCEL_BUSY_MESSAGE).toBe(
+            "Figma is busy running the script; the cancel is queued and takes effect when the script next awaits a Figma call. The job keeps running; call get_job."
+          );
+          expect(CANCEL_BUSY_MESSAGE).not.toContain("3 minutes");
+          // The queued cancel later stops the script: the job still ends as cancelled.
+          target.send(
+            JSON.stringify({ type: "run_script", requestId: id, error: "Cancelled by request" })
+          );
+          const job = await leader.getBridge().jobs.waitFor(id, 2000);
+          expect(job.state).toBe("cancelled");
+        },
+        [CANCEL_TIMEOUT_MS]
+      );
     });
 
     test("the cancelled job's late answer arrives as the cancelled error", async () => {

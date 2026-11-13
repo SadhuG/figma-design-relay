@@ -116,6 +116,37 @@ describe("JobStore", () => {
     expect(got.reason).toBeUndefined();
   });
 
+  test("requestCancel marks a running job without finishing it", () => {
+    const c = clock();
+    const store = new JobStore({ now: c.now });
+    store.create(input({ jobId: "j1" }));
+    store.requestCancel("j1");
+    const got = store.get("j1")!;
+    expect(got.state).toBe("running");
+    expect(got.cancelRequested).toBe(true);
+    expect(typeof got.cancelRequestedAt).toBe("number");
+    expect(got.finishedAt).toBeUndefined();
+  });
+
+  test("requestCancel leaves a finished job alone", () => {
+    const store = new JobStore({ now: clock().now });
+    store.create(input({ jobId: "j1" }));
+    store.settle("j1", { type: "x", requestId: "r", data: 1 });
+    store.requestCancel("j1");
+    expect(store.get("j1")!.cancelRequested).toBeUndefined();
+  });
+
+  test("settle can end a job as cancelled, or record a note", () => {
+    const store = new JobStore({ now: clock().now });
+    store.create(input({ jobId: "j1" }));
+    store.create(input({ jobId: "j2" }));
+    store.settle("j1", { type: "x", requestId: "r", error: "stopped" }, { cancelled: "why" });
+    store.settle("j2", { type: "x", requestId: "r", data: 1 }, { note: "a note" });
+    expect(store.get("j1")).toMatchObject({ state: "cancelled", reason: "why" });
+    expect(store.get("j1")!.finishedAt).toBeDefined();
+    expect(store.get("j2")).toMatchObject({ state: "done", note: "a note" });
+  });
+
   test("fail records state and reason", () => {
     const store = new JobStore({ now: clock().now });
     store.create(input({ jobId: "j1" }));

@@ -29,6 +29,11 @@ export interface JobRecord {
   progress?: JobProgress;
   response?: BridgeResponse;
   reason?: string;
+  /** The plugin confirmed a cancel; the job still runs until the script next awaits Figma. */
+  cancelRequested?: boolean;
+  cancelRequestedAt?: number;
+  /** Set when a job finished some other way than the cancel asked for. */
+  note?: string;
 }
 
 export type JobSummary = Pick<
@@ -192,10 +197,32 @@ export class JobStore {
     record.lastProgressAt = this.now();
   }
 
-  settle(jobId: string, resp: BridgeResponse): void {
+  /** Records a confirmed cancel. The job keeps running until its answer arrives. */
+  requestCancel(jobId: string): void {
+    const record = this.jobs.get(jobId);
+    if (!record || FINISHED.has(record.state) || record.cancelRequested) return;
+    record.cancelRequested = true;
+    record.cancelRequestedAt = this.now();
+  }
+
+  /**
+   * Records the plugin's answer: `done`, or `failed` for an error. `cancelled` ends it as
+   * cancelled with that reason instead; `note` is kept on the record.
+   */
+  settle(
+    jobId: string,
+    resp: BridgeResponse,
+    how: { cancelled?: string; note?: string } = {}
+  ): void {
     const record = this.jobs.get(jobId);
     if (!record || FINISHED.has(record.state)) return;
-    record.state = typeof resp.error === "string" ? "failed" : "done";
+    if (how.cancelled !== undefined) {
+      record.state = "cancelled";
+      record.reason = how.cancelled;
+    } else {
+      record.state = typeof resp.error === "string" ? "failed" : "done";
+    }
+    if (how.note !== undefined) record.note = how.note;
     record.response = resp;
     record.finishedAt = this.now();
     this.wake(record);
