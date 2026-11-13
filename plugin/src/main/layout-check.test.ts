@@ -3,6 +3,7 @@ import {
   MAX_CHECK_NODES,
   checkLayout,
   colorVariableMap,
+  loadOwningPage,
   runLayoutCheck,
   type CheckNode,
   type SourceNode,
@@ -52,7 +53,7 @@ describe("checkLayout rules", () => {
     );
   });
 
-  test("text-overflow: within 1 px is fine, but fixed-size text has no slack", () => {
+  test("text-overflow: half a pixel of slack for every text, fixed-size included", () => {
     const grown = (autoResize: string, extra: number) =>
       frame([
         node({
@@ -63,8 +64,9 @@ describe("checkLayout rules", () => {
           textAutoResize: autoResize,
         }),
       ]);
-    expect(kinds(grown("HEIGHT", 1))).toEqual([]);
-    expect(kinds(grown("NONE", 0.5))).toEqual(["text-overflow"]);
+    expect(kinds(grown("HEIGHT", 0.5))).toEqual([]);
+    expect(kinds(grown("NONE", 0.5))).toEqual([]);
+    expect(kinds(grown("NONE", 0.6))).toEqual(["text-overflow"]);
   });
 
   test("overlap: partly overlapping siblings in a non-auto-layout frame", () => {
@@ -362,3 +364,102 @@ describe("runLayoutCheck (walker)", () => {
     expect(deep.findings.map((f) => [f.nodeId, f.kind])).toEqual([["r", "hardcoded-color"]]);
   });
 });
+
+describe("review fixes", () => {
+  const fonts = { has: async () => true };
+  const rect = { x: 0, y: 0, width: 10, height: 10 };
+  const withBox = (id: string, over: Partial<SourceNode> = {}): SourceNode => ({
+    ...source(id),
+    absoluteBoundingBox: rect,
+    ...over,
+  });
+
+  test("text with effects or strokes is not judged for overflow, and the notes say so", async () => {
+    const text = (id: string, over: Partial<SourceNode>): SourceNode =>
+      withBox(id, {
+        type: "TEXT",
+        absoluteRenderBounds: { x: 0, y: 0, width: 10, height: 40 },
+        ...over,
+      });
+    const frame = withBox("f", {
+      type: "FRAME",
+      layoutMode: "VERTICAL",
+      children: [
+        text("shadow", { effects: [{ type: "DROP_SHADOW", visible: true }] }),
+        text("stroked", { strokes: [{ type: "SOLID", visible: true }] }),
+        text("hiddenFx", { effects: [{ type: "DROP_SHADOW", visible: false }] }),
+        text("plain", {}),
+      ],
+    });
+    const result = await runLayoutCheck([frame], { fonts });
+    expect(result.findings.map((f) => f.nodeId)).toEqual(["hiddenFx", "plain"]);
+    expect(result.notes).toEqual([
+      "2 text layers with effects or strokes were not checked for overflow.",
+    ]);
+  });
+
+  test("loadOwningPage loads the page a node lives on before children are read", async () => {
+    let loaded = false;
+    const page: PageLikeForTest = {
+      type: "PAGE",
+      loadAsync: async () => {
+        loaded = true;
+      },
+    };
+    const frame = {
+      type: "FRAME",
+      parent: page,
+      get children(): SourceNode[] {
+        if (!loaded) throw new Error("page not loaded");
+        return [];
+      },
+    };
+    await loadOwningPage(frame);
+    expect(loaded).toBe(true);
+    expect(frame.children).toEqual([]);
+  });
+
+  test("loadOwningPage is fine on a page or a detached node", async () => {
+    await loadOwningPage({ type: "PAGE" });
+    await loadOwningPage({ type: "FRAME", parent: null });
+  });
+
+  test("2,000 mutually overlapping siblings: capped findings, honest total, fast", () => {
+    const kids = Array.from({ length: 2000 }, (_, i) =>
+      node({ id: `o${i}`, type: "RECTANGLE", box: box(0, 0, 50, 50) })
+    );
+    const started = performance.now();
+    const result = checkLayout(frame(kids), { maxFindings: 10 });
+    expect(performance.now() - started).toBeLessThan(1000);
+    expect(result.findings).toHaveLength(10);
+    expect(result.total).toBe((2000 * 1999) / 2);
+    expect(result.truncated).toBe(true);
+  });
+
+  test("zero-size: a straight vector path is exempt, like a line", () => {
+    const root = frame([
+      node({ id: "v", type: "VECTOR", box: box(0, 0, 40, 0) }),
+      node({ id: "r", type: "RECTANGLE", box: box(0, 20, 40, 0) }),
+    ]);
+    expect(checkLayout(root).findings.map((f) => f.nodeId)).toEqual(["r"]);
+  });
+
+  test("a node with no absolute bounding box is skipped by overlap and clip checks", async () => {
+    const a = withBox("a", { absoluteBoundingBox: { x: 0, y: 0, width: 50, height: 50 } });
+    const b = source("b", { x: 25, width: 50, height: 50 });
+    const c = source("c", { x: 500, width: 50, height: 50 });
+    const root = withBox("f", {
+      type: "FRAME",
+      layoutMode: "NONE",
+      clipsContent: true,
+      absoluteBoundingBox: { x: 0, y: 0, width: 100, height: 100 },
+      children: [a, b, c],
+    });
+    expect((await runLayoutCheck([root], { fonts })).findings).toEqual([]);
+  });
+});
+
+interface PageLikeForTest {
+  type: string;
+  loadAsync?: () => Promise<void>;
+}

@@ -51,6 +51,10 @@ export interface CheckNode {
   boundFill?: boolean;
   /** It has a visible fill or stroke. */
   painted?: boolean;
+  /** Visible effects or strokes widen the render bounds, so text overflow cannot be judged. */
+  decorated?: boolean;
+  /** Figma gave no absolute bounding box, so geometry rules (overlap, clip, overflow) skip it. */
+  boxless?: boolean;
   /** Its children were not all walked (the node limit was hit), so it may not really be empty. */
   partial?: boolean;
   children: CheckNode[];
@@ -71,6 +75,8 @@ export interface CheckResult {
   findings: Finding[];
   total: number;
   truncated: boolean;
+  /** Text layers left out of the overflow check because of effects or strokes; absent when 0. */
+  skippedText?: number;
 }
 
 export const DEFAULT_MAX_FINDINGS = 200;
@@ -78,6 +84,8 @@ export const MAX_CHECK_NODES = 5000;
 const DEFAULT_OVERLAP_THRESHOLD = 0.1;
 /** Slack for sub-pixel rounding in Figma's bounds. */
 const TOLERANCE = 1;
+/** Slack for text: glyph bounds are close to the box, so only a real spill should count. */
+const TEXT_TOLERANCE = 0.5;
 
 export const fontKey = (font: { family: string; style: string }): string =>
   `${font.family}|${font.style}`;
@@ -111,15 +119,21 @@ function overflowOf(box: Box, render: Box): number {
   );
 }
 
+/**
+ * Overlapping sibling pairs. Only the first `room` are kept (the findings cap leaves no use for
+ * more); `extra` counts the rest so `total` stays honest.
+ */
 function overlappingPairs(
   kids: CheckNode[],
-  threshold: number
-): { upper: number; lower: number }[] {
+  threshold: number,
+  room: number
+): { pairs: { upper: number; lower: number }[]; extra: number } {
   const entries = kids
     .map((node, index) => ({ node, index }))
-    .filter(({ node }) => node.visible && area(node.box) > 0)
+    .filter(({ node }) => node.visible && !node.boxless && area(node.box) > 0)
     .sort((a, b) => a.node.box.x - b.node.box.x);
   const pairs: { upper: number; lower: number }[] = [];
+  let extra = 0;
   for (let i = 0; i < entries.length; i++) {
     const a = entries[i];
     const aRight = a.node.box.x + a.node.box.w;
@@ -133,13 +147,14 @@ function overlappingPairs(
       // A smaller layer sitting inside a bigger one is layering (a label on a card), not a clash.
       const [outer, inner] = areaA >= areaB ? [a.node, b.node] : [b.node, a.node];
       if (contains(outer.box, inner.box) && area(inner.box) < 0.9 * area(outer.box)) continue;
-      pairs.push({
-        upper: Math.max(a.index, b.index),
-        lower: Math.min(a.index, b.index),
-      });
+      if (pairs.length < room) {
+        pairs.push({ upper: Math.max(a.index, b.index), lower: Math.min(a.index, b.index) });
+      } else {
+        extra++;
+      }
     }
   }
-  return pairs.sort((p, q) => p.upper - q.upper || p.lower - q.lower);
+  return { pairs: pairs.sort((p, q) => p.upper - q.upper || p.lower - q.lower), extra };
 }
 
 /** Runs every rule over the snapshot. Findings come in tree order; `total` counts all of them. */
@@ -148,6 +163,7 @@ export function checkLayout(root: CheckNode, opts: CheckOptions = {}): CheckResu
   const threshold = opts.overlapThreshold ?? DEFAULT_OVERLAP_THRESHOLD;
   const findings: Finding[] = [];
   let total = 0;
+  let skippedText = 0;
 
   const add = (node: CheckNode, kind: FindingKind, message: string) => {
     total++;
@@ -167,7 +183,12 @@ export function checkLayout(root: CheckNode, opts: CheckOptions = {}): CheckResu
     }
 
     const structural = STRUCTURAL.has(node.type);
-    if (!structural && node.type !== "LINE" && (node.box.w <= 0 || node.box.h <= 0)) {
+    if (
+      !structural &&
+      node.type !== "LINE" &&
+      node.type !== "VECTOR" &&
+      (node.box.w <= 0 || node.box.h <= 0)
+    ) {
       add(
         node,
         "zero-size",
@@ -180,10 +201,10 @@ export function checkLayout(root: CheckNode, opts: CheckOptions = {}): CheckResu
     }
 
     if (node.type === "TEXT") {
-      if (node.renderBox) {
+      if (node.decorated && !node.boxless) skippedText++;
+      else if (node.renderBox && !node.boxless) {
         const over = overflowOf(node.box, node.renderBox);
-        const slack = node.textAutoResize === "NONE" ? 0 : TOLERANCE;
-        if (over > slack) {
+        if (over > TEXT_TOLERANCE) {
           add(
             node,
             "text-overflow",
@@ -221,9 +242,9 @@ export function checkLayout(root: CheckNode, opts: CheckOptions = {}): CheckResu
       add(node, "hardcoded-color", `Fill ${list.join(", ")} is hard-coded. ${fix}`);
     }
 
-    if (node.clipsContent && !structural) {
+    if (node.clipsContent && !structural && !node.boxless) {
       for (const child of node.children) {
-        if (!child.visible || area(child.box) === 0) continue;
+        if (!child.visible || child.boxless || area(child.box) === 0) continue;
         const cut = overflowOf(node.box, child.box);
         if (cut > TOLERANCE) {
           const gone = intersectionArea(node.box, child.box) === 0;
@@ -239,7 +260,10 @@ export function checkLayout(root: CheckNode, opts: CheckOptions = {}): CheckResu
     }
 
     if (node.layoutMode === "NONE") {
-      for (const { upper, lower } of overlappingPairs(node.children, threshold)) {
+      const room = Math.max(0, max - findings.length);
+      const { pairs, extra } = overlappingPairs(node.children, threshold, room);
+      total += extra;
+      for (const { upper, lower } of pairs) {
         add(
           node.children[upper],
           "overlap",
@@ -252,7 +276,9 @@ export function checkLayout(root: CheckNode, opts: CheckOptions = {}): CheckResu
   };
 
   visit(root);
-  return { findings, total, truncated: total > findings.length };
+  const result: CheckResult = { findings, total, truncated: total > findings.length };
+  if (skippedText > 0) result.skippedText = skippedText;
+  return result;
 }
 
 /** Rounds a 0-1 channel to #RRGGBB. */
@@ -312,6 +338,7 @@ export interface SourceNode {
   fills?: unknown;
   fillStyleId?: unknown;
   strokes?: unknown;
+  effects?: unknown;
   boundVariables?: { fills?: unknown } | undefined;
   children?: readonly SourceNode[];
 }
@@ -385,6 +412,7 @@ export async function walkSnapshot(
         : { x: source.x ?? 0, y: source.y ?? 0, w: source.width ?? 0, h: source.height ?? 0 },
       children: [],
     };
+    if (!rect) node.boxless = true;
     if (source.exportSettings && source.exportSettings.length > 0) {
       node.exportSettings = source.exportSettings.length;
     }
@@ -395,7 +423,9 @@ export async function walkSnapshot(
     if (source.layoutMode !== undefined) node.layoutMode = source.layoutMode;
     if (source.textAutoResize !== undefined) node.textAutoResize = source.textAutoResize;
     const fills = visiblePaints(source.fills);
-    node.painted = fills.length > 0 || visiblePaints(source.strokes).length > 0;
+    const strokes = visiblePaints(source.strokes);
+    node.painted = fills.length > 0 || strokes.length > 0;
+    if (strokes.length > 0 || visiblePaints(source.effects).length > 0) node.decorated = true;
     const fontNames = fontNamesOf(source);
     if (fontNames) node.fontNames = fontNames;
 
@@ -497,7 +527,13 @@ export async function runLayoutCheck(
     missingFonts,
     colorVariables: opts.colorVariables,
   });
-  const out: LayoutCheckResult = { ...result, walkedNodes: snapshot.walkedNodes };
+  const { skippedText, ...rest } = result;
+  const out: LayoutCheckResult = { ...rest, walkedNodes: snapshot.walkedNodes };
+  if (skippedText) {
+    notes.push(
+      `${skippedText} text layer${skippedText === 1 ? "" : "s"} with effects or strokes ${skippedText === 1 ? "was" : "were"} not checked for overflow.`
+    );
+  }
   if (snapshot.stopped) {
     out.stoppedAt = limit;
     notes.push(
@@ -506,4 +542,21 @@ export async function runLayoutCheck(
   }
   if (notes.length > 0) out.notes = notes;
   return out;
+}
+
+/** A node that may live on a page that is not loaded yet. */
+export interface PageLinked {
+  type: string;
+  parent?: PageLinked | null;
+  loadAsync?: () => Promise<void>;
+}
+
+/**
+ * Under dynamic-page loading, reading `children` on a node of an unloaded page throws. Walks up
+ * `parent` to the PAGE and loads it.
+ */
+export async function loadOwningPage(node: PageLinked): Promise<void> {
+  let current: PageLinked | null | undefined = node;
+  while (current && current.type !== "PAGE") current = current.parent;
+  if (current?.loadAsync) await current.loadAsync();
 }

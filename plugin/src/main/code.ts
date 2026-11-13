@@ -4,7 +4,14 @@ import { countNodes, progressReporter, type Countable } from "./read-progress";
 import { addLayersToFrame } from "../html-figma/figma";
 import { runScript } from "./script-runner";
 import { FontCatalogue, listFonts, runScriptWithFonts } from "./fonts";
-import { MAX_CHECK_NODES, colorVariableMap, runLayoutCheck, type SourceNode } from "./layout-check";
+import {
+  MAX_CHECK_NODES,
+  colorVariableMap,
+  loadOwningPage,
+  runLayoutCheck,
+  type PageLinked,
+  type SourceNode,
+} from "./layout-check";
 import { assertEditorSupports, type EditorType } from "./capabilities";
 import { safeCommit, withUndoStep } from "./undo";
 import { retryTransient, uploadImage } from "./retry";
@@ -2517,14 +2524,18 @@ const handleRequest = async (request: ServerRequest): Promise<PluginResponse> =>
         let roots: (SceneNode | PageNode)[];
         if (nodeId) {
           const found = await figma.getNodeByIdAsync(nodeId);
-          if (!found || found.type === "DOCUMENT") throw new Error(`Node not found: ${nodeId}`);
+          if (!found || found.type === "DOCUMENT") {
+            throw new Error(
+              `Node not found: ${nodeId}. Check the id with get_selection or get_metadata.`
+            );
+          }
           roots = [found as SceneNode | PageNode];
         } else {
           roots = figma.currentPage.selection.length
             ? [...figma.currentPage.selection]
             : [figma.currentPage];
         }
-        for (const root of roots) if (root.type === "PAGE") await root.loadAsync();
+        for (const root of roots) await loadOwningPage(root as unknown as PageLinked);
         const deep = request.params?.deep === true;
         let colorVariables: Map<string, string> | undefined;
         if (deep) {
