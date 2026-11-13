@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { encodePixels } from "./image-codecs.js";
 import { validateRpc } from "./schema.js";
 import { registerTools } from "./tools.js";
 
@@ -36,15 +37,28 @@ const node = {
     const validation = validateRpc(type, nodeIds, params);
     if (validation.error) return { type, requestId: "r", error: validation.error };
     sent.push({ type, nodeIds, params: validation.params ?? params, fileKey });
-    if (type === "process_image") {
-      const facts = { width: 20, height: 10, format: "png", bytes: 33 };
-      const op = (params?.op ?? {}) as { info?: boolean; format?: string };
-      const data = op.info
-        ? { ...facts, original: facts }
-        : { ...facts, format: op.format ?? "png", bytes: 3, base64: "QUJD", original: facts };
-      return { type, requestId: "r", data };
-    }
     return { type, requestId: "r", data: nextData ?? { ok: true } };
+  },
+};
+
+/** Stands in for the image helper: records each call and answers with a fixed 20×10 image. */
+const runnerCalls: { bytes: Uint8Array; op: any }[] = [];
+let runnerResult: Record<string, unknown> = {};
+let runnerError: Error | undefined;
+const fakeRunner = {
+  async run(bytes: Uint8Array, op: any) {
+    runnerCalls.push({ bytes, op });
+    if (runnerError) throw runnerError;
+    if (op.kind === "info") return { width: 20, height: 10, format: "png" };
+    return {
+      bytes: Uint8Array.from([65, 66, 67]),
+      width: 20,
+      height: 10,
+      format: op.format ?? "png",
+      sourceWidth: 20,
+      sourceHeight: 10,
+      ...runnerResult,
+    };
   },
 };
 
@@ -52,6 +66,9 @@ beforeEach(() => {
   handlers.clear();
   registrations.length = 0;
   sent.length = 0;
+  runnerCalls.length = 0;
+  runnerResult = {};
+  runnerError = undefined;
   nextData = undefined;
   registerTools(
     {
@@ -61,7 +78,8 @@ beforeEach(() => {
       },
     } as any,
     node as any,
-    0
+    0,
+    { imageRunner: fakeRunner }
   );
 });
 
@@ -243,45 +261,88 @@ describe("create_svg", () => {
 
 describe("process_image", () => {
   const be32 = (n: number) => [(n >>> 24) & 255, (n >>> 16) & 255, (n >>> 8) & 255, n & 255];
-  const pngBase64 = Buffer.from([
-    0x89,
-    0x50,
-    0x4e,
-    0x47,
-    0x0d,
-    0x0a,
-    0x1a,
-    0x0a,
-    ...be32(13),
-    0x49,
-    0x48,
-    0x44,
-    0x52,
-    ...be32(20),
-    ...be32(10),
-    8,
-    6,
-    0,
-    0,
-    0,
-  ]).toString("base64");
+  const pngHeader = (width: number, height: number) =>
+    Buffer.from([
+      0x89,
+      0x50,
+      0x4e,
+      0x47,
+      0x0d,
+      0x0a,
+      0x1a,
+      0x0a,
+      ...be32(13),
+      0x49,
+      0x48,
+      0x44,
+      0x52,
+      ...be32(width),
+      ...be32(height),
+      8,
+      6,
+      0,
+      0,
+      0,
+    ]).toString("base64");
+  const pngBase64 = pngHeader(20, 10);
 
-  test("base64 and op survive the follower hop with the fileKey beside them", async () => {
+  test("process_image never sends a plugin request", async () => {
     const result = await call("process_image", {
       source: { base64: pngBase64 },
       maxSidePx: 8,
       format: "webp",
-      fileKey: "k",
     });
     expect(result.isError).toBeUndefined();
-    expect(sent).toEqual([
-      {
-        type: "process_image",
-        nodeIds: undefined,
-        params: { base64: pngBase64, op: { maxSidePx: 8, format: "webp" } },
-        fileKey: "k",
+    expect(sent).toEqual([]);
+    expect(runnerCalls).toHaveLength(1);
+    expect(runnerCalls[0].op).toEqual({ kind: "transform", maxSidePx: 8, format: "webp" });
+    const info = await call("process_image", { source: { base64: pngBase64 }, info: true });
+    expect(info.isError).toBeUndefined();
+    expect(sent).toEqual([]);
+  });
+
+  test("process_image works with no file connected", async () => {
+    expect(node.listConnectedFiles()).toEqual([]);
+    const result = await call("process_image", { source: { base64: pngBase64 }, info: true });
+    expect(result.isError).toBeUndefined();
+    expect(JSON.parse(result.content[0].text)).toEqual({
+      width: 20,
+      height: 10,
+      format: "png",
+      bytes: Buffer.from(pngBase64, "base64").length,
+      original: {
+        width: 20,
+        height: 10,
+        format: "png",
+        bytes: Buffer.from(pngBase64, "base64").length,
       },
-    ]);
+    });
+    expect(result.content).toHaveLength(1);
+    expect(runnerCalls[0].op).toEqual({ kind: "info" });
+  });
+
+  test("asking for nothing measures the image", async () => {
+    await call("process_image", { source: { base64: pngBase64 } });
+    expect(runnerCalls.map((c) => c.op)).toEqual([{ kind: "info" }]);
+  });
+
+  test("a transform result reports both sizes and carries the image block", async () => {
+    const result = await call("process_image", {
+      source: { base64: pngBase64 },
+      width: 10,
+      crop: { x: 0, y: 0, width: 5, height: 5 },
+      quality: 0.5,
+    });
+    expect(runnerCalls[0].op).toEqual({
+      kind: "transform",
+      width: 10,
+      crop: { x: 0, y: 0, width: 5, height: 5 },
+      quality: 0.5,
+    });
+    const summary = JSON.parse(result.content[0].text);
+    expect(summary).toMatchObject({ width: 20, height: 10, format: "png", bytes: 3 });
+    expect(summary.original).toMatchObject({ width: 20, height: 10, format: "png" });
+    expect(result.content[1]).toEqual({ type: "image", data: "QUJD", mimeType: "image/png" });
   });
 
   describe("output.path and inline results", () => {
@@ -302,7 +363,7 @@ describe("process_image", () => {
         output: { path: "out/a.webp" },
       });
       expect(result.isError).toBeUndefined();
-      expect(sent[0].params).toMatchObject({ op: { format: "webp" } });
+      expect(runnerCalls[0].op).toMatchObject({ kind: "transform", format: "webp" });
       const summary = JSON.parse(result.content[0].text);
       expect(summary.savedTo).toEndWith(path.join("out", "a.webp"));
       expect((await readFile(path.join(dir, "out", "a.webp"))).toString()).toBe("ABC");
@@ -327,7 +388,7 @@ describe("process_image", () => {
       expect(result.isError).toBe(true);
       expect(result.content[0].text).toContain("already exists");
       expect(result.content[0].text).toMatch(/new file name|delete/);
-      expect(sent).toEqual([]);
+      expect(runnerCalls).toEqual([]);
       expect((await readFile(path.join(dir, "taken.png"))).toString()).toBe("old");
     });
 
@@ -340,7 +401,7 @@ describe("process_image", () => {
       expect(result.isError).toBe(true);
       expect(result.content[0].text).toContain("must name a file");
       expect(result.content[0].text).toContain("out/result.webp");
-      expect(sent).toEqual([]);
+      expect(runnerCalls).toEqual([]);
     });
 
     test("an extension that names no format is refused before loading, unless format is given", async () => {
@@ -350,7 +411,7 @@ describe("process_image", () => {
       });
       expect(refused.isError).toBe(true);
       expect(refused.content[0].text).toMatch(/\.png, \.jpg, \.jpeg or \.webp.*format/);
-      expect(sent).toEqual([]);
+      expect(runnerCalls).toEqual([]);
       const ok = await call("process_image", {
         source: { base64: pngBase64 },
         format: "png",
@@ -367,7 +428,7 @@ describe("process_image", () => {
       });
       expect(result.isError).toBe(true);
       expect(result.content[0].text).toContain("info only reports the size");
-      expect(sent).toEqual([]);
+      expect(runnerCalls).toEqual([]);
     });
 
     test("an inline result carries an image block with the format's mime type", async () => {
@@ -378,6 +439,25 @@ describe("process_image", () => {
       expect(result.content[1]).toEqual({ type: "image", data: "QUJD", mimeType: "image/webp" });
     });
 
+    test("an inline result over 8,000 px on a side is refused, a saved one is not", async () => {
+      runnerResult = { width: 8001, height: 100 };
+      const inline = await call("process_image", { source: { base64: pngBase64 }, format: "png" });
+      expect(inline.isError).toBe(true);
+      expect(inline.content[0].text).toContain("8,000 px");
+      const saved = await call("process_image", {
+        source: { base64: pngBase64 },
+        output: { path: "big.png" },
+      });
+      expect(saved.isError).toBeUndefined();
+    });
+
+    test("an inline result over 5 MB of base64 is refused with a next step", async () => {
+      runnerResult = { bytes: new Uint8Array(4_000_000) };
+      const inline = await call("process_image", { source: { base64: pngBase64 }, format: "png" });
+      expect(inline.isError).toBe(true);
+      expect(inline.content[0].text).toContain("Pass output.path");
+    });
+
     test("an output path outside the working directory is named output.path", async () => {
       const result = await call("process_image", {
         source: { base64: pngBase64 },
@@ -385,37 +465,22 @@ describe("process_image", () => {
       });
       expect(result.isError).toBe(true);
       expect(result.content[0].text).toContain("output.path");
-      expect(sent).toEqual([]);
+      expect(runnerCalls).toEqual([]);
     });
   });
 
-  test("a source over the pixel limit never reaches the plugin", async () => {
-    const huge = Buffer.from([
-      0x89,
-      0x50,
-      0x4e,
-      0x47,
-      0x0d,
-      0x0a,
-      0x1a,
-      0x0a,
-      ...be32(13),
-      0x49,
-      0x48,
-      0x44,
-      0x52,
-      ...be32(40000),
-      ...be32(10),
-      8,
-      6,
-      0,
-      0,
-      0,
-    ]).toString("base64");
-    const result = await call("process_image", { source: { base64: huge } });
+  test("a source over the pixel limit never reaches the runner", async () => {
+    const result = await call("process_image", { source: { base64: pngHeader(40000, 10) } });
     expect(result.isError).toBe(true);
     expect(result.content[0].text).toContain("40000×10 px");
-    expect(sent).toEqual([]);
+    expect(runnerCalls).toEqual([]);
+  });
+
+  test("a 41 million pixel source is refused and says 40 million", async () => {
+    const result = await call("process_image", { source: { base64: pngHeader(6400, 6400) } });
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toContain("40 million pixels");
+    expect(runnerCalls).toEqual([]);
   });
 
   test("a format that contradicts the output extension is refused before loading", async () => {
@@ -425,8 +490,40 @@ describe("process_image", () => {
       output: { path: "out.jpg" },
     });
     expect(result.isError).toBe(true);
-    expect(sent).toEqual([]);
+    expect(runnerCalls).toEqual([]);
   });
+
+  test("a runner failure comes back as an error result", async () => {
+    runnerError = new Error("The image helper stopped. Try a smaller size.");
+    const result = await call("process_image", { source: { base64: pngBase64 }, width: 5 });
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toContain("Try a smaller size");
+  });
+
+  test("process_image shrinks a real PNG end to end", async () => {
+    const rgba = new Uint8Array(60 * 40 * 4).fill(200);
+    const png = await encodePixels(rgba, 60, 40, "png");
+    const handlers2 = new Map<string, (...args: any[]) => Promise<any>>();
+    registerTools(
+      { tool: (name: string, ...a: any[]) => handlers2.set(name, a.at(-1)) } as any,
+      node as any,
+      0
+    );
+    const result = await handlers2.get("process_image")!({
+      source: { base64: Buffer.from(png).toString("base64") },
+      maxSidePx: 30,
+      format: "webp",
+    });
+    expect(result.isError).toBeUndefined();
+    const summary = JSON.parse(result.content[0].text);
+    expect(summary).toMatchObject({ width: 30, height: 20, format: "webp" });
+    expect(summary.original).toMatchObject({ width: 60, height: 40, format: "png" });
+    expect(result.content[1].mimeType).toBe("image/webp");
+    const out = Buffer.from(result.content[1].data, "base64");
+    expect(out.subarray(0, 4).toString()).toBe("RIFF");
+    expect(out.length).toBe(summary.bytes);
+    expect(sent).toEqual([]);
+  }, 60_000);
 });
 
 describe("set_node_properties", () => {

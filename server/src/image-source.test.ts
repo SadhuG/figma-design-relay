@@ -6,7 +6,7 @@ import {
   MAX_IMAGE_INPUT_BYTES,
   buildProcessOp,
   loadImageSource,
-  readProcessResult,
+  checkProcessResult,
 } from "./image-source.js";
 
 const be32 = (n: number) => [(n >>> 24) & 255, (n >>> 16) & 255, (n >>> 8) & 255, n & 255];
@@ -105,14 +105,14 @@ describe("loadImageSource", () => {
   test("a 12,000×10,000 PNG header (120 million pixels) is refused before it is sent", async () => {
     const b64 = Buffer.from(png(12_000, 10_000)).toString("base64");
     await expect(loadImageSource({ base64: b64 }, deps())).rejects.toThrow(
-      "This image is 12000×10000 px (120 million pixels). process_image handles up to 32,767 px on a side and 100 million pixels."
+      "This image is 12000×10000 px (120 million pixels). process_image handles up to 32,767 px on a side and 40 million pixels."
     );
   });
 
-  test("an over-limit pixel count never reads as exactly 100 million, and says what to do", async () => {
-    const b64 = Buffer.from(png(10_001, 10_000)).toString("base64");
+  test("an over-limit pixel count never reads as exactly 40 million, and says what to do", async () => {
+    const b64 = Buffer.from(png(8_001, 5_000)).toString("base64");
     await expect(loadImageSource({ base64: b64 }, deps())).rejects.toThrow(
-      "This image is 10001×10000 px (100.1 million pixels). process_image handles up to 32,767 px on a side and 100 million pixels. Shrink it in an image editor first, or pass a smaller source."
+      "This image is 8001×5000 px (40.1 million pixels). process_image handles up to 32,767 px on a side and 40 million pixels. Shrink it in an image editor first, or pass a smaller source."
     );
   });
 
@@ -166,11 +166,11 @@ describe("loadImageSource", () => {
     await expect(loadImageSource({ base64: b64 }, deps())).rejects.toThrow(/40000×100 px/);
   });
 
-  test("a 30,000×3,000 header is accepted", async () => {
-    const b64 = Buffer.from(png(30_000, 3_000)).toString("base64");
+  test("a 30,000×1,300 header is accepted", async () => {
+    const b64 = Buffer.from(png(30_000, 1_300)).toString("base64");
     expect(await loadImageSource({ base64: b64 }, deps())).toMatchObject({
       width: 30_000,
-      height: 3_000,
+      height: 1_300,
     });
   });
 
@@ -205,51 +205,30 @@ describe("buildProcessOp", () => {
   });
 });
 
-describe("readProcessResult", () => {
+describe("checkProcessResult", () => {
   const facts = { width: 1, height: 1, format: "png" };
-  test("an info result has no image", () => {
-    const r = readProcessResult({ ...facts, bytes: 10, original: { ...facts, bytes: 10 } }, true);
-    expect(r.base64).toBeUndefined();
-  });
   test("an inline image over 5 MB of base64 is refused, a saved one is not", () => {
-    const base64 = "A".repeat(6 * 1024 * 1024);
-    const data = { ...facts, bytes: 4_500_000, base64, original: { ...facts, bytes: 1 } };
-    expect(() => readProcessResult(data, true)).toThrow(
+    const summary = { ...facts, bytes: 4_718_592 };
+    expect(() => checkProcessResult(summary, true)).toThrow(
       "Result is 6.0 MB. Pass output.path to save it as a file instead."
     );
-    expect(readProcessResult(data, false).base64).toBe(base64);
+    expect(checkProcessResult(summary, false).mimeType).toBe("image/png");
   });
   test("an inline image over 8,000 px on a side is refused with the next step", () => {
-    const data = {
-      width: 8001,
-      height: 100,
-      format: "png",
-      bytes: 10,
-      base64: "AAAA",
-      original: { ...facts, bytes: 1 },
-    };
-    expect(() => readProcessResult(data, true)).toThrow(
+    const summary = { width: 8001, height: 100, format: "png", bytes: 10 };
+    expect(() => checkProcessResult(summary, true)).toThrow(
       "Result is 8001×100 px; inline images are limited to 8,000 px on a side. Pass output.path to save it as a file, or a smaller maxSidePx."
     );
-    expect(readProcessResult(data, false).base64).toBe("AAAA");
+    expect(checkProcessResult(summary, false).mimeType).toBe("image/png");
   });
   test("a result over 64 MB is refused", () => {
-    const data = {
-      ...facts,
-      bytes: 70 * 1024 * 1024,
-      base64: "AAAA",
-      original: { ...facts, bytes: 1 },
-    };
-    expect(() => readProcessResult(data, false)).toThrow(/over the 64 MB limit/);
+    expect(() => checkProcessResult({ ...facts, bytes: 70 * 1024 * 1024 }, false)).toThrow(
+      /over the 64 MB limit/
+    );
   });
   test("the mime type follows the format", () => {
-    const data = {
-      ...facts,
-      format: "webp",
-      bytes: 4,
-      base64: "AAAA",
-      original: { ...facts, bytes: 1 },
-    };
-    expect(readProcessResult(data, true).mimeType).toBe("image/webp");
+    expect(checkProcessResult({ ...facts, format: "webp", bytes: 4 }, true).mimeType).toBe(
+      "image/webp"
+    );
   });
 });

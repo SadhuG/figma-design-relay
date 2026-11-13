@@ -872,17 +872,17 @@ const processImageOpFields = {
   maxSidePx: imageSidePx
     .optional()
     .describe(
-      "Upper bound for the longer side in px (1-16384). The image fits inside every size given and keeps its proportions. Never enlarges."
+      "Upper bound for the longer side in px (1-16384), not an exact size. The image fits inside every size given and keeps its proportions. Never enlarges. Results are limited to 40 million pixels."
     ),
   width: imageSidePx
     .optional()
     .describe(
-      "Upper bound for the width in px (1-16384). The image fits inside every size given and keeps its proportions. Never enlarges."
+      "Upper bound for the width in px (1-16384), not an exact size. The image fits inside every size given and keeps its proportions. Never enlarges. Results are limited to 40 million pixels."
     ),
   height: imageSidePx
     .optional()
     .describe(
-      "Upper bound for the height in px (1-16384). The image fits inside every size given and keeps its proportions. Never enlarges."
+      "Upper bound for the height in px (1-16384), not an exact size. The image fits inside every size given and keeps its proportions. Never enlarges. Results are limited to 40 million pixels."
     ),
   crop: z
     .object({
@@ -899,7 +899,7 @@ const processImageOpFields = {
     .enum(["png", "jpeg", "webp"])
     .optional()
     .describe(
-      "Output format. Defaults to output.path's extension, else the source's format (PNG for a GIF)."
+      "Output format (png, jpeg or webp). Defaults to output.path's extension, else the source's format. GIFs can only be measured, not converted."
     ),
   quality: z
     .number()
@@ -911,7 +911,7 @@ const processImageOpFields = {
     .boolean()
     .optional()
     .describe(
-      "Report the image's size and format only. Also the result when nothing else is asked."
+      "Report the image's size and format only; nothing is written. Also the result when nothing else is asked. The only option for a GIF."
     ),
 };
 
@@ -940,11 +940,12 @@ export const processImageInput = z.object({
       path: z
         .string()
         .min(1)
-        .describe("File to write, inside the MCP server cwd. An existing file is not overwritten."),
+        .describe(
+          "File to write, inside the MCP server cwd, ending in .png, .jpg, .jpeg or .webp (or pass format). An existing file is not overwritten."
+        ),
     })
     .optional()
     .describe("Save the result as a file instead of returning the image."),
-  fileKey: fileKeyField,
 });
 
 /**
@@ -1584,17 +1585,10 @@ const importHtmlLayersRpcInput = importHtmlLayersInput
     layers: htmlLayerTree,
   });
 
-/** process_image on the wire: the handler loads `source` and sends its bytes with the settings. */
-const processImageRpcInput = z.object({
-  base64: z.string().min(1).describe("Base64 image bytes loaded from `source` by the tool handler"),
-  op: z.object(processImageOpFields),
-});
-
 const rpcInputSchemas = {
   ...toolInputSchemas,
   create_image: createImageRpcInput,
   create_svg: createSvgRpcInput,
-  process_image: processImageRpcInput,
   import_html_layers: importHtmlLayersRpcInput,
 } as const;
 

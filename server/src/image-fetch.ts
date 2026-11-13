@@ -123,7 +123,7 @@ function requestPinned(
       agent: false,
       signal,
       headers: {
-        Accept: "image/*,*/*;q=0.8",
+        Accept: "image/png,image/jpeg,image/webp,image/gif;q=0.9,*/*;q=0.5",
         "Accept-Encoding": "identity",
         "User-Agent": `figma-design-relay/${VERSION}`,
       },

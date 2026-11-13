@@ -155,3 +155,15 @@ test("literal blocked addresses are refused before any lookup", async () => {
   ).rejects.toThrow("blocked internal");
   expect(calls).toEqual({});
 });
+
+test("image downloads never ask for AVIF", async () => {
+  const { resolve } = table({ "image.relay-test.invalid": [[v4]] });
+  await fetchImageBytes(`http://image.relay-test.invalid:${port}/logo.png`, {
+    resolve,
+    isBlocked: allowOnlyTestServer,
+  });
+  const accept = String(hits[0].headers.accept);
+  expect(accept).toBe("image/png,image/jpeg,image/webp,image/gif;q=0.9,*/*;q=0.5");
+  expect(accept).not.toContain("avif");
+  expect(accept).not.toContain("image/*");
+});

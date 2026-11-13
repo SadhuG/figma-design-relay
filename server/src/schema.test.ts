@@ -570,14 +570,12 @@ describe("process_image schema", () => {
     expect(processImageInput.safeParse({ source: {} }).success).toBe(false);
     expect(processImageInput.safeParse({ source: { path: "a", url: "b" } }).success).toBe(false);
   });
-  test("the wire form passes the follower hop and keeps base64 and op", () => {
-    const op = { maxSidePx: 800, format: "webp", quality: 0.8 };
-    const result = validateRpc("process_image", undefined, { base64: "AAAA", op });
-    expect(result.error).toBeNull();
-    expect(result.params).toEqual({ base64: "AAAA", op });
+  test("fileKey is no longer an input", () => {
+    expect("fileKey" in processImageInput.shape).toBe(false);
   });
-  test("the wire form refuses a missing payload", () => {
-    expect(validateRpc("process_image", undefined, { op: {} }).error).not.toBeNull();
+  test("an old wire-form call through validateRpc is refused, not a crash", () => {
+    const result = validateRpc("process_image", undefined, { base64: "AAAA", op: {} });
+    expect(result.error).not.toBeNull();
   });
 });
 

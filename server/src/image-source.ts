@@ -1,18 +1,19 @@
 import { stat } from "node:fs/promises";
 import path from "node:path";
+import type { ImageOp } from "./image-runner.js";
 import { readImageSize } from "./image-size.js";
 import { resolveWorkspacePath } from "./workspace-path.js";
 
 /**
  * Largest source file process_image reads, from any source kind.
- * Keep in step with MAX_RESULT_BYTES in plugin/src/main/process-image.ts (no code is shared across packages).
+ * The helper holds the whole decoded image in memory, so this and the pixel limit bound its work.
  */
 export const MAX_IMAGE_INPUT_BYTES = 64 * 1024 * 1024;
 export const MAX_SOURCE_SIDE_PX = 32_767;
-export const MAX_SOURCE_PIXELS = 100_000_000;
+export const MAX_SOURCE_PIXELS = 40_000_000;
 /**
- * Largest result; it travels back through the socket as base64.
- * Keep in step with MAX_RESULT_BYTES in plugin/src/main/process-image.ts.
+ * Largest result the relay encodes and holds. The pixel limit itself is enforced in image-math.ts
+ * (MAX_PIXELS) and image-runner.ts, which refuse an oversized result before encoding.
  */
 export const MAX_RESULT_BYTES = 64 * 1024 * 1024;
 /** Largest result returned inline as an image block. */
@@ -42,7 +43,7 @@ export interface LoadedImage {
 const mb = (bytes: number) => (bytes / (1024 * 1024)).toFixed(1);
 
 /**
- * Loads one image source and checks its header before anything is sent to the panel.
+ * Loads one image source and checks its header before any work starts.
  * @param src - Exactly one of a workspace path, an http(s) URL or base64 (a data URI is accepted).
  * @param deps - Working directory root and the fetch and read functions.
  * @returns The bytes with the size and format read from the header.
@@ -103,13 +104,13 @@ export async function loadImageSource(
     pixels > MAX_SOURCE_PIXELS
   ) {
     throw new Error(
-      `This image is ${size.width}×${size.height} px (${millions(pixels)} million pixels). process_image handles up to 32,767 px on a side and 100 million pixels. Shrink it in an image editor first, or pass a smaller source.`
+      `This image is ${size.width}×${size.height} px (${millions(pixels)} million pixels). process_image handles up to 32,767 px on a side and 40 million pixels. Shrink it in an image editor first, or pass a smaller source.`
     );
   }
   return { bytes, ...size };
 }
 
-/** Millions of pixels to one decimal; rounded up when over the limit so it never reads as 100.0. */
+/** Millions of pixels to one decimal; rounded up when over the limit so it never reads as 40.0. */
 function millions(pixels: number): number {
   return pixels > MAX_SOURCE_PIXELS
     ? Math.ceil(pixels / 100_000) / 10
@@ -200,23 +201,24 @@ const MIME: Record<string, string> = {
   webp: "image/webp",
 };
 
+/** True when the settings ask for no change, so the call only measures the image. */
+export function isInfoOnly(op: Record<string, unknown>): boolean {
+  const { info, ...rest } = op;
+  return info === true || Object.keys(rest).length === 0;
+}
+
+/** The runner's transform for the tool's settings (everything but `info`). */
+export function toTransformOp(op: Record<string, unknown>): ImageOp {
+  const { info: _info, ...rest } = op;
+  return { kind: "transform", ...rest } as ImageOp;
+}
+
 /**
- * Checks the plugin's answer and splits it into the summary and the image bytes.
- * @param data - The plugin's response data.
+ * Checks a finished result against the size caps and names its mime type.
+ * @param summary - Size, format and encoded byte length of the result.
  * @param inline - True when the image would be returned as an image block.
  */
-export function readProcessResult(
-  data: unknown,
-  inline: boolean
-): { summary: ProcessImageResult; base64?: string; mimeType?: string } {
-  const d = data as (Partial<ProcessImageResult> & { base64?: string }) | undefined;
-  if (!d || typeof d.width !== "number" || typeof d.bytes !== "number" || !d.original) {
-    throw new Error(
-      "The plugin returned an unreadable process_image result. Reopen the plugin and retry."
-    );
-  }
-  const { base64, ...summary } = d as ProcessImageResult & { base64?: string };
-  if (base64 === undefined) return { summary };
+export function checkProcessResult(summary: ImageFacts, inline: boolean): { mimeType: string } {
   if (summary.bytes > MAX_RESULT_BYTES) {
     throw new Error(
       `Result is ${mb(summary.bytes)} MB, over the 64 MB limit. Use format jpeg or webp, or a smaller size.`
@@ -228,10 +230,11 @@ export function readProcessResult(
     );
   }
   // The 5 MB cap counts the base64 text, which is what the agent actually receives.
-  if (inline && base64.length > MAX_INLINE_RESULT_BYTES) {
+  const base64Length = Math.ceil(summary.bytes / 3) * 4;
+  if (inline && base64Length > MAX_INLINE_RESULT_BYTES) {
     throw new Error(
-      `Result is ${mb(base64.length)} MB. Pass output.path to save it as a file instead.`
+      `Result is ${mb(base64Length)} MB. Pass output.path to save it as a file instead.`
     );
   }
-  return { summary, base64, mimeType: MIME[summary.format] ?? "image/png" };
+  return { mimeType: MIME[summary.format] ?? "image/png" };
 }
