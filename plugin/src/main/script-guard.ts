@@ -23,9 +23,18 @@ const isPlainNamespace = (value: object): boolean => {
  * Wraps the `figma` global so every property access throws once `token` is
  * cancelled, which stops a script at its next Figma call.
  *
+ * The guard only stops the next access **through** `figma` (or a namespace
+ * reached through it). A method bound earlier (`const create = figma.createFrame`)
+ * and a node obtained earlier keep working after a cancel; they are the real
+ * objects, not guarded.
+ *
  * The Proxy's own target is an empty object: `figma` has non-configurable,
  * non-writable properties, and Proxy invariants forbid returning a wrapped
- * value for those. Reads are delegated to the real target instead.
+ * value for those. Reads are delegated to the real target instead, and keys
+ * are reported with synthesized configurable descriptors.
+ *
+ * Wrapped namespaces handed back to Figma (as a setter value or a method
+ * argument, one level deep for arrays) are unwrapped to the real object.
  *
  * @param target - The real `figma` object (or a namespace of it).
  * @param token - Cancellation flag, read on every access.
@@ -33,28 +42,43 @@ const isPlainNamespace = (value: object): boolean => {
  */
 export const guardFigma = <T extends object>(target: T, token: CancelToken): T => {
   const cache = new WeakMap<object, object>();
+  const realOf = new WeakMap<object, object>();
+
+  const check = (): void => {
+    if (token.cancelled) throw new Error(CANCEL_MESSAGE);
+  };
+
+  const unwrap = (value: unknown): unknown => {
+    if (typeof value !== "object" || value === null) return value;
+    return realOf.get(value) ?? value;
+  };
+
+  const unwrapArg = (value: unknown): unknown =>
+    Array.isArray(value) ? value.map(unwrap) : unwrap(value);
+
+  const read = (real: object, key: string | symbol): unknown => {
+    const value = Reflect.get(real, key, real) as unknown;
+    if (typeof value === "function") {
+      const fn = value as (...args: unknown[]) => unknown;
+      return (...args: unknown[]) => fn.apply(real, args.map(unwrapArg));
+    }
+    if (typeof value === "object" && value !== null && isPlainNamespace(value)) {
+      return wrap(value);
+    }
+    return value;
+  };
 
   const wrap = (real: object): object => {
     const cached = cache.get(real);
     if (cached) return cached;
-    const check = (): void => {
-      if (token.cancelled) throw new Error(CANCEL_MESSAGE);
-    };
     const proxy = new Proxy(Object.create(null) as object, {
       get(_empty, key) {
         check();
-        const value = Reflect.get(real, key, real) as unknown;
-        if (typeof value === "function") {
-          return (value as (...args: unknown[]) => unknown).bind(real);
-        }
-        if (typeof value === "object" && value !== null && isPlainNamespace(value)) {
-          return wrap(value);
-        }
-        return value;
+        return read(real, key);
       },
       set(_empty, key, value) {
         check();
-        return Reflect.set(real, key, value, real);
+        return Reflect.set(real, key, unwrap(value), real);
       },
       has(_empty, key) {
         check();
@@ -66,18 +90,23 @@ export const guardFigma = <T extends object>(target: T, token: CancelToken): T =
       },
       ownKeys() {
         check();
-        return Reflect.ownKeys(real).filter((k) => {
-          // Only report keys the empty target can legally expose.
-          return Reflect.getOwnPropertyDescriptor(real, k)?.configurable !== false;
-        });
+        return Reflect.ownKeys(real);
       },
       getOwnPropertyDescriptor(_empty, key) {
         check();
         const desc = Reflect.getOwnPropertyDescriptor(real, key);
-        return desc?.configurable ? desc : undefined;
+        if (!desc) return undefined;
+        // Legal because the empty target owns nothing: report every key as configurable.
+        return {
+          value: read(real, key),
+          writable: true,
+          enumerable: desc.enumerable,
+          configurable: true,
+        };
       },
     });
     cache.set(real, proxy);
+    realOf.set(proxy, real);
     return proxy;
   };
 

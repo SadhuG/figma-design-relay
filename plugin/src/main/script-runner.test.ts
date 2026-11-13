@@ -116,6 +116,18 @@ describe("runScript", () => {
       expect(sources).toHaveLength(2);
     });
 
+    test("retries on a SyntaxError thrown from another realm (plain object)", async () => {
+      const { relay } = makeRelay();
+      const foreign = (source: string): unknown => {
+        if (source.startsWith("(async (figma, relay)")) {
+          throw { name: "SyntaxError", message: "invalid redefinition of parameter name" };
+        }
+        return (0, eval)(source);
+      };
+      const outcome = await runScript("return 6", foreign, { figma: {}, relay });
+      expect(outcome).toEqual({ ok: true, value: 6 });
+    });
+
     test("a real syntax error is reported from the retry and does not loop", async () => {
       const { relay } = makeRelay();
       let compiles = 0;

@@ -54,7 +54,7 @@ export const runScript = async (
       } catch (error) {
         // Engines word a redeclared `relay` differently (Figma: "invalid redefinition of
         // parameter name"), so retry on any SyntaxError; a real one fails again below.
-        if (!(error instanceof Error) || error.name !== "SyntaxError") throw error;
+        if ((error as { name?: unknown } | null)?.name !== "SyntaxError") throw error;
         args = [scope.figma];
         factory = evaluate(`(async (figma) => {\n${code}\n})`);
       }
