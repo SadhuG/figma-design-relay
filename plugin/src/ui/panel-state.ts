@@ -464,15 +464,26 @@ export interface JobView {
   total?: number;
 }
 
+// Same tools as JOB_NAMES in server/dashboard/render.js, which spells out "HTML import"; the
+// chip is too narrow for that, so it says "HTML". Change both together.
 const JOB_NAMES: Record<string, string> = {
   run_script: "script",
-  import_html_layers: "HTML import",
+  import_html_layers: "HTML",
   render_diagram: "diagram",
   search_design_system: "search",
 };
 
+/** The panel chip's label for a tool: capitalised, so "script" reads "Script". */
 function jobName(tool: string): string {
-  return Object.prototype.hasOwnProperty.call(JOB_NAMES, tool) ? JOB_NAMES[tool] : tool;
+  const name = Object.prototype.hasOwnProperty.call(JOB_NAMES, tool) ? JOB_NAMES[tool] : tool;
+  return name.charAt(0).toUpperCase() + name.slice(1);
+}
+
+/** The chip is about 200 px wide, so an agent name longer than this is cut with an ellipsis. */
+export const JOB_AGENT_MAX = 11;
+
+function shortAgent(agent: string): string {
+  return agent.length > JOB_AGENT_MAX ? `${agent.slice(0, JOB_AGENT_MAX - 1)}…` : agent;
 }
 
 /** "45%" from a percent or a done/total pair, "120 done" without a total, else null. */
@@ -485,19 +496,21 @@ function jobAmount(job: JobView): string | null {
   return null;
 }
 
-/** The progress row's text for the running job, for example `Running script · 45% · Claude Code · 1 waiting`. */
+/**
+ * The progress row's text for the running job, for example `Script 45% · Claude Code · +1`. It
+ * has to fit the chip (about 32 characters), so there is no "Running" (the tone says it) and
+ * the queue is `+N`.
+ */
 export function jobLine(job: JobView, waiting: number): string {
-  const parts = [`Running ${jobName(job.tool)}`, jobAmount(job), job.agent || null];
-  if (waiting > 0) parts.push(`${waiting} waiting`);
-  return parts.filter((part): part is string => part !== null).join(" · ");
+  const parts = [[jobName(job.tool), jobAmount(job)].filter(Boolean).join(" ")];
+  if (job.agent) parts.push(shortAgent(job.agent));
+  if (waiting > 0) parts.push(`+${waiting}`);
+  return parts.join(" · ");
 }
 
 /** The collapsed bar's version of the job line: tool and amount only. */
 export function jobShort(job: JobView): string {
-  const name = jobName(job.tool);
-  return [name.charAt(0).toUpperCase() + name.slice(1), jobAmount(job)]
-    .filter((part): part is string => part !== null)
-    .join(" ");
+  return [jobName(job.tool), jobAmount(job)].filter(Boolean).join(" ");
 }
 
 interface TrackedJob {

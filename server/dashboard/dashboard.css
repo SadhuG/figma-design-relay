@@ -57,6 +57,14 @@ h2 {
 .meta,
 .empty,
 .card p,
+.jobs.idle {
+  color: var(--muted);
+}
+
+.jobs.running {
+  color: var(--accent);
+}
+
 .card code {
   color: var(--muted);
 }

@@ -316,26 +316,35 @@ describe("UndeliveredResponses", () => {
 describe("jobLine", () => {
   test("jobLine shows percent, agent and waiting count", () =>
     expect(jobLine({ tool: "run_script", agent: "Claude Code", percent: 45 }, 1)).toBe(
-      "Running script · 45% · Claude Code · 1 waiting"
+      "Script 45% · Claude Code · +1"
     ));
   test("jobLine without total shows done", () =>
-    expect(jobLine({ tool: "run_script", done: 120 }, 0)).toBe("Running script · 120 done"));
+    expect(jobLine({ tool: "run_script", done: 120 }, 0)).toBe("Script 120 done"));
   test("percent beats done when a total is known", () =>
-    expect(jobLine({ tool: "import_html_layers", done: 3, total: 10 }, 0)).toBe(
-      "Running HTML import · 30%"
-    ));
+    expect(jobLine({ tool: "import_html_layers", done: 3, total: 10 }, 0)).toBe("HTML 30%"));
   test("friendly tool names, unknown tools as sent", () => {
-    expect(jobLine({ tool: "render_diagram" }, 0)).toBe("Running diagram");
-    expect(jobLine({ tool: "search_design_system" }, 0)).toBe("Running search");
-    expect(jobLine({ tool: "other_tool" }, 0)).toBe("Running other_tool");
+    expect(jobLine({ tool: "render_diagram" }, 0)).toBe("Diagram");
+    expect(jobLine({ tool: "search_design_system" }, 0)).toBe("Search");
+    expect(jobLine({ tool: "other_tool" }, 0)).toBe("Other_tool");
   });
   test("a missing agent and no waiting leave no dangling separator", () => {
     const text = jobLine({ tool: "run_script", percent: 7 }, 0);
-    expect(text).toBe("Running script · 7%");
+    expect(text).toBe("Script 7%");
     expect(text).not.toMatch(/·\s*$|·\s*·/);
   });
+  test("agent and tool without progress", () =>
+    expect(jobLine({ tool: "run_script", agent: "Claude Code" }, 0)).toBe("Script · Claude Code"));
+  test("a long agent name is cut with an ellipsis", () =>
+    expect(jobLine({ tool: "run_script", agent: "Some Very Long Agent Name" }, 0)).toBe(
+      "Script · Some Very …"
+    ));
+  test("the longest realistic line fits the chip (32 characters)", () => {
+    const text = jobLine({ tool: "import_html_layers", done: 120, agent: "A Long Agent Name" }, 9);
+    expect(text).toBe("HTML 120 done · A Long Age… · +9");
+    expect(text.length).toBeLessThanOrEqual(32);
+  });
   test("a bare job is just the tool", () =>
-    expect(jobLine({ tool: "run_script" }, 0)).toBe("Running script"));
+    expect(jobLine({ tool: "run_script" }, 0)).toBe("Script"));
 });
 
 describe("JobProgressLog", () => {
@@ -346,7 +355,7 @@ describe("JobProgressLog", () => {
     expect(log.line(T0 + 1000)).toBeNull();
     log.progress("r1", { percent: 45, queuePosition: 0 });
     expect(log.line(T0 + SYNC_DELAY_MS - 1)).toBeNull();
-    expect(log.line(T0 + SYNC_DELAY_MS)?.text).toBe("Running script · 45% · Claude Code");
+    expect(log.line(T0 + SYNC_DELAY_MS)?.text).toBe("Script 45% · Claude Code");
     expect(log.nextReveal(T0)).toBe(SYNC_DELAY_MS);
   });
   test("counts queued jobs as waiting and never shows one as running", () => {
@@ -355,13 +364,13 @@ describe("JobProgressLog", () => {
     log.progress("r1", { queuePosition: 0 });
     log.start("r2", "run_script", null, T0);
     log.progress("r2", { queuePosition: 1 });
-    expect(log.line(T0 + 600)?.text).toBe("Running script · 1 waiting");
+    expect(log.line(T0 + 600)?.text).toBe("Script · +1");
   });
   test("a plugin-status running list also marks a request as a job", () => {
     const log = new JobProgressLog();
     log.start("r1", "render_diagram", null, T0);
     log.noteRunning([{ requestId: "r1", type: "render_diagram", startedAt: T0 }]);
-    expect(log.line(T0 + 600)?.text).toBe("Running diagram");
+    expect(log.line(T0 + 600)?.text).toBe("Diagram");
   });
   test("finish and clear remove the job", () => {
     const log = new JobProgressLog();
@@ -387,16 +396,16 @@ describe("chipState with a job", () => {
     const chip = chipState({
       ...base,
       syncingPercent: 62,
-      job: { text: "Running script · 45%", short: "Script 45%" },
+      job: { text: "Script 45%", short: "Script 45%" },
     });
-    expect(chip).toEqual({ tone: "syncing", text: "Running script · 45%", short: "Script 45%" });
+    expect(chip).toEqual({ tone: "syncing", text: "Script 45%", short: "Script 45%" });
   });
   test("a lost relay still beats a job", () =>
     expect(
       chipState({
         ...base,
         connected: false,
-        job: { text: "Running script", short: "Script" },
+        job: { text: "Script", short: "Script" },
       }).tone
     ).toBe("lost"));
   test("no job leaves a read's progress alone", () =>

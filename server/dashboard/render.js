@@ -51,12 +51,14 @@ export function renderHeader(status) {
 <p class="meta">v${escapeHtml(status.version)} · port ${escapeHtml(status.port)} · leader process ${escapeHtml(status.pid)}, running since ${formatClock(status.startedAt)}</p>`;
 }
 
+// Same names as JOB_NAMES in plugin/src/ui/panel-state.ts: change both together.
 const JOB_NAMES = {
   run_script: "script",
   import_html_layers: "HTML import",
   render_diagram: "diagram",
   search_design_system: "search",
 };
+// Same names as AGENT_DISPLAY_NAMES in plugin/src/ui/panel-state.ts: change both together.
 const AGENT_NAMES = {
   "claude-code": "Claude Code",
   "cursor-vscode": "Cursor",
@@ -87,7 +89,7 @@ export function renderJobs(jobs) {
   }
   if (jobs && jobs.queued > 0) parts.push(`${jobs.queued} waiting`);
   if (parts.length === 0) return `<p class="jobs idle" title="Jobs">—</p>`;
-  return `<p class="jobs" title="Jobs">${parts.map(escapeHtml).join(" · ")}</p>`;
+  return `<p class="jobs running" title="Jobs">${parts.map(escapeHtml).join(" · ")}</p>`;
 }
 
 /** Render connected-file cards with dispatch timestamps, or instructions for connecting a file. */
