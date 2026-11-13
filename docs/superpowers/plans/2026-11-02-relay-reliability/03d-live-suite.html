@@ -965,9 +965,35 @@ docs/guides/run-script.md"
                     <strong>Cancel, then re-run at once on the same layers:</strong> no
                     interleaving, and no split undo.
                   </li>
+                  <li>
+                    <strong>What the guard actually covers</strong> (after the 3b fix wave):
+                    <ul>
+                      <li>
+                        <strong>Inspect the real objects.</strong> A script that declares its own
+                        <code>figma</code> (<code>const figma = globalThis.figma</code>) runs
+                        unguarded with the note. It reports, for <code>viewport</code>,
+                        <code>variables</code>, <code>ui</code>, <code>clientStorage</code>,
+                        <code>util</code>, <code>constants</code> and <code>teamLibrary</code>:
+                        <ul>
+                          <li>the prototype: <code>Object.prototype</code> or null;</li>
+                          <li>the number of own keys;</li>
+                          <li>how many own keys hold functions, getters and setters.</li>
+                        </ul>
+                      </li>
+                    </ul>
+                  </li>
                 </ul>
               </li>
             </ul>
+            <p>
+              Any namespace showing none of these is no longer guarded, which is a regression. -
+              <strong>Behaviour.</strong> Take
+              <code>const vars = figma.variables; const vp = figma.viewport</code>, then loop on
+              <code>await vars.getLocalVariableCollectionsAsync()</code> and read
+              <code>vp.zoom</code>. Cancel it mid-run; the job ends <code>cancelled</code>. -
+              <strong>Plain data passes through:</strong> <code>figma.viewport.center</code> is a
+              plain <code>{x, y}</code>, and so on.
+            </p>
             <ul>
               <li class="step">
                 <span class="box" aria-hidden="true"></span>

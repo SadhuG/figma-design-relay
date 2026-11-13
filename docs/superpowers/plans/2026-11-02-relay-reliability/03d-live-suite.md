@@ -113,6 +113,20 @@ From the [spec](../../specs/2026-11-02-relay-reliability-requirements.md):
     against the stable build. Median of 5 runs.
   - **Cancel during the font preload:** `run_script` with `fonts`; the body never runs.
   - **Cancel, then re-run at once on the same layers:** no interleaving, and no split undo.
+  - **What the guard actually covers** (after the 3b fix wave):
+    - **Inspect the real objects.** A script that declares its own `figma`
+      (`const figma = globalThis.figma`) runs unguarded with the note. It reports, for
+      `viewport`, `variables`, `ui`, `clientStorage`, `util`, `constants` and `teamLibrary`:
+      - the prototype: `Object.prototype` or null;
+      - the number of own keys;
+      - how many own keys hold functions, getters and setters.
+
+      Any namespace showing none of these is no longer guarded, which is a regression.
+
+    - **Behaviour.** Take `const vars = figma.variables; const vp = figma.viewport`, then loop
+      on `await vars.getLocalVariableCollectionsAsync()` and read `vp.zoom`. Cancel it mid-run;
+      the job ends `cancelled`.
+    - **Plain data passes through:** `figma.viewport.center` is a plain `{x, y}`, and so on.
 
 - [ ] **Step 1: Write the script** with every scenario above.
 - [ ] **Step 2: Run it against the Dev slot as leader.**
