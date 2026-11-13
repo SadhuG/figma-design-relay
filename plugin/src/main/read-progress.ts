@@ -39,6 +39,13 @@ export const PROGRESS_INTERVAL_MS = 200;
 export const MIN_BATCH = 50;
 
 /**
+ * A pause that takes longer than this means Figma's tab is throttled (in the background, timers
+ * can fire about once a minute). The reporter then stops pausing for the rest of the walk, which
+ * finishes at full speed with no more progress posts.
+ */
+export const SLOW_PAUSE_MS = 1000;
+
+/**
  * Returns a tick to call at each serializer checkpoint (a step). A step counts as done once it is
  * let through. Every interval the reporter posts the percent done (when that changed, and never
  * more than once per interval) and opens a pause: ticks then return a promise the step must await
@@ -65,8 +72,10 @@ export function progressReporter(
   let admitted = 0;
   let budget = Infinity;
   let pause: Promise<void> | null = null;
+  let throttled = false;
 
-  const mustPause = () => total > 0 && (budget <= 0 || now() - cycleStart >= PROGRESS_INTERVAL_MS);
+  const mustPause = () =>
+    total > 0 && !throttled && (budget <= 0 || now() - cycleStart >= PROGRESS_INTERVAL_MS);
   const checkpoint = () => {
     const percent = Math.min(100, Math.floor((done / total) * 100));
     const at = now();
@@ -77,9 +86,12 @@ export function progressReporter(
     }
     let end = () => {};
     pause = new Promise<void>((resolve) => (end = resolve));
+    const pausedAt = now();
     wait(() => {
       const at = now();
-      const took = Math.max(1, at - cycleStart);
+      // The pause's own delay is not work: the budget is based on the time before it opened.
+      const took = Math.max(1, pausedAt - cycleStart);
+      if (at - pausedAt > SLOW_PAUSE_MS) throttled = true;
       budget = Math.max(MIN_BATCH, Math.floor((admitted * PROGRESS_INTERVAL_MS) / took));
       cycleStart = at;
       admitted = 0;
