@@ -53,6 +53,15 @@ export class FontCatalogue {
     return [];
   }
 
+  /** The catalogue's spelling of a family that is only spelled in another case, else undefined. */
+  async spelling(family: string): Promise<string | undefined> {
+    const all = await this.load();
+    if (all.has(family)) return undefined;
+    const wanted = family.toLowerCase();
+    for (const name of all.keys()) if (name.toLowerCase() === wanted) return name;
+    return undefined;
+  }
+
   /** Every family sorted by name; `filter` keeps those containing it, ignoring case. */
   async families(filter?: string): Promise<FamilyStyles[]> {
     const needle = filter?.toLowerCase();
@@ -91,6 +100,8 @@ export interface FontFailure {
   error: string;
   available: string[];
   catalogueError?: string;
+  /** Set when the family exists but is spelled in another case; the font was not loaded. */
+  spelledAs?: string;
 }
 
 /** Loads every font in parallel and returns the ones that failed, with their family's styles. */
@@ -107,6 +118,9 @@ export const preloadFonts = async (
       )
       .map(async (font): Promise<FontFailure | null> => {
         try {
+          // Loading needs the exact spelling, and Figma's error for the wrong case is misleading.
+          const spelledAs = await deps.catalogue.spelling(font.family).catch(() => undefined);
+          if (spelledAs) return { font, error: "", available: [], spelledAs };
           await deps.load(font);
           return null;
         } catch (err) {
@@ -130,13 +144,15 @@ export const preloadFonts = async (
 };
 
 const describeFailure = (f: FontFailure): string =>
-  f.catalogueError !== undefined
-    ? `${f.font.family} / ${f.font.style} failed to load: ${f.error}; the font list could not be read (${f.catalogueError}). Next step: retry, or pass fontsOptional: true.`
-    : f.available.includes(f.font.style)
-      ? `${f.font.family} / ${f.font.style} is installed but failed to load: ${f.error}. Next step: retry, or pass fontsOptional: true.`
-      : f.available.length > 0
-        ? `${f.font.family} / ${f.font.style} (${f.font.family} has: ${f.available.join(", ")})`
-        : `${f.font.family} / ${f.font.style} (family not installed)`;
+  f.spelledAs !== undefined
+    ? `${f.font.family} / ${f.font.style}: the family is spelled "${f.spelledAs}". Pass {"family":"${f.spelledAs}","style":"${f.font.style}"} in fonts (and use that spelling in the script).`
+    : f.catalogueError !== undefined
+      ? `${f.font.family} / ${f.font.style} failed to load: ${f.error}; the font list could not be read (${f.catalogueError}). Next step: retry, or pass fontsOptional: true.`
+      : f.available.includes(f.font.style)
+        ? `${f.font.family} / ${f.font.style} is installed but failed to load: ${f.error}. Next step: retry, or pass fontsOptional: true.`
+        : f.available.length > 0
+          ? `${f.font.family} / ${f.font.style} (${f.font.family} has: ${f.available.join(", ")})`
+          : `${f.font.family} / ${f.font.style} (family not installed)`;
 
 export type FontScriptOutcome = ScriptOutcome & { fontWarnings?: string[] };
 

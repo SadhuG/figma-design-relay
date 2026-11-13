@@ -235,3 +235,31 @@ describe("runScriptWithFonts", () => {
     expect(outcome).toEqual({ ok: true, value: 1 });
   });
 });
+
+describe("a family in the wrong case", () => {
+  const deps = (load = mock(async () => {})) => ({
+    load,
+    catalogue: catalogue(),
+    run: mock(async () => ({ ok: true, value: 1 }) as const),
+  });
+  const message =
+    'inter / Regular: the family is spelled "Inter". Pass {"family":"Inter","style":"Regular"} in fonts (and use that spelling in the script).';
+
+  test("stops the script and names the right spelling without loading", async () => {
+    const d = deps();
+    const result = await runScriptWithFonts("x", [{ family: "inter", style: "Regular" }], false, d);
+    expect(result).toMatchObject({ ok: false });
+    expect((result as { error: string }).error).toContain(message);
+    expect(d.load).not.toHaveBeenCalled();
+    expect(d.run).not.toHaveBeenCalled();
+  });
+
+  test("with fontsOptional it becomes a font warning and the script runs", async () => {
+    const d = deps();
+    const result = await runScriptWithFonts("x", [{ family: "inter", style: "Regular" }], true, d);
+    expect(result.ok).toBe(true);
+    expect(result.fontWarnings).toEqual([message]);
+    expect(d.load).not.toHaveBeenCalled();
+    expect(d.run).toHaveBeenCalledTimes(1);
+  });
+});
