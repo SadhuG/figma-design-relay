@@ -485,6 +485,20 @@ describe("forgiving file lookup", () => {
     expect(matchFile(files, "nope")).toEqual({});
   });
 
+  test("an unknown relay- key is refused, naming the connected files", () => {
+    const r = matchFile([files[0]], "relay-abc-123");
+    expect(r.file).toBeUndefined();
+    expect(r.error).toBe(
+      "That file is not open in Figma. Connected files: Brand Kit (k1). Open the file and launch the relay plugin, or pass one of these fileKeys."
+    );
+  });
+
+  test("a known relay- key still routes, and a figma.com-style key keeps the fallback", () => {
+    const relay = [{ fileKey: "relay-abc-123", fileName: "Mine" }];
+    expect(matchFile(relay, "relay-abc-123")).toEqual({ file: relay[0] });
+    expect(matchFile([files[0]], "AbC123xyz").file).toEqual(files[0]);
+  });
+
   test("the bridge sends an unknown key to the only file and returns the notice", async () => {
     const only = await connectNamed("only", "Solo File");
     answerOnce(only, { ok: true });

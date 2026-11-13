@@ -106,6 +106,29 @@ test("notice survives the follower hop", async () => {
   }
 });
 
+test("a follower is refused an unknown relay- key", async () => {
+  const leader = new Leader(0);
+  await leader.start();
+  const port = leader.address()!.port;
+  const plugin = new WebSocket(`ws://127.0.0.1:${port}/ws?fileKey=real&fileName=Real%20File`);
+  await new Promise<void>((resolve, reject) => {
+    plugin.once("open", resolve);
+    plugin.once("error", reject);
+  });
+  try {
+    const node = new Node(port);
+    const err = await node
+      .sendWithParams("get_node", ["1:1"], undefined, "relay-zzz-1")
+      .catch((e: Error) => e);
+    expect(err).toBeInstanceOf(Error);
+    expect((err as Error).message).toContain("That file is not open in Figma");
+    expect((err as Error).message).toContain("Real File (real)");
+  } finally {
+    plugin.terminate();
+    leader.stop();
+  }
+});
+
 test("a follower reports and compares against the leader's version, not its own", async () => {
   const fakeLeader = Bun.serve({
     port: 0,

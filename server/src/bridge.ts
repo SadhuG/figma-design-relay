@@ -298,7 +298,8 @@ export class Bridge {
       const exact = this.connections.get(fileKey);
       if (exact) return { entry: exact };
       const available = this.listConnectedFiles();
-      const { file, notice } = matchFile(available, fileKey);
+      const { file, notice, error } = matchFile(available, fileKey);
+      if (error) throw new Error(error);
       const matched = file && this.connections.get(file.fileKey);
       if (matched) return { entry: matched, notice };
       const hint =
@@ -500,13 +501,23 @@ ${notice}`);
  * Pick the connected file a call meant when its fileKey is not connected.
  * An exact key wins silently. Otherwise the only connected file, or the one file whose name
  * matches (any case), is used with a notice. Two or more candidates pick nothing.
+ * An unknown `relay-` key is refused with `error`: it names a document that is not open.
  */
 export function matchFile(
   files: ConnectedFile[],
   requested: string
-): { file?: ConnectedFile; notice?: string } {
+): { file?: ConnectedFile; notice?: string; error?: string } {
   const exact = files.find((f) => f.fileKey === requested);
   if (exact) return { file: exact };
+  // A durable relay key names one document: never route it to some other open file.
+  if (/^relay-/.test(requested.trim())) {
+    const list = files.length
+      ? files.map((f) => `${f.fileName} (${f.fileKey})`).join(", ")
+      : "none";
+    return {
+      error: `That file is not open in Figma. Connected files: ${list}. Open the file and launch the relay plugin, or pass one of these fileKeys.`,
+    };
+  }
   const used = (f: ConnectedFile, why: string): { file: ConnectedFile; notice: string } => ({
     file: f,
     notice: `Note: ${JSON.stringify(requested)} is not a connected fileKey, so this call used ${JSON.stringify(f.fileName)} (fileKey: ${f.fileKey}) ${why}. Pass fileKey "${f.fileKey}" next time.`,
