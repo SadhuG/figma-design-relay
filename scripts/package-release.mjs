@@ -103,6 +103,16 @@ export function stageRelease({ root, outDir, version, install = installProductio
   return staged;
 }
 
+/** True when any `.wasm` file sits anywhere under `dir`. */
+function hasWasm(dir) {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (entry.isDirectory() ? hasWasm(join(dir, entry.name)) : entry.name.endsWith(".wasm")) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /** One problem per failed check; `[]` means the folder can be released. */
 export function checkStaged(dir) {
   const problems = [];
@@ -164,6 +174,17 @@ export function checkStaged(dir) {
         `server/node_modules/${name}/package.json`,
         `runtime dependency ${name} was not installed`
       );
+    }
+    // jSquash codecs are WebAssembly: a package folder without a .wasm file loads but cannot run.
+    for (const name of Object.keys(pkg.dependencies ?? {})) {
+      if (!name.startsWith("@jsquash/") || !has(`server/node_modules/${name}/package.json`))
+        continue;
+      if (!hasWasm(join(dir, "server/node_modules", name))) {
+        problems.push(
+          `server/node_modules/${name} has no .wasm file — reinstall with ` +
+            "`bun install --production` and check the package ships its .wasm codec"
+        );
+      }
     }
     for (const name of Object.keys(pkg.devDependencies ?? {})) {
       if (has(`server/node_modules/${name}`)) {

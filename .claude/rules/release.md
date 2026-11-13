@@ -41,7 +41,7 @@ paths:
   re-run of an older version cannot move `releases/latest/download/…` backwards.
 - `scripts/package-release.mjs` decides what ships and refuses a dev-slot build, a plugin that
   dials anything but 1994, a server without its shebang, missing runtime or present dev
-  dependencies. The asset is always `figma-design-relay.zip` (plus `SHA256SUMS.txt`), so
+  dependencies, and a jSquash package without a `.wasm` file. The asset is always `figma-design-relay.zip` (plus `SHA256SUMS.txt`), so
   `releases/latest/download/figma-design-relay.zip` is permanent. It unpacks to one unversioned
   `figma-design-relay/` folder: `plugin/` (stable `manifest.json` + `dist/`), `server/` (`dist/`,
   `dashboard/` beside it, `package.json`, `bun.lock` and production `node_modules/`, so the user
