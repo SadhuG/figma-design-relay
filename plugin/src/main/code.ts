@@ -15,6 +15,7 @@ import {
   type SourceNode,
 } from "./layout-check";
 import { assertEditorSupports, type EditorType } from "./capabilities";
+import { EditQueue } from "./edit-queue";
 import { safeCommit, withUndoStep } from "./undo";
 import { retryTransient, uploadImage } from "./retry";
 import {
@@ -541,6 +542,12 @@ const styleConnector = async (
 };
 
 const pluginJobs = new PluginJobs();
+
+/** Editing calls to this file run one at a time; a tracked one tells the relay its place in line. */
+const editQueue = new EditQueue((requestId, queuePosition) => {
+  if (!pluginJobs.running().some((job) => job.requestId === requestId)) return;
+  figma.ui.postMessage({ type: "job-progress", jobId: requestId, progress: { queuePosition } });
+});
 
 const handleRequest = async (
   request: ServerRequest,
@@ -2586,14 +2593,25 @@ const handleRequest = async (
           }),
         };
       }
-      case "cancel_job":
+      case "cancel_job": {
         // Not an editing request (no CAPABILITIES entry), so it opens no undo step and never
-        // waits behind the job it stops: each request runs on its own.
+        // waits behind the job it stops: each request runs on its own. A job still waiting in
+        // the edit queue is simply removed; it never starts.
+        const jobId = request.params?.jobId;
+        const removed =
+          typeof jobId === "string" && editQueue.remove(jobId)
+            ? {
+                jobId,
+                outcome: "cancelled" as const,
+                message: "Removed from the queue before it started. Nothing was changed.",
+              }
+            : undefined;
         return {
           type: request.type,
           requestId: request.requestId,
-          data: cancelJob(pluginJobs, request.params?.jobId),
+          data: removed ?? cancelJob(pluginJobs, jobId),
         };
+      }
       case "whoami":
         // A read, so absent from CAPABILITIES: it works in every editor.
         return {
@@ -2788,11 +2806,20 @@ figma.ui.onmessage = async (message) => {
       : undefined;
     let response: PluginResponse;
     try {
-      response = await withUndoStep(
-        request.type,
-        () => handleRequest(request, token),
-        safeCommit(figma.editorType, () => figma.commitUndo())
+      response = await editQueue.run(request.requestId, request.type, () =>
+        withUndoStep(
+          request.type,
+          () => handleRequest(request, token),
+          safeCommit(figma.editorType, () => figma.commitUndo())
+        )
       );
+    } catch (err) {
+      // A task removed from the queue, or an error handleRequest did not answer itself.
+      response = {
+        type: request.type,
+        requestId: request.requestId,
+        error: err instanceof Error ? err.message : String(err),
+      };
     } finally {
       pluginJobs.finish(request.requestId);
     }

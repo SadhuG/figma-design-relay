@@ -1218,6 +1218,55 @@ describe("job progress", () => {
     });
   });
 
+  test("a queuePosition frame makes the job queued; position 0 runs it again", async () => {
+    await withClock(async ({ fire, advance }) => {
+      const { target, id, call } = await started();
+      target.send(frame(id, { queuePosition: 2 }));
+      await settled(target);
+      expect(leader.getBridge().jobs.get(id)!.state).toBe("queued");
+      fire(WAIT_LIMIT_MS);
+      expect((await call).data).toMatchObject({ state: "queued", jobId: id, queuePosition: 2 });
+      advance(STALL_MS + 1000);
+      const got = await leader.getBridge().handleLocal("get_job", { jobId: id });
+      expect(got.data).toMatchObject({ state: "queued", progress: { queuePosition: 2 } });
+      target.send(frame(id, { queuePosition: 0 }));
+      await settled(target);
+      expect(leader.getBridge().jobs.get(id)!.state).toBe("running");
+    });
+  });
+
+  test("a removed queued job's Cancelled before it started answer settles it cancelled", async () => {
+    await withClock(async ({ fire }) => {
+      const { target, id, call } = await started();
+      target.send(frame(id, { queuePosition: 1 }));
+      await settled(target);
+      fire(WAIT_LIMIT_MS);
+      await call;
+      target.on("message", (d) => {
+        const f = JSON.parse(d.toString()) as BridgeRequest;
+        if (f.type === "cancel_job") {
+          target.send(
+            JSON.stringify({
+              type: "cancel_job",
+              requestId: f.requestId,
+              data: { jobId: id, outcome: "cancelled" },
+            })
+          );
+        }
+      });
+      await leader.getBridge().handleLocal("cancel_job", { jobId: id });
+      target.send(
+        JSON.stringify({
+          type: "run_script",
+          requestId: id,
+          error: "Cancelled before it started. Nothing was changed.",
+        })
+      );
+      const job = await leader.getBridge().jobs.waitFor(id, 2000);
+      expect(job.state).toBe("cancelled");
+    });
+  });
+
   test("progress for an unknown or finished job is ignored", async () => {
     await withClock(async ({ fire }) => {
       const { target, id, call } = await started();

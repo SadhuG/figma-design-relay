@@ -179,6 +179,28 @@ describe("JobStore", () => {
     expect(got.lastProgressAt).toBe(c.now());
   });
 
+  test("queuePosition above 0 reads queued and never stalls; 0 returns to running", () => {
+    const c = clock();
+    const store = new JobStore({ now: c.now });
+    store.create(input({ jobId: "j1" }));
+    store.progress("j1", { queuePosition: 3 });
+    expect(store.get("j1")!.state).toBe("queued");
+    expect(store.get("j1")!.progress).toEqual({ queuePosition: 3 });
+    c.advance(STALL_MS * 3);
+    expect(store.get("j1")!.state).toBe("queued");
+    store.progress("j1", { queuePosition: 0 });
+    expect(store.get("j1")!.state).toBe("running");
+    expect(store.get("j1")!.lastProgressAt).toBe(c.now());
+  });
+
+  test("a queued job can settle as cancelled", () => {
+    const store = new JobStore({ now: clock().now });
+    store.create(input({ jobId: "j1" }));
+    store.progress("j1", { queuePosition: 1 });
+    store.settle("j1", { type: "t", requestId: "j1", error: "Cancelled" }, { cancelled: "x" });
+    expect(store.get("j1")!.state).toBe("cancelled");
+  });
+
   test("waitFor resolves on settle", async () => {
     const store = new JobStore({ now: clock().now });
     store.create(input({ jobId: "j1" }));

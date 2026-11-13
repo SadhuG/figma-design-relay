@@ -153,7 +153,7 @@ const CANCEL_REQUESTED_LINE =
 export const CANCEL_TOO_LATE_NOTE = "A cancel was requested, but the script finished first.";
 
 /** The words a stopped script's error carries (the plugin's guard throws them). */
-const CANCELLED_BY_REQUEST = "Cancelled by request";
+const CANCELLED_BY_REQUEST = /Cancelled by request|^Cancelled before it started/;
 
 const FINISHED_STATES: ReadonlySet<string> = new Set([
   "done",
@@ -191,6 +191,7 @@ This was a duplicate call: requestKey "${job.requestKey}" matched job ${job.jobI
     requestId,
     data: {
       state: job.state === "stalled" ? "running" : job.state,
+      ...(job.state === "queued" ? { queuePosition: job.progress?.queuePosition } : {}),
       jobId: job.jobId,
       elapsedMs: Date.now() - (job.startedAt ?? job.createdAt),
       message: `Still running in Figma as job ${job.jobId}. Call get_job with this jobId before changing these layers or re-running.`,
@@ -426,6 +427,9 @@ export class Bridge {
       ...(finite(p.total) ? { total: p.total } : {}),
       ...(finite(p.percent) ? { percent: Math.max(0, Math.min(100, p.percent)) } : {}),
       ...(typeof p.note === "string" ? { note: p.note.slice(0, 200) } : {}),
+      ...(finite(p.queuePosition) && p.queuePosition >= 0
+        ? { queuePosition: Math.floor(p.queuePosition) }
+        : {}),
     };
     if (Object.keys(update).length === 0) return;
     this.jobs.progress(jobId, update);
@@ -566,10 +570,10 @@ export class Bridge {
     }
     const { response, paramsHash: _paramsHash, ...view } = record;
     const running =
-      record.state === "running" || record.state === "stalled"
+      record.state === "running" || record.state === "stalled" || record.state === "queued"
         ? {
             elapsedMs: Date.now() - (record.startedAt ?? record.createdAt),
-            message: `Still running in Figma${record.state === "stalled" ? " (no progress reported for 2 minutes; this is not a failure)" : ""}.${record.cancelRequested ? ` ${CANCEL_REQUESTED_LINE}` : ""} Do not re-run it; call get_job again with this jobId.`,
+            message: `${record.state === "queued" ? `Waiting in Figma behind other editing calls (position ${record.progress?.queuePosition ?? "?"})` : "Still running in Figma"}${record.state === "stalled" ? " (no progress reported for 2 minutes; this is not a failure)" : ""}.${record.cancelRequested ? ` ${CANCEL_REQUESTED_LINE}` : ""} Do not re-run it; call get_job again with this jobId.`,
           }
         : {};
     return {
@@ -643,7 +647,7 @@ export class Bridge {
         return answer(
           state,
           CANCEL_BUSY_MESSAGE,
-          state === "running" ? { cancelRequested: true } : {}
+          state === "running" || state === "queued" ? { cancelRequested: true } : {}
         );
       }
       this.cancelsSent.delete(jobId);
@@ -668,7 +672,7 @@ export class Bridge {
     const now = this.jobs.get(jobId);
     const state = visible(now);
     if (confirmed?.outcome === "cancelled") {
-      if (state === "running") {
+      if (state === "running" || state === "queued") {
         return answer(state, CANCEL_SENT_MESSAGE, { cancelRequested: true });
       }
       if (state === "cancelled") return answer(state, CANCELLED_MESSAGE);
@@ -817,7 +821,7 @@ ${notice}`);
           // the script got there first.
           const sent = this.cancelsSent.delete(requestId);
           const cancelling = sent || this.jobs.get(requestId)?.cancelRequested === true;
-          if (cancelling && resp.error?.includes(CANCELLED_BY_REQUEST)) {
+          if (cancelling && resp.error !== undefined && CANCELLED_BY_REQUEST.test(resp.error)) {
             resp = { ...resp, error: CANCELLED_MESSAGE };
             this.jobs.settle(requestId, resp, { cancelled: CANCELLED_MESSAGE });
           } else {
@@ -882,7 +886,12 @@ ${notice}`);
             type: requestType,
             requestId,
             data: {
-              state: "running",
+              ...(() => {
+                const now = this.jobs.get(requestId);
+                return now?.state === "queued"
+                  ? { state: "queued", queuePosition: now.progress?.queuePosition }
+                  : { state: "running" };
+              })(),
               jobId: requestId,
               elapsedMs: Date.now() - startedAt,
               message: `Still running in Figma as job ${requestId}. Call get_job with this jobId before changing these layers or re-running.`,

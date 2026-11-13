@@ -195,6 +195,11 @@ export class JobStore {
     if (!record || FINISHED.has(record.state)) return;
     record.progress = { ...record.progress, ...p };
     record.lastProgressAt = this.now();
+    // Waiting behind another editing call reads `queued` (never stalled); position 0 means it began.
+    if (typeof p.queuePosition === "number") {
+      if (p.queuePosition > 0) record.state = "queued";
+      else if (record.state === "queued") record.state = "running";
+    }
   }
 
   /** Records a confirmed cancel. The job keeps running until its answer arrives. */
