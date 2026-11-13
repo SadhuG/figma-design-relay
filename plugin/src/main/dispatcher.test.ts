@@ -99,6 +99,29 @@ test("UI mount requests recover file status after a missed startup broadcast", a
   });
 });
 
+test("plugin-status lists the running jobs, and the list empties when they finish", async () => {
+  messages.length = 0;
+  await api.ui.onmessage({ type: "request-ui-state" });
+  expect(messages.find((message) => message.type === "plugin-status")?.payload.runningJobs).toEqual(
+    []
+  );
+  messages.length = 0;
+  const requestId = "status-job-1";
+  const done = api.ui.onmessage({
+    type: "server-request",
+    payload: { type: "run_script", requestId, params: { code: "return 1;" } },
+  });
+  // The job is registered before the first await: the panel hears of it at once.
+  const during = messages.filter((message) => message.type === "plugin-status").at(-1);
+  expect(during?.payload.runningJobs).toEqual([
+    { requestId, type: "run_script", startedAt: expect.any(Number) },
+  ]);
+  await done;
+  const after = messages.filter((message) => message.type === "plugin-status").at(-1);
+  expect(after?.payload.runningJobs).toEqual([]);
+  api.currentPage = { selection: [] };
+});
+
 /** A FigJam text sublayer: characters only change once its font is loaded. */
 const textSublayer = (characters: string) => {
   const sublayer: any = {

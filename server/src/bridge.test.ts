@@ -5,6 +5,7 @@ import {
   Bridge,
   CANCEL_BUSY_MESSAGE,
   CANCEL_TIMEOUT_MS,
+  LOST_PENDING_RETENTION_MS,
   LOCAL_TOOLS,
   REQUEST_TIMEOUT_MS,
   connectionDecision,
@@ -2085,5 +2086,221 @@ describe("requestKey", () => {
     void run("1", undefined).catch(() => {});
     await second;
     expect(leader.getBridge().jobs.list("target")).toHaveLength(2);
+  });
+});
+
+describe("lost and re-attached jobs", () => {
+  const frameOf = (socket: WebSocket): Promise<BridgeRequest> =>
+    new Promise((resolve) =>
+      socket.once("message", (data) => resolve(JSON.parse(data.toString())))
+    );
+  const lostOf = (): Map<string, unknown> => (leader.getBridge() as any).lostPending;
+  const settled = () => new Promise((resolve) => setTimeout(resolve, 50));
+  const until = async (done: () => boolean) => {
+    while (!done()) await new Promise((resolve) => setTimeout(resolve, 5));
+  };
+
+  /** A run_script job on `fileKey`; its caller's rejection on a disconnect is swallowed. */
+  async function startJob(fileKey = "target"): Promise<{ target: WebSocket; id: string }> {
+    const target = await connect(fileKey);
+    const received = frameOf(target);
+    leader
+      .getBridge()
+      .sendWithParams("run_script", undefined, { code: "1" }, fileKey)
+      .catch(() => {});
+    const request = await received;
+    return { target, id: request.requestId };
+  }
+
+  async function closeAndWaitLost(target: WebSocket, id: string): Promise<void> {
+    target.close();
+    const job = await leader.getBridge().jobs.waitFor(id, 2000);
+    expect(job.state).toBe("lost");
+  }
+
+  const hello = (id: string) =>
+    JSON.stringify({
+      type: "relay-hello",
+      running: [{ requestId: id, type: "run_script", startedAt: Date.now() }],
+    });
+
+  const answer = (id: string, extra: Record<string, unknown>) =>
+    JSON.stringify({ type: "run_script", requestId: id, ...extra });
+
+  test("closing the socket marks its running jobs lost within one tick", async () => {
+    const { target, id } = await startJob();
+    target.close();
+    // Before the wait limit: the outcome is unknown, so it reads lost, never failed.
+    const job = await leader.getBridge().jobs.waitFor(id, 2000);
+    expect(job.state).toBe("lost");
+    expect(job.reason).toContain("Plugin disconnected");
+    expect(lostOf().has(id)).toBe(true);
+  });
+
+  test("a relay-hello sent during the rekey probe is not lost", async () => {
+    // The old socket never answers pings, so the probe runs its full 2 seconds.
+    const old = await connectSilent("fileKey=dup&fileName=A&session=s1&durable=1");
+    const bridge = leader.getBridge();
+    const result = bridge
+      .sendWithParams("run_script", undefined, { code: "1" }, "dup")
+      .catch(() => {});
+    await until(() => (bridge as any).pending.size > 0);
+    const id = [...(bridge as any).pending.keys()][0] as string;
+    const fresh = new WebSocket(
+      `ws://127.0.0.1:${leader.address()!.port}/ws?fileKey=dup&fileName=A&session=s2&durable=1`
+    );
+    sockets.push(fresh);
+    await new Promise<void>((resolve, reject) => {
+      fresh.once("open", resolve);
+      fresh.once("error", reject);
+    });
+    fresh.send(hello(id));
+    await new Promise<void>((resolve) => old.once("close", () => resolve()));
+    await settled();
+    // The hello reached the bridge after the probe: the job was handed to the new socket.
+    expect(bridge.jobs.get(id)!.state).toBe("running");
+    fresh.send(answer(id, { data: "after relaunch" }));
+    const job = await bridge.jobs.waitFor(id, 2000);
+    expect(job.state).toBe("done");
+    expect(job.response?.data).toBe("after relaunch");
+    await result;
+  }, 10_000);
+
+  test("relay-hello re-attaches a lost job and its late answer settles it", async () => {
+    const { target, id } = await startJob();
+    await closeAndWaitLost(target, id);
+    const next = await connect("target");
+    next.send(hello(id));
+    const bridge = leader.getBridge();
+    await until(() => bridge.jobs.get(id)!.state !== "lost");
+    const back = bridge.jobs.get(id)!;
+    expect(back.state).toBe("running");
+    expect(back.reason).toBeUndefined();
+    next.send(answer(id, { data: "late" }));
+    const job = await bridge.jobs.waitFor(id, 2000);
+    expect(job.state).toBe("done");
+    expect(job.response?.data).toBe("late");
+    expect(lostOf().has(id)).toBe(false);
+  });
+
+  test("a re-attached job's progress frames are recorded again", async () => {
+    const { target, id } = await startJob();
+    await closeAndWaitLost(target, id);
+    const next = await connect("target");
+    next.send(hello(id));
+    const bridge = leader.getBridge();
+    await until(() => bridge.jobs.get(id)!.state !== "lost");
+    next.send(JSON.stringify({ type: "relay-progress", jobId: id, progress: { done: 3 } }));
+    await until(() => bridge.jobs.get(id)!.progress !== undefined);
+    expect(bridge.jobs.get(id)!.progress).toEqual({ done: 3 });
+  });
+
+  test("re-attaching puts the hard ceiling back, counted from the job's start", async () => {
+    const { target, id } = await startJob();
+    await closeAndWaitLost(target, id);
+    const next = await connect("target");
+    const realSetTimeout = globalThis.setTimeout;
+    const handlers: Array<() => void> = [];
+    const spy = spyOn(globalThis, "setTimeout").mockImplementation(((
+      handler: () => void,
+      ms?: number,
+      ...rest: unknown[]
+    ) => {
+      if (ms !== undefined && ms > HARD_CEILING_MS - 60_000 && ms <= HARD_CEILING_MS) {
+        handlers.push(handler);
+        return 7 as unknown as ReturnType<typeof setTimeout>;
+      }
+      return (realSetTimeout as any)(handler, ms, ...rest);
+    }) as typeof setTimeout);
+    try {
+      next.send(hello(id));
+      const bridge = leader.getBridge();
+      await until(() => bridge.jobs.get(id)!.state !== "lost");
+      expect(handlers).toHaveLength(1);
+      handlers[0]();
+      const job = bridge.jobs.get(id)!;
+      expect(job.state).toBe("failed");
+      expect(job.reason).toContain("exceeded 15 minutes");
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  test("a flushed late response settles a lost job, with or without a hello", async () => {
+    const { target, id } = await startJob();
+    await closeAndWaitLost(target, id);
+    const next = await connect("target");
+    next.send(answer(id, { data: "flushed" }));
+    await until(() => leader.getBridge().jobs.get(id)!.state !== "lost");
+    const now = leader.getBridge().jobs.get(id)!;
+    expect(now.state).toBe("done");
+    expect(now.response?.data).toBe("flushed");
+  });
+
+  test("an answer from another file's socket does not settle a lost job", async () => {
+    const { target, id } = await startJob();
+    await closeAndWaitLost(target, id);
+    const stranger = await connect("other");
+    stranger.send(answer(id, { data: "forged" }));
+    await settled();
+    expect(leader.getBridge().jobs.get(id)!.state).toBe("lost");
+    expect(lostOf().has(id)).toBe(true);
+  });
+
+  test("a late cancel error settles a lost job as cancelled", async () => {
+    const { target, id } = await startJob();
+    leader.getBridge().jobs.requestCancel(id);
+    await closeAndWaitLost(target, id);
+    const next = await connect("target");
+    next.send(answer(id, { error: "Cancelled by request" }));
+    await until(() => leader.getBridge().jobs.get(id)!.state !== "lost");
+    expect(leader.getBridge().jobs.get(id)!.state).toBe("cancelled");
+  });
+
+  test("a hello for an unknown or finished job is ignored", async () => {
+    const { target, id } = await startJob();
+    target.send(answer(id, { data: "done already" }));
+    await leader.getBridge().jobs.waitFor(id, 2000);
+    await settled();
+    expect(leader.getBridge().jobs.get(id)!.state).toBe("done");
+    target.send(
+      JSON.stringify({
+        type: "relay-hello",
+        running: [
+          { requestId: "req-unknown", type: "run_script", startedAt: 1 },
+          { requestId: id, type: "run_script", startedAt: 1 },
+          "garbage",
+          { type: "run_script" },
+        ],
+      })
+    );
+    target.send(JSON.stringify({ type: "relay-hello", running: "nope" }));
+    await settled();
+    const bridge = leader.getBridge();
+    expect(bridge.jobs.get(id)!.state).toBe("done");
+    expect(bridge.jobs.get("req-unknown")).toBeUndefined();
+    // The socket is still served.
+    const frame = frameOf(target);
+    const next = bridge.sendWithParams("get_node", ["1:1"], undefined, "target");
+    const request = await frame;
+    target.send(JSON.stringify({ ...request, data: "ok" }));
+    expect((await next).data).toBe("ok");
+  });
+
+  test("a lost job's entry is dropped after five minutes", async () => {
+    await withManualTimers(
+      async (fire) => {
+        const { target, id } = await startJob();
+        await closeAndWaitLost(target, id);
+        expect(lostOf().has(id)).toBe(true);
+        fire(LOST_PENDING_RETENTION_MS);
+        expect(lostOf().has(id)).toBe(false);
+        const next = await connect("target");
+        next.send(answer(id, { data: "too late" }));
+        await settled();
+        expect(leader.getBridge().jobs.get(id)!.state).toBe("lost");
+      },
+      [LOST_PENDING_RETENTION_MS]
+    );
   });
 });

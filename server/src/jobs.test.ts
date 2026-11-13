@@ -116,6 +116,38 @@ describe("JobStore", () => {
     expect(got.reason).toBeUndefined();
   });
 
+  test("a lost job accepts a late settle, as done, failed or cancelled", () => {
+    const store = new JobStore({ now: clock().now });
+    store.create(input({ jobId: "a" }));
+    store.create(input({ jobId: "b" }));
+    store.create(input({ jobId: "c" }));
+    for (const id of ["a", "b", "c"]) store.fail(id, "lost", "gone");
+    store.settle("a", { type: "x", requestId: "a", data: 1 });
+    store.settle("b", { type: "x", requestId: "b", error: "boom" });
+    store.settle("c", { type: "x", requestId: "c", error: "stop" }, { cancelled: "stopped" });
+    expect(store.get("a")!.state).toBe("done");
+    expect(store.get("b")!.state).toBe("failed");
+    expect(store.get("c")!.state).toBe("cancelled");
+    expect(store.get("c")!.reason).toBe("stopped");
+  });
+
+  test("reattach brings a lost job back to running, and only a lost one", () => {
+    const c = clock();
+    const store = new JobStore({ now: c.now });
+    store.create(input({ jobId: "a" }));
+    store.create(input({ jobId: "b" }));
+    store.fail("a", "lost", "gone");
+    store.settle("b", { type: "x", requestId: "b", data: 1 });
+    expect(store.reattach("a")).toBe(true);
+    const a = store.get("a")!;
+    expect(a.state).toBe("running");
+    expect(a.finishedAt).toBeUndefined();
+    expect(a.reason).toBeUndefined();
+    expect(store.reattach("b")).toBe(false);
+    expect(store.reattach("nope")).toBe(false);
+    expect(store.get("b")!.state).toBe("done");
+  });
+
   test("requestCancel marks a running job without finishing it", () => {
     const c = clock();
     const store = new JobStore({ now: c.now });

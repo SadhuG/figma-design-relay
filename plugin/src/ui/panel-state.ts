@@ -391,3 +391,43 @@ export function sameNodes(a: readonly string[], b: readonly string[]): boolean {
 export function relayProgressFrame(jobId: string, progress: unknown): string {
   return JSON.stringify({ type: "relay-progress", jobId, progress });
 }
+
+/** The jobs the plugin is running, as its status reports them. */
+export interface RunningJob {
+  requestId: string;
+  type: string;
+  startedAt: number;
+}
+
+/**
+ * The frame a reconnected panel sends first: the jobs it is still running, so the relay can
+ * re-attach the ones it marked lost when the socket dropped.
+ */
+export function relayHelloFrame(running: readonly RunningJob[]): string {
+  return JSON.stringify({ type: "relay-hello", running });
+}
+
+const UNDELIVERED_LIMIT = 20;
+const UNDELIVERED_MS = 300_000;
+
+/**
+ * Responses that finished while the socket was down: up to 20, for 5 minutes. The panel sends
+ * them after its hello on the next connection, so a job's late answer still settles it.
+ */
+export class UndeliveredResponses {
+  private items: Array<{ frame: string; at: number }> = [];
+
+  add(frame: string, now: number): void {
+    this.items.push({ frame, at: now });
+    if (this.items.length > UNDELIVERED_LIMIT) {
+      this.items.splice(0, this.items.length - UNDELIVERED_LIMIT);
+    }
+  }
+
+  /** The frames still fresh at `now`, oldest first; the buffer is emptied. */
+  take(now: number): string[] {
+    const fresh = this.items.filter((item) => now - item.at <= UNDELIVERED_MS);
+    this.items = [];
+    return fresh.map((item) => item.frame);
+  }
+}

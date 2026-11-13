@@ -225,7 +225,9 @@ export class JobStore {
     how: { cancelled?: string; note?: string } = {}
   ): void {
     const record = this.jobs.get(jobId);
-    if (!record || FINISHED.has(record.state)) return;
+    // A lost job's outcome was unknown, so the plugin's late answer may still settle it.
+    if (!record || (FINISHED.has(record.state) && record.state !== "lost")) return;
+    delete record.reason; // A lost job's disconnect reason no longer applies.
     if (how.cancelled !== undefined) {
       record.state = "cancelled";
       record.reason = how.cancelled;
@@ -236,6 +238,19 @@ export class JobStore {
     record.response = resp;
     record.finishedAt = this.now();
     this.wake(record);
+  }
+
+  /**
+   * A `lost` job whose plugin says it is still running it goes back to `running`. Anything else
+   * (unknown, finished, cancelled, expired) is left alone; returns whether it was re-attached.
+   */
+  reattach(jobId: string): boolean {
+    const record = this.jobs.get(jobId);
+    if (!record || record.state !== "lost") return false;
+    record.state = "running";
+    delete record.finishedAt;
+    delete record.reason;
+    return true;
   }
 
   fail(jobId: string, state: "failed" | "cancelled" | "lost", reason: string): void {

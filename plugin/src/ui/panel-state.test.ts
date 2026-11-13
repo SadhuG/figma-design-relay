@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import {
   relayProgressFrame,
+  relayHelloFrame,
+  UndeliveredResponses,
   ActivityLog,
   agentDisplayName,
   agentTooltip,
@@ -241,5 +243,42 @@ describe("relayProgressFrame", () => {
       progress: { done: 2, total: 4 },
     });
     expect(Object.keys(frame)).not.toContain("requestId");
+  });
+});
+
+describe("relayHelloFrame", () => {
+  test("lists the running jobs by request id", () => {
+    const running = [{ requestId: "req-1", type: "run_script", startedAt: 5 }];
+    expect(JSON.parse(relayHelloFrame(running))).toEqual({ type: "relay-hello", running });
+  });
+
+  test("an empty list is still a hello", () => {
+    expect(JSON.parse(relayHelloFrame([]))).toEqual({ type: "relay-hello", running: [] });
+  });
+});
+
+describe("UndeliveredResponses", () => {
+  test("hands back what it kept, oldest first, once", () => {
+    const kept = new UndeliveredResponses();
+    kept.add("a", 0);
+    kept.add("b", 1);
+    expect(kept.take(2)).toEqual(["a", "b"]);
+    expect(kept.take(3)).toEqual([]);
+  });
+
+  test("keeps at most 20, dropping the oldest", () => {
+    const kept = new UndeliveredResponses();
+    for (let i = 0; i < 25; i++) kept.add(`r${i}`, i);
+    const out = kept.take(30);
+    expect(out).toHaveLength(20);
+    expect(out[0]).toBe("r5");
+    expect(out[19]).toBe("r24");
+  });
+
+  test("drops a response after five minutes", () => {
+    const kept = new UndeliveredResponses();
+    kept.add("old", 0);
+    kept.add("new", 200_000);
+    expect(kept.take(300_001)).toEqual(["new"]);
   });
 });

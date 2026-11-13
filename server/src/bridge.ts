@@ -37,13 +37,22 @@ export function timeoutMessage(requestType: string, requestId: string): string {
 
 interface PendingRequest {
   resolve: (resp: BridgeResponse) => void;
-  reject: (err: Error) => void;
+  /** `state` is how a tracked job ends; it defaults to failed before an answer, lost after. */
+  reject: (err: Error, state?: "failed" | "lost") => void;
   timeout: ReturnType<typeof setTimeout>;
   /** A tracked call's hard-ceiling timer; it outlives the wait limit. */
   ceiling?: ReturnType<typeof setTimeout>;
   /** A tracked call's way to move its ceiling check to `ms` from now. */
   rescheduleCeiling?: (ms: number) => void;
   ws: WebSocket;
+  /** The file the request went to: a lost job's answer must come from the same file. */
+  fileKey: string;
+}
+
+/** A tracked job's request kept after its socket closed, so a late answer can still settle it. */
+interface LostPending {
+  pending: PendingRequest;
+  timer: ReturnType<typeof setTimeout>;
 }
 
 interface ConnectionEntry {
@@ -86,6 +95,12 @@ export function connectionDecision(
   if (existing.session === session || !existing.isAlive) return "replace";
   return "rekey";
 }
+
+/** How long a lost job's pending entry stays findable: the panel's buffer holds answers as long. */
+export const LOST_PENDING_RETENTION_MS = 300_000;
+
+/** The most frames held for a newcomer while the rekey probe runs. */
+const HELD_FRAME_LIMIT = 50;
 
 /** How long a possible duplicate's existing socket gets to answer before it counts as dead. */
 export const REKEY_PROBE_MS = 2000;
@@ -216,6 +231,8 @@ export class Bridge {
   private wss: WebSocketServer;
   private connections = new Map<string, ConnectionEntry>();
   private pending = new Map<string, PendingRequest>();
+  /** Tracked jobs whose socket closed: the file's next socket may still answer them. */
+  private lostPending = new Map<string, LostPending>();
   /**
    * Jobs a cancel was sent for and not yet confirmed (or not confirmed in time). A script that
    * answers "Cancelled by request" meanwhile still ends as cancelled.
@@ -319,6 +336,12 @@ export class Bridge {
       // is held, unlisted, while the old socket answers or times out.
       const old = existing!;
       ws.on("error", () => {});
+      // The newcomer may speak first (relay-hello): keep its frames until it has a listener.
+      const held: unknown[] = [];
+      const hold = (data: unknown) => {
+        if (held.length < HELD_FRAME_LIMIT) held.push(data);
+      };
+      ws.on("message", hold);
       void probeAlive(old.ws, REKEY_PROBE_MS).then((alive) => {
         if (!alive) {
           // The old socket is dead, whether or not the newcomer is still here to take its key.
@@ -336,7 +359,9 @@ export class Bridge {
           return;
         }
         // The newcomer is a relaunch and keeps the key.
+        ws.off("message", hold);
         this.handleConnection(ws, fileKey, fileName, editorType, wantsStatus, versions);
+        for (const data of held) ws.emit("message", data as never, false);
       });
       return;
     }
@@ -374,7 +399,15 @@ export class Bridge {
           typeof parsed === "object" &&
           (parsed as { type?: unknown }).type === "relay-progress"
         ) {
-          this.handleProgress(ws, parsed as { jobId?: unknown; progress?: unknown });
+          this.handleProgress(ws, fileKey, parsed as { jobId?: unknown; progress?: unknown });
+          return;
+        }
+        if (
+          parsed &&
+          typeof parsed === "object" &&
+          (parsed as { type?: unknown }).type === "relay-hello"
+        ) {
+          this.handleHello(ws, fileKey, (parsed as { running?: unknown }).running);
           return;
         }
         const resp = parsed as BridgeResponse;
@@ -396,6 +429,16 @@ export class Bridge {
             resp.error = `${resp.error} ${OLD_PLUGIN_ADVICE}`;
           }
           pending.resolve(resp);
+          return;
+        }
+        // A lost job's answer, from the same file's new socket (or a flush after reconnecting).
+        const lost = this.lostPending.get(resp.requestId);
+        if (lost && lost.pending.fileKey === fileKey) {
+          this.dropLost(resp.requestId);
+          if (resp.error?.includes(UNKNOWN_REQUEST) && !resp.error.includes(OLD_PLUGIN_ADVICE)) {
+            resp.error = `${resp.error} ${OLD_PLUGIN_ADVICE}`;
+          }
+          lost.pending.resolve(resp);
         }
       } catch {
         console.error("Invalid response from plugin");
@@ -426,11 +469,18 @@ export class Bridge {
    * id rides as `jobId`, never `requestId`, so an older leader can't take the frame for an
    * answer. A frame with nothing usable in it neither records nor extends anything.
    */
-  private handleProgress(ws: WebSocket, frame: { jobId?: unknown; progress?: unknown }): void {
+  private handleProgress(
+    ws: WebSocket,
+    fileKey: string,
+    frame: { jobId?: unknown; progress?: unknown }
+  ): void {
     const { jobId, progress } = frame;
     if (typeof jobId !== "string" || !progress || typeof progress !== "object") return;
-    const pending = this.pending.get(jobId);
-    if (!pending || pending.ws !== ws) return;
+    const live = this.pending.get(jobId);
+    // A re-attached job's entry is kept apart: its file's new socket may report it.
+    const kept = this.lostPending.get(jobId)?.pending;
+    const pending = live ?? (kept?.fileKey === fileKey ? kept : undefined);
+    if (!pending || (live && live.ws !== ws)) return;
     const p = progress as Record<string, unknown>;
     const finite = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
     const update = {
@@ -461,7 +511,58 @@ export class Bridge {
         clearTimeout(p.timeout);
         clearTimeout(p.ceiling);
         this.pending.delete(id);
-        p.reject(new Error(reason));
+        // The outcome is unknown, so a tracked job reads `lost`, never `failed`.
+        p.reject(new Error(reason), "lost");
+        // Its entry stays findable: the file's next socket may still deliver the answer.
+        if (p.rescheduleCeiling) this.keepLost(id, p);
+      }
+    }
+  }
+
+  /** Keep a tracked job's request for LOST_PENDING_RETENTION_MS after its socket closed. */
+  private keepLost(id: string, pending: PendingRequest): void {
+    this.dropLost(id);
+    const timer = setTimeout(() => {
+      this.lostPending.delete(id);
+      this.cancelsSent.delete(id);
+    }, LOST_PENDING_RETENTION_MS);
+    timer.unref?.();
+    this.lostPending.set(id, { pending, timer });
+  }
+
+  private dropLost(id: string): void {
+    const kept = this.lostPending.get(id);
+    if (!kept) return;
+    clearTimeout(kept.timer);
+    clearTimeout(kept.pending.ceiling);
+    this.lostPending.delete(id);
+  }
+
+  /**
+   * A `relay-hello` frame: the plugin lists the jobs it is still running. Each one this relay
+   * knows as `lost` goes back to `running`, with its ceiling restarted; a job still pending on
+   * the file's previous socket (its close not yet seen) moves to this socket. Unknown,
+   * finished, cancelled and expired ids are ignored.
+   */
+  private handleHello(ws: WebSocket, fileKey: string, running: unknown): void {
+    if (!Array.isArray(running)) return;
+    for (const item of running) {
+      const id = (item as { requestId?: unknown } | null)?.requestId;
+      if (typeof id !== "string") continue;
+      const live = this.pending.get(id);
+      if (live) {
+        if (live.fileKey === fileKey) live.ws = ws;
+        continue;
+      }
+      const kept = this.lostPending.get(id);
+      if (!kept || kept.pending.fileKey !== fileKey || !this.jobs.reattach(id)) continue;
+      const job = this.jobs.get(id);
+      // The ceiling follows the usual rules, from when the job began to run.
+      if (job) {
+        const from = job.ranFrom ?? job.startedAt ?? job.createdAt;
+        kept.pending.rescheduleCeiling?.(
+          Math.min(from + HARD_CEILING_MS, job.createdAt + ABSOLUTE_CEILING_MS) - Date.now()
+        );
       }
     }
   }
@@ -657,7 +758,8 @@ export class Bridge {
       const now = this.jobs.get(jobId);
       // A file that disconnected has already failed its jobs as lost: say so.
       if (now && FINISHED_STATES.has(now.state)) {
-        this.cancelsSent.delete(jobId);
+        // A lost job may still be cancelled by its late answer: keep the cancel on record.
+        if (now.state !== "lost") this.cancelsSent.delete(jobId);
         return answer(now.state, now.reason ?? `Job ${jobId} already ${now.state}.`);
       }
       // The plugin reads the cancel once the script yields: it is queued, not lost.
@@ -877,10 +979,11 @@ ${notice}`);
         answered = true;
         resolveLogged(resp);
       };
-      const reject = (err: Error): void => {
+      const reject = (err: Error, state?: "failed" | "lost"): void => {
         if (tracked) {
-          this.cancelsSent.delete(requestId);
-          this.jobs.fail(requestId, answered ? "lost" : "failed", err.message);
+          // A job lost with its socket may still be cancelled by its late answer.
+          if (state !== "lost") this.cancelsSent.delete(requestId);
+          this.jobs.fail(requestId, state ?? (answered ? "lost" : "failed"), err.message);
         }
         if (answered) return;
         answered = true;
@@ -938,7 +1041,13 @@ ${notice}`);
         tracked ? this.waitLimitMs : (timeoutMs ?? REQUEST_TIMEOUT_MS)
       );
 
-      const entryPending: PendingRequest = { resolve, reject, timeout, ws: conn };
+      const entryPending: PendingRequest = {
+        resolve,
+        reject,
+        timeout,
+        ws: conn,
+        fileKey: entry.fileKey,
+      };
       if (tracked) {
         // The job fails at 15 minutes from its start, or, while it keeps reporting progress, once
         // that has been quiet for the stall window. Nothing runs past ABSOLUTE_CEILING_MS.
@@ -973,6 +1082,7 @@ ${notice}`);
             return;
           }
           this.pending.delete(requestId);
+          this.dropLost(requestId);
           this.cancelsSent.delete(requestId);
           this.jobs.fail(
             requestId,
@@ -1035,6 +1145,7 @@ ${notice}`);
       reject(new Error("Bridge closed"));
     }
     this.pending.clear();
+    for (const id of [...this.lostPending.keys()]) this.dropLost(id);
 
     for (const [, entry] of this.connections) {
       entry.ws.close();

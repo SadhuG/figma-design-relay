@@ -21,7 +21,10 @@ import {
   chipState,
   buildLabel,
   relayAddress,
+  relayHelloFrame,
   relayProgressFrame,
+  UndeliveredResponses,
+  type RunningJob,
   relaySocketUrl,
   relayPort,
   relayRowText,
@@ -95,6 +98,8 @@ type PluginStatus = {
   selectionCount: number;
   /** The selection's node ids, to tell whether it is still what an agent just read. */
   selectionIds?: string[];
+  /** The tracked jobs this plugin is running now, listed in the hello after a reconnect. */
+  runningJobs?: RunningJob[];
 };
 
 /** The relay found another live copy of this file under our key and closed this socket. */
@@ -197,6 +202,10 @@ export default function App() {
     selectionCount: 0,
   });
   const socketRef = useRef<WebSocket | null>(null);
+  /** The jobs running in the plugin, as of its last status. */
+  const runningJobs = useRef<RunningJob[]>([]);
+  /** Answers that finished while the socket was down; sent after the next hello. */
+  const undelivered = useRef(new UndeliveredResponses());
   const reconnectTimer = useRef<number | null>(null);
   /** Gives up on a handshake that neither opens nor fails within CONNECT_TIMEOUT_MS. */
   const connectTimer = useRef<number | null>(null);
@@ -310,6 +319,9 @@ export default function App() {
       if (!msg) return;
 
       if (msg.type === "plugin-status") {
+        runningJobs.current = Array.isArray(msg.payload?.runningJobs)
+          ? msg.payload.runningJobs
+          : [];
         setStatus(msg.payload);
         return;
       }
@@ -357,10 +369,13 @@ export default function App() {
       progress.current.finish(msg.requestId);
       bumpActivity();
 
+      const frame = JSON.stringify(msg);
       if (!socketRef.current || socketRef.current.readyState !== WebSocket.OPEN) {
+        // The relay may still be waiting for this (a job that outlived the socket): keep it.
+        undelivered.current.add(frame, Date.now());
         return;
       }
-      socketRef.current.send(JSON.stringify(msg));
+      socketRef.current.send(frame);
     };
 
     window.addEventListener("message", handleMessage);
@@ -445,6 +460,10 @@ export default function App() {
         retryDeadline.current = null;
         setRetryInSeconds(null);
         setConnected(true);
+        // First the hello, so the relay re-attaches jobs it marked lost; then the answers that
+        // finished meanwhile. The bridge holds these frames while it probes a duplicate key.
+        ws.send(relayHelloFrame(runningJobs.current));
+        for (const frame of undelivered.current.take(Date.now())) ws.send(frame);
         parent.postMessage({ pluginMessage: { type: "ui-ready" } }, "*");
       };
 

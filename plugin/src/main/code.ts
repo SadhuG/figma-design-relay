@@ -193,6 +193,8 @@ const sendStatus = () => {
       selectionCount: figma.currentPage.selection.length,
       /** Lets the panel tell whether the selection is still the one an agent just read. */
       selectionIds: figma.currentPage.selection.map((node) => node.id),
+      /** The tracked jobs running now: the panel lists them in its hello after a reconnect. */
+      runningJobs: pluginJobs.running(),
     },
   });
 };
@@ -2843,6 +2845,7 @@ figma.ui.onmessage = async (message) => {
     const token = TRACKED_TOOLS.has(request.type)
       ? pluginJobs.start(request.requestId, request.type)
       : undefined;
+    if (token) sendStatus();
     let response: PluginResponse;
     try {
       response = await editQueue.run(request.requestId, request.type, () =>
@@ -2862,6 +2865,9 @@ figma.ui.onmessage = async (message) => {
     } finally {
       pluginJobs.finish(request.requestId);
     }
+    // Posted after the finish and before the response, so the panel's list never names a job
+    // whose answer it already holds.
+    if (token) sendStatus();
     try {
       figma.ui.postMessage(response);
     } catch (err) {
