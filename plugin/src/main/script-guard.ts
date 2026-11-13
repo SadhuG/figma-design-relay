@@ -35,10 +35,11 @@ const isPlainNamespace = (value: object): boolean => {
  * Wraps the `figma` global so every property access throws once `token` is
  * cancelled, which stops a script at its next Figma call.
  *
- * The guard only stops the next access **through** `figma` (or a namespace
- * reached through it). A method bound earlier (`const create = figma.createFrame`)
- * and a node obtained earlier keep working after a cancel; they are the real
- * objects, not guarded.
+ * The guard stops the next access **through** `figma` (or a namespace reached
+ * through it), and the next call of a method read from them, even one pulled
+ * off before the cancel (`const { createFrame } = figma`). A node obtained
+ * earlier keeps working after a cancel: nodes are the real objects, not
+ * guarded, so property writes on them continue until the next `figma` call.
  *
  * The Proxy's own target is an empty object: `figma` has non-configurable,
  * non-writable properties, and Proxy invariants forbid returning a wrapped
@@ -85,7 +86,11 @@ export const guardFigma = <T extends object>(target: T, token: CancelToken): T =
       }
       let wrapper = owned.get(fn);
       if (!wrapper) {
-        wrapper = (...args: unknown[]) => fn.apply(real, args.map(unwrapArg));
+        // Checked on the call too, so a method pulled off `figma` before a cancel stops after it.
+        wrapper = (...args: unknown[]) => {
+          check();
+          return fn.apply(real, args.map(unwrapArg));
+        };
         owned.set(fn, wrapper);
       }
       return wrapper;

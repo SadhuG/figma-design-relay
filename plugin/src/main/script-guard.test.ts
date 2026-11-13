@@ -243,12 +243,15 @@ describe("guardFigma", () => {
     expect(seen[0]![2]).toBe(4);
   });
 
-  test("a method bound before cancel still works afterwards", () => {
+  test("a method pulled off figma before cancel throws when called afterwards", async () => {
     const token: CancelToken = { cancelled: false };
     const guarded = guardFigma(makeFigma(), token);
-    const getOwn = guarded.getOwn;
-    token.cancelled = true;
+    const { getOwn } = guarded;
+    const getVars = guarded.variables.getLocalVariablesAsync;
     expect(getOwn()).toBe("x");
+    token.cancelled = true;
+    expect(() => getOwn()).toThrow("Cancelled by request");
+    expect(() => getVars()).toThrow("Cancelled by request");
   });
 
   test("a node obtained before cancel still works afterwards", () => {
