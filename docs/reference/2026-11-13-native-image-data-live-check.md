@@ -3,7 +3,7 @@
 ## Candidate and setup
 
 - Candidate: `dba99db31c8dd3ce571d85d23a74ab9a45ea16cb`.
-- Authorized starting HEAD: `5fbf2c3b998ee26dd7a7159ae104f0063ed57e30` (run 1 documentation only).
+- Authorized starting HEAD: `65ceb84084ae61433ccd44fc30f1c2b6029e7a69` (documentation-only commits; authorized for run 3).
 - Server and plugin builds: PASS.
 - SHA-256 plugin/dist/code.js: `DAA3954862649AA9A2D2F1296CEC6C9A17B2D6E77C90F946231A77C84AFA8FD2`.
 - SHA-256 plugin/dist/index.html: `AAC5608554D4A9993A84552318923F0C278BA99C3E6276E7D6A25F668937683C`.
@@ -11,9 +11,11 @@
 - All four tabs authorized. Screen and DS identified as Figma Design through UI; active second Untitled identified as FigJam. First Untitled editor identification pending below. No editor types confirmed through list_files.
 - Candidate Dev plugin absent from Development menu. Menu contained stable relay and Dev releases port 1996. Import manifest picker opened, but two set_value attempts returned `element 232 is not available in cached app state for Figma.exe`. Picker dismissed. No candidate plugin launched; list_files returned []. No layers created or edited. Initial/final get_document layer-count check unavailable.
 
+Run 3: IMPORT_FAILED. Plugin build passed. Set-Clipboard supplied the requested manifest path. Opened Menu > Plugins; clicking Development (element 875) failed with `point (1076, 412) is outside window bounds { originX: 0, originY: 0, width: 912, height: 610 }`. File picker never opened, so Alt+N / Ctrl+V / Enter could not be performed. Stopped without another import method or settings changes. Menu dismissed; no document edits. No leader or temporary folders created in run 3. list_files editor types unavailable; initial/final layer counts unavailable.
+
 ## Results
 
-Overall: BLOCKED. Server cases executed; live document checks remain unverified. No source changes or code defect established.
+Overall: BLOCKED (run 3 import attempt failed; no remaining cases executed). Server cases executed; live document checks remain unverified. No source changes or code defect established.
 
 ### Case 1 — PASS
 
@@ -25,6 +27,8 @@ Crop returned 1200×800; crop plus maxSidePx 600 returned 600×400.
 
 ### Case 3 — BLOCKED
 
+Run 3: BLOCKED by import failure; no new case execution.
+
 Image transform succeeded: 7700×5190 (39,963,000 pixels) → 7000×4718 WebP, 106,828 bytes, 13,771 ms including follower startup. Highest sampled Node working set: 2,424,909,824 bytes. Get-Process sampled every second. Plugin-connected responsiveness and file retention were not verified; no candidate plugin connected. Helper identity not independently established.
 
 ### Case 4 — PASS
@@ -33,6 +37,8 @@ Refused 9000×5000 (45 million pixels), naming 40 million limit; 728 ms includin
 
 ### Case 5 — BLOCKED
 
+Run 3: BLOCKED by import failure; no new case execution.
+
 Public Wikimedia JPEG request refused HTTP 403 Too many requests. GIF resize correctly refused with convert-to-PNG instruction; info returned 1×1 gif without image block. URL dimensions unverified.
 
 ### Case 6 — PASS
@@ -40,6 +46,8 @@ Public Wikimedia JPEG request refused HTTP 403 Too many requests. GIF resize cor
 Inside output write succeeded (100×67 PNG). Repeat refused naming output.path and next step. Parent traversal refused; outside file existence checked false.
 
 ### Case 7 — BLOCKED
+
+Run 3: BLOCKED by import failure; no new case execution.
 
 No files connected during successful image calls, establishing server independence, but explicit close-all/relaunch-design sequence could not be executed because candidate plugin import failed.
 
@@ -51,13 +59,19 @@ Normal git worktree remove refused: `fatal: 'C:\Users\sadhu\AppData\Local\Temp\r
 
 ### Case 9 — BLOCKED
 
+Run 3: BLOCKED by import failure; no new case execution.
+
 No candidate-connected design file; reply lengths, ratio, nesting and unknown-field notice unverified.
 
 ### Case 10 — BLOCKED
 
+Run 3: BLOCKED by import failure; no new case execution.
+
 No candidate-connected design file; empty-selection response unverified.
 
 ### Case 11 — BLOCKED
+
+Run 3: BLOCKED by import failure; no new case execution.
 
 No candidate-connected node; follower fields keys unverified.
 
