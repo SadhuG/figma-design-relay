@@ -1,0 +1,230 @@
+import type { BridgeResponse } from "./types.js";
+
+export type JobState =
+  "queued" | "running" | "stalled" | "done" | "failed" | "cancelled" | "lost" | "expired";
+
+export interface JobProgress {
+  done?: number;
+  total?: number;
+  percent?: number;
+  note?: string;
+  queuePosition?: number;
+}
+
+export interface JobRecord {
+  jobId: string;
+  tool: string;
+  fileKey: string;
+  fileName: string;
+  agent?: string;
+  requestKey?: string;
+  paramsHash: string;
+  preview: string;
+  state: JobState;
+  createdAt: number;
+  startedAt?: number;
+  finishedAt?: number;
+  lastProgressAt?: number;
+  progress?: JobProgress;
+  response?: BridgeResponse;
+  reason?: string;
+}
+
+export type JobSummary = Pick<
+  JobRecord,
+  "jobId" | "tool" | "state" | "createdAt" | "finishedAt" | "preview"
+>;
+
+/** Tools that can outlive one MCP call and so run as jobs. */
+export const JOB_TRACKED_TOOLS: ReadonlySet<string> = new Set([
+  "run_script",
+  "import_html_layers",
+  "render_diagram",
+  "search_design_system",
+]);
+
+export const WAIT_LIMIT_MS = 170_000;
+export const HARD_CEILING_MS = 900_000;
+export const STALL_MS = 120_000;
+export const RETENTION_MS = 1_800_000;
+export const PER_FILE_LIMIT = 100;
+
+const PREVIEW_LENGTH = 120;
+
+/** The first 120 characters of a script's code; the tool name for other tools. */
+export function jobPreview(tool: string, params: unknown): string {
+  if (tool === "run_script" && params && typeof params === "object") {
+    const code = (params as { code?: unknown }).code;
+    if (typeof code === "string" && code.length > 0) {
+      return code.slice(0, PREVIEW_LENGTH);
+    }
+  }
+  return tool;
+}
+
+const FINISHED: ReadonlySet<JobState> = new Set(["done", "failed", "cancelled", "lost", "expired"]);
+
+interface Waiter {
+  resolve: (record: JobRecord) => void;
+  timer: ReturnType<typeof setTimeout>;
+}
+
+export class JobStore {
+  private readonly jobs = new Map<string, JobRecord>();
+  private readonly waiters = new Map<string, Set<Waiter>>();
+  private readonly now: () => number;
+  private readonly retentionMs: number;
+  private readonly perFileLimit: number;
+
+  constructor(
+    opts: {
+      now?: () => number;
+      retentionMs?: number;
+      perFileLimit?: number;
+    } = {}
+  ) {
+    this.now = opts.now ?? Date.now;
+    this.retentionMs = opts.retentionMs ?? RETENTION_MS;
+    this.perFileLimit = opts.perFileLimit ?? PER_FILE_LIMIT;
+  }
+
+  create(input: Omit<JobRecord, "state" | "createdAt">): JobRecord {
+    const t = this.now();
+    const record: JobRecord = {
+      ...input,
+      state: "running",
+      createdAt: t,
+      startedAt: input.startedAt ?? t,
+    };
+    this.jobs.set(record.jobId, record);
+    this.enforceLimit(record.fileKey);
+    return this.view(record);
+  }
+
+  get(jobId: string): JobRecord | undefined {
+    const record = this.jobs.get(jobId);
+    return record ? this.view(record) : undefined;
+  }
+
+  findByKey(fileKey: string, requestKey: string): JobRecord | undefined {
+    for (const record of this.jobs.values()) {
+      if (record.fileKey === fileKey && record.requestKey === requestKey) {
+        return this.view(record);
+      }
+    }
+    return undefined;
+  }
+
+  list(fileKey?: string): JobSummary[] {
+    const out: JobSummary[] = [];
+    for (const record of this.jobs.values()) {
+      if (fileKey !== undefined && record.fileKey !== fileKey) continue;
+      const v = this.view(record);
+      const summary: JobSummary = {
+        jobId: v.jobId,
+        tool: v.tool,
+        state: v.state,
+        createdAt: v.createdAt,
+        preview: v.preview,
+      };
+      if (v.finishedAt !== undefined) summary.finishedAt = v.finishedAt;
+      out.push(summary);
+    }
+    return out;
+  }
+
+  progress(jobId: string, p: JobProgress): void {
+    const record = this.jobs.get(jobId);
+    if (!record || FINISHED.has(record.state)) return;
+    record.progress = { ...record.progress, ...p };
+    record.lastProgressAt = this.now();
+  }
+
+  settle(jobId: string, resp: BridgeResponse): void {
+    const record = this.jobs.get(jobId);
+    if (!record || FINISHED.has(record.state)) return;
+    record.state = typeof resp.error === "string" ? "failed" : "done";
+    record.response = resp;
+    record.finishedAt = this.now();
+    this.wake(record);
+  }
+
+  fail(jobId: string, state: "failed" | "cancelled" | "lost", reason: string): void {
+    const record = this.jobs.get(jobId);
+    if (!record || FINISHED.has(record.state)) return;
+    record.state = state;
+    record.reason = reason;
+    record.finishedAt = this.now();
+    this.wake(record);
+  }
+
+  /** Resolves when the job finishes, or with its current record after `ms`. */
+  waitFor(jobId: string, ms: number): Promise<JobRecord> {
+    const record = this.jobs.get(jobId);
+    if (!record) {
+      return Promise.reject(new Error(`Unknown job ${jobId}`));
+    }
+    if (FINISHED.has(record.state)) return Promise.resolve(this.view(record));
+    return new Promise<JobRecord>((resolve) => {
+      const waiter: Waiter = {
+        resolve,
+        timer: setTimeout(() => {
+          this.waiters.get(jobId)?.delete(waiter);
+          const current = this.jobs.get(jobId);
+          resolve(current ? this.view(current) : this.view(record));
+        }, ms),
+      };
+      let set = this.waiters.get(jobId);
+      if (!set) {
+        set = new Set();
+        this.waiters.set(jobId, set);
+      }
+      set.add(waiter);
+    });
+  }
+
+  /** Turns finished jobs older than the retention window into tombstones. */
+  sweep(): void {
+    const t = this.now();
+    for (const record of this.jobs.values()) {
+      if (record.state === "expired" || !FINISHED.has(record.state)) continue;
+      if (t - (record.finishedAt ?? record.createdAt) < this.retentionMs) {
+        continue;
+      }
+      record.state = "expired";
+      delete record.response;
+      delete record.progress;
+    }
+  }
+
+  private wake(record: JobRecord): void {
+    const set = this.waiters.get(record.jobId);
+    if (!set) return;
+    this.waiters.delete(record.jobId);
+    for (const waiter of set) {
+      clearTimeout(waiter.timer);
+      waiter.resolve(this.view(record));
+    }
+  }
+
+  private enforceLimit(fileKey: string): void {
+    const ids: string[] = [];
+    for (const record of this.jobs.values()) {
+      if (record.fileKey === fileKey) ids.push(record.jobId);
+    }
+    // Map iterates in insertion order, so the oldest come first.
+    for (const id of ids.slice(0, Math.max(0, ids.length - this.perFileLimit))) {
+      this.jobs.delete(id);
+    }
+  }
+
+  /** A copy whose state reads `stalled` for a running job with no recent progress. */
+  private view(record: JobRecord): JobRecord {
+    const copy = { ...record };
+    if (copy.state === "running") {
+      const last = copy.lastProgressAt ?? copy.startedAt ?? copy.createdAt;
+      if (this.now() - last >= STALL_MS) copy.state = "stalled";
+    }
+    return copy;
+  }
+}

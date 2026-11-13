@@ -1,0 +1,227 @@
+import { describe, expect, test } from "bun:test";
+import {
+  HARD_CEILING_MS,
+  JOB_TRACKED_TOOLS,
+  JobStore,
+  PER_FILE_LIMIT,
+  RETENTION_MS,
+  STALL_MS,
+  WAIT_LIMIT_MS,
+  jobPreview,
+  type JobRecord,
+} from "./jobs.js";
+
+function clock(start = 1_000_000) {
+  let t = start;
+  return {
+    now: () => t,
+    advance: (ms: number) => {
+      t += ms;
+    },
+  };
+}
+
+let seq = 0;
+function input(over: Partial<Omit<JobRecord, "state" | "createdAt">> = {}) {
+  seq += 1;
+  return {
+    jobId: `job-${seq}`,
+    tool: "run_script",
+    fileKey: "file-a",
+    fileName: "A",
+    paramsHash: `h${seq}`,
+    preview: "code",
+    ...over,
+  };
+}
+
+describe("constants", () => {
+  test("values", () => {
+    expect(WAIT_LIMIT_MS).toBe(170_000);
+    expect(HARD_CEILING_MS).toBe(900_000);
+    expect(STALL_MS).toBe(120_000);
+    expect(RETENTION_MS).toBe(1_800_000);
+    expect(PER_FILE_LIMIT).toBe(100);
+    expect([...JOB_TRACKED_TOOLS].sort()).toEqual([
+      "import_html_layers",
+      "render_diagram",
+      "run_script",
+      "search_design_system",
+    ]);
+  });
+});
+
+describe("JobStore", () => {
+  test("create then settle reaches done with the response", () => {
+    const store = new JobStore({ now: clock().now });
+    const job = store.create(input({ jobId: "j1" }));
+    expect(job.state).toBe("running");
+    store.settle("j1", { type: "x", requestId: "r", data: 1 });
+    const got = store.get("j1")!;
+    expect(got.state).toBe("done");
+    expect(got.response?.data).toBe(1);
+    expect(got.finishedAt).toBeDefined();
+  });
+
+  test("error response settles failed", () => {
+    const store = new JobStore({ now: clock().now });
+    store.create(input({ jobId: "j1" }));
+    store.settle("j1", { type: "x", requestId: "r", error: "boom" });
+    expect(store.get("j1")!.state).toBe("failed");
+    expect(store.get("j1")!.response?.error).toBe("boom");
+  });
+
+  test("settle and fail on a finished job are no-ops", () => {
+    const store = new JobStore({ now: clock().now });
+    store.create(input({ jobId: "j1" }));
+    store.settle("j1", { type: "x", requestId: "r", data: 1 });
+    store.settle("j1", { type: "x", requestId: "r", error: "late" });
+    store.fail("j1", "lost", "gone");
+    const got = store.get("j1")!;
+    expect(got.state).toBe("done");
+    expect(got.response?.error).toBeUndefined();
+    expect(got.reason).toBeUndefined();
+  });
+
+  test("fail records state and reason", () => {
+    const store = new JobStore({ now: clock().now });
+    store.create(input({ jobId: "j1" }));
+    store.fail("j1", "cancelled", "user stopped it");
+    expect(store.get("j1")!.state).toBe("cancelled");
+    expect(store.get("j1")!.reason).toBe("user stopped it");
+    expect(store.get("j1")!.finishedAt).toBeDefined();
+  });
+
+  test("stalled after 120 s without progress", () => {
+    const c = clock();
+    const store = new JobStore({ now: c.now });
+    store.create(input({ jobId: "j1" }));
+    c.advance(STALL_MS - 1);
+    expect(store.get("j1")!.state).toBe("running");
+    c.advance(1);
+    expect(store.get("j1")!.state).toBe("stalled");
+  });
+
+  test("progress clears stalled", () => {
+    const c = clock();
+    const store = new JobStore({ now: c.now });
+    store.create(input({ jobId: "j1" }));
+    c.advance(STALL_MS + 5);
+    expect(store.get("j1")!.state).toBe("stalled");
+    store.progress("j1", { done: 1, total: 4 });
+    const got = store.get("j1")!;
+    expect(got.state).toBe("running");
+    expect(got.progress).toEqual({ done: 1, total: 4 });
+    expect(got.lastProgressAt).toBe(c.now());
+  });
+
+  test("waitFor resolves on settle", async () => {
+    const store = new JobStore({ now: clock().now });
+    store.create(input({ jobId: "j1" }));
+    const p = store.waitFor("j1", 5_000);
+    store.settle("j1", { type: "x", requestId: "r", data: 2 });
+    const rec = await p;
+    expect(rec.state).toBe("done");
+  });
+
+  test("waitFor returns immediately for a finished job", async () => {
+    const store = new JobStore({ now: clock().now });
+    store.create(input({ jobId: "j1" }));
+    store.fail("j1", "lost", "x");
+    expect((await store.waitFor("j1", 5_000)).state).toBe("lost");
+  });
+
+  test("waitFor returns the running record at its deadline", async () => {
+    const store = new JobStore({ now: clock().now });
+    store.create(input({ jobId: "j1" }));
+    const rec = await store.waitFor("j1", 20);
+    expect(rec.state).toBe("running");
+  });
+
+  test("sweep expires after 30 min and keeps an expired tombstone with finishedAt", () => {
+    const c = clock();
+    const store = new JobStore({ now: c.now });
+    store.create(input({ jobId: "j1", preview: "pv" }));
+    store.settle("j1", { type: "x", requestId: "r", data: 1 });
+    const finishedAt = store.get("j1")!.finishedAt;
+    c.advance(RETENTION_MS - 1);
+    store.sweep();
+    expect(store.get("j1")!.state).toBe("done");
+    c.advance(1);
+    store.sweep();
+    const t = store.get("j1")!;
+    expect(t.state).toBe("expired");
+    expect(t.finishedAt).toBe(finishedAt);
+    expect(t.response).toBeUndefined();
+    expect(t.preview).toBe("pv");
+    expect(t.tool).toBe("run_script");
+    expect(t.fileKey).toBe("file-a");
+  });
+
+  test("sweep leaves running jobs alone", () => {
+    const c = clock();
+    const store = new JobStore({ now: c.now });
+    store.create(input({ jobId: "j1" }));
+    c.advance(RETENTION_MS * 2);
+    store.sweep();
+    expect(store.get("j1")!.state).not.toBe("expired");
+  });
+
+  test("keeps only the last 100 per file", () => {
+    const c = clock();
+    const store = new JobStore({ now: c.now });
+    for (let i = 0; i < 105; i++) {
+      store.create(input({ jobId: `a${i}` }));
+      c.advance(1);
+    }
+    store.create(input({ jobId: "other", fileKey: "file-b" }));
+    expect(store.list("file-a")).toHaveLength(PER_FILE_LIMIT);
+    expect(store.get("a0")).toBeUndefined();
+    expect(store.get("a4")).toBeUndefined();
+    expect(store.get("a5")).toBeDefined();
+    expect(store.get("other")).toBeDefined();
+  });
+
+  test("findByKey matches file and key only", () => {
+    const store = new JobStore({ now: clock().now });
+    store.create(input({ jobId: "j1", requestKey: "k" }));
+    store.create(input({ jobId: "j2", requestKey: "k", fileKey: "file-b" }));
+    expect(store.findByKey("file-a", "k")?.jobId).toBe("j1");
+    expect(store.findByKey("file-b", "k")?.jobId).toBe("j2");
+    expect(store.findByKey("file-a", "other")).toBeUndefined();
+    expect(store.findByKey("file-c", "k")).toBeUndefined();
+  });
+
+  test("list returns summaries, filtered by file", () => {
+    const store = new JobStore({ now: clock().now });
+    store.create(input({ jobId: "j1" }));
+    store.create(input({ jobId: "j2", fileKey: "file-b" }));
+    expect(
+      store
+        .list()
+        .map((j) => j.jobId)
+        .sort()
+    ).toEqual(["j1", "j2"]);
+    const only = store.list("file-b");
+    expect(only).toHaveLength(1);
+    expect(Object.keys(only[0]!).sort()).toEqual(
+      ["createdAt", "finishedAt", "jobId", "preview", "state", "tool"].filter((k) => k in only[0]!)
+    );
+    expect(only[0]).not.toHaveProperty("response");
+  });
+
+  test("get returns undefined for unknown ids", () => {
+    expect(new JobStore().get("nope")).toBeUndefined();
+  });
+});
+
+describe("jobPreview", () => {
+  test("preview is the first 120 characters of code", () => {
+    const code = "x".repeat(300);
+    expect(jobPreview("run_script", { code })).toBe("x".repeat(120));
+  });
+  test("other tools use the tool name", () => {
+    expect(jobPreview("render_diagram", { code: "abc" })).toBe("render_diagram");
+    expect(jobPreview("run_script", {})).toBe("run_script");
+  });
+});
