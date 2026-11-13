@@ -126,19 +126,28 @@ and `readImageSize`, and 3b's `runScript` scope.
 **Files:**
 
 - Modify: `server/src/tools.ts` (`create_image`), `server/src/schema.ts`
-  (`create_image.downscale?`). The plugin is unchanged: it receives bytes that already fit.
+  (`create_image.downscale?`), `docs/guides/agent-guide.md` (the 40-million-pixel limit). The
+  plugin is unchanged: it receives bytes that already fit.
 
 **Interfaces:**
 
-- Consumes: `readImageSize` (`server/src/image-size.ts`) and `imageRunner` from 1c.
+- Consumes: `readImageSize` (`server/src/image-size.ts`), `MAX_SOURCE_PIXELS` (40 million,
+  `server/src/image-source.ts`) and `imageRunner.run(bytes, { kind: "transform", maxSidePx: 4096, format })`
+  from 1c. That is three helper steps (decode, resize, encode), a few seconds plus the work, and
+  only images over 4096 px take it.
 - Produces: `create_image.downscale?: boolean`, default true. Over 4096 px the server shrinks the
   image to 4096 px on its long side before sending it, keeping PNG or JPEG (WebP becomes PNG), and
-  reports `{ originalSize, finalSize }`. With `downscale: false`, or for a GIF, it refuses with
-  both numbers.
+  reports `{ originalSize, finalSize }`.
+- Refusals, each with the image's size and the limit:
+  - `downscale: false` or a GIF over 4096 px.
+  - Over 40 million pixels (1c's helper memory limit), checked from the header before any helper
+    starts: `This image is <w>×<h> (<n> million pixels). The relay can shrink images up to 40 million pixels; shrink it in another app first.`
+    A 48-megapixel phone photo hits this; the agent guide says so.
 
 - [ ] **Step 1: Write the failing tests:**
   - `6000 px PNG is sent at 4096 px` (fake runner); `downscale false refuses with the limit`;
-    `a 6000 px GIF is refused` (in the `create_image` handler's test file).
+    `a 6000 px GIF is refused`; `an 8064×6048 JPEG header is refused before the runner is called`
+    (in the `create_image` handler's test file).
 - [ ] **Step 2: Run them and see them fail.**
   - Run: `cd server && bun test` (the new `create_image` cases)
   - Expected: FAIL, `downscale` is not in the schema.

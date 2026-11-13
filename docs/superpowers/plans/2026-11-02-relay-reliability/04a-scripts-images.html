@@ -688,9 +688,10 @@ plugin/src/main/helpers-store.test.ts"
 server/src/schema.ts
 server/src/tools.ts
 server/src/image-size.ts
-server/src/image-cache.test.ts"
+server/src/image-cache.test.ts
+server/src/image-source.ts"
             >
-              <span class="n">5</span><b>Relay server</b><small>5 files</small>
+              <span class="n">6</span><b>Relay server</b><small>6 files</small>
             </div>
             <div class="lane off" title="">
               <span class="n">0</span><b>Status page</b><small>untouched</small>
@@ -701,9 +702,10 @@ server/src/image-cache.test.ts"
             <div
               class="lane"
               title="README.md
-.claude/CLAUDE.md"
+.claude/CLAUDE.md
+docs/guides/agent-guide.md"
             >
-              <span class="n">2</span><b>Docs and rules</b><small>2 files</small>
+              <span class="n">3</span><b>Docs and rules</b><small>3 files</small>
             </div>
           </div>
         </section>
@@ -1150,22 +1152,44 @@ server/src/image-cache.test.ts"
             <ul>
               <li>
                 Modify: <code>server/src/tools.ts</code> (<code>create_image</code>),
-                <code>server/src/schema.ts</code> (<code>create_image.downscale?</code>). The plugin
-                is unchanged: it receives bytes that already fit.
+                <code>server/src/schema.ts</code> (<code>create_image.downscale?</code>),
+                <code>docs/guides/agent-guide.md</code> (the 40-million-pixel limit). The plugin is
+                unchanged: it receives bytes that already fit.
               </li>
             </ul>
             <h4 class="lab">Interfaces</h4>
             <ul>
               <li>
-                Consumes: <code>readImageSize</code> (<code>server/src/image-size.ts</code>) and
-                <code>imageRunner</code> from 1c.
+                Consumes: <code>readImageSize</code> (<code>server/src/image-size.ts</code>),
+                <code>MAX_SOURCE_PIXELS</code> (40 million, <code>server/src/image-source.ts</code>)
+                and
+                <code
+                  >imageRunner.run(bytes, { kind: &quot;transform&quot;, maxSidePx: 4096, format
+                  })</code
+                >
+                from 1c. That is three helper steps (decode, resize, encode), a few seconds plus the
+                work, and only images over 4096 px take it.
               </li>
               <li>
                 Produces: <code>create_image.downscale?: boolean</code>, default true. Over 4096 px
                 the server shrinks the image to 4096 px on its long side before sending it, keeping
                 PNG or JPEG (WebP becomes PNG), and reports
-                <code>{ originalSize, finalSize }</code>. With <code>downscale: false</code>, or for
-                a GIF, it refuses with both numbers.
+                <code>{ originalSize, finalSize }</code>.
+              </li>
+              <li>
+                Refusals, each with the image's size and the limit:
+                <ul>
+                  <li><code>downscale: false</code> or a GIF over 4096 px.</li>
+                  <li>
+                    Over 40 million pixels (1c's helper memory limit), checked from the header
+                    before any helper starts:
+                    <code
+                      >This image is &lt;w&gt;×&lt;h&gt; (&lt;n&gt; million pixels). The relay can
+                      shrink images up to 40 million pixels; shrink it in another app first.</code
+                    >
+                    A 48-megapixel phone photo hits this; the agent guide says so.
+                  </li>
+                </ul>
               </li>
             </ul>
             <ul>
@@ -1177,8 +1201,9 @@ server/src/image-cache.test.ts"
                     <li>
                       <code>6000 px PNG is sent at 4096 px</code> (fake runner);
                       <code>downscale false refuses with the limit</code>;
-                      <code>a 6000 px GIF is refused</code> (in the
-                      <code>create_image</code> handler's test file).
+                      <code>a 6000 px GIF is refused</code>;
+                      <code>an 8064×6048 JPEG header is refused before the runner is called</code>
+                      (in the <code>create_image</code> handler's test file).
                     </li>
                   </ul>
                 </div>

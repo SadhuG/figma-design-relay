@@ -664,7 +664,7 @@ plugin/src/main/screenshot-budget.test.ts"
             <div
               class="lane"
               title="server/src/image-runner.ts
-server/src/image-codecs.ts
+server/src/image-source.ts
 server/src/screenshot-result.ts
 server/src/schema.ts
 server/src/tools.ts
@@ -783,8 +783,9 @@ server/src/screenshot-result.test.ts"
           <h2 id="dependencies">Dependencies</h2>
           <p>
             1c on the branch: the server's <code>imageRunner</code> and its
-            <code>tiles</code> operation (<code>server/src/image-runner.ts</code>,
-            <code>server/src/image-codecs.ts</code>). Release 1 is below it on the branch stack.
+            <code>tiles</code> operation (<code>server/src/image-runner.ts</code>),
+            <code>readImageSize</code> and <code>MAX_SOURCE_PIXELS</code> (40 million,
+            <code>server/src/image-source.ts</code>). Release 1 is below it on the branch stack.
           </p>
         </section>
         <section>
@@ -803,6 +804,19 @@ server/src/screenshot-result.test.ts"
               The plugin decides scale and tiles because only it knows the node's size before
               exporting. It exports a tall frame once, and the server cuts the tiles. Figma can't
               export part of a node.
+            </li>
+            <li>
+              <strong>Memory limit for tiles.</strong> 1c's runner decodes the whole export in one
+              helper step, and its measured limit is 40 million pixels (2.3 GB at the worst step).
+              So a tiled export stays within 40 million pixels: the plugin lowers the scale to fit,
+              and refuses a frame that would need less than half size. At 2,000 px wide that is up
+              to 20,000 px of page, ten tiles.
+            </li>
+            <li>
+              <strong>Time.</strong> The <code>tiles</code> operation is one decode step and one
+              encode step for all tiles, plus two steps for each tile still over 1.5 MB. Every step
+              forks a helper (about 1–1.5 s each), and the whole call shares the runner's 150 s
+              limit, including any wait behind another image call.
             </li>
             <li>
               The server's saved-file fallback reuses <code>save_screenshots</code>' writer and
@@ -836,15 +850,16 @@ server/src/screenshot-result.test.ts"
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 2: Find the image size agents accept (spec open question 3).</strong>
-                  Through the Dev relay, return a 2,000 px and a 3,000 px PNG image block to Claude
-                  Code and to Codex. Record which display in <code>live-check.md</code>.
+                  This needs real Figma, so it runs as the first case of release 2's live check
+                  (2b's last task): return a 2,000 px and a 3,000 px PNG image block to Claude Code
+                  and to Codex, and record which display.
                   <ul>
                     <li class="expected">
                       <span class="k">Expected</span
                       ><span
                         >2,000 px displays in both. If it does not, lower
-                        <code>DEFAULT_BUDGET.maxSidePx</code> in Task 1 to the largest size that
-                        did.</span
+                        <code>DEFAULT_BUDGET.maxSidePx</code> to the largest size that did, and
+                        re-run Task 1's tests.</span
                       >
                     </li>
                   </ul>
@@ -895,10 +910,25 @@ server/src/screenshot-result.test.ts"
                 >.
               </li>
               <li>
+                Produces: <code>export const MAX_TILED_PIXELS = 40_000_000</code> (the server's
+                <code>MAX_SOURCE_PIXELS</code>) and <code>export const MIN_TILED_SCALE = 0.5</code>.
+              </li>
+              <li>
                 Rule: when <code>height &gt; 3 * width</code>, scale =
-                <code>min(requested, maxSidePx / width)</code> and tiles are full-width bands
-                <code>maxSidePx</code> pixels tall, the last one shorter. Otherwise one tile at
-                <code>fitScale</code> = <code>min(requested, maxSidePx / max(width, height))</code>.
+                <code
+                  >min(requested, maxSidePx / width, sqrt(MAX_TILED_PIXELS / (width *
+                  height)))</code
+                >
+                and tiles are full-width bands <code>maxSidePx</code> pixels tall, the last one
+                shorter. If that scale is below <code>MIN_TILED_SCALE</code>,
+                <code>planTiles</code> throws
+                <code
+                  >This frame is &lt;w&gt;×&lt;h&gt;. Even at half size it is over 40 million
+                  pixels, too large to cut into tiles. Screenshot a child frame or section
+                  instead.</code
+                >
+                Otherwise one tile at <code>fitScale</code> =
+                <code>min(requested, maxSidePx / max(width, height))</code>.
               </li>
             </ul>
             <ul>
@@ -919,6 +949,13 @@ server/src/screenshot-result.test.ts"
                       <code>tiles are in reading order</code> (each <code>y</code> greater than the
                       last).
                     </li>
+                    <li>
+                      <code
+                        >1440×30000 at 2 lowers the scale so the export stays within 40 million
+                        pixels</code
+                      >.
+                    </li>
+                    <li><code>1440×120000 is refused with the child-frame step</code>.</li>
                   </ul>
                 </div>
               </li>
@@ -1156,6 +1193,17 @@ server/src/screenshot-result.test.ts"
                 >. The handler passes <code>cutTiles</code> backed by <code>imageRunner</code>;
                 tests pass a fake.
               </li>
+              <li>
+                Before calling <code>cutTiles</code>, the handler reads the PNG header with
+                <code>readImageSize</code> and refuses an export over
+                <code>MAX_SOURCE_PIXELS</code> without starting a helper (an older plugin, or a plan
+                that slipped past Task 1's check), with the same child-frame step.
+              </li>
+              <li>
+                A runner failure (time limit, helper stopped) returns the runner's message and the
+                export's size, never the uncut PNG: an uncut tall image is the reply that is too
+                large.
+              </li>
             </ul>
             <ul>
               <li class="step">
@@ -1172,6 +1220,14 @@ server/src/screenshot-result.test.ts"
                         >a tiled export is cut in reading order and labelled &quot;tile 2 of
                         5&quot;</code
                       >.
+                    </li>
+                    <li>
+                      <code
+                        >a tiled export over 40 million pixels is refused before cutTiles runs</code
+                      >.
+                    </li>
+                    <li>
+                      <code>a cutTiles failure returns its message, not the uncut image</code>.
                     </li>
                     <li><code>raw: true sends a tiled export uncut</code>.</li>
                     <li><code>SVG stays text</code>.</li>
