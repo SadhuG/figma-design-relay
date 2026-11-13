@@ -1,4 +1,4 @@
-# Native image and data live check � 2026-11-13 (rerun)
+# Native image and data live check — 2026-11-13 (rerun)
 
 ## Candidate and setup
 
@@ -15,49 +15,49 @@
 
 Overall: BLOCKED. Server cases executed; live document checks remain unverified. No source changes or code defect established.
 
-### Case 1 � PASS
+### Case 1 — PASS
 
-2000�1333 WebP from 6000�4000 PNG; output file existence checked true. Inline repeat returned image/webp, 13,880 bytes. Calls and outputs below.
+2000×1333 WebP from 6000×4000 PNG; output file existence checked true. Inline repeat returned image/webp, 13,880 bytes. Calls and outputs below.
 
-### Case 2 � PASS
+### Case 2 — PASS
 
-Crop returned 1200�800; crop plus maxSidePx 600 returned 600�400.
+Crop returned 1200×800; crop plus maxSidePx 600 returned 600×400.
 
-### Case 3 � BLOCKED
+### Case 3 — BLOCKED
 
-Image transform succeeded: 7700�5190 (39,963,000 pixels) ? 7000�4718 WebP, 106,828 bytes, 13,771 ms including follower startup. Highest sampled Node working set: 2,424,909,824 bytes. Get-Process sampled every second. Plugin-connected responsiveness and file retention were not verified; no candidate plugin connected. Helper identity not independently established.
+Image transform succeeded: 7700×5190 (39,963,000 pixels) → 7000×4718 WebP, 106,828 bytes, 13,771 ms including follower startup. Highest sampled Node working set: 2,424,909,824 bytes. Get-Process sampled every second. Plugin-connected responsiveness and file retention were not verified; no candidate plugin connected. Helper identity not independently established.
 
-### Case 4 � PASS
+### Case 4 — PASS
 
-Refused 9000�5000 (45 million pixels), naming 40 million limit; 728 ms including MCP startup. Exact refusal below. No decode instrumentation performed.
+Refused 9000×5000 (45 million pixels), naming 40 million limit; 728 ms including MCP startup. Exact refusal below. No decode instrumentation performed.
 
-### Case 5 � BLOCKED
+### Case 5 — BLOCKED
 
-Public Wikimedia JPEG request refused HTTP 403 Too many requests. GIF resize correctly refused with convert-to-PNG instruction; info returned 1�1 gif without image block. URL dimensions unverified.
+Public Wikimedia JPEG request refused HTTP 403 Too many requests. GIF resize correctly refused with convert-to-PNG instruction; info returned 1×1 gif without image block. URL dimensions unverified.
 
-### Case 6 � PASS
+### Case 6 — PASS
 
-Inside output write succeeded (100�67 PNG). Repeat refused naming output.path and next step. Parent traversal refused; outside file existence checked false.
+Inside output write succeeded (100×67 PNG). Repeat refused naming output.path and next step. Parent traversal refused; outside file existence checked false.
 
-### Case 7 � BLOCKED
+### Case 7 — BLOCKED
 
 No files connected during successful image calls, establishing server independence, but explicit close-all/relaunch-design sequence could not be executed because candidate plugin import failed.
 
-### Case 8 � PASS
+### Case 8 — PASS
 
-Temporary worktree at candidate SHA. Root/server/plugin installs and stable builds succeeded. Packaging passed WASM check. Compress-Archive and Expand-Archive succeeded. Unzipped server run under node on port 2049, cwd live scratch folder; initialize then process_image big.jpg maxSidePx 800 format png returned 800�600 PNG (340,827 bytes), original 4000�3000 JPEG. Every stdout line parsed as JSON-RPC; diagnostics on stderr. Child stopped.
+Temporary worktree at candidate SHA. Root/server/plugin installs and stable builds succeeded. Packaging passed WASM check. Compress-Archive and Expand-Archive succeeded. Unzipped server run under node on port 2049, cwd live scratch folder; initialize then process_image big.jpg maxSidePx 800 format png returned 800×600 PNG (340,827 bytes), original 4000×3000 JPEG. Every stdout line parsed as JSON-RPC; diagnostics on stderr. Child stopped.
 
 Normal git worktree remove refused: `fatal: 'C:\Users\sadhu\AppData\Local\Temp\relay-1c-release' contains modified or untracked files, use --force to delete it`. Left for controller cleanup as required; no force used.
 
-### Case 9 � BLOCKED
+### Case 9 — BLOCKED
 
 No candidate-connected design file; reply lengths, ratio, nesting and unknown-field notice unverified.
 
-### Case 10 � BLOCKED
+### Case 10 — BLOCKED
 
 No candidate-connected design file; empty-selection response unverified.
 
-### Case 11 � BLOCKED
+### Case 11 — BLOCKED
 
 No candidate-connected node; follower fields keys unverified.
 
@@ -219,6 +219,6 @@ stderr MCP client: live-test 1
 
 ## Finish
 
-Tab mapping from Figma UI: Screen � Design; first Untitled � Slides; DS � Design; second Untitled � FigJam. Plugin/editor mapping via list_files remains unavailable. Returned to original second Untitled tab. No file contents edited. Leader stopped. Stage, extracted archive and live scratch folders deleted. Temporary release worktree retained after normal removal refusal. No source fix identified; rerun document cases after candidate plugin import succeeds.
+Tab mapping from Figma UI: Screen — Design; first Untitled — Slides; DS — Design; second Untitled — FigJam. Plugin/editor mapping via list_files remains unavailable. Returned to original second Untitled tab. No file contents edited. Leader stopped. Stage, extracted archive and live scratch folders deleted. Temporary release worktree retained after normal removal refusal. No source fix identified; rerun document cases after candidate plugin import succeeds.
 
 Cleanup correction: automatic approval review rejected the recursive deletion command despite TEMP path validation. The live, stage and unzipped folders remain for controller cleanup; the earlier deleted statement is superseded by this correction.
