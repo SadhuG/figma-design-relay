@@ -22,8 +22,8 @@ Every tip carries a mark:
   open file, or to the one whose name matches, and the reply carries a notice saying so.
 - **Use whichever Figma server is connected this session.** The upstream bridge and this relay
   expose most of the same tool names, but not all of them: the relay adds tools and options the
-  upstream server lacks (for example `process_image`, and `search_design_system` across
-  several files), and some tools differ in detail. Check the tool list before you rely
+  upstream server lacks (for example `process_image`, which runs on the server without Figma, and
+  `search_design_system` across several files), and some tools differ in detail. Check the tool list before you rely
   on one. _still needed_ (a fact about
   setup, not a bug)
 - **Write tools do not run in Dev Mode.** See the capability notes in [`layout.md`](layout.md)
@@ -88,11 +88,17 @@ Every tip carries a mark:
 - **Resize large photos before upload.** An "Image is too large" error means over about
   4096 px on a side; the error says to resize and call `create_image` again (_fixed in v0.12.0_, for the message).
   Call `process_image` with `maxSidePx: 4096` and `output.path`, then pass that saved path to
-  `create_image`. _fixed in v0.13.0_. It needs a Figma file open with the relay plugin and changes nothing in the
-  document. The source is a working-directory path, a URL or base64. An inline result over 5 MB
-  (or over 8,000 px on a side) is refused, so pass `output.path`: it writes inside the working
-  directory and never overwrites. `maxSidePx`, `width` and `height` are upper bounds: the image
-  fits inside every size given and keeps its proportions.
+  `create_image`. _fixed in v0.13.0_. It runs on the relay server, so it works with Figma closed
+  or no file open, and it never touches a document. It reads PNG, JPEG and WebP; a GIF can only be
+  measured (`info: true`), and AVIF, HEIC, TIFF and PSD are not read. The source is a
+  working-directory path or base64 (up to 64 MB), or a URL (up to 32 MB; downloads never ask for
+  AVIF); at most 32,767 px on a side and 40 million pixels. Results are capped at 16,384 px on a
+  side and 40 million pixels. An inline result over 5 MB (or over 8,000 px on a side) is refused,
+  so pass `output.path`: it writes inside the working directory and never overwrites.
+  `maxSidePx`, `width` and `height` are upper bounds: the image fits inside every size given,
+  keeps its proportions and is never enlarged; `crop` runs first, in source pixels. A 40 MP
+  resize takes roughly 15 to 25 s and a step can use up to about 2.3 GB of memory, and each agent
+  session runs its own helpers, so avoid several huge resizes at once.
   Resizing inside `create_image` itself is planned. _still needed_ for auto-resize.
 - **"Unable to establish connection to Figma"** during an upload is transient. The relay now
   retries it. If it still fails, call once more rather than changing the input. _fixed in v0.12.0_

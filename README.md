@@ -226,7 +226,7 @@ The paths do not change, so your MCP config and the Figma import keep working wi
 | `create_section`               | Create a section in a FigJam board or design file, with a parent, background and hidden contents                                                                                                           |
 | `generate_diagram`             | Render Mermaid source as a FigJam diagram — flowchart, sequence, ER, state, within a documented subset                                                                                                     |
 
-All tools accept an optional `fileKey` parameter when multiple Figma files are connected. Use `list_files` to discover connected files and their keys.
+All tools accept an optional `fileKey` parameter when multiple Figma files are connected, except `process_image`, which runs on the server and takes no `fileKey`. Use `list_files` to discover connected files and their keys.
 
 ### Editing Notes
 
