@@ -1459,11 +1459,31 @@ test("fit tiles on a 1440x9000 frame returns one export with a tile plan", async
   expect(scales).toHaveLength(1);
   const [shot] = response.data.exports;
   expect(shot.base64).toBe("AQID");
-  expect(shot.width).toBe(2000);
-  expect(shot.height).toBe(12500);
-  expect(shot.tiles).toHaveLength(7);
-  expect(shot.tiles[0]).toEqual({ x: 0, y: 0, width: 2000, height: 2000 });
-  expect(shot.tiles[6]).toEqual({ x: 0, y: 12000, width: 2000, height: 500 });
+  expect(scales).toEqual([1]);
+  expect(shot.scaleUsed).toBe(1);
+  expect(shot.width).toBe(1440);
+  expect(shot.height).toBe(9000);
+  expect(shot.tiles).toHaveLength(5);
+  expect(shot.tiles[0]).toEqual({ x: 0, y: 0, width: 1440, height: 2000 });
+  expect(shot.tiles[4]).toEqual({ x: 0, y: 8000, width: 1440, height: 1000 });
+});
+
+test("fit tiles refuses when the exports of several nodes together are too large", async () => {
+  const big = (id: string) => ({
+    ...exportingFrame(id, 1440, 9000, []),
+    exportAsync: async () => {
+      const bytes = new Uint8Array(40_000_000);
+      bytes.set(pngBytes(1440, 9000).subarray(0, 33));
+      return bytes;
+    },
+  });
+  nodes.set("30:5", big("30:5"));
+  nodes.set("30:6", big("30:6"));
+  stub("base64Encode", () => "AQID");
+  const response = await dispatch("get_screenshot", ["30:5", "30:6"], { scale: 2, fit: "tiles" });
+  expect(response.error).toBe(
+    "These 2 frames export to 80 MB together, too large to send at once. Screenshot them in separate calls."
+  );
 });
 
 test("fit is ignored for SVG", async () => {
