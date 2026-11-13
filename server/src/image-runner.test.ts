@@ -1,0 +1,332 @@
+import { EventEmitter } from "node:events";
+import { describe, expect, test } from "bun:test";
+import { decodeImage, encodePixels } from "./image-codecs.js";
+import { ImageRunner, type HelperLike } from "./image-runner.js";
+
+type Msg = {
+  step: "decode" | "resize" | "encode";
+  rgba?: Uint8Array;
+  width?: number;
+  height?: number;
+  targetWidth?: number;
+  targetHeight?: number;
+  premultiply?: boolean;
+  images?: Array<{ rgba: Uint8Array; width: number; height: number }>;
+  format?: string;
+};
+
+interface Fake extends HelperLike {
+  killed: boolean;
+}
+
+interface FakeOptions {
+  width?: number;
+  height?: number;
+  hasAlpha?: boolean;
+  format?: string;
+  delayMs?: number;
+  /** Decides what the nth helper (0-based) does with its message. */
+  behave?: (n: number, msg: Msg) => "answer" | "die" | "hang";
+}
+
+function fakes(options: FakeOptions = {}) {
+  const messages: Msg[] = [];
+  const helpers: Fake[] = [];
+  let live = 0;
+  let maxLive = 0;
+  const spawn = (): HelperLike => {
+    const n = helpers.length;
+    const emitter = new EventEmitter();
+    const helper = Object.assign(emitter, {
+      killed: false,
+      send(msg: unknown) {
+        const m = msg as Msg;
+        messages.push(m);
+        live++;
+        maxLive = Math.max(maxLive, live);
+        setTimeout(() => {
+          const mode = options.behave?.(n, m) ?? "answer";
+          if (helper.killed || mode === "hang") return;
+          live--;
+          if (mode === "die") return void emitter.emit("exit", 1);
+          emitter.emit("message", { result: answer(m) });
+          emitter.emit("exit", 0);
+        }, options.delayMs ?? 0);
+        return true;
+      },
+      kill() {
+        helper.killed = true;
+        setTimeout(() => emitter.emit("exit", null), 0);
+        return true;
+      },
+    }) as unknown as Fake;
+    helpers.push(helper);
+    return helper;
+  };
+  const answer = (m: Msg) => {
+    if (m.step === "decode") {
+      const width = options.width ?? 100;
+      const height = options.height ?? 100;
+      return {
+        width,
+        height,
+        format: options.format ?? "png",
+        rgba: new Uint8Array(width * height * 4),
+        hasAlpha: options.hasAlpha ?? false,
+      };
+    }
+    if (m.step === "resize") return new Uint8Array(m.targetWidth! * m.targetHeight! * 4);
+    // One byte per pixel, so a tile's size follows its area.
+    return m.images!.map((image) => new Uint8Array(image.width * image.height));
+  };
+  return { spawn, messages, helpers, maxLive: () => maxLive };
+}
+
+function pngHeader(width: number, height: number): Uint8Array {
+  const b = new Uint8Array(33);
+  b.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52]);
+  new DataView(b.buffer).setUint32(16, width);
+  new DataView(b.buffer).setUint32(20, height);
+  return b;
+}
+
+const steps = (messages: Msg[]) => messages.map((m) => m.step);
+
+describe("ImageRunner with fake helpers", () => {
+  test("info reads the header and starts no helper", async () => {
+    const f = fakes();
+    const runner = new ImageRunner({ spawn: f.spawn });
+    expect(await runner.run(pngHeader(640, 480), { kind: "info" })).toEqual({
+      width: 640,
+      height: 480,
+      format: "png",
+    });
+    const gif = Uint8Array.from([...new TextEncoder().encode("GIF89a"), 7, 0, 5, 0, 0, 0]);
+    expect(await runner.run(gif, { kind: "info" })).toEqual({
+      width: 7,
+      height: 5,
+      format: "gif",
+    });
+    expect(f.helpers.length).toBe(0);
+  });
+
+  test("info on bytes that are not an image says what to do", async () => {
+    const runner = new ImageRunner({ spawn: fakes().spawn });
+    await expect(runner.run(new Uint8Array(4), { kind: "info" })).rejects.toThrow(/PNG, JPEG/);
+  });
+
+  test("transform runs decode, resize and encode in three fresh helpers", async () => {
+    const f = fakes({ width: 1000, height: 500 });
+    const runner = new ImageRunner({ spawn: f.spawn });
+    const out = await runner.run<{
+      bytes: Uint8Array;
+      width: number;
+      height: number;
+      format: string;
+      sourceWidth: number;
+      sourceHeight: number;
+    }>(new Uint8Array(8), { kind: "transform", width: 400 });
+    expect(steps(f.messages)).toEqual(["decode", "resize", "encode"]);
+    expect(new Set(f.helpers).size).toBe(3);
+    expect(out).toMatchObject({
+      width: 400,
+      height: 200,
+      format: "png",
+      sourceWidth: 1000,
+      sourceHeight: 500,
+    });
+    expect(out.bytes.length).toBe(400 * 200);
+  });
+
+  test("crop then resize works in source pixels", async () => {
+    const f = fakes({ width: 1000, height: 800 });
+    const runner = new ImageRunner({ spawn: f.spawn });
+    await runner.run(new Uint8Array(8), {
+      kind: "transform",
+      crop: { x: 100, y: 100, width: 400, height: 200 },
+      width: 200,
+    });
+    const resize = f.messages.find((m) => m.step === "resize")!;
+    expect([resize.width, resize.height, resize.targetWidth, resize.targetHeight]).toEqual([
+      400, 200, 200, 100,
+    ]);
+    expect(resize.rgba!.length).toBe(400 * 200 * 4);
+  });
+
+  test("resize is skipped when the size is unchanged", async () => {
+    const f = fakes({ width: 100, height: 100 });
+    const runner = new ImageRunner({ spawn: f.spawn });
+    const out = await runner.run<{ format: string }>(new Uint8Array(8), {
+      kind: "transform",
+      maxSidePx: 500,
+      format: "webp",
+      quality: 0.7,
+    });
+    expect(steps(f.messages)).toEqual(["decode", "encode"]);
+    expect(f.messages[1]).toMatchObject({ format: "webp", quality: 0.7 });
+    expect(out.format).toBe("webp");
+  });
+
+  test("the output format defaults to the source's", async () => {
+    const f = fakes({ format: "jpeg" });
+    const runner = new ImageRunner({ spawn: f.spawn });
+    await runner.run(new Uint8Array(8), { kind: "transform", width: 50 });
+    expect(f.messages[2].format).toBe("jpeg");
+  });
+
+  test("premultiply follows hasAlpha", async () => {
+    for (const hasAlpha of [true, false]) {
+      const f = fakes({ hasAlpha });
+      const runner = new ImageRunner({ spawn: f.spawn });
+      await runner.run(new Uint8Array(8), { kind: "transform", width: 50 });
+      expect(f.messages.find((m) => m.step === "resize")!.premultiply).toBe(hasAlpha);
+    }
+  });
+
+  test("a result over the pixel limit is refused before any resize", async () => {
+    const f = fakes({ width: 7000, height: 7000 });
+    const runner = new ImageRunner({ spawn: f.spawn });
+    await expect(runner.run(new Uint8Array(8), { kind: "transform" })).rejects.toThrow(
+      /40 million pixels; ask for a smaller size/
+    );
+    expect(steps(f.messages)).toEqual(["decode"]);
+  });
+
+  test("one call at a time", async () => {
+    const f = fakes({ delayMs: 5 });
+    const runner = new ImageRunner({ spawn: f.spawn });
+    await Promise.all([
+      runner.run(new Uint8Array(8), { kind: "transform", width: 50 }),
+      runner.run(new Uint8Array(8), { kind: "transform", width: 60 }),
+      runner.run(new Uint8Array(8), { kind: "transform", width: 70 }),
+    ]);
+    expect(f.maxLive()).toBe(1);
+    expect(f.helpers.length).toBe(9);
+  });
+
+  test("a helper exit rejects with the memory hint, and the next call still works", async () => {
+    const f = fakes({ behave: (n) => (n === 0 ? "die" : "answer") });
+    const runner = new ImageRunner({ spawn: f.spawn });
+    await expect(runner.run(new Uint8Array(8), { kind: "transform", width: 50 })).rejects.toThrow(
+      "The image helper stopped while working on this image (it may have run out of memory). Try a smaller size or a crop."
+    );
+    const out = await runner.run<{ width: number }>(new Uint8Array(8), {
+      kind: "transform",
+      width: 50,
+    });
+    expect(out.width).toBe(50);
+  });
+
+  test("an error the helper reports passes through", async () => {
+    const f = fakes();
+    const runner = new ImageRunner({
+      spawn: () => {
+        const h = f.spawn();
+        const send = h.send.bind(h);
+        h.send = (msg) => {
+          setTimeout(
+            () => (h as unknown as EventEmitter).emit("message", { error: "boom, convert it" }),
+            0
+          );
+          return send(msg) && true;
+        };
+        return h;
+      },
+    });
+    await expect(runner.run(new Uint8Array(8), { kind: "transform" })).rejects.toThrow(
+      "boom, convert it"
+    );
+  });
+
+  test("a timeout kills the running helper", async () => {
+    const f = fakes({ behave: () => "hang" });
+    const runner = new ImageRunner({ spawn: f.spawn, timeoutMs: 40 });
+    await expect(runner.run(new Uint8Array(8), { kind: "transform", width: 50 })).rejects.toThrow(
+      /took longer than/
+    );
+    expect(f.helpers[0].killed).toBe(true);
+  });
+
+  test("a call waiting in line counts its wait against its own time limit", async () => {
+    const f = fakes({ delayMs: 60 });
+    const runner = new ImageRunner({ spawn: f.spawn, timeoutMs: 100 });
+    const first = runner.run(new Uint8Array(8), { kind: "transform", width: 50 });
+    const second = runner.run(new Uint8Array(8), { kind: "transform", width: 50 });
+    first.catch(() => {});
+    await expect(second).rejects.toThrow(/took longer than/);
+  });
+
+  test("close kills the running helper", async () => {
+    const f = fakes({ behave: () => "hang" });
+    const runner = new ImageRunner({ spawn: f.spawn });
+    const call = runner.run(new Uint8Array(8), { kind: "transform", width: 50 });
+    call.catch(() => {});
+    await new Promise((r) => setTimeout(r, 10));
+    runner.close();
+    expect(f.helpers[0].killed).toBe(true);
+    await expect(call).rejects.toThrow(/stopped/);
+  });
+
+  test("a 100×700 PNG cut into three bands gives three tiles of the right heights", async () => {
+    const f = fakes({ width: 100, height: 700 });
+    const runner = new ImageRunner({ spawn: f.spawn });
+    const out = await runner.run<{
+      tiles: Array<{ bytes: Uint8Array; width: number; height: number }>;
+    }>(new Uint8Array(8), {
+      kind: "tiles",
+      tiles: [
+        { x: 0, y: 0, width: 100, height: 250 },
+        { x: 0, y: 250, width: 100, height: 250 },
+        { x: 0, y: 500, width: 100, height: 200 },
+      ],
+    });
+    expect(steps(f.messages)).toEqual(["decode", "encode"]);
+    expect(f.messages[1].format).toBe("png");
+    expect(out.tiles.map((t) => [t.width, t.height])).toEqual([
+      [100, 250],
+      [100, 250],
+      [100, 200],
+    ]);
+  });
+
+  test("an oversized tile is shrunk once", async () => {
+    const f = fakes({ width: 100, height: 700 });
+    const runner = new ImageRunner({ spawn: f.spawn });
+    const out = await runner.run<{
+      tiles: Array<{ bytes: Uint8Array; width: number; height: number }>;
+    }>(new Uint8Array(8), {
+      kind: "tiles",
+      maxBytes: 10_000,
+      tiles: [
+        { x: 0, y: 0, width: 100, height: 50 },
+        { x: 0, y: 50, width: 100, height: 200 },
+      ],
+    });
+    // The first tile is 5,000 bytes and fits; the second is 20,000 and is shrunk once.
+    expect(steps(f.messages)).toEqual(["decode", "encode", "resize", "encode"]);
+    const scale = Math.sqrt(10_000 / 20_000) * 0.9;
+    expect(out.tiles[0]).toMatchObject({ width: 100, height: 50 });
+    expect(out.tiles[1].width).toBe(Math.round(100 * scale));
+    expect(out.tiles[1].height).toBe(Math.round(200 * scale));
+  });
+});
+
+describe("ImageRunner with real helpers", () => {
+  test("the real helpers resize a PNG", async () => {
+    const rgba = new Uint8Array(60 * 40 * 4).fill(200);
+    const png = await encodePixels(rgba, 60, 40, "png");
+    const runner = new ImageRunner();
+    try {
+      const out = await runner.run<{ bytes: Uint8Array; width: number; height: number }>(png, {
+        kind: "transform",
+        maxSidePx: 30,
+        format: "webp",
+      });
+      expect([out.width, out.height]).toEqual([30, 20]);
+      const back = await decodeImage(out.bytes);
+      expect([back.format, back.width, back.height]).toEqual(["webp", 30, 20]);
+    } finally {
+      runner.close();
+    }
+  }, 30_000);
+});

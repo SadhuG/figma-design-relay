@@ -1,0 +1,77 @@
+import { beforeAll, describe, expect, test } from "bun:test";
+import { decodeImage, encodePixels, loadCodecs, resizePixels } from "./image-codecs.js";
+
+/** A colour gradient, opaque unless `alpha` says otherwise. */
+function gradient(width: number, height: number, alpha = 255): Uint8Array {
+  const rgba = new Uint8Array(width * height * 4);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const i = (y * width + x) * 4;
+      rgba[i] = (x * 255) / width;
+      rgba[i + 1] = (y * 255) / height;
+      rgba[i + 2] = 128;
+      rgba[i + 3] = alpha;
+    }
+  }
+  return rgba;
+}
+
+beforeAll(async () => {
+  await loadCodecs();
+});
+
+describe("image codecs", () => {
+  test("loadCodecs can be called twice", async () => {
+    await loadCodecs();
+    await loadCodecs();
+  });
+
+  test("PNG round trip keeps its size", async () => {
+    const png = await encodePixels(gradient(40, 30), 40, 30, "png");
+    const back = await decodeImage(png);
+    expect(back.format).toBe("png");
+    expect(back.width).toBe(40);
+    expect(back.height).toBe(30);
+    expect(back.rgba.length).toBe(40 * 30 * 4);
+  });
+
+  test("resizePixels turns 600×400 into 200×133", async () => {
+    const out = await resizePixels(gradient(600, 400), 600, 400, 200, 133, false);
+    expect(out.length).toBe(200 * 133 * 4);
+  });
+
+  test("transparent pixels turn white in JPEG", async () => {
+    const jpeg = await encodePixels(new Uint8Array(16 * 16 * 4), 16, 16, "jpeg", 0.9);
+    const back = await decodeImage(jpeg);
+    expect(back.format).toBe("jpeg");
+    expect([...back.rgba.slice(0, 4)].map((v) => v > 250)).toEqual([true, true, true, true]);
+  });
+
+  test("WebP encodes and decodes", async () => {
+    const webp = await encodePixels(gradient(32, 32), 32, 32, "webp", 0.8);
+    const back = await decodeImage(webp);
+    expect(back.format).toBe("webp");
+    expect([back.width, back.height]).toEqual([32, 32]);
+  });
+
+  test("hasAlpha is false for an opaque image and true when one pixel is see-through", async () => {
+    const opaque = gradient(8, 8);
+    expect((await decodeImage(await encodePixels(opaque, 8, 8, "png"))).hasAlpha).toBe(false);
+    const holey = gradient(8, 8);
+    holey[3 + 4 * 10] = 100;
+    expect((await decodeImage(await encodePixels(holey, 8, 8, "png"))).hasAlpha).toBe(true);
+  });
+
+  test("a GIF decode is refused with the convert step", async () => {
+    const gif = Uint8Array.from([...new TextEncoder().encode("GIF89a"), 1, 0, 1, 0, 0, 0, 0]);
+    await expect(decodeImage(gif)).rejects.toThrow(
+      "process_image can only measure GIFs. Convert it to PNG first, then resize or crop."
+    );
+  });
+
+  test("an unknown format names the formats it reads", async () => {
+    await expect(decodeImage(new TextEncoder().encode("not an image at all"))).rejects.toThrow(
+      /PNG, JPEG and WebP.*Convert/
+    );
+  });
+});

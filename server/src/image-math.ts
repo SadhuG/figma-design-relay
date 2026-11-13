@@ -1,4 +1,4 @@
-/** Pure image maths for the panel's canvas work. */
+/** Pure image maths for the server image toolkit. */
 
 export interface CropRect {
   x: number;
@@ -53,18 +53,18 @@ export function targetSize(
 }
 
 export const MAX_RESULT_SIDE_PX = 16_384;
-export const MAX_PIXELS = 100_000_000;
+export const MAX_PIXELS = 40_000_000;
 
 /** Refuses a result over the per-side or total pixel limit; millions shown to one decimal. */
 export function checkResultSize(width: number, height: number): void {
   if (width > MAX_RESULT_SIDE_PX || height > MAX_RESULT_SIDE_PX || width * height > MAX_PIXELS) {
     const pixels = width * height;
-    // Rounded up when over the limit, so an over-limit result never reads as exactly 100.0.
+    // Rounded up when over the limit, so an over-limit result never reads as exactly 40.0.
     const millions = (
       pixels > MAX_PIXELS ? Math.ceil(pixels / 100_000) / 10 : pixels / 1_000_000
     ).toFixed(1);
     throw new Error(
-      `The result would be ${width}×${height} px (${millions} million pixels). The limit is 16,384 px on a side and 100 million pixels; ask for a smaller size.`
+      `The result would be ${width}×${height} px (${millions} million pixels). The limit is 16,384 px on a side and 40 million pixels; ask for a smaller size.`
     );
   }
 }
@@ -81,4 +81,19 @@ export function clampCrop(rect: CropRect, width: number, height: number): CropRe
     );
   }
   return { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
+}
+
+/** Copies a rectangle (already clamped to the image) out of RGBA pixels into its own buffer. */
+export function cropPixels(
+  rgba: Uint8Array,
+  width: number,
+  height: number,
+  rect: CropRect
+): { rgba: Uint8Array; width: number; height: number } {
+  const out = new Uint8Array(rect.width * rect.height * 4);
+  for (let row = 0; row < rect.height; row++) {
+    const from = ((rect.y + row) * width + rect.x) * 4;
+    out.set(rgba.subarray(from, from + rect.width * 4), row * rect.width * 4);
+  }
+  return { rgba: out, width: rect.width, height: rect.height };
 }

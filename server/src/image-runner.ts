@@ -1,0 +1,253 @@
+/**
+ * Runs image work in short-lived helper processes, one per step (decode, resize, encode). The
+ * WebAssembly codecs keep their peak memory until their process ends, so a fresh helper per step
+ * hands it back each time. Cropping, sizing and the size limits happen here, in the relay.
+ */
+import { fork } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import {
+  checkResultSize,
+  clampCrop,
+  cropPixels,
+  targetSize,
+  type CropRect,
+  type OutFormat,
+} from "./image-math.js";
+import { readImageSize } from "./image-size.js";
+import type { DecodedImage } from "./image-codecs.js";
+import type { WorkerRequest } from "./image-worker.js";
+
+export type ImageOp =
+  | { kind: "info" }
+  | {
+      kind: "transform";
+      crop?: CropRect;
+      maxSidePx?: number;
+      width?: number;
+      height?: number;
+      format?: OutFormat;
+      quality?: number;
+    }
+  | { kind: "tiles"; tiles: CropRect[]; maxBytes?: number };
+
+export const IMAGE_TASK_TIMEOUT_MS = 150_000;
+
+/** The parts of a child process the runner uses; tests pass a fake. */
+export interface HelperLike {
+  send(message: unknown, callback?: (error: Error | null) => void): unknown;
+  on(event: "message", listener: (message: any) => void): unknown;
+  on(event: "exit", listener: (code: number | null) => void): unknown;
+  on(event: "error", listener: (error: Error) => void): unknown;
+  kill(): unknown;
+}
+
+const HELPER_STOPPED =
+  "The image helper stopped while working on this image (it may have run out of memory). Try a smaller size or a crop.";
+
+function realSpawn(): HelperLike {
+  const here = import.meta.url;
+  const file = here.endsWith(".ts") ? "./image-worker.ts" : "./image-worker.js";
+  return fork(fileURLToPath(new URL(file, here)), [], {
+    serialization: "advanced",
+    stdio: ["ignore", "inherit", "inherit", "ipc"],
+  });
+}
+
+export class ImageRunner {
+  private readonly spawn: () => HelperLike;
+  private readonly timeoutMs: number;
+  private tail: Promise<unknown> = Promise.resolve();
+  private abortCurrent: ((error: Error) => void) | undefined;
+
+  constructor(opts: { spawn?: () => HelperLike; timeoutMs?: number } = {}) {
+    this.spawn = opts.spawn ?? realSpawn;
+    this.timeoutMs = opts.timeoutMs ?? IMAGE_TASK_TIMEOUT_MS;
+  }
+
+  /** One call at a time; the time limit counts from now, so a wait in line is part of it. */
+  run<T>(bytes: Uint8Array, op: ImageOp): Promise<T> {
+    const deadline = Date.now() + this.timeoutMs;
+    const next = this.tail.then(() => this.execute(bytes, op, deadline));
+    this.tail = next.catch(() => undefined);
+    return next as Promise<T>;
+  }
+
+  /** Stops the helper that is running, if any. Nothing else keeps the process alive. */
+  close(): void {
+    this.abortCurrent?.(new Error("The image helper was stopped because the relay is closing."));
+  }
+
+  private async execute(bytes: Uint8Array, op: ImageOp, deadline: number): Promise<unknown> {
+    if (op.kind === "info") {
+      const size = readImageSize(bytes);
+      if (!size) {
+        throw new Error(
+          "This image format is not supported. process_image reads PNG, JPEG and WebP (and measures GIF). Convert the image first, then try again."
+        );
+      }
+      return size;
+    }
+    if (op.kind === "transform") return this.transform(bytes, op, deadline);
+    return this.tiles(bytes, op, deadline);
+  }
+
+  private async transform(
+    bytes: Uint8Array,
+    op: Extract<ImageOp, { kind: "transform" }>,
+    deadline: number
+  ) {
+    const decoded = await this.step<DecodedImage>({ step: "decode", bytes }, deadline);
+    const { width: sourceWidth, height: sourceHeight, hasAlpha } = decoded;
+    const format = op.format ?? decoded.format;
+    let rgba = decoded.rgba;
+    let width = sourceWidth;
+    let height = sourceHeight;
+    (decoded as { rgba?: Uint8Array }).rgba = undefined;
+
+    if (op.crop) {
+      const rect = clampCrop(op.crop, width, height);
+      const cut = cropPixels(rgba, width, height, rect);
+      rgba = cut.rgba;
+      width = cut.width;
+      height = cut.height;
+    }
+    const target = targetSize(width, height, op);
+    checkResultSize(target.width, target.height);
+    if (target.width !== width || target.height !== height) {
+      rgba = await this.step<Uint8Array>(
+        {
+          step: "resize",
+          rgba,
+          width,
+          height,
+          targetWidth: target.width,
+          targetHeight: target.height,
+          premultiply: hasAlpha,
+        },
+        deadline
+      );
+      width = target.width;
+      height = target.height;
+    }
+    const [out] = await this.step<Uint8Array[]>(
+      { step: "encode", images: [{ rgba, width, height }], format, quality: op.quality },
+      deadline
+    );
+    return { bytes: out, width, height, format, sourceWidth, sourceHeight };
+  }
+
+  private async tiles(
+    bytes: Uint8Array,
+    op: Extract<ImageOp, { kind: "tiles" }>,
+    deadline: number
+  ) {
+    const decoded = await this.step<DecodedImage>({ step: "decode", bytes }, deadline);
+    const images = op.tiles.map((tile) => {
+      const rect = clampCrop(tile, decoded.width, decoded.height);
+      return cropPixels(decoded.rgba, decoded.width, decoded.height, rect);
+    });
+    (decoded as { rgba?: Uint8Array }).rgba = undefined;
+
+    const encoded = await this.step<Uint8Array[]>(
+      { step: "encode", images, format: "png" },
+      deadline
+    );
+    const tiles = encoded.map((out, i) => ({
+      bytes: out,
+      width: images[i].width,
+      height: images[i].height,
+    }));
+    if (op.maxBytes === undefined) return { tiles };
+
+    for (let i = 0; i < tiles.length; i++) {
+      if (tiles[i].bytes.length <= op.maxBytes) continue;
+      const scale = Math.sqrt(op.maxBytes / tiles[i].bytes.length) * 0.9;
+      const { rgba, width, height } = images[i];
+      const targetWidth = Math.max(1, Math.round(width * scale));
+      const targetHeight = Math.max(1, Math.round(height * scale));
+      const small = await this.step<Uint8Array>(
+        {
+          step: "resize",
+          rgba,
+          width,
+          height,
+          targetWidth,
+          targetHeight,
+          premultiply: true,
+        },
+        deadline
+      );
+      const [again] = await this.step<Uint8Array[]>(
+        {
+          step: "encode",
+          images: [{ rgba: small, width: targetWidth, height: targetHeight }],
+          format: "png",
+        },
+        deadline
+      );
+      tiles[i] = { bytes: again, width: targetWidth, height: targetHeight };
+    }
+    return { tiles };
+  }
+
+  /** Forks a fresh helper, sends one message and waits for its answer. */
+  private step<T>(message: WorkerRequest, deadline: number): Promise<T> {
+    const remaining = deadline - Date.now();
+    const timeoutError = () =>
+      new Error(
+        `Image processing took longer than ${Math.max(1, Math.round(this.timeoutMs / 1000))} seconds and was stopped. Try a smaller size, a crop, or a smaller image.`
+      );
+    if (remaining <= 0) return Promise.reject(timeoutError());
+
+    return new Promise<T>((resolve, reject) => {
+      let helper: HelperLike;
+      try {
+        helper = this.spawn();
+      } catch (error) {
+        reject(startError(error));
+        return;
+      }
+      let settled = false;
+      const finish = (action: () => void, kill: boolean) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        if (this.abortCurrent === abort) this.abortCurrent = undefined;
+        if (kill) {
+          try {
+            helper.kill();
+          } catch {
+            // already gone
+          }
+        }
+        action();
+      };
+      const abort = (error: Error) => finish(() => reject(error), true);
+      const timer = setTimeout(() => abort(timeoutError()), remaining);
+      this.abortCurrent = abort;
+
+      helper.on("message", (reply: { result?: T; error?: string }) => {
+        if (reply && typeof reply.error === "string") {
+          const text = reply.error;
+          finish(() => reject(new Error(text)), false);
+        } else {
+          finish(() => resolve(reply?.result as T), false);
+        }
+      });
+      helper.on("exit", () => finish(() => reject(new Error(HELPER_STOPPED)), false));
+      helper.on("error", (error) => finish(() => reject(startError(error)), true));
+      helper.send(message, (error) => {
+        if (error) finish(() => reject(startError(error)), true);
+      });
+    });
+  }
+}
+
+function startError(error: unknown): Error {
+  const reason = error instanceof Error ? error.message : String(error);
+  return new Error(
+    `The image helper could not start (${reason}). Restart the relay and try again.`
+  );
+}
+
+export const imageRunner = new ImageRunner();

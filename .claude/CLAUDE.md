@@ -71,6 +71,10 @@ server/src/
   image-source.ts process_image's source loader and result checks: one source, byte and pixel limits
   image-size.ts reads width, height and format from PNG, JPEG, GIF and WebP headers alone
   image-fetch.ts DNS-pinned remote image downloads with redirect and address checks
+  image-math.ts pure image maths: target size, crop, 40-million-pixel limit, format sniffing
+  image-codecs.ts jSquash decode, resize and encode steps, initialised from the packages' .wasm files
+  image-worker.ts the helper process entry: one step per fork, answers, exits
+  image-runner.ts forks one helper per step, one call at a time, 150 s limit, memory-hint errors
   codegen/      tokens, then React / HTML / CSS reference code behind index.ts's dispatcher
   code-connect/ discovers, parses, indexes, suggests and writes local *.figma.tsx mappings
   mermaid/      parse.ts (the strict Mermaid subset) + layout.ts (positions) for generate_diagram
@@ -104,7 +108,6 @@ plugin/src/
   main/panel-size.ts        the window's width and heights: 121 open (145 in a dev build), 36 collapsed
   theme-override.ts         a dev build's stored theme override, shared by main and ui
   html-figma/               vendored html-to-figma importer
-  ui/image-math.ts          its pure maths: target size, crop clamp, size limits, format sniffing
   ui/                       React panel; panel-state.ts holds its text and timing rules, theme.ts
                             the theme rules, index.css the Rising sun roles, fonts.css the fonts
 scripts/        check-version.mjs; dev-slot.mjs claims a worktree's dev slot; package-release.mjs

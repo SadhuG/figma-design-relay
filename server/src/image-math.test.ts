@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { checkResultSize, clampCrop, sniffFormat, targetSize } from "./image-math";
+import { checkResultSize, clampCrop, cropPixels, sniffFormat, targetSize } from "./image-math.js";
 
 describe("targetSize", () => {
   test("maxSidePx keeps the aspect ratio", () => {
@@ -61,15 +61,27 @@ describe("sniffFormat", () => {
 });
 
 describe("checkResultSize", () => {
-  test("checkResultSize allows 16384×6100", () => {
-    expect(() => checkResultSize(16384, 6100)).not.toThrow();
+  test("checkResultSize allows 16384×2400", () => {
+    expect(() => checkResultSize(16384, 2400)).not.toThrow();
   });
   test("checkResultSize refuses 16385 px on a side", () => {
     expect(() => checkResultSize(16385, 10)).toThrow(/16385×10 px/);
   });
-  test("checkResultSize refuses 10001×10000 and names both numbers", () => {
-    expect(() => checkResultSize(10001, 10000)).toThrow(
-      "The result would be 10001×10000 px (100.1 million pixels). The limit is 16,384 px on a side and 100 million pixels; ask for a smaller size."
+  test("checkResultSize refuses 6325×6325 and names both numbers", () => {
+    expect(() => checkResultSize(6325, 6325)).toThrow(
+      "The result would be 6325×6325 px (40.1 million pixels). The limit is 16,384 px on a side and 40 million pixels; ask for a smaller size."
     );
+  });
+});
+
+describe("cropPixels", () => {
+  test("cropPixels copies the right rows and columns", () => {
+    // 4x3 image whose red channel is the pixel index.
+    const rgba = new Uint8Array(4 * 3 * 4);
+    for (let i = 0; i < 12; i++) rgba.set([i, 0, 0, 255], i * 4);
+    const out = cropPixels(rgba, 4, 3, { x: 1, y: 1, width: 2, height: 2 });
+    expect(out.width).toBe(2);
+    expect(out.height).toBe(2);
+    expect([...out.rgba].filter((_, i) => i % 4 === 0)).toEqual([5, 6, 9, 10]);
   });
 });
