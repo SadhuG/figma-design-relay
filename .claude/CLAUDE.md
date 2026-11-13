@@ -33,19 +33,20 @@ This file holds only what applies to every task. The rest loads when it is relev
 
 **Bun everywhere — never `npm` or `yarn`.**
 
-| Where     | Command                                   | Notes                                                                                                                                                           |
-| --------- | ----------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| root      | `bun install`                             | installs Husky's pre-commit hook (Prettier via lint-staged)                                                                                                     |
-| root      | `bun run format` / `bun run format:check` | Prettier 3.9.6 over everything                                                                                                                                  |
-| root      | `bun scripts/check-version.mjs`           | server + plugin versions agree and have a changelog entry                                                                                                       |
-| root      | `bun test ./scripts`                      | tests for the repo scripts (`package-release.mjs`); CI runs them                                                                                                |
-| root      | `bun scripts/package-release.mjs <dir>`   | stage the release archive's folder from both builds; refuses a dev-slot build                                                                                   |
-| root      | `bun scripts/dev-slot.mjs [name]`         | in a feature worktree: claim its dev plugin name and port (1995–2019)                                                                                           |
-| `server/` | `bun run build`                           | `tsc` → `dist/`; this is the server's type-check                                                                                                                |
-| `server/` | `bun test`                                | 459 tests (2 Windows skips): schemas, transport, file safety, SVG loader, follower round trips, codegen, assets, Code Connect, Mermaid, dashboard, relay-status |
-| `plugin/` | `bun run typecheck`                       | `tsc --noEmit`; must stay at zero errors                                                                                                                        |
-| `plugin/` | `bun run build`                           | typecheck, then two Vite passes: UI, then `main`                                                                                                                |
-| `plugin/` | `bun test`                                | 514 tests: scripts, serializer, read progress, capability table, library tools, diagrams, prototypes, layout, batches, dispatch, HTML images, panel and theme   |
+| Where     | Command                                   | Notes                                                                                                                                                                                                     |
+| --------- | ----------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| root      | `bun install`                             | installs Husky's pre-commit hook (Prettier via lint-staged)                                                                                                                                               |
+| root      | `bun run format` / `bun run format:check` | Prettier 3.9.6 over everything                                                                                                                                                                            |
+| root      | `bun scripts/check-version.mjs`           | server + plugin versions agree and have a changelog entry                                                                                                                                                 |
+| root      | `bun test ./scripts`                      | 27 tests for the repo scripts (`package-release.mjs`, `node-smoke.mjs` helpers); CI runs them                                                                                                             |
+| root      | `bun run smoke`                           | `node scripts/node-smoke.mjs server`: starts the built relay under Node and calls `process_image` over MCP stdio; CI runs it on Node 20 and 24                                                            |
+| root      | `bun scripts/package-release.mjs <dir>`   | stage the release archive's folder from both builds; refuses a dev-slot build                                                                                                                             |
+| root      | `bun scripts/dev-slot.mjs [name]`         | in a feature worktree: claim its dev plugin name and port (1995–2019)                                                                                                                                     |
+| `server/` | `bun run build`                           | `tsc` → `dist/`; this is the server's type-check                                                                                                                                                          |
+| `server/` | `bun test`                                | 642 tests (2 Windows skips): schemas, transport, file safety, SVG loader, follower round trips, codegen, assets, Code Connect, Mermaid, dashboard, relay-status, image runner, codecs and fetch, `fields` |
+| `plugin/` | `bun run typecheck`                       | `tsc --noEmit`; must stay at zero errors                                                                                                                                                                  |
+| `plugin/` | `bun run build`                           | typecheck, then two Vite passes: UI, then `main`                                                                                                                                                          |
+| `plugin/` | `bun test`                                | 548 tests: scripts, serializer, read progress, capability table, library tools, diagrams, prototypes, layout, batches, dispatch, HTML images, panel and theme                                             |
 
 Tests live beside the code as `*.test.ts` (excluded from both tsconfigs). CI (`.github/workflows/ci.yml`)
 runs all of the above on every push to every branch.
@@ -70,7 +71,8 @@ server/src/
   svg.ts        create_svg's source loader: inline markup or one bounded, contained file read
   image-source.ts process_image's source loader and result checks: one source, byte and pixel limits
   image-size.ts reads width, height and format from PNG, JPEG, GIF and WebP headers alone
-  image-fetch.ts DNS-pinned remote image downloads with redirect and address checks
+  image-fetch.ts DNS-pinned remote image downloads with redirect and address checks; address refusals are `ImageAddressRefusal`
+  fields.ts     the opt-in `fields` filter for the JSON read tools
   image-math.ts pure image maths: target size, crop, 40-million-pixel limit, format sniffing
   image-codecs.ts jSquash decode, resize and encode steps, initialised from the packages' .wasm files
   image-worker.ts the helper process entry: one step per fork, answers, exits
@@ -111,7 +113,7 @@ plugin/src/
   ui/                       React panel; panel-state.ts holds its text and timing rules, theme.ts
                             the theme rules, index.css the Rising sun roles, fonts.css the fonts
 scripts/        check-version.mjs; dev-slot.mjs claims a worktree's dev slot; package-release.mjs
-                stages the release archive
+                stages the release archive; node-smoke.mjs runs the built server under Node
 docs/           guides/ and reference/ for users; superpowers/ for specs and plans
 .claude/        this file, rules/ (path-scoped) and skills/ — the table above
 ```

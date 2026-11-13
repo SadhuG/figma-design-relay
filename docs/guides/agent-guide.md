@@ -23,9 +23,8 @@ Every tip carries a mark:
 - **Use whichever Figma server is connected this session.** The upstream bridge and this relay
   expose most of the same tool names, but not all of them: the relay adds tools and options the
   upstream server lacks (for example `process_image`, which runs on the server without Figma, and
-  `search_design_system` across several files), and some tools differ in detail. Check the tool list before you rely
-  on one. _still needed_ (a fact about
-  setup, not a bug)
+  `search_design_system` across several files), and some tools differ in detail. Check the tool
+  list before you rely on one. _still needed_ (a fact about setup, not a bug)
 - **Write tools do not run in Dev Mode.** See the capability notes in [`layout.md`](layout.md)
   and [`slides.md`](slides.md) for each editor. _still needed_
 
@@ -42,8 +41,8 @@ Every tip carries a mark:
   the ids of everything you create, and clean up by id. See [`run-script.md`](run-script.md).
   _fixed in v0.12.0_ (documented; no rollback exists in Figma)
 - **Style setters must be async.** Under dynamic-page access the sync setters throw. Use
-  `setFillStyleIdAsync` and the other `…Async` variants. _fixed in v0.12.0_ (the error now ends with a
-  "Next step:" hint)
+  `setFillStyleIdAsync` and the other `…Async` variants. _fixed in v0.12.0_ (the error now ends
+  with a "Next step:" hint)
 - **"object is not extensible"** means that property does not exist on that node type. For
   example, text nodes have no `paddingTop`: put the text in an auto-layout frame and pad the
   frame. _fixed in v0.12.0_ (the error says so)
@@ -86,15 +85,17 @@ Every tip carries a mark:
   imported photos in that library frame and reuse them rather than importing the same photo
   again. A per-file cache and a fill-an-existing-node option are planned. _still needed_
 - **Resize large photos before upload.** An "Image is too large" error means over about
-  4096 px on a side; the error says to resize and call `create_image` again (_fixed in v0.12.0_, for the message).
-  Call `process_image` with `maxSidePx: 4096` and `output.path`, then pass that saved path to
-  `create_image`. _fixed in v0.13.0_. It runs on the relay server, so it works with Figma closed
-  or no file open, and it never touches a document. It reads PNG, JPEG and WebP; a GIF can only be
-  measured (`info: true`), and AVIF, HEIC, TIFF and PSD are not read. The source is a
-  working-directory path or base64 (up to 64 MB), or a URL (up to 32 MB; downloads never ask for
-  AVIF); at most 32,767 px on a side and 40 million pixels. Results are capped at 16,384 px on a
-  side and 40 million pixels. An inline result over 5 MB (or over 8,000 px on a side) is refused,
-  so pass `output.path`: it writes inside the working directory and never overwrites.
+  4096 px on a side; the error says to resize and call `create_image` again (_fixed in v0.12.0_,
+  for the message). Call `process_image` with `maxSidePx: 4096` and `output.path`, then pass that
+  saved path to `create_image`. _fixed in v0.13.0_. It runs on the relay server, so it works with
+  Figma closed or no file open, and it never touches a document. It reads PNG, JPEG and WebP; a GIF
+  can only be measured (`info: true`), and AVIF, HEIC, TIFF and PSD are not read. The source is a
+  working-directory path or base64 (up to 64 MB), or a URL (up to 32 MB; downloads ask for PNG,
+  JPEG, WebP or GIF first, so most image hosts won't send AVIF); at most 32,767 px on a side and
+  40 million pixels. Results are capped at 16,384 px on a side and 40 million pixels. An inline
+  result over 5 MB once base64-encoded (or over 8,000 px on a side) is refused, so pass
+  `output.path`: it writes inside the working directory and never overwrites. A URL that points
+  at a private or internal address is refused, and the fix is a public image URL.
   `maxSidePx`, `width` and `height` are upper bounds: the image fits inside every size given,
   keeps its proportions and is never enlarged; `crop` runs first, in source pixels. A 40 MP
   resize takes roughly 15 to 25 s and a step can use up to about 2.3 GB of memory, and each agent
