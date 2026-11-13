@@ -61,4 +61,47 @@ describe("runScript", () => {
     expect(outcome).toMatchObject({ ok: true, truncated: true });
     expect((outcome as { valuePreview: string }).valuePreview).toHaveLength(MAX_RESULT_CHARS);
   });
+
+  describe("scope", () => {
+    const makeRelay = () => {
+      const calls: unknown[][] = [];
+      return {
+        calls,
+        relay: {
+          progress: (...args: unknown[]) => void calls.push(args),
+          cancelled: () => false,
+        },
+      };
+    };
+
+    test("script sees the injected figma", async () => {
+      const { relay } = makeRelay();
+      const outcome = await runScript("return figma.tag", evaluate, {
+        figma: { tag: "injected" },
+        relay,
+      });
+      expect(outcome).toEqual({ ok: true, value: "injected" });
+    });
+
+    test("script calls relay.progress", async () => {
+      const { relay, calls } = makeRelay();
+      await runScript("relay.progress(2, 5, 'half')", evaluate, { figma: {}, relay });
+      expect(calls).toEqual([[2, 5, "half"]]);
+    });
+
+    test("script declaring const relay still runs", async () => {
+      const { relay } = makeRelay();
+      const outcome = await runScript("const relay = 41; return relay + 1", evaluate, {
+        figma: {},
+        relay,
+      });
+      expect(outcome).toEqual({ ok: true, value: 42 });
+    });
+
+    test("a genuine syntax error is still reported", async () => {
+      const { relay } = makeRelay();
+      const outcome = await runScript("const = ;", evaluate, { figma: {}, relay });
+      expect(outcome.ok).toBe(false);
+    });
+  });
 });
