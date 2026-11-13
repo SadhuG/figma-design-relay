@@ -73,6 +73,8 @@ describe("node-smoke against a misbehaving server", () => {
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), "node-smoke-test-"));
     mkdirSync(join(dir, "dist"));
+    // Declares the files below as ES modules on every Node, without relying on syntax detection.
+    writeFileSync(join(dir, "package.json"), JSON.stringify({ type: "module" }));
     // A stand-in codec so the script can make its test image without the real server.
     writeFileSync(
       join(dir, "dist", "image-codecs.js"),

@@ -39,15 +39,14 @@ paths:
   `gh release` or `gh pr` command.
 - A release only becomes **Latest** when its version is newer than the current latest one, so a
   re-run of an older version cannot move `releases/latest/download/…` backwards.
-- `scripts/package-release.mjs` decides what ships and refuses a dev-slot build, a plugin that
-  dials anything but 1994, a server without its shebang, missing runtime or present dev
-  dependencies, and a jSquash package without a `.wasm` file. The asset is always
-  `figma-design-relay.zip` (plus `SHA256SUMS.txt`), so `releases/latest/download/figma-design-relay.zip`
-  is permanent. It unpacks to one unversioned
-  `figma-design-relay/` folder: `plugin/` (stable `manifest.json` + `dist/`), `server/` (`dist/`,
-  `dashboard/` beside it, `package.json`, `bun.lock` and production `node_modules/`, so the user
-  needs Node ≥ 20 and no Bun), `VERSION`, `README.md`, `CHANGELOG.md`, `LICENSE.md`. README's
-  Quick Start documents that layout — keep them in step.
+- `scripts/package-release.mjs` decides what ships and refuses a dev-slot build, a plugin that dials
+  anything but 1994, a server without its shebang, missing runtime or present dev dependencies, and
+  a jSquash package without a `.wasm` file. The asset is always `figma-design-relay.zip` (plus
+  `SHA256SUMS.txt`), so `releases/latest/download/figma-design-relay.zip` is permanent. It unpacks
+  to one unversioned `figma-design-relay/` folder: `plugin/` (stable `manifest.json` + `dist/`),
+  `server/` (`dist/`, `dashboard/` beside it, `package.json`, `bun.lock` and production
+  `node_modules/`, so the user needs Node ≥ 20 and no Bun), `VERSION`, `README.md`, `CHANGELOG.md`,
+  `LICENSE.md`. README's Quick Start documents that layout — keep them in step.
 
 ## CI
 
