@@ -247,6 +247,31 @@ describe("scriptProgress", () => {
     expect(posts).toEqual([{ done: 1 }, { done: 2, total: 4, percent: 50 }]);
   });
 
+  test("a late timer never posts within the interval of an immediate post", () => {
+    const { report, posts, advance, tick } = setup();
+    const at: number[] = [];
+    let clock = 0;
+    const log = () => at.push(clock);
+    report(1);
+    log();
+    report(2); // held; a timer is set for 200
+    clock = 300;
+    tick(300); // the script kept Figma busy, so the timer has not fired yet
+    report(3); // the interval is over: posts at once
+    log();
+    report(4); // held again
+    clock = 320;
+    advance(320); // the stale timer fires now, 20 ms after the last post
+    expect(posts).toHaveLength(2);
+    clock = 500;
+    advance(500);
+    log();
+    expect(posts).toEqual([{ done: 1 }, { done: 3 }, { done: 4 }]);
+    for (let i = 1; i < at.length; i++) {
+      expect(at[i]! - at[i - 1]!).toBeGreaterThanOrEqual(PROGRESS_INTERVAL_MS);
+    }
+  });
+
   test("non-finite numbers are ignored", () => {
     const { report, posts } = setup();
     report(NaN, 10);

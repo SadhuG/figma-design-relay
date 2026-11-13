@@ -141,12 +141,26 @@ export function scriptProgress(
 ): (done: unknown, total?: unknown, note?: unknown) => void {
   let lastPostAt = -Infinity;
   let held: ScriptProgress | null = null;
+  let timerSet = false;
   const flush = () => {
     if (!held) return;
     const out = held;
     held = null;
     lastPostAt = now();
     post(out);
+  };
+  // A timer can fire late (Figma was busy in the script) after an immediate post: re-check
+  // the spacing, and wait out the rest of the interval rather than post too soon.
+  const onTimer = () => {
+    timerSet = false;
+    if (!held) return;
+    const wait = lastPostAt + PROGRESS_INTERVAL_MS - now();
+    if (wait > 0) {
+      timerSet = true;
+      schedule(onTimer, wait);
+      return;
+    }
+    flush();
   };
   return (done, total, note) => {
     if (typeof done !== "number" || !Number.isFinite(done)) return;
@@ -156,10 +170,12 @@ export function scriptProgress(
       progress.percent = Math.max(0, Math.min(100, Math.floor((done / progress.total) * 100)));
     }
     if (typeof note === "string") progress.note = note.slice(0, 200);
-    const wasHeld = held !== null;
     held = progress;
     const wait = lastPostAt + PROGRESS_INTERVAL_MS - now();
     if (wait <= 0) flush();
-    else if (!wasHeld) schedule(flush, wait);
+    else if (!timerSet) {
+      timerSet = true;
+      schedule(onTimer, wait);
+    }
   };
 }
