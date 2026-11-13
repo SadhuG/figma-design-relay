@@ -126,7 +126,8 @@ Every tip carries a mark:
 
 - **A long read in a background tab no longer stalls**, but its progress bar stops moving when
   Figma throttles that tab: the read finishes at full speed without further progress updates.
-  _fixed in v0.13.0_
+  `check_layout` never pauses, so it is not slowed. A long `get_document` read can still take
+  about 30 s longer on its first pause. _fixed in v0.13.0_
 
 ## Screenshots
 

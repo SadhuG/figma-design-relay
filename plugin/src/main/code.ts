@@ -5,7 +5,6 @@ import { addLayersToFrame } from "../html-figma/figma";
 import { runScript } from "./script-runner";
 import { FontCatalogue, listFonts, runScriptWithFonts } from "./fonts";
 import {
-  MAX_CHECK_NODES,
   loadColourSources,
   type ColourSourceEnv,
   loadOwningPage,
@@ -2557,19 +2556,8 @@ const handleRequest = async (request: ServerRequest): Promise<PluginResponse> =>
             colorVariables: colours?.colorVariables,
             styleColors: colours?.styleColors,
             notes: colours?.notes,
-            tick: progressReporter(
-              Math.min(
-                countNodes(roots as unknown as readonly Countable[], undefined, MAX_CHECK_NODES),
-                MAX_CHECK_NODES
-              ),
-              (percent) =>
-                figma.ui.postMessage({
-                  type: "read-progress",
-                  requestId: request.requestId,
-                  percent,
-                }),
-              Date.now
-            ),
+            // No tick: the walk is bounded and short, and in a background tab every pause waits
+            // on a throttled timer (about 30 s), so pausing for progress only slows it.
           }),
         };
       }

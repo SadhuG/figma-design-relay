@@ -1502,3 +1502,50 @@ test("fit is ignored for SVG", async () => {
     ["base64", "format", "height", "nodeId", "nodeName", "width"].sort()
   );
 });
+
+test("check_layout never pauses for progress, so a throttled tab cannot slow it", async () => {
+  const kids = Array.from({ length: 300 }, (_, i) => ({
+    id: `1:${i + 2}`,
+    name: `n${i}`,
+    type: "RECTANGLE",
+    visible: true,
+    x: 0,
+    y: 0,
+    width: 10,
+    height: 10,
+  }));
+  nodes.set("1:1", {
+    id: "1:1",
+    name: "root",
+    type: "FRAME",
+    visible: true,
+    layoutMode: "NONE",
+    x: 0,
+    y: 0,
+    width: 100,
+    height: 100,
+    children: kids,
+    loadAsync: async () => {},
+  });
+  stub("listAvailableFontsAsync", async () => []);
+  // A clock that jumps 300 ms per read makes a progress reporter want a pause at every node.
+  const realNow = Date.now;
+  const realSetTimeout = globalThis.setTimeout;
+  let timers = 0;
+  let clock = 0;
+  Date.now = () => (clock += 300);
+  (globalThis as any).setTimeout = (...args: any[]) => {
+    timers++;
+    return (realSetTimeout as any)(...args);
+  };
+  try {
+    const response = await dispatch("check_layout", ["1:1"]);
+    expect(response.error).toBeUndefined();
+    expect(response.data).toBeDefined();
+    expect(timers).toBe(0);
+    expect(messages.some((message) => message.type === "read-progress")).toBe(false);
+  } finally {
+    Date.now = realNow;
+    globalThis.setTimeout = realSetTimeout;
+  }
+});
