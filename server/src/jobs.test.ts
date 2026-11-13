@@ -9,6 +9,7 @@ import {
   WAIT_LIMIT_MS,
   canonicalParamsHash,
   jobPreview,
+  resolveWaitLimit,
   type JobRecord,
 } from "./jobs.js";
 
@@ -49,6 +50,37 @@ describe("constants", () => {
       "run_script",
       "search_design_system",
     ]);
+  });
+});
+
+describe("resolveWaitLimit", () => {
+  const run = (value?: string) => {
+    const warnings: string[] = [];
+    const limit = resolveWaitLimit(
+      value === undefined ? {} : { FIGMA_DESIGN_RELAY_WAIT_MS: value },
+      (m) => warnings.push(m)
+    );
+    return { limit, warnings };
+  };
+
+  test("unset keeps the default without a warning", () => {
+    expect(run()).toEqual({ limit: 170_000, warnings: [] });
+  });
+
+  test("accepts whole numbers from 10000 to 170000", () => {
+    expect(run("10000").limit).toBe(10_000);
+    expect(run("120000").limit).toBe(120_000);
+    expect(run("170000").limit).toBe(170_000);
+    expect(run("120000").warnings).toEqual([]);
+  });
+
+  test("ignores anything else with one warning", () => {
+    for (const bad of ["9999", "170001", "abc", "1.5e5", "12000.5", "-5"]) {
+      const { limit, warnings } = run(bad);
+      expect(limit).toBe(170_000);
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0]).toContain("FIGMA_DESIGN_RELAY_WAIT_MS");
+    }
   });
 });
 
@@ -201,6 +233,23 @@ describe("JobStore", () => {
     const all = new JobStore({ now: clock().now, perFileLimit: 2 });
     for (let i = 0; i < 4; i++) all.create(input({ jobId: `r${i}` }));
     expect(all.list("file-a")).toHaveLength(4);
+  });
+
+  test("eviction takes jobs without a requestKey before keyed ones", () => {
+    const store = new JobStore({ now: clock().now, perFileLimit: 3 });
+    const done = (id: string, requestKey?: string) => {
+      store.create(input({ jobId: id, ...(requestKey ? { requestKey } : {}) }));
+      store.settle(id, { type: "x", requestId: "r", data: 1 });
+    };
+    done("keyed-old", "k1");
+    done("plain-1");
+    done("plain-2");
+    done("plain-3");
+    expect(store.get("keyed-old")).toBeDefined();
+    expect(store.get("plain-1")).toBeUndefined();
+    done("plain-4");
+    expect(store.get("keyed-old")).toBeDefined();
+    expect(store.get("plain-2")).toBeUndefined();
   });
 
   test("findByKey matches file and key only", () => {

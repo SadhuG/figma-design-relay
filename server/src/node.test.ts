@@ -308,7 +308,7 @@ test("get_job round-trips through a follower", async () => {
     const lost = await node.sendWithParams("get_job", undefined, { jobId: "nope" });
     expect(lost.data).toMatchObject({ state: "lost" });
     const list = await node.sendWithParams("get_job", undefined, undefined, "k");
-    expect((list.data as Array<{ jobId: string }>)[0].jobId).toBe("req-f");
+    expect((list.data as { jobs: Array<{ jobId: string }> }).jobs[0].jobId).toBe("req-f");
     await expect(node.sendWithParams("get_job", undefined, { waitMs: 60_001 })).rejects.toThrow();
   } finally {
     node.stop();

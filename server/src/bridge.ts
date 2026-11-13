@@ -8,7 +8,7 @@ import {
   HARD_CEILING_MS,
   JOB_TRACKED_TOOLS,
   JobStore,
-  WAIT_LIMIT_MS,
+  resolveWaitLimit,
   canonicalParamsHash,
   jobPreview,
 } from "./jobs.js";
@@ -114,7 +114,16 @@ function probeAlive(ws: WebSocket, timeoutMs: number): Promise<boolean> {
 /** Tools the leader's bridge answers itself, without a plugin round trip. */
 export const LOCAL_TOOLS: ReadonlySet<string> = new Set(["list_files", "get_job", "cancel_job"]);
 
-const LOST_REASON = "unknown to this relay — it may have restarted";
+const LOST_REASON =
+  "unknown to this relay — it may have restarted, or another relay session took over. The script may have finished: inspect the file (get_node, get_screenshot) before re-running.";
+
+/** Read once at startup: the env var can only lower the 170 s default. */
+const WAIT_LIMIT_MS = resolveWaitLimit(process.env);
+
+/** get_job's waitMs stops this far short of the wait limit, so its answer beats a client timeout. */
+const GET_JOB_WAIT_MARGIN_MS = 5_000;
+
+const LIST_LIMIT = 20;
 
 /** Wrap a stored answer so the caller can tell it from a fresh run. */
 function markDuplicate(data: unknown): Record<string, unknown> {
@@ -165,7 +174,8 @@ export class Bridge {
   constructor(
     private activity: ActivityLog = new ActivityLog(),
     /** Jobs for tracked tools: they outlive the wait limit and keep the plugin's late answer. */
-    readonly jobs: JobStore = new JobStore()
+    readonly jobs: JobStore = new JobStore(),
+    private readonly waitLimitMs: number = WAIT_LIMIT_MS
   ) {
     this.wss = new WebSocketServer({ noServer: true });
     this.wss.on("error", (err) => {
@@ -456,12 +466,21 @@ export class Bridge {
     if (jobId === undefined) {
       try {
         const { key, notice } = this.jobsFileKey(fileKey);
-        return { type: tool, requestId, data: this.jobs.list(key), ...(notice ? { notice } : {}) };
+        const all = this.jobs.list(key);
+        return {
+          type: tool,
+          requestId,
+          data: { total: all.length, jobs: all.slice(-LIST_LIMIT).reverse() },
+          ...(notice ? { notice } : {}),
+        };
       } catch (err) {
         return { type: tool, requestId, error: (err as Error).message };
       }
     }
-    const waitMs = typeof params?.waitMs === "number" ? params.waitMs : 0;
+    const waitMs = Math.min(
+      typeof params?.waitMs === "number" ? params.waitMs : 0,
+      this.waitLimitMs - GET_JOB_WAIT_MARGIN_MS
+    );
     let record;
     try {
       record = waitMs > 0 ? await this.jobs.waitFor(jobId, waitMs) : this.jobs.get(jobId);
@@ -471,12 +490,20 @@ export class Bridge {
     if (!record) {
       return { type: tool, requestId, data: { state: "lost", reason: LOST_REASON } };
     }
-    const { response, ...view } = record;
+    const { response, paramsHash: _paramsHash, ...view } = record;
+    const running =
+      record.state === "running" || record.state === "stalled"
+        ? {
+            elapsedMs: Date.now() - (record.startedAt ?? record.createdAt),
+            message: `Still running in Figma${record.state === "stalled" ? " (no progress reported for 2 minutes; this is not a failure)" : ""}. Do not re-run it; call get_job again with this jobId.`,
+          }
+        : {};
     return {
       type: tool,
       requestId,
       data: {
         ...view,
+        ...running,
         ...(response?.error === undefined ? {} : { error: response.error }),
         ...(response && response.error === undefined ? { data: response.data } : {}),
       },
@@ -661,14 +688,18 @@ ${notice}`);
             },
           });
         },
-        tracked ? WAIT_LIMIT_MS : REQUEST_TIMEOUT_MS
+        tracked ? this.waitLimitMs : REQUEST_TIMEOUT_MS
       );
 
       const entryPending: PendingRequest = { resolve, reject, timeout, ws: conn };
       if (tracked) {
         entryPending.ceiling = setTimeout(() => {
           this.pending.delete(requestId);
-          this.jobs.fail(requestId, "failed", "exceeded 15 minutes");
+          this.jobs.fail(
+            requestId,
+            "failed",
+            "exceeded 15 minutes. Figma may still be running it; inspect the file before re-running."
+          );
           // Never reached the wait limit (cannot happen with these constants): still answer.
           if (!answered) reject(new Error(timeoutMessage(requestType, requestId)));
         }, HARD_CEILING_MS);

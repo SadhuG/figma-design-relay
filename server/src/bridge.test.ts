@@ -557,6 +557,30 @@ describe("forgiving file lookup", () => {
     expect((err as Error).message).toContain("Solo File");
   });
 
+  test("a follower turns an older leader's unknown get_job into a restart instruction", async () => {
+    const old = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      fetch: () =>
+        Response.json({
+          error: `Unknown request type: get_job ${"This file's relay plugin is older than the relay server. Relaunch it in Figma."}`,
+        }),
+    });
+    try {
+      const follower = new Follower(`http://127.0.0.1:${old.port}`);
+      const err = (await follower
+        .sendWithParams("get_job", undefined, { jobId: "x" })
+        .catch((e: Error) => e)) as Error;
+      expect(err.message).toContain("leader relay session is older");
+      expect(err.message).toContain("doesn't know get_job");
+      expect(err.message).not.toContain("plugin is older");
+      const other = (await follower.send("get_node", ["1:1"]).catch((e: Error) => e)) as Error;
+      expect(other.message).toContain("Unknown request type");
+    } finally {
+      old.stop(true);
+    }
+  });
+
   test("the bridge keeps the listing error for two files and names a next step", async () => {
     await connectNamed("k1", "Brand Kit");
     await connectNamed("k2", "Website");
@@ -949,6 +973,7 @@ describe("jobs for tracked tools", () => {
       const job = leader.getBridge().jobs.get(request.requestId)!;
       expect(job.state).toBe("failed");
       expect(job.reason).toContain("exceeded 15 minutes");
+      expect(job.reason).toContain("Figma may still be running it");
     });
   });
 
@@ -1102,7 +1127,10 @@ describe("get_job", () => {
     bridge.jobs.create(jobInput("req-4", "target"));
     bridge.jobs.create(jobInput("req-5", "other"));
     const resp = await bridge.handleLocal("get_job", {}, "target");
-    expect((resp.data as Array<{ jobId: string }>).map((j) => j.jobId)).toEqual(["req-4"]);
+    expect((resp.data as { jobs: Array<{ jobId: string }> }).jobs.map((j) => j.jobId)).toEqual([
+      "req-4",
+    ]);
+    expect((resp.data as { total: number }).total).toBe(1);
   });
 
   test("lists the jobs of a file that is no longer connected", async () => {
@@ -1111,7 +1139,9 @@ describe("get_job", () => {
     await connect("a");
     await connect("b");
     const resp = await bridge.handleLocal("get_job", undefined, "gone");
-    expect((resp.data as Array<{ jobId: string }>).map((j) => j.jobId)).toEqual(["req-6"]);
+    expect((resp.data as { jobs: Array<{ jobId: string }> }).jobs.map((j) => j.jobId)).toEqual([
+      "req-6",
+    ]);
   });
 
   test("a connected file's name resolves to its key, with the notice", async () => {
@@ -1119,17 +1149,78 @@ describe("get_job", () => {
     await connect("only");
     bridge.jobs.create(jobInput("req-7", "only"));
     const resp = await bridge.handleLocal("get_job", {}, "Not A Key");
-    expect((resp.data as Array<{ jobId: string }>).map((j) => j.jobId)).toEqual(["req-7"]);
+    expect((resp.data as { jobs: Array<{ jobId: string }> }).jobs.map((j) => j.jobId)).toEqual([
+      "req-7",
+    ]);
     expect(resp.notice).toContain("only");
   });
 
-  test("unknown id reads lost", async () => {
+  test("the list is newest first, capped at 20, with a total", async () => {
+    const bridge = leader.getBridge();
+    for (let i = 0; i < 25; i++) bridge.jobs.create(jobInput(`l-${i}`, "many"));
+    const resp = await bridge.handleLocal("get_job", {}, "many");
+    const data = resp.data as { total: number; jobs: Array<{ jobId: string }> };
+    expect(data.total).toBe(25);
+    expect(data.jobs).toHaveLength(20);
+    expect(data.jobs[0].jobId).toBe("l-24");
+    expect(data.jobs[19].jobId).toBe("l-5");
+  });
+
+  test("a running job's answer carries elapsedMs and a do-not-re-run message, without paramsHash", async () => {
+    const bridge = leader.getBridge();
+    bridge.jobs.create(jobInput("req-run"));
+    const resp = await bridge.handleLocal("get_job", { jobId: "req-run" });
+    const data = resp.data as Record<string, unknown>;
+    expect(data.state).toBe("running");
+    expect(typeof data.elapsedMs).toBe("number");
+    expect(data.message).toContain("Do not re-run");
+    expect(data).not.toHaveProperty("paramsHash");
+    expect(data.requestKey).toBeUndefined();
+  });
+
+  test("a stalled job's answer says it is not a failure", async () => {
+    let t = 1_000_000;
+    const store = new JobStore({ now: () => t });
+    const b = new Bridge(undefined, store);
+    store.create(jobInput("req-stall"));
+    t += 130_000;
+    const data = (await b.handleLocal("get_job", { jobId: "req-stall" })).data as Record<
+      string,
+      unknown
+    >;
+    expect(data.state).toBe("stalled");
+    expect(data.message).toContain("not a failure");
+    b.close();
+  });
+
+  test("get_job's waitMs is capped five seconds under the wait limit", async () => {
+    const b = new Bridge(undefined, undefined, 20_000);
+    b.jobs.create(jobInput("req-cap"));
+    const cleared: number[] = [];
+    const realSet = globalThis.setTimeout;
+    globalThis.setTimeout = ((fn: () => void, ms?: number) => {
+      if (ms === 15_000) {
+        cleared.push(ms);
+        return realSet(fn, 0);
+      }
+      return realSet(fn, ms);
+    }) as typeof setTimeout;
+    try {
+      await b.handleLocal("get_job", { jobId: "req-cap", waitMs: 60_000 });
+    } finally {
+      globalThis.setTimeout = realSet;
+      b.close();
+    }
+    expect(cleared).toEqual([15_000]);
+  });
+
+  test("unknown id reads lost, with the next step", async () => {
     const resp = await leader.getBridge().handleLocal("get_job", { jobId: "req-nope" });
     expect(resp.error).toBeUndefined();
-    expect(resp.data).toEqual({
-      state: "lost",
-      reason: "unknown to this relay — it may have restarted",
-    });
+    const data = resp.data as { state: string; reason: string };
+    expect(data.state).toBe("lost");
+    expect(data.reason).toContain("another relay session took over");
+    expect(data.reason).toContain("inspect the file");
   });
 
   test("an unknown id with waitMs reads lost at once", async () => {

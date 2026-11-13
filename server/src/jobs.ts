@@ -52,6 +52,27 @@ export const PER_FILE_LIMIT = 100;
 
 const PREVIEW_LENGTH = 120;
 
+export const WAIT_LIMIT_MIN_MS = 10_000;
+
+/**
+ * The wait limit to use: `FIGMA_DESIGN_RELAY_WAIT_MS` when it is an integer from 10,000 to
+ * 170,000 (it can only lower the default), else `WAIT_LIMIT_MS`. A bad value is ignored and
+ * reported once through `warn`.
+ */
+export function resolveWaitLimit(
+  env: Record<string, string | undefined>,
+  warn: (message: string) => void = (m) => console.error(m)
+): number {
+  const raw = env.FIGMA_DESIGN_RELAY_WAIT_MS;
+  if (raw === undefined || raw === "") return WAIT_LIMIT_MS;
+  const n = /^\d+$/.test(raw.trim()) ? Number(raw.trim()) : NaN;
+  if (Number.isInteger(n) && n >= WAIT_LIMIT_MIN_MS && n <= WAIT_LIMIT_MS) return n;
+  warn(
+    `Ignoring FIGMA_DESIGN_RELAY_WAIT_MS=${JSON.stringify(raw)}: it must be a whole number from ${WAIT_LIMIT_MIN_MS} to ${WAIT_LIMIT_MS}. Using ${WAIT_LIMIT_MS}.`
+  );
+  return WAIT_LIMIT_MS;
+}
+
 /** The first 120 characters of a script's code; the tool name for other tools. */
 export function jobPreview(tool: string, params: unknown): string {
   if (tool === "run_script" && params && typeof params === "object") {
@@ -240,21 +261,25 @@ export class JobStore {
   }
 
   /**
-   * Drops the oldest finished jobs of a file past the limit. A job that is
-   * still running is never evicted (its late result would be lost), so a file
-   * full of unfinished jobs may exceed the limit.
+   * Drops finished jobs of a file past the limit: those without a requestKey first (oldest
+   * first), then the oldest keyed ones, which may be a retry's only record. A job that is
+   * still running is never evicted (its late result would be lost), so a file full of
+   * unfinished jobs may exceed the limit.
    */
   private enforceLimit(fileKey: string): void {
     let count = 0;
-    const finished: string[] = [];
+    const unkeyed: string[] = [];
+    const keyed: string[] = [];
     // Map iterates in insertion order, so the oldest come first.
     for (const record of this.jobs.values()) {
       if (record.fileKey !== fileKey) continue;
       count += 1;
-      if (FINISHED.has(record.state)) finished.push(record.jobId);
+      if (FINISHED.has(record.state)) {
+        (record.requestKey === undefined ? unkeyed : keyed).push(record.jobId);
+      }
     }
     const excess = count - this.perFileLimit;
-    for (const id of finished.slice(0, Math.max(0, excess))) {
+    for (const id of [...unkeyed, ...keyed].slice(0, Math.max(0, excess))) {
       this.jobs.delete(id);
       this.waiters.delete(id);
     }
