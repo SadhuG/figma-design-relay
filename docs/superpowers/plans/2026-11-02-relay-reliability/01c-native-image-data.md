@@ -252,9 +252,9 @@ A 40 MP near-full JPEG → WebP takes about 0.7 s decode, 5 s resize and 15 s en
     `The image helper stopped while working on this image (it may have run out of memory). Try a smaller size or a crop.`
   - `close()` kills any running helper; nothing keeps the relay process alive while idle.
 
-- [ ] **Step 1: Move `image-math.ts`** and its test with `git mv`; fix imports. (Task 8 runs
+- [x] **Step 1: Move `image-math.ts`** and its test with `git mv`; fix imports. (Task 8 runs
       first, so nothing in the plugin imports it any more.)
-- [ ] **Step 2: Write the failing tests.**
+- [x] **Step 2: Write the failing tests.**
   - `image-math.test.ts` (moved): the limit is now 40 million (`checkResultSize` refuses
     6,325×6,325); `cropPixels` copies the right rows and columns.
   - `image-codecs.test.ts` (real codecs, small fixtures made by the codecs themselves):
@@ -276,14 +276,14 @@ A 40 MP near-full JPEG → WebP takes about 0.7 s decode, 5 s resize and 15 s en
     - `a 100×700 PNG cut into three bands gives three tiles of the right heights`.
     - `an oversized tile is shrunk once`.
     - Real helpers: `the real helpers resize a PNG`.
-- [ ] **Step 3: Run them and see them fail.**
+- [x] **Step 3: Run them and see them fail.**
   - Run: `cd server && bun test src/image-codecs.test.ts src/image-runner.test.ts`
   - Expected: FAIL, modules not found.
-- [ ] **Step 4: Implement** the codecs module, the worker and the runner.
-- [ ] **Step 5: Run them and see them pass.**
+- [x] **Step 4: Implement** the codecs module, the worker and the runner.
+- [x] **Step 5: Run them and see them pass.**
   - Run: `cd server && bun test && bun run build`, then confirm `dist/image-worker.js` exists.
   - Expected: PASS; no type errors.
-- [ ] **Step 6: Commit** `feat(server): image toolkit with jSquash, one helper process per step`.
+- [x] **Step 6: Commit** `feat(server): image toolkit with jSquash, one helper process per step`.
 
 ### Task 7: `process_image` runs on the server [N-02]
 
@@ -303,19 +303,19 @@ A 40 MP near-full JPEG → WebP takes about 0.7 s decode, 5 s resize and 15 s en
   `Resize, crop, convert or measure an image on the relay server, with no Figma file needed — it reads PNG, JPEG and WebP (GIFs for size only), not AVIF, HEIC, TIFF or PSD.`
 - `image-fetch.ts` sends `Accept: image/png,image/jpeg,image/webp,image/gif;q=0.9,*/*;q=0.5`.
 
-- [ ] **Step 1: Write the failing tests:**
+- [x] **Step 1: Write the failing tests:**
   - `process_image never sends a plugin request` (a fake node records zero sends).
   - `process_image works with no file connected`.
   - `process_image shrinks a real PNG end to end` (real runner).
   - `image downloads never ask for AVIF`.
-- [ ] **Step 2: Run them and see them fail.**
+- [x] **Step 2: Run them and see them fail.**
   - Run: `cd server && bun test`
   - Expected: FAIL on the new cases.
-- [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run them and see them pass.**
+- [x] **Step 3: Implement.**
+- [x] **Step 4: Run them and see them pass.**
   - Run: `cd server && bun test && bun run build`
   - Expected: PASS.
-- [ ] **Step 5: Commit** `feat(server): process_image runs on the relay server, Figma not needed`.
+- [x] **Step 5: Commit** `feat(server): process_image runs on the relay server, Figma not needed`.
 
 ### Task 8: Remove the panel image toolkit [N-01]
 
@@ -330,23 +330,23 @@ A 40 MP near-full JPEG → WebP takes about 0.7 s decode, 5 s resize and 15 s en
   `plugin/src/main/capabilities.guard.test.ts` (drop `process_image`), `.claude/CLAUDE.md`
   (layout; tool count stays 65)
 
-- [ ] **Step 1: Delete and unwire.**
-- [ ] **Step 2: Check nothing is left.**
+- [x] **Step 1: Delete and unwire.**
+- [x] **Step 2: Check nothing is left.**
   - Run: `git grep -n -e "ui-task" -e "requestUiTask" -e "image-tasks" -e "process-image" -- plugin/`
   - Expected: no output.
-- [ ] **Step 3: Run everything.**
+- [x] **Step 3: Run everything.**
   - Run: `cd plugin && bun test && bun run typecheck && bun run build`, then
     `cd ../server && bun test`
   - Expected: PASS; zero type errors.
-- [ ] **Step 4: Commit** `refactor(plugin): remove the panel image toolkit`.
+- [x] **Step 4: Commit** `refactor(plugin): remove the panel image toolkit`.
 
 ### Task 9: Guide, then the live check [N-01, N-02, N-03]
 
-- [ ] **Step 1: Revise the agent guide.** `process_image` runs on the relay server and works with
+- [x] **Step 1: Revise the agent guide.** `process_image` runs on the relay server and works with
       Figma closed; it reads PNG, JPEG and WebP and measures GIFs; it doesn't read AVIF.
   - Run: `bun run format && bunx prettier --check --ignore-unknown "docs/**/*"`
   - Expected: all pass. Commit `docs: agent guide says process_image runs on the server`.
-- [ ] **Step 2: Live check through a Codex agent with computer use.** Start it with
+- [x] **Step 2: Live check through a Codex agent with computer use.** Start it with
       `delegate_task` (`target: { providerInstanceId: "codex", model: "gpt-6.1-sol" }`), after
       asking the user. Base its brief on the 0.12.0 one
       (`.superpowers/sdd/01b-files-versions-guide/live-check-brief.md` in the quick-wins worktree).
@@ -367,7 +367,7 @@ A 40 MP near-full JPEG → WebP takes about 0.7 s decode, 5 s resize and 15 s en
     reply lengths.
   - Expected: every case PASS, recorded in `docs/reference/<date>-native-image-data-live-check.md`
     and committed.
-- [ ] **Step 3: Mark 1c done** in `00-overview.md` and rebuild the pages:
+- [x] **Step 3: Mark 1c done** in `00-overview.md` and rebuild the pages:
       `node docs/superpowers/_src/build-folder-plan.mjs docs/superpowers/plans/2026-11-02-relay-reliability`,
       then format. Release 2 ships after 2b, through `finish-task`.
 

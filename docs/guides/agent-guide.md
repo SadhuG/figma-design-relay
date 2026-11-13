@@ -116,8 +116,9 @@ Every tip carries a mark:
   `children`; list `type` and `color` too or fills come back `{}`. List wrapper keys:
   `nodes` (`get_layout_tree`), `collections` and `variables` (`get_variable_defs`, whose values
   are keyed by mode id: read without `fields` for them), `paints`, `text`, `effects`, `grids`
-  (`get_styles`). No match adds a block listing the top-level keys. In a 1,000-node test tree the
-  reply fell from 264,385 to 36,385 characters (a real file's numbers will replace this). This replaces piping replies through `jq`. _fixed in v0.13.0_
+  (`get_styles`). No match adds a block listing the top-level keys. On a real design page,
+  `["id","name","type"]` cut a `get_document` reply from 7,810 to 575 characters. This replaces
+  piping replies through `jq`. _fixed in v0.13.0_
 
 ## Screenshots
 
