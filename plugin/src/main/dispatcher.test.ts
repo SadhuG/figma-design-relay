@@ -334,7 +334,6 @@ test("set_node_properties keeps the singleton result for one node", async () => 
     nodeId: "4:1",
     nodeName: "Box 4:1",
     applied: { visible: false },
-    changes: expect.any(Object),
   });
 });
 
@@ -378,13 +377,7 @@ test("layout helpers reach the plugin by request type with transport ids", async
   const b = box("6:2", { parent, x: 50 });
   const response = await dispatch("place_right_of", ["6:1"], { relativeToId: "6:2", gap: 4 });
   expect(response.error).toBeUndefined();
-  expect(response.data).toEqual({
-    nodeId: "6:1",
-    nodeName: "Box 6:1",
-    x: 64,
-    y: 0,
-    changes: expect.any(Object),
-  });
+  expect(response.data).toEqual({ nodeId: "6:1", nodeName: "Box 6:1", x: 64, y: 0 });
   expect([a.x, b.x]).toEqual([64, 50]);
 });
 
@@ -1555,4 +1548,40 @@ test("check_layout never pauses for progress, so a throttled tab cannot slow it"
     Date.now = realNow;
     globalThis.setTimeout = realSetTimeout;
   }
+});
+
+/** A current page whose snapshot reads are counted: a snapshot loads it and reads `children`. */
+const countPageWalks = () => {
+  const walks = { loads: 0, reads: 0 };
+  api.currentPage = {
+    id: "9:0",
+    selection: [],
+    async loadAsync() {
+      walks.loads += 1;
+    },
+    get children() {
+      walks.reads += 1;
+      return [];
+    },
+  };
+  return walks;
+};
+
+test("a quick editing call takes no snapshot and gets no change record", async () => {
+  const walks = countPageWalks();
+  box("4:1");
+  const response = await dispatch("set_node_properties", ["4:1"], { visible: false });
+  expect(response.error).toBeUndefined();
+  expect(response.data.changes).toBeUndefined();
+  expect(walks).toEqual({ loads: 0, reads: 0 });
+  api.currentPage = { selection: [] };
+});
+
+test("a tracked job gets a change record from two snapshots", async () => {
+  const walks = countPageWalks();
+  const response = await dispatch("run_script", undefined, { code: "return 1;" });
+  expect(response.error).toBeUndefined();
+  expect(response.data.changes.counts).toEqual({ created: 0, changed: null, removed: 0 });
+  expect(walks.reads).toBe(2);
+  api.currentPage = { selection: [] };
 });

@@ -100,27 +100,41 @@ export interface SnapshotPage {
   id: string;
 }
 
+/** A node `snapshotPage` can walk: an id, and children when it has any. */
+export interface WalkNode {
+  id: string;
+  children?: ReadonlyArray<WalkNode>;
+}
+
 /** The part of a PageNode `snapshotPage` reads. */
 export interface FindablePage extends SnapshotPage {
   loadAsync(): Promise<void>;
-  findAll(callback: (node: SceneNode) => boolean): ReadonlyArray<{ id: string }>;
+  children: ReadonlyArray<WalkNode>;
 }
 
 /**
- * The node ids of a page, or null past the node limit. Ids only: no property is read, so the
- * cost is the walk itself.
+ * The node ids of a page, or null past the node limit. A depth-first walk of `children` that
+ * stops at the first node over the limit, so an oversized page never pays for a full walk.
  */
 export const snapshotPage = async (page: FindablePage): Promise<Set<string> | null> => {
   await page.loadAsync();
-  const nodes = page.findAll(() => true);
-  if (nodes.length > PAGE_NODE_LIMIT) return null;
-  return new Set(nodes.map((node) => node.id));
+  const ids = new Set<string>();
+  const stack: WalkNode[] = [...page.children].reverse();
+  for (let node = stack.pop(); node !== undefined; node = stack.pop()) {
+    ids.add(node.id);
+    if (ids.size > PAGE_NODE_LIMIT) return null;
+    const kids = node.children;
+    if (kids) for (let i = kids.length - 1; i >= 0; i--) stack.push(kids[i]!);
+  }
+  return ids;
 };
 
 export interface TrackerDeps {
   /** The node ids of a page, or null when it is too large to snapshot. May throw. */
   snapshot: (page: SnapshotPage) => Promise<Set<string> | null>;
   now?: () => number;
+  /** True for a page deleted during the job: its layers then count as removed. */
+  isRemoved?: (page: SnapshotPage) => boolean;
 }
 
 /** Takes the before and after snapshots of every page a job touches. */
@@ -178,7 +192,8 @@ export class ChangeTracker {
     const after = new Map<string, Set<string>>();
     for (const [id, page] of this.pages) {
       if (!this.before.has(id)) continue;
-      const ids = await this.take(page);
+      let ids = await this.take(page);
+      if (ids === "failed" && this.deps.isRemoved?.(page)) ids = new Set();
       if (ids === null || ids === "failed") {
         this.skipped.push({ pageId: id, reason: ids === null ? "too-large" : "unreadable" });
         this.before.delete(id);

@@ -23,9 +23,25 @@ const makeFile = (initial: Record<string, string[]>) => {
     page: (id: string) => pages.get(id)!,
     snapshot: async (page: SnapshotPage) => {
       const ids = live.get(page.id);
-      return ids ? new Set(ids) : null;
+      if (!ids) throw new Error("page was removed");
+      return new Set(ids);
     },
   };
+};
+
+/** A page of `branches` nodes with `leaves` children each; `reads()` counts `children` reads. */
+const wideFakePage = (id: string, branches: number, leaves: number) => {
+  let count = 0;
+  const leafList = Array.from({ length: leaves }, (_, i) => ({ id: `${id}-leaf-${i}` }));
+  const branchList = Array.from({ length: branches }, (_, b) => ({
+    id: `${id}-b${b}`,
+    get children() {
+      count += 1;
+      return leafList.map((leaf) => ({ id: `${leaf.id}-${b}` }));
+    },
+  }));
+  const page = { id, loadAsync: async () => {}, children: branchList };
+  return { page, reads: () => count };
 };
 
 describe("diffSnapshots", () => {
@@ -112,11 +128,7 @@ describe("ChangeTracker", () => {
 
   test("an oversized page is skipped, with a note", async () => {
     const file = makeFile({ p1: ["a"] });
-    const bigPage = {
-      id: "big",
-      loadAsync: async () => {},
-      findAll: () => Array.from({ length: 50_001 }, (_, i) => ({ id: `n${i}` })),
-    };
+    const bigPage = wideFakePage("big", 100, 1000).page;
     const tracker = new ChangeTracker({
       snapshot: async (page) => (page.id === "big" ? snapshotPage(bigPage) : file.snapshot(page)),
     });
@@ -157,6 +169,20 @@ describe("ChangeTracker", () => {
     expect(record.note).toContain("3.0 s");
   });
 
+  test("a page deleted mid-job reports its earlier layers as removed", async () => {
+    const file = makeFile({ p1: ["a"], p2: ["x", "y"] });
+    const tracker = new ChangeTracker({
+      snapshot: file.snapshot,
+      isRemoved: (page) => page.id === "p2",
+    });
+    await tracker.begin(file.page("p1"));
+    await tracker.visit(file.page("p2"));
+    file.live.delete("p2");
+    const record = await tracker.finish();
+    expect(record.removed).toEqual(["x", "y"]);
+    expect(record.note).not.toContain("p2");
+  });
+
   test("a page that cannot be read is skipped, not fatal", async () => {
     const tracker = new ChangeTracker({
       snapshot: async () => {
@@ -171,15 +197,29 @@ describe("ChangeTracker", () => {
 });
 
 describe("snapshotPage", () => {
-  test("loads the page, then collects every node id", async () => {
+  test("loads the page, then collects every node id, nested ones included", async () => {
     const calls: string[] = [];
     const page = {
       id: "p",
       loadAsync: async () => void calls.push("load"),
-      findAll: () => (calls.push("find"), [{ id: "1" }, { id: "2" }]),
+      get children() {
+        calls.push("children");
+        return [{ id: "1", children: [{ id: "3" }] }, { id: "2" }];
+      },
     };
-    expect(await snapshotPage(page)).toEqual(new Set(["1", "2"]));
-    expect(calls).toEqual(["load", "find"]);
+    expect(await snapshotPage(page)).toEqual(new Set(["1", "2", "3"]));
+    expect(calls).toEqual(["load", "children"]);
+  });
+
+  test("an oversized page stops early and is skipped", async () => {
+    const { page, reads } = wideFakePage("big", 100, 1000); // 100,100 nodes in all
+    expect(await snapshotPage(page)).toBeNull();
+    expect(reads()).toBeLessThan(100); // far fewer reads than a full walk of 100 branches' nodes
+  });
+
+  test("a page of exactly 50,000 nodes is kept", async () => {
+    const small = wideFakePage("ok", 1, 49_999).page; // 1 + 49,999 = 50,000
+    expect((await snapshotPage(small))?.size).toBe(50_000);
   });
 });
 

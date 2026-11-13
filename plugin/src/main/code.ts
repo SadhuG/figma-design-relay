@@ -554,15 +554,19 @@ const editQueue = new EditQueue((requestId, queuePosition) => {
 let activeTracker: ChangeTracker | undefined;
 
 /**
- * Runs an editing request between a before and an after snapshot of the pages it touches, and
- * puts the created and removed layers on its response. A failure to snapshot never fails the job.
+ * Runs a tracked job (a script, an HTML import, a diagram) between a before and an after snapshot of the pages it touches, and
+ * puts the created and removed layers on its response. Quick editing calls skip it: two page walks
+ * would break their 10 ms overhead budget (R-X-06). A failure to snapshot never fails the job.
  */
 const withChangeRecord = async (
   request: ServerRequest,
   run: () => Promise<PluginResponse>
 ): Promise<PluginResponse> => {
-  if (!isEditingRequest(request.type)) return run();
-  const tracker = new ChangeTracker({ snapshot: (page) => snapshotPage(page as PageNode) });
+  if (!TRACKED_TOOLS.has(request.type) || !isEditingRequest(request.type)) return run();
+  const tracker = new ChangeTracker({
+    snapshot: (page) => snapshotPage(page as PageNode),
+    isRemoved: (page) => (page as PageNode).removed,
+  });
   try {
     await tracker.begin(figma.currentPage);
   } catch {
