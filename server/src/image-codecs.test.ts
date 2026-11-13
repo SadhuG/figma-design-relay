@@ -1,5 +1,13 @@
 import { beforeAll, describe, expect, test } from "bun:test";
-import { decodeImage, encodePixels, loadCodecs, reasonText, resizePixels } from "./image-codecs.js";
+import {
+  decodeImage,
+  encodeFailure,
+  encodePixels,
+  loadCodecs,
+  reasonText,
+  resizeFailure,
+  resizePixels,
+} from "./image-codecs.js";
 
 /** A colour gradient, opaque unless `alpha` says otherwise. */
 function gradient(width: number, height: number, alpha = 255): Uint8Array {
@@ -90,6 +98,21 @@ describe("image codecs", () => {
     expect(reasonText("plain")).toBe("plain");
     expect(reasonText({})).toBe("");
     expect(reasonText(undefined)).toBe("undefined");
+  });
+
+  test("resize and encode failures say what to do next", () => {
+    expect(resizeFailure(new Error("oom")).message).toBe(
+      "The image could not be resized (oom). Try a smaller size or a crop."
+    );
+    expect(resizeFailure({}).message).toBe(
+      "The image could not be resized. Try a smaller size or a crop."
+    );
+    expect(encodeFailure("webp", new Error("bad")).message).toBe(
+      "The image could not be encoded as webp (bad). Try a smaller size or another format."
+    );
+    expect(encodeFailure("png", {}).message).toBe(
+      "The image could not be encoded as png. Try a smaller size or another format."
+    );
   });
 
   test("a GIF decode is refused with the convert step", async () => {

@@ -295,7 +295,12 @@ describe("process_image", () => {
     expect(result.isError).toBeUndefined();
     expect(sent).toEqual([]);
     expect(runnerCalls).toHaveLength(1);
-    expect(runnerCalls[0].op).toEqual({ kind: "transform", maxSidePx: 8, format: "webp" });
+    expect(runnerCalls[0].op).toEqual({
+      kind: "transform",
+      maxSidePx: 8,
+      format: "webp",
+      inline: true,
+    });
     const info = await call("process_image", { source: { base64: pngBase64 }, info: true });
     expect(info.isError).toBeUndefined();
     expect(sent).toEqual([]);
@@ -338,6 +343,7 @@ describe("process_image", () => {
       width: 10,
       crop: { x: 0, y: 0, width: 5, height: 5 },
       quality: 0.5,
+      inline: true,
     });
     const summary = JSON.parse(result.content[0].text);
     expect(summary).toMatchObject({ width: 20, height: 10, format: "png", bytes: 3 });
@@ -363,7 +369,11 @@ describe("process_image", () => {
         output: { path: "out/a.webp" },
       });
       expect(result.isError).toBeUndefined();
-      expect(runnerCalls[0].op).toMatchObject({ kind: "transform", format: "webp" });
+      expect(runnerCalls[0].op).toMatchObject({
+        kind: "transform",
+        format: "webp",
+        inline: false,
+      });
       const summary = JSON.parse(result.content[0].text);
       expect(summary.savedTo).toEndWith(path.join("out", "a.webp"));
       expect((await readFile(path.join(dir, "out", "a.webp"))).toString()).toBe("ABC");

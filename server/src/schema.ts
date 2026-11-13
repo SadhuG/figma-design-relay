@@ -867,7 +867,7 @@ export const createSvgInput = z.object({
 
 const imageSidePx = z.number().int().min(1).max(16384);
 
-/** The resize, crop and convert settings; the same fields ride on the wire inside `op`. */
+/** The resize, crop and convert settings; the tool's input shape; the relay turns them into the image runner's op. */
 const processImageOpFields = {
   maxSidePx: imageSidePx
     .optional()

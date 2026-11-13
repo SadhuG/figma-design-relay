@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, test } from "bun:test";
 import { decodeImage, encodePixels } from "./image-codecs.js";
-import { ImageRunner, type HelperLike } from "./image-runner.js";
+import { HELPER_FORK_OPTIONS, ImageRunner, type HelperLike } from "./image-runner.js";
 
 type Msg = {
   step: "decode" | "resize" | "encode";
@@ -325,7 +325,7 @@ describe("ImageRunner with fake helpers", () => {
     await new Promise((r) => setTimeout(r, 10));
     runner.close();
     expect(f.helpers[0].killed).toBe(true);
-    await expect(call).rejects.toThrow(/stopped/);
+    await expect(call).rejects.toThrow(/relay is closing/);
   });
 
   test("a 100×700 PNG cut into three bands gives three tiles of the right heights", async () => {
@@ -369,6 +369,106 @@ describe("ImageRunner with fake helpers", () => {
     expect(out.tiles[0]).toMatchObject({ width: 100, height: 50 });
     expect(out.tiles[1].width).toBe(Math.round(100 * scale));
     expect(out.tiles[1].height).toBe(Math.round(200 * scale));
+  });
+});
+
+describe("ImageRunner guards and failures", () => {
+  test("helpers are forked without a console window on Windows", () => {
+    expect(HELPER_FORK_OPTIONS.windowsHide).toBe(true);
+    expect(HELPER_FORK_OPTIONS.serialization).toBe("advanced");
+  });
+
+  test("info answers at once while a transform is still running", async () => {
+    const f = fakes({ behave: () => "hang" });
+    const runner = new ImageRunner({ spawn: f.spawn, timeoutMs: 5_000 });
+    const busy = runner.run(new Uint8Array(8), { kind: "transform", width: 50 });
+    busy.catch(() => {});
+    await new Promise((r) => setTimeout(r, 10));
+    const started = Date.now();
+    expect(await runner.run(pngHeader(64, 32), { kind: "info" })).toEqual({
+      width: 64,
+      height: 32,
+      format: "png",
+    });
+    expect(Date.now() - started).toBeLessThan(500);
+    runner.close();
+  });
+
+  test("a GIF with any transform is refused before a helper starts", async () => {
+    const f = fakes();
+    const runner = new ImageRunner({ spawn: f.spawn });
+    const gif = Uint8Array.from([...new TextEncoder().encode("GIF89a"), 7, 0, 5, 0, 0, 0]);
+    await expect(runner.run(gif, { kind: "transform", width: 3 })).rejects.toThrow(
+      "process_image can only measure GIFs. Convert it to PNG first, then resize or crop."
+    );
+    await expect(
+      runner.run(gif, { kind: "tiles", tiles: [{ x: 0, y: 0, width: 1, height: 1 }] })
+    ).rejects.toThrow(/only measure GIFs/);
+    expect(f.helpers.length).toBe(0);
+  });
+
+  test("an inline result over 8,000 px is refused before a helper starts", async () => {
+    const f = fakes();
+    const runner = new ImageRunner({ spawn: f.spawn });
+    await expect(
+      runner.run(pngHeader(12_000, 100), { kind: "transform", inline: true })
+    ).rejects.toThrow(/inline images are limited to 8,000 px/);
+    // Resizing under the cap, or saving to a file, is not refused.
+    await runner.run(pngHeader(12_000, 100), { kind: "transform", inline: true, maxSidePx: 4000 });
+    await runner.run(pngHeader(12_000, 100), { kind: "transform", maxSidePx: 9000 });
+    expect(f.helpers.length).toBeGreaterThan(0);
+    const refusedOnly = fakes();
+    const second = new ImageRunner({ spawn: refusedOnly.spawn });
+    await second
+      .run(pngHeader(12_000, 100), { kind: "transform", inline: true })
+      .catch(() => undefined);
+    expect(refusedOnly.helpers.length).toBe(0);
+  });
+
+  test("a send that throws rejects at once and leaves no timer", async () => {
+    const emitter = new EventEmitter();
+    let killed = false;
+    const helper = Object.assign(emitter, {
+      send() {
+        throw new Error("channel closed");
+      },
+      kill() {
+        killed = true;
+      },
+    }) as unknown as HelperLike;
+    const runner = new ImageRunner({ spawn: () => helper, timeoutMs: 60_000 });
+    const started = Date.now();
+    await expect(runner.run(new Uint8Array(8), { kind: "transform", width: 50 })).rejects.toThrow(
+      /could not start \(channel closed\)/
+    );
+    expect(Date.now() - started).toBeLessThan(1000);
+    expect(killed).toBe(true);
+  });
+
+  test("a spawn that throws rejects with the start error", async () => {
+    const runner = new ImageRunner({
+      spawn: () => {
+        throw new Error("no such file");
+      },
+    });
+    await expect(runner.run(new Uint8Array(8), { kind: "transform", width: 50 })).rejects.toThrow(
+      /could not start \(no such file\).*Restart the relay/
+    );
+  });
+
+  test("an error event rejects with the start error", async () => {
+    const emitter = new EventEmitter();
+    const helper = Object.assign(emitter, {
+      send() {
+        setTimeout(() => emitter.emit("error", new Error("spawn EACCES")), 0);
+        return true;
+      },
+      kill() {},
+    }) as unknown as HelperLike;
+    const runner = new ImageRunner({ spawn: () => helper });
+    await expect(runner.run(new Uint8Array(8), { kind: "transform", width: 50 })).rejects.toThrow(
+      /could not start \(spawn EACCES\)/
+    );
   });
 });
 

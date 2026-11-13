@@ -811,7 +811,7 @@ export function registerTools(
           width: number;
           height: number;
           format: string;
-        }>(new Uint8Array(image.bytes), toTransformOp(op));
+        }>(new Uint8Array(image.bytes), toTransformOp(op, outputPath === undefined));
         const summary: Record<string, unknown> = {
           width: out.width,
           height: out.height,

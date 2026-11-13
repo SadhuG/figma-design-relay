@@ -3,12 +3,15 @@
  * WebAssembly codecs keep their peak memory until their process ends, so a fresh helper per step
  * hands it back each time. Cropping, sizing and the size limits happen here, in the relay.
  */
-import { fork } from "node:child_process";
+import { fork, type ForkOptions } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import {
+  checkInlineSide,
   checkResultSize,
   clampCrop,
   cropPixels,
+  GIF_REFUSAL,
+  sniffFormat,
   targetSize,
   type CropRect,
   type OutFormat,
@@ -27,6 +30,8 @@ export type ImageOp =
       height?: number;
       format?: OutFormat;
       quality?: number;
+      /** True when the result is returned inline, so its longer side must fit 8,000 px. */
+      inline?: boolean;
     }
   | { kind: "tiles"; tiles: CropRect[]; maxBytes?: number };
 
@@ -48,11 +53,19 @@ const HELPER_STOPPED =
  * Forks a helper. Its stdout goes to the relay's stderr (fd 2): the relay's own stdout is the MCP
  * channel, and the codecs print to stdout.
  */
+export const HELPER_FORK_OPTIONS = {
+  serialization: "advanced",
+  stdio: ["ignore", 2, "inherit", "ipc"],
+  windowsHide: true,
+} as const;
+
 export function forkHelper(file: string) {
-  return fork(file, [], {
-    serialization: "advanced",
-    stdio: ["ignore", 2, "inherit", "ipc"],
-  });
+  // windowsHide reaches spawn at runtime, but this @types/node leaves it off ForkOptions.
+  const options: ForkOptions & { windowsHide: boolean } = {
+    ...HELPER_FORK_OPTIONS,
+    stdio: [...HELPER_FORK_OPTIONS.stdio],
+  };
+  return fork(file, [], options);
 }
 
 function realSpawn(): HelperLike {
@@ -74,6 +87,8 @@ export class ImageRunner {
 
   /** One call at a time; the time limit counts from now, so a wait in line is part of it. */
   run<T>(bytes: Uint8Array, op: ImageOp): Promise<T> {
+    // Reading a header takes no helper, so it never waits behind a running transform.
+    if (op.kind === "info") return Promise.resolve().then(() => this.info(bytes) as T);
     const deadline = Date.now() + this.timeoutMs;
     const next = this.tail.then(() => this.execute(bytes, op, deadline));
     this.tail = next.catch(() => undefined);
@@ -85,18 +100,36 @@ export class ImageRunner {
     this.abortCurrent?.(new Error("The image helper was stopped because the relay is closing."));
   }
 
-  private async execute(bytes: Uint8Array, op: ImageOp, deadline: number): Promise<unknown> {
-    if (op.kind === "info") {
-      const size = readImageSize(bytes);
-      if (!size) {
-        throw new Error(
-          "This image format is not supported. process_image reads PNG, JPEG and WebP (and measures GIF). Convert the image first, then try again."
-        );
-      }
-      return size;
+  private info(bytes: Uint8Array) {
+    const size = readImageSize(bytes);
+    if (!size) {
+      throw new Error(
+        "This image format is not supported. process_image reads PNG, JPEG and WebP (and measures GIF). Convert the image first, then try again."
+      );
     }
+    return size;
+  }
+
+  private async execute(bytes: Uint8Array, op: ImageOp, deadline: number): Promise<unknown> {
     if (op.kind === "transform") return this.transform(bytes, op, deadline);
-    return this.tiles(bytes, op, deadline);
+    if (op.kind === "tiles") return this.tiles(bytes, op, deadline);
+    return this.info(bytes);
+  }
+
+  /** Refusals that need only the file's header, so no helper starts for them. */
+  private refuseEarly(bytes: Uint8Array, op: ImageOp): void {
+    if (sniffFormat(bytes) === "gif") throw new Error(GIF_REFUSAL);
+    if (op.kind !== "transform" || !op.inline) return;
+    const size = readImageSize(bytes);
+    if (!size) return;
+    let { width, height } = size;
+    if (op.crop) {
+      const rect = clampCrop(op.crop, width, height);
+      width = rect.width;
+      height = rect.height;
+    }
+    const target = targetSize(width, height, op);
+    checkInlineSide(target.width, target.height);
   }
 
   private async transform(
@@ -104,6 +137,7 @@ export class ImageRunner {
     op: Extract<ImageOp, { kind: "transform" }>,
     deadline: number
   ) {
+    this.refuseEarly(bytes, op);
     const decoded = await this.step<DecodedImage>({ step: "decode", bytes }, deadline);
     const { width: sourceWidth, height: sourceHeight, hasAlpha } = decoded;
     const format = op.format ?? decoded.format;
@@ -149,6 +183,7 @@ export class ImageRunner {
     op: Extract<ImageOp, { kind: "tiles" }>,
     deadline: number
   ) {
+    this.refuseEarly(bytes, op);
     const decoded = await this.step<DecodedImage>({ step: "decode", bytes }, deadline);
     const images = op.tiles.map((tile) => {
       const rect = clampCrop(tile, decoded.width, decoded.height);
@@ -245,9 +280,13 @@ export class ImageRunner {
       // An exit can arrive before the last message is read; the closed channel is the end.
       helper.on("disconnect", () => finish(() => reject(new Error(HELPER_STOPPED)), false));
       helper.on("error", (error) => finish(() => reject(startError(error)), true));
-      helper.send(message, (error) => {
-        if (error) finish(() => reject(startError(error)), true);
-      });
+      try {
+        helper.send(message, (error) => {
+          if (error) finish(() => reject(startError(error)), true);
+        });
+      } catch (error) {
+        finish(() => reject(startError(error)), true);
+      }
     });
   }
 }

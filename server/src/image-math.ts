@@ -11,7 +11,7 @@ export type OutFormat = "png" | "jpeg" | "webp";
 
 export type SniffedFormat = "png" | "jpeg" | "webp" | "gif" | "unknown";
 
-/** Names the format from magic bytes; `createImageBitmap` cannot say. */
+/** Names the format from the file's first bytes (magic numbers). */
 export function sniffFormat(bytes: Uint8Array): SniffedFormat {
   const at = (i: number) => bytes[i] ?? -1;
   if (at(0) === 0x89 && at(1) === 0x50 && at(2) === 0x4e && at(3) === 0x47) return "png";
@@ -51,6 +51,22 @@ export function targetSize(
     height: Math.max(1, Math.round(height * scale)),
   };
 }
+
+/** Longest side of an inline image block; larger images are refused by Anthropic's API. */
+export const MAX_INLINE_SIDE_PX = 8_000;
+
+/** Refuses an inline result whose longer side is over the inline limit. */
+export function checkInlineSide(width: number, height: number): void {
+  if (Math.max(width, height) > MAX_INLINE_SIDE_PX) {
+    throw new Error(
+      `Result is ${width}×${height} px; inline images are limited to 8,000 px on a side. Pass output.path to save it as a file, or a smaller maxSidePx.`
+    );
+  }
+}
+
+/** Said when a GIF is asked for anything but its size. */
+export const GIF_REFUSAL =
+  "process_image can only measure GIFs. Convert it to PNG first, then resize or crop.";
 
 export const MAX_RESULT_SIDE_PX = 16_384;
 export const MAX_PIXELS = 40_000_000;

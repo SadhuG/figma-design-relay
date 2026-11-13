@@ -1,6 +1,7 @@
 import { stat } from "node:fs/promises";
 import path from "node:path";
 import type { ImageOp } from "./image-runner.js";
+import { checkInlineSide } from "./image-math.js";
 import { readImageSize } from "./image-size.js";
 import { resolveWorkspacePath } from "./workspace-path.js";
 
@@ -18,8 +19,6 @@ export const MAX_SOURCE_PIXELS = 40_000_000;
 export const MAX_RESULT_BYTES = 64 * 1024 * 1024;
 /** Largest result returned inline as an image block. */
 export const MAX_INLINE_RESULT_BYTES = 5 * 1024 * 1024;
-/** Longest side of an inline image block; larger images are refused by Anthropic's API. */
-export const MAX_INLINE_SIDE_PX = 8_000;
 
 export interface ImageSourceInput {
   path?: string;
@@ -191,10 +190,6 @@ export interface ImageFacts {
   bytes: number;
 }
 
-export interface ProcessImageResult extends ImageFacts {
-  original: ImageFacts;
-}
-
 const MIME: Record<string, string> = {
   png: "image/png",
   jpeg: "image/jpeg",
@@ -207,10 +202,13 @@ export function isInfoOnly(op: Record<string, unknown>): boolean {
   return info === true || Object.keys(rest).length === 0;
 }
 
-/** The runner's transform for the tool's settings (everything but `info`). */
-export function toTransformOp(op: Record<string, unknown>): ImageOp {
+/**
+ * The runner's transform for the tool's settings (everything but `info`).
+ * @param inline - True when the image is returned inline rather than saved to a file.
+ */
+export function toTransformOp(op: Record<string, unknown>, inline = false): ImageOp {
   const { info: _info, ...rest } = op;
-  return { kind: "transform", ...rest } as ImageOp;
+  return { kind: "transform", ...rest, inline } as ImageOp;
 }
 
 /**
@@ -224,11 +222,7 @@ export function checkProcessResult(summary: ImageFacts, inline: boolean): { mime
       `Result is ${mb(summary.bytes)} MB, over the 64 MB limit. Use format jpeg or webp, or a smaller size.`
     );
   }
-  if (inline && Math.max(summary.width, summary.height) > MAX_INLINE_SIDE_PX) {
-    throw new Error(
-      `Result is ${summary.width}×${summary.height} px; inline images are limited to 8,000 px on a side. Pass output.path to save it as a file, or a smaller maxSidePx.`
-    );
-  }
+  if (inline) checkInlineSide(summary.width, summary.height);
   // The 5 MB cap counts the base64 text, which is what the agent actually receives.
   const base64Length = Math.ceil(summary.bytes / 3) * 4;
   if (inline && base64Length > MAX_INLINE_RESULT_BYTES) {

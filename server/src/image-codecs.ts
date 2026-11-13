@@ -6,7 +6,7 @@
 import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
-import { sniffFormat, type OutFormat } from "./image-math.js";
+import { GIF_REFUSAL, sniffFormat, type OutFormat } from "./image-math.js";
 
 export interface DecodedImage {
   width: number;
@@ -141,6 +141,20 @@ export function reasonParen(reason: unknown): string {
   return text ? ` (${text})` : "";
 }
 
+/** The message for a failed resize step. */
+export function resizeFailure(reason: unknown): Error {
+  return new Error(
+    `The image could not be resized${reasonParen(reason)}. Try a smaller size or a crop.`
+  );
+}
+
+/** The message for a failed encode step. */
+export function encodeFailure(format: string, reason: unknown): Error {
+  return new Error(
+    `The image could not be encoded as ${format}${reasonParen(reason)}. Try a smaller size or another format.`
+  );
+}
+
 const FORMATS_READ =
   "process_image reads PNG, JPEG and WebP (and measures GIF). Convert the image to PNG, JPEG or WebP first, then try again.";
 
@@ -148,9 +162,7 @@ const FORMATS_READ =
 export async function decodeImage(bytes: Uint8Array): Promise<DecodedImage> {
   const format = sniffFormat(bytes);
   if (format === "gif") {
-    throw new Error(
-      "process_image can only measure GIFs. Convert it to PNG first, then resize or crop."
-    );
+    throw new Error(GIF_REFUSAL);
   }
   if (format === "unknown") throw new Error(`This image format is not supported. ${FORMATS_READ}`);
   const c = await ready();

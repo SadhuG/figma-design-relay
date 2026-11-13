@@ -3,7 +3,15 @@
  * message, answers `{ result }` or `{ error }`, and exits once the answer is flushed, so the
  * codecs' peak memory goes back to the system.
  */
-import { decodeImage, encodePixels, loadCodecs, resizePixels } from "./image-codecs.js";
+import {
+  decodeImage,
+  encodeFailure,
+  encodePixels,
+  loadCodecs,
+  reasonText,
+  resizeFailure,
+  resizePixels,
+} from "./image-codecs.js";
 import type { OutFormat } from "./image-math.js";
 
 export type WorkerRequest =
@@ -37,13 +45,25 @@ async function handle(message: WorkerRequest): Promise<unknown> {
         message.targetWidth,
         message.targetHeight,
         message.premultiply
-      );
+      ).catch((error) => {
+        throw resizeFailure(error);
+      });
     case "encode": {
       const out: Uint8Array[] = [];
       for (const image of message.images) {
-        out.push(
-          await encodePixels(image.rgba, image.width, image.height, message.format, message.quality)
-        );
+        try {
+          out.push(
+            await encodePixels(
+              image.rgba,
+              image.width,
+              image.height,
+              message.format,
+              message.quality
+            )
+          );
+        } catch (error) {
+          throw encodeFailure(message.format, error);
+        }
       }
       return out;
     }
@@ -60,7 +80,7 @@ process.once("message", async (message: WorkerRequest) => {
   try {
     reply = { result: await handle(message) };
   } catch (error) {
-    reply = { error: error instanceof Error ? error.message : String(error) };
+    reply = { error: reasonText(error) || "The image helper failed." };
   }
   if (!process.send) process.exit(0);
   process.send(reply, () => process.exit(0));
