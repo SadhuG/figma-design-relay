@@ -56,19 +56,17 @@ export function planTiles(
     };
   }
 
-  let scale = Math.min(
-    requested,
-    budget.maxSidePx / width,
-    Math.sqrt(MAX_TILED_PIXELS / (width * height))
-  );
+  const wanted = Math.min(requested, budget.maxSidePx / width);
+  const capScale = Math.sqrt(MAX_TILED_PIXELS / (width * height));
+  let scale = Math.min(wanted, capScale);
+  // Only the pixel cap can force a refusal; a caller's own small scale is always honoured.
+  let capForced = capScale < wanted;
   // Rounding the export size up can push it a few thousand pixels over the cap; nudge the scale down.
-  while (
-    scale >= MIN_TILED_SCALE &&
-    Math.round(width * scale) * Math.round(height * scale) > MAX_TILED_PIXELS
-  ) {
+  while (Math.round(width * scale) * Math.round(height * scale) > MAX_TILED_PIXELS) {
     scale *= 0.999;
+    capForced = true;
   }
-  if (scale < MIN_TILED_SCALE) {
+  if (capForced && scale < MIN_TILED_SCALE) {
     throw new Error(
       `This frame is ${Math.round(width)}×${Math.round(height)}. Even at half size it is over 40 million pixels, too large to cut into tiles. Screenshot a child frame or section instead.`
     );

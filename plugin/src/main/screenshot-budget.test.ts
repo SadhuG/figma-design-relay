@@ -55,4 +55,34 @@ describe("planTiles", () => {
       "This frame is 1440×120000. Even at half size it is over 40 million pixels, too large to cut into tiles. Screenshot a child frame or section instead."
     );
   });
+
+  test("a small requested scale on a tall frame is honoured", () => {
+    const { scale, tiles } = planTiles(1440, 9000, 0.25, DEFAULT_BUDGET);
+    expect(scale).toBe(0.25);
+    expect(tiles).toEqual(
+      [{ x: 0, y: 0, width: 360, height: 2250 }].flatMap(() => [
+        { x: 0, y: 0, width: 360, height: 2000 },
+        { x: 0, y: 2000, width: 360, height: 250 },
+      ])
+    );
+  });
+
+  test("the rounding loop keeps a borderline frame within 40 million pixels", () => {
+    const capScale = Math.sqrt(MAX_TILED_PIXELS / (1440 * 30000));
+    // Without the loop this size rounds up to 40,011,048 pixels.
+    expect(Math.round(1440 * capScale) * Math.round(30000 * capScale)).toBeGreaterThan(
+      MAX_TILED_PIXELS
+    );
+    const { scale, tiles } = planTiles(1440, 30000, 2, DEFAULT_BUDGET);
+    expect(scale).toBeLessThan(capScale);
+    const total = tiles.reduce((sum, t) => sum + t.width * t.height, 0);
+    expect(total).toBeLessThanOrEqual(MAX_TILED_PIXELS);
+  });
+
+  test("the last band is shorter", () => {
+    const { tiles } = planTiles(1440, 9000, 2, DEFAULT_BUDGET);
+    const last = tiles[tiles.length - 1];
+    expect(last.height).toBeLessThan(2000);
+    expect(tiles[0].height).toBe(2000);
+  });
 });
