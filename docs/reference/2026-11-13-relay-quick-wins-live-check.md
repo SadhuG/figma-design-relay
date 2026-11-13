@@ -1,6 +1,6 @@
 # Relay quick-wins live check — 2026-11-13
 
-Overall: FAIL. The plugin-environment blocker was cleared, but Slides undo did not meet the specified sequence. Dev Mode remains account-limited.
+Overall: FAIL. Cases 0?8 pass including menu-driven Slides undo, except the new panel-advice visual check failed (advice exists in accessibility metadata, but no visible tooltip was observed). Case 9 remains account-limited and excluded from this conclusion.
 
 ## Candidate and setup
 
@@ -93,3 +93,35 @@ Focus limitation: the accessibility focus reported Figma's outer shell document 
 D harness deviation: stable probe.mjs refused all three initial calls because four files were connected; none created content. Its interface cannot supply fileKey. Used the stable checkout's generic `.smoke/call.mjs run_script` harness instead, via a temporary Node wrapper passing `fileKey: unsaved-mwesc3cg-zclbafyg`. list_files identified that exact key as Slides, avoiding other tabs. All D calls used port 1994.
 
 **Conclusion: INCONCLUSIVE, with evidence favoring a focus/test artifact.** C reproduced the original 3 then 2 pattern, while A and B ignored both shortcuts and stable D did the same. E removed its single frame immediately after the wait. These observations do not establish a universal extra undo step in Slides, nor demonstrate that two editing scripts merge. The click-created-undo-entry hypothesis is unproven. A follow-up with independently verified canvas keyboard focus is needed before declaring a real Slides grouping difference.
+
+## Recheck after aa7b2a9 and menu-driven undo
+
+Candidate HEAD: a68eb126830cf9b7a5725216c9483f97e64dd8c5, branch feat/relay-quick-wins (includes aa7b2a9). Server and plugin bun run build both succeeded.
+
+- SHA-256 plugin/dist/code.js: 694e00bd4c2b080d995f34fcc45ea4eb9ec0c461d68e1dc6682d1627cc426f65.
+- SHA-256 plugin/dist/index.html: c6936542ee469bc46894ccfe98f8f9789c1574a1c8384aa18aa3a3a50de48a47.
+- Held leader: node server/.smoke/hold-leader.mjs, PID 9324, 127.0.0.1:1996. Dev plugin relaunched through Quick actions separately in Slides and Screen after rebuilding. Stable initially ran in both. Only these two scratch tabs were touched.
+
+### 1. Case 1 recheck ? PASS
+
+TEMP/relay-live.mjs used the MCP SDK Client over stdio against the built worktree server. getInstructions() compared with the RELAY_INSTRUCTIONS template literal, normalizing source CRLF. Before holding the leader: equal true, length 1628 (leader). With holder running: equal true, length 1628 (follower). Includes the line advising keeping Figma restored, not minimised. Holder subsequently stopped at finish.
+
+### 2. Panel advice ? FAIL (visual expectation)
+
+Screen Dev plugin connected on 1996. Positioned the pointer on the connected status chip by clicking the non-action chip and leaving the pointer there. Screenshots captured before the click and afterward in the tool transcript. No visible tooltip appeared in the captures. Accessibility reported the chip description: ?ws://localhost:1996/ws Keep Figma open (not minimised) during long scripts. They run about 1.5? slower minimised.? This matches current LONG_SCRIPT_ADVICE source, but the literal ?keep Figma restored? wording is absent from the panel. Advice metadata is present; visible hover presentation was not established. No screenshot files were persisted; screenshots remain in the test tool transcript.
+
+### 3. Case 4 menu-driven undo ? PASS
+
+Every undo used mouse clicks on main menu ? Edit ? Undo, never Ctrl+Z. Screenshots were taken before each click; the expanded menu path was captured in the transcript for both editors. Separate run_script calls created each frame and returned its id. Separate read-only scripts listed matching frame names after each undo.
+
+| Trial                      | Created IDs               | Remaining after each menu Undo                     | Result |
+| -------------------------- | ------------------------- | -------------------------------------------------- | ------ |
+| F, first Untitled / Slides | 48:18, 48:19, 48:20       | UNDO-F-1 and UNDO-F-2 (2); UNDO-F-1 (1); empty (0) | PASS   |
+| G, Slides, one call        | 48:21                     | empty (0)                                          | PASS   |
+| H, Screen design control   | 39:2081, 39:2082, 39:2083 | UNDO-H-1 and UNDO-H-2 (2); UNDO-H-1 (1); empty (0) | PASS   |
+
+Slides creations explicitly appended each new frame to current slide 1:42. Screen creations used the current page. All creation and listing calls succeeded without MCP errors. F was empty before G began; G ended with a page-wide UNDO-* listing returning empty; H ended empty. No cleanup deletions were required.
+
+Conclusion: Slides provides one undo step per tested run_script call when Undo is invoked through the menu. The earlier ignored/delayed keyboard shortcuts do not reproduce through this route; these results support the prior focus/test-artifact explanation without proving where the shortcuts were consumed.
+
+Finish: restored stable Figma Design Relay via Quick actions in Slides and Screen. Stable list_files on 1994 confirmed all four scratch files connected (Screen and DS: figma, first Untitled: slides, second Untitled: figjam). Stopped held leader PID 9324. No source/config edits, no Figma restart or close, no other tabs touched, no accidental document content, and no detected user-input interference. Only this record is committed; no push.
