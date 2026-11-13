@@ -92,8 +92,6 @@ plugin/src/
   main/figjam-serializer.ts stickies, connectors (with endpoints), shapes, code blocks, tables
   main/diagram.ts           render_diagram's payload check, shape/cap mapping, placement,
                             connector attaching and label fonts
-  main/ui-tasks.ts          main-to-panel requests (image work needs the panel's canvas)
-  main/process-image.ts     process_image's pipeline: info, then crop, then resize or convert
   main/script-runner.ts     run_script; eval-direct.ts + script-result.ts beside it
   main/prototype.ts         get_prototype_connections / trace_prototype_flow, via PrototypeContext
   main/svg.ts               create_svg's placement and cleanup
@@ -106,7 +104,6 @@ plugin/src/
   main/panel-size.ts        the window's width and heights: 121 open (145 in a dev build), 36 collapsed
   theme-override.ts         a dev build's stored theme override, shared by main and ui
   html-figma/               vendored html-to-figma importer
-  ui/image-tasks.ts         the panel's canvas image work: info, resize, crop, tiles
   ui/image-math.ts          its pure maths: target size, crop clamp, size limits, format sniffing
   ui/                       React panel; panel-state.ts holds its text and timing rules, theme.ts
                             the theme rules, index.css the Rising sun roles, fonts.css the fonts

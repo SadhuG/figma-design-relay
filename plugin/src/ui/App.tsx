@@ -30,7 +30,6 @@ import {
   workingLabel,
   type ChipTone,
 } from "./panel-state";
-import { queuedImageTask } from "./image-tasks";
 import { nextOverride, resolveTheme, type Theme, themeRowText, watchFigmaTheme } from "./theme";
 import { parseThemeOverride, type ThemeOverride } from "../theme-override";
 
@@ -325,19 +324,6 @@ export default function App() {
         const kind = msg.type === "selection-sent" ? "sent" : "diagram";
         notices.current.record(kind, msg.requestId, msg.nodeIds ?? [], Date.now());
         bumpActivity();
-        return;
-      }
-
-      if (msg.type === "ui-task") {
-        const reply = (rest: object) =>
-          parent.postMessage(
-            { pluginMessage: { type: "ui-task-result", taskId: msg.taskId, ...rest } },
-            "*"
-          );
-        queuedImageTask(msg.kind, msg.payload).then(
-          (result) => reply({ result }),
-          (error) => reply({ error: error instanceof Error ? error.message : String(error) })
-        );
         return;
       }
 

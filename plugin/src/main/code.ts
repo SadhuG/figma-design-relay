@@ -38,8 +38,6 @@ import {
   type PrototypeContext,
 } from "./prototype";
 import { createSvg, type SvgPlacement } from "./svg";
-import { processImage, type ProcessImageOp } from "./process-image";
-import { settleUiTask } from "./ui-tasks";
 import {
   applyNodeProperties,
   preflightNodeProperties,
@@ -83,7 +81,6 @@ export type RequestType =
   | "create_shape"
   | "create_image"
   | "create_svg"
-  | "process_image"
   | "import_html_layers"
   | "duplicate_nodes"
   | "duplicate_with_offset"
@@ -1705,21 +1702,6 @@ const handleRequest = async (request: ServerRequest): Promise<PluginResponse> =>
           }),
         };
       }
-      case "process_image": {
-        const params = request.params ?? {};
-        return {
-          type: request.type,
-          requestId: request.requestId,
-          data: await processImage(
-            { base64: params.base64 as string, op: params.op as ProcessImageOp | undefined },
-            {
-              post: (m) => figma.ui.postMessage(m),
-              decodeBase64: (data) => figma.base64Decode(data),
-              encodeBase64: (bytes) => figma.base64Encode(bytes),
-            }
-          ),
-        };
-      }
       case "import_html_layers": {
         const params = request.params ?? {};
         const root = params.layers as
@@ -2624,11 +2606,6 @@ const showNodes = async (nodeIds: unknown, select: boolean) => {
 };
 
 figma.ui.onmessage = async (message) => {
-  if (message.type === "ui-task-result") {
-    settleUiTask(message);
-    return;
-  }
-
   if (message.type === "ui-ready") {
     sendStatus();
     return;
