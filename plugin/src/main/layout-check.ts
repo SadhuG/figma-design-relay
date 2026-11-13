@@ -371,6 +371,64 @@ export function styleColorMap(
   return map;
 }
 
+/** The slice of Figma's API the colour sources come from; FigJam has neither. */
+export interface ColourSourceEnv {
+  variables?: {
+    getLocalVariablesAsync: (
+      type: "COLOR"
+    ) => Promise<
+      { name: string; variableCollectionId: string; valuesByMode: Record<string, unknown> }[]
+    >;
+    getLocalVariableCollectionsAsync: () => Promise<{ id: string; defaultModeId: string }[]>;
+  };
+  getLocalPaintStylesAsync?: () => Promise<{ name: string; paints: readonly unknown[] }[]>;
+}
+
+/**
+ * The colours a deep check matches hard-coded fills against. A source the editor lacks is
+ * skipped and named in `notes`, rather than crashing the whole check.
+ */
+export async function loadColourSources(env: ColourSourceEnv): Promise<{
+  colorVariables?: Map<string, string>;
+  styleColors?: Map<string, string>;
+  notes: string[];
+}> {
+  const notes: string[] = [];
+  let colorVariables: Map<string, string> | undefined;
+  let styleColors: Map<string, string> | undefined;
+  const { variables, getLocalPaintStylesAsync } = env;
+  if (variables) {
+    const [list, collections] = await Promise.all([
+      variables.getLocalVariablesAsync("COLOR"),
+      variables.getLocalVariableCollectionsAsync(),
+    ]);
+    const defaultMode = new Map(collections.map((c) => [c.id, c.defaultModeId]));
+    colorVariables = colorVariableMap(
+      list.map((v) => ({
+        name: v.name,
+        defaultValue: v.valuesByMode[defaultMode.get(v.variableCollectionId) ?? ""],
+      }))
+    );
+  }
+  if (getLocalPaintStylesAsync) {
+    styleColors = styleColorMap(await getLocalPaintStylesAsync());
+  }
+  if (!variables && !getLocalPaintStylesAsync) {
+    notes.push(
+      "Colour variables and colour styles are not available in this editor, so the hard-coded colour check was skipped."
+    );
+  } else if (!variables) {
+    notes.push(
+      "Colour variables are not available in this editor, so hard-coded colours were only matched against colour styles."
+    );
+  } else if (!getLocalPaintStylesAsync) {
+    notes.push(
+      "Colour styles are not available in this editor, so hard-coded colours were only matched against colour variables."
+    );
+  }
+  return { colorVariables, styleColors, notes };
+}
+
 /** The slice of a Figma node the walker reads. Real SceneNodes satisfy it. */
 export interface SourceNode {
   id: string;
@@ -556,6 +614,8 @@ export interface LayoutCheckOptions {
   fonts: { has: (font: { family: string; style: string }) => Promise<boolean> };
   colorVariables?: Map<string, string>;
   styleColors?: Map<string, string>;
+  /** Notes from setting the check up, shown ahead of the walk's own. */
+  notes?: string[];
 }
 
 export interface LayoutCheckResult extends CheckResult {
@@ -581,7 +641,7 @@ export async function runLayoutCheck(
     deep: opts.deep === true,
     tick: opts.tick,
   });
-  const notes: string[] = [];
+  const notes: string[] = [...(opts.notes ?? [])];
 
   let missingFonts: Set<string> | undefined;
   const used = new Set<string>();

@@ -6,8 +6,8 @@ import { runScript } from "./script-runner";
 import { FontCatalogue, listFonts, runScriptWithFonts } from "./fonts";
 import {
   MAX_CHECK_NODES,
-  colorVariableMap,
-  styleColorMap,
+  loadColourSources,
+  type ColourSourceEnv,
   loadOwningPage,
   runLayoutCheck,
   type PageLinked,
@@ -2539,23 +2539,14 @@ const handleRequest = async (request: ServerRequest): Promise<PluginResponse> =>
         }
         for (const root of roots) await loadOwningPage(root as unknown as PageLinked);
         const deep = request.params?.deep === true;
-        let colorVariables: Map<string, string> | undefined;
-        let styleColors: Map<string, string> | undefined;
-        if (deep) {
-          const [variables, collections, paintStyles] = await Promise.all([
-            figma.variables.getLocalVariablesAsync("COLOR"),
-            figma.variables.getLocalVariableCollectionsAsync(),
-            figma.getLocalPaintStylesAsync(),
-          ]);
-          styleColors = styleColorMap(paintStyles.map((s) => ({ name: s.name, paints: s.paints })));
-          const defaultMode = new Map(collections.map((c) => [c.id, c.defaultModeId]));
-          colorVariables = colorVariableMap(
-            variables.map((v) => ({
-              name: v.name,
-              defaultValue: v.valuesByMode[defaultMode.get(v.variableCollectionId) ?? ""],
-            }))
-          );
-        }
+        const colours = deep
+          ? await loadColourSources({
+              variables: (figma as { variables?: ColourSourceEnv["variables"] }).variables,
+              getLocalPaintStylesAsync: (
+                figma as { getLocalPaintStylesAsync?: () => Promise<PaintStyle[]> }
+              ).getLocalPaintStylesAsync?.bind(figma),
+            })
+          : undefined;
         return {
           type: request.type,
           requestId: request.requestId,
@@ -2563,8 +2554,9 @@ const handleRequest = async (request: ServerRequest): Promise<PluginResponse> =>
             deep,
             maxFindings: numberParam(request.params?.maxFindings),
             fonts: fontCatalogue,
-            colorVariables,
-            styleColors,
+            colorVariables: colours?.colorVariables,
+            styleColors: colours?.styleColors,
+            notes: colours?.notes,
             tick: progressReporter(
               Math.min(
                 countNodes(roots as unknown as readonly Countable[], undefined, MAX_CHECK_NODES),

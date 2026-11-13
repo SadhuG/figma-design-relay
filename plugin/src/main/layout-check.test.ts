@@ -3,6 +3,7 @@ import {
   MAX_CHECK_NODES,
   checkLayout,
   colorVariableMap,
+  loadColourSources,
   styleColorMap,
   loadOwningPage,
   runLayoutCheck,
@@ -639,3 +640,53 @@ interface PageLikeForTest {
   type: string;
   loadAsync?: () => Promise<void>;
 }
+
+describe("loadColourSources", () => {
+  const styles = [{ name: "Brand", paints: [{ type: "SOLID", color: { r: 0, g: 0, b: 1 } }] }];
+  const variables = {
+    getLocalVariablesAsync: async () => [
+      {
+        name: "blue",
+        variableCollectionId: "c",
+        valuesByMode: { m: { r: 0, g: 0, b: 1 } },
+      },
+    ],
+    getLocalVariableCollectionsAsync: async () => [{ id: "c", defaultModeId: "m" }],
+  };
+
+  test("a FigJam-like editor with no variables still reads paint styles and says so", async () => {
+    const out = await loadColourSources({
+      variables: undefined,
+      getLocalPaintStylesAsync: async () => styles,
+    });
+    expect(out.colorVariables).toBeUndefined();
+    expect(out.styleColors?.size).toBe(1);
+    expect(out.notes).toEqual([
+      "Colour variables are not available in this editor, so hard-coded colours were only matched against colour styles.",
+    ]);
+  });
+
+  test("with neither source the colour check is skipped and a note says so", async () => {
+    const out = await loadColourSources({});
+    expect(out.colorVariables).toBeUndefined();
+    expect(out.styleColors).toBeUndefined();
+    expect(out.notes).toHaveLength(1);
+    expect(out.notes[0]).toContain("skipped");
+  });
+
+  test("with both sources there is no note", async () => {
+    const out = await loadColourSources({
+      variables,
+      getLocalPaintStylesAsync: async () => styles,
+    });
+    expect(out.colorVariables?.size).toBe(1);
+    expect(out.styleColors?.size).toBe(1);
+    expect(out.notes).toEqual([]);
+  });
+
+  test("with variables but no paint styles it says what was matched", async () => {
+    const out = await loadColourSources({ variables });
+    expect(out.colorVariables?.size).toBe(1);
+    expect(out.notes[0]).toContain("only matched against colour variables");
+  });
+});
