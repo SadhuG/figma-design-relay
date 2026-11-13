@@ -805,12 +805,13 @@ export function registerTools(
           return { content: [textBlock(JSON.stringify({ ...original, original }))] };
         }
 
+        // A plain Uint8Array: a Buffer would cross the helper's IPC as a view at an offset.
         const out = await runner.run<{
           bytes: Uint8Array;
           width: number;
           height: number;
           format: string;
-        }>(image.bytes, toTransformOp(op));
+        }>(new Uint8Array(image.bytes), toTransformOp(op));
         const summary: Record<string, unknown> = {
           width: out.width,
           height: out.height,

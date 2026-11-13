@@ -114,7 +114,8 @@ function exactBuffer(bytes: Uint8Array): ArrayBuffer {
   if (bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength) {
     return bytes.buffer as ArrayBuffer;
   }
-  return bytes.slice().buffer as ArrayBuffer;
+  // `Buffer.prototype.slice` is a view, so copy through the underlying ArrayBuffer.
+  return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
 }
 
 function toPixels(rgba: Uint8Array, width: number, height: number): Pixels {
@@ -125,6 +126,19 @@ function toPixels(rgba: Uint8Array, width: number, height: number): Pixels {
 function fromPixels(image: Pixels): Uint8Array {
   const { data } = image;
   return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+}
+
+/** An error's reason for a message: its text, or "" when there is nothing readable to say. */
+export function reasonText(reason: unknown): string {
+  if (reason instanceof Error) return reason.message;
+  const text = String(reason);
+  return text === "[object Object]" ? "" : text;
+}
+
+/** " (reason)" for a message, or nothing when the reason is empty. */
+export function reasonParen(reason: unknown): string {
+  const text = reasonText(reason);
+  return text ? ` (${text})` : "";
 }
 
 const FORMATS_READ =
@@ -150,9 +164,8 @@ export async function decodeImage(bytes: Uint8Array): Promise<DecodedImage> {
           ? await c.jpegDecode(buffer)
           : await c.webpDecode(buffer);
   } catch (error) {
-    const reason = error instanceof Error ? error.message : String(error);
     throw new Error(
-      `The ${format.toUpperCase()} image could not be decoded (${reason}). It may be damaged or cut short; re-export it and try again.`
+      `The ${format.toUpperCase()} image could not be decoded${reasonParen(error)}. It may be damaged or cut short; re-export it and try again.`
     );
   }
   const rgba = fromPixels(image);

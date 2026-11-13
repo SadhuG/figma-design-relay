@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, test } from "bun:test";
-import { decodeImage, encodePixels, loadCodecs, resizePixels } from "./image-codecs.js";
+import { decodeImage, encodePixels, loadCodecs, reasonText, resizePixels } from "./image-codecs.js";
 
 /** A colour gradient, opaque unless `alpha` says otherwise. */
 function gradient(width: number, height: number, alpha = 255): Uint8Array {
@@ -60,6 +60,36 @@ describe("image codecs", () => {
     const holey = gradient(8, 8);
     holey[3 + 4 * 10] = 100;
     expect((await decodeImage(await encodePixels(holey, 8, 8, "png"))).hasAlpha).toBe(true);
+  });
+
+  test("decodes PNG, JPEG and WebP held in a Buffer view at an offset", async () => {
+    for (const format of ["png", "jpeg", "webp"] as const) {
+      const encoded = await encodePixels(gradient(24, 16), 24, 16, format, 0.9);
+      // Like a Buffer that arrived inside a larger IPC message.
+      const backing = Buffer.alloc(encoded.length + 64, 7);
+      Buffer.from(encoded).copy(backing, 16);
+      const view = backing.subarray(16, 16 + encoded.length);
+      const back = await decodeImage(view);
+      expect([back.format, back.width, back.height]).toEqual([format, 24, 16]);
+    }
+  });
+
+  test("resize and encode accept views at an offset", async () => {
+    const rgba = gradient(20, 20);
+    const backing = new Uint8Array(rgba.length + 32);
+    backing.set(rgba, 8);
+    const view = backing.subarray(8, 8 + rgba.length);
+    const out = await resizePixels(view, 20, 20, 10, 10, false);
+    expect(out.length).toBe(10 * 10 * 4);
+    const png = await encodePixels(view, 20, 20, "png");
+    expect((await decodeImage(png)).width).toBe(20);
+  });
+
+  test("reasonText never prints [object Object]", () => {
+    expect(reasonText(new Error("bad"))).toBe("bad");
+    expect(reasonText("plain")).toBe("plain");
+    expect(reasonText({})).toBe("");
+    expect(reasonText(undefined)).toBe("undefined");
   });
 
   test("a GIF decode is refused with the convert step", async () => {
