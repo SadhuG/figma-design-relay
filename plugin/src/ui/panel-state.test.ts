@@ -3,9 +3,7 @@ import {
   ActivityLog,
   agentDisplayName,
   agentTooltip,
-  chipHoverText,
   chipState,
-  LONG_SCRIPT_ADVICE,
   formatSelection,
   buildLabel,
   relayAddress,
@@ -216,16 +214,4 @@ describe("relaySocketUrl", () => {
     );
     expect(url.searchParams.has("pluginVersion")).toBe(false);
   });
-});
-
-describe("chipHoverText", () => {
-  test("connected: address plus the keep-Figma-restored advice", () => {
-    const text = chipHoverText("ws://localhost:1994", true);
-    expect(text).toContain("ws://localhost:1994");
-    expect(text).toContain("not minimised");
-    expect(text).toContain("1.5×");
-    expect(text).toContain(LONG_SCRIPT_ADVICE);
-  });
-  test("not connected: the address alone", () =>
-    expect(chipHoverText("ws://localhost:1994", false)).toBe("ws://localhost:1994"));
 });

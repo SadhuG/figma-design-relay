@@ -155,8 +155,8 @@ From the [spec](../../specs/2026-11-02-relay-reliability-requirements.md):
   - Expected: both print a version in both shells. Add both to the global CLAUDE.md machine list.
 - [x] **Step 3: Time a 60-second script** with Figma focused, behind another window, and
       minimised. Record the three times in the guide. If minimised is more than 25% slower, add
-      one line to `RELAY_INSTRUCTIONS` (the length test must stay green) and to the panel's
-      connected-state help text in `plugin/src/ui/panel-state.ts`.
+      one line to `RELAY_INSTRUCTIONS` (the length test must stay green), so agents get the
+      advice on connect.
 - [x] **Step 4: Format and commit.**
   - Run: `bun run format && bunx prettier --check --ignore-unknown "docs/**/*"`
   - Expected: all files pass. Commit `docs: agent guide for working through the relay`.

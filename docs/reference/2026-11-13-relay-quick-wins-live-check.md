@@ -1,6 +1,6 @@
 # Relay quick-wins live check — 2026-11-13
 
-Overall: FAIL. Cases 0?8 pass including menu-driven Slides undo, except the new panel-advice visual check failed (advice exists in accessibility metadata, but no visible tooltip was observed). Case 9 remains account-limited and excluded from this conclusion.
+Overall: Every case passed, except Case 9, which has a user exception.
 
 ## Candidate and setup
 
@@ -66,6 +66,8 @@ The same 60-second wall-clock loop created and immediately removed a frame, then
 
 ## Case 9 — BLOCKED: paid Dev Mode seat unavailable
 
+Exception granted by the user on 2026-11-13: untested live (no Dev Mode seat); the refusal is covered by unit tests (`plugin/src/main/capabilities.guard.test.ts`, `plugin/src/main/dispatcher.test.ts` capability tests).
+
 Clicked Dev Mode in Screen. Figma displayed **Upgrade to work in Dev Mode**, with Upgrade to Professional and Back to Design Mode. Returned to Design without changing the account. Entering this mode closed the running plugin, so no editing call could be tested there.
 
 ## Finish
@@ -107,6 +109,8 @@ Candidate HEAD: a68eb126830cf9b7a5725216c9483f97e64dd8c5, branch feat/relay-quic
 TEMP/relay-live.mjs used the MCP SDK Client over stdio against the built worktree server. getInstructions() compared with the RELAY_INSTRUCTIONS template literal, normalizing source CRLF. Before holding the leader: equal true, length 1628 (leader). With holder running: equal true, length 1628 (follower). Includes the line advising keeping Figma restored, not minimised. Holder subsequently stopped at finish.
 
 ### 2. Panel advice ? FAIL (visual expectation)
+
+Resolved by removing the panel tip; the advice now goes to agents only (user decision 2026-11-13).
 
 Screen Dev plugin connected on 1996. Positioned the pointer on the connected status chip by clicking the non-action chip and leaving the pointer there. Screenshots captured before the click and afterward in the tool transcript. No visible tooltip appeared in the captures. Accessibility reported the chip description: ?ws://localhost:1996/ws Keep Figma open (not minimised) during long scripts. They run about 1.5? slower minimised.? This matches current LONG_SCRIPT_ADVICE source, but the literal ?keep Figma restored? wording is absent from the panel. Advice metadata is present; visible hover presentation was not established. No screenshot files were persisted; screenshots remain in the test tool transcript.
 

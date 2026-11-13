@@ -18,7 +18,6 @@ import {
   ReadProgressLog,
   agentDisplayName,
   agentTooltip,
-  chipHoverText,
   chipState,
   buildLabel,
   relayAddress,
@@ -253,8 +252,7 @@ export default function App() {
     status.selectionCount,
     sentNodes !== undefined && sameNodes(sentNodes, status.selectionIds ?? [])
   );
-  const chipTitle =
-    (chip.tone === "working" && agentTooltip(agents)) || chipHoverText(WS_BASE_URL, connected);
+  const chipTitle = (chip.tone === "working" && agentTooltip(agents)) || WS_BASE_URL;
 
   // Re-render once when the next timed change is due: a finished request leaving the working
   // window, a notice expiring, or a long read reaching the point where it shows its progress.
