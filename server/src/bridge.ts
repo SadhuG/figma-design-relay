@@ -556,13 +556,23 @@ export class Bridge {
       }
       const kept = this.lostPending.get(id);
       if (!kept || kept.pending.fileKey !== fileKey || !this.jobs.reattach(id)) continue;
+      // Back on the live path: this socket owns it, so a later close loses it again.
+      clearTimeout(kept.timer);
+      this.lostPending.delete(id);
+      kept.pending.ws = ws;
+      this.pending.set(id, kept.pending);
       const job = this.jobs.get(id);
-      // The ceiling follows the usual rules, from when the job began to run.
+      // The ceiling follows the usual rules, from when the job began to run; a queued job only
+      // has the 60-minute cap until it starts.
       if (job) {
-        const from = job.ranFrom ?? job.startedAt ?? job.createdAt;
-        kept.pending.rescheduleCeiling?.(
-          Math.min(from + HARD_CEILING_MS, job.createdAt + ABSOLUTE_CEILING_MS) - Date.now()
-        );
+        const limit =
+          job.state === "queued"
+            ? job.createdAt + ABSOLUTE_CEILING_MS
+            : Math.min(
+                (job.ranFrom ?? job.startedAt ?? job.createdAt) + HARD_CEILING_MS,
+                job.createdAt + ABSOLUTE_CEILING_MS
+              );
+        kept.pending.rescheduleCeiling?.(limit - Date.now());
       }
     }
   }
@@ -984,6 +994,11 @@ ${notice}`);
           // A job lost with its socket may still be cancelled by its late answer.
           if (state !== "lost") this.cancelsSent.delete(requestId);
           this.jobs.fail(requestId, state ?? (answered ? "lost" : "failed"), err.message);
+          if (state === "lost") {
+            err = new Error(
+              `${err.message} (job ${requestId}; call get_job � it may still finish if the plugin reconnects)`
+            );
+          }
         }
         if (answered) return;
         answered = true;

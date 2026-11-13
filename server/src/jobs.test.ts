@@ -148,6 +148,32 @@ describe("JobStore", () => {
     expect(store.get("b")!.state).toBe("done");
   });
 
+  test("a hello counts as a heartbeat: the re-attached job does not read stalled", () => {
+    const c = clock();
+    const store = new JobStore({ now: c.now });
+    store.create(input({ jobId: "a" }));
+    c.advance(HARD_CEILING_MS + STALL_MS + 1);
+    store.fail("a", "lost", "gone");
+    expect(store.reattach("a")).toBe(true);
+    const a = store.get("a")!;
+    expect(a.state).toBe("running");
+    expect(a.lastProgressAt).toBe(c.now());
+  });
+
+  test("a job lost while queued comes back queued, and queuePosition 0 starts it", () => {
+    const c = clock();
+    const store = new JobStore({ now: c.now });
+    store.create(input({ jobId: "a" }));
+    store.progress("a", { queuePosition: 2 });
+    store.fail("a", "lost", "gone");
+    store.reattach("a");
+    expect(store.get("a")!.state).toBe("queued");
+    c.advance(5_000);
+    store.progress("a", { queuePosition: 0 });
+    expect(store.get("a")!.state).toBe("running");
+    expect(store.get("a")!.ranFrom).toBe(c.now());
+  });
+
   test("requestCancel marks a running job without finishing it", () => {
     const c = clock();
     const store = new JobStore({ now: c.now });

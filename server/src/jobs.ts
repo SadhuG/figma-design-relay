@@ -241,15 +241,18 @@ export class JobStore {
   }
 
   /**
-   * A `lost` job whose plugin says it is still running it goes back to `running`. Anything else
+   * A `lost` job whose plugin says it is still running it goes back to `running` (or `queued`). Anything else
    * (unknown, finished, cancelled, expired) is left alone; returns whether it was re-attached.
    */
   reattach(jobId: string): boolean {
     const record = this.jobs.get(jobId);
     if (!record || record.state !== "lost") return false;
-    record.state = "running";
+    // A job that was waiting its turn is still waiting; a later queuePosition 0 starts it.
+    record.state = (record.progress?.queuePosition ?? 0) > 0 ? "queued" : "running";
     delete record.finishedAt;
     delete record.reason;
+    // The hello is a sign of life: the job must not read stalled, or hit the ceiling, at once.
+    record.lastProgressAt = this.now();
     return true;
   }
 

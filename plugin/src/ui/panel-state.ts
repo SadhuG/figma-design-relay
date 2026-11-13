@@ -416,6 +416,24 @@ const UNDELIVERED_MS = 300_000;
  */
 export class UndeliveredResponses {
   private items: Array<{ frame: string; at: number }> = [];
+  /** Ids of the tracked jobs the plugin has reported running; only their answers are kept. */
+  private tracked = new Set<string>();
+
+  /** The plugin's latest status: remember each running job's id. */
+  noteRunning(running: readonly RunningJob[]): void {
+    for (const job of running) this.tracked.add(job.requestId);
+  }
+
+  /** A response was sent: its job (if any) is settled, so its id need not be remembered. */
+  delivered(requestId: string): void {
+    this.tracked.delete(requestId);
+  }
+
+  /** Keep a response the socket could not carry, if it answers a tracked job. */
+  keep(requestId: string, frame: string, now: number): void {
+    if (!this.tracked.delete(requestId)) return;
+    this.add(frame, now);
+  }
 
   add(frame: string, now: number): void {
     this.items.push({ frame, at: now });

@@ -2195,7 +2195,7 @@ describe("lost and re-attached jobs", () => {
     expect(bridge.jobs.get(id)!.progress).toEqual({ done: 3 });
   });
 
-  test("re-attaching puts the hard ceiling back, counted from the job's start", async () => {
+  test("re-attaching puts the hard ceiling back, and the hello keeps the job alive past it", async () => {
     const { target, id } = await startJob();
     await closeAndWaitLost(target, id);
     const next = await connect("target");
@@ -2218,9 +2218,8 @@ describe("lost and re-attached jobs", () => {
       await until(() => bridge.jobs.get(id)!.state !== "lost");
       expect(handlers).toHaveLength(1);
       handlers[0]();
-      const job = bridge.jobs.get(id)!;
-      expect(job.state).toBe("failed");
-      expect(job.reason).toContain("exceeded 15 minutes");
+      // The hello counted as a heartbeat, so the check at 15 minutes finds fresh progress.
+      expect(bridge.jobs.get(id)!.state).toBe("running");
     } finally {
       spy.mockRestore();
     }
@@ -2285,6 +2284,98 @@ describe("lost and re-attached jobs", () => {
     const request = await frame;
     target.send(JSON.stringify({ ...request, data: "ok" }));
     expect((await next).data).toBe("ok");
+  });
+
+  async function reattached(fileKey = "target") {
+    const { target, id } = await startJob(fileKey);
+    await closeAndWaitLost(target, id);
+    const next = await connect(fileKey);
+    next.send(hello(id));
+    const bridge = leader.getBridge();
+    await until(() => bridge.jobs.get(id)!.state !== "lost");
+    return { next, id, bridge };
+  }
+
+  test("a re-attached job leaves the retention list and its timer is cleared", async () => {
+    await withManualTimers(async () => {
+      const cleared: unknown[] = [];
+      const realClear = globalThis.clearTimeout;
+      const spy = spyOn(globalThis, "clearTimeout").mockImplementation(((handle: unknown) => {
+        cleared.push(handle);
+        return (realClear as any)(handle);
+      }) as typeof clearTimeout);
+      try {
+        const { next, id, bridge } = await reattached();
+        expect(cleared).toContain(1000 + LOST_PENDING_RETENTION_MS);
+        expect(lostOf().has(id)).toBe(false);
+        expect((bridge as any).pending.has(id)).toBe(true);
+        next.send(answer(id, { data: "long after" }));
+        const job = await bridge.jobs.waitFor(id, 2000);
+        await until(() => bridge.jobs.get(id)!.state === "done");
+        expect(job).toBeDefined();
+        expect(bridge.jobs.get(id)!.response?.data).toBe("long after");
+      } finally {
+        spy.mockRestore();
+      }
+    }, [LOST_PENDING_RETENTION_MS]);
+  });
+
+  test("a second disconnect loses a re-attached job again, and a hello re-attaches it again", async () => {
+    const { next, id, bridge } = await reattached();
+    next.close();
+    await until(() => bridge.jobs.get(id)!.state === "lost");
+    expect(lostOf().has(id)).toBe(true);
+    const third = await connect("target");
+    third.send(hello(id));
+    await until(() => bridge.jobs.get(id)!.state === "running");
+    third.send(answer(id, { data: "third time" }));
+    await until(() => bridge.jobs.get(id)!.state === "done");
+  });
+
+  test("a re-attached job keeps its cancel and settles cancelled", async () => {
+    const { target, id } = await startJob();
+    (leader.getBridge() as any).cancelsSent.add(id);
+    await closeAndWaitLost(target, id);
+    const next = await connect("target");
+    next.send(hello(id));
+    const bridge = leader.getBridge();
+    await until(() => bridge.jobs.get(id)!.state === "running");
+    expect((bridge as any).cancelsSent.has(id)).toBe(true);
+    next.send(answer(id, { error: "Cancelled by request" }));
+    await until(() => bridge.jobs.get(id)!.state === "cancelled");
+  });
+
+  test("a job lost while queued comes back queued and its ceiling counts from ranFrom", async () => {
+    const { target, id } = await startJob();
+    target.send(
+      JSON.stringify({ type: "relay-progress", jobId: id, progress: { queuePosition: 2 } })
+    );
+    const bridge = leader.getBridge();
+    await until(() => bridge.jobs.get(id)!.state === "queued");
+    await closeAndWaitLost(target, id);
+    const next = await connect("target");
+    next.send(hello(id));
+    await until(() => bridge.jobs.get(id)!.state === "queued");
+    next.send(
+      JSON.stringify({ type: "relay-progress", jobId: id, progress: { queuePosition: 0 } })
+    );
+    await until(() => bridge.jobs.get(id)!.state === "running");
+    expect(bridge.jobs.get(id)!.ranFrom).toBeDefined();
+  });
+
+  test("the waiting caller's disconnect error names the job", async () => {
+    const target = await connect("target");
+    const received = frameOf(target);
+    const caught = leader
+      .getBridge()
+      .sendWithParams("run_script", undefined, { code: "1" }, "target")
+      .catch((err: Error) => err);
+    const request = await received;
+    target.close();
+    const err = (await caught) as Error;
+    expect(err.message).toContain("Plugin disconnected");
+    expect(err.message).toContain(`job ${request.requestId}`);
+    expect(err.message).toContain("get_job");
   });
 
   test("a lost job's entry is dropped after five minutes", async () => {

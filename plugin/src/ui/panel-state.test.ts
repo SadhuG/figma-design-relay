@@ -258,6 +258,32 @@ describe("relayHelloFrame", () => {
 });
 
 describe("UndeliveredResponses", () => {
+  const job = (requestId: string) => ({ requestId, type: "run_script", startedAt: 0 });
+
+  test("keeps only the answers of jobs the plugin reported running", () => {
+    const kept = new UndeliveredResponses();
+    kept.noteRunning([job("tracked")]);
+    kept.keep("plain", "p", 0);
+    kept.keep("tracked", "t", 1);
+    expect(kept.take(2)).toEqual(["t"]);
+  });
+
+  test("a delivered answer's id is forgotten, so a repeat is not kept", () => {
+    const kept = new UndeliveredResponses();
+    kept.noteRunning([job("a")]);
+    kept.delivered("a");
+    kept.keep("a", "x", 0);
+    expect(kept.take(1)).toEqual([]);
+  });
+
+  test("untracked answers cannot push tracked ones out of the cap", () => {
+    const kept = new UndeliveredResponses();
+    kept.noteRunning([job("t")]);
+    kept.keep("t", "tracked", 0);
+    for (let i = 0; i < 30; i++) kept.keep(`u${i}`, `u${i}`, i);
+    expect(kept.take(40)).toEqual(["tracked"]);
+  });
+
   test("hands back what it kept, oldest first, once", () => {
     const kept = new UndeliveredResponses();
     kept.add("a", 0);

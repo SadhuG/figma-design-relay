@@ -322,6 +322,7 @@ export default function App() {
         runningJobs.current = Array.isArray(msg.payload?.runningJobs)
           ? msg.payload.runningJobs
           : [];
+        undelivered.current.noteRunning(runningJobs.current);
         setStatus(msg.payload);
         return;
       }
@@ -371,11 +372,12 @@ export default function App() {
 
       const frame = JSON.stringify(msg);
       if (!socketRef.current || socketRef.current.readyState !== WebSocket.OPEN) {
-        // The relay may still be waiting for this (a job that outlived the socket): keep it.
-        undelivered.current.add(frame, Date.now());
+        // The relay may still be waiting for this (a tracked job that outlived the socket): keep it.
+        undelivered.current.keep(msg.requestId, frame, Date.now());
         return;
       }
       socketRef.current.send(frame);
+      undelivered.current.delivered(msg.requestId);
     };
 
     window.addEventListener("message", handleMessage);
