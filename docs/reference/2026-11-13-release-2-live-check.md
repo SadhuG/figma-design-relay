@@ -5,7 +5,7 @@ Overall: INCOMPLETE. Execution budget exhausted during setup; no live case was e
 ## Candidate and setup
 
 - Branch: `feat/relay-daily-friction`.
-- Full candidate SHA: `190ac418dcece451c11e2bb700732ea8b695f763`.
+- Full candidate SHA: `a2eaec635df07e150c2144cf1a987cf32c39df46`.
 - Initial working tree: clean.
 - `server`: `bun run build` passed (`tsc`).
 - `plugin`: `bun run build` passed (typecheck and both Vite builds).
@@ -16,23 +16,23 @@ Overall: INCOMPLETE. Execution budget exhausted during setup; no live case was e
 - No candidate leader started, plugin imported/launched, document changed, duplicate created, restart performed, or second window opened. No cleanup objects or processes were created. Stable plugin relaunch was not performed; existing plugin state was not verified. Candidate build may trigger Figma development-plugin hot reload; no connection evidence was collected.
 - No product code fixes established by this run.
 
-Part 1 setup: HEAD confirmed as above; changed from the prior recorded build, so server and plugin builds were rerun successfully. No leader started or plugin replaced in this attempt. Live UI setup was not reached before the execution budget limit; editor types remain unverified. No layers or other cleanup objects created. Stable plugin state remains unverified.
+Part 1 setup: HEAD a2eaec635df07e150c2144cf1a987cf32c39df46 differs from the previous record; server and plugin rebuilt successfully. Stable MCP list_files confirmed Screen and DS as figma, first Untitled as slides, second Untitled as figjam. Candidate plugin was not launched and no leader started. No layers created or plugins replaced. Cases 1–4 remain unexecuted; no screenshot dimensions or tile counts measured.
 
 ## Case 1: Agent image size
 
-BLOCKED — execution budget exhausted before live plugin setup. Calls: none; measured key numbers: none.
+BLOCKED — candidate live plugin setup not completed within this run. No screenshot call made; dimensions and tile counts unmeasured.
 
 ## Case 2: Tall frame
 
-BLOCKED — execution budget exhausted before live plugin setup. Calls: none; measured key numbers: none.
+BLOCKED — candidate live plugin setup not completed within this run. No screenshot call made; dimensions and tile counts unmeasured.
 
 ## Case 3: Very tall frame
 
-BLOCKED — execution budget exhausted before live plugin setup. Calls: none; measured key numbers: none.
+BLOCKED — candidate live plugin setup not completed within this run. No screenshot call made; dimensions and tile counts unmeasured.
 
 ## Case 4: Wide FigJam board
 
-BLOCKED — execution budget exhausted before live plugin setup. Calls: none; measured key numbers: none.
+BLOCKED — candidate live plugin setup not completed within this run. No screenshot call made; dimensions and tile counts unmeasured.
 
 ## Case 5: Key survives restart and duplicate
 
