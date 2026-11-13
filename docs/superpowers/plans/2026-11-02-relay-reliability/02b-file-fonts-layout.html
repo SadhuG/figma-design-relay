@@ -1309,6 +1309,65 @@ server/src/bridge.test.ts"
                       and nothing else, on 5,000 nodes in under 10 s.
                     </li>
                     <li>One follower call for each new path.</li>
+                    <li>
+                      The plugin-data write: press Ctrl+Z right after launch and record what it
+                      undoes; whether the id write is its own undo step; whether it marks the file
+                      as edited; and the same in FigJam, Slides, Dev Mode and a view-only file.
+                    </li>
+                    <li>
+                      Two windows of one file: the second takes a <code>-w…</code> session key,
+                      writes nothing, and <code>list_files</code> marks it as a second window.
+                    </li>
+                    <li>
+                      A duplicate opened during a long call: the first window's call finishes and
+                      nothing mixes.
+                    </li>
+                    <li>
+                      A quick relaunch within 2 s: the key is kept, and record what the panel shows
+                      meanwhile.
+                    </li>
+                    <li>
+                      Leader hand-off with an original and a duplicate connected: both reconnect,
+                      the original keeps its key.
+                    </li>
+                    <li>
+                      Code Connect: a mapping shows under a <code>relay-…</code> key, and
+                      <code>figmaFileKey</code> is asked for.
+                    </li>
+                    <li>
+                      The wrong-file guard: an unknown <code>relay-…</code> key is refused with the
+                      connected files listed, while a figma.com-style key or a name still routes.
+                    </li>
+                    <li>
+                      Text overflow across line heights (90%, 100%, 150%), italics,
+                      <code>TRUNCATE</code> and each <code>textAutoResize</code> mode: no false
+                      flags, and a real spill is found.
+                    </li>
+                    <li>
+                      A library-heavy frame (many instances): only text and font rules fire inside
+                      instances.
+                    </li>
+                    <li>
+                      <code>deep</code> in FigJam, Slides and Dev Mode, and in a file with no
+                      variables or paint styles.
+                    </li>
+                    <li>
+                      A page over 20,000 nodes: <code>check_layout</code> stops at 5,000 with
+                      <code>stoppedAt</code>, and progress starts without a long count first.
+                    </li>
+                    <li>
+                      The stable 0.12.x plugin against the new server: an unknown tool says to
+                      relaunch the plugin, and <code>list_files</code> shows its version.
+                    </li>
+                    <li>
+                      Fonts edge cases: a family in the wrong case, a missing style, a font that
+                      fails to load, and <code>fontsOptional</code>.
+                    </li>
+                    <li>
+                      Follower calls for every new path (<code>list_fonts</code>,
+                      <code>check_layout</code>, <code>run_script</code> with <code>fonts</code>, a
+                      refused <code>relay-…</code> key).
+                    </li>
                   </ul>
                 </div>
               </li>

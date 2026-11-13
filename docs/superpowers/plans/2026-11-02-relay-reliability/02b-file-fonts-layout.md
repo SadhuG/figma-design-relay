@@ -173,6 +173,30 @@ From the [spec](../../specs/2026-11-02-relay-reliability-requirements.md):
   - `check_layout` on a wireframe with planted issues finds each one and nothing else, on 5,000
     nodes in under 10 s.
   - One follower call for each new path.
+  - The plugin-data write: press Ctrl+Z right after launch and record what it undoes; whether the
+    id write is its own undo step; whether it marks the file as edited; and the same in FigJam,
+    Slides, Dev Mode and a view-only file.
+  - Two windows of one file: the second takes a `-w…` session key, writes nothing, and
+    `list_files` marks it as a second window.
+  - A duplicate opened during a long call: the first window's call finishes and nothing mixes.
+  - A quick relaunch within 2 s: the key is kept, and record what the panel shows meanwhile.
+  - Leader hand-off with an original and a duplicate connected: both reconnect, the original
+    keeps its key.
+  - Code Connect: a mapping shows under a `relay-…` key, and `figmaFileKey` is asked for.
+  - The wrong-file guard: an unknown `relay-…` key is refused with the connected files listed,
+    while a figma.com-style key or a name still routes.
+  - Text overflow across line heights (90%, 100%, 150%), italics, `TRUNCATE` and each
+    `textAutoResize` mode: no false flags, and a real spill is found.
+  - A library-heavy frame (many instances): only text and font rules fire inside instances.
+  - `deep` in FigJam, Slides and Dev Mode, and in a file with no variables or paint styles.
+  - A page over 20,000 nodes: `check_layout` stops at 5,000 with `stoppedAt`, and progress starts
+    without a long count first.
+  - The stable 0.12.x plugin against the new server: an unknown tool says to relaunch the plugin,
+    and `list_files` shows its version.
+  - Fonts edge cases: a family in the wrong case, a missing style, a font that fails to load, and
+    `fontsOptional`.
+  - Follower calls for every new path (`list_fonts`, `check_layout`, `run_script` with `fonts`,
+    a refused `relay-…` key).
 - [ ] **Step 2: Run `finish-task`.** Bump to 0.13.0 and land it as in release 1. Mark 2a and 2b
       done in the overview.
 
