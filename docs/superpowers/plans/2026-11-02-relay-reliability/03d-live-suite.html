@@ -985,9 +985,9 @@ docs/guides/run-script.md"
                 </ul>
               </li>
             </ul>
+            <p>Any namespace showing none of these is no longer guarded, which is a regression.</p>
             <p>
-              Any namespace showing none of these is no longer guarded, which is a regression. -
-              <strong>Behaviour.</strong> Take
+              - <strong>Behaviour.</strong> Take
               <code>const vars = figma.variables; const vp = figma.viewport</code>, then loop on
               <code>await vars.getLocalVariableCollectionsAsync()</code> and read
               <code>vp.zoom</code>. Cancel it mid-run; the job ends <code>cancelled</code>. -
