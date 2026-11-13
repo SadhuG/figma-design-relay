@@ -1,3 +1,4 @@
+import { LOCAL_TOOLS } from "./bridge.js";
 import { INSTANCE_HEADER, INSTANCE_ID } from "./activity.js";
 import type { BridgeResponse, ConnectedFile, RPCRequest, RPCResponse } from "./types.js";
 
@@ -42,17 +43,23 @@ export class Follower {
       signal: AbortSignal.timeout(FOLLOWER_RPC_TIMEOUT_MS),
     });
 
+    // A leader from before the job tools forwards them to the plugin, which does not know them.
+    const olderLeader = (message: string): string =>
+      LOCAL_TOOLS.has(requestType) && message.includes("Unknown request type")
+        ? `The leader relay session is older than this one and doesn't know ${requestType}. Restart the other session (or this MCP client) so both run the same relay version.`
+        : message;
+
     if (!response.ok) {
       // The leader answers validation failures with a 400 whose body names the
       // offending field — surface it instead of a bare status code (#35).
       const body = (await response.json().catch(() => null)) as RPCResponse | null;
-      throw new Error(body?.error ?? `Leader returned status ${response.status}`);
+      throw new Error(olderLeader(body?.error ?? `Leader returned status ${response.status}`));
     }
 
     const rpcResp = (await response.json()) as RPCResponse;
 
     if (rpcResp.error) {
-      throw new Error(rpcResp.error);
+      throw new Error(olderLeader(rpcResp.error));
     }
 
     return {
