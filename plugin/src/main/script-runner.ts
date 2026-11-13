@@ -9,9 +9,19 @@ export const MAX_SCRIPT_CHARS = 100_000;
 export const MAX_RESULT_CHARS = 200_000;
 
 export type ScriptOutcome =
-  | { ok: true; value?: unknown }
-  | { ok: true; truncated: true; valuePreview: string }
+  | { ok: true; value?: unknown; note?: string }
+  | { ok: true; truncated: true; valuePreview: string; note?: string }
   | { ok: false; error: string };
+
+/** The note a script gets when it declared its own `figma` and so ran without the guard. */
+export const UNGUARDED_NOTE = "This script declares its own figma, so it can't be cancelled.";
+
+/** The parameter lists tried in order when a scope is given; each retry follows a SyntaxError. */
+const SCOPED_FORMS: ReadonlyArray<ReadonlyArray<"figma" | "relay">> = [
+  ["figma", "relay"],
+  ["figma"],
+  [],
+];
 
 /**
  * Executes agent-authored JavaScript against the Figma Plugin API.
@@ -22,8 +32,11 @@ export type ScriptOutcome =
  * @param code - The script source.
  * @param evaluate - Evaluator, injectable for tests. Defaults to direct eval.
  * @param scope - Optional `figma` and `relay` handed to the script as arguments.
- *   On a SyntaxError (for example a script declaring its own `relay`) it recompiles
- *   without that parameter.
+ *   On a SyntaxError (for example a script declaring its own `relay` or `figma`) it
+ *   recompiles with `(figma)`, then with `()`, the old unguarded form. Only the
+ *   wrapper is compiled each time; the script body runs once. A script that needed
+ *   `()` can't be cancelled, and its result says so in `note`. A real syntax error
+ *   fails all three and is reported as the script's own.
  * @returns The sanitised script value, or a structured failure.
  */
 export const runScript = async (
@@ -44,22 +57,24 @@ export const runScript = async (
   }
 
   let value: unknown;
+  let note: string | undefined;
   try {
     let factory: unknown;
     let args: unknown[] = [];
-    if (scope) {
-      args = [scope.figma, scope.relay];
+    const forms = scope ? SCOPED_FORMS : [[]];
+    for (const [index, params] of forms.entries()) {
       try {
-        factory = evaluate(`(async (figma, relay) => {\n${code}\n})`);
+        factory = evaluate(`(async (${params.join(", ")}) => {\n${code}\n})`);
       } catch (error) {
-        // Engines word a redeclared `relay` differently (Figma: "invalid redefinition of
-        // parameter name"), so retry on any SyntaxError; a real one fails again below.
-        if ((error as { name?: unknown } | null)?.name !== "SyntaxError") throw error;
-        args = [scope.figma];
-        factory = evaluate(`(async (figma) => {\n${code}\n})`);
+        // Engines word a redeclared parameter differently (Figma: "invalid redefinition of
+        // parameter name"), so retry on any SyntaxError; a real one fails every form.
+        const last = index === forms.length - 1;
+        if (last || (error as { name?: unknown } | null)?.name !== "SyntaxError") throw error;
+        continue;
       }
-    } else {
-      factory = evaluate(`(async () => {\n${code}\n})`);
+      args = params.map((name) => scope![name]);
+      if (scope && params.length === 0) note = UNGUARDED_NOTE;
+      break;
     }
     if (typeof factory !== "function") {
       return { ok: false, error: "Script did not compile to a callable function." };
@@ -76,11 +91,17 @@ export const runScript = async (
   // WebSocket layer would choke on, and so the cap is measured on the exact
   // bytes that go on the wire.
   const json = JSON.stringify(toJsonSafe(value));
+  const withNote = note === undefined ? {} : { note };
   if (json === undefined) {
-    return { ok: true };
+    return { ok: true, ...withNote };
   }
   if (json.length > MAX_RESULT_CHARS) {
-    return { ok: true, truncated: true, valuePreview: json.slice(0, MAX_RESULT_CHARS) };
+    return {
+      ok: true,
+      truncated: true,
+      valuePreview: json.slice(0, MAX_RESULT_CHARS),
+      ...withNote,
+    };
   }
-  return { ok: true, value: JSON.parse(json) };
+  return { ok: true, value: JSON.parse(json), ...withNote };
 };

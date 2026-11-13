@@ -128,17 +128,64 @@ describe("runScript", () => {
       expect(outcome).toEqual({ ok: true, value: 6 });
     });
 
-    test("a real syntax error is reported from the retry and does not loop", async () => {
+    test("a real syntax error is reported after the three compiles, and does not loop", async () => {
       const { relay } = makeRelay();
-      let compiles = 0;
+      const sources: string[] = [];
       const counting = (source: string): unknown => {
-        compiles += 1;
+        sources.push(source);
         return (0, eval)(source);
       };
       const outcome = await runScript("const = ;", counting, { figma: {}, relay });
       expect(outcome.ok).toBe(false);
       expect((outcome as { error: string }).error).toContain("SyntaxError");
-      expect(compiles).toBe(2);
+      expect(sources.map((s) => s.slice(0, s.indexOf("=>")))).toEqual([
+        "(async (figma, relay) ",
+        "(async (figma) ",
+        "(async () ",
+      ]);
+    });
+
+    test("a script declaring its own figma runs unguarded, once, with a note", async () => {
+      const { relay } = makeRelay();
+      const g = globalThis as { __r7Runs?: number };
+      g.__r7Runs = 0;
+      const outcome = await runScript(
+        "globalThis.__r7Runs += 1; const figma = { tag: 'own' }; return figma.tag",
+        evaluate,
+        { figma: { tag: "guarded" }, relay }
+      );
+      expect(outcome).toEqual({
+        ok: true,
+        value: "own",
+        note: "This script declares its own figma, so it can't be cancelled.",
+      });
+      expect(g.__r7Runs).toBe(1);
+      delete g.__r7Runs;
+    });
+
+    test("a script declaring both figma and relay runs too", async () => {
+      const { relay } = makeRelay();
+      const outcome = await runScript(
+        "let figma = 1; const relay = 2; return figma + relay",
+        evaluate,
+        {
+          figma: {},
+          relay,
+        }
+      );
+      expect(outcome).toMatchObject({ ok: true, value: 3 });
+    });
+
+    test("only a SyntaxError moves on to the next form", async () => {
+      const { relay } = makeRelay();
+      let compiles = 0;
+      const failing = (): unknown => {
+        compiles += 1;
+        throw new TypeError("engine broke");
+      };
+      const outcome = await runScript("return 1", failing, { figma: {}, relay });
+      expect(outcome).toEqual({ ok: false, error: "TypeError: engine broke" });
+      expect(compiles).toBe(1);
     });
 
     test("a genuine syntax error is still reported", async () => {
