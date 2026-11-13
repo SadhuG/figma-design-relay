@@ -1449,7 +1449,7 @@ export function registerTools(
 
   server.tool(
     "add_code_connect_map",
-    "Write a Code Connect mapping between a Figma component and a component in this workspace. This writes a local *.figma.tsx FILE — it publishes nothing to Figma, unlike Figma's own server; commit the file to share the mapping. Creates the file or extends an existing one, and refuses a node that is already mapped anywhere in the workspace. Props are stubbed as figma.string(...) for you to refine. The file must live inside the MCP server working directory. Needs the plugin open in the file, to confirm the node is a component, and the Figma file key — pass figmaFileKey when list_files shows an unsaved-… key. When multiple files are connected, specify fileKey.",
+    "Write a Code Connect mapping between a Figma component and a component in this workspace. This writes a local *.figma.tsx FILE — it publishes nothing to Figma, unlike Figma's own server; commit the file to share the mapping. Creates the file or extends an existing one, and refuses a node that is already mapped anywhere in the workspace. Props are stubbed as figma.string(...) for you to refine. The file must live inside the MCP server working directory. Needs the plugin open in the file, to confirm the node is a component, and the Figma file key — pass figmaFileKey when list_files shows an relay-… key. When multiple files are connected, specify fileKey.",
     toolInputSchemas.add_code_connect_map.shape,
     async ({
       nodeId,
@@ -1516,7 +1516,7 @@ export function registerTools(
 
 /**
  * The Figma file key a Code Connect lookup should match against: the caller's,
- * or the only connected file's, and never a session `unsaved-` key (see
+ * or the only connected file's, and never a session `relay-` key (see
  * `pickFigmaFileKey`). Undefined when none is known, in which case a lookup
  * falls back to node ids that are unique across every mapping.
  * @param node - The node coordinator, for the connected-file list.

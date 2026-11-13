@@ -14,17 +14,21 @@ import {
 
 let root: string;
 
+/** Two figma.com-shaped file keys: 22 alphanumeric characters, as Figma issues them. */
+const KEY_A = "AbCdEfGhIjKlMnOpQrStUv";
+const KEY_Z = "ZedZedZedZedZedZedZedZ";
+
 beforeAll(async () => {
   root = await mkdtemp(path.join(tmpdir(), "cc-index-"));
   await mkdir(path.join(root, "ui"), { recursive: true });
   await writeFile(
     path.join(root, "ui", "Button.figma.tsx"),
-    'figma.connect(Button, "https://figma.com/design/AbC/DS?node-id=1-2", { props: { label: figma.string("Label") } });'
+    `figma.connect(Button, "https://figma.com/design/${KEY_A}/DS?node-id=1-2", { props: { label: figma.string("Label") } });`
   );
   await writeFile(
     path.join(root, "ui", "Card.figma.tsx"),
-    'figma.connect(Card, "https://figma.com/design/Zed/Other?node-id=1-2");\n' +
-      'figma.connect(Badge, "https://figma.com/design/Zed/Other?node-id=5-6");'
+    `figma.connect(Card, "https://figma.com/design/${KEY_Z}/Other?node-id=1-2");\n` +
+      `figma.connect(Badge, "https://figma.com/design/${KEY_Z}/Other?node-id=5-6");`
   );
   await writeFile(path.join(root, "ui", "Broken.figma.ts"), "figma.connect(Broken, notAUrl);");
 });
@@ -46,8 +50,8 @@ describe("buildCodeConnectIndex", () => {
 
   test("disambiguates the same node id across files by file key", async () => {
     const index = await buildCodeConnectIndex(root);
-    expect(index.lookup("1:2", "AbC")?.component).toBe("Button");
-    expect(index.lookup("1:2", "Zed")?.component).toBe("Card");
+    expect(index.lookup("1:2", KEY_A)?.component).toBe("Button");
+    expect(index.lookup("1:2", KEY_Z)?.component).toBe("Card");
   });
 
   test("falls back to a unique node-id match when no file key is given", async () => {
@@ -58,7 +62,7 @@ describe("buildCodeConnectIndex", () => {
 
   test("never matches another file's mapping when the file key is known", async () => {
     const index = await buildCodeConnectIndex(root);
-    expect(index.lookup("5:6", "AbC")).toBeUndefined();
+    expect(index.lookup("5:6", KEY_A)).toBeUndefined();
   });
 
   test("counts the files it scanned", async () => {
@@ -96,37 +100,37 @@ describe("mappingsForTree", () => {
 
   test("maps an instance through its component set", async () => {
     const index = await buildCodeConnectIndex(root);
-    expect(mappingsForTree(tree, index, "AbC")["10:2"]?.component).toBe("Button");
+    expect(mappingsForTree(tree, index, KEY_A)["10:2"]?.component).toBe("Button");
   });
 
   test("maps an instance through its main component", async () => {
     const index = await buildCodeConnectIndex(root);
-    expect(mappingsForTree(tree, index, "Zed")["10:3"]?.component).toBe("Badge");
+    expect(mappingsForTree(tree, index, KEY_Z)["10:3"]?.component).toBe("Badge");
   });
 
   test("leaves unmapped instances out", async () => {
     const index = await buildCodeConnectIndex(root);
-    expect(Object.keys(mappingsForTree(tree, index, "AbC"))).toEqual(["10:2"]);
+    expect(Object.keys(mappingsForTree(tree, index, KEY_A))).toEqual(["10:2"]);
   });
 
   test("maps a component node by its own id", async () => {
     const index = await buildCodeConnectIndex(root);
     const component = { id: "1:2", name: "Button", type: "COMPONENT_SET" } as SerializedNode;
-    expect(mappingsForTree(component, index, "AbC")["1:2"]?.component).toBe("Button");
+    expect(mappingsForTree(component, index, KEY_A)["1:2"]?.component).toBe("Button");
   });
 });
 
 describe("pickFigmaFileKey", () => {
   test("prefers the key the caller passed", () => {
-    expect(pickFigmaFileKey("AbC", ["Zed"])).toBe("AbC");
+    expect(pickFigmaFileKey(KEY_A, [KEY_Z])).toBe(KEY_A);
   });
 
   test("uses the only connected file's key", () => {
-    expect(pickFigmaFileKey(undefined, ["Zed"])).toBe("Zed");
+    expect(pickFigmaFileKey(undefined, [KEY_Z])).toBe(KEY_Z);
   });
 
   test("gives up when several files are connected", () => {
-    expect(pickFigmaFileKey(undefined, ["AbC", "Zed"])).toBeUndefined();
+    expect(pickFigmaFileKey(undefined, [KEY_A, KEY_Z])).toBeUndefined();
   });
 
   // The plugin falls back to a session key when figma.fileKey is not exposed
@@ -136,12 +140,25 @@ describe("pickFigmaFileKey", () => {
     expect(pickFigmaFileKey(undefined, ["unsaved-abc-123"])).toBeUndefined();
     expect(pickFigmaFileKey("unsaved-abc-123", [])).toBeUndefined();
   });
+
+  // The plugin's own document id (`relay-…`) and a second window's suffixed key
+  // (`…-w1a2b`) name a relay file, never a figma.com file.
+  test("treats a relay key as unknown", () => {
+    expect(pickFigmaFileKey("relay-mhx2k3-ab12cd34", [])).toBeUndefined();
+    expect(pickFigmaFileKey(undefined, ["relay-mhx2k3-ab12cd34"])).toBeUndefined();
+    expect(pickFigmaFileKey("relay-mhx2k3-ab12cd34-w1a2b", [])).toBeUndefined();
+    expect(pickFigmaFileKey(undefined, ["relay-mhx2k3-ab12cd34-w1a2b"])).toBeUndefined();
+  });
+
+  test("treats a figma key with a second window's suffix as unknown", () => {
+    expect(pickFigmaFileKey(`${KEY_A}-w1a2b`, [])).toBeUndefined();
+  });
 });
 
 describe("selectMappings", () => {
   test("splits node ids into mapped and unmapped", async () => {
     const index = await buildCodeConnectIndex(root);
-    const result = selectMappings(index, ["1:2", "9:9"], "AbC");
+    const result = selectMappings(index, ["1:2", "9:9"], KEY_A);
     expect(result.mappings.map((m) => m.component)).toEqual(["Button"]);
     expect(result.unmapped).toEqual(["9:9"]);
     expect(result.ambiguous).toBeUndefined();
@@ -161,7 +178,7 @@ describe("selectMappings", () => {
 describe("mappingsForFile", () => {
   test("filters to a real file key", async () => {
     const index = await buildCodeConnectIndex(root);
-    expect(mappingsForFile(index, "Zed").map((m) => m.component)).toEqual(["Card", "Badge"]);
+    expect(mappingsForFile(index, KEY_Z).map((m) => m.component)).toEqual(["Card", "Badge"]);
   });
 
   test("returns every mapping for a session key rather than none", async () => {
@@ -193,6 +210,16 @@ describe("pickCodeConnectKey", () => {
 
   test("a real-looking key that is not connected is trusted", () => {
     expect(pickCodeConnectKey("ZyXwVuTsRqPoNmLkJiHgFe", [])).toBe("ZyXwVuTsRqPoNmLkJiHgFe");
+  });
+
+  test("a file filed under a relay key has no Figma key", () => {
+    const relay = [{ fileKey: "relay-mhx2k3-ab12cd34", fileName: "Draft" }];
+    const second = [{ fileKey: "relay-mhx2k3-ab12cd34-w1a2b", fileName: "Draft" }];
+    expect(pickCodeConnectKey(undefined, relay)).toBeUndefined();
+    expect(pickCodeConnectKey("relay-mhx2k3-ab12cd34", relay)).toBeUndefined();
+    expect(pickCodeConnectKey("Draft", relay)).toBeUndefined();
+    expect(pickCodeConnectKey(undefined, second)).toBeUndefined();
+    expect(pickCodeConnectKey("relay-mhx2k3-ab12cd34-w1a2b", second)).toBeUndefined();
   });
 
   test("no explicit key uses the only connected file", () => {

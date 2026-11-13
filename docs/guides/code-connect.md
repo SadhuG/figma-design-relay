@@ -74,7 +74,7 @@ pass, or — when you omit it — the one connected file.
 
 The key has to be a real Figma file key, and Figma only exposes it to private
 plugins through `figma.fileKey`. Otherwise the plugin connects under a
-session key starting `unsaved-`, which `list_files` shows. A session key
+document key starting `relay-`, which `list_files` shows. A session key
 names a relay connection, not a Figma file, so it is ignored for matching. When
 no real key is known, only node ids that are unique across all mappings match.
 
@@ -118,7 +118,7 @@ must end in `.figma.tsx` or `.figma.jsx` (the generated `example` is JSX).
   or an instance swap.
 - The URL is built from the Figma file key and the node the plugin confirms —
   the set, when you pass a variant. The plugin must be open in the file. When
-  `list_files` shows an `unsaved-…` key, the plugin cannot read the real one:
+  `list_files` shows an `relay-…` key, the plugin cannot read the real one:
   pass it as `figmaFileKey`, the part after `/design/` in the file's URL
   (Share → Copy link).
 

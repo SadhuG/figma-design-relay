@@ -151,8 +151,10 @@ export const mappingsForFile = (
  * The Figma file key a Code Connect lookup should match against.
  *
  * The plugin reports `figma.fileKey` when Figma exposes it — only to private
- * plugins — and otherwise a session key starting `unsaved-`. A session key
- * names a relay connection, not a Figma file, so it is treated as unknown.
+ * plugins — and otherwise a relay key: the document's own `relay-…` id, a
+ * second window's `…-w1a2b` session key, or an older plugin's `unsaved-…` key.
+ * A relay key names a relay file, not a figma.com file, so only a key shaped
+ * like Figma's own (see `FIGMA_KEY`) is trusted.
  * @param explicit - The key the caller passed, if any.
  * @param connected - The keys of the connected files.
  * @returns The key, or undefined when none is known — lookups then fall back
@@ -163,19 +165,22 @@ export const pickFigmaFileKey = (
   connected: string[]
 ): string | undefined => {
   const real = (key: string | undefined): string | undefined =>
-    key && !key.startsWith("unsaved-") ? key : undefined;
+    key && FIGMA_KEY.test(key) ? key : undefined;
   if (explicit) return real(explicit);
   return connected.length === 1 ? real(connected[0]) : undefined;
 };
 
-/** A Figma file key is a 20+ character alphanumeric token; a file name never passes. */
+/**
+ * A Figma file key is a 20+ character alphanumeric token. A file name, a relay
+ * key (`relay-…`, `…-w1a2b`) and an `unsaved-…` key never pass: they carry a dash.
+ */
 const FIGMA_KEY = /^[A-Za-z0-9]{20,}$/;
 
 /**
  * The Figma file key a Code Connect call should use, given the `fileKey` argument and the
  * connected files. A name or stale key is resolved the way the relay resolves it (the call
  * ran in that file), so its URL carries the connected file's key, never the caller's text.
- * Undefined when no real key is known, e.g. the file only has an `unsaved-` session key.
+ * Undefined when no real key is known, e.g. the file is filed under a relay key.
  */
 export const pickCodeConnectKey = (
   explicit: string | undefined,
