@@ -71,3 +71,25 @@ Clicked Dev Mode in Screen. Figma displayed **Upgrade to work in Dev Mode**, wit
 ## Finish
 
 Stopped the held candidate leader. Relaunched stable Figma Design Relay in all four scratch files; stable list_files confirmed Screen/DS design, Untitled Slides and Untitled FigJam connected on 1994. Left the candidate Development import installed. Removed all created layers and the temporary variable collection. Closed the empty timing tab in Notepad without editing its restored existing tabs. No source/config changes or push. Screenshots were inspected in computer-use tool output; none were persisted as repository assets.
+
+## Case 4 follow-up: Slides undo investigation
+
+Investigated 2026-11-13 on candidate `4d6f24382233b95326af444941675a5b534f355b`, branch `feat/relay-quick-wins`. Only the first Untitled (Slides) tab was used; current slide `1:42`. Stable v0.11.1 on port 1994 was running initially and was restored at the end. Dev quick-wins used port 1996 with held leader PID 30840; leader stopped at completion. No source code changed. Existing plugin build was used without rebuilding it, to avoid disrupting plugins in other tabs. Server build was invoked.
+
+Each creation was a separate run_script: `const f=figma.createFrame(); f.name='UNDO-<trial>-<n>'; (await figma.getNodeByIdAsync('1:42')).appendChild(f); return f.id;`. After each shortcut, a separate run_script listed names matching that trial. Screenshots were captured in the computer-use tool transcript before clicks and after keystroke bursts, including immediately after C's grey-area click. No screenshot assets were added to the repository.
+
+| Trial                            | After first Ctrl+Z | After second Ctrl+Z | Observation                                                                                                                               |
+| -------------------------------- | ------------------ | ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| A: title bar, no canvas click    | 3                  | 3                   | A-1, A-2, A-3 remained both times.                                                                                                        |
+| B: Escape twice                  | 3                  | 3                   | B-1, B-2, B-3 remained both times.                                                                                                        |
+| C: blank grey area outside slide | 3                  | 2                   | First retained C-1 through C-3; second retained C-1 and C-2. Screenshot showed no visible selection change; plugin still reported 1 node. |
+| D: stable, title bar             | 3                  | 3                   | D-1, D-2, D-3 remained both times.                                                                                                        |
+| E: one frame, wait 2 seconds     | 0                  | Not performed       | E-1 disappeared on the first undo. Run before switching to stable for D.                                                                  |
+
+Creation IDs: A `48:5` through `48:7`; B `48:8` through `48:10`; C `48:11` through `48:13`; E `48:14`; D `48:15` through `48:17`. All successful creation and listing calls returned isError false. Cleanup ran after every trial. Final stable probe found no remaining UNDO-* nodes.
+
+Focus limitation: the accessibility focus reported Figma's outer shell document (`file:///.../shell.html`, RootWebArea), including after title-bar clicks, Escape, and the grey-area click. Thus title-bar foregrounding did not establish verified canvas keyboard focus. Quick actions initially also failed to open from that focus, then opened after a workspace click. This is evidence for a focus/test artifact, but does not prove where each ignored shortcut was consumed. No accidental document content was inserted.
+
+D harness deviation: stable probe.mjs refused all three initial calls because four files were connected; none created content. Its interface cannot supply fileKey. Used the stable checkout's generic `.smoke/call.mjs run_script` harness instead, via a temporary Node wrapper passing `fileKey: unsaved-mwesc3cg-zclbafyg`. list_files identified that exact key as Slides, avoiding other tabs. All D calls used port 1994.
+
+**Conclusion: INCONCLUSIVE, with evidence favoring a focus/test artifact.** C reproduced the original 3 then 2 pattern, while A and B ignored both shortcuts and stable D did the same. E removed its single frame immediately after the wait. These observations do not establish a universal extra undo step in Slides, nor demonstrate that two editing scripts merge. The click-created-undo-entry hypothesis is unproven. A follow-up with independently verified canvas keyboard focus is needed before declaring a real Slides grouping difference.
