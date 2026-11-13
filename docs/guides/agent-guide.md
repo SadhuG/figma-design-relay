@@ -123,17 +123,21 @@ Every tip carries a mark:
 
 ## Screenshots
 
-- **A large `get_screenshot` floods the reply.** A big frame at scale 1.5 or more can return
-  millions of characters of base64 inside JSON, which the client truncates or saves to a file.
-  Real image blocks, automatic downscaling and tiling are planned. _still needed_
-- **Today: use `save_screenshots`.** It writes the PNGs to files inside the working directory;
-  read only the file you need. _fixed in v0.12.0_ (the instructions say so)
+- **`get_screenshot` returns images that fit.** PNG and JPG come back as image blocks of about
+  2,000 px and 1.5 MB each, with a text line giving the size and scale. A tall frame (over three
+  times its width) comes back as full-width tiles, and a very wide board as a grid of tiles, up to
+  5 images or 6 MB per reply, labelled "tile 2 of 5" in reading order. Tiles are made at scale 1
+  at most. Past that, or past 40 million pixels at half size, it saves the tiles as files and
+  asks for a child frame. _fixed in v0.13.0_
+- **Use `save_screenshots` for files.** It keeps full resolution and writes PNGs inside the
+  working directory; read only the file you need. Pass `raw: true` to `get_screenshot` only for
+  the old base64 JSON. _fixed in v0.12.0_
 - **If you already have the JSON dump,** decode it instead of re-requesting. Parse the saved
   JSON, take `exports[0].base64`, decode to bytes and write a PNG (PowerShell:
   `ConvertFrom-Json`, then `[Convert]::FromBase64String`, then `[IO.File]::WriteAllBytes`). Delete
   the file afterwards. _still needed_
-- **Long frames:** screenshot a shorter frame instead. Clone the tall frame into clipped
-  temporary frames about 2,200 px high, screenshot each, and delete the clones. _still needed_
+- **Long frames:** no cloning needed. `get_screenshot` tiles them itself; for a frame over about
+  10,000 px, screenshot a child frame or section. _fixed in v0.13.0_
 - **Resizing, cropping and converting** an image no longer needs ImageMagick: use
   `process_image` (`maxSidePx`, `crop`, `format`, or `info: true` to just measure). See the
   resize tip under Images for its limits. _fixed in v0.13.0_. **Contact sheets** (combining

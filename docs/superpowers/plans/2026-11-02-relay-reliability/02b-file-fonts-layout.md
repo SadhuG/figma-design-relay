@@ -157,6 +157,9 @@ From the [spec](../../specs/2026-11-02-relay-reliability-requirements.md):
 
 - [ ] **Step 1: Run `live-figma-check`** and record each case in `live-check.md`:
   - A 1440×9000 frame returns readable tiles; no reply exceeds the call budget.
+  - A 1440×25000 frame reaches the 40 MP cap: confirm the real export matches the plan and
+    nothing is cropped.
+  - A wide FigJam board returns grid tiles.
   - Reconnect, then restart Figma: the key is unchanged. Duplicate the file: both connect with
     distinct keys.
   - A 200-text-node script with `fonts` passed runs with no in-script font loading; a second

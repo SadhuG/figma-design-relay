@@ -78,20 +78,29 @@ From the [spec](../../specs/2026-11-02-relay-reliability-requirements.md):
   and `export function planTiles(width: number, height: number, requested: number, budget: ImageBudget): { scale: number; tiles: TileRect[] }`.
 - Produces: `export const MAX_TILED_PIXELS = 40_000_000` (the server's `MAX_SOURCE_PIXELS`) and
   `export const MIN_TILED_SCALE = 0.5`.
-- Rule: when `height > 3 * width`, scale =
-  `min(requested, maxSidePx / width, sqrt(MAX_TILED_PIXELS / (width * height)))` and tiles are
-  full-width bands `maxSidePx` pixels tall, the last one shorter. If that scale is below
-  `MIN_TILED_SCALE`, `planTiles` throws
-  `This frame is <w>×<h>. Even at half size it is over 40 million pixels, too large to cut into tiles. Screenshot a child frame or section instead.`
-  Otherwise one tile at `fitScale` = `min(requested, maxSidePx / max(width, height))`.
+- Rule (tiled exports never go above scale 1, R9):
+  - When `height > 3 * width`, scale =
+    `min(requested, 1, maxSidePx / width, sqrt(MAX_TILED_PIXELS / (width * height)))` and tiles are
+    full-width bands `maxSidePx` pixels tall, the last one shorter.
+  - Otherwise, when `maxSidePx / max(width, height) < 0.5` (a single image would drop under half
+    size, R10), scale = `min(requested, 0.5, sqrt(MAX_TILED_PIXELS / (width * height)))` and tiles
+    are a row-major grid of cells at most `maxSidePx` on each side.
+  - In both, if the 40 MP cap alone forces the scale below `MIN_TILED_SCALE`, `planTiles` throws
+    `This frame is <w>×<h>. Even at half size it is over 40 million pixels, too large to cut into tiles. Screenshot a child frame or section instead.`
+    (the plugin names the node instead of "This frame").
+  - Otherwise one tile at `fitScale` = `min(requested, maxSidePx / max(width, height))`.
+  - The per-call budget on the server counts raw image bytes (6,000,000), like the per-image one.
 
 - [ ] **Step 1: Write the failing tests:**
   - `small frame keeps the requested scale` (400×300 at 2 → 2).
   - `1440×900 at 2 drops to 2000/1440`.
-  - `1440×9000 at 2 tiles into ceil(9000 * s / 2000) bands covering every pixel once`.
+  - `1440×9000 at 2 tiles at scale 1 into five bands covering every pixel once`.
   - `tiles are in reading order` (each `y` greater than the last).
   - `1440×30000 at 2 lowers the scale so the export stays within 40 million pixels`.
   - `1440×120000 is refused with the child-frame step`.
+  - `20000×2000 board tiles as a grid at 0.5`.
+  - `grid tiles cover every pixel once in reading order`.
+  - `a 1440×900 frame stays one image`.
 - [ ] **Step 2: Run them and see them fail.**
   - Run: `cd plugin && bun test src/main/screenshot-budget.test.ts`
   - Expected: FAIL, module not found.
