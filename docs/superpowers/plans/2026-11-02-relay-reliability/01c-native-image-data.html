@@ -598,7 +598,7 @@
         ><a class="" href="01a-guidance-errors.html"
           ><span>1a · Guidance and errors</span><small>22/23</small></a
         ><a class="" href="01b-files-versions-guide.html"
-          ><span>1b · Files, versions, guide</span><small>17/21</small></a
+          ><span>1b · Files, versions, guide</span><small>18/21</small></a
         ><a class="cur" href="01c-native-image-data.html"
           ><span>1c · Built-in image and data tools</span><small>6/29</small></a
         ><a class="" href="02a-screenshots.html"
@@ -929,9 +929,14 @@ docs/reference/&lt;date&gt;-native-image-data-live-check.md"
             <li>
               <strong>Why a helper process:</strong> tool handlers run in the agent's own relay
               process, which may be the leader every file connects through. A child process
-              (<code>child_process.fork</code>, <code>serialization: &quot;advanced&quot;</code> so
-              bytes travel as <code>Uint8Array</code>) keeps an out-of-memory crash away from it.
+              (<code>child_process.fork</code>, `serialization:
             </li>
+          </ul>
+          <p>
+            &quot;advanced&quot;<code> so bytes travel as </code>Uint8Array`) keeps an out-of-memory
+            crash away from it.
+          </p>
+          <ul>
             <li>
               <strong>Why the limits:</strong> decoded images take 4 bytes a pixel, and a resize
               holds the source and the result at once. 100 million pixels is about 400 MB per copy,

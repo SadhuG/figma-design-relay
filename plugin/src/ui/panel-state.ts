@@ -211,6 +211,18 @@ export function agentTooltip(agents: (string | null)[]): string | null {
   return agents.map((agent) => agentDisplayName(agent) ?? "Unnamed agent").join(", ");
 }
 
+/** Measured 2026-11-13: a 60 s script took 92.5 s with Figma minimised (1.54x), 60.0 s otherwise. */
+export const LONG_SCRIPT_ADVICE =
+  "Keep Figma open (not minimised) during long scripts. They run about 1.5× slower minimised.";
+
+/** The chip's hover text: the relay address, plus the advice while connected. */
+export function chipHoverText(address: string, connected: boolean): string {
+  return connected
+    ? `${address}
+${LONG_SCRIPT_ADVICE}`
+    : address;
+}
+
 /** How long one connection attempt may take before it counts as failed. */
 export const CONNECT_TIMEOUT_MS = 5000;
 

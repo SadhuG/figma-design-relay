@@ -153,7 +153,7 @@ From the [spec](../../specs/2026-11-02-relay-reliability-requirements.md):
       `winget install ImageMagick.ImageMagick jqlang.jq`.
   - Run: `magick -version` and `jq --version`, in Git Bash and in PowerShell.
   - Expected: both print a version in both shells. Add both to the global CLAUDE.md machine list.
-- [ ] **Step 3: Time a 60-second script** with Figma focused, behind another window, and
+- [x] **Step 3: Time a 60-second script** with Figma focused, behind another window, and
       minimised. Record the three times in the guide. If minimised is more than 25% slower, add
       one line to `RELAY_INSTRUCTIONS` (the length test must stay green) and to the panel's
       connected-state help text in `plugin/src/ui/panel-state.ts`.

@@ -14,6 +14,7 @@ SCRIPTS
 - Do not await once per item in a loop over many nodes. Fetch the nodes in one batch first, then edit them.
 - Return the ids of every node you create or change. console.log is discarded.
 - Scripts are not atomic. If one throws halfway, its earlier changes stay in the file.
+- Figma runs scripts about 1.5x slower when its window is minimised (behind another window is fine). For long scripts, tell the user to keep Figma restored, not minimised.
 
 TIMEOUTS
 - When the relay stops waiting (after 3 minutes) the script may still be running in Figma. Do not re-run it straight away. Inspect the file first (get_node, get_screenshot) to see what it already did, then continue from there. Re-running blindly duplicates nodes.
