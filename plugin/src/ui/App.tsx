@@ -329,6 +329,20 @@ export default function App() {
         return;
       }
 
+      // Progress from a running job goes to the relay as its own frame, never as a response.
+      if (msg.type === "job-progress") {
+        if (socketRef.current?.readyState === WebSocket.OPEN) {
+          socketRef.current.send(
+            JSON.stringify({
+              type: "relay-progress",
+              requestId: msg.requestId,
+              progress: msg.progress,
+            })
+          );
+        }
+        return;
+      }
+
       if (msg.type === "selection-sent" || msg.type === "diagram-drawn") {
         const kind = msg.type === "selection-sent" ? "sent" : "diagram";
         notices.current.record(kind, msg.requestId, msg.nodeIds ?? [], Date.now());

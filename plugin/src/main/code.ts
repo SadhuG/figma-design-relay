@@ -1,6 +1,6 @@
 import { getLayoutTree } from "./layout-tree";
 import { CHECKPOINTS_PER_NODE, serializeNode, type SerializeOptions } from "./serializer";
-import { countNodes, progressReporter, type Countable } from "./read-progress";
+import { countNodes, progressReporter, scriptProgress, type Countable } from "./read-progress";
 import { addLayersToFrame } from "../html-figma/figma";
 import { runScript } from "./script-runner";
 import { cancelJob, PluginJobs, TRACKED_TOOLS } from "./jobs";
@@ -207,7 +207,11 @@ const readOptions = (
   maxDepth,
   onNode: progressReporter(
     countNodes(roots as unknown as readonly Countable[], maxDepth) * CHECKPOINTS_PER_NODE,
-    (percent) => figma.ui.postMessage({ type: "read-progress", requestId, percent }),
+    (percent) => {
+      figma.ui.postMessage({ type: "read-progress", requestId, percent });
+      // The same number reaches the relay, which uses it only for a tracked job.
+      figma.ui.postMessage({ type: "job-progress", requestId, progress: { percent } });
+    },
     Date.now
   ),
 });
@@ -2208,8 +2212,16 @@ const handleRequest = async (
               token
                 ? runScript(source, undefined, {
                     figma: guardFigma(figma, token),
-                    // Task 4 wires progress; a script can already ask whether it was cancelled.
-                    relay: { progress: () => {}, cancelled: () => token.cancelled },
+                    relay: {
+                      progress: scriptProgress((progress) =>
+                        figma.ui.postMessage({
+                          type: "job-progress",
+                          requestId: request.requestId,
+                          progress,
+                        })
+                      ),
+                      cancelled: () => token.cancelled,
+                    },
                   })
                 : runScript(source),
           }

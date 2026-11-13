@@ -46,6 +46,8 @@ export const JOB_TRACKED_TOOLS: ReadonlySet<string> = new Set([
 
 export const WAIT_LIMIT_MS = 170_000;
 export const HARD_CEILING_MS = 900_000;
+/** Nothing runs past this, however steadily it reports progress. */
+export const ABSOLUTE_CEILING_MS = 3_600_000;
 export const STALL_MS = 120_000;
 export const RETENTION_MS = 1_800_000;
 export const PER_FILE_LIMIT = 100;

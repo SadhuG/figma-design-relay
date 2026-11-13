@@ -5,7 +5,9 @@ import { EDITOR_TYPES } from "./types.js";
 import { ActivityLog } from "./activity.js";
 import type { CallOrigin } from "./activity.js";
 import {
+  ABSOLUTE_CEILING_MS,
   HARD_CEILING_MS,
+  STALL_MS,
   JOB_TRACKED_TOOLS,
   JobStore,
   resolveWaitLimit,
@@ -326,7 +328,17 @@ export class Bridge {
 
     ws.on("message", (data) => {
       try {
-        const resp: BridgeResponse = JSON.parse(data.toString());
+        const parsed: unknown = JSON.parse(data.toString());
+        // Progress is not a response: it never settles a request, and an unknown job is ignored.
+        if (
+          parsed &&
+          typeof parsed === "object" &&
+          (parsed as { type?: unknown }).type === "relay-progress"
+        ) {
+          this.handleProgress(ws, parsed as { requestId?: unknown; progress?: unknown });
+          return;
+        }
+        const resp = parsed as BridgeResponse;
         if (
           !resp ||
           typeof resp !== "object" ||
@@ -367,6 +379,22 @@ export class Bridge {
         this.connections.delete(fileKey);
       }
       this.rejectPendingForSocket(ws, `Plugin connection error (${fileName}): ${err.message}`);
+    });
+  }
+
+  /** A `relay-progress` frame: record it on the job, if the sending socket owns a live one. */
+  private handleProgress(ws: WebSocket, frame: { requestId?: unknown; progress?: unknown }): void {
+    const { requestId, progress } = frame;
+    if (typeof requestId !== "string" || !progress || typeof progress !== "object") return;
+    const pending = this.pending.get(requestId);
+    if (!pending || pending.ws !== ws) return;
+    const p = progress as Record<string, unknown>;
+    const finite = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
+    this.jobs.progress(requestId, {
+      ...(finite(p.done) ? { done: p.done } : {}),
+      ...(finite(p.total) ? { total: p.total } : {}),
+      ...(finite(p.percent) ? { percent: Math.max(0, Math.min(100, p.percent)) } : {}),
+      ...(typeof p.note === "string" ? { note: p.note.slice(0, 200) } : {}),
     });
   }
 
@@ -784,7 +812,20 @@ ${notice}`);
 
       const entryPending: PendingRequest = { resolve, reject, timeout, ws: conn };
       if (tracked) {
-        entryPending.ceiling = setTimeout(() => {
+        // The job fails at 15 minutes from its start, or, while it keeps reporting progress, once
+        // that has been quiet for the stall window. Nothing runs past ABSOLUTE_CEILING_MS.
+        const checkCeiling = (): void => {
+          // The timer was set for 15 minutes from the start, so that much has passed. Past it,
+          // the job lives only while progress is fresh, and never beyond the absolute cap.
+          const lastProgressAt = this.jobs.get(requestId)?.lastProgressAt;
+          const remaining =
+            lastProgressAt === undefined
+              ? 0
+              : Math.min(lastProgressAt + STALL_MS, startedAt + ABSOLUTE_CEILING_MS) - Date.now();
+          if (remaining > 0) {
+            entryPending.ceiling = setTimeout(checkCeiling, remaining);
+            return;
+          }
           this.pending.delete(requestId);
           this.jobs.fail(
             requestId,
@@ -803,7 +844,8 @@ ${notice}`);
           ).catch(() => {});
           // Never reached the wait limit (cannot happen with these constants): still answer.
           if (!answered) reject(new Error(timeoutMessage(requestType, requestId)));
-        }, HARD_CEILING_MS);
+        };
+        entryPending.ceiling = setTimeout(checkCeiling, HARD_CEILING_MS);
       }
       this.pending.set(requestId, entryPending);
 

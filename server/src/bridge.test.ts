@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, setSystemTime, spyOn, test } from "bun:test";
 import { Leader } from "./leader.js";
 import { Node } from "./node.js";
 import {
@@ -9,11 +9,18 @@ import {
   matchFile,
   timeoutMessage,
 } from "./bridge.js";
-import { HARD_CEILING_MS, JobStore, RETENTION_MS, WAIT_LIMIT_MS } from "./jobs.js";
+import {
+  ABSOLUTE_CEILING_MS,
+  HARD_CEILING_MS,
+  JobStore,
+  RETENTION_MS,
+  STALL_MS,
+  WAIT_LIMIT_MS,
+} from "./jobs.js";
 import { Follower } from "./follower.js";
 import net from "node:net";
 import { WebSocket } from "ws";
-import type { BridgeRequest } from "./types.js";
+import type { BridgeRequest, BridgeResponse } from "./types.js";
 
 let leader: Leader;
 let sockets: WebSocket[];
@@ -1078,6 +1085,228 @@ describe("jobs for tracked tools", () => {
     tick!();
     expect(jobs.get("req-1")!.state).toBe("expired");
     bridge.close();
+  });
+});
+
+describe("job progress", () => {
+  const pendingOf = (): Map<string, unknown> => (leader.getBridge() as any).pending;
+
+  /** One round trip, so the leader has read every frame sent before it. */
+  const settled = (socket: WebSocket) =>
+    new Promise<void>((resolve) => {
+      socket.once("pong", () => resolve());
+      socket.ping();
+    });
+
+  /**
+   * Runs `body` on a fake clock, with every timer of a second or more captured so the test
+   * fires them by hand, whatever delay the relay chose.
+   */
+  async function withClock(
+    body: (c: {
+      advance: (ms: number) => void;
+      fire: (ms: number) => void;
+      timers: () => number[];
+    }) => Promise<void>
+  ): Promise<void> {
+    const realSetTimeout = globalThis.setTimeout;
+    const realClear = globalThis.clearTimeout;
+    let nextHandle = 1;
+    const live = new Map<number, { ms: number; fn: () => void }>();
+    const set = spyOn(globalThis, "setTimeout").mockImplementation(((
+      fn: () => void,
+      ms?: number,
+      ...rest: unknown[]
+    ) => {
+      if (ms !== undefined && ms >= 1000) {
+        const handle = nextHandle++;
+        live.set(handle, { ms, fn });
+        return handle as unknown as ReturnType<typeof setTimeout>;
+      }
+      return (realSetTimeout as any)(fn, ms, ...rest);
+    }) as typeof setTimeout);
+    const clear = spyOn(globalThis, "clearTimeout").mockImplementation(((handle: unknown) => {
+      if (typeof handle === "number" && live.delete(handle)) return;
+      realClear(handle as any);
+    }) as typeof clearTimeout);
+    const start = Date.now();
+    let offset = 0;
+    try {
+      await body({
+        advance: (ms) => {
+          offset += ms;
+          setSystemTime(start + offset);
+        },
+        fire: (ms) => {
+          const hit = [...live.entries()].find(([, t]) => Math.abs(t.ms - ms) <= 50);
+          expect(hit).toBeDefined();
+          live.delete(hit![0]);
+          hit![1].fn();
+        },
+        timers: () => [...live.values()].map((t) => t.ms),
+      });
+    } finally {
+      set.mockRestore();
+      clear.mockRestore();
+      setSystemTime();
+    }
+  }
+
+  async function started(): Promise<{
+    target: WebSocket;
+    id: string;
+    frames: BridgeRequest[];
+    call: Promise<BridgeResponse>;
+  }> {
+    const target = await connect("target");
+    const frames: BridgeRequest[] = [];
+    target.on("message", (d) => frames.push(JSON.parse(d.toString())));
+    const call = leader
+      .getBridge()
+      .sendWithParams("run_script", undefined, { code: "1" }, "target");
+    await new Promise((r) => setTimeout(r, 30));
+    return { target, id: frames.find((f) => f.type === "run_script")!.requestId, frames, call };
+  }
+
+  const frame = (id: string, progress: unknown) =>
+    JSON.stringify({ type: "relay-progress", requestId: id, progress });
+
+  test("relay-progress frame updates the job and is not treated as a response", async () => {
+    await withClock(async ({ fire }) => {
+      const { target, id, call } = await started();
+      target.send(frame(id, { done: 3, total: 10, percent: 30, note: "x" }));
+      await settled(target);
+      const job = leader.getBridge().jobs.get(id)!;
+      expect(job.progress).toMatchObject({ done: 3, total: 10, percent: 30, note: "x" });
+      expect(job.state).toBe("running");
+      expect(pendingOf().has(id)).toBe(true);
+      fire(WAIT_LIMIT_MS);
+      expect((await call).data).toMatchObject({ state: "running", jobId: id });
+    });
+  });
+
+  test("progress past 170 s keeps the job running and the running answer on time", async () => {
+    await withClock(async ({ fire, advance }) => {
+      const { target, id, call } = await started();
+      advance(WAIT_LIMIT_MS - 1000);
+      target.send(frame(id, { done: 1 }));
+      await settled(target);
+      fire(WAIT_LIMIT_MS);
+      expect((await call).data).toMatchObject({ state: "running", jobId: id });
+      const got = await leader.getBridge().handleLocal("get_job", { jobId: id });
+      expect((got.data as { progress?: unknown }).progress).toMatchObject({ done: 1 });
+    });
+  });
+
+  test("stalled after 120 s of silence", async () => {
+    await withClock(async ({ fire, advance }) => {
+      const { target, id, call } = await started();
+      target.send(frame(id, { done: 1 }));
+      await settled(target);
+      fire(WAIT_LIMIT_MS);
+      await call;
+      advance(STALL_MS - 2000);
+      expect(leader.getBridge().jobs.get(id)!.state).toBe("running");
+      advance(3000);
+      expect(leader.getBridge().jobs.get(id)!.state).toBe("stalled");
+      target.send(frame(id, { done: 2 }));
+      await settled(target);
+      expect(leader.getBridge().jobs.get(id)!.state).toBe("running");
+    });
+  });
+
+  test("progress for an unknown or finished job is ignored", async () => {
+    await withClock(async ({ fire }) => {
+      const { target, id, call } = await started();
+      target.send(frame("req-nope", { done: 1 }));
+      target.send(JSON.stringify({ type: "relay-progress", requestId: id }));
+      target.send(JSON.stringify({ type: "relay-progress", progress: { done: 1 } }));
+      await settled(target);
+      expect(leader.getBridge().jobs.get(id)!.progress).toBeUndefined();
+      expect(pendingOf().has(id)).toBe(true);
+      target.send(JSON.stringify({ type: "run_script", requestId: id, data: { ok: 1 } }));
+      await settled(target);
+      expect((await call).data).toEqual({ ok: 1 });
+      target.send(frame(id, { done: 9 }));
+      await settled(target);
+      const job = leader.getBridge().jobs.get(id)!;
+      expect(job.state).toBe("done");
+      expect(job.progress).toBeUndefined();
+      void fire;
+    });
+  });
+
+  test("without progress the job fails at 15 minutes", async () => {
+    await withClock(async ({ fire, advance }) => {
+      const { id, call } = await started();
+      fire(WAIT_LIMIT_MS);
+      await call;
+      advance(HARD_CEILING_MS);
+      fire(HARD_CEILING_MS);
+      expect(leader.getBridge().jobs.get(id)!.state).toBe("failed");
+    });
+  });
+
+  test("progress near 15 minutes extends the ceiling; silence then ends it", async () => {
+    await withClock(async ({ fire, advance, timers }) => {
+      const { target, id, call } = await started();
+      fire(WAIT_LIMIT_MS);
+      await call;
+      advance(HARD_CEILING_MS - 1000);
+      target.send(frame(id, { done: 5 }));
+      await settled(target);
+      advance(1000);
+      fire(HARD_CEILING_MS);
+      expect(leader.getBridge().jobs.get(id)!.state).toBe("running");
+      expect(pendingOf().has(id)).toBe(true);
+      // Checked again when the stall window from that last progress ends.
+      expect(timers().some((ms) => Math.abs(ms - (STALL_MS - 1000)) <= 50)).toBe(true);
+      advance(STALL_MS - 1000);
+      fire(STALL_MS - 1000);
+      const job = leader.getBridge().jobs.get(id)!;
+      expect(job.state).toBe("failed");
+      expect(job.reason).toContain("exceeded 15 minutes");
+      expect(job.reason).toContain("Figma may still be running it");
+      expect(pendingOf().has(id)).toBe(false);
+    });
+  });
+
+  test("nothing runs past 60 minutes, whatever the progress", async () => {
+    await withClock(async ({ fire, advance, timers }) => {
+      const { target, id, call } = await started();
+      fire(WAIT_LIMIT_MS);
+      await call;
+      advance(ABSOLUTE_CEILING_MS - 60_000);
+      target.send(frame(id, { done: 1 }));
+      await settled(target);
+      fire(HARD_CEILING_MS);
+      // Progress is fresh, but the cap is a minute away: the next check lands on it.
+      expect(leader.getBridge().jobs.get(id)!.state).toBe("running");
+      expect(timers().some((ms) => Math.abs(ms - 60_000) <= 50)).toBe(true);
+      advance(61_000);
+      target.send(frame(id, { done: 2 }));
+      await settled(target);
+      fire(60_000);
+      expect(leader.getBridge().jobs.get(id)!.state).toBe("failed");
+      expect(pendingOf().has(id)).toBe(false);
+    });
+  });
+
+  test("the ceiling still sends cancel_job after an extension", async () => {
+    await withClock(async ({ fire, advance }) => {
+      const { target, id, call, frames } = await started();
+      fire(WAIT_LIMIT_MS);
+      await call;
+      advance(HARD_CEILING_MS - 1000);
+      target.send(frame(id, { done: 1 }));
+      await settled(target);
+      advance(1000);
+      fire(HARD_CEILING_MS);
+      advance(STALL_MS - 1000);
+      fire(STALL_MS - 1000);
+      await new Promise((r) => setTimeout(r, 30));
+      expect(frames.find((f) => f.type === "cancel_job")?.params).toEqual({ jobId: id });
+    });
   });
 });
 
