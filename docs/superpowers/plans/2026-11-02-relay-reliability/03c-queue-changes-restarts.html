@@ -1177,6 +1177,28 @@ server/dashboard/render.test.ts"
                 <code>relay-hello</code>, must be buffered by the bridge until the probe settles, or
                 the panel must send <code>relay-hello</code> again once the connection is accepted.
               </li>
+              <li>
+                From 3a's final review: three things in 3a's bridge block a late answer from
+                settling a <code>lost</code> job, and this task must relax all three:
+                <ul>
+                  <li>
+                    <code>JobStore.settle</code> ignores finished jobs, <code>lost</code> included.
+                    <code>lost</code> must accept a late settle.
+                  </li>
+                  <li>
+                    <code>rejectPendingForSocket</code> deletes the pending entry. A lost job's
+                    entry must be kept, or found again by its request id.
+                  </li>
+                  <li>
+                    The <code>pending.ws === ws</code> check (around <code>bridge.ts:315</code>)
+                    drops an answer that arrives on the reconnected socket.
+                  </li>
+                  <li>
+                    A disconnect before the wait limit marks the job <code>failed</code>. It should
+                    be <code>lost</code>, because the outcome is unknown.
+                  </li>
+                </ul>
+              </li>
             </ul>
             <ul>
               <li class="step">

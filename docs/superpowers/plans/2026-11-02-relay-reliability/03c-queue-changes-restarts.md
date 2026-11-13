@@ -135,6 +135,15 @@ From the [spec](../../specs/2026-11-02-relay-reliability-requirements.md):
   bridge probes the old socket, and it has no message listener during that time. Frames sent on
   open, such as `relay-hello`, must be buffered by the bridge until the probe settles, or the
   panel must send `relay-hello` again once the connection is accepted.
+- From 3a's final review: three things in 3a's bridge block a late answer from settling a `lost`
+  job, and this task must relax all three:
+  - `JobStore.settle` ignores finished jobs, `lost` included. `lost` must accept a late settle.
+  - `rejectPendingForSocket` deletes the pending entry. A lost job's entry must be kept, or
+    found again by its request id.
+  - The `pending.ws === ws` check (around `bridge.ts:315`) drops an answer that arrives on the
+    reconnected socket.
+  - A disconnect before the wait limit marks the job `failed`. It should be `lost`, because
+    the outcome is unknown.
 
 - [ ] **Step 1: Write the failing tests:**
   - `closing the socket marks its running jobs lost within one tick`.

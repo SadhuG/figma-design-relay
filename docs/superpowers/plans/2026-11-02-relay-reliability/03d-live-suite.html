@@ -674,8 +674,12 @@ server/.smoke/README.md"
             >
               <span class="n">2</span><b>Live tests</b><small>2 files</small>
             </div>
-            <div class="lane" title="docs/guides/agent-guide.md">
-              <span class="n">1</span><b>Docs and rules</b><small>1 file</small>
+            <div
+              class="lane"
+              title="docs/guides/agent-guide.md
+docs/guides/run-script.md"
+            >
+              <span class="n">2</span><b>Docs and rules</b><small>2 files</small>
             </div>
           </div>
         </section>
@@ -821,6 +825,60 @@ server/.smoke/README.md"
                 <code>get_selection</code> calls, compared with <code>--baseline</code>; fails when
                 more than 10 ms slower).
               </li>
+              <li>
+                From 3a's final review, also exercise these. Agent-client and UI ones run by hand
+                and are recorded in <code>live-check.md</code>:
+                <ul>
+                  <li>
+                    <strong>Codex at its default MCP tool timeout:</strong> a 90 s script. Record
+                    what the agent sees. Then <code>get_job</code> without a
+                    <code>jobId</code> finds it, and <code>get_job</code> with the largest
+                    <code>waitMs</code> survives the client.
+                  </li>
+                  <li>
+                    <strong>Claude Code:</strong> record the effective
+                    <code>MCP_TOOL_TIMEOUT</code>. Press Esc mid-script, then re-send with the same
+                    <code>requestKey</code>: the answer is a duplicate.
+                  </li>
+                  <li>
+                    <strong>Real time through a follower:</strong> a real 170 s follower call
+                    reaches <code>running</code>, then <code>get_job</code> with
+                    <code>waitMs</code> through the follower.
+                  </li>
+                  <li>
+                    <strong>A blocking script with no awaits, over 60 s:</strong> does the 30 s
+                    heartbeat drop the socket and mark the job <code>lost</code> while Figma still
+                    finishes?
+                  </li>
+                  <li>
+                    <strong>Leader handover mid-job:</strong> <code>get_job</code> reads
+                    <code>lost</code> with the inspect-first text.
+                  </li>
+                  <li>
+                    <strong>Mixed versions:</strong> a new follower with a 0.13 leader, using
+                    <code>get_job</code> and <code>requestKey</code>.
+                  </li>
+                  <li>
+                    <strong>Search over the limit:</strong> <code>search_design_system</code> with
+                    <code>allPages</code> over 170 s gives a &quot;still running as job&quot; entry,
+                    then a <code>get_job</code> result.
+                  </li>
+                  <li>
+                    <strong><code>requestKey</code> on other tools:</strong>
+                    <code>generate_diagram</code> and <code>import_html_layers</code> sent twice
+                    with one <code>requestKey</code> produce one result.
+                  </li>
+                  <li>
+                    <strong>Two sessions:</strong> the same key re-sent from a second session while
+                    the first job runs.
+                  </li>
+                  <li>
+                    <strong>Hashing cost:</strong> <code>canonicalParamsHash</code> on a
+                    multi-megabyte <code>import_html_layers</code> with a key. Record the leader's
+                    time.
+                  </li>
+                </ul>
+              </li>
             </ul>
             <ul>
               <li class="step">
@@ -890,10 +948,20 @@ server/.smoke/README.md"
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 1: Update the texts.</strong> <code>RUN_SCRIPT_DESCRIPTION</code>,
-                  <code>RELAY_INSTRUCTIONS</code> and the agent guide now describe jobs,
-                  <code>get_job</code>, <code>cancel_job</code>, <code>requestKey</code> and
-                  <code>relay.progress</code>.
+                  <code>RELAY_INSTRUCTIONS</code>, the agent guide and
+                  <code>docs/guides/run-script.md</code> now describe jobs, <code>get_job</code>,
+                  <code>cancel_job</code>, <code>requestKey</code> and <code>relay.progress</code>.
                   <ul>
+                    <li>
+                      Replace the old TIMEOUTS rule (&quot;after 3 minutes&quot;), and
+                      <code>run-script.md</code>'s line 47.
+                    </li>
+                    <li>
+                      Add: &quot;If your client timed out before the relay answered, call get_job
+                      without a jobId, or re-send with the same requestKey. A requestKey is
+                      forgotten when the leader relay session changes.&quot;
+                    </li>
+                    <li>Add: &quot;Use a fresh requestKey for each distinct script.&quot;</li>
                     <li class="run">
                       <span class="k">Run</span
                       ><span

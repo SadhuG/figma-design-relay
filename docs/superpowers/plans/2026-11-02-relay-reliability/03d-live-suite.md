@@ -60,6 +60,26 @@ From the [spec](../../specs/2026-11-02-relay-reliability-requirements.md):
   `1440×9000 screenshot fits`; `reconnect keeps the file key`; `one undo per script`;
   `quick-call overhead` (median of 50 `get_selection` calls, compared with `--baseline`; fails
   when more than 10 ms slower).
+- From 3a's final review, also exercise these. Agent-client and UI ones run by hand and are
+  recorded in `live-check.md`:
+  - **Codex at its default MCP tool timeout:** a 90 s script. Record what the agent sees. Then
+    `get_job` without a `jobId` finds it, and `get_job` with the largest `waitMs` survives the
+    client.
+  - **Claude Code:** record the effective `MCP_TOOL_TIMEOUT`. Press Esc mid-script, then
+    re-send with the same `requestKey`: the answer is a duplicate.
+  - **Real time through a follower:** a real 170 s follower call reaches `running`, then
+    `get_job` with `waitMs` through the follower.
+  - **A blocking script with no awaits, over 60 s:** does the 30 s heartbeat drop the socket
+    and mark the job `lost` while Figma still finishes?
+  - **Leader handover mid-job:** `get_job` reads `lost` with the inspect-first text.
+  - **Mixed versions:** a new follower with a 0.13 leader, using `get_job` and `requestKey`.
+  - **Search over the limit:** `search_design_system` with `allPages` over 170 s gives a
+    "still running as job" entry, then a `get_job` result.
+  - **`requestKey` on other tools:** `generate_diagram` and `import_html_layers` sent twice
+    with one `requestKey` produce one result.
+  - **Two sessions:** the same key re-sent from a second session while the first job runs.
+  - **Hashing cost:** `canonicalParamsHash` on a multi-megabyte `import_html_layers` with a
+    key. Record the leader's time.
 
 - [ ] **Step 1: Write the script** with every scenario above.
 - [ ] **Step 2: Run it against the Dev slot as leader.**
@@ -72,8 +92,14 @@ From the [spec](../../specs/2026-11-02-relay-reliability-requirements.md):
 
 ### Task 2: Ship release 3
 
-- [ ] **Step 1: Update the texts.** `RUN_SCRIPT_DESCRIPTION`, `RELAY_INSTRUCTIONS` and the agent
-      guide now describe jobs, `get_job`, `cancel_job`, `requestKey` and `relay.progress`.
+- [ ] **Step 1: Update the texts.** `RUN_SCRIPT_DESCRIPTION`, `RELAY_INSTRUCTIONS`, the agent
+      guide and `docs/guides/run-script.md` now describe jobs, `get_job`, `cancel_job`,
+      `requestKey` and `relay.progress`.
+  - Replace the old TIMEOUTS rule ("after 3 minutes"), and `run-script.md`'s line 47.
+  - Add: "If your client timed out before the relay answered, call get_job without a jobId, or
+    re-send with the same requestKey. A requestKey is forgotten when the leader relay session
+    changes."
+  - Add: "Use a fresh requestKey for each distinct script."
   - Run: `cd server && bun test src/instructions.test.ts`
   - Expected: PASS (length limits still hold).
 - [ ] **Step 2: Run `finish-task`.** Bump to 0.14.0 and land it as in release 1, with the suite
