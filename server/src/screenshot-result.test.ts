@@ -140,6 +140,7 @@ test("an untiled PNG over 40 million pixels is refused too", async () => {
 
 test("a cutTiles failure returns its message and the size, not the uncut image", async () => {
   const data = single({
+    base64: b64(pngHeader(400, 500)),
     width: 400,
     height: 500,
     tiles: [
@@ -160,7 +161,9 @@ test("a cutTiles failure returns its message and the size, not the uncut image",
   const text = (result.content[0] as { text: string }).text;
   expect(text).toContain("The image helper ran out of time.");
   expect(text).toContain("400×500");
-  expect(text).toContain("pass raw: true");
+  expect(text).toContain("Retry");
+  expect(text).toContain("use save_screenshots to save it as a file");
+  expect(text).not.toContain("raw: true");
 });
 
 test("SVG stays text", async () => {
@@ -249,4 +252,105 @@ test("a failed file write returns its message, not the images", async () => {
   const failure = (result.content[0] as { text: string }).text;
   expect(failure).toContain("disk full");
   expect(failure).toContain("Free some disk space");
+});
+
+const bigCut =
+  (size: number) => async (_png: Uint8Array, tiles: Array<{ width: number; height: number }>) =>
+    tiles.map((t) => ({ bytes: new Uint8Array(size), width: t.width, height: t.height }));
+const fiveBands = [0, 1, 2, 3, 4].map((i) => ({ x: 0, y: i * 2000, width: 1440, height: 2000 }));
+
+test("five 1.2 MB tiles stay inline: the call budget counts raw bytes, not base64", async () => {
+  const result = await screenshotResult(single({ width: 1440, height: 10000, tiles: fiveBands }), {
+    raw: false,
+    dir,
+    write,
+    cutTiles: bigCut(1_200_000),
+  });
+  expect(written).toHaveLength(0);
+  expect(result.content.filter((b) => b.type === "image")).toHaveLength(5);
+});
+
+test("the metadata line prefers the header's pixels over the plugin's width and height", async () => {
+  const result = await screenshotResult(single({ width: 200, height: 150 }), {
+    raw: false,
+    dir,
+    write,
+    cutTiles,
+  });
+  const text = (result.content[0] as { text: string }).text;
+  expect(text).toContain("400×300");
+  expect(text).not.toContain("200×150");
+});
+
+test("the fallback skips a preview that alone is over the call budget and says why", async () => {
+  const result = await screenshotResult(single({ width: 1440, height: 10000, tiles: fiveBands }), {
+    raw: false,
+    dir,
+    write,
+    cutTiles: bigCut(CALL_BUDGET.bytes + 1),
+  });
+  expect(written).toHaveLength(5);
+  expect(result.content.filter((b) => b.type === "image")).toHaveLength(0);
+  const text = (result.content[0] as { text: string }).text;
+  expect(text).toContain("no preview is attached");
+  expect(text).not.toContain("follows as a preview");
+});
+
+test("scale is rounded to two decimals", async () => {
+  const result = await screenshotResult(single({ scaleUsed: 1.388888 }), {
+    raw: false,
+    dir,
+    write,
+    cutTiles,
+  });
+  const text = (result.content[0] as { text: string }).text;
+  expect(text).toContain("scale 1.39");
+  expect(text).not.toContain("1.388");
+});
+
+test("a tile the runner shrank reports its true scale", async () => {
+  const result = await screenshotResult(
+    single({
+      scaleUsed: 1,
+      width: 1000,
+      height: 1000,
+      tiles: [
+        { x: 0, y: 0, width: 1000, height: 500 },
+        { x: 0, y: 500, width: 1000, height: 500 },
+      ],
+    }),
+    {
+      raw: false,
+      dir,
+      write,
+      cutTiles: async () => [
+        { bytes: Uint8Array.from([1]), width: 1000, height: 500 },
+        { bytes: Uint8Array.from([1]), width: 500, height: 250 },
+      ],
+    }
+  );
+  expect((result.content[0] as { text: string }).text).toContain("scale 1,");
+  expect((result.content[2] as { text: string }).text).toContain("scale 0.5,");
+});
+
+test("a 40 MP refusal from an old plugin says to relaunch it; a current plugin gets the child-frame advice", async () => {
+  const side = Math.ceil(Math.sqrt(MAX_SOURCE_PIXELS)) + 1;
+  const old = single({ base64: b64(pngHeader(side, side)) });
+  delete (old.exports[0] as Record<string, unknown>).scaleUsed;
+  const oldText = (
+    (await screenshotResult(old, { raw: false, dir, write, cutTiles })).content[0] as {
+      text: string;
+    }
+  ).text;
+  expect(oldText).toContain(
+    "Relaunch the Figma Design Relay plugin in that file; it is older than the relay."
+  );
+  const current = single({ base64: b64(pngHeader(side, side)) });
+  const text = (
+    (await screenshotResult(current, { raw: false, dir, write, cutTiles })).content[0] as {
+      text: string;
+    }
+  ).text;
+  expect(text).toContain("child frame");
+  expect(text).not.toContain("Relaunch");
 });

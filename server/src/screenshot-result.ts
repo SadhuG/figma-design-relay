@@ -5,7 +5,7 @@ import { MAX_SOURCE_PIXELS } from "./image-source.js";
 import { readImageSize } from "./image-size.js";
 import type { ExportFormat } from "./tools.js";
 
-/** What one reply may carry before the images become files: a count and a total of base64 bytes. */
+/** What one reply may carry before the images become files: a count and a total of raw image bytes, the same unit as `IMAGE_BYTES_BUDGET`. */
 export const CALL_BUDGET = { images: 5, bytes: 6_000_000 };
 
 /**
@@ -67,7 +67,7 @@ const describe = (piece: Piece): string => {
   if (piece.width !== undefined && piece.height !== undefined) {
     parts.push(`${piece.width}×${piece.height}`);
   }
-  if (piece.scale !== undefined) parts.push(`scale ${piece.scale}`);
+  if (piece.scale !== undefined) parts.push(`scale ${Math.round(piece.scale * 100) / 100}`);
   if (piece.tile) parts.push(`tile ${piece.tile.index} of ${piece.tile.of}`);
   return parts.join(", ");
 };
@@ -109,11 +109,16 @@ export async function screenshotResult(
   for (const item of exports as ScreenshotExport[]) {
     const bytes = new Uint8Array(Buffer.from(item.base64, "base64"));
     const size = readImageSize(bytes);
-    const width = item.width ?? size?.width;
-    const height = item.height ?? size?.height;
+    // The header knows the real pixels; an old plugin reports design units in width and height.
+    const width = size?.width ?? item.width;
+    const height = size?.height ?? item.height;
     if (item.format === "PNG" && size && size.width * size.height > MAX_SOURCE_PIXELS) {
+      const advice =
+        item.scaleUsed === undefined
+          ? "Relaunch the Figma Design Relay plugin in that file; it is older than the relay."
+          : "Export a child frame, or pass a smaller scale.";
       return fail(
-        `${item.nodeId} "${item.nodeName}" exports at ${size.width}×${size.height} px (${millions(size.width * size.height)} million pixels); the relay handles up to 40 million. Export a child frame, or pass a smaller scale.`
+        `${item.nodeId} "${item.nodeName}" exports at ${size.width}×${size.height} px (${millions(size.width * size.height)} million pixels); the relay handles up to 40 million. ${advice}`
       );
     }
     const base = { nodeId: item.nodeId, nodeName: item.nodeName, scale: item.scaleUsed };
@@ -124,7 +129,7 @@ export async function screenshotResult(
       } catch (err) {
         const reason = err instanceof Error ? err.message : String(err);
         return fail(
-          `${reason} (${item.nodeId} "${item.nodeName}" exports at ${width ?? "?"}×${height ?? "?"} px.) Retry with a smaller scale, screenshot a child frame, or pass raw: true to get the uncut export.`
+          `${reason} (${item.nodeId} "${item.nodeName}" exports at ${width ?? "?"}×${height ?? "?"} px.) Retry; if it fails again, use a smaller scale, screenshot a child frame, or use save_screenshots to save it as a file.`
         );
       }
       cut.forEach((tile, i) =>
@@ -135,6 +140,10 @@ export async function screenshotResult(
           base64: Buffer.from(tile.bytes).toString("base64"),
           width: tile.width,
           height: tile.height,
+          scale:
+            item.scaleUsed !== undefined && item.tiles?.[i]?.width
+              ? (item.scaleUsed * tile.width) / item.tiles[i].width
+              : item.scaleUsed,
           tile: { index: i + 1, of: cut.length },
         })
       );
@@ -143,7 +152,7 @@ export async function screenshotResult(
     }
   }
 
-  const total = pieces.reduce((sum, p) => sum + p.base64.length, 0);
+  const total = pieces.reduce((sum, p) => sum + p.bytes.length, 0);
   if (pieces.length <= CALL_BUDGET.images && total <= CALL_BUDGET.bytes) {
     const content: ContentBlock[] = [];
     for (const piece of pieces) {
@@ -175,9 +184,14 @@ async function saveAsFiles(
       `The screenshots were too large to return inline and could not be saved: ${err instanceof Error ? err.message : String(err)}.${saved}Free some disk space or check that the working folder is writable, then retry.`
     );
   }
-  const header = `${pieces.length} images (${(total / 1_000_000).toFixed(1)} MB) were too much for one reply, so they were saved as files. The first image follows as a preview.`;
-  const content: ContentBlock[] = [textBlock([header, ...lines].join("\n"))];
-  const preview = imageBlock(pieces[0].base64, pieces[0].format);
+  const header = `${pieces.length} images (${(total / 1_000_000).toFixed(1)} MB) were too much for one reply, so they were saved as files.${pieces[0].bytes.length <= CALL_BUDGET.bytes ? " The first image follows as a preview." : ""}`;
+  // A preview bigger than the call budget would defeat the fallback, so say why it is missing.
+  const previewFits = pieces[0].bytes.length <= CALL_BUDGET.bytes;
+  const note = previewFits
+    ? ""
+    : "\nThe first image alone is over the reply limit, so no preview is attached. Read the files you need.";
+  const content: ContentBlock[] = [textBlock([header, ...lines].join("\n") + note)];
+  const preview = previewFits ? imageBlock(pieces[0].base64, pieces[0].format) : null;
   if (preview) content.push(preview);
   return { content };
 }
