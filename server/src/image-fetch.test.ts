@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import type { LookupAddress } from "node:dns";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
-import { fetchImageBytes, type ResolveHost } from "./image-fetch.js";
+import { fetchImageBytes, ImageAddressRefusal, type ResolveHost } from "./image-fetch.js";
 
 // The local test server stands in for a public host: the policy below allows
 // 127.0.0.1 and blocks everything else, so ::1 plays the internal address.
@@ -166,4 +166,17 @@ test("image downloads never ask for AVIF", async () => {
   expect(accept).toBe("image/png,image/jpeg,image/webp,image/gif;q=0.9,*/*;q=0.5");
   expect(accept).not.toContain("avif");
   expect(accept).not.toContain("image/*");
+});
+
+test("address-safety refusals are ImageAddressRefusal, and a 404 is not", async () => {
+  const { resolve } = table({ "mixed.relay-test.invalid": [[v4, v6]] });
+  const blocked = await fetchImageBytes(`http://mixed.relay-test.invalid:${port}/logo.png`, {
+    resolve,
+    isBlocked: allowOnlyTestServer,
+  }).catch((e: unknown) => e);
+  expect(blocked).toBeInstanceOf(ImageAddressRefusal);
+  const scheme = await fetchImageBytes("ftp://example.com/a.png", { resolve }).catch(
+    (e: unknown) => e
+  );
+  expect(scheme).toBeInstanceOf(ImageAddressRefusal);
 });

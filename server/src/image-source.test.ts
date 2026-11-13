@@ -1,7 +1,8 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, open, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { ImageAddressRefusal } from "./image-fetch.js";
 import {
   MAX_IMAGE_INPUT_BYTES,
   buildProcessOp,
@@ -131,6 +132,47 @@ describe("loadImageSource", () => {
     );
   });
 
+  test("an address-safety refusal never suggests downloading the image yourself", async () => {
+    for (const message of [
+      "Image URL resolves to a blocked internal address",
+      "Image URL must use http or https",
+      "Image URL must include a hostname",
+    ]) {
+      const error = await loadImageSource(
+        { url: "https://x/y.png" },
+        {
+          ...deps(),
+          fetchImage: async () => {
+            throw new ImageAddressRefusal(message);
+          },
+        }
+      ).catch((e: Error) => e);
+      const text = (error as Error).message;
+      expect(text).toContain(message);
+      expect(text).not.toContain("Download it");
+      expect(text).not.toContain("source.path");
+      expect(text).toContain("Use a public image URL");
+    }
+  });
+
+  test("a 404 and an oversize download keep the path fallback", async () => {
+    for (const message of [
+      "Failed to fetch image: 404 Not Found",
+      "Image exceeds 33554432 bytes",
+    ]) {
+      const error = await loadImageSource(
+        { url: "https://x/y.png" },
+        {
+          ...deps(),
+          fetchImage: async () => {
+            throw new Error(message);
+          },
+        }
+      ).catch((e: Error) => e);
+      expect((error as Error).message).toContain("Download it into the working directory");
+    }
+  });
+
   test("a folder as source.path says to pass a file", async () => {
     await mkdir(path.join(root, "folder"));
     await expect(loadImageSource({ path: "folder" }, deps())).rejects.toThrow(
@@ -139,7 +181,13 @@ describe("loadImageSource", () => {
   });
 
   test("a file over 64 MB is refused from its size, before it is read", async () => {
-    await writeFile(path.join(root, "big.bin"), Buffer.alloc(MAX_IMAGE_INPUT_BYTES + 1));
+    // A sparse file of cap + 1 bytes: stat sees the size, and nothing writes 64 MB.
+    const handle = await open(path.join(root, "big.bin"), "w");
+    try {
+      await handle.truncate(MAX_IMAGE_INPUT_BYTES + 1);
+    } finally {
+      await handle.close();
+    }
     let read = false;
     const error = await loadImageSource(
       { path: "big.bin" },
@@ -156,9 +204,14 @@ describe("loadImageSource", () => {
   });
 
   test("a base64 string over the cap is refused from its length, without decoding", async () => {
-    const encoded = "A".repeat(Math.ceil(((MAX_IMAGE_INPUT_BYTES + 1) * 4) / 3) + 4);
-    const error = await loadImageSource({ base64: encoded }, deps()).catch((e: Error) => e);
+    // Spaces are skipped by base64 decoding, so this decodes to 0 bytes. Only the length
+    // estimate is over the cap: if the refusal came after decoding, the error would be the
+    // unreadable-header one instead.
+    const padded = " ".repeat(Math.ceil(((MAX_IMAGE_INPUT_BYTES + 1) * 4) / 3) + 4);
+    expect(Buffer.from(padded, "base64").length).toBe(0);
+    const error = await loadImageSource({ base64: padded }, deps()).catch((e: Error) => e);
     expect((error as Error).message).toContain("over the 64 MB limit");
+    expect((error as Error).message).not.toContain("Could not read");
   });
 
   test("a 40,000 px wide header is refused", async () => {
@@ -210,9 +263,18 @@ describe("checkProcessResult", () => {
   test("an inline image over 5 MB of base64 is refused, a saved one is not", () => {
     const summary = { ...facts, bytes: 4_718_592 };
     expect(() => checkProcessResult(summary, true)).toThrow(
-      "Result is 6.0 MB. Pass output.path to save it as a file instead."
+      "Result is 6.0 MB once encoded for the reply. Pass output.path to save it as a file instead."
     );
     expect(checkProcessResult(summary, false).mimeType).toBe("image/png");
+  });
+  test("just over the inline cap rounds up, so it never reads as 5.0 MB", () => {
+    // 3,932,161 bytes encode to 5,242,884 base64 characters: 4 over 5 MiB.
+    const summary = { ...facts, bytes: 3_932_161 };
+    expect(() => checkProcessResult(summary, true)).toThrow(
+      "Result is 5.1 MB once encoded for the reply. Pass output.path to save it as a file instead."
+    );
+    // Exactly 5 MiB of base64 is allowed.
+    expect(checkProcessResult({ ...facts, bytes: 3_932_160 }, true).mimeType).toBe("image/png");
   });
   test("an inline image over 8,000 px on a side is refused with the next step", () => {
     const summary = { width: 8001, height: 100, format: "png", bytes: 10 };

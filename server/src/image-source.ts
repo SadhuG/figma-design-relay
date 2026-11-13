@@ -1,5 +1,6 @@
 import { stat } from "node:fs/promises";
 import path from "node:path";
+import { ImageAddressRefusal } from "./image-fetch.js";
 import type { ImageOp } from "./image-runner.js";
 import { checkInlineSide } from "./image-math.js";
 import { readImageSize } from "./image-size.js";
@@ -40,6 +41,8 @@ export interface LoadedImage {
 }
 
 const mb = (bytes: number) => (bytes / (1024 * 1024)).toFixed(1);
+/** Megabytes to one decimal, rounded up, so a size over a cap never reads as the cap itself. */
+const mbUp = (bytes: number) => (Math.ceil((bytes * 10) / (1024 * 1024)) / 10).toFixed(1);
 
 /**
  * Loads one image source and checks its header before any work starts.
@@ -79,6 +82,10 @@ export async function loadImageSource(
       bytes = await deps.fetchImage(src.url);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
+      if (err instanceof ImageAddressRefusal) {
+        // Never point the agent at fetching a refused address with its own tools.
+        throw new Error(`${message}. Use a public image URL (http or https).`);
+      }
       throw new Error(
         `${message}. Download it into the working directory and pass source.path instead (up to ${MAX_IMAGE_INPUT_BYTES / (1024 * 1024)} MB).`
       );
@@ -227,7 +234,7 @@ export function checkProcessResult(summary: ImageFacts, inline: boolean): { mime
   const base64Length = Math.ceil(summary.bytes / 3) * 4;
   if (inline && base64Length > MAX_INLINE_RESULT_BYTES) {
     throw new Error(
-      `Result is ${mb(base64Length)} MB. Pass output.path to save it as a file instead.`
+      `Result is ${mbUp(base64Length)} MB once encoded for the reply. Pass output.path to save it as a file instead.`
     );
   }
   return { mimeType: MIME[summary.format] ?? "image/png" };

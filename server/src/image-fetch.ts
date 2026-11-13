@@ -11,6 +11,18 @@ const IMAGE_FETCH_TIMEOUT_MS = 15_000;
 const MAX_IMAGE_REDIRECTS = 5;
 const BLOCKED_ADDRESS = "Image URL resolves to a blocked internal address";
 
+/**
+ * A refusal on address-safety grounds: a blocked or internal address, or a scheme or hostname the
+ * fetch will not use. Callers tell it apart from a size or network failure by this class, never by
+ * message text, because the next step differs: such a URL must never be fetched some other way.
+ */
+export class ImageAddressRefusal extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ImageAddressRefusal";
+  }
+}
+
 /** Resolves a hostname to every address it has. */
 export type ResolveHost = (hostname: string) => Promise<LookupAddress[]>;
 
@@ -132,7 +144,7 @@ function requestPinned(
     const refuseUnsafePeer = (socket: Socket) => {
       const peer = socket.remoteAddress;
       if (peer === undefined || isBlocked(unmapIPv4(peer))) {
-        req.destroy(new Error(BLOCKED_ADDRESS));
+        req.destroy(new ImageAddressRefusal(BLOCKED_ADDRESS));
         return false;
       }
       return true;
@@ -195,17 +207,17 @@ async function resolveSafeAddresses(
   isBlocked: (address: string) => boolean
 ): Promise<LookupAddress[] | null> {
   if (url.protocol !== "http:" && url.protocol !== "https:") {
-    throw new Error("Image URL must use http or https");
+    throw new ImageAddressRefusal("Image URL must use http or https");
   }
   if (!url.hostname) {
-    throw new Error("Image URL must include a hostname");
+    throw new ImageAddressRefusal("Image URL must include a hostname");
   }
 
   const hostname = normalizeHostname(url.hostname);
   const literalIp = isIP(hostname);
   if (literalIp !== 0) {
     if (isBlocked(hostname)) {
-      throw new Error(BLOCKED_ADDRESS);
+      throw new ImageAddressRefusal(BLOCKED_ADDRESS);
     }
     return null;
   }
@@ -215,7 +227,7 @@ async function resolveSafeAddresses(
     throw new Error("Image URL hostname did not resolve");
   }
   if (addresses.some((address) => isBlocked(address.address))) {
-    throw new Error(BLOCKED_ADDRESS);
+    throw new ImageAddressRefusal(BLOCKED_ADDRESS);
   }
   return addresses;
 }
