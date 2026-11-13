@@ -21,6 +21,7 @@ const READ_ONLY_CASES = new Set([
   "get_node_motion",
   "get_context_for_code_connect",
   "whoami",
+  "cancel_job",
   "get_libraries",
   "search_design_system",
   "list_fonts",

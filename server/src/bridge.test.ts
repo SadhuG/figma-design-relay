@@ -1228,9 +1228,145 @@ describe("get_job", () => {
     expect(resp.data).toMatchObject({ state: "lost" });
   });
 
-  test("cancel_job is not available yet", async () => {
-    const resp = await leader.getBridge().handleLocal("cancel_job", { jobId: "x" });
-    expect(resp.error).toContain("not available yet");
+  test("cancel_job on a finished job returns its state", async () => {
+    const bridge = leader.getBridge();
+    bridge.jobs.create(jobInput("req-fin"));
+    bridge.jobs.settle("req-fin", { type: "run_script", requestId: "req-fin", data: "ok" });
+    const resp = await bridge.handleLocal("cancel_job", { jobId: "req-fin" });
+    expect(resp.error).toBeUndefined();
+    expect(resp.data).toMatchObject({ jobId: "req-fin", state: "done" });
+    expect((resp.data as { message: string }).message).toContain("already");
+    expect(bridge.jobs.get("req-fin")!.state).toBe("done");
+  });
+
+  test("cancel_job on an unknown job reads lost", async () => {
+    const resp = await leader.getBridge().handleLocal("cancel_job", { jobId: "req-nope" });
+    expect(resp.data).toMatchObject({ jobId: "req-nope", state: "lost" });
+  });
+
+  test("cancel_job without a jobId is an error", async () => {
+    const resp = await leader.getBridge().handleLocal("cancel_job", {});
+    expect(resp.error).toContain("jobId");
+  });
+
+  describe("against a connected plugin", () => {
+    const CANCELLED =
+      "Cancelled by request. Changes made before the cancel remain; one undo removes them.";
+
+    /** A plugin that records every frame and answers cancel_job with `answer`. */
+    async function plugin(answer?: (jobId: string) => Record<string, unknown>) {
+      const target = await connect("target");
+      const frames: BridgeRequest[] = [];
+      target.on("message", (data) => {
+        const frame = JSON.parse(data.toString()) as BridgeRequest;
+        frames.push(frame);
+        if (frame.type === "cancel_job" && answer) {
+          const jobId = (frame.params as { jobId: string }).jobId;
+          target.send(
+            JSON.stringify({ type: "cancel_job", requestId: frame.requestId, data: answer(jobId) })
+          );
+        }
+      });
+      return { target, frames };
+    }
+
+    /** Starts a run_script and answers its wait limit, so the job is running. */
+    async function startScript(
+      frames: BridgeRequest[],
+      fire: (ms: number) => void
+    ): Promise<{ call: Promise<BridgeResponse>; id: string }> {
+      const call = leader
+        .getBridge()
+        .sendWithParams("run_script", undefined, { code: "1" }, "target");
+      await new Promise((r) => setTimeout(r, 30));
+      const id = frames.find((f) => f.type === "run_script")!.requestId;
+      fire(WAIT_LIMIT_MS);
+      await call;
+      return { call, id };
+    }
+
+    test("cancel_job forwards to the job's file and marks the job cancelled", async () => {
+      await withManualTimers(async (fire) => {
+        const { frames } = await plugin((jobId) => ({ jobId, outcome: "cancelled" }));
+        const { id } = await startScript(frames, fire);
+        const resp = await leader.getBridge().handleLocal("cancel_job", { jobId: id });
+        expect(resp.error).toBeUndefined();
+        expect(resp.data).toMatchObject({ jobId: id, state: "cancelled" });
+        expect(frames.find((f) => f.type === "cancel_job")!.params).toEqual({ jobId: id });
+        const job = leader.getBridge().jobs.get(id)!;
+        expect(job.state).toBe("cancelled");
+        expect(job.reason).toBe(CANCELLED);
+      });
+    });
+
+    test("the cancelled job's late answer arrives as the cancelled error", async () => {
+      await withManualTimers(async (fire) => {
+        const { target, frames } = await plugin((jobId) => ({ jobId, outcome: "cancelled" }));
+        // Cancel before the wait limit, so the original call is still waiting for its answer.
+        const call = leader
+          .getBridge()
+          .sendWithParams("run_script", undefined, { code: "1" }, "target");
+        await new Promise((r) => setTimeout(r, 30));
+        const id = frames.find((f) => f.type === "run_script")!.requestId;
+        await leader.getBridge().handleLocal("cancel_job", { jobId: id });
+        target.send(
+          JSON.stringify({ type: "run_script", requestId: id, error: "Cancelled by request" })
+        );
+        const resp = await call;
+        expect(resp.error).toBe(CANCELLED);
+        expect(leader.getBridge().jobs.get(id)!.state).toBe("cancelled");
+      });
+    });
+
+    test("a tool the plugin cannot stop keeps running and says so", async () => {
+      await withManualTimers(async (fire) => {
+        const { frames } = await plugin((jobId) => ({
+          jobId,
+          outcome: "cannot-stop",
+          message: "This tool can't stop mid-way; it will finish.",
+        }));
+        const { id } = await startScript(frames, fire);
+        const resp = await leader.getBridge().handleLocal("cancel_job", { jobId: id });
+        expect(resp.data).toMatchObject({
+          state: "running",
+          message: "This tool can't stop mid-way; it will finish.",
+        });
+        expect(leader.getBridge().jobs.get(id)!.state).toBe("running");
+      });
+    });
+
+    test("a plugin that no longer has the job leaves the job's state as it is", async () => {
+      await withManualTimers(async (fire) => {
+        const { frames } = await plugin((jobId) => ({ jobId, outcome: "not-running" }));
+        const { id } = await startScript(frames, fire);
+        const resp = await leader.getBridge().handleLocal("cancel_job", { jobId: id });
+        expect(resp.error).toBeUndefined();
+        expect(resp.data).toMatchObject({ state: "running" });
+        expect(leader.getBridge().jobs.get(id)!.state).toBe("running");
+      });
+    });
+
+    test("a job whose file is gone reads lost", async () => {
+      await withManualTimers(async (fire) => {
+        const { target, frames } = await plugin();
+        const { id } = await startScript(frames, fire);
+        target.close();
+        await leader.getBridge().jobs.waitFor(id, 2000);
+        const resp = await leader.getBridge().handleLocal("cancel_job", { jobId: id });
+        expect(resp.data).toMatchObject({ state: "lost" });
+      });
+    });
+
+    test("hard ceiling sends cancel_job to the plugin", async () => {
+      await withManualTimers(async (fire) => {
+        const { frames } = await plugin();
+        const { id } = await startScript(frames, fire);
+        fire(HARD_CEILING_MS);
+        await new Promise((r) => setTimeout(r, 30));
+        expect(frames.find((f) => f.type === "cancel_job")?.params).toEqual({ jobId: id });
+        expect(leader.getBridge().jobs.get(id)!.state).toBe("failed");
+      });
+    });
   });
 
   test("LOCAL_TOOLS names the leader-answered tools", () => {

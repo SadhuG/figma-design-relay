@@ -316,6 +316,35 @@ test("get_job round-trips through a follower", async () => {
   }
 });
 
+test("cancel_job round-trips through a follower", async () => {
+  const leader = new Leader(0);
+  await leader.start();
+  const port = leader.address()!.port;
+  const jobs = leader.getBridge().jobs;
+  jobs.create({
+    jobId: "req-c",
+    tool: "run_script",
+    fileKey: "k",
+    fileName: "K",
+    paramsHash: "",
+    preview: "run_script",
+  });
+  jobs.settle("req-c", { type: "run_script", requestId: "req-c", data: "done already" });
+  const node = new Node(port);
+  node.becomeFollower();
+  try {
+    const finished = await node.sendWithParams("cancel_job", undefined, { jobId: "req-c" });
+    expect(finished.error).toBeUndefined();
+    expect(finished.data).toMatchObject({ jobId: "req-c", state: "done" });
+    const lost = await node.sendWithParams("cancel_job", undefined, { jobId: "nope" });
+    expect(lost.data).toMatchObject({ state: "lost" });
+    await expect(node.sendWithParams("cancel_job", undefined, {})).rejects.toThrow();
+  } finally {
+    node.stop();
+    leader.stop();
+  }
+});
+
 test("the leader node answers get_job from its own bridge", async () => {
   const node = new Node(0);
   const leader = new Leader(0);

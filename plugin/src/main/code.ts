@@ -3,6 +3,8 @@ import { CHECKPOINTS_PER_NODE, serializeNode, type SerializeOptions } from "./se
 import { countNodes, progressReporter, type Countable } from "./read-progress";
 import { addLayersToFrame } from "../html-figma/figma";
 import { runScript } from "./script-runner";
+import { cancelJob, PluginJobs, TRACKED_TOOLS } from "./jobs";
+import { guardFigma, type CancelToken } from "./script-guard";
 import { FontCatalogue, listFonts, runScriptWithFonts } from "./fonts";
 import {
   loadColourSources,
@@ -117,6 +119,7 @@ export type RequestType =
   | "run_script"
   | "get_context_for_code_connect"
   | "whoami"
+  | "cancel_job"
   | "list_fonts"
   | "check_layout"
   | "get_libraries"
@@ -532,7 +535,12 @@ const styleConnector = async (
   }
 };
 
-const handleRequest = async (request: ServerRequest): Promise<PluginResponse> => {
+const pluginJobs = new PluginJobs();
+
+const handleRequest = async (
+  request: ServerRequest,
+  token?: CancelToken
+): Promise<PluginResponse> => {
   try {
     // Refuses a tool the current editor cannot run — Dev Mode writes, design-only
     // APIs in FigJam or Slides, FigJam-only nodes elsewhere — before any of it
@@ -2196,7 +2204,14 @@ const handleRequest = async (request: ServerRequest): Promise<PluginResponse> =>
           {
             load: (font) => figma.loadFontAsync(font),
             catalogue: fontCatalogue,
-            run: (source) => runScript(source),
+            run: (source) =>
+              token
+                ? runScript(source, undefined, {
+                    figma: guardFigma(figma, token),
+                    // Task 4 wires progress; a script can already ask whether it was cancelled.
+                    relay: { progress: () => {}, cancelled: () => token.cancelled },
+                  })
+                : runScript(source),
           }
         );
         // Surface failures on the response's `error` channel so the MCP layer
@@ -2561,6 +2576,14 @@ const handleRequest = async (request: ServerRequest): Promise<PluginResponse> =>
           }),
         };
       }
+      case "cancel_job":
+        // Not an editing request (no CAPABILITIES entry), so it opens no undo step and never
+        // waits behind the job it stops: each request runs on its own.
+        return {
+          type: request.type,
+          requestId: request.requestId,
+          data: cancelJob(pluginJobs, request.params?.jobId),
+        };
       case "whoami":
         // A read, so absent from CAPABILITIES: it works in every editor.
         return {
@@ -2750,11 +2773,19 @@ figma.ui.onmessage = async (message) => {
 
   if (message.type === "server-request") {
     const request = message.payload as ServerRequest;
-    const response = await withUndoStep(
-      request.type,
-      () => handleRequest(request),
-      safeCommit(figma.editorType, () => figma.commitUndo())
-    );
+    const token = TRACKED_TOOLS.has(request.type)
+      ? pluginJobs.start(request.requestId, request.type)
+      : undefined;
+    let response: PluginResponse;
+    try {
+      response = await withUndoStep(
+        request.type,
+        () => handleRequest(request, token),
+        safeCommit(figma.editorType, () => figma.commitUndo())
+      );
+    } finally {
+      pluginJobs.finish(request.requestId);
+    }
     try {
       figma.ui.postMessage(response);
     } catch (err) {

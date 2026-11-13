@@ -367,6 +367,14 @@ export function registerTools(
   );
 
   server.tool(
+    "cancel_job",
+    "Stops a running script at its next call into figma; property writes on layers it already holds can continue until then, and a script that never calls figma again runs to the end. Changes the script made before the cancel remain, and one undo removes them. It cannot stop the other long-running tools (import_html_layers, render_diagram, search_design_system) mid-way: for those it says so and the job finishes. Give it the jobId a `running` answer gave (get_job lists them). A job that already finished is returned unchanged. The answer is { jobId, state, message }; call get_job afterwards for the final state. When multiple files are connected, specify fileKey.",
+    toolInputSchemas.cancel_job.shape,
+    async ({ jobId, fileKey }): Promise<ToolResult> =>
+      renderResponse(() => node.sendWithParams("cancel_job", undefined, { jobId }, fileKey))
+  );
+
+  server.tool(
     "get_document",
     "Get the current Figma page document tree. When multiple files are connected, specify fileKey.",
     toolInputSchemas.get_document.shape,

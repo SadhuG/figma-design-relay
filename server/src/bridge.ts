@@ -125,6 +125,21 @@ const GET_JOB_WAIT_MARGIN_MS = 5_000;
 
 const LIST_LIMIT = 20;
 
+/** How long cancel_job waits for the plugin to confirm: a cancel never waits behind work. */
+const CANCEL_TIMEOUT_MS = 10_000;
+
+/** The error a cancelled job's late answer carries, and the reason its record keeps. */
+export const CANCELLED_MESSAGE =
+  "Cancelled by request. Changes made before the cancel remain; one undo removes them.";
+
+const FINISHED_STATES: ReadonlySet<string> = new Set([
+  "done",
+  "failed",
+  "cancelled",
+  "lost",
+  "expired",
+]);
+
 /** Wrap a stored answer so the caller can tell it from a fresh run. */
 function markDuplicate(data: unknown): Record<string, unknown> {
   return data && typeof data === "object" && !Array.isArray(data)
@@ -459,9 +474,7 @@ export class Bridge {
     if (tool === "list_files") {
       return { type: tool, requestId, data: this.listConnectedFiles() };
     }
-    if (tool !== "get_job") {
-      return { type: tool, requestId, error: `${tool} is not available yet.` };
-    }
+    if (tool === "cancel_job") return this.cancelJob(params?.jobId);
     const jobId = typeof params?.jobId === "string" && params.jobId ? params.jobId : undefined;
     if (jobId === undefined) {
       try {
@@ -511,6 +524,73 @@ export class Bridge {
   }
 
   /**
+   * Stop a running job: ask the job's file to cancel it, and mark it cancelled once the plugin
+   * confirms. A finished job answers with its state unchanged; the plugin is only asked about
+   * a job that is still running here.
+   */
+  private async cancelJob(rawJobId: unknown): Promise<BridgeResponse> {
+    const type = "cancel_job";
+    const requestId = "";
+    if (typeof rawJobId !== "string" || rawJobId === "") {
+      return { type, requestId, error: "cancel_job requires a jobId. Call get_job to list jobs." };
+    }
+    const jobId = rawJobId;
+    const answer = (state: string, message: string): BridgeResponse => ({
+      type,
+      requestId,
+      data: { jobId, state, message },
+    });
+    const record = this.jobs.get(jobId);
+    if (!record) return answer("lost", LOST_REASON);
+    if (FINISHED_STATES.has(record.state)) {
+      return answer(
+        record.state,
+        `Job ${jobId} already ${record.state}; there is nothing to cancel.`
+      );
+    }
+
+    let reply: BridgeResponse;
+    try {
+      reply = await this.sendWithParams(
+        "cancel_job",
+        undefined,
+        { jobId },
+        record.fileKey,
+        undefined,
+        { kind: "local" },
+        CANCEL_TIMEOUT_MS
+      );
+    } catch (err) {
+      const now = this.jobs.get(jobId);
+      // A file that disconnected has already failed its jobs as lost: say so.
+      if (now && FINISHED_STATES.has(now.state)) {
+        return answer(now.state, now.reason ?? `Job ${jobId} already ${now.state}.`);
+      }
+      return {
+        type,
+        requestId,
+        error: `Could not reach the file to cancel job ${jobId}: ${(err as Error).message} The job is unchanged; call get_job to check on it.`,
+      };
+    }
+    if (reply.error !== undefined) return { type, requestId, error: reply.error };
+
+    const confirmed = reply.data as { outcome?: unknown; message?: unknown } | undefined;
+    if (confirmed?.outcome === "cancelled") {
+      this.jobs.fail(jobId, "cancelled", CANCELLED_MESSAGE);
+    }
+    // Re-read: the job may have finished while the plugin was answering.
+    const now = this.jobs.get(jobId);
+    const state = now ? (now.state === "stalled" ? "running" : now.state) : "lost";
+    const message =
+      confirmed?.outcome === "cancelled" && state === "cancelled"
+        ? "Cancel requested. The script stops at its next call into figma; changes it made before then remain, and one undo removes them. get_job shows the final state."
+        : typeof confirmed?.message === "string"
+          ? confirmed.message
+          : `Job ${jobId} is ${state}.`;
+    return answer(state, message);
+  }
+
+  /**
    * The key whose jobs to list. A key the store already knows wins (jobs outlive a disconnect);
    * otherwise the same lookup as the other tools, notice included.
    */
@@ -538,7 +618,9 @@ export class Bridge {
     params?: Record<string, unknown>,
     fileKey?: string,
     agent?: string,
-    origin: CallOrigin = { kind: "local" }
+    origin: CallOrigin = { kind: "local" },
+    /** Replaces the default timeout of an untracked call. */
+    timeoutMs?: number
   ): Promise<BridgeResponse> {
     return new Promise((resolveCall, rejectCall) => {
       let entry: ConnectionEntry;
@@ -639,6 +721,15 @@ ${notice}`);
       // A tracked job also records how the call ended; a call already answered `running`
       // keeps only the job record, because the caller has its answer.
       const resolve = (resp: BridgeResponse): void => {
+        // A job cancelled through cancel_job answers in the relay's words, not the script's
+        // bare "Cancelled by request".
+        if (
+          tracked &&
+          resp.error?.includes("Cancelled by request") &&
+          this.jobs.get(requestId)?.state === "cancelled"
+        ) {
+          resp = { ...resp, error: CANCELLED_MESSAGE };
+        }
         if (tracked) this.jobs.settle(requestId, resp);
         if (answered) return;
         answered = true;
@@ -688,7 +779,7 @@ ${notice}`);
             },
           });
         },
-        tracked ? this.waitLimitMs : REQUEST_TIMEOUT_MS
+        tracked ? this.waitLimitMs : (timeoutMs ?? REQUEST_TIMEOUT_MS)
       );
 
       const entryPending: PendingRequest = { resolve, reject, timeout, ws: conn };
@@ -700,6 +791,16 @@ ${notice}`);
             "failed",
             "exceeded 15 minutes. Figma may still be running it; inspect the file before re-running."
           );
+          // Best effort: stop a script that is still going. Nobody waits on the answer.
+          this.sendWithParams(
+            "cancel_job",
+            undefined,
+            { jobId: requestId },
+            entry.fileKey,
+            undefined,
+            { kind: "local" },
+            CANCEL_TIMEOUT_MS
+          ).catch(() => {});
           // Never reached the wait limit (cannot happen with these constants): still answer.
           if (!answered) reject(new Error(timeoutMessage(requestType, requestId)));
         }, HARD_CEILING_MS);

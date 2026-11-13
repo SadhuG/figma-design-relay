@@ -1604,6 +1604,14 @@ export const toolInputSchemas = {
     fileKey: fileKeyField,
   }),
 
+  cancel_job: z.object({
+    jobId: z
+      .string()
+      .min(1)
+      .describe("The jobId a `running` answer gave, or get_job lists for this file."),
+    fileKey: fileKeyField,
+  }),
+
   get_job: z.object({
     jobId: z
       .string()
@@ -1769,6 +1777,7 @@ const rpcToArgs: Record<
   create_section: (_nodeIds, params) => ({ ...params }),
   generate_diagram: (_nodeIds, params) => ({ ...params }),
   get_job: (_nodeIds, params) => ({ ...params }),
+  cancel_job: (_nodeIds, params) => ({ ...params }),
 };
 
 /**

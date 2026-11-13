@@ -736,3 +736,13 @@ describe("requestKey on every tracked tool's RPC path", () => {
     expect(canonicalParamsHash(result.params ?? params)).toBe(canonicalParamsHash(params));
   });
 });
+
+describe("cancel_job input", () => {
+  test("needs a jobId and takes an optional fileKey", () => {
+    expect(toolInputSchemas.cancel_job.safeParse({}).success).toBe(false);
+    expect(toolInputSchemas.cancel_job.safeParse({ jobId: "" }).success).toBe(false);
+    expect(toolInputSchemas.cancel_job.safeParse({ jobId: "j", fileKey: "k" }).success).toBe(true);
+    expect(validateRpc("cancel_job", undefined, {}).error).not.toBeNull();
+    expect(validateRpc("cancel_job", undefined, { jobId: "j" }).error).toBeNull();
+  });
+});
