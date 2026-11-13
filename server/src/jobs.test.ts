@@ -193,6 +193,19 @@ describe("JobStore", () => {
     expect(store.get("j1")!.lastProgressAt).toBe(c.now());
   });
 
+  test("ranFrom is set when a queued job starts, not for one that never queued", () => {
+    const c = clock();
+    const store = new JobStore({ now: c.now });
+    store.create(input({ jobId: "j1" }));
+    store.progress("j1", { queuePosition: 0 });
+    expect(store.get("j1")!.ranFrom).toBeUndefined();
+    store.create(input({ jobId: "j2" }));
+    store.progress("j2", { queuePosition: 2 });
+    c.advance(5_000);
+    store.progress("j2", { queuePosition: 0 });
+    expect(store.get("j2")!.ranFrom).toBe(c.now());
+  });
+
   test("a queued job can settle as cancelled", () => {
     const store = new JobStore({ now: clock().now });
     store.create(input({ jobId: "j1" }));

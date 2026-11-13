@@ -1254,7 +1254,10 @@ describe("job progress", () => {
           );
         }
       });
-      await leader.getBridge().handleLocal("cancel_job", { jobId: id });
+      const reply = await leader.getBridge().handleLocal("cancel_job", { jobId: id });
+      expect(reply.data).toMatchObject({ state: "queued" });
+      expect((reply.data as { message: string }).message).toContain("Nothing was changed");
+      expect((reply.data as { message: string }).message).not.toContain("remain");
       target.send(
         JSON.stringify({
           type: "run_script",
@@ -1264,6 +1267,46 @@ describe("job progress", () => {
       );
       const job = await leader.getBridge().jobs.waitFor(id, 2000);
       expect(job.state).toBe("cancelled");
+      expect(job.reason).toBe("Cancelled before it started. Nothing was changed.");
+      expect(job.reason).not.toContain("remain");
+    });
+  });
+
+  test("a job queued for 20 minutes is not failed at 15 minutes of total time once it starts", async () => {
+    await withClock(async ({ fire, advance }) => {
+      const { target, id, call } = await started();
+      fire(WAIT_LIMIT_MS);
+      await call;
+      target.send(frame(id, { queuePosition: 1 }));
+      await settled(target);
+      advance(20 * 60_000);
+      fire(HARD_CEILING_MS);
+      expect(leader.getBridge().jobs.get(id)!.state).toBe("queued");
+      target.send(frame(id, { queuePosition: 0 }));
+      await settled(target);
+      advance(60_000);
+      // The rescheduled check lands on the cap; it finds the job running for one minute.
+      fire(ABSOLUTE_CEILING_MS - 20 * 60_000);
+      const job = leader.getBridge().jobs.get(id)!;
+      expect(job.state).toBe("running");
+      expect(pendingOf().has(id)).toBe(true);
+    });
+  });
+
+  test("a job still queued at 60 minutes fails with the queued reason", async () => {
+    await withClock(async ({ fire, advance }) => {
+      const { target, id, call } = await started();
+      fire(WAIT_LIMIT_MS);
+      await call;
+      target.send(frame(id, { queuePosition: 1 }));
+      await settled(target);
+      advance(ABSOLUTE_CEILING_MS + 1000);
+      fire(HARD_CEILING_MS);
+      const job = leader.getBridge().jobs.get(id)!;
+      expect(job.state).toBe("failed");
+      expect(job.reason).toBe(
+        "Waited in the queue for 60 minutes and never started. Nothing was changed."
+      );
     });
   });
 

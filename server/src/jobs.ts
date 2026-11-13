@@ -32,6 +32,8 @@ export interface JobRecord {
   /** The plugin confirmed a cancel; the job still runs until the script next awaits Figma. */
   cancelRequested?: boolean;
   cancelRequestedAt?: number;
+  /** When a queued job began to run: its 15-minute ceiling counts from here. */
+  ranFrom?: number;
   /** Set when a job finished some other way than the cancel asked for. */
   note?: string;
 }
@@ -198,7 +200,10 @@ export class JobStore {
     // Waiting behind another editing call reads `queued` (never stalled); position 0 means it began.
     if (typeof p.queuePosition === "number") {
       if (p.queuePosition > 0) record.state = "queued";
-      else if (record.state === "queued") record.state = "running";
+      else if (record.state === "queued") {
+        record.state = "running";
+        record.ranFrom = this.now();
+      }
     }
   }
 

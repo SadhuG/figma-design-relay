@@ -83,6 +83,25 @@ describe("EditQueue", () => {
     expect(started).toBe(false);
   });
 
+  test("removing a middle waiting job re-reports the positions behind it", async () => {
+    const reports: Array<[string, number]> = [];
+    const queue = new EditQueue((id, n) => reports.push([id, n]));
+    const g = gate();
+    const a = queue.run("a", "create_frame", () => g.promise);
+    const b = queue.run("b", "create_frame", async () => {});
+    const c = queue.run("c", "create_frame", async () => {});
+    const d = queue.run("d", "create_frame", async () => {});
+    const bRejected = b.catch(() => {});
+    reports.length = 0;
+    expect(queue.remove("b")).toBe(true);
+    expect(reports).toEqual([
+      ["c", 1],
+      ["d", 2],
+    ]);
+    g.open();
+    await Promise.all([a, bRejected, c, d]);
+  });
+
   test("a failing task does not block the next", async () => {
     const queue = new EditQueue(() => {});
     const a = queue.run("a", "create_frame", async () => {

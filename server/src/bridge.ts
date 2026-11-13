@@ -153,7 +153,16 @@ const CANCEL_REQUESTED_LINE =
 export const CANCEL_TOO_LATE_NOTE = "A cancel was requested, but the script finished first.";
 
 /** The words a stopped script's error carries (the plugin's guard throws them). */
-const CANCELLED_BY_REQUEST = /Cancelled by request|^Cancelled before it started/;
+const CANCELLED_BY_REQUEST = /Cancelled by request/;
+/** The plugin's words for a queued job removed before it ran; they already say nothing changed. */
+const CANCELLED_BEFORE_START = /^Cancelled before it started/;
+
+/** Why the 60-minute cap ended a job that never left the queue. */
+const QUEUED_CAP_REASON =
+  "Waited in the queue for 60 minutes and never started. Nothing was changed.";
+
+/** What the plugin says when a cancel removes a job still waiting in its queue. */
+const REMOVED_FROM_QUEUE_MESSAGE = "Removed from the queue before it started. Nothing was changed.";
 
 const FINISHED_STATES: ReadonlySet<string> = new Set([
   "done",
@@ -672,10 +681,20 @@ export class Bridge {
     const now = this.jobs.get(jobId);
     const state = visible(now);
     if (confirmed?.outcome === "cancelled") {
-      if (state === "running" || state === "queued") {
+      // Waiting in the queue: it never started, so nothing was changed.
+      if (state === "queued") {
+        return answer(
+          state,
+          typeof confirmed.message === "string" && /Nothing was changed/.test(confirmed.message)
+            ? confirmed.message
+            : REMOVED_FROM_QUEUE_MESSAGE,
+          { cancelRequested: true }
+        );
+      }
+      if (state === "running") {
         return answer(state, CANCEL_SENT_MESSAGE, { cancelRequested: true });
       }
-      if (state === "cancelled") return answer(state, CANCELLED_MESSAGE);
+      if (state === "cancelled") return answer(state, now?.reason ?? CANCELLED_MESSAGE);
       return answer(state, `Job ${jobId} ${state} before the cancel reached the script.`);
     }
     return answer(
@@ -821,7 +840,13 @@ ${notice}`);
           // the script got there first.
           const sent = this.cancelsSent.delete(requestId);
           const cancelling = sent || this.jobs.get(requestId)?.cancelRequested === true;
-          if (cancelling && resp.error !== undefined && CANCELLED_BY_REQUEST.test(resp.error)) {
+          if (cancelling && resp.error !== undefined && CANCELLED_BEFORE_START.test(resp.error)) {
+            this.jobs.settle(requestId, resp, { cancelled: resp.error });
+          } else if (
+            cancelling &&
+            resp.error !== undefined &&
+            CANCELLED_BY_REQUEST.test(resp.error)
+          ) {
             resp = { ...resp, error: CANCELLED_MESSAGE };
             this.jobs.settle(requestId, resp, { cancelled: CANCELLED_MESSAGE });
           } else {
@@ -909,18 +934,40 @@ ${notice}`);
         const checkCeiling = (): void => {
           // The timer was set for 15 minutes from the start, so that much has passed. Past it,
           // the job lives only while progress is fresh, and never beyond the absolute cap.
-          const lastProgressAt = this.jobs.get(requestId)?.lastProgressAt;
+          const job = this.jobs.get(requestId);
+          const lastProgressAt = job?.lastProgressAt;
+          // A job waiting in the queue is not running: only the 60-minute cap ends it.
+          if (job?.state === "queued") {
+            const left = startedAt + ABSOLUTE_CEILING_MS - Date.now();
+            if (left > 0) {
+              entryPending.ceiling = setTimeout(checkCeiling, left);
+              return;
+            }
+          } else if (job?.ranFrom !== undefined) {
+            // The 15 minutes count from when it began to run, not from when it joined the queue.
+            const untilLimit = job.ranFrom + HARD_CEILING_MS - Date.now();
+            if (untilLimit > 0) {
+              entryPending.ceiling = setTimeout(checkCeiling, untilLimit);
+              return;
+            }
+          }
           const remaining =
-            lastProgressAt === undefined
+            job?.state === "queued"
               ? 0
-              : Math.min(lastProgressAt + STALL_MS, startedAt + ABSOLUTE_CEILING_MS) - Date.now();
+              : lastProgressAt === undefined
+                ? 0
+                : Math.min(lastProgressAt + STALL_MS, startedAt + ABSOLUTE_CEILING_MS) - Date.now();
           if (remaining > 0) {
             entryPending.ceiling = setTimeout(checkCeiling, remaining);
             return;
           }
           this.pending.delete(requestId);
           this.cancelsSent.delete(requestId);
-          this.jobs.fail(requestId, "failed", ceilingReason(startedAt, lastProgressAt));
+          this.jobs.fail(
+            requestId,
+            "failed",
+            job?.state === "queued" ? QUEUED_CAP_REASON : ceilingReason(startedAt, lastProgressAt)
+          );
           // Best effort: stop a script that is still going. Nobody waits on the answer.
           this.sendWithParams(
             "cancel_job",
