@@ -80,6 +80,39 @@ From the [spec](../../specs/2026-11-02-relay-reliability-requirements.md):
   - **Two sessions:** the same key re-sent from a second session while the first job runs.
   - **Hashing cost:** `canonicalParamsHash` on a multi-megabyte `import_html_layers` with a
     key. Record the leader's time.
+- From 3b's final review:
+  - **Cancel an awaiting loop:** a 500-frame loop that awaits a Figma call each step, cancelled
+    at 2 s, stops within one iteration, and one undo removes all of it.
+  - **Cancel a synchronous loop:** a loop with no await, cancelled. Record the cancel answer,
+    the job's final state, and whether the queued cancel lands later.
+  - **Which awaits let a cancel through:**
+    - Try `await Promise.resolve()`, `await figma.getNodeByIdAsync(…)`,
+      `await figma.loadFontAsync(…)`, and `setTimeout(0)`.
+    - Test each with the tab active and in the background, and record the cost of each.
+  - **Progress from a synchronous loop:** does `get_job` show progress before the end?
+  - **Background tab:** progress still arrives, at most 5 a second.
+  - **Figma APIs through the guard**, in design, FigJam, Slides and Dev Mode:
+    - `figma.ui.postMessage`;
+    - `figma.on` / `figma.off` with the same handler actually removes it;
+    - `loadFontAsync(node.fontName)`;
+    - `setCurrentPageAsync`;
+    - read `viewport.center` and write it back;
+    - `scrollAndZoomIntoView`;
+    - `Object.keys(figma)`;
+    - a `figma.constants` colour on a sticky's fill;
+    - return `figma.viewport.bounds`;
+    - a held `figma.variables` throws after a cancel.
+  - **Redeclarations in Figma's engine:** `const relay`, `function relay`, `const figma`. The
+    last one runs uncancellable, with a note.
+  - **Mixed versions:**
+    - The new Dev plugin against the stable 1994 leader: a big `get_document`, and a script
+      calling `relay.progress`. Neither answer may be broken.
+    - The Dev leader sending `cancel_job` to an older plugin.
+  - **Follower:** `cancel_job` through a follower on a really running script.
+  - **Guard overhead:** 10,000 `createFrame` calls and 100,000 `figma.mixed` reads, guarded
+    against the stable build. Median of 5 runs.
+  - **Cancel during the font preload:** `run_script` with `fonts`; the body never runs.
+  - **Cancel, then re-run at once on the same layers:** no interleaving, and no split undo.
 
 - [ ] **Step 1: Write the script** with every scenario above.
 - [ ] **Step 2: Run it against the Dev slot as leader.**
@@ -100,6 +133,16 @@ From the [spec](../../specs/2026-11-02-relay-reliability-requirements.md):
     re-send with the same requestKey. A requestKey is forgotten when the leader relay session
     changes."
   - Add: "Use a fresh requestKey for each distinct script."
+  - From 3b's final review, also cover:
+    - `relay.cancelled()`;
+    - that a script must await a Figma call between steps to be cancellable (name the await the
+      live check proved cheapest), which replaces the guide's "a script cannot be stopped from
+      outside" and "avoid awaits in loops" lines;
+    - progress is throttled to 5 a second;
+    - `stalled` also appears for jobs that never report progress, and means "not reporting", not
+      "stuck";
+    - a script that declares its own `figma` runs but can't be cancelled;
+    - the guard is cooperative, not a security boundary.
   - Run: `cd server && bun test src/instructions.test.ts`
   - Expected: PASS (length limits still hold).
 - [ ] **Step 2: Run `finish-task`.** Bump to 0.14.0 and land it as in release 1, with the suite

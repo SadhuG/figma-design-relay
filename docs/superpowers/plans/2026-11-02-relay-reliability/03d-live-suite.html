@@ -879,6 +879,94 @@ docs/guides/run-script.md"
                   </li>
                 </ul>
               </li>
+              <li>
+                From 3b's final review:
+                <ul>
+                  <li>
+                    <strong>Cancel an awaiting loop:</strong> a 500-frame loop that awaits a Figma
+                    call each step, cancelled at 2 s, stops within one iteration, and one undo
+                    removes all of it.
+                  </li>
+                  <li>
+                    <strong>Cancel a synchronous loop:</strong> a loop with no await, cancelled.
+                    Record the cancel answer, the job's final state, and whether the queued cancel
+                    lands later.
+                  </li>
+                  <li>
+                    <strong>Which awaits let a cancel through:</strong>
+                    <ul>
+                      <li>
+                        Try <code>await Promise.resolve()</code>,
+                        <code>await figma.getNodeByIdAsync(…)</code>,
+                        <code>await figma.loadFontAsync(…)</code>, and <code>setTimeout(0)</code>.
+                      </li>
+                      <li>
+                        Test each with the tab active and in the background, and record the cost of
+                        each.
+                      </li>
+                    </ul>
+                  </li>
+                  <li>
+                    <strong>Progress from a synchronous loop:</strong> does
+                    <code>get_job</code> show progress before the end?
+                  </li>
+                  <li>
+                    <strong>Background tab:</strong> progress still arrives, at most 5 a second.
+                  </li>
+                  <li>
+                    <strong>Figma APIs through the guard</strong>, in design, FigJam, Slides and Dev
+                    Mode:
+                    <ul>
+                      <li><code>figma.ui.postMessage</code>;</li>
+                      <li>
+                        <code>figma.on</code> / <code>figma.off</code> with the same handler
+                        actually removes it;
+                      </li>
+                      <li><code>loadFontAsync(node.fontName)</code>;</li>
+                      <li><code>setCurrentPageAsync</code>;</li>
+                      <li>read <code>viewport.center</code> and write it back;</li>
+                      <li><code>scrollAndZoomIntoView</code>;</li>
+                      <li><code>Object.keys(figma)</code>;</li>
+                      <li>a <code>figma.constants</code> colour on a sticky's fill;</li>
+                      <li>return <code>figma.viewport.bounds</code>;</li>
+                      <li>a held <code>figma.variables</code> throws after a cancel.</li>
+                    </ul>
+                  </li>
+                  <li>
+                    <strong>Redeclarations in Figma's engine:</strong> <code>const relay</code>,
+                    <code>function relay</code>, <code>const figma</code>. The last one runs
+                    uncancellable, with a note.
+                  </li>
+                  <li>
+                    <strong>Mixed versions:</strong>
+                    <ul>
+                      <li>
+                        The new Dev plugin against the stable 1994 leader: a big
+                        <code>get_document</code>, and a script calling <code>relay.progress</code>.
+                        Neither answer may be broken.
+                      </li>
+                      <li>The Dev leader sending <code>cancel_job</code> to an older plugin.</li>
+                    </ul>
+                  </li>
+                  <li>
+                    <strong>Follower:</strong> <code>cancel_job</code> through a follower on a
+                    really running script.
+                  </li>
+                  <li>
+                    <strong>Guard overhead:</strong> 10,000 <code>createFrame</code> calls and
+                    100,000 <code>figma.mixed</code> reads, guarded against the stable build. Median
+                    of 5 runs.
+                  </li>
+                  <li>
+                    <strong>Cancel during the font preload:</strong> <code>run_script</code> with
+                    <code>fonts</code>; the body never runs.
+                  </li>
+                  <li>
+                    <strong>Cancel, then re-run at once on the same layers:</strong> no
+                    interleaving, and no split undo.
+                  </li>
+                </ul>
+              </li>
             </ul>
             <ul>
               <li class="step">
@@ -962,6 +1050,28 @@ docs/guides/run-script.md"
                       forgotten when the leader relay session changes.&quot;
                     </li>
                     <li>Add: &quot;Use a fresh requestKey for each distinct script.&quot;</li>
+                    <li>
+                      From 3b's final review, also cover:
+                      <ul>
+                        <li><code>relay.cancelled()</code>;</li>
+                        <li>
+                          that a script must await a Figma call between steps to be cancellable
+                          (name the await the live check proved cheapest), which replaces the
+                          guide's &quot;a script cannot be stopped from outside&quot; and
+                          &quot;avoid awaits in loops&quot; lines;
+                        </li>
+                        <li>progress is throttled to 5 a second;</li>
+                        <li>
+                          <code>stalled</code> also appears for jobs that never report progress, and
+                          means &quot;not reporting&quot;, not &quot;stuck&quot;;
+                        </li>
+                        <li>
+                          a script that declares its own <code>figma</code> runs but can't be
+                          cancelled;
+                        </li>
+                        <li>the guard is cooperative, not a security boundary.</li>
+                      </ul>
+                    </li>
                     <li class="run">
                       <span class="k">Run</span
                       ><span
