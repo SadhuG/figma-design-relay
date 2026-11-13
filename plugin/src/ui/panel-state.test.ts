@@ -185,6 +185,16 @@ describe("buildLabel", () => {
 });
 
 describe("relaySocketUrl", () => {
+  test("carries the session id and whether the key is durable", () => {
+    const base = { fileKey: "k", fileName: "F", pluginVersion: "", build: "stable" };
+    const url = new URL(relaySocketUrl("ws://x/ws", { ...base, session: "s1", durable: false }));
+    expect(url.searchParams.get("session")).toBe("s1");
+    expect(url.searchParams.get("durable")).toBe("0");
+    const kept = new URL(relaySocketUrl("ws://x/ws", { ...base, session: "s1", durable: true }));
+    expect(kept.searchParams.get("durable")).toBe("1");
+    expect(new URL(relaySocketUrl("ws://x/ws", base)).searchParams.has("session")).toBe(false);
+  });
+
   test("carries file identity, editor, version and build", () => {
     const url = new URL(
       relaySocketUrl("ws://localhost:1996/ws", {

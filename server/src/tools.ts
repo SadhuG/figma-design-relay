@@ -325,7 +325,7 @@ export function registerTools(
 
   server.tool(
     "list_files",
-    "List all currently connected Figma files. Returns fileKey, fileName and editorType (figma, figjam or slides) for each — which tools work depends on the editor, so check it before picking one. Also pluginVersion and build (stable, or dev:<slot>:<port>), with the relay server version and any version mismatch warning in a second text block. Use the fileKey to target a specific file in other tools.",
+    "List all currently connected Figma files. Returns fileKey, fileName and editorType (figma, figjam or slides) for each — which tools work depends on the editor, so check it before picking one. Also pluginVersion and build (stable, or dev:<slot>:<port>), with the relay server version, any version mismatch warning and a line for each file whose key lasts only this session (`durable: false`) in a second text block. Use the fileKey to target a specific file in other tools.",
     async (): Promise<ToolResult> => {
       try {
         const { files, serverVersion } = await connectedFiles();

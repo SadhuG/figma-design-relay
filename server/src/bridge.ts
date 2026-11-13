@@ -38,6 +38,10 @@ interface ConnectionEntry {
   pluginVersion?: string;
   build?: string;
   isAlive: boolean;
+  /** Per-plugin-run id; tells a reconnect from a second copy of the file. Absent on older plugins. */
+  session?: string;
+  /** False when the key lasts only this plugin run. Absent on older plugins. */
+  durable?: boolean;
   /** Dialled with `relayStatus=1`: the plugin understands `relay-status` frames. */
   wantsStatus: boolean;
   connectedAt: number;
@@ -51,6 +55,19 @@ const LABEL_PATTERN = new RegExp(String.raw`^[\w.:+-]{1,${MAX_LABEL_LENGTH}}$`);
 /** A version or build label from the socket URL: untrusted, so anything but a plain token is dropped. */
 function cleanLabel(value: string | undefined): string | undefined {
   return value !== undefined && LABEL_PATTERN.test(value) ? value : undefined;
+}
+
+/**
+ * What to do with a plugin dialling a key. `replace`: a reconnect of the same session, or the old
+ * socket is dead. `rekey`: a different live copy of the file already holds the key.
+ */
+export function connectionDecision(
+  existing: { session: string; isAlive: boolean } | undefined,
+  session: string
+): "accept" | "replace" | "rekey" {
+  if (!existing) return "accept";
+  if (existing.session === session || !existing.isAlive) return "replace";
+  return "rekey";
 }
 
 export class Bridge {
@@ -94,6 +111,8 @@ export class Bridge {
       fileName = "Unknown",
       editorType,
       relayStatus,
+      session,
+      durable,
       pluginVersion,
       build,
     } = Object.fromEntries(url.searchParams);
@@ -109,6 +128,8 @@ export class Bridge {
       this.handleConnection(ws, fileKey, fileName, editor, relayStatus === "1", {
         pluginVersion: cleanLabel(pluginVersion),
         build: cleanLabel(build),
+        session: cleanLabel(session),
+        durable: durable === "1" ? true : durable === "0" ? false : undefined,
       });
     });
   }
@@ -119,10 +140,30 @@ export class Bridge {
     fileName: string,
     editorType: EditorType | undefined,
     wantsStatus: boolean,
-    versions: { pluginVersion?: string; build?: string } = {}
+    versions: {
+      pluginVersion?: string;
+      build?: string;
+      session?: string;
+      durable?: boolean;
+    } = {}
   ): void {
-    // Replace existing connection for the same file
+    const { session, durable, ...labels } = versions;
     const existing = this.connections.get(fileKey);
+    // An older plugin sends no session: keep replacing, as before.
+    const decision =
+      existing && session !== undefined && existing.session !== undefined
+        ? connectionDecision({ session: existing.session, isAlive: existing.isAlive }, session)
+        : existing
+          ? "replace"
+          : "accept";
+    if (decision === "rekey") {
+      // A second copy of the file is open right now. Tell it to take another key before it is
+      // listed; the copy already connected keeps its socket.
+      console.error(`Duplicate file key, asking the newcomer to re-key: ${fileName} (${fileKey})`);
+      ws.send(JSON.stringify({ type: "relay-rekey" }), () => ws.close());
+      return;
+    }
+    // Replace existing connection for the same file
     if (existing) {
       existing.ws.close();
     }
@@ -131,7 +172,9 @@ export class Bridge {
       fileKey,
       fileName,
       editorType,
-      ...versions,
+      ...labels,
+      ...(session === undefined ? {} : { session }),
+      ...(durable === undefined ? {} : { durable }),
       isAlive: true,
       wantsStatus,
       connectedAt: Date.now(),
@@ -270,6 +313,7 @@ export class Bridge {
       ...(entry.editorType ? { editorType: entry.editorType } : {}),
       ...(entry.pluginVersion ? { pluginVersion: entry.pluginVersion } : {}),
       ...(entry.build ? { build: entry.build } : {}),
+      ...(entry.durable === undefined ? {} : { durable: entry.durable }),
     }));
   }
 

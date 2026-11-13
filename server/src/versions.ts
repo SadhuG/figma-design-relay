@@ -25,6 +25,16 @@ export function versionWarnings(serverVersion: string, files: ConnectedFile[]): 
   return warnings;
 }
 
+/** One line per file whose key lasts only this plugin run. */
+export function durabilityNotes(files: ConnectedFile[]): string[] {
+  return files
+    .filter((file) => file.durable === false)
+    .map(
+      (file) =>
+        `${file.fileName.slice(0, 64)} (${file.fileKey.slice(0, 64)}): key lasts only this session (the file is read-only or its id could not be saved).`
+    );
+}
+
 /**
  * The second `list_files` block: the relay server's version (the leader's, where plugins
  * connect), a note when this session's own relay differs, then one line per warning.
@@ -37,6 +47,7 @@ export function versionSummary(
   if (!leaderVersion) {
     return [
       `Relay server version unknown: the leader predates version reporting. Restart the older relay, then call list_files again.`,
+      ...durabilityNotes(files),
     ];
   }
   const lines = [`Relay server v${leaderVersion}`];
@@ -45,5 +56,5 @@ export function versionSummary(
       `This session's relay is v${ownVersion}; the leader is v${leaderVersion}. Restart the older one so both match.`
     );
   }
-  return [...lines, ...versionWarnings(leaderVersion, files)];
+  return [...lines, ...versionWarnings(leaderVersion, files), ...durabilityNotes(files)];
 }

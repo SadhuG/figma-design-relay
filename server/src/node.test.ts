@@ -149,3 +149,33 @@ test("a real leader answers list_files with its own version", async () => {
     leader.stop();
   }
 });
+
+test("a follower's list_files keeps durable and names a non-durable key", async () => {
+  const leader = new Leader(0);
+  await leader.start();
+  const socket = new WebSocket(
+    `ws://127.0.0.1:${leader.address()!.port}/ws?fileKey=k1&fileName=Brand&session=s1&durable=0`
+  );
+  try {
+    await new Promise<void>((resolve, reject) => {
+      socket.once("open", resolve);
+      socket.once("error", reject);
+    });
+    const handlers = new Map<string, (...args: any[]) => Promise<any>>();
+    registerTools(
+      { tool: (name: string, ...args: any[]) => handlers.set(name, args.at(-1)) } as any,
+      { listConnectedFiles: () => undefined } as any,
+      leader.address()!.port
+    );
+    const result = await handlers.get("list_files")!();
+    expect(JSON.parse(result.content[0].text)).toEqual([
+      { fileKey: "k1", fileName: "Brand", durable: false },
+    ]);
+    expect(result.content[1].text).toContain(
+      "Brand (k1): key lasts only this session (the file is read-only or its id could not be saved)."
+    );
+  } finally {
+    socket.terminate();
+    leader.stop();
+  }
+});

@@ -56,6 +56,8 @@ export interface ConnectedFile {
   pluginVersion?: string;
   /** `stable`, or `dev:<slot>:<port>` for a Dev slot build. Absent on older plugins. */
   build?: string;
+  /** False when the key lasts only this plugin run (view-only file, or a second window). */
+  durable?: boolean;
 }
 
 export enum Role {

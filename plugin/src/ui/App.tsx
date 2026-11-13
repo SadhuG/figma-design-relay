@@ -83,12 +83,19 @@ type PluginResponse = {
 type PluginStatus = {
   fileName: string;
   fileKey: string;
+  /** One id per plugin run; sent so the relay can tell a reconnect from a second copy. */
+  session?: string;
+  /** False when the key lasts only this plugin run. */
+  durable?: boolean;
   /** Tells the relay which editor this file is open in, so list_files can say. */
   editorType?: string;
   selectionCount: number;
   /** The selection's node ids, to tell whether it is still what an agent just read. */
   selectionIds?: string[];
 };
+
+/** The relay found another live copy of this file under our key and closed this socket. */
+type RelayRekey = { type: "relay-rekey" };
 
 /** The leader's follower count, pushed to plugins that dial with `relayStatus=1`. */
 type RelayStatus = { type: "relay-status"; followers: number };
@@ -402,6 +409,8 @@ export default function App() {
         fileKey: status.fileKey,
         fileName: status.fileName,
         editorType: status.editorType,
+        session: status.session,
+        durable: status.durable,
         pluginVersion: VERSION,
         build: BUILD,
       });
@@ -452,7 +461,13 @@ export default function App() {
 
       ws.onmessage = (event) => {
         if (disposed || socketRef.current !== ws) return;
-        const payload = JSON.parse(event.data) as ServerRequest | RelayStatus;
+        const payload = JSON.parse(event.data) as ServerRequest | RelayStatus | RelayRekey;
+        if (payload.type === "relay-rekey") {
+          // Another live copy of this file holds our key: the plugin picks a new one and
+          // re-sends its status, which reconnects this panel.
+          parent.postMessage({ pluginMessage: { type: "relay-rekey" } }, "*");
+          return;
+        }
         if (payload.type === "relay-status") {
           setFollowers(typeof payload.followers === "number" ? payload.followers : 0);
           return;

@@ -52,6 +52,7 @@ import {
 import { assertTextPropertiesSupported, getTextTargetById, type TextTarget } from "./text-target";
 import { withHint } from "./error-hints";
 import { DEFAULT_BUDGET, createTotalGuard, exportFitted } from "./screenshot-budget";
+import { FILE_ID_KEY, createFileIdentity, newRelayId } from "./file-identity";
 import { UI_COLLAPSED_HEIGHT, UI_WIDTH, uiExpandedHeight } from "./panel-size";
 import { createThemeOverrideSaver, loadThemeOverride, type ThemeOverride } from "../theme-override";
 
@@ -156,42 +157,21 @@ type PluginResponse = {
   error?: string;
 };
 
-let cachedFallbackFileKey: string | null = null;
-
-const generateFallbackFileKey = (): string => {
-  const random = Math.random().toString(36).slice(2, 10);
-  return `unsaved-${Date.now().toString(36)}-${random}`;
-};
-
-const getFileKey = (): string => {
-  // figma.fileKey is available for saved files; otherwise we generate a
-  // session-scoped fallback so unsaved files (and files with duplicate names)
-  // still get a stable, unique identifier for this plugin instance.
-  try {
-    if (typeof figma.fileKey === "string" && figma.fileKey) {
-      return figma.fileKey;
-    }
-  } catch {
-    // fileKey may not be available in all contexts
-  }
-  if (!cachedFallbackFileKey) {
-    cachedFallbackFileKey = generateFallbackFileKey();
-    console.warn(
-      `[figma-design-relay] figma.fileKey unavailable for "${figma.root.name}". ` +
-        `Using session fallback key "${cachedFallbackFileKey}". ` +
-        `If you encounter this in a built plugin, please report at ` +
-        `https://github.com/SadhuG/figma-design-relay/issues with steps to reproduce.`
-    );
-  }
-  return cachedFallbackFileKey;
-};
+const fileIdentity = createFileIdentity({
+  figmaFileKey: () => figma.fileKey,
+  readStored: () => figma.root.getPluginData(FILE_ID_KEY),
+  writeStored: (id) => figma.root.setPluginData(FILE_ID_KEY, id),
+  newId: newRelayId,
+});
 
 const sendStatus = () => {
   figma.ui.postMessage({
     type: "plugin-status",
     payload: {
       fileName: figma.root.name,
-      fileKey: getFileKey(),
+      fileKey: fileIdentity.current().fileKey,
+      durable: fileIdentity.current().durable,
+      session: fileIdentity.session,
       editorType: figma.editorType,
       selectionCount: figma.currentPage.selection.length,
       /** Lets the panel tell whether the selection is still the one an agent just read. */
@@ -2654,6 +2634,13 @@ const showNodes = async (nodeIds: unknown, select: boolean) => {
 
 figma.ui.onmessage = async (message) => {
   if (message.type === "ui-ready") {
+    sendStatus();
+    return;
+  }
+
+  if (message.type === "relay-rekey") {
+    // The relay found another live copy of this file under our key: take a new one.
+    fileIdentity.rekey();
     sendStatus();
     return;
   }

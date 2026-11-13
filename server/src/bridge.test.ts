@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { Leader } from "./leader.js";
 import { Node } from "./node.js";
-import { REQUEST_TIMEOUT_MS, matchFile, timeoutMessage } from "./bridge.js";
+import { REQUEST_TIMEOUT_MS, connectionDecision, matchFile, timeoutMessage } from "./bridge.js";
 import { Follower } from "./follower.js";
 import { WebSocket } from "ws";
 import type { BridgeRequest } from "./types.js";
@@ -592,4 +592,70 @@ test("drops untrusted version params that are too long or carry odd characters",
   const [file] = leader.getBridge().listConnectedFiles();
   expect(file.pluginVersion).toBeUndefined();
   expect(file.build).toBeUndefined();
+});
+
+describe("connectionDecision", () => {
+  test("accepts a new key", () => {
+    expect(connectionDecision(undefined, "s1")).toBe("accept");
+  });
+  test("replaces the same session", () => {
+    expect(connectionDecision({ session: "s1", isAlive: true }, "s1")).toBe("replace");
+  });
+  test("rekeys a live duplicate", () => {
+    expect(connectionDecision({ session: "s1", isAlive: true }, "s2")).toBe("rekey");
+  });
+  test("replaces a dead duplicate", () => {
+    expect(connectionDecision({ session: "s1", isAlive: false }, "s2")).toBe("replace");
+  });
+});
+
+async function connectWith(query: string): Promise<WebSocket> {
+  const socket = new WebSocket(`ws://127.0.0.1:${leader.address()!.port}/ws?${query}`);
+  sockets.push(socket);
+  await new Promise<void>((resolve, reject) => {
+    socket.once("open", resolve);
+    socket.once("error", reject);
+  });
+  return socket;
+}
+
+describe("duplicate file keys", () => {
+  test("a live duplicate with another session is told to re-key and never listed", async () => {
+    const first = await connectWith("fileKey=dup&fileName=A&session=s1&durable=1");
+    const second = await connectWith("fileKey=dup&fileName=B&session=s2&durable=1");
+    const message = await new Promise<string>((resolve) =>
+      second.once("message", (data) => resolve(data.toString()))
+    );
+    expect(JSON.parse(message)).toEqual({ type: "relay-rekey" });
+    await new Promise<void>((resolve) => second.once("close", () => resolve()));
+    expect(first.readyState).toBe(WebSocket.OPEN);
+    expect(leader.getBridge().listConnectedFiles()).toEqual([
+      { fileKey: "dup", fileName: "A", durable: true },
+    ]);
+  });
+
+  test("the same session reconnecting replaces its old socket", async () => {
+    const first = await connectWith("fileKey=dup&fileName=A&session=s1&durable=1");
+    const closed = new Promise<void>((resolve) => first.once("close", () => resolve()));
+    await connectWith("fileKey=dup&fileName=A2&session=s1&durable=1");
+    await closed;
+    expect(leader.getBridge().listConnectedFiles()).toEqual([
+      { fileKey: "dup", fileName: "A2", durable: true },
+    ]);
+  });
+
+  test("a missing session keeps the replace behaviour", async () => {
+    const first = await connectWith("fileKey=dup&session=s1");
+    const closed = new Promise<void>((resolve) => first.once("close", () => resolve()));
+    await connectWith("fileKey=dup");
+    await closed;
+    expect(leader.getBridge().listConnectedFiles()).toHaveLength(1);
+  });
+
+  test("durable=0 is listed as non-durable", async () => {
+    await connectWith("fileKey=k&session=s1&durable=0");
+    expect(leader.getBridge().listConnectedFiles()).toEqual([
+      { fileKey: "k", fileName: "Unknown", durable: false },
+    ]);
+  });
 });
