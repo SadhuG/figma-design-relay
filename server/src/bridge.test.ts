@@ -1294,6 +1294,24 @@ describe("job progress", () => {
     });
   });
 
+  test("progress at minute 5, then silence: the job ends at the 15-minute limit", async () => {
+    await withClock(async ({ fire, advance }) => {
+      const { target, id, call } = await started();
+      fire(WAIT_LIMIT_MS);
+      await call;
+      advance(5 * 60_000);
+      target.send(frame(id, { done: 1 }));
+      await settled(target);
+      advance(10 * 60_000);
+      fire(HARD_CEILING_MS);
+      const job = leader.getBridge().jobs.get(id)!;
+      expect(job.state).toBe("failed");
+      expect(job.reason).toContain("hit the 15-minute limit; no progress for 10 minutes");
+      expect(job.reason).not.toContain("stopped reporting progress");
+      expect(job.reason).toContain("inspect the file before re-running");
+    });
+  });
+
   test("progress near 15 minutes extends the ceiling; silence then ends it", async () => {
     await withClock(async ({ fire, advance, timers }) => {
       const { target, id, call } = await started();
@@ -1574,7 +1592,11 @@ describe("get_job", () => {
         const resp = await leader.getBridge().handleLocal("cancel_job", { jobId: id });
         expect(resp.error).toBeUndefined();
         expect(resp.data).toMatchObject({ jobId: id, state: "running", cancelRequested: true });
-        expect((resp.data as { message: string }).message).toContain("awaits a Figma call");
+        const message = (resp.data as { message: string }).message;
+        expect(message).toContain(
+          "The script stops at its next call into figma; property writes on layers it already holds continue until then."
+        );
+        expect(message).not.toContain("await");
         expect(frames.find((f) => f.type === "cancel_job")!.params).toEqual({ jobId: id });
         const job = leader.getBridge().jobs.get(id)!;
         expect(job.state).toBe("running");
@@ -1641,7 +1663,25 @@ describe("get_job", () => {
         await leader.getBridge().handleLocal("cancel_job", { jobId: id });
         const got = await leader.getBridge().handleLocal("get_job", { jobId: id });
         expect(got.data).toMatchObject({ state: "running", cancelRequested: true });
-        expect((got.data as { message: string }).message).toContain("cancel");
+        expect((got.data as { message: string }).message).toContain(
+          "A cancel was requested: it takes effect at the script's next call into figma, once Figma gets a moment to receive it."
+        );
+      });
+    });
+
+    test("confirmed while the call still waits, then a success: the caller gets a notice", async () => {
+      await withManualTimers(async () => {
+        const { target, frames } = await plugin((jobId) => ({ jobId, outcome: "cancelled" }));
+        const call = leader
+          .getBridge()
+          .sendWithParams("run_script", undefined, { code: "1" }, "target");
+        await new Promise((r) => setTimeout(r, 30));
+        const id = frames.find((f) => f.type === "run_script")!.requestId;
+        await leader.getBridge().handleLocal("cancel_job", { jobId: id });
+        target.send(JSON.stringify({ type: "run_script", requestId: id, data: { ok: true } }));
+        const resp = await call;
+        expect(resp.data).toEqual({ ok: true });
+        expect(resp.notice).toBe("A cancel was requested, but the script finished first.");
       });
     });
 
@@ -1696,8 +1736,12 @@ describe("get_job", () => {
           fire(CANCEL_TIMEOUT_MS);
           const resp = await pendingCancel;
           expect(resp.error).toBeUndefined();
-          expect(resp.data).toMatchObject({ jobId: id, state: "running" });
+          expect(resp.data).toMatchObject({ jobId: id, state: "running", cancelRequested: true });
           expect((resp.data as { message: string }).message).toBe(CANCEL_BUSY_MESSAGE);
+          // The busy cancel is recorded on the job, so get_job shows it too.
+          expect(leader.getBridge().jobs.get(id)!.cancelRequested).toBe(true);
+          const got = await leader.getBridge().handleLocal("get_job", { jobId: id });
+          expect(got.data).toMatchObject({ state: "running", cancelRequested: true });
           expect(CANCEL_BUSY_MESSAGE).toBe(
             "Figma is busy running the script; the cancel is queued and takes effect when the script next awaits a Figma call. The job keeps running; call get_job."
           );

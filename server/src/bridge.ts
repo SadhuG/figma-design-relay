@@ -143,7 +143,11 @@ export const CANCEL_BUSY_MESSAGE =
 
 /** cancel_job's answer once the plugin confirmed: the job stops later, not now. */
 const CANCEL_SENT_MESSAGE =
-  "Cancel sent. The script stops the next time it awaits a Figma call; a loop with no await runs to the end. Changes made before then remain, and one undo removes them. The job reads running until it stops: call get_job for the final state.";
+  "Cancel sent. The script stops at its next call into figma; property writes on layers it already holds continue until then. Changes made before then remain, and one undo removes them. The job reads running until it stops: call get_job for the final state.";
+
+/** get_job's line for a job with a cancel requested, confirmed or still queued. */
+const CANCEL_REQUESTED_LINE =
+  "A cancel was requested: it takes effect at the script's next call into figma, once Figma gets a moment to receive it.";
 
 /** The note a job keeps when a cancel was asked for but the script answered first. */
 export const CANCEL_TOO_LATE_NOTE = "A cancel was requested, but the script finished first.";
@@ -565,7 +569,7 @@ export class Bridge {
       record.state === "running" || record.state === "stalled"
         ? {
             elapsedMs: Date.now() - (record.startedAt ?? record.createdAt),
-            message: `Still running in Figma${record.state === "stalled" ? " (no progress reported for 2 minutes; this is not a failure)" : ""}.${record.cancelRequested ? " A cancel was requested: it takes effect when the script next awaits a Figma call." : ""} Do not re-run it; call get_job again with this jobId.`,
+            message: `Still running in Figma${record.state === "stalled" ? " (no progress reported for 2 minutes; this is not a failure)" : ""}.${record.cancelRequested ? ` ${CANCEL_REQUESTED_LINE}` : ""} Do not re-run it; call get_job again with this jobId.`,
           }
         : {};
     return {
@@ -634,7 +638,13 @@ export class Bridge {
       }
       // The plugin reads the cancel once the script yields: it is queued, not lost.
       if ((err as Error).message.startsWith(CANCEL_BUSY_MESSAGE)) {
-        return answer(visible(now), CANCEL_BUSY_MESSAGE);
+        this.jobs.requestCancel(jobId);
+        const state = visible(this.jobs.get(jobId));
+        return answer(
+          state,
+          CANCEL_BUSY_MESSAGE,
+          state === "running" ? { cancelRequested: true } : {}
+        );
       }
       this.cancelsSent.delete(jobId);
       return {
@@ -725,7 +735,7 @@ export class Bridge {
         // The error text survives the follower hop, so the notice rides in it too.
         resolveCall({
           ...resp,
-          notice,
+          notice: resp.notice ? `${notice}\n\n${resp.notice}` : notice,
           ...(resp.error
             ? {
                 error: `${resp.error}
@@ -812,6 +822,15 @@ ${notice}`);
             this.jobs.settle(requestId, resp, { cancelled: CANCELLED_MESSAGE });
           } else {
             this.jobs.settle(requestId, resp, cancelling ? { note: CANCEL_TOO_LATE_NOTE } : {});
+            // A caller still waiting hears it too, beside the result rather than inside it.
+            if (cancelling && resp.error === undefined) {
+              resp = {
+                ...resp,
+                notice: resp.notice
+                  ? `${resp.notice}\n\n${CANCEL_TOO_LATE_NOTE}`
+                  : CANCEL_TOO_LATE_NOTE,
+              };
+            }
           }
         }
         if (answered) return;
@@ -952,16 +971,25 @@ ${notice}`);
   }
 }
 
-/** Why the ceiling ended a job: how long it ran, and which limit it hit. */
+/**
+ * Why the ceiling ended a job: how long it ran, and which bound won. Progress fresh at
+ * 15 minutes moves the end to its stall window, capped at 60 minutes; otherwise the plain
+ * 15-minute limit applies.
+ */
 function ceilingReason(startedAt: number, lastProgressAt: number | undefined): string {
   const inspect = "Figma may still be running it; inspect the file before re-running.";
   if (lastProgressAt === undefined) return `exceeded 15 minutes. ${inspect}`;
-  const elapsed = Date.now() - startedAt;
-  const minutes = Math.round(elapsed / 60_000);
-  if (elapsed >= ABSOLUTE_CEILING_MS) {
-    return `ran for ${minutes} minutes and reached the 60-minute limit, which progress cannot extend. ${inspect}`;
+  const now = Date.now();
+  const minutes = (ms: number): number => Math.round(ms / 60_000);
+  const ran = `ran for ${minutes(now - startedAt)} minutes and`;
+  const stallEnd = lastProgressAt + STALL_MS;
+  if (stallEnd <= startedAt + HARD_CEILING_MS) {
+    return `${ran} hit the 15-minute limit; no progress for ${minutes(now - lastProgressAt)} minutes. ${inspect}`;
   }
-  return `ran for ${minutes} minutes and stopped reporting progress (none for 2 minutes after the 15-minute limit). ${inspect}`;
+  if (stallEnd >= startedAt + ABSOLUTE_CEILING_MS) {
+    return `${ran} reached the 60-minute limit, which progress cannot extend. ${inspect}`;
+  }
+  return `${ran} stopped reporting progress (none for 2 minutes after the 15-minute limit). ${inspect}`;
 }
 
 /** What an older plugin answers for a tool it does not know. */
