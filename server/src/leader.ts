@@ -172,7 +172,9 @@ export class Leader {
       try {
         const rpcReq: RPCRequest = JSON.parse(body);
 
-        // Handle list_files as a special RPC (not forwarded to plugin)
+        // list_files answers before validation so every reply carries `serverVersion`, which a
+        // follower reads to spot an older leader. The other LOCAL_TOOLS (get_job, cancel_job)
+        // are validated first and answered below.
         if (rpcReq.tool === "list_files") {
           this.sendJSON(res, 200, {
             data: this.bridge.listConnectedFiles(),

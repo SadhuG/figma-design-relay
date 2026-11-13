@@ -59,6 +59,7 @@ server/src/
   port.ts       startup port: FIGMA_DESIGN_RELAY_PORT, else the worktree's dev slot, else 1994
   node.ts       leader/follower router — every tool call goes through node.send / sendWithParams
   leader.ts     HTTP + WebSocket host, and the dashboard     follower.ts  proxies to leader over /rpc
+  jobs.ts       job store for tracked tools (run_script and friends): states, wait limit, eviction
   bridge.ts     socket registry keyed by fileKey; 180 s per-request timeout; logs every call
   activity.ts   call log + follower registry the dashboard reads
   dashboard-http.ts guard, headers and file table for the status page

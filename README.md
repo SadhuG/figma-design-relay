@@ -109,6 +109,8 @@ args = ["/absolute/path/to/figma-design-relay/server/dist/index.js"]
 
 Restart the AI tool after changing its config.
 
+**Long-running calls and your client's timeout.** The relay waits up to 170 seconds for a call such as `run_script`, then answers `running` with a job id that `get_job` follows up. If your AI tool gives up on an MCP call sooner than that, it reports a timeout the relay never saw. Check your client's MCP tool timeout (Codex: `tool_timeout_sec` in its config, set per server under `[mcp_servers.figma-design-relay]`) and either raise it to about 200 seconds, or lower the relay's wait limit below the client's timeout with the `FIGMA_DESIGN_RELAY_WAIT_MS` environment variable (milliseconds, a whole number from 10000 to 170000; anything else is ignored with a warning on stderr). It can only lower the limit, and `get_job`'s own `waitMs` always stops 5 seconds short of it.
+
 ### 4. Add the Figma plugin
 
 In the Figma desktop app go to `Plugins > Development > Import plugin from manifest` and select `manifest.json` from the unzipped `plugin/` folder. It appears as **Figma Design Relay**.
