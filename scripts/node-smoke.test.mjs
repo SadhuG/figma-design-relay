@@ -1,4 +1,9 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { jsonRpcProblems, readHeader, splitLines, tinyGif } from "./node-smoke.mjs";
 
 describe("node-smoke helpers", () => {
@@ -60,4 +65,71 @@ describe("node-smoke helpers", () => {
     expect(Buffer.from(gif.subarray(0, 6)).toString()).toBe("GIF89a");
     expect([gif[6], gif[8]]).toEqual([7, 5]);
   });
+});
+
+describe("node-smoke against a misbehaving server", () => {
+  const script = fileURLToPath(new URL("./node-smoke.mjs", import.meta.url));
+  let dir;
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "node-smoke-test-"));
+    mkdirSync(join(dir, "dist"));
+    // A stand-in codec so the script can make its test image without the real server.
+    writeFileSync(
+      join(dir, "dist", "image-codecs.js"),
+      "export async function encodePixels() { return new Uint8Array([1, 2, 3]); }"
+    );
+  });
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+  const fakeServer = (body) => {
+    writeFileSync(
+      join(dir, "dist", "index.js"),
+      `import { writeFileSync } from "node:fs";
+writeFileSync(process.env.SMOKE_PID_FILE, String(process.pid));
+${body}`
+    );
+  };
+  const run = (extraEnv) => {
+    const pidFile = join(dir, "pid.txt");
+    const started = Date.now();
+    const result = spawnSync("node", [script, dir], {
+      encoding: "utf8",
+      timeout: 60_000,
+      env: { ...process.env, SMOKE_PID_FILE: pidFile, ...extraEnv },
+    });
+    const work = /in (.+relay-node-smoke-\w+)/.exec(result.stdout)?.[1];
+    return { ...result, ms: Date.now() - started, work, pidFile };
+  };
+  const alive = (pid) => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  test("a server that never answers is stopped by the watchdog, and nothing is left behind", async () => {
+    fakeServer("setInterval(() => {}, 1000);");
+    const result = run({ NODE_SMOKE_TIMEOUT_MS: "1500" });
+    expect(result.status).toBe(1);
+    expect(result.stdout).toContain("FAIL watchdog");
+    expect(result.stdout).toContain('"initialize" was running');
+    expect(result.ms).toBeLessThan(30_000);
+    expect(result.work).toBeDefined();
+    expect(existsSync(result.work)).toBe(false);
+    const pid = Number(readFileSync(result.pidFile, "utf8"));
+    await new Promise((r) => setTimeout(r, 500));
+    expect(alive(pid)).toBe(false);
+  }, 90_000);
+
+  test("a server that exits at once fails fast, with the exit named and the folder removed", () => {
+    fakeServer("process.exit(3);");
+    const result = run({ NODE_SMOKE_TIMEOUT_MS: "120000" });
+    expect(result.status).toBe(1);
+    expect(result.stdout).toMatch(/exited early|already exited/);
+    expect(result.stdout).not.toContain("watchdog");
+    expect(result.ms).toBeLessThan(30_000);
+    expect(existsSync(result.work)).toBe(false);
+  }, 90_000);
 });

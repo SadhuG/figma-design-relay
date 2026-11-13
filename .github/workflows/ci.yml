@@ -62,6 +62,7 @@ jobs:
           node-version: "20"
 
       - name: Relay smoke test on Node 20
+        timeout-minutes: 10
         run: node scripts/node-smoke.mjs server
 
       - name: Set up Node 24
@@ -70,6 +71,7 @@ jobs:
           node-version: "24"
 
       - name: Relay smoke test on Node 24
+        timeout-minutes: 10
         run: node scripts/node-smoke.mjs server
 
       # ── Plugin ───────────────────────────────────────────────────────

@@ -9,7 +9,7 @@
 // `node:` imports, no fixed port, no network: the server listens on a free loopback port and the
 // image sources are local files and inline data.
 import { spawn } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, rmSync } from "node:fs";
 import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import net from "node:net";
 import os from "node:os";
@@ -17,6 +17,13 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const CALL_TIMEOUT_MS = 90_000;
+/** The whole run, from start to finish. NODE_SMOKE_TIMEOUT_MS overrides it (the tests do). */
+const DEFAULT_OVERALL_TIMEOUT_MS = 300_000;
+/** How long a stopped server gets to exit before SIGKILL. */
+const KILL_GRACE_MS = 5000;
+/** Folder removal that retries, since a just-killed server may hold its folder for a moment. */
+const REMOVE = { recursive: true, force: true, maxRetries: 10, retryDelay: 200 };
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /**
  * Splits the server's stdout text into non-empty lines.
@@ -117,6 +124,7 @@ class McpClient {
     this.nextId = 1;
     this.pending = new Map();
     this.buffer = "";
+    this.exitedPromise = new Promise((resolve) => child.once("exit", resolve));
     child.stdout.setEncoding("utf8");
     child.stderr.setEncoding("utf8");
     child.stdout.on("data", (chunk) => {
@@ -132,15 +140,46 @@ class McpClient {
     child.stderr.on("data", (chunk) => (this.stderr += chunk));
     child.on("exit", (code, signal) => {
       this.exited = true;
-      for (const { reject } of this.pending.values()) {
-        reject(
-          new Error(
-            `the server exited early (code ${code}, signal ${signal}). stderr: ${this.stderr.slice(-800)}`
-          )
-        );
-      }
-      this.pending.clear();
+      this.failAll(
+        new Error(
+          `the server exited early (code ${code}, signal ${signal}). stderr: ${this.stderr.slice(-800)}`
+        )
+      );
     });
+    // A spawn failure or a closed pipe (EPIPE) must not crash the script: that would skip the
+    // cleanup that removes the temp folder.
+    child.on("error", (error) => {
+      this.broken = new Error(`the server process failed: ${error.message}`);
+      this.failAll(this.broken);
+    });
+    child.stdin.on("error", (error) => {
+      this.broken = new Error(`could not write to the server: ${error.message}`);
+      this.failAll(this.broken);
+    });
+  }
+
+  /** Rejects every call that is still waiting. */
+  failAll(error) {
+    for (const { reject } of this.pending.values()) reject(error);
+    this.pending.clear();
+  }
+
+  /** The error to fail a new call with when the server is already gone, or undefined. */
+  deadReason() {
+    if (this.broken) return this.broken;
+    if (this.exited) {
+      return new Error(`the server has already exited. stderr: ${this.stderr.slice(-800)}`);
+    }
+    return undefined;
+  }
+
+  write(message) {
+    try {
+      this.child.stdin.write(`${JSON.stringify(message)}\n`);
+    } catch (error) {
+      this.broken = new Error(`could not write to the server: ${error.message}`);
+      throw this.broken;
+    }
   }
 
   onLine(line) {
@@ -160,6 +199,11 @@ class McpClient {
   request(method, params) {
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
+      const dead = this.deadReason();
+      if (dead) {
+        reject(dead);
+        return;
+      }
       const timer = setTimeout(() => {
         this.pending.delete(id);
         reject(
@@ -172,12 +216,28 @@ class McpClient {
         resolve: (value) => (clearTimeout(timer), resolve(value)),
         reject: (error) => (clearTimeout(timer), reject(error)),
       });
-      this.child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`);
+      try {
+        this.write({ jsonrpc: "2.0", id, method, params });
+      } catch (error) {
+        this.pending.get(id)?.reject(error);
+        this.pending.delete(id);
+      }
     });
   }
 
   notify(method, params) {
-    this.child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", method, params })}\n`);
+    this.write({ jsonrpc: "2.0", method, params });
+  }
+
+  /** Stops the server: a plain kill, then SIGKILL if it has not exited 5 s later. */
+  async stop() {
+    if (this.exited) return;
+    const exited = new Promise((resolve) => this.child.once("exit", resolve));
+    const within = (ms) => Promise.race([exited.then(() => true), sleep(ms).then(() => false)]);
+    this.child.kill();
+    if (await within(KILL_GRACE_MS)) return;
+    this.child.kill("SIGKILL");
+    await within(2000);
   }
 
   callTool(name, args) {
@@ -207,7 +267,31 @@ export async function runSmoke(serverDir) {
   const work = await mkdtemp(path.join(os.tmpdir(), "relay-node-smoke-"));
   let client;
   let failures = 0;
+  let running = "setup";
+  // Last resort against a hang: say what was running, kill the server, remove the temp folder
+  // and exit. unref() so a finished run never waits on it.
+  const overallMs = Number(process.env.NODE_SMOKE_TIMEOUT_MS) || DEFAULT_OVERALL_TIMEOUT_MS;
+  const watchdog = setTimeout(async () => {
+    console.log(
+      `FAIL watchdog: the smoke test ran past ${Math.round(overallMs / 1000)}s while "${running}" was running.`
+    );
+    try {
+      // Wait for the exit first: on Windows a running server holds its working folder open.
+      client?.child.kill("SIGKILL");
+      await Promise.race([client?.exitedPromise, sleep(3000)]);
+    } catch {
+      // already gone
+    }
+    try {
+      await rm(work, REMOVE);
+    } catch {
+      // best effort
+    }
+    process.exit(1);
+  }, overallMs);
+  watchdog.unref();
   const check = async (name, fn) => {
+    running = name;
     try {
       const detail = await fn();
       console.log(`PASS ${name}${detail ? ` (${detail})` : ""}`);
@@ -346,14 +430,12 @@ export async function runSmoke(serverDir) {
     failures++;
     console.log(`FAIL setup: ${error instanceof Error ? error.message : error}`);
   } finally {
-    if (client && !client.exited) {
-      client.child.kill();
-      await new Promise((resolve) => {
-        client.child.once("exit", resolve);
-        setTimeout(resolve, 5000);
-      });
+    clearTimeout(watchdog);
+    try {
+      await client?.stop();
+    } finally {
+      await rm(work, REMOVE);
     }
-    await rm(work, { recursive: true, force: true });
   }
   console.log(
     failures === 0 ? "node smoke: all checks passed" : `node smoke: ${failures} check(s) failed`

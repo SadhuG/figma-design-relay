@@ -326,8 +326,8 @@ describe("ImageRunner with fake helpers", () => {
   });
 
   test("a late message after a timeout is ignored and does not throw", async () => {
-    const f = fakes({ behave: () => "hang" });
-    const runner = new ImageRunner({ spawn: f.spawn, timeoutMs: 40 });
+    const f = fakes({ behave: (n) => (n === 0 ? "hang" : "answer") });
+    const runner = new ImageRunner({ spawn: f.spawn, timeoutMs: 200 });
     const error = await runner
       .run(new Uint8Array(8), { kind: "transform", width: 50 })
       .catch((e: Error) => e);
@@ -338,9 +338,13 @@ describe("ImageRunner with fake helpers", () => {
       stale.emit("message", { error: "too late" });
       stale.emit("disconnect");
     }).not.toThrow();
-    // Still the same answer: a settled step never changes.
-    await new Promise((r) => setTimeout(r, 10));
-    expect((error as Error).message).toMatch(/took longer than/);
+    // The stale events must not leak into the next call, which gets its own helpers.
+    const out = await runner.run<{ width: number }>(new Uint8Array(8), {
+      kind: "transform",
+      width: 50,
+    });
+    expect(out.width).toBe(50);
+    expect(f.helpers.slice(1).every((h) => h !== f.helpers[0])).toBe(true);
   });
 
   test("a call waiting in line counts its wait against its own time limit", async () => {

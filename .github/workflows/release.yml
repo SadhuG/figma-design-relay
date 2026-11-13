@@ -177,6 +177,7 @@ jobs:
           node-version: "20"
 
       - name: Smoke-test the staged server on Node 20
+        timeout-minutes: 10
         run: node scripts/node-smoke.mjs release/figma-design-relay/server
 
       # Uploaded on every run, so a dry run still produces something inspectable.

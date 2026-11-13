@@ -38,12 +38,12 @@ This file holds only what applies to every task. The rest loads when it is relev
 | root      | `bun install`                             | installs Husky's pre-commit hook (Prettier via lint-staged)                                                                                                                                               |
 | root      | `bun run format` / `bun run format:check` | Prettier 3.9.6 over everything                                                                                                                                                                            |
 | root      | `bun scripts/check-version.mjs`           | server + plugin versions agree and have a changelog entry                                                                                                                                                 |
-| root      | `bun test ./scripts`                      | 27 tests for the repo scripts (`package-release.mjs`, `node-smoke.mjs` helpers); CI runs them                                                                                                             |
+| root      | `bun test ./scripts`                      | 29 tests for the repo scripts (`package-release.mjs`, `node-smoke.mjs` helpers); CI runs them                                                                                                             |
 | root      | `bun run smoke`                           | `node scripts/node-smoke.mjs server`: starts the built relay under Node and calls `process_image` over MCP stdio; CI runs it on Node 20 and 24                                                            |
 | root      | `bun scripts/package-release.mjs <dir>`   | stage the release archive's folder from both builds; refuses a dev-slot build                                                                                                                             |
 | root      | `bun scripts/dev-slot.mjs [name]`         | in a feature worktree: claim its dev plugin name and port (1995–2019)                                                                                                                                     |
 | `server/` | `bun run build`                           | `tsc` → `dist/`; this is the server's type-check                                                                                                                                                          |
-| `server/` | `bun test`                                | 642 tests (2 Windows skips): schemas, transport, file safety, SVG loader, follower round trips, codegen, assets, Code Connect, Mermaid, dashboard, relay-status, image runner, codecs and fetch, `fields` |
+| `server/` | `bun test`                                | 644 tests (2 Windows skips): schemas, transport, file safety, SVG loader, follower round trips, codegen, assets, Code Connect, Mermaid, dashboard, relay-status, image runner, codecs and fetch, `fields` |
 | `plugin/` | `bun run typecheck`                       | `tsc --noEmit`; must stay at zero errors                                                                                                                                                                  |
 | `plugin/` | `bun run build`                           | typecheck, then two Vite passes: UI, then `main`                                                                                                                                                          |
 | `plugin/` | `bun test`                                | 548 tests: scripts, serializer, read progress, capability table, library tools, diagrams, prototypes, layout, batches, dispatch, HTML images, panel and theme                                             |
@@ -65,14 +65,15 @@ server/src/
   election.ts   leader election
   schema.ts     Zod input schemas + the RPC validation layer
   tools.ts      all 65 MCP tool registrations
+  fields.ts     the opt-in `fields` filter the JSON read tools apply to their replies
   content.ts    typed MCP content blocks (text + image) for tool results
   assets.ts     writes exported design assets inside the working directory
   workspace-path.ts shared filesystem containment checks for file tools and assets
   svg.ts        create_svg's source loader: inline markup or one bounded, contained file read
   image-source.ts process_image's source loader and result checks: one source, byte and pixel limits
   image-size.ts reads width, height and format from PNG, JPEG, GIF and WebP headers alone
-  image-fetch.ts DNS-pinned remote image downloads with redirect and address checks; address refusals are `ImageAddressRefusal`
-  fields.ts     the opt-in `fields` filter for the JSON read tools
+  image-fetch.ts DNS-pinned remote image downloads with redirect and address checks;
+                address refusals are `ImageAddressRefusal`
   image-math.ts pure image maths: target size, crop, 40-million-pixel limit, format sniffing
   image-codecs.ts jSquash decode, resize and encode steps, initialised from the packages' .wasm files
   image-worker.ts the helper process entry: one step per fork, answers, exits
