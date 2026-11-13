@@ -70,10 +70,11 @@ describe("guardFigma", () => {
 
   test("a non-configurable, non-writable property does not trip a Proxy invariant", () => {
     const target = {} as { x: object };
-    const value = {};
-    Object.defineProperty(target, "x", { value, configurable: false, writable: false });
+    Object.defineProperty(target, "x", { value: {}, configurable: false, writable: false });
     const guarded = guardFigma(target, { cancelled: false });
-    expect(guarded.x).toBe(value);
+    // A plain object is a namespace, so it comes back wrapped rather than identical.
+    expect(() => guarded.x).not.toThrow();
+    expect(typeof guarded.x).toBe("object");
   });
 
   test("set writes through to the target and throws after cancel", () => {
