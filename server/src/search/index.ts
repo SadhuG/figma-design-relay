@@ -38,6 +38,14 @@ export const searchAcrossFiles = async (
       return { file, error: reason instanceof Error ? reason.message : String(reason) };
     }
     if (outcome.value.error) return { file, error: outcome.value.error };
+    // A slow file answers `running` with a job id instead of a result; its late hits are not merged.
+    const running = outcome.value.data as { state?: unknown; jobId?: unknown } | null;
+    if (running?.state === "running" && typeof running.jobId === "string") {
+      return {
+        file,
+        error: `Search is still running as job ${running.jobId}. Call get_job with this jobId, or search fewer files.`,
+      };
+    }
     return { file, result: outcome.value.data };
   });
 

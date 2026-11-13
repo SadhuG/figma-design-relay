@@ -66,14 +66,14 @@ test("follower sees the same timeout message", async () => {
   try {
     const node = new Node(port); // never became leader, so it proxies over /rpc
     const caught = node
-      .sendWithParams("run_script", undefined, { code: "1" }, "silent")
+      .sendWithParams("get_node", ["1:1"], undefined, "silent")
       .catch((err: Error) => err);
     const request = await received;
     expect(captured).toHaveLength(1);
     captured[0]();
     const err = await caught;
     expect(err).toBeInstanceOf(Error);
-    expect((err as Error).message).toBe(timeoutMessage("run_script", request.requestId));
+    expect((err as Error).message).toBe(timeoutMessage("get_node", request.requestId));
   } finally {
     spy.mockRestore();
     plugin.terminate();

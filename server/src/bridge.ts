@@ -4,6 +4,8 @@ import type { Duplex } from "node:stream";
 import { EDITOR_TYPES } from "./types.js";
 import { ActivityLog } from "./activity.js";
 import type { CallOrigin } from "./activity.js";
+import { HARD_CEILING_MS, JOB_TRACKED_TOOLS, JobStore, WAIT_LIMIT_MS, jobPreview } from "./jobs.js";
+import { randomBytes } from "node:crypto";
 import type { BridgeRequest, BridgeResponse, ConnectedFile, EditorType } from "./types.js";
 
 /** How long a request may wait for the plugin before the relay stops waiting. */
@@ -27,6 +29,8 @@ interface PendingRequest {
   resolve: (resp: BridgeResponse) => void;
   reject: (err: Error) => void;
   timeout: ReturnType<typeof setTimeout>;
+  /** A tracked call's hard-ceiling timer; it outlives the wait limit. */
+  ceiling?: ReturnType<typeof setTimeout>;
   ws: WebSocket;
 }
 
@@ -104,6 +108,10 @@ export class Bridge {
   private connections = new Map<string, ConnectionEntry>();
   private pending = new Map<string, PendingRequest>();
   private counter = 0;
+  /** Four hex digits per bridge, so two relays never mint the same request id. */
+  private readonly idTag = randomBytes(2).toString("hex");
+  /** Jobs for tracked tools: they outlive the wait limit and keep the plugin's late answer. */
+  readonly jobs: JobStore = new JobStore();
   private pingTimer: ReturnType<typeof setInterval> | null = null;
   private followerCount = 0;
 
@@ -254,6 +262,7 @@ export class Bridge {
         const pending = this.pending.get(resp.requestId);
         if (pending && pending.ws === ws) {
           clearTimeout(pending.timeout);
+          clearTimeout(pending.ceiling);
           this.pending.delete(resp.requestId);
           if (resp.error?.includes(UNKNOWN_REQUEST) && !resp.error.includes(OLD_PLUGIN_ADVICE)) {
             resp.error = `${resp.error} ${OLD_PLUGIN_ADVICE}`;
@@ -288,6 +297,7 @@ export class Bridge {
     for (const [id, p] of this.pending) {
       if (p.ws === ws) {
         clearTimeout(p.timeout);
+        clearTimeout(p.ceiling);
         this.pending.delete(id);
         p.reject(new Error(reason));
       }
@@ -408,7 +418,7 @@ export class Bridge {
         fileKey: entry.fileKey,
         fileName: entry.fileName,
       });
-      const resolve = (resp: BridgeResponse): void => {
+      const resolveLogged = (resp: BridgeResponse): void => {
         finish(resp.error);
         if (!notice) return resolveCall(resp);
         // The error text survives the follower hop, so the notice rides in it too.
@@ -424,7 +434,7 @@ ${notice}`,
             : {}),
         });
       };
-      const reject = (err: Error): void => {
+      const rejectLogged = (err: Error): void => {
         finish(err.message);
         if (!notice) return rejectCall(err);
         const withNotice = new Error(`${err.message}
@@ -436,7 +446,7 @@ ${notice}`);
       const conn = entry.ws;
 
       if (conn.readyState !== WebSocket.OPEN) {
-        reject(new Error("Plugin not connected"));
+        rejectLogged(new Error("Plugin not connected"));
         return;
       }
 
@@ -445,6 +455,37 @@ ${notice}`);
       entry.lastCallAt = Date.now();
 
       const requestId = this.nextId();
+      const tracked = JOB_TRACKED_TOOLS.has(requestType);
+      const startedAt = Date.now();
+      let answered = false;
+      if (tracked) {
+        this.jobs.create({
+          jobId: requestId,
+          tool: requestType,
+          fileKey: entry.fileKey,
+          fileName: entry.fileName,
+          ...(agent ? { agent } : {}),
+          paramsHash: "",
+          preview: jobPreview(requestType, params),
+        });
+      }
+      // A tracked job also records how the call ended; a call already answered `running`
+      // keeps only the job record, because the caller has its answer.
+      const resolve = (resp: BridgeResponse): void => {
+        if (tracked) this.jobs.settle(requestId, resp);
+        if (answered) return;
+        answered = true;
+        resolveLogged(resp);
+      };
+      const reject = (err: Error): void => {
+        if (tracked) {
+          this.jobs.fail(requestId, answered ? "lost" : "failed", err.message);
+        }
+        if (answered) return;
+        answered = true;
+        rejectLogged(err);
+      };
+
       const request: BridgeRequest = {
         type: requestType,
         requestId,
@@ -459,16 +500,45 @@ ${notice}`);
         request.params = params;
       }
 
-      const timeout = setTimeout(() => {
-        this.pending.delete(requestId);
-        reject(new Error(timeoutMessage(requestType, requestId)));
-      }, REQUEST_TIMEOUT_MS);
+      const timeout = setTimeout(
+        () => {
+          if (!tracked) {
+            this.pending.delete(requestId);
+            reject(new Error(timeoutMessage(requestType, requestId)));
+            return;
+          }
+          // The pending entry stays: the plugin's late answer settles the job.
+          if (answered) return;
+          answered = true;
+          resolveLogged({
+            type: requestType,
+            requestId,
+            data: {
+              state: "running",
+              jobId: requestId,
+              elapsedMs: Date.now() - startedAt,
+              message: `Still running in Figma as job ${requestId}. Call get_job with this jobId before changing these layers or re-running.`,
+            },
+          });
+        },
+        tracked ? WAIT_LIMIT_MS : REQUEST_TIMEOUT_MS
+      );
 
-      this.pending.set(requestId, { resolve, reject, timeout, ws: conn });
+      const entryPending: PendingRequest = { resolve, reject, timeout, ws: conn };
+      if (tracked) {
+        entryPending.ceiling = setTimeout(() => {
+          this.pending.delete(requestId);
+          this.jobs.fail(requestId, "failed", "exceeded 15 minutes");
+          // Never reached the wait limit (cannot happen with these constants): still answer.
+          if (!answered) reject(new Error(timeoutMessage(requestType, requestId)));
+        }, HARD_CEILING_MS);
+      }
+      this.pending.set(requestId, entryPending);
 
       conn.send(JSON.stringify(request), (err) => {
         if (err) {
           clearTimeout(timeout);
+          clearTimeout(entryPending.ceiling);
           this.pending.delete(requestId);
           reject(err);
         }
@@ -482,7 +552,7 @@ ${notice}`);
     const hh = String(now.getHours()).padStart(2, "0");
     const mm = String(now.getMinutes()).padStart(2, "0");
     const ss = String(now.getSeconds()).padStart(2, "0");
-    return `req-${hh}${mm}${ss}-${this.counter}`;
+    return `req-${hh}${mm}${ss}-${this.counter}-${this.idTag}`;
   }
 
   close(): void {
@@ -492,8 +562,9 @@ ${notice}`);
     }
 
     // Reject all pending requests
-    for (const [id, { reject, timeout }] of this.pending) {
+    for (const [id, { reject, timeout, ceiling }] of this.pending) {
       clearTimeout(timeout);
+      clearTimeout(ceiling);
       reject(new Error("Bridge closed"));
     }
     this.pending.clear();

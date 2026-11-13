@@ -73,6 +73,23 @@ describe("searchAcrossFiles", () => {
     ]);
   });
 
+  test("reports a file still running as a job instead of reading it as a result", async () => {
+    const { io } = stub([system, checkout], async (fileKey) =>
+      fileKey === "k-co"
+        ? ok({ state: "running", jobId: "req-101010-4-ab12", elapsedMs: 170000, message: "m" })
+        : ok(empty)
+    );
+    const result = await searchAcrossFiles(io, { query: "button" });
+    expect(result.files.searched.map((file) => file.fileName)).toEqual(["Acme Design System"]);
+    expect(result.files.skipped).toEqual([
+      {
+        fileKey: "k-co",
+        fileName: "Checkout Screens",
+        reason: expect.stringContaining("still running as job req-101010-4-ab12"),
+      },
+    ]);
+  });
+
   test("with only a FigJam board open, says it was skipped as one", async () => {
     const { io } = stub([board], async () => ok(empty));
     await expect(searchAcrossFiles(io, { query: "button" })).rejects.toThrow(

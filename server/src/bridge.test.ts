@@ -1,7 +1,14 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { Leader } from "./leader.js";
 import { Node } from "./node.js";
-import { REQUEST_TIMEOUT_MS, connectionDecision, matchFile, timeoutMessage } from "./bridge.js";
+import {
+  Bridge,
+  REQUEST_TIMEOUT_MS,
+  connectionDecision,
+  matchFile,
+  timeoutMessage,
+} from "./bridge.js";
+import { HARD_CEILING_MS, WAIT_LIMIT_MS } from "./jobs.js";
 import { Follower } from "./follower.js";
 import net from "node:net";
 import { WebSocket } from "ws";
@@ -415,15 +422,13 @@ describe("timeout message", () => {
       target.once("message", (data) => resolve(JSON.parse(data.toString())))
     );
     await withManualRequestTimeout(async (fire) => {
-      const result = leader
-        .getBridge()
-        .sendWithParams("run_script", undefined, { code: "1" }, "target");
+      const result = leader.getBridge().sendWithParams("get_node", ["1:1"], undefined, "target");
       const caught = result.catch((err: Error) => err);
       const request = await received;
       fire();
       const err = await caught;
       expect(err).toBeInstanceOf(Error);
-      expect((err as Error).message).toBe(timeoutMessage("run_script", request.requestId));
+      expect((err as Error).message).toBe(timeoutMessage("get_node", request.requestId));
     });
   });
 });
@@ -786,4 +791,163 @@ describe("the rekey probe", () => {
     // The dead old socket went; the departed newcomer was never listed.
     expect(leader.getBridge().listConnectedFiles()).toEqual([]);
   }, 10_000);
+});
+
+/**
+ * Run `body` with the wait-limit, request-timeout and hard-ceiling timers made manual: each is
+ * captured by its delay and fired by hand. Other timers pass through.
+ */
+async function withManualTimers(
+  body: (fire: (ms: number) => void) => Promise<void>
+): Promise<void> {
+  const realSetTimeout = globalThis.setTimeout;
+  const manual = new Set<number>([REQUEST_TIMEOUT_MS, WAIT_LIMIT_MS, HARD_CEILING_MS]);
+  const captured = new Map<number, Array<() => void>>();
+  const spy = spyOn(globalThis, "setTimeout").mockImplementation(((
+    handler: () => void,
+    ms?: number,
+    ...rest: unknown[]
+  ) => {
+    if (ms !== undefined && manual.has(ms)) {
+      captured.set(ms, [...(captured.get(ms) ?? []), handler]);
+      return 0 as unknown as ReturnType<typeof setTimeout>;
+    }
+    return (realSetTimeout as any)(handler, ms, ...rest);
+  }) as typeof setTimeout);
+  try {
+    await body((ms) => {
+      const handlers = captured.get(ms) ?? [];
+      expect(handlers).toHaveLength(1);
+      handlers[0]();
+    });
+  } finally {
+    spy.mockRestore();
+  }
+}
+
+describe("jobs for tracked tools", () => {
+  function nextFrame(socket: WebSocket): Promise<BridgeRequest> {
+    return new Promise((resolve) =>
+      socket.once("message", (data) => resolve(JSON.parse(data.toString())))
+    );
+  }
+
+  test("tracked call answers running at the wait limit", async () => {
+    const target = await connect("target");
+    const received = nextFrame(target);
+    await withManualTimers(async (fire) => {
+      const result = leader
+        .getBridge()
+        .sendWithParams("run_script", undefined, { code: "1" }, "target", "claude-code");
+      const request = await received;
+      fire(WAIT_LIMIT_MS);
+      const resp = await result;
+      expect(resp.error).toBeUndefined();
+      const data = resp.data as { state: string; jobId: string; elapsedMs: number };
+      expect(data.state).toBe("running");
+      expect(data.jobId).toBe(request.requestId);
+      expect(typeof data.elapsedMs).toBe("number");
+      const job = leader.getBridge().jobs.get(request.requestId)!;
+      expect(job.state).toBe("running");
+      expect(job.agent).toBe("claude-code");
+      expect(job.fileKey).toBe("target");
+      expect(job.tool).toBe("run_script");
+    });
+  });
+
+  test("running answer names get_job and the job id", async () => {
+    const target = await connect("target");
+    const received = nextFrame(target);
+    await withManualTimers(async (fire) => {
+      const result = leader
+        .getBridge()
+        .sendWithParams("run_script", undefined, { code: "1" }, "target");
+      const request = await received;
+      fire(WAIT_LIMIT_MS);
+      const data = (await result).data as { message: string };
+      expect(data.message).toBe(
+        `Still running in Figma as job ${request.requestId}. Call get_job with this jobId before changing these layers or re-running.`
+      );
+    });
+  });
+
+  test("late answer settles the job", async () => {
+    const target = await connect("target");
+    const received = nextFrame(target);
+    await withManualTimers(async (fire) => {
+      const result = leader
+        .getBridge()
+        .sendWithParams("run_script", undefined, { code: "1" }, "target");
+      const request = await received;
+      fire(WAIT_LIMIT_MS);
+      await result;
+      target.send(
+        JSON.stringify({ type: "run_script", requestId: request.requestId, data: "late" })
+      );
+      const job = await leader.getBridge().jobs.waitFor(request.requestId, 2000);
+      expect(job.state).toBe("done");
+      expect(job.response?.data).toBe("late");
+    });
+  });
+
+  test("quick tracked call returns its normal result unchanged", async () => {
+    const target = await connect("target");
+    const received = nextFrame(target);
+    const result = leader
+      .getBridge()
+      .sendWithParams("run_script", undefined, { code: "1" }, "target");
+    const request = await received;
+    target.send(
+      JSON.stringify({ type: "run_script", requestId: request.requestId, data: "quick" })
+    );
+    expect(await result).toEqual({
+      type: "run_script",
+      requestId: request.requestId,
+      data: "quick",
+    });
+  });
+
+  test("untracked call still times out at 180 s", async () => {
+    const target = await connect("target");
+    const received = nextFrame(target);
+    await withManualTimers(async (fire) => {
+      const caught = leader
+        .getBridge()
+        .sendWithParams("get_node", ["1:1"], undefined, "target")
+        .catch((err: Error) => err);
+      const request = await received;
+      fire(REQUEST_TIMEOUT_MS);
+      expect(((await caught) as Error).message).toBe(timeoutMessage("get_node", request.requestId));
+      expect(leader.getBridge().jobs.get(request.requestId)).toBeUndefined();
+    });
+  });
+
+  test("ids are unique across two bridges", () => {
+    const a = new Bridge() as any;
+    const b = new Bridge() as any;
+    const idA: string = a.nextId();
+    const idB: string = b.nextId();
+    expect(idA).toMatch(/^req-\d{6}-1-[0-9a-f]{4}$/);
+    expect(idB).toMatch(/^req-\d{6}-1-[0-9a-f]{4}$/);
+    expect(idA).not.toBe(idB);
+    a.close();
+    b.close();
+  });
+
+  test("job failed at the hard ceiling", async () => {
+    const target = await connect("target");
+    const received = nextFrame(target);
+    await withManualTimers(async (fire) => {
+      const result = leader
+        .getBridge()
+        .sendWithParams("run_script", undefined, { code: "1" }, "target");
+      const request = await received;
+      fire(WAIT_LIMIT_MS);
+      await result;
+      fire(HARD_CEILING_MS);
+      const job = leader.getBridge().jobs.get(request.requestId)!;
+      expect(job.state).toBe("failed");
+      expect(job.reason).toContain("exceeded 15 minutes");
+    });
+  });
 });
