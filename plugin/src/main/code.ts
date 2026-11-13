@@ -51,6 +51,7 @@ import {
 } from "./layout-actions";
 import { assertTextPropertiesSupported, getTextTargetById, type TextTarget } from "./text-target";
 import { withHint } from "./error-hints";
+import { DEFAULT_BUDGET, exportFitted } from "./screenshot-budget";
 import { UI_COLLAPSED_HEIGHT, UI_WIDTH, uiExpandedHeight } from "./panel-size";
 import { createThemeOverrideSaver, loadThemeOverride, type ThemeOverride } from "../theme-override";
 
@@ -839,6 +840,11 @@ const handleRequest = async (request: ServerRequest): Promise<PluginResponse> =>
             : "PNG";
         const scale = typeof request.params?.scale === "number" ? request.params.scale : 2;
         const clip = request.params?.clip === true;
+        // Budgeting is opt-in: save_screenshots and design context keep their full-size exports.
+        const fit =
+          request.params?.fit === "tiles" || request.params?.fit === "single"
+            ? request.params.fit
+            : undefined;
 
         // Determine which node(s) to export
         let targetNodes: SceneNode[];
@@ -875,6 +881,39 @@ const handleRequest = async (request: ServerRequest): Promise<PluginResponse> =>
                         constraint: { type: "SCALE", value: scale },
                         ...commonSettings,
                       };
+
+            if (fit && (format === "PNG" || format === "JPG")) {
+              const bounds = node as Partial<
+                Pick<FrameNode, "absoluteBoundingBox" | "absoluteRenderBounds">
+              >;
+              const box = clip
+                ? bounds.absoluteBoundingBox
+                : (bounds.absoluteRenderBounds ?? bounds.absoluteBoundingBox);
+              const fitted = await exportFitted({
+                width: box?.width ?? node.width,
+                height: box?.height ?? node.height,
+                requested: scale,
+                format,
+                fit,
+                budget: DEFAULT_BUDGET,
+                exportAt: (exportScale) =>
+                  node.exportAsync({
+                    format,
+                    constraint: { type: "SCALE", value: exportScale },
+                    ...commonSettings,
+                  }),
+              });
+              return {
+                nodeId: node.id,
+                nodeName: node.name,
+                format,
+                base64: figma.base64Encode(fitted.bytes),
+                scaleUsed: fitted.scaleUsed,
+                width: fitted.width,
+                height: fitted.height,
+                ...(fitted.tiles && fitted.tiles.length > 1 ? { tiles: fitted.tiles } : {}),
+              };
+            }
 
             const bytes = await node.exportAsync(settings);
             const base64 = figma.base64Encode(bytes);

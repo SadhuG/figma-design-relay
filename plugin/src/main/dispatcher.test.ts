@@ -1392,3 +1392,93 @@ test("an editing request is bracketed by undo commits and a read is not", async 
   await dispatch("get_node", ["2:0"]);
   expect(commits).toEqual([]);
 });
+
+// Fitted screenshots: opt-in through `fit`, so every other caller keeps today's exports.
+const pngBytes = (width: number, height: number) => {
+  const bytes = new Uint8Array(33);
+  bytes.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const view = new DataView(bytes.buffer);
+  view.setUint32(8, 13);
+  bytes.set([0x49, 0x48, 0x44, 0x52], 12);
+  view.setUint32(16, width);
+  view.setUint32(20, height);
+  return bytes;
+};
+const exportingFrame = (id: string, width: number, height: number, scales: number[]) => ({
+  ...plainNode(id),
+  type: "FRAME",
+  width,
+  height,
+  absoluteBoundingBox: { x: 0, y: 0, width, height },
+  absoluteRenderBounds: { x: 0, y: 0, width, height },
+  exportAsync: async (settings: any) => {
+    const scale = settings.constraint.value;
+    scales.push(scale);
+    return pngBytes(Math.round(width * scale), Math.round(height * scale));
+  },
+});
+
+test("get_screenshot without fit exports at the requested scale and adds no fields", async () => {
+  const scales: number[] = [];
+  nodes.set("30:1", exportingFrame("30:1", 1440, 900, scales));
+  stub("base64Encode", () => "AQID");
+  const response = await dispatch("get_screenshot", ["30:1"], { scale: 2 });
+  expect(response.error).toBeUndefined();
+  expect(scales).toEqual([2]);
+  expect(response.data.exports[0]).toEqual({
+    nodeId: "30:1",
+    nodeName: "30:1",
+    format: "PNG",
+    base64: "AQID",
+    width: 1440,
+    height: 900,
+  });
+});
+
+test("fit single on a large frame lowers the scale", async () => {
+  const scales: number[] = [];
+  nodes.set("30:2", exportingFrame("30:2", 1440, 900, scales));
+  stub("base64Encode", () => "AQID");
+  const response = await dispatch("get_screenshot", ["30:2"], { scale: 2, fit: "single" });
+  expect(response.error).toBeUndefined();
+  expect(scales).toHaveLength(1);
+  expect(scales[0]).toBeCloseTo(2000 / 1440, 10);
+  const [shot] = response.data.exports;
+  expect(shot.scaleUsed).toBeCloseTo(2000 / 1440, 10);
+  expect(shot.width).toBe(2000);
+  expect(shot.height).toBe(1250);
+  expect(shot.tiles).toBeUndefined();
+});
+
+test("fit tiles on a 1440x9000 frame returns one export with a tile plan", async () => {
+  const scales: number[] = [];
+  nodes.set("30:3", exportingFrame("30:3", 1440, 9000, scales));
+  stub("base64Encode", () => "AQID");
+  const response = await dispatch("get_screenshot", ["30:3"], { scale: 2, fit: "tiles" });
+  expect(response.error).toBeUndefined();
+  expect(scales).toHaveLength(1);
+  const [shot] = response.data.exports;
+  expect(shot.base64).toBe("AQID");
+  expect(shot.width).toBe(2000);
+  expect(shot.height).toBe(12500);
+  expect(shot.tiles).toHaveLength(7);
+  expect(shot.tiles[0]).toEqual({ x: 0, y: 0, width: 2000, height: 2000 });
+  expect(shot.tiles[6]).toEqual({ x: 0, y: 12000, width: 2000, height: 500 });
+});
+
+test("fit is ignored for SVG", async () => {
+  const settingsSeen: any[] = [];
+  nodes.set("30:4", {
+    ...exportingFrame("30:4", 1440, 9000, []),
+    exportAsync: async (settings: any) => {
+      settingsSeen.push(settings);
+      return new Uint8Array([1, 2, 3]);
+    },
+  });
+  stub("base64Encode", () => "AQID");
+  const response = await dispatch("get_screenshot", ["30:4"], { format: "SVG", fit: "tiles" });
+  expect(settingsSeen).toEqual([{ format: "SVG" }]);
+  expect(Object.keys(response.data.exports[0]).sort()).toEqual(
+    ["base64", "format", "height", "nodeId", "nodeName", "width"].sort()
+  );
+});

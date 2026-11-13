@@ -85,3 +85,87 @@ export function planTiles(
   }
   return { scale, tiles };
 }
+
+/** A tall export plus its base64 must stay under the relay socket's 100 MB message limit. */
+export const MAX_TILED_EXPORT_BYTES = 60_000_000;
+
+/** Export once at `scale`; if the bytes are over budget, export once more, smaller, and keep that. */
+export async function exportWithinBudget(
+  exportAt: (scale: number) => Promise<Uint8Array>,
+  scale: number,
+  budget: ImageBudget
+): Promise<{ bytes: Uint8Array; scaleUsed: number }> {
+  const first = await exportAt(scale);
+  if (first.length <= budget.maxBytes) return { bytes: first, scaleUsed: scale };
+  const reduced = scale * Math.sqrt(budget.maxBytes / first.length) * 0.9;
+  return { bytes: await exportAt(reduced), scaleUsed: reduced };
+}
+
+/** The pixel size a PNG declares in its IHDR header (bytes 16-23, big-endian), or null. */
+export function readPngSize(bytes: Uint8Array): { width: number; height: number } | null {
+  if (bytes.length < 24) return null;
+  const signature = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+  if (signature.some((value, i) => bytes[i] !== value)) return null;
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  return { width: view.getUint32(16), height: view.getUint32(20) };
+}
+
+/** Full-width bands `maxSidePx` tall, the last one shorter. */
+export function bandTiles(width: number, height: number, maxSidePx: number): TileRect[] {
+  const tiles: TileRect[] = [];
+  for (let y = 0; y < height; y += maxSidePx) {
+    tiles.push({ x: 0, y, width, height: Math.min(maxSidePx, height - y) });
+  }
+  return tiles;
+}
+
+export interface FittedExport {
+  bytes: Uint8Array;
+  scaleUsed: number;
+  width: number;
+  height: number;
+  tiles?: TileRect[];
+}
+
+/** Export one node within the image budget: a single fitted image, or one tall export plus a tile plan. */
+export async function exportFitted(options: {
+  width: number;
+  height: number;
+  requested: number;
+  format: "PNG" | "JPG";
+  fit: "tiles" | "single";
+  budget: ImageBudget;
+  exportAt: (scale: number) => Promise<Uint8Array>;
+}): Promise<FittedExport> {
+  const { width, height, requested, format, budget, exportAt } = options;
+  const tiling = options.fit === "tiles" && format === "PNG";
+  const plan = tiling ? planTiles(width, height, requested, budget) : null;
+
+  if (plan && plan.tiles.length > 1) {
+    const bytes = await exportAt(plan.scale);
+    if (bytes.length > MAX_TILED_EXPORT_BYTES) {
+      throw new Error(
+        `This frame exports to ${Math.round(bytes.length / 1_000_000)} MB, too large to send. Screenshot a child frame, or pass a smaller scale.`
+      );
+    }
+    const real = readPngSize(bytes) ?? {
+      width: Math.round(width * plan.scale),
+      height: Math.round(height * plan.scale),
+    };
+    return {
+      bytes,
+      scaleUsed: plan.scale,
+      width: real.width,
+      height: real.height,
+      tiles: bandTiles(real.width, real.height, budget.maxSidePx),
+    };
+  }
+
+  const start = plan ? plan.scale : fitScale(width, height, requested, budget);
+  const { bytes, scaleUsed } = await exportWithinBudget(exportAt, start, budget);
+  const real = (format === "PNG" ? readPngSize(bytes) : null) ?? {
+    width: Math.round(width * scaleUsed),
+    height: Math.round(height * scaleUsed),
+  };
+  return { bytes, scaleUsed, width: real.width, height: real.height };
+}

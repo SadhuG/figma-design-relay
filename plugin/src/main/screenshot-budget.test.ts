@@ -1,5 +1,15 @@
 import { describe, expect, test } from "bun:test";
-import { DEFAULT_BUDGET, MAX_TILED_PIXELS, fitScale, planTiles } from "./screenshot-budget";
+import {
+  DEFAULT_BUDGET,
+  MAX_TILED_EXPORT_BYTES,
+  MAX_TILED_PIXELS,
+  bandTiles,
+  exportFitted,
+  exportWithinBudget,
+  fitScale,
+  planTiles,
+  readPngSize,
+} from "./screenshot-budget";
 
 describe("fitScale", () => {
   test("small frame keeps the requested scale", () => {
@@ -82,5 +92,165 @@ describe("planTiles", () => {
     const last = tiles[tiles.length - 1];
     expect(last.height).toBeLessThan(2000);
     expect(tiles[0].height).toBe(2000);
+  });
+});
+
+const sized = (n: number) => new Uint8Array(n);
+const budget15 = { maxSidePx: 2000, maxBytes: 1_500_000 };
+
+describe("exportWithinBudget", () => {
+  test("under budget exports once", async () => {
+    const scales: number[] = [];
+    const result = await exportWithinBudget(
+      async (s) => {
+        scales.push(s);
+        return sized(1000);
+      },
+      2,
+      budget15
+    );
+    expect(scales).toEqual([2]);
+    expect(result.scaleUsed).toBe(2);
+  });
+
+  test("over budget re-exports once at the reduced scale", async () => {
+    const scales: number[] = [];
+    const sizes = [3_000_000, 1_000_000];
+    const result = await exportWithinBudget(
+      async (s) => {
+        scales.push(s);
+        return sized(sizes[scales.length - 1]);
+      },
+      2,
+      budget15
+    );
+    expect(scales).toHaveLength(2);
+    expect(scales[1]).toBeCloseTo(2 * Math.sqrt(1.5 / 3) * 0.9, 10);
+    expect(result.scaleUsed).toBe(scales[1]);
+    expect(result.bytes.length).toBe(1_000_000);
+  });
+
+  test("never exports a third time", async () => {
+    let calls = 0;
+    const result = await exportWithinBudget(
+      async () => {
+        calls++;
+        return sized(3_000_000);
+      },
+      2,
+      budget15
+    );
+    expect(calls).toBe(2);
+    expect(result.bytes.length).toBe(3_000_000);
+  });
+});
+
+const pngHeader = (width: number, height: number) => {
+  const bytes = new Uint8Array(33);
+  bytes.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const view = new DataView(bytes.buffer);
+  view.setUint32(8, 13);
+  bytes.set([0x49, 0x48, 0x44, 0x52], 12);
+  view.setUint32(16, width);
+  view.setUint32(20, height);
+  return bytes;
+};
+
+describe("readPngSize", () => {
+  test("reads width and height from the IHDR header", () => {
+    expect(readPngSize(pngHeader(2000, 12345))).toEqual({ width: 2000, height: 12345 });
+  });
+
+  test("returns null for bytes that are not a PNG", () => {
+    expect(readPngSize(new Uint8Array([1, 2, 3]))).toBeNull();
+    expect(readPngSize(new Uint8Array(40))).toBeNull();
+  });
+});
+
+describe("bandTiles", () => {
+  test("cuts full-width bands with a shorter last one", () => {
+    expect(bandTiles(1000, 4500, 2000)).toEqual([
+      { x: 0, y: 0, width: 1000, height: 2000 },
+      { x: 0, y: 2000, width: 1000, height: 2000 },
+      { x: 0, y: 4000, width: 1000, height: 500 },
+    ]);
+  });
+});
+
+describe("exportFitted", () => {
+  const base = { budget: DEFAULT_BUDGET };
+
+  test("single lowers the scale to fit the longer side", async () => {
+    const scales: number[] = [];
+    const result = await exportFitted({
+      ...base,
+      width: 1440,
+      height: 900,
+      requested: 2,
+      format: "PNG",
+      fit: "single",
+      exportAt: async (s) => {
+        scales.push(s);
+        return pngHeader(2000, 1250);
+      },
+    });
+    expect(scales[0]).toBeCloseTo(2000 / 1440, 10);
+    expect(result).toMatchObject({ width: 2000, height: 1250 });
+    expect(result.tiles).toBeUndefined();
+  });
+
+  test("tiles on a tall frame exports once and reports bands over the real height", async () => {
+    const scales: number[] = [];
+    const result = await exportFitted({
+      ...base,
+      width: 1440,
+      height: 9000,
+      requested: 2,
+      format: "PNG",
+      fit: "tiles",
+      exportAt: async (s) => {
+        scales.push(s);
+        return pngHeader(2000, 12501);
+      },
+    });
+    expect(scales).toHaveLength(1);
+    expect(result.width).toBe(2000);
+    expect(result.height).toBe(12501);
+    expect(result.tiles).toHaveLength(7);
+    expect(result.tiles![6]).toEqual({ x: 0, y: 12000, width: 2000, height: 501 });
+  });
+
+  test("a JPG asked for tiles is fitted as single", async () => {
+    const result = await exportFitted({
+      ...base,
+      width: 1440,
+      height: 9000,
+      requested: 2,
+      format: "JPG",
+      fit: "tiles",
+      exportAt: async () => sized(1000),
+    });
+    expect(result.tiles).toBeUndefined();
+    expect(result.scaleUsed).toBeCloseTo(2000 / 9000, 10);
+  });
+
+  test("a tall export over the byte cap is refused", async () => {
+    const promise = exportFitted({
+      ...base,
+      width: 1440,
+      height: 9000,
+      requested: 2,
+      format: "PNG",
+      fit: "tiles",
+      exportAt: async () => {
+        const bytes = pngHeader(2000, 12500);
+        const big = new Uint8Array(MAX_TILED_EXPORT_BYTES + 1);
+        big.set(bytes);
+        return big;
+      },
+    });
+    await expect(promise).rejects.toThrow(
+      "This frame exports to 60 MB, too large to send. Screenshot a child frame, or pass a smaller scale."
+    );
   });
 });
