@@ -12,6 +12,77 @@ const fontList = (): Font[] =>
 
 const catalogue = () => new FontCatalogue(async () => fontList());
 
+test("an installed style that fails to load reports the load error", async () => {
+  const result = await runScriptWithFonts("x", [{ family: "Inter", style: "Bold" }], false, {
+    load: async () => {
+      throw new Error("permission denied");
+    },
+    catalogue: catalogue(),
+    run: async () => ({ ok: true, value: 1 }),
+  });
+  expect(result).toMatchObject({ ok: false });
+  expect((result as { error: string }).error).toContain(
+    "Inter / Bold is installed but failed to load: permission denied"
+  );
+  expect((result as { error: string }).error).toContain("retry");
+});
+
+test("a catalogue failure is not reported as a missing family", async () => {
+  const result = await runScriptWithFonts("x", [{ family: "Inter", style: "Bold" }], true, {
+    load: async () => {
+      throw new Error("load failed");
+    },
+    catalogue: new FontCatalogue(async () => {
+      throw new Error("offline");
+    }),
+    run: async () => ({ ok: true, value: 1 }),
+  });
+  expect(result.fontWarnings?.[0]).toContain("the font list could not be read (offline)");
+  expect(result.fontWarnings?.[0]).not.toContain("not installed");
+});
+
+test("duplicate fonts load once", async () => {
+  const load = mock(async () => {
+    throw new Error("failed");
+  });
+  const font = { family: "Inter", style: "Bold" };
+  const result = await runScriptWithFonts("x", [font, { ...font }], true, {
+    load,
+    catalogue: catalogue(),
+    run: async () => ({ ok: true, value: 1 }),
+  });
+  expect(load).toHaveBeenCalledTimes(1);
+  expect(result.fontWarnings).toHaveLength(1);
+});
+
+test("concurrent first catalogue calls share one listing", async () => {
+  let resolve!: (fonts: Font[]) => void;
+  const list = mock(
+    () =>
+      new Promise<Font[]>((done) => {
+        resolve = done;
+      })
+  );
+  const c = new FontCatalogue(list);
+  const queries = [c.families(), c.styles("Inter"), c.has({ family: "Inter", style: "Bold" })];
+  expect(list).toHaveBeenCalledTimes(1);
+  resolve(fontList());
+  const results = await Promise.all(queries);
+  expect(results[1]).toEqual(["Regular", "Bold"]);
+  expect(results[2]).toBe(true);
+});
+
+test("a rejected listing is retried on the next call", async () => {
+  const list = mock(async () => {
+    if (list.mock.calls.length === 1) throw new Error("offline");
+    return fontList();
+  });
+  const c = new FontCatalogue(list);
+  await expect(c.families()).rejects.toThrow("offline");
+  expect(await c.styles("Inter")).toEqual(["Regular", "Bold"]);
+  expect(list).toHaveBeenCalledTimes(2);
+});
+
 describe("FontCatalogue", () => {
   test("catalogue lists once until refresh", async () => {
     const list = mock(async () => fontList());

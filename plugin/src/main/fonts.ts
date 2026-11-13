@@ -84,6 +84,7 @@ export interface FontFailure {
   font: FontName;
   error: string;
   available: string[];
+  catalogueError?: string;
 }
 
 /** Loads every font in parallel and returns the ones that failed, with their family's styles. */
@@ -92,23 +93,44 @@ export const preloadFonts = async (
   deps: { load: (f: FontName) => Promise<void>; catalogue: FontCatalogue }
 ): Promise<FontFailure[]> => {
   const results = await Promise.all(
-    fonts.map(async (font): Promise<FontFailure | null> => {
-      try {
-        await deps.load(font);
-        return null;
-      } catch (err) {
-        const available = await deps.catalogue.styles(font.family).catch(() => []);
-        return { font, error: err instanceof Error ? err.message : String(err), available };
-      }
-    })
+    fonts
+      .filter(
+        (font, index) =>
+          fonts.findIndex((other) => other.family === font.family && other.style === font.style) ===
+          index
+      )
+      .map(async (font): Promise<FontFailure | null> => {
+        try {
+          await deps.load(font);
+          return null;
+        } catch (err) {
+          let available: string[];
+          try {
+            available = await deps.catalogue.styles(font.family);
+          } catch (catalogueError) {
+            return {
+              font,
+              error: err instanceof Error ? err.message : String(err),
+              available: [],
+              catalogueError:
+                catalogueError instanceof Error ? catalogueError.message : String(catalogueError),
+            };
+          }
+          return { font, error: err instanceof Error ? err.message : String(err), available };
+        }
+      })
   );
   return results.filter((r): r is FontFailure => r !== null);
 };
 
 const describeFailure = (f: FontFailure): string =>
-  f.available.length > 0
-    ? `${f.font.family} / ${f.font.style} (${f.font.family} has: ${f.available.join(", ")})`
-    : `${f.font.family} / ${f.font.style} (family not installed)`;
+  f.catalogueError !== undefined
+    ? `${f.font.family} / ${f.font.style} failed to load: ${f.error}; the font list could not be read (${f.catalogueError}). Next step: retry, or pass fontsOptional: true.`
+    : f.available.includes(f.font.style)
+      ? `${f.font.family} / ${f.font.style} is installed but failed to load: ${f.error}. Next step: retry, or pass fontsOptional: true.`
+      : f.available.length > 0
+        ? `${f.font.family} / ${f.font.style} (${f.font.family} has: ${f.available.join(", ")})`
+        : `${f.font.family} / ${f.font.style} (family not installed)`;
 
 export type FontScriptOutcome = ScriptOutcome & { fontWarnings?: string[] };
 
