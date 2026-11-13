@@ -4,6 +4,15 @@ export interface CancelToken {
   reason?: string;
 }
 
+/** Optional observers on the guarded `figma`. */
+export interface GuardHooks {
+  /**
+   * Called with the real page before `figma.setCurrentPageAsync` runs, so the caller can
+   * snapshot it. A rejection is ignored: observing must never stop the script.
+   */
+  onSetCurrentPage?: (page: unknown) => Promise<void> | void;
+}
+
 /** What a script sees as `relay`. */
 export interface RelayScriptApi {
   progress(done: number, total?: number, note?: string): void;
@@ -55,9 +64,14 @@ const isPlainNamespace = (value: object): boolean => {
  *
  * @param target - The real `figma` object (or a namespace of it).
  * @param token - Cancellation flag, read on every access.
+ * @param hooks - Optional observers, such as the page-switch hook.
  * @returns A guarded stand-in with the same shape.
  */
-export const guardFigma = <T extends object>(target: T, token: CancelToken): T => {
+export const guardFigma = <T extends object>(
+  target: T,
+  token: CancelToken,
+  hooks: GuardHooks = {}
+): T => {
   const cache = new WeakMap<object, object>();
   const realOf = new WeakMap<object, object>();
   /** One wrapper per owner and function, so `figma.createFrame === figma.createFrame`. */
@@ -87,9 +101,23 @@ export const guardFigma = <T extends object>(target: T, token: CancelToken): T =
       let wrapper = owned.get(fn);
       if (!wrapper) {
         // Checked on the call too, so a method pulled off `figma` before a cancel stops after it.
+        const isPageSwitch = real === target && key === "setCurrentPageAsync";
         wrapper = (...args: unknown[]) => {
           check();
-          return fn.apply(real, args.map(unwrapArg));
+          const realArgs = args.map(unwrapArg);
+          if (isPageSwitch && hooks.onSetCurrentPage) {
+            const hook = hooks.onSetCurrentPage;
+            return (async () => {
+              try {
+                await hook(realArgs[0]);
+              } catch {
+                // Observing must never stop the script.
+              }
+              check();
+              return fn.apply(real, realArgs);
+            })();
+          }
+          return fn.apply(real, realArgs);
         };
         owned.set(fn, wrapper);
       }

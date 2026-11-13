@@ -1,0 +1,220 @@
+import { describe, expect, test } from "bun:test";
+import {
+  ChangeTracker,
+  attachChanges,
+  diffSnapshots,
+  snapshotPage,
+  type ChangeRecord,
+  type SnapshotPage,
+} from "./change-record";
+
+const snap = (...ids: string[]) => new Set(ids);
+const pageMap = (entries: Record<string, string[]>) =>
+  new Map(Object.entries(entries).map(([page, ids]) => [page, new Set(ids)]));
+
+/** A fake file: each page's current node ids, which a test mutates between snapshots. */
+const makeFile = (initial: Record<string, string[]>) => {
+  const live = new Map(Object.entries(initial).map(([page, ids]) => [page, new Set(ids)]));
+  const pages = new Map<string, SnapshotPage>(
+    Object.keys(initial).map((id) => [id, { id } as SnapshotPage])
+  );
+  return {
+    live,
+    page: (id: string) => pages.get(id)!,
+    snapshot: async (page: SnapshotPage) => {
+      const ids = live.get(page.id);
+      return ids ? new Set(ids) : null;
+    },
+  };
+};
+
+describe("diffSnapshots", () => {
+  test("lists created and removed ids, and no changed list", () => {
+    const record = diffSnapshots(pageMap({ p1: ["a", "b"] }), pageMap({ p1: ["b", "c"] }));
+    expect(record.created).toEqual(["c"]);
+    expect(record.removed).toEqual(["a"]);
+    expect(record.changed).toEqual([]);
+    expect(record.counts).toEqual({ created: 1, changed: null, removed: 1 });
+    expect(record.truncated).toBe(false);
+    expect(record.note).toContain("Figma doesn't report which existing layers a plugin changed");
+    expect(record.note).toContain("Edits by other people during the job may be included.");
+  });
+
+  test("a layer created then deleted within the job reports neither", () => {
+    const record = diffSnapshots(pageMap({ p1: ["a"] }), pageMap({ p1: ["a"] }));
+    expect(record.created).toEqual([]);
+    expect(record.removed).toEqual([]);
+  });
+
+  test("caps each list at 2000 ids and keeps the counts", () => {
+    const made = Array.from({ length: 2500 }, (_, i) => `n${i}`);
+    const record = diffSnapshots(pageMap({ p1: [] }), pageMap({ p1: made }));
+    expect(record.created).toHaveLength(2000);
+    expect(record.counts.created).toBe(2500);
+    expect(record.truncated).toBe(true);
+  });
+
+  test("diffs every page present in both snapshots", () => {
+    const record = diffSnapshots(
+      pageMap({ p1: ["a"], p2: ["x"] }),
+      pageMap({ p1: ["a", "b"], p2: [] })
+    );
+    expect(record.created).toEqual(["b"]);
+    expect(record.removed).toEqual(["x"]);
+  });
+
+  test("names skipped pages and a slow snapshot in the note", () => {
+    const record = diffSnapshots(pageMap({}), pageMap({}), {
+      skipped: [{ pageId: "p9", reason: "too-large" }],
+      elapsedMs: 2500,
+    });
+    expect(record.note).toContain("p9");
+    expect(record.note).toContain("50,000");
+    expect(record.note).toContain("2.5 s");
+  });
+});
+
+describe("ChangeTracker", () => {
+  test("diffs the start page across the job", async () => {
+    const file = makeFile({ p1: ["a", "b"] });
+    const tracker = new ChangeTracker({ snapshot: file.snapshot });
+    await tracker.begin(file.page("p1"));
+    file.live.get("p1")!.add("c");
+    file.live.get("p1")!.delete("a");
+    const record = await tracker.finish();
+    expect(record.created).toEqual(["c"]);
+    expect(record.removed).toEqual(["a"]);
+  });
+
+  test("a layer created then deleted in the job reports neither", async () => {
+    const file = makeFile({ p1: ["a"] });
+    const tracker = new ChangeTracker({ snapshot: file.snapshot });
+    await tracker.begin(file.page("p1"));
+    file.live.get("p1")!.add("tmp");
+    file.live.get("p1")!.delete("tmp");
+    const record = await tracker.finish();
+    expect(record.created).toEqual([]);
+    expect(record.removed).toEqual([]);
+  });
+
+  test("a page reached mid-job is diffed from the moment it is reached", async () => {
+    const file = makeFile({ p1: ["a"], p2: ["x"] });
+    const tracker = new ChangeTracker({ snapshot: file.snapshot });
+    await tracker.begin(file.page("p1"));
+    await tracker.visit(file.page("p2"));
+    file.live.get("p2")!.add("y");
+    file.live.get("p2")!.delete("x");
+    await tracker.visit(file.page("p2")); // a second visit keeps the first "before"
+    const record = await tracker.finish();
+    expect(record.created).toEqual(["y"]);
+    expect(record.removed).toEqual(["x"]);
+  });
+
+  test("an oversized page is skipped, with a note", async () => {
+    const file = makeFile({ p1: ["a"] });
+    const bigPage = {
+      id: "big",
+      loadAsync: async () => {},
+      findAll: () => Array.from({ length: 50_001 }, (_, i) => ({ id: `n${i}` })),
+    };
+    const tracker = new ChangeTracker({
+      snapshot: async (page) => (page.id === "big" ? snapshotPage(bigPage) : file.snapshot(page)),
+    });
+    await tracker.begin(file.page("p1"));
+    await tracker.visit({ id: "big" } as SnapshotPage);
+    file.live.get("p1")!.add("b");
+    const record = await tracker.finish();
+    expect(record.created).toEqual(["b"]);
+    expect(record.note).toContain("big");
+    expect(record.note).toContain("50,000");
+  });
+
+  test("an unguarded script is diffed on the start page only, and says so", async () => {
+    const file = makeFile({ p1: ["a"], p2: ["x"] });
+    const tracker = new ChangeTracker({ snapshot: file.snapshot });
+    await tracker.begin(file.page("p1"));
+    tracker.startPageOnly();
+    await tracker.visit(file.page("p2"));
+    file.live.get("p2")!.add("y");
+    file.live.get("p1")!.add("b");
+    const record = await tracker.finish();
+    expect(record.created).toEqual(["b"]);
+    expect(record.note).toContain("start page only");
+  });
+
+  test("adds the snapshot time to the note when it passes 2 s", async () => {
+    const file = makeFile({ p1: ["a"] });
+    let clock = 0;
+    const tracker = new ChangeTracker({
+      snapshot: async (page) => {
+        clock += 1500;
+        return file.snapshot(page);
+      },
+      now: () => clock,
+    });
+    await tracker.begin(file.page("p1"));
+    const record = await tracker.finish();
+    expect(record.note).toContain("3.0 s");
+  });
+
+  test("a page that cannot be read is skipped, not fatal", async () => {
+    const tracker = new ChangeTracker({
+      snapshot: async () => {
+        throw new Error("gone");
+      },
+    });
+    await tracker.begin({ id: "p1" } as SnapshotPage);
+    const record = await tracker.finish();
+    expect(record.created).toEqual([]);
+    expect(record.note).toContain("p1");
+  });
+});
+
+describe("snapshotPage", () => {
+  test("loads the page, then collects every node id", async () => {
+    const calls: string[] = [];
+    const page = {
+      id: "p",
+      loadAsync: async () => void calls.push("load"),
+      findAll: () => (calls.push("find"), [{ id: "1" }, { id: "2" }]),
+    };
+    expect(await snapshotPage(page)).toEqual(new Set(["1", "2"]));
+    expect(calls).toEqual(["load", "find"]);
+  });
+});
+
+describe("attachChanges", () => {
+  const record: ChangeRecord = diffSnapshots(pageMap({ p: ["a"] }), pageMap({ p: ["b", "c"] }));
+
+  test("adds changes to an object data field", () => {
+    const out = attachChanges({ type: "t", requestId: "r", data: { ok: true } }, record);
+    expect(out.data).toEqual({ ok: true, changes: record });
+  });
+
+  test("leaves a non-object data field alone", () => {
+    for (const data of [[1, 2], "text", 5, null]) {
+      const out = attachChanges({ type: "t", requestId: "r", data }, record);
+      expect(out.data).toEqual(data);
+    }
+  });
+
+  test("failure text carries the counts and the first ids", () => {
+    const out = attachChanges({ type: "t", requestId: "r", error: "boom" }, record);
+    expect(out.error).toBe("boom\nChanges: created 2, removed 1 (ids: b, c, a)");
+  });
+
+  test("failure text shows only the first 20 ids", () => {
+    const many = Array.from({ length: 30 }, (_, i) => `n${i}`);
+    const big = diffSnapshots(pageMap({ p: [] }), pageMap({ p: many }));
+    const out = attachChanges({ type: "t", requestId: "r", error: "boom" }, big);
+    expect(out.error).toContain("created 30, removed 0");
+    expect(out.error).toContain("n19");
+    expect(out.error).not.toContain("n20");
+  });
+
+  test("a failure with no changes adds no line", () => {
+    const empty = diffSnapshots(pageMap({ p: ["a"] }), pageMap({ p: ["a"] }));
+    const out = attachChanges({ type: "t", requestId: "r", error: "boom" }, empty);
+    expect(out.error).toBe("boom");
+  });
+});

@@ -1,0 +1,221 @@
+/**
+ * What an editing job created and removed (R-JOB-06).
+ *
+ * Figma delivers no `nodechange` or `documentchange` events for a plugin's own edits, so the
+ * record diffs node ids: one snapshot of each touched page before the job and one after. Ids
+ * only, no properties, so "changed" layers cannot be listed.
+ */
+
+export const CHANGE_ID_LIMIT = 2000;
+/** A page with more nodes than this is skipped: its snapshot would cost too much. */
+export const PAGE_NODE_LIMIT = 50_000;
+/** Together, the two snapshots take longer than this and the note says how long. */
+const SLOW_SNAPSHOT_MS = 2000;
+/** Ids shown in a failure's error text. */
+const ERROR_ID_LIMIT = 20;
+
+export interface ChangeRecord {
+  created: string[];
+  changed: string[];
+  removed: string[];
+  counts: { created: number; changed: number | null; removed: number };
+  truncated: boolean;
+  note: string;
+}
+
+export interface SkippedPage {
+  pageId: string;
+  reason: "too-large" | "unreadable";
+}
+
+export interface DiffOptions {
+  limit?: number;
+  skipped?: SkippedPage[];
+  elapsedMs?: number;
+  startPageOnly?: boolean;
+}
+
+const BASE_NOTE =
+  "Figma doesn't report which existing layers a plugin changed; only created and removed " +
+  "layers are listed. Edits by other people during the job may be included.";
+
+const buildNote = (opts: DiffOptions): string => {
+  const parts = [BASE_NOTE];
+  if (opts.startPageOnly) {
+    parts.push("An unguarded script is compared on its start page only.");
+  }
+  for (const skip of opts.skipped ?? []) {
+    parts.push(
+      skip.reason === "too-large"
+        ? `Page ${skip.pageId} has more than ${PAGE_NODE_LIMIT.toLocaleString("en-US")} nodes and was skipped.`
+        : `Page ${skip.pageId} could not be read and was skipped.`
+    );
+  }
+  if (opts.elapsedMs !== undefined && opts.elapsedMs > SLOW_SNAPSHOT_MS) {
+    parts.push(`Taking the two snapshots took ${(opts.elapsedMs / 1000).toFixed(1)} s.`);
+  }
+  return parts.join(" ");
+};
+
+/** Compares the node ids of every page present in both maps. */
+export const diffSnapshots = (
+  before: Map<string, Set<string>>,
+  after: Map<string, Set<string>>,
+  opts: DiffOptions = {}
+): ChangeRecord => {
+  const limit = opts.limit ?? CHANGE_ID_LIMIT;
+  const created: string[] = [];
+  const removed: string[] = [];
+  let createdCount = 0;
+  let removedCount = 0;
+  const push = (list: string[], id: string): void => {
+    if (list.length < limit) list.push(id);
+  };
+  for (const [pageId, was] of before) {
+    const now = after.get(pageId);
+    if (!now) continue;
+    for (const id of now) {
+      if (was.has(id)) continue;
+      createdCount += 1;
+      push(created, id);
+    }
+    for (const id of was) {
+      if (now.has(id)) continue;
+      removedCount += 1;
+      push(removed, id);
+    }
+  }
+  return {
+    created,
+    changed: [],
+    removed,
+    counts: { created: createdCount, changed: null, removed: removedCount },
+    truncated: createdCount > created.length || removedCount > removed.length,
+    note: buildNote(opts),
+  };
+};
+
+/** The part of a page the tracker needs. */
+export interface SnapshotPage {
+  id: string;
+}
+
+/** The part of a PageNode `snapshotPage` reads. */
+export interface FindablePage extends SnapshotPage {
+  loadAsync(): Promise<void>;
+  findAll(callback: (node: SceneNode) => boolean): ReadonlyArray<{ id: string }>;
+}
+
+/**
+ * The node ids of a page, or null past the node limit. Ids only: no property is read, so the
+ * cost is the walk itself.
+ */
+export const snapshotPage = async (page: FindablePage): Promise<Set<string> | null> => {
+  await page.loadAsync();
+  const nodes = page.findAll(() => true);
+  if (nodes.length > PAGE_NODE_LIMIT) return null;
+  return new Set(nodes.map((node) => node.id));
+};
+
+export interface TrackerDeps {
+  /** The node ids of a page, or null when it is too large to snapshot. May throw. */
+  snapshot: (page: SnapshotPage) => Promise<Set<string> | null>;
+  now?: () => number;
+}
+
+/** Takes the before and after snapshots of every page a job touches. */
+export class ChangeTracker {
+  private readonly pages = new Map<string, SnapshotPage>();
+  private readonly before = new Map<string, Set<string>>();
+  private readonly skipped: SkippedPage[] = [];
+  private onlyStart = false;
+  private elapsed = 0;
+  private readonly now: () => number;
+
+  constructor(private readonly deps: TrackerDeps) {
+    this.now = deps.now ?? Date.now;
+  }
+
+  /** Snapshots the start page; call before the job runs. */
+  begin(page: SnapshotPage): Promise<void> {
+    return this.add(page);
+  }
+
+  /** A page the job switched to: snapshotted the first time it is reached. */
+  visit(page: SnapshotPage): Promise<void> {
+    return this.onlyStart ? Promise.resolve() : this.add(page);
+  }
+
+  /** The job is an unguarded script: later pages are not followed. */
+  startPageOnly(): void {
+    this.onlyStart = true;
+  }
+
+  private async take(page: SnapshotPage): Promise<Set<string> | null | "failed"> {
+    const started = this.now();
+    try {
+      return await this.deps.snapshot(page);
+    } catch {
+      return "failed";
+    } finally {
+      this.elapsed += this.now() - started;
+    }
+  }
+
+  private async add(page: SnapshotPage): Promise<void> {
+    if (this.pages.has(page.id)) return;
+    this.pages.set(page.id, page);
+    const ids = await this.take(page);
+    if (ids === null || ids === "failed") {
+      this.skipped.push({ pageId: page.id, reason: ids === null ? "too-large" : "unreadable" });
+      return;
+    }
+    this.before.set(page.id, ids);
+  }
+
+  /** Snapshots every touched page again and diffs against the first snapshots. */
+  async finish(): Promise<ChangeRecord> {
+    const after = new Map<string, Set<string>>();
+    for (const [id, page] of this.pages) {
+      if (!this.before.has(id)) continue;
+      const ids = await this.take(page);
+      if (ids === null || ids === "failed") {
+        this.skipped.push({ pageId: id, reason: ids === null ? "too-large" : "unreadable" });
+        this.before.delete(id);
+        continue;
+      }
+      after.set(id, ids);
+    }
+    return diffSnapshots(this.before, after, {
+      skipped: this.skipped,
+      elapsedMs: this.elapsed,
+      startPageOnly: this.onlyStart,
+    });
+  }
+}
+
+interface ResponseLike {
+  data?: unknown;
+  error?: string;
+}
+
+/**
+ * Adds the record to a response. A success gains `data.changes`, but only when `data` is an
+ * object (R-X-01); a failure gains one line with the counts and the first ids.
+ */
+export const attachChanges = <T extends ResponseLike>(response: T, record: ChangeRecord): T => {
+  if (response.error !== undefined) {
+    const { created, removed } = record.counts;
+    if (created === 0 && removed === 0) return response;
+    const ids = [...record.created, ...record.removed].slice(0, ERROR_ID_LIMIT).join(", ");
+    return {
+      ...response,
+      error: `${response.error}\nChanges: created ${created}, removed ${removed} (ids: ${ids})`,
+    };
+  }
+  const { data } = response;
+  if (typeof data === "object" && data !== null && !Array.isArray(data)) {
+    return { ...response, data: { ...(data as Record<string, unknown>), changes: record } };
+  }
+  return response;
+};

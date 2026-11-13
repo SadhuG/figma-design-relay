@@ -261,4 +261,44 @@ describe("guardFigma", () => {
     token.cancelled = true;
     expect(node.name).toBe("n");
   });
+  test("setCurrentPageAsync reports the page to the hook before switching", async () => {
+    const order: string[] = [];
+    const page = { id: "0:5", type: "PAGE" };
+    const figma = {
+      async setCurrentPageAsync(p: unknown) {
+        order.push(`switch:${(p as { id: string }).id}`);
+      },
+    };
+    const guarded = guardFigma(
+      figma,
+      { cancelled: false },
+      {
+        onSetCurrentPage: async (p) => {
+          order.push(`hook:${(p as { id: string }).id}`);
+        },
+      }
+    );
+    await guarded.setCurrentPageAsync(page);
+    expect(order).toEqual(["hook:0:5", "switch:0:5"]);
+  });
+
+  test("a failing hook never blocks the page switch", async () => {
+    let switched = false;
+    const figma = {
+      async setCurrentPageAsync() {
+        switched = true;
+      },
+    };
+    const guarded = guardFigma(
+      figma,
+      { cancelled: false },
+      {
+        onSetCurrentPage: async () => {
+          throw new Error("snapshot failed");
+        },
+      }
+    );
+    await guarded.setCurrentPageAsync({ id: "0:5" });
+    expect(switched).toBe(true);
+  });
 });

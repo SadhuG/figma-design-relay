@@ -334,6 +334,7 @@ test("set_node_properties keeps the singleton result for one node", async () => 
     nodeId: "4:1",
     nodeName: "Box 4:1",
     applied: { visible: false },
+    changes: expect.any(Object),
   });
 });
 
@@ -377,7 +378,13 @@ test("layout helpers reach the plugin by request type with transport ids", async
   const b = box("6:2", { parent, x: 50 });
   const response = await dispatch("place_right_of", ["6:1"], { relativeToId: "6:2", gap: 4 });
   expect(response.error).toBeUndefined();
-  expect(response.data).toEqual({ nodeId: "6:1", nodeName: "Box 6:1", x: 64, y: 0 });
+  expect(response.data).toEqual({
+    nodeId: "6:1",
+    nodeName: "Box 6:1",
+    x: 64,
+    y: 0,
+    changes: expect.any(Object),
+  });
   expect([a.x, b.x]).toEqual([64, 50]);
 });
 

@@ -16,7 +16,8 @@ import {
 } from "./layout-check";
 import { assertEditorSupports, type EditorType } from "./capabilities";
 import { EditQueue } from "./edit-queue";
-import { safeCommit, withUndoStep } from "./undo";
+import { safeCommit, isEditingRequest, withUndoStep } from "./undo";
+import { ChangeTracker, attachChanges, snapshotPage } from "./change-record";
 import { retryTransient, uploadImage } from "./retry";
 import {
   attachConnector,
@@ -548,6 +549,38 @@ const editQueue = new EditQueue((requestId, queuePosition) => {
   if (!pluginJobs.running().some((job) => job.requestId === requestId)) return;
   figma.ui.postMessage({ type: "job-progress", jobId: requestId, progress: { queuePosition } });
 });
+
+/** The change tracker of the editing job now running; the edit queue keeps it to one at a time. */
+let activeTracker: ChangeTracker | undefined;
+
+/**
+ * Runs an editing request between a before and an after snapshot of the pages it touches, and
+ * puts the created and removed layers on its response. A failure to snapshot never fails the job.
+ */
+const withChangeRecord = async (
+  request: ServerRequest,
+  run: () => Promise<PluginResponse>
+): Promise<PluginResponse> => {
+  if (!isEditingRequest(request.type)) return run();
+  const tracker = new ChangeTracker({ snapshot: (page) => snapshotPage(page as PageNode) });
+  try {
+    await tracker.begin(figma.currentPage);
+  } catch {
+    return run();
+  }
+  activeTracker = tracker;
+  let response: PluginResponse;
+  try {
+    response = await run();
+  } finally {
+    activeTracker = undefined;
+  }
+  try {
+    return attachChanges(response, await tracker.finish());
+  } catch {
+    return response;
+  }
+};
 
 const handleRequest = async (
   request: ServerRequest,
@@ -2216,7 +2249,9 @@ const handleRequest = async (
             run: (source) =>
               token
                 ? runScript(source, undefined, {
-                    figma: guardFigma(figma, token),
+                    figma: guardFigma(figma, token, {
+                      onSetCurrentPage: (page) => activeTracker?.visit(page as PageNode),
+                    }),
                     relay: {
                       progress: scriptProgress((progress) =>
                         figma.ui.postMessage({
@@ -2228,7 +2263,7 @@ const handleRequest = async (
                       cancelled: () => token.cancelled,
                     },
                   })
-                : runScript(source),
+                : (activeTracker?.startPageOnly(), runScript(source)),
           }
         );
         // Surface failures on the response's `error` channel so the MCP layer
@@ -2809,7 +2844,7 @@ figma.ui.onmessage = async (message) => {
       response = await editQueue.run(request.requestId, request.type, () =>
         withUndoStep(
           request.type,
-          () => handleRequest(request, token),
+          () => withChangeRecord(request, () => handleRequest(request, token)),
           safeCommit(figma.editorType, () => figma.commitUndo())
         )
       );
