@@ -205,10 +205,14 @@ test("fonts, fontsOptional, family and refresh survive the follower hop", async 
       "real"
     );
     await node.sendWithParams("list_fonts", undefined, { family: "int", refresh: true }, "real");
+    await node.sendWithParams("check_layout", ["1:2"], { deep: true, maxFindings: 25 }, "real");
     const script = seen.find((r) => r.type === "run_script");
     expect(script.params).toMatchObject({ code: "1", fonts, fontsOptional: true });
     const listed = seen.find((r) => r.type === "list_fonts");
     expect(listed.params).toMatchObject({ family: "int", refresh: true });
+    const checked = seen.find((r) => r.type === "check_layout");
+    expect(checked.nodeIds).toEqual(["1:2"]);
+    expect(checked.params).toMatchObject({ deep: true, maxFindings: 25 });
   } finally {
     plugin.terminate();
     leader.stop();

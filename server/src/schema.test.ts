@@ -131,6 +131,28 @@ describe("validateRpc list_fonts", () => {
   });
 });
 
+describe("validateRpc check_layout", () => {
+  test("nodeId rides on nodeIds; deep and maxFindings survive; fileKey is dropped", () => {
+    const result = validateRpc("check_layout", ["1:2"], {
+      deep: true,
+      maxFindings: 50,
+      fileKey: "abc",
+    });
+    expect(result.error).toBeNull();
+    expect(result.params).toEqual({ deep: true, maxFindings: 50 });
+  });
+
+  test("accepts no node and no params", () => {
+    expect(validateRpc("check_layout", undefined, {}).error).toBeNull();
+  });
+
+  test("maxFindings is 1 to 200", () => {
+    expect(validateRpc("check_layout", undefined, { maxFindings: 0 }).error).not.toBeNull();
+    expect(validateRpc("check_layout", undefined, { maxFindings: 201 }).error).not.toBeNull();
+    expect(validateRpc("check_layout", undefined, { maxFindings: 200 }).error).toBeNull();
+  });
+});
+
 describe("validateRpc get_code_connect_map", () => {
   test("accepts node ids", () => {
     expect(validateRpc("get_code_connect_map", ["1:2"], {}).error).toBeNull();

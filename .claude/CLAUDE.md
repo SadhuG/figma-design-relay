@@ -64,7 +64,7 @@ server/src/
   dashboard-http.ts guard, headers and file table for the status page
   election.ts   leader election
   schema.ts     Zod input schemas + the RPC validation layer
-  tools.ts      all 66 MCP tool registrations
+  tools.ts      all 67 MCP tool registrations
   fields.ts     the opt-in `fields` filter the JSON read tools apply to their replies
   content.ts    typed MCP content blocks (text + image) for tool results
   assets.ts     writes exported design assets inside the working directory
@@ -97,6 +97,7 @@ plugin/src/
   main/intent.ts            layout intent, reactions, annotations, exports
   main/capabilities.ts      which tool runs in which editor; the dispatcher's up-front gate
   main/fonts.ts             font catalogue, list_fonts, run_script's fonts preload
+  main/layout-check.ts      check_layout: pure rules over a CheckNode snapshot, plus the 5,000-node walker
   main/figjam-serializer.ts stickies, connectors (with endpoints), shapes, code blocks, tables
   main/diagram.ts           render_diagram's payload check, shape/cap mapping, placement,
                             connector attaching and label fonts

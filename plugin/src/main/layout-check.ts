@@ -1,0 +1,509 @@
+/**
+ * `check_layout`: the rules are pure functions over a plain `CheckNode` snapshot, and a walker
+ * builds that snapshot from Figma-shaped nodes passed in, so Bun tests both without Figma.
+ */
+
+export type FindingKind =
+  | "text-overflow"
+  | "overlap"
+  | "outside-clip"
+  | "missing-font"
+  | "mixed-font"
+  | "empty-frame"
+  | "zero-size"
+  | "hidden-exported"
+  | "hardcoded-color";
+
+export interface Finding {
+  nodeId: string;
+  name: string;
+  kind: FindingKind;
+  message: string;
+}
+
+export interface Box {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/** What the rules need to know about one layer. Optional fields are absent when not relevant. */
+export interface CheckNode {
+  id: string;
+  name: string;
+  type: string;
+  visible: boolean;
+  /** Layout box, in the same coordinate space as the siblings' boxes. */
+  box: Box;
+  /** Where the glyphs or strokes actually paint (Figma's absoluteRenderBounds). */
+  renderBox?: Box;
+  clipsContent?: boolean;
+  layoutMode?: string;
+  textAutoResize?: string;
+  /** How many export settings the layer has. */
+  exportSettings?: number;
+  /** Fonts a text layer uses, as `fontKey` strings (family|style). */
+  fontNames?: string[];
+  /** Visible solid fills not bound to a variable, as #RRGGBB. Only read in a deep check. */
+  fills?: string[];
+  /** The layer's fills come from a style or variable. */
+  boundFill?: boolean;
+  /** It has a visible fill or stroke. */
+  painted?: boolean;
+  /** Its children were not all walked (the node limit was hit), so it may not really be empty. */
+  partial?: boolean;
+  children: CheckNode[];
+}
+
+export interface CheckOptions {
+  maxFindings?: number;
+  deep?: boolean;
+  /** `fontKey`s that the font catalogue does not have. */
+  missingFonts?: Set<string>;
+  /** Share of the smaller layer's area two siblings must overlap by to be flagged. */
+  overlapThreshold?: number;
+  /** #RRGGBB to the name of a colour variable that holds it, to name a fix. */
+  colorVariables?: Map<string, string>;
+}
+
+export interface CheckResult {
+  findings: Finding[];
+  total: number;
+  truncated: boolean;
+}
+
+export const DEFAULT_MAX_FINDINGS = 200;
+export const MAX_CHECK_NODES = 5000;
+const DEFAULT_OVERLAP_THRESHOLD = 0.1;
+/** Slack for sub-pixel rounding in Figma's bounds. */
+const TOLERANCE = 1;
+
+export const fontKey = (font: { family: string; style: string }): string =>
+  `${font.family}|${font.style}`;
+
+const fontLabel = (key: string): string => key.replace("|", " / ");
+const px = (n: number): string => `${Math.round(n * 10) / 10} px`;
+const area = (b: Box): number => Math.max(0, b.w) * Math.max(0, b.h);
+
+/** Layers with no paint of their own that legitimately have no size or no children. */
+const STRUCTURAL = new Set(["PAGE", "ROOT"]);
+
+function intersectionArea(a: Box, b: Box): number {
+  const w = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x);
+  const h = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y);
+  return w > 0 && h > 0 ? w * h : 0;
+}
+
+const contains = (outer: Box, inner: Box): boolean =>
+  inner.x >= outer.x - TOLERANCE &&
+  inner.y >= outer.y - TOLERANCE &&
+  inner.x + inner.w <= outer.x + outer.w + TOLERANCE &&
+  inner.y + inner.h <= outer.y + outer.h + TOLERANCE;
+
+function overflowOf(box: Box, render: Box): number {
+  return Math.max(
+    box.x - render.x,
+    box.y - render.y,
+    render.x + render.w - (box.x + box.w),
+    render.y + render.h - (box.y + box.h),
+    0
+  );
+}
+
+function overlappingPairs(
+  kids: CheckNode[],
+  threshold: number
+): { upper: number; lower: number }[] {
+  const entries = kids
+    .map((node, index) => ({ node, index }))
+    .filter(({ node }) => node.visible && area(node.box) > 0)
+    .sort((a, b) => a.node.box.x - b.node.box.x);
+  const pairs: { upper: number; lower: number }[] = [];
+  for (let i = 0; i < entries.length; i++) {
+    const a = entries[i];
+    const aRight = a.node.box.x + a.node.box.w;
+    for (let j = i + 1; j < entries.length && entries[j].node.box.x < aRight; j++) {
+      const b = entries[j];
+      const shared = intersectionArea(a.node.box, b.node.box);
+      if (shared === 0) continue;
+      const areaA = area(a.node.box);
+      const areaB = area(b.node.box);
+      if (shared / Math.min(areaA, areaB) <= threshold) continue;
+      // A smaller layer sitting inside a bigger one is layering (a label on a card), not a clash.
+      const [outer, inner] = areaA >= areaB ? [a.node, b.node] : [b.node, a.node];
+      if (contains(outer.box, inner.box) && area(inner.box) < 0.9 * area(outer.box)) continue;
+      pairs.push({
+        upper: Math.max(a.index, b.index),
+        lower: Math.min(a.index, b.index),
+      });
+    }
+  }
+  return pairs.sort((p, q) => p.upper - q.upper || p.lower - q.lower);
+}
+
+/** Runs every rule over the snapshot. Findings come in tree order; `total` counts all of them. */
+export function checkLayout(root: CheckNode, opts: CheckOptions = {}): CheckResult {
+  const max = opts.maxFindings ?? DEFAULT_MAX_FINDINGS;
+  const threshold = opts.overlapThreshold ?? DEFAULT_OVERLAP_THRESHOLD;
+  const findings: Finding[] = [];
+  let total = 0;
+
+  const add = (node: CheckNode, kind: FindingKind, message: string) => {
+    total++;
+    if (findings.length < max) findings.push({ nodeId: node.id, name: node.name, kind, message });
+  };
+
+  const visit = (node: CheckNode) => {
+    if (!node.visible) {
+      if (node.exportSettings) {
+        add(
+          node,
+          "hidden-exported",
+          `Hidden layer has ${node.exportSettings} export setting${node.exportSettings === 1 ? "" : "s"}, so it is exported while invisible. Show the layer or remove its export settings.`
+        );
+      }
+      return;
+    }
+
+    const structural = STRUCTURAL.has(node.type);
+    if (!structural && node.type !== "LINE" && (node.box.w <= 0 || node.box.h <= 0)) {
+      add(
+        node,
+        "zero-size",
+        `Layer has no ${node.box.w <= 0 ? "width" : "height"}, so it draws nothing. Resize it or delete it.`
+      );
+    }
+
+    if (node.type === "FRAME" && node.children.length === 0 && !node.painted && !node.partial) {
+      add(node, "empty-frame", "Frame is empty and has no fill or stroke. Delete it or fill it.");
+    }
+
+    if (node.type === "TEXT") {
+      if (node.renderBox) {
+        const over = overflowOf(node.box, node.renderBox);
+        const slack = node.textAutoResize === "NONE" ? 0 : TOLERANCE;
+        if (over > slack) {
+          add(
+            node,
+            "text-overflow",
+            `Text overflows its box by ${px(over)}. Set it to auto-height or widen the frame.`
+          );
+        }
+      }
+      const fonts = node.fontNames ?? [];
+      for (const key of fonts) {
+        if (opts.missingFonts?.has(key)) {
+          add(
+            node,
+            "missing-font",
+            `Font ${fontLabel(key)} is not available. Call list_fonts for the styles you can use, then change the font.`
+          );
+        }
+      }
+      const families = new Set(fonts.map((key) => key.split("|")[0]));
+      if (families.size > 1) {
+        add(
+          node,
+          "mixed-font",
+          `Text mixes ${families.size} font families (${[...families].join(", ")}). Pick one family unless the mix is intended.`
+        );
+      }
+    }
+
+    if (opts.deep && node.fills && node.fills.length > 0 && !node.boundFill) {
+      const list = [...new Set(node.fills)];
+      const names = list.map((hex) => opts.colorVariables?.get(hex));
+      const named = list.find((_, i) => names[i]);
+      const fix = named
+        ? `Bind it to the variable "${opts.colorVariables?.get(named)}".`
+        : "Bind it to a colour variable or style.";
+      add(node, "hardcoded-color", `Fill ${list.join(", ")} is hard-coded. ${fix}`);
+    }
+
+    if (node.clipsContent && !structural) {
+      for (const child of node.children) {
+        if (!child.visible || area(child.box) === 0) continue;
+        const cut = overflowOf(node.box, child.box);
+        if (cut > TOLERANCE) {
+          const gone = intersectionArea(node.box, child.box) === 0;
+          add(
+            child,
+            "outside-clip",
+            gone
+              ? `Layer is entirely outside "${node.name}", which clips its content, so it is invisible. Move it inside or turn off Clip content.`
+              : `${px(cut)} of the layer is cut off by "${node.name}", which clips its content. Move it inside or turn off Clip content.`
+          );
+        }
+      }
+    }
+
+    if (node.layoutMode === "NONE") {
+      for (const { upper, lower } of overlappingPairs(node.children, threshold)) {
+        add(
+          node.children[upper],
+          "overlap",
+          `Layer overlaps "${node.children[lower].name}" in a frame without auto layout. Move one of them, or put the frame on auto layout.`
+        );
+      }
+    }
+
+    for (const child of node.children) visit(child);
+  };
+
+  visit(root);
+  return { findings, total, truncated: total > findings.length };
+}
+
+/** Rounds a 0-1 channel to #RRGGBB. */
+const toHex = (c: { r: number; g: number; b: number }): string =>
+  "#" +
+  [c.r, c.g, c.b]
+    .map((v) =>
+      Math.round(Math.min(1, Math.max(0, v)) * 255)
+        .toString(16)
+        .padStart(2, "0")
+    )
+    .join("")
+    .toUpperCase();
+
+const isRgb = (v: unknown): v is { r: number; g: number; b: number } =>
+  typeof v === "object" &&
+  v !== null &&
+  typeof (v as { r?: unknown }).r === "number" &&
+  typeof (v as { g?: unknown }).g === "number" &&
+  typeof (v as { b?: unknown }).b === "number";
+
+/** #RRGGBB to the first colour variable holding it, from each variable's default-mode value. */
+export function colorVariableMap(
+  variables: { name: string; defaultValue: unknown }[]
+): Map<string, string> {
+  const map = new Map<string, string>();
+  for (const v of variables) {
+    if (!isRgb(v.defaultValue)) continue;
+    const hex = toHex(v.defaultValue);
+    if (!map.has(hex)) map.set(hex, v.name);
+  }
+  return map;
+}
+
+/** The slice of a Figma node the walker reads. Real SceneNodes satisfy it. */
+export interface SourceNode {
+  id: string;
+  name: string;
+  type: string;
+  visible?: boolean;
+  x?: number;
+  y?: number;
+  width?: number;
+  height?: number;
+  absoluteBoundingBox?: Box2 | null;
+  absoluteRenderBounds?: Box2 | null;
+  clipsContent?: boolean;
+  layoutMode?: string;
+  textAutoResize?: string;
+  exportSettings?: readonly unknown[];
+  characters?: string;
+  fontName?: unknown;
+  getRangeAllFontName?: (
+    start: number,
+    end: number
+  ) => readonly { family: string; style: string }[];
+  fills?: unknown;
+  fillStyleId?: unknown;
+  strokes?: unknown;
+  boundVariables?: { fills?: unknown } | undefined;
+  children?: readonly SourceNode[];
+}
+
+interface Box2 {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+const fromRect = (r: Box2): Box => ({ x: r.x, y: r.y, w: r.width, h: r.height });
+
+const visiblePaints = (paints: unknown): Record<string, unknown>[] =>
+  Array.isArray(paints)
+    ? paints.filter(
+        (p): p is Record<string, unknown> =>
+          typeof p === "object" && p !== null && (p as { visible?: boolean }).visible !== false
+      )
+    : [];
+
+function fontNamesOf(node: SourceNode): string[] | undefined {
+  if (node.type !== "TEXT") return undefined;
+  try {
+    if (node.characters && node.getRangeAllFontName) {
+      return node.getRangeAllFontName(0, node.characters.length).map(fontKey);
+    }
+    if (typeof node.fontName === "object" && node.fontName !== null) {
+      return [fontKey(node.fontName as { family: string; style: string })];
+    }
+  } catch {
+    // A node that cannot report its fonts is left out of the font rules.
+  }
+  return undefined;
+}
+
+export interface WalkOptions {
+  limit: number;
+  deep: boolean;
+  /** Called once per node; a returned promise is awaited, so the host can yield to Figma. */
+  tick?: () => Promise<void> | undefined;
+}
+
+export interface Snapshot {
+  root: CheckNode;
+  walkedNodes: number;
+  stopped: boolean;
+}
+
+/** Builds the snapshot of `roots`, visiting at most `limit` nodes and never entering hidden ones. */
+export async function walkSnapshot(
+  roots: readonly SourceNode[],
+  opts: WalkOptions
+): Promise<Snapshot> {
+  let walked = 0;
+  let stopped = false;
+
+  const build = async (source: SourceNode): Promise<CheckNode> => {
+    const pending = opts.tick?.();
+    if (pending) await pending;
+    walked++;
+    const visible = source.visible !== false;
+    const rect = source.absoluteBoundingBox;
+    const node: CheckNode = {
+      id: source.id,
+      name: source.name,
+      type: source.type,
+      visible,
+      box: rect
+        ? fromRect(rect)
+        : { x: source.x ?? 0, y: source.y ?? 0, w: source.width ?? 0, h: source.height ?? 0 },
+      children: [],
+    };
+    if (source.exportSettings && source.exportSettings.length > 0) {
+      node.exportSettings = source.exportSettings.length;
+    }
+    if (!visible) return node;
+
+    if (source.absoluteRenderBounds) node.renderBox = fromRect(source.absoluteRenderBounds);
+    if (source.clipsContent !== undefined) node.clipsContent = source.clipsContent;
+    if (source.layoutMode !== undefined) node.layoutMode = source.layoutMode;
+    if (source.textAutoResize !== undefined) node.textAutoResize = source.textAutoResize;
+    const fills = visiblePaints(source.fills);
+    node.painted = fills.length > 0 || visiblePaints(source.strokes).length > 0;
+    const fontNames = fontNamesOf(source);
+    if (fontNames) node.fontNames = fontNames;
+
+    if (opts.deep) {
+      const styled = typeof source.fillStyleId === "string" && source.fillStyleId !== "";
+      const nodeBound =
+        Array.isArray(source.boundVariables?.fills) && source.boundVariables.fills.length > 0;
+      node.boundFill = styled || nodeBound;
+      node.fills = fills
+        .filter((p) => p.type === "SOLID" && isRgb(p.color))
+        .filter((p) => !(p.boundVariables as { color?: unknown } | undefined)?.color)
+        .map((p) => toHex(p.color as { r: number; g: number; b: number }));
+    }
+
+    for (const child of source.children ?? []) {
+      if (walked >= opts.limit) {
+        stopped = true;
+        node.partial = true;
+        break;
+      }
+      node.children.push(await build(child));
+    }
+    return node;
+  };
+
+  const built: CheckNode[] = [];
+  const parent: CheckNode = {
+    id: "",
+    name: "selection",
+    type: "ROOT",
+    visible: true,
+    box: { x: 0, y: 0, w: 0, h: 0 },
+    children: built,
+  };
+  for (const source of roots) {
+    if (walked >= opts.limit) {
+      stopped = true;
+      break;
+    }
+    built.push(await build(source));
+  }
+  return { root: built.length === 1 ? built[0] : parent, walkedNodes: walked, stopped };
+}
+
+export interface LayoutCheckOptions {
+  deep?: boolean;
+  maxFindings?: number;
+  limit?: number;
+  tick?: () => Promise<void> | undefined;
+  fonts: { has: (font: { family: string; style: string }) => Promise<boolean> };
+  colorVariables?: Map<string, string>;
+}
+
+export interface LayoutCheckResult extends CheckResult {
+  walkedNodes: number;
+  /** Present when the walk hit the node limit and the rest of the tree was not checked. */
+  stoppedAt?: number;
+  notes?: string[];
+}
+
+function collectFonts(node: CheckNode, into: Set<string>): void {
+  for (const key of node.fontNames ?? []) into.add(key);
+  for (const child of node.children) collectFonts(child, into);
+}
+
+/** The whole tool: walk, look up which fonts are missing, run the rules. */
+export async function runLayoutCheck(
+  roots: readonly SourceNode[],
+  opts: LayoutCheckOptions
+): Promise<LayoutCheckResult> {
+  const limit = opts.limit ?? MAX_CHECK_NODES;
+  const snapshot = await walkSnapshot(roots, {
+    limit,
+    deep: opts.deep === true,
+    tick: opts.tick,
+  });
+  const notes: string[] = [];
+
+  let missingFonts: Set<string> | undefined;
+  const used = new Set<string>();
+  collectFonts(snapshot.root, used);
+  try {
+    const checked = await Promise.all(
+      [...used].map(async (key) => {
+        const [family, style] = key.split("|");
+        return (await opts.fonts.has({ family, style })) ? null : key;
+      })
+    );
+    missingFonts = new Set(checked.filter((k): k is string => k !== null));
+  } catch (err) {
+    notes.push(
+      `Missing-font check skipped: the font list could not be read (${err instanceof Error ? err.message : String(err)}). Call list_fonts to retry.`
+    );
+  }
+
+  const result = checkLayout(snapshot.root, {
+    maxFindings: opts.maxFindings,
+    deep: opts.deep,
+    missingFonts,
+    colorVariables: opts.colorVariables,
+  });
+  const out: LayoutCheckResult = { ...result, walkedNodes: snapshot.walkedNodes };
+  if (snapshot.stopped) {
+    out.stoppedAt = limit;
+    notes.push(
+      `Stopped after ${limit} nodes; the rest was not checked. Pass a nodeId for a smaller part of the file.`
+    );
+  }
+  if (notes.length > 0) out.notes = notes;
+  return out;
+}

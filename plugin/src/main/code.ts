@@ -4,6 +4,7 @@ import { countNodes, progressReporter, type Countable } from "./read-progress";
 import { addLayersToFrame } from "../html-figma/figma";
 import { runScript } from "./script-runner";
 import { FontCatalogue, listFonts, runScriptWithFonts } from "./fonts";
+import { MAX_CHECK_NODES, colorVariableMap, runLayoutCheck, type SourceNode } from "./layout-check";
 import { assertEditorSupports, type EditorType } from "./capabilities";
 import { safeCommit, withUndoStep } from "./undo";
 import { retryTransient, uploadImage } from "./retry";
@@ -110,6 +111,7 @@ export type RequestType =
   | "get_context_for_code_connect"
   | "whoami"
   | "list_fonts"
+  | "check_layout"
   | "get_libraries"
   | "import_library_asset"
   | "search_design_system"
@@ -2509,6 +2511,56 @@ const handleRequest = async (request: ServerRequest): Promise<PluginResponse> =>
             refresh: request.params?.refresh === true,
           }),
         };
+      case "check_layout": {
+        // A read, so absent from CAPABILITIES: it works in every editor.
+        const nodeId = request.nodeIds?.[0];
+        let roots: (SceneNode | PageNode)[];
+        if (nodeId) {
+          const found = await figma.getNodeByIdAsync(nodeId);
+          if (!found || found.type === "DOCUMENT") throw new Error(`Node not found: ${nodeId}`);
+          roots = [found as SceneNode | PageNode];
+        } else {
+          roots = figma.currentPage.selection.length
+            ? [...figma.currentPage.selection]
+            : [figma.currentPage];
+        }
+        for (const root of roots) if (root.type === "PAGE") await root.loadAsync();
+        const deep = request.params?.deep === true;
+        let colorVariables: Map<string, string> | undefined;
+        if (deep) {
+          const [variables, collections] = await Promise.all([
+            figma.variables.getLocalVariablesAsync("COLOR"),
+            figma.variables.getLocalVariableCollectionsAsync(),
+          ]);
+          const defaultMode = new Map(collections.map((c) => [c.id, c.defaultModeId]));
+          colorVariables = colorVariableMap(
+            variables.map((v) => ({
+              name: v.name,
+              defaultValue: v.valuesByMode[defaultMode.get(v.variableCollectionId) ?? ""],
+            }))
+          );
+        }
+        return {
+          type: request.type,
+          requestId: request.requestId,
+          data: await runLayoutCheck(roots as unknown as SourceNode[], {
+            deep,
+            maxFindings: numberParam(request.params?.maxFindings),
+            fonts: fontCatalogue,
+            colorVariables,
+            tick: progressReporter(
+              Math.min(countNodes(roots as unknown as readonly Countable[]), MAX_CHECK_NODES),
+              (percent) =>
+                figma.ui.postMessage({
+                  type: "read-progress",
+                  requestId: request.requestId,
+                  percent,
+                }),
+              Date.now
+            ),
+          }),
+        };
+      }
       case "whoami":
         // A read, so absent from CAPABILITIES: it works in every editor.
         return {

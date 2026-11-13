@@ -1434,6 +1434,26 @@ export const toolInputSchemas = {
     fileKey: fileKeyField,
   }),
 
+  check_layout: z.object({
+    nodeId: createFigmaNodeIdSchema()
+      .optional()
+      .describe(
+        "The frame, section or page to check. Omit it to check the selection, or the current page when nothing is selected."
+      ),
+    deep: z
+      .boolean()
+      .optional()
+      .describe("Also flag fills that are hard-coded colours instead of variables or styles."),
+    maxFindings: z
+      .number()
+      .int()
+      .min(1)
+      .max(200)
+      .optional()
+      .describe("Most findings to return (default 200); `total` still counts all of them."),
+    fileKey: fileKeyField,
+  }),
+
   get_code_connect_map: z.object({
     nodeIds: z
       .array(createFigmaNodeIdSchema())
@@ -1703,6 +1723,7 @@ const rpcToArgs: Record<
   get_code_connect_suggestions: (nodeIds, params) => ({ nodeIds, ...params }),
   add_code_connect_map: (nodeIds, params) => ({ ...params, nodeId: nodeIds?.[0] }),
   list_fonts: (_nodeIds, params) => ({ ...params }),
+  check_layout: (nodeIds, params) => ({ ...params, nodeId: nodeIds?.[0] }),
   whoami: (_nodeIds, params) => ({ ...params }),
   get_libraries: (_nodeIds, params) => ({ ...params }),
   import_library_asset: (_nodeIds, params) => ({ ...params }),
