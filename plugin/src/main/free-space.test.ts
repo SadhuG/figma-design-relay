@@ -122,6 +122,53 @@ describe("findFreeSpace", () => {
     expect(performance.now() - started).toBeLessThan(200);
     for (const other of occupied) expect(tooClose(placed, other, 200)).toBe(false);
   });
+
+  test("10,000 crowded top-level layers finish quickly and never overlap", () => {
+    // A 100 × 100 grid with gaps far below 200 px: every spot beside a layer is taken, so a
+    // search that tries each one against every layer would make about 2 × 10^8 checks.
+    const occupied: Rect[] = [];
+    for (let i = 0; i < 10_000; i++) {
+      occupied.push(rect((i % 100) * 150, Math.floor(i / 100) * 150, 100, 100));
+    }
+    const near = occupied[5050];
+    for (const options of [
+      { near },
+      { near, prefer: "below" as const },
+      {},
+      { bounds: rect(0, 0, 15_000, 15_000) },
+    ]) {
+      const started = performance.now();
+      const placed = findFreeSpace(occupied, { width: 300, height: 300 }, options);
+      expect(performance.now() - started).toBeLessThan(100);
+      for (const other of occupied) expect(tooClose(placed, other, 200)).toBe(false);
+    }
+  });
+
+  test("10,000 scattered layers: still clear of all of them, near the anchor", () => {
+    let seed = 777;
+    const random = () => {
+      seed = (seed * 1664525 + 1013904223) % 4294967296;
+      return seed / 4294967296;
+    };
+    const occupied: Rect[] = [];
+    for (let i = 0; i < 10_000; i++) {
+      occupied.push(
+        rect(
+          Math.floor(random() * 200_000),
+          Math.floor(random() * 200_000),
+          1 + Math.floor(random() * 800),
+          1 + Math.floor(random() * 800)
+        )
+      );
+    }
+    const near = occupied[0];
+    const started = performance.now();
+    const placed = findFreeSpace(occupied, { width: 400, height: 400 }, { near });
+    expect(performance.now() - started).toBeLessThan(100);
+    for (const other of occupied) expect(tooClose(placed, other, 200)).toBe(false);
+    // A sparse page has room right beside the anchor: the bound does not push the spot away.
+    expect(Math.hypot(placed.x - near.x, placed.y - near.y)).toBeLessThan(5_000);
+  });
 });
 
 /** A fake page tree. */

@@ -32,6 +32,13 @@ export interface FreeSpace extends Rect {
 export const DEFAULT_GAP = 200;
 const EPSILON = 1e-9;
 
+/**
+ * The most spots beside layers one search tries, nearest first. A page of 10,000 top-level layers
+ * offers 20,000; trying each against every layer froze Figma. Past this many, the always-clear
+ * spots past the content's right and bottom edges answer.
+ */
+export const MAX_CANDIDATES = 1000;
+
 interface Candidate {
   x: number;
   y: number;
@@ -44,6 +51,9 @@ interface Candidate {
  * Candidates sit right of and below each occupied box, lined up with its top or left edge, plus the
  * bounds' top-left; a spot counts only when the box, grown by the gap, overlaps nothing.
  * If nothing fits inside `bounds`, the best spot outside it comes back with `fitsInBounds: false`.
+ * Only the MAX_CANDIDATES nearest spots beside layers are tried, each against the layers whose
+ * left edge could reach it, so 10,000 top-level layers take milliseconds; past them, the spots
+ * past the content's right and bottom edges, which are always clear, answer.
  */
 export function findFreeSpace(
   occupied: readonly Rect[],
@@ -86,26 +96,53 @@ export function findFreeSpace(
     return Math.hypot(x - minX, y - minY);
   };
 
-  const candidates: Candidate[] = [];
-  const add = (x: number, y: number, kind: Candidate["kind"]) =>
-    candidates.push({ x, y, kind, distance: distanceTo(x, y) });
-  for (const o of occupied) {
-    add(o.x + o.width + gap, o.y, "right");
-    add(o.x, o.y + o.height + gap, "below");
-  }
-  if (bounds) add(bounds.x, bounds.y, "anchor");
-  // These two always clear everything, so a spot always exists.
-  add(maxRight + gap, minY, "right");
-  add(minX, maxBottom + gap, "below");
-
   const preferred = opts.prefer ?? "right";
   const rank = (kind: Candidate["kind"]) => (kind === preferred ? 0 : 1);
-  candidates.sort(
-    (a, b) => a.distance - b.distance || rank(a.kind) - rank(b.kind) || a.y - b.y || a.x - b.x
-  );
+  const order = (a: Candidate, b: Candidate) =>
+    a.distance - b.distance || rank(a.kind) - rank(b.kind) || a.y - b.y || a.x - b.x;
+  const at = (x: number, y: number, kind: Candidate["kind"]): Candidate => ({
+    x,
+    y,
+    kind,
+    distance: distanceTo(x, y),
+  });
+
+  const besideLayers: Candidate[] = [];
+  for (const o of occupied) {
+    besideLayers.push(at(o.x + o.width + gap, o.y, "right"));
+    besideLayers.push(at(o.x, o.y + o.height + gap, "below"));
+  }
+  besideLayers.sort(order);
+  // Only the nearest spots are tried, so a crowded page stays quick; the ones below always are.
+  const candidates = besideLayers.slice(0, MAX_CANDIDATES);
+  if (bounds) candidates.push(at(bounds.x, bounds.y, "anchor"));
+  // These two always clear everything, so a spot always exists.
+  candidates.push(at(maxRight + gap, minY, "right"));
+  candidates.push(at(minX, maxBottom + gap, "below"));
+  candidates.sort(order);
+
+  // Layers by left edge, so a check looks only at those whose left edge could reach the box.
+  const byX = [...occupied].sort((a, b) => a.x - b.x);
+  let widest = 0;
+  for (const o of byX) widest = Math.max(widest, o.width);
+  /** The first layer in `byX` whose left edge is at or past `x`. */
+  const firstFrom = (x: number): number => {
+    let lo = 0;
+    let hi = byX.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (byX[mid].x < x) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo;
+  };
 
   const clear = (x: number, y: number): boolean => {
-    for (const o of occupied) {
+    // A layer whose left edge is further left than this cannot reach the box, gap included.
+    const from = firstFrom(x - gap - widest - 1);
+    for (let i = from; i < byX.length; i++) {
+      const o = byX[i];
+      if (o.x >= x + width + gap) break;
       if (
         x < o.x + o.width + gap - EPSILON &&
         x + width + gap > o.x + EPSILON &&
