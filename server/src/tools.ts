@@ -6,6 +6,7 @@ import type { Node } from "./node.js";
 import {
   createFrameInput,
   createImageInput,
+  createImageShape,
   createSvgInput,
   processImageInput,
   createPageInput,
@@ -77,7 +78,8 @@ import { findExportedComponents, scoreCandidates } from "./code-connect/suggest.
 import { writeMapping } from "./code-connect/write.js";
 import { layoutDiagram } from "./mermaid/layout.js";
 import { parseMermaid } from "./mermaid/parse.js";
-import { fetchImageBytes, MAX_IMAGE_BYTES } from "./image-fetch.js";
+import { fetchImageBytes } from "./image-fetch.js";
+import { ImageCache, resolveImageSource, type ResolvedImageSource } from "./image-cache.js";
 import { isInsideWorkspace, resolveWorkspacePath } from "./workspace-path.js";
 import { loadSvgSource } from "./svg.js";
 import {
@@ -781,15 +783,23 @@ export function registerTools(
     }
   );
 
+  // Image hashes this process has uploaded, per file. A follower's cache can go stale when the
+  // leader's socket closes; the plugin's `image-missing` answer covers that.
+  const imageCache = new ImageCache();
+  node.onFileClosed?.((closedKey) => imageCache.forgetFile(closedKey));
+
   server.tool(
     "create_image",
-    "Create an image-backed rectangle from a local file path, remote URL, or data URI. You can set its parent, position, size, corner radius, and fit mode. When multiple files are connected, specify fileKey.",
-    createImageInput.shape,
-    async ({ source, fileKey, ...params }): Promise<ToolResult> => {
+    "Create an image-backed rectangle from a local file path, remote URL, or data URI, or fill an existing node with the image via targetNodeId. The same file, URL or data is uploaded once per file per relay session; repeats reuse the upload and return reused: true. You can set its parent, position, size, corner radius, and fit mode. With targetNodeId the image is appended to that node's fills (replaceFills: true replaces them) and parentId, x, y, width, height, name and cornerRadius are refused. When multiple files are connected, specify fileKey.",
+    createImageShape.shape,
+    async (args): Promise<ToolResult> => {
+      const parsed = parseToolInput(createImageInput, args);
+      if (!parsed.success) return parsed.error;
+      const { source, fileKey, ...params } = parsed.data;
       try {
-        const imageBase64 = await loadImageSourceAsBase64(source, process.cwd());
+        const image = await resolveImageSource(source, process.cwd(), imageCache);
         return await renderResponse(() =>
-          node.sendWithParams("create_image", undefined, { ...params, imageBase64 }, fileKey)
+          sendImage(node, imageCache, image, fileKey, params as Record<string, unknown>)
         );
       } catch (err) {
         return {
@@ -1784,30 +1794,59 @@ async function loadLayersJson(
   return root as Record<string, unknown>;
 }
 
-async function loadImageSourceAsBase64(source: string, workspaceRoot: string): Promise<string> {
-  if (/^https?:\/\//i.test(source)) {
-    const bytes = await fetchImageBytes(source);
-    return bytes.toString("base64");
-  }
+const IMAGE_MISSING = "image-missing";
 
-  const dataUrlMatch = source.match(/^data:.*?;base64,(.+)$/);
-  if (dataUrlMatch) {
-    return dataUrlMatch[1];
-  }
+/**
+ * Send create_image, uploading the source at most once per file. A cached hash goes without
+ * bytes; if the plugin says `image-missing` the bytes follow exactly once and the entry is
+ * replaced. A plain upload's result is unchanged; a reused one adds `reused`.
+ */
+async function sendImage(
+  node: Node,
+  cache: ImageCache,
+  image: ResolvedImageSource,
+  fileKey: string | undefined,
+  params: Record<string, unknown>
+): Promise<BridgeResponse> {
+  const scope = fileKey ?? "";
+  const remember = (resp: BridgeResponse, reused?: boolean): BridgeResponse => {
+    const hash = (resp.data as { imageHash?: unknown } | undefined)?.imageHash;
+    if (typeof hash === "string" && hash.length > 0) cache.set(scope, image.key, hash);
+    if (reused === undefined || !resp.data || typeof resp.data !== "object") return resp;
+    return { ...resp, data: { ...(resp.data as object), reused } };
+  };
+  const upload = async (reused?: boolean) =>
+    remember(
+      await node.sendWithParams(
+        "create_image",
+        undefined,
+        { ...params, imageBase64: await image.load() },
+        fileKey
+      ),
+      reused
+    );
 
-  const resolvedPath = await resolveWorkspacePath(workspaceRoot, source, "image source");
-  const info = await stat(resolvedPath);
-  if (!info.isFile()) {
-    throw new Error(`Image source is not a regular file: ${source}`);
+  const cached = cache.get(scope, image.key);
+  if (cached === undefined) return upload();
+
+  // A follower throws the leader's error; a leader returns it. Treat both alike.
+  let resp: BridgeResponse | undefined;
+  let failure: string | undefined;
+  try {
+    resp = await node.sendWithParams(
+      "create_image",
+      undefined,
+      { ...params, imageHash: cached },
+      fileKey
+    );
+    failure = resp.error;
+  } catch (err) {
+    failure = err instanceof Error ? err.message : String(err);
+    if (!failure.includes(IMAGE_MISSING)) throw err;
   }
-  if (info.size > MAX_IMAGE_BYTES) {
-    throw new Error(`Image exceeds ${MAX_IMAGE_BYTES} bytes`);
-  }
-  const bytes = await readFile(resolvedPath);
-  if (bytes.length > MAX_IMAGE_BYTES) {
-    throw new Error(`Image exceeds ${MAX_IMAGE_BYTES} bytes`);
-  }
-  return bytes.toString("base64");
+  if (resp && !failure) return remember(resp, true);
+  if (!failure?.includes(IMAGE_MISSING)) return resp as BridgeResponse;
+  return upload(false);
 }
 
 /**

@@ -788,3 +788,59 @@ describe("cancel_job input", () => {
     expect(validateRpc("cancel_job", undefined, { jobId: "j" }).error).toBeNull();
   });
 });
+
+describe("create_image input", () => {
+  const image = toolInputSchemas.create_image;
+
+  test("accepts a plain source and a target fill", () => {
+    expect(image.safeParse({ source: "a.png" }).success).toBe(true);
+    expect(
+      image.safeParse({
+        source: "a.png",
+        targetNodeId: "1:2",
+        replaceFills: true,
+        scaleMode: "FIT",
+      }).success
+    ).toBe(true);
+  });
+
+  test("targetNodeId refuses parentId/x/y/width/height/name/cornerRadius", () => {
+    const fields = {
+      parentId: "1:1",
+      x: 1,
+      y: 1,
+      width: 5,
+      height: 5,
+      name: "n",
+      cornerRadius: 2,
+    };
+    for (const [key, value] of Object.entries(fields)) {
+      const result = image.safeParse({ source: "a.png", targetNodeId: "1:2", [key]: value });
+      expect(result.success).toBe(false);
+      if (!result.success) expect(result.error.issues[0].message).toContain(key);
+    }
+  });
+
+  test("replaceFills needs targetNodeId", () => {
+    expect(image.safeParse({ source: "a.png", replaceFills: true }).success).toBe(false);
+  });
+
+  test("exactly one of imageBase64 and imageHash", () => {
+    expect(validateRpc("create_image", undefined, {}).error).toContain(
+      "exactly one of imageBase64 and imageHash"
+    );
+    expect(
+      validateRpc("create_image", undefined, { imageBase64: "AA==", imageHash: "abc" }).error
+    ).toContain("exactly one of imageBase64 and imageHash");
+    expect(validateRpc("create_image", undefined, { imageBase64: "AA==" }).error).toBeNull();
+    const hit = validateRpc("create_image", undefined, { imageHash: "abc", targetNodeId: "1:2" });
+    expect(hit.error).toBeNull();
+    expect(hit.params).toEqual({ imageHash: "abc", targetNodeId: "1:2" });
+  });
+
+  test("the wire shape refuses targetNodeId with placement too", () => {
+    expect(
+      validateRpc("create_image", undefined, { imageHash: "abc", targetNodeId: "1:2", x: 3 }).error
+    ).toContain("x");
+  });
+});

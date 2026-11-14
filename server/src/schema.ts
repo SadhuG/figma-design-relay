@@ -834,12 +834,12 @@ export const createShapeInput = createShapeShape
     "LINE shapes require strokeHex (lines have no fill and would be invisible otherwise)"
   );
 
-export const createImageInput = z.object({
+export const createImageShape = z.object({
   source: z
     .string()
     .min(1)
     .describe(
-      "Image source. Accepts a local file path (absolute or relative to the MCP server cwd), an http/https URL, or a data URI."
+      "Image source. Accepts a local file path (absolute or relative to the MCP server cwd), an http/https URL, or a data URI. The same file, URL or data is uploaded to Figma once per file per relay session; repeats reuse the upload."
     ),
   name: z.string().optional().describe("Optional image node name"),
   parentId: createFigmaNodeIdSchema()
@@ -853,8 +853,45 @@ export const createImageInput = z.object({
   scaleMode: imageScaleMode
     .optional()
     .describe("How the image should fit its bounds: FILL (default) or FIT"),
+  targetNodeId: createFigmaNodeIdSchema()
+    .optional()
+    .describe(
+      "Fill this existing node with the image instead of creating a rectangle. The paint is appended to the node's fills. Cannot be combined with parentId, x, y, width, height, name or cornerRadius. Returns the node's id, type and name plus imageHash."
+    ),
+  replaceFills: z
+    .boolean()
+    .optional()
+    .describe(
+      "With targetNodeId: replace all of the node's fills with the image instead of appending. Required when the node has mixed fills (for example text with several colors)."
+    ),
   fileKey: fileKeyField,
 });
+
+const TARGET_CONFLICTS = ["parentId", "x", "y", "width", "height", "name", "cornerRadius"] as const;
+
+/** `targetNodeId` fills an existing node, so every field that places or styles a new one is refused. */
+function refineImageTarget(
+  value: Partial<
+    Record<(typeof TARGET_CONFLICTS)[number] | "targetNodeId" | "replaceFills", unknown>
+  >,
+  ctx: z.RefinementCtx
+): void {
+  if (value.targetNodeId === undefined) {
+    if (value.replaceFills !== undefined) {
+      ctx.addIssue({ code: "custom", message: "replaceFills needs targetNodeId" });
+    }
+    return;
+  }
+  const clashes = TARGET_CONFLICTS.filter((key) => value[key] !== undefined);
+  if (clashes.length > 0) {
+    ctx.addIssue({
+      code: "custom",
+      message: `targetNodeId fills an existing node, so it can't be combined with ${clashes.join(", ")}`,
+    });
+  }
+}
+
+export const createImageInput = createImageShape.superRefine(refineImageTarget);
 
 export const createSvgInput = z.object({
   source: z
@@ -1676,12 +1713,31 @@ type ToolName = keyof typeof toolInputSchemas;
  * path against the advertised `createImageInput` (which requires `source`)
  * rejected every follower create_image call with a 400 (#35).
  */
-const createImageRpcInput = createImageInput.omit({ source: true, fileKey: true }).extend({
-  imageBase64: z
-    .string()
-    .min(1)
-    .describe("Base64-encoded image bytes, resolved from `source` by the tool handler"),
-});
+const createImageRpcInput = createImageShape
+  .omit({ source: true, fileKey: true })
+  .extend({
+    imageBase64: z
+      .string()
+      .min(1)
+      .optional()
+      .describe("Base64-encoded image bytes, resolved from `source` by the tool handler"),
+    imageHash: z
+      .string()
+      .min(1)
+      .optional()
+      .describe(
+        "Hash of an image the plugin already uploaded for this file, sent instead of bytes"
+      ),
+  })
+  .superRefine((value, ctx) => {
+    if ((value.imageBase64 === undefined) === (value.imageHash === undefined)) {
+      ctx.addIssue({
+        code: "custom",
+        message: "create_image needs exactly one of imageBase64 and imageHash",
+      });
+    }
+    refineImageTarget(value, ctx);
+  });
 
 const createSvgRpcInput = createSvgInput.omit({ source: true, fileKey: true }).extend({
   svgText: z

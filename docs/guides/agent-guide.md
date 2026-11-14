@@ -87,7 +87,9 @@ Every tip carries a mark:
 - **Upload each photo once.** Put uploads in an `_assets` frame, then copy the image hash onto
   other nodes by name from a script (`{ type: 'IMAGE', imageHash, scaleMode: 'FILL' }`). Keep
   imported photos in that library frame and reuse them rather than importing the same photo
-  again. A per-file cache and a fill-an-existing-node option are planned. _still needed_
+  again. `create_image` now does the first part for you: the same file, URL or data is uploaded
+  once per file per relay session (the result says `reused: true`), and `targetNodeId` fills an
+  existing layer with the image instead of creating a rectangle.
 - **Resize large photos before upload.** An "Image is too large" error means over about
   4096 px on a side; the error says to resize and call `create_image` again (_fixed in v0.12.0_,
   for the message). Call `process_image` with `maxSidePx: 4096` and `output.path`, then pass that

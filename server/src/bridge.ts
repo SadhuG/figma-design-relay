@@ -269,6 +269,8 @@ export class Bridge {
   private readonly idTag = randomBytes(2).toString("hex");
   private pingTimer: ReturnType<typeof setInterval> | null = null;
   private followerCount = 0;
+  /** Told when a file's live socket is gone for good, so caches keyed on the file can let go. */
+  onFileClosed?: (fileKey: string) => void;
 
   constructor(
     private activity: ActivityLog = new ActivityLog(),
@@ -287,6 +289,7 @@ export class Bridge {
         if (!entry.isAlive) {
           entry.ws.terminate();
           this.connections.delete(fileKey);
+          this.onFileClosed?.(fileKey);
           console.error(`Plugin dead (no pong): ${entry.fileName} (${fileKey})`);
           continue;
         }
@@ -477,6 +480,7 @@ export class Bridge {
       const current = this.connections.get(fileKey);
       if (current?.ws === ws) {
         this.connections.delete(fileKey);
+        this.onFileClosed?.(fileKey);
         console.error(`Plugin disconnected: ${fileName} (${fileKey})`);
       }
       this.rejectPendingForSocket(ws, `Plugin disconnected: ${fileName} (${fileKey})`);
@@ -487,6 +491,7 @@ export class Bridge {
       const current = this.connections.get(fileKey);
       if (current?.ws === ws) {
         this.connections.delete(fileKey);
+        this.onFileClosed?.(fileKey);
       }
       this.rejectPendingForSocket(ws, `Plugin connection error (${fileName}): ${err.message}`);
     });

@@ -14,6 +14,7 @@ export class Node {
   private leader: Leader | null = null;
   private follower: Follower;
   private agentName: string | undefined;
+  private fileClosedListeners: Array<(fileKey: string) => void> = [];
 
   constructor(private port: number) {
     this.follower = new Follower(`http://${LOOPBACK_HOST}:${port}`);
@@ -55,6 +56,14 @@ export class Node {
     return this.follower.sendWithParams(requestType, nodeIds, params, fileKey, this.agentName);
   }
 
+  /**
+   * Call `listener` when a file's plugin socket closes. Only a leader holds the sockets, so a
+   * follower never calls it; whatever it guards must tolerate that.
+   */
+  onFileClosed(listener: (fileKey: string) => void): void {
+    this.fileClosedListeners.push(listener);
+  }
+
   /** The MCP client's name from `initialize`; every later request carries it to the plugin. */
   setAgentName(raw: unknown): void {
     this.agentName = cleanAgentName(raw);
@@ -79,6 +88,9 @@ export class Node {
       throw err;
     }
 
+    leader.getBridge().onFileClosed = (fileKey) => {
+      for (const listener of this.fileClosedListeners) listener(fileKey);
+    };
     this.leader = leader;
     this._role = Role.Leader;
     console.error("Became LEADER");
