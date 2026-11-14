@@ -1,6 +1,6 @@
 // getBoundingClientRectPseudo (browser/dom-utils.ts) against a fake DOM: bun has none.
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
-import { getBoundingClientRectPseudo } from "./browser/dom-utils";
+import { getBoundingClientRectPseudo, withPseudoMeasuring } from "./browser/dom-utils";
 import { context, setContext } from "./browser/utils";
 
 const saved = { window: context.window, document: context.document };
@@ -59,12 +59,24 @@ let seen: {
   text: string;
   index: number;
   marked: boolean;
+  mark: string | null;
   rules: string[];
   styleFont?: string;
 } | null;
 let measure: (copy: FakeNode) => DOMRect;
 
 const head = new FakeNode("head");
+/** How many style elements were ever added to the head. */
+let sheetsAdded = 0;
+const appendToHead = head.appendChild.bind(head);
+head.appendChild = (child: FakeNode) => {
+  sheetsAdded += 1;
+  return appendToHead(child);
+};
+
+/** The one rule that switches the real pseudo-element off while its copy is measured. */
+const MEASURE_RULE =
+  '[data-relay-measure="before"]::before, [data-relay-measure="after"]::after { content: none !important; }';
 const fakeDocument = {
   head,
   documentElement: new FakeNode("html"),
@@ -77,6 +89,7 @@ const fakeDocument = {
           text: node.textContent,
           index: parent.children.indexOf(node),
           marked: [...parent.attributes.keys()].some((name) => name.startsWith("data-relay")),
+          mark: parent.getAttribute("data-relay-measure"),
           rules: head.children.map((style) => style.textContent),
           // Browsers accept a property's CSS name on `style`, as the copy loop uses it.
           styleFont: node.style["font-weight"],
@@ -126,6 +139,7 @@ afterAll(() => {
 });
 beforeEach(() => {
   seen = null;
+  sheetsAdded = 0;
   measure = () => rect(8, 4, 45, 17);
 });
 
@@ -141,10 +155,8 @@ describe("getBoundingClientRectPseudo", () => {
     expect(seen!.index).toBe(0);
     expect(seen!.styleFont).toBe("700");
     expect(seen!.marked).toBe(true);
-    expect(seen!.rules).toHaveLength(1);
-    expect(seen!.rules[0]).toMatch(
-      /^\[data-relay-measure="[^"]+"\]::before\s*\{\s*content:\s*none\s*!important;?\s*\}$/
-    );
+    expect(seen!.mark).toBe("before");
+    expect(seen!.rules).toEqual([MEASURE_RULE]);
   });
 
   test("::after is measured last", () => {
@@ -152,7 +164,8 @@ describe("getBoundingClientRectPseudo", () => {
     getBoundingClientRectPseudo(asElement(el), "after", pseudoStyle("'!'"));
     expect(seen!.text).toBe("!");
     expect(seen!.index).toBe(1);
-    expect(seen!.rules[0]).toContain("::after");
+    expect(seen!.mark).toBe("after");
+    expect(seen!.rules).toEqual([MEASURE_RULE]);
   });
 
   test("the page is restored afterwards: no copy, no mark, no style", () => {
@@ -182,5 +195,39 @@ describe("getBoundingClientRectPseudo", () => {
     const result = getBoundingClientRectPseudo(asElement(el), "before", pseudoStyle("counter(n)"));
     expect(seen!.text).toBe("");
     expect(result.width).toBe(45);
+  });
+});
+
+describe("withPseudoMeasuring", () => {
+  test("one stylesheet serves a whole run; each measurement only toggles the mark", () => {
+    const els = [badge(), badge(), badge()];
+    const marks: Array<string | null> = [];
+    const result = withPseudoMeasuring(() => {
+      for (const el of els) {
+        getBoundingClientRectPseudo(asElement(el), "before", pseudoStyle('"A"'));
+        marks.push(seen!.mark);
+        expect(seen!.rules).toEqual([MEASURE_RULE]);
+        getBoundingClientRectPseudo(asElement(el), "after", pseudoStyle('"B"'));
+        marks.push(seen!.mark);
+        // Between measurements the element carries no mark.
+        expect(el.hasAttribute("data-relay-measure")).toBe(false);
+      }
+      expect(head.children).toHaveLength(1);
+      return "done";
+    });
+    expect(result).toBe("done");
+    expect(sheetsAdded).toBe(1);
+    expect(marks).toEqual(["before", "after", "before", "after", "before", "after"]);
+    expect(head.children).toEqual([]);
+  });
+
+  test("the stylesheet is removed when the run throws", () => {
+    expect(() =>
+      withPseudoMeasuring(() => {
+        getBoundingClientRectPseudo(asElement(badge()), "before", pseudoStyle('"A"'));
+        throw new Error("export failed");
+      })
+    ).toThrow("export failed");
+    expect(head.children).toEqual([]);
   });
 });

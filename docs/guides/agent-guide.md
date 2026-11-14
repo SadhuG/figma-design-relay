@@ -203,7 +203,11 @@ import into real Figma is _pending the v0.15.0 live check_; items that depend on
    from other origins.
 2. Run `await htmlFigma.htmlToFigmaAsync('body')`, or a narrower selector such as `'#main'`. It
    embeds the page's images when the page may fetch them (same origin, or allowed by CORS);
-   the rest keep their address, and the relay loads them during the import.
+   the rest keep their address, and the relay loads them during the import. The export
+   rewrites the page's SVG `<use>` elements in place, so export from a tab you will reload.
+   On a page whose Content Security Policy blocks inline styles, `::before`/`::after` boxes
+   land in the wrong place; create the Playwright context with `bypassCSP: true` for such
+   pages.
 3. Save the result as a JSON file inside the working directory (the folder the agent session
    started in). `source` is read relative to it. The file may be up to 80 MB, of which at most
    16 MB may be layers rather than embedded images; the serializer stops embedding once the

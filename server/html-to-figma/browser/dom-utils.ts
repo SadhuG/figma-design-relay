@@ -73,28 +73,60 @@ export function getBoundingClientRectPseudo(
 
   // relay: upstream measured an empty copy beside the real pseudo-element, so the box came out
   // as the padding alone, after the real one. The copy now holds the pseudo-element's text, and
-  // the real one is switched off while it is measured, so the copy renders where it did. The
-  // page is restored whatever happens.
+  // the real one is switched off while it is measured (the mark matches the run's stylesheet),
+  // so the copy renders where it did. The page is restored whatever happens.
   copy.textContent = pseudoContentText(style.content);
-  const mark = `${++pseudoMeasureCount}`;
-  const off = doc.createElement("style");
-  off.textContent = `[${PSEUDO_MEASURE_ATTRIBUTE}="${mark}"]::${pseudo} { content: none !important; }`;
-  const host = doc.head ?? doc.documentElement;
+  // Outside an export run (a direct call), the stylesheet lives for this one measurement.
+  const own = measureSheet === null;
+  if (own) addMeasureSheet();
   try {
-    host.appendChild(off);
-    el.setAttribute(PSEUDO_MEASURE_ATTRIBUTE, mark);
+    el.setAttribute(PSEUDO_MEASURE_ATTRIBUTE, pseudo);
     pseudo === "after" ? el.append(copy) : el.prepend(copy);
     return copy.getBoundingClientRect();
   } finally {
     if (copy.parentNode === el) el.removeChild(copy);
     el.removeAttribute(PSEUDO_MEASURE_ATTRIBUTE);
-    if (off.parentNode === host) host.removeChild(off);
+    if (own) removeMeasureSheet();
   }
 }
 
-// relay: marks the element whose pseudo-element is being measured
+// relay: marks the element whose pseudo-element is being measured, with "before" or "after"
 const PSEUDO_MEASURE_ATTRIBUTE = "data-relay-measure";
-let pseudoMeasureCount = 0;
+// relay: switches off the real pseudo-element of the marked element. One stylesheet per export
+// run: adding and removing a stylesheet restyles the whole page, so doing it per pseudo-element
+// was slow on big pages; toggling an attribute restyles only that element. A page whose CSP
+// blocks inline styles ignores it, and the box comes out where upstream measured it.
+const MEASURE_RULE = `[${PSEUDO_MEASURE_ATTRIBUTE}="before"]::before, [${PSEUDO_MEASURE_ATTRIBUTE}="after"]::after { content: none !important; }`;
+let measureSheet: { style: Element; host: Element } | null = null;
+
+function addMeasureSheet(): void {
+  const doc = context.document;
+  const style = doc.createElement("style");
+  style.textContent = MEASURE_RULE;
+  const host = doc.head ?? doc.documentElement;
+  host.appendChild(style);
+  measureSheet = { style, host };
+}
+
+function removeMeasureSheet(): void {
+  const sheet = measureSheet;
+  measureSheet = null;
+  if (sheet && sheet.style.parentNode === sheet.host) sheet.host.removeChild(sheet.style);
+}
+
+/**
+ * relay: runs one export with the pseudo-element measuring stylesheet in place, removing it
+ * afterwards whatever happens.
+ */
+export function withPseudoMeasuring<T>(run: () => T): T {
+  if (measureSheet !== null) return run();
+  addMeasureSheet();
+  try {
+    return run();
+  } finally {
+    removeMeasureSheet();
+  }
+}
 
 export function getDirectionMostOfElements(
   direction: "left" | "right" | "top" | "bottom",

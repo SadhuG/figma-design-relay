@@ -42,10 +42,11 @@ modules and their tests, `tsconfig.json`) are the relay's own. In summary:
 - `browser/dom-utils.ts`: `getBoundingClientRectPseudo` creates its measuring span
   through `context.document`, like the rest of the module, so `setContext` applies. The span
   holds the pseudo-element's text (`pseudo-content.ts` reads it from the computed `content`),
-  and the real pseudo-element is switched off with a temporary `<style>` rule and a
-  `data-relay-measure` attribute while the span is measured, so the box lands where the
-  pseudo-element renders instead of as an empty span after it. The page is restored in a
-  `finally`.
+  and the real pseudo-element is switched off while the span is measured, so the box lands
+  where the pseudo-element renders instead of as an empty span after it. `htmlToFigma` adds one
+  `<style>` rule for the whole export (`withPseudoMeasuring`), and each measurement only sets
+  `data-relay-measure="before"` or `"after"` on its element; the attribute, the span and the
+  rule are removed in `finally` blocks.
 - `browser/text-to-figma.ts`: text layers carry `fontWeight` (`font-weight.ts`).
 - `browser/element-to-figma.ts`: SVG markup goes through `svgColours`.
 - All files are reformatted by the repository's Prettier config.
@@ -66,7 +67,15 @@ modules and their tests, `tsconfig.json`) are the relay's own. In summary:
   `counter()`, `attr()`, quotes and images add no width, so such a box comes out narrower than
   the browser draws it.
 - **Inlined images:** each url gets 10 s (request and body together), six urls are
-  fetched at once, and an image over 5 MB keeps its url.
+  fetched at once, an image over 5 MB keeps its url, and once the inlined images would pass
+  48 MB in all the rest keep their urls.
+- **A page whose Content Security Policy blocks inline styles** ignores the measuring
+  `<style>` rule, so each `::before`/`::after` box comes out where upstream measured it: an
+  empty span placed after the real pseudo-element. For such a page, export from Playwright with
+  `bypassCSP: true` on the browser context.
+- **`<use>` elements are rewritten in the live page:** `htmlToFigma` replaces each SVG `<use>`
+  with its symbol's markup before it reads the page (upstream behaviour), and does not put
+  them back. Export from a tab you will reload afterwards.
 
 MIT License
 

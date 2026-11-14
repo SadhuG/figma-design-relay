@@ -3,7 +3,7 @@ import { LayerNode, MetaLayerNode, PlainLayerNode, WithMeta } from "../types";
 import { addConstraintToLayer } from "./add-constraints";
 import { context } from "./utils";
 import { traverse, traverseMap } from "../utils";
-import { ElemTypes, isElemType } from "./dom-utils";
+import { ElemTypes, isElemType, withPseudoMeasuring } from "./dom-utils";
 // relay: the relay's patches
 import { paintOrder } from "../paint-order";
 import {
@@ -153,7 +153,8 @@ export function htmlToFigma(selector: HTMLElement | string = "body") {
   //     },
   //     [] as Element[]
   // );
-  const data = mapDOM(el);
+  // relay: one measuring stylesheet for the whole run, removed afterwards
+  const data = withPseudoMeasuring(() => mapDOM(el));
 
   return data ? data : [];
 }
