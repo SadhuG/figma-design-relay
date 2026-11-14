@@ -178,13 +178,14 @@ export class Leader {
     this.followers.touch(instance, true);
     this.publishFollowerCount();
     const origin: CallOrigin = { kind: "follower", instance };
-    let body = "";
+    // Decode once at the end: a chunk can end inside a multi-byte character.
+    const chunks: Buffer[] = [];
     req.on("data", (chunk: Buffer) => {
-      body += chunk.toString();
+      chunks.push(chunk);
     });
     req.on("end", async () => {
       try {
-        const rpcReq: RPCRequest = JSON.parse(body);
+        const rpcReq: RPCRequest = JSON.parse(Buffer.concat(chunks).toString("utf8"));
 
         // list_files answers before validation so every reply carries `serverVersion`, which a
         // follower reads to spot an older leader. The other LOCAL_TOOLS (get_job, cancel_job)
