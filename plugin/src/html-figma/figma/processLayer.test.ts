@@ -37,3 +37,44 @@ test("normalizes image bytes before assigning Figma fills", async () => {
   );
   expect(fills).toEqual([{ type: "IMAGE", scaleMode: "FILL", imageHash: "image-hash" }]);
 });
+
+test("FRAME image fill uploads", async () => {
+  let fills: unknown;
+  const frame = {
+    resize() {},
+    set fills(value: any) {
+      if (value.some((paint: any) => paint.type === "IMAGE" && (!paint.imageHash || paint.url)))
+        throw new Error("Invalid image paint");
+      fills = structuredClone(value);
+    },
+  };
+  globalThis.figma = {
+    createFrame: () => frame,
+    base64Decode: () => new Uint8Array([4, 5]),
+    createImage: (bytes: Uint8Array) => {
+      expect(Array.from(bytes)).toEqual([4, 5]);
+      return { hash: "frame-hash" };
+    },
+  } as any;
+  const background = { type: "SOLID", color: { r: 0, g: 0, b: 0 } };
+  await processLayer(
+    {
+      type: "FRAME",
+      x: 0,
+      y: 0,
+      width: 10,
+      height: 10,
+      fills: [
+        background,
+        { type: "IMAGE", scaleMode: "FILL", imageHash: null, bytesBase64: "BAU=" },
+        { type: "IMAGE", scaleMode: "FIT", imageHash: null, url: "https://x.example/gone.png" },
+      ] as any,
+    },
+    null,
+    { appendChild() {} } as any
+  );
+  expect(fills).toEqual([
+    background,
+    { type: "IMAGE", scaleMode: "FILL", imageHash: "frame-hash" },
+  ]);
+});

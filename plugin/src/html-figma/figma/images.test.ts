@@ -26,3 +26,56 @@ test("tallies image upload retries across a layer's fills", async () => {
   expect(tally.imageRetries).toBe(1);
   expect(layer.fills.map((f: any) => f.imageHash).sort()).toEqual(["h2", "h3"]);
 });
+
+test("bytesBase64 decodes", async () => {
+  const decoded: string[] = [];
+  globalThis.figma = {
+    base64Decode: (text: string) => {
+      decoded.push(text);
+      return new Uint8Array([7, 8, 9]);
+    },
+    createImage: (bytes: Uint8Array) => {
+      expect(Array.from(bytes)).toEqual([7, 8, 9]);
+      return { hash: "decoded-hash" };
+    },
+  } as any;
+  const layer = {
+    fills: [{ type: "IMAGE", scaleMode: "FILL", imageHash: null, bytesBase64: "BwgJ" }],
+  } as any;
+  await processImages(layer);
+  expect(decoded).toEqual(["BwgJ"]);
+  expect(layer.fills).toEqual([{ type: "IMAGE", scaleMode: "FILL", imageHash: "decoded-hash" }]);
+});
+
+test("fill without bytes or hash is dropped and other fills stay", async () => {
+  globalThis.figma = {
+    createImage: () => {
+      throw new Error("no upload expected");
+    },
+  } as any;
+  const solid = { type: "SOLID", color: { r: 1, g: 1, b: 1 } };
+  const layer = {
+    fills: [
+      solid,
+      { type: "IMAGE", url: "https://x.example/a.png", scaleMode: "FILL", imageHash: null },
+      { type: "IMAGE", scaleMode: "FILL", imageHash: "kept" },
+    ],
+  } as any;
+  const tally = { imageRetries: 0, imagesDropped: 0 };
+  await processImages(layer, tally);
+  expect(layer.fills).toEqual([solid, { type: "IMAGE", scaleMode: "FILL", imageHash: "kept" }]);
+  expect(tally.imagesDropped).toBe(1);
+});
+
+test("a fill whose upload fails is dropped and counted", async () => {
+  globalThis.figma = {
+    createImage: () => {
+      throw new Error("Image is invalid");
+    },
+  } as any;
+  const layer = { fills: [{ type: "IMAGE", intArr: [1], imageHash: null }] } as any;
+  const tally = { imageRetries: 0 };
+  await processImages(layer, tally);
+  expect(layer.fills).toEqual([]);
+  expect((tally as any).imagesDropped).toBe(1);
+});

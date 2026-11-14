@@ -65,9 +65,8 @@ export const processLayer = async (
     throw Error(`${layer.type} not implemented`);
   }
 
-  if (layer.type === "RECTANGLE") {
-    await processImages(layer as RectangleNode, tally);
-  }
+  // Any layer's fills can hold images (an <img> becomes a FRAME). Local edit to vendored code.
+  await processImages(layer, tally);
 
   if (SIMPLE_TYPES.includes(layer.type as string)) {
     parentFrame.appendChild(processDefaultElement(layer, node));
