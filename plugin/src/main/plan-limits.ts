@@ -7,6 +7,8 @@
 
 export interface PlanLimitValues {
   variableModesPerCollection?: number;
+  /** When the limit was learned (ISO time). Absent on a limit stored before this field existed. */
+  learnedAt?: string;
 }
 
 /** The two `figma.clientStorage` calls this module uses; injected so tests need no Figma. */
@@ -19,11 +21,30 @@ export interface PlanLimitsDeps {
   /** The lasting file key, read at each call: a second window re-keys. */
   fileKey: () => string;
   storage?: LimitStorage;
+  /** The clock for `learnedAt`; tests pass a fixed one. */
+  now?: () => Date;
 }
 
 const MODES = /Limited to (\d+) modes? only/;
 
 export const planLimitsKey = (fileKey: string): string => `planLimits:${fileKey}`;
+
+/** A plan limit is a whole number of 1 or more; anything else was not a real refusal. */
+const isLimit = (value: unknown): value is number =>
+  typeof value === "number" && Number.isSafeInteger(value) && value >= 1;
+
+/**
+ * A stored value read back: `{ variableModesPerCollection, learnedAt? }`. A value stored before
+ * `learnedAt` existed has none, and still loads. Anything malformed reads as nothing learned.
+ */
+const fromStored = (stored: unknown): PlanLimitValues | undefined => {
+  if (!stored || typeof stored !== "object") return undefined;
+  const { variableModesPerCollection: modes, learnedAt } = stored as Record<string, unknown>;
+  if (!isLimit(modes)) return undefined;
+  return typeof learnedAt === "string"
+    ? { variableModesPerCollection: modes, learnedAt }
+    : { variableModesPerCollection: modes };
+};
 
 export class PlanLimits {
   private readonly cache = new Map<string, PlanLimitValues>();
@@ -38,12 +59,9 @@ export class PlanLimits {
     this.loaded.add(key);
     if (!this.deps.storage) return;
     try {
-      const stored = await this.deps.storage.getAsync(planLimitsKey(key));
-      const modes = (stored as PlanLimitValues | undefined)?.variableModesPerCollection;
+      const stored = fromStored(await this.deps.storage.getAsync(planLimitsKey(key)));
       // A limit learned while the read was pending is newer than what was stored.
-      if (typeof modes === "number" && modes > 0 && !this.cache.has(key)) {
-        this.cache.set(key, { variableModesPerCollection: modes });
-      }
+      if (stored && !this.cache.has(key)) this.cache.set(key, stored);
     } catch (error) {
       console.error("Could not load plan limits:", error);
     }
@@ -54,9 +72,11 @@ export class PlanLimits {
     const m = message.match(MODES);
     if (!m) return false;
     const n = Number(m[1]);
+    if (!isLimit(n)) return false;
     const key = this.deps.fileKey();
     if (this.cache.get(key)?.variableModesPerCollection === n) return false;
-    this.cache.set(key, { variableModesPerCollection: n });
+    const now = (this.deps.now ?? (() => new Date()))();
+    this.cache.set(key, { variableModesPerCollection: n, learnedAt: now.toISOString() });
     this.save();
     return true;
   }
@@ -80,7 +100,10 @@ export class PlanLimits {
   }
 }
 
-/** Adds `limits` to a whoami result once something is learned; otherwise returns it untouched. */
+/**
+ * Adds `limits` to a whoami result once something is learned, with `learnedAt` when it is known;
+ * otherwise returns the result untouched.
+ */
 export function withLimits<T extends object>(
   result: T,
   known: PlanLimitValues

@@ -2413,5 +2413,7 @@ test("a run_script refused with 'Limited to 1 modes only' teaches whoami the lim
   expect(answer.data.limits).toEqual({
     variableModesPerCollection: 1,
     learnedFrom: "a Figma refusal",
+    learnedAt: expect.any(String),
   });
+  expect(Number.isNaN(Date.parse(answer.data.limits.learnedAt))).toBe(false);
 });
