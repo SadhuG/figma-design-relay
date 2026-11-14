@@ -1,0 +1,237 @@
+import { describe, expect, test } from "bun:test";
+import {
+  MANUAL,
+  PREFIX,
+  awaitKindScript,
+  cleanupScript,
+  formatLine,
+  framesScript,
+  guardApisScript,
+  guardBasicsScript,
+  guardedInspectScript,
+  heldNamespaceScript,
+  hungScript,
+  isFinished,
+  listNamesScript,
+  manualChecklist,
+  maxPerWindow,
+  median,
+  namesInOrder,
+  normalizeResult,
+  oneFrameScript,
+  overheadScript,
+  overheadVerdict,
+  parseArgs,
+  progressScript,
+  redeclareScript,
+  runsInOrder,
+  selectScenarios,
+  silentScript,
+  sleepScript,
+  syncLoopScript,
+  unguardedScript,
+} from "../.smoke/jobs-live-lib.mjs";
+
+describe("parseArgs", () => {
+  test("reads every flag", () => {
+    const a = parseArgs([
+      "--port",
+      "1995",
+      "--follower",
+      "--baseline",
+      "1994",
+      "--file",
+      "abc",
+      "--only",
+      "a,b",
+      "--slow",
+      "--wait-ms",
+      "20000",
+      "--manual",
+      "x",
+    ]);
+    expect(a).toMatchObject({
+      port: "1995",
+      follower: true,
+      baseline: "1994",
+      file: "abc",
+      only: ["a", "b"],
+      slow: true,
+      waitMs: 20000,
+      manual: ["x"],
+    });
+  });
+
+  test("uses the default port, and requires one otherwise", () => {
+    expect(parseArgs([], { port: "1996" }).port).toBe("1996");
+    expect(() => parseArgs([])).toThrow("--port is required");
+  });
+
+  test("rejects bad values", () => {
+    expect(() => parseArgs(["--port"])).toThrow("needs a value");
+    expect(() => parseArgs(["--port", "nope"])).toThrow("port number");
+    expect(() => parseArgs(["--port", "1995", "--wait-ms", "5000"])).toThrow("10000 to 170000");
+    expect(() => parseArgs(["--port", "1995", "--bogus"])).toThrow("unknown argument");
+    expect(() => parseArgs(["--port", "1995", "--baseline", "1995"])).toThrow("different port");
+  });
+
+  test("--help and --list need no port", () => {
+    expect(parseArgs(["--help"]).help).toBe(true);
+    expect(parseArgs(["--list"]).list).toBe(true);
+  });
+});
+
+describe("statistics", () => {
+  test("median of odd, even and empty lists", () => {
+    expect(median([5, 1, 3])).toBe(3);
+    expect(median([4, 1, 3, 2])).toBe(2.5);
+    expect(median([])).toBeNaN();
+  });
+
+  test("maxPerWindow counts the busiest second", () => {
+    expect(maxPerWindow([0, 200, 400, 600, 800, 1000])).toBe(5);
+    expect(maxPerWindow([0, 1000, 2000])).toBe(1);
+    expect(maxPerWindow([900, 0, 100, 200, 300, 400])).toBe(6);
+    expect(maxPerWindow([])).toBe(0);
+  });
+
+  test("runsInOrder rejects overlap and accepts touching runs", () => {
+    expect(
+      runsInOrder([
+        { start: 10, end: 20 },
+        { start: 0, end: 10 },
+      ])
+    ).toBe(true);
+    expect(
+      runsInOrder([
+        { start: 0, end: 15 },
+        { start: 10, end: 20 },
+      ])
+    ).toBe(false);
+  });
+
+  test("namesInOrder checks that one script's layers precede the other's", () => {
+    const a = (i: number) => `${PREFIX}A-${i}`;
+    const b = (i: number) => `${PREFIX}B-${i}`;
+    expect(namesInOrder([a(0), a(1), b(0), b(1)], `${PREFIX}A`, `${PREFIX}B`)).toBe(true);
+    expect(namesInOrder([a(0), b(0), a(1)], `${PREFIX}A`, `${PREFIX}B`)).toBe(false);
+    expect(namesInOrder([a(0)], `${PREFIX}A`, `${PREFIX}B`)).toBe(true);
+  });
+
+  test("overheadVerdict fails above the limit", () => {
+    expect(overheadVerdict(15, 6)).toEqual({ ok: true, delta: 9 });
+    expect(overheadVerdict(17, 6).ok).toBe(false);
+    expect(overheadVerdict(NaN, 6).ok).toBe(false);
+  });
+});
+
+describe("result formatting", () => {
+  test("formatLine is one line", () => {
+    expect(formatLine("PASS", "x", "a\n  b")).toBe("PASS x a b");
+    expect(formatLine("SKIP", "x")).toBe("SKIP x");
+    expect(formatLine("FAIL", "x", "y".repeat(700)).length).toBeLessThan(620);
+    expect(() => formatLine("MAYBE", "x")).toThrow();
+  });
+
+  test("normalizeResult parses the first text block and counts images", () => {
+    const r = normalizeResult({
+      content: [
+        { type: "text", text: '{"state":"running"}' },
+        { type: "text", text: "notice" },
+        { type: "image", data: "AAAA", mimeType: "image/png" },
+      ],
+    });
+    expect(r.json).toEqual({ state: "running" });
+    expect(r.isError).toBe(false);
+    expect(r.images).toBe(1);
+    expect(r.imageBytes).toEqual([3]);
+    expect(
+      normalizeResult({ isError: true, content: [{ type: "text", text: "Not run" }] })
+    ).toMatchObject({
+      isError: true,
+      json: undefined,
+      text: "Not run",
+    });
+  });
+
+  test("isFinished", () => {
+    expect(isFinished("cancelled")).toBe(true);
+    expect(isFinished("queued")).toBe(false);
+  });
+
+  test("selectScenarios hides slow ones unless asked, and rejects unknown names", () => {
+    const all = [{ name: "a" }, { name: "b", slow: true }];
+    expect(selectScenarios(all, { only: [], slow: false }).map((s) => s.name)).toEqual(["a"]);
+    expect(selectScenarios(all, { only: [], slow: true }).map((s) => s.name)).toEqual(["a", "b"]);
+    expect(selectScenarios(all, { only: ["b"], slow: false }).map((s) => s.name)).toEqual(["b"]);
+    expect(() => selectScenarios(all, { only: ["zzz"], slow: false })).toThrow("unknown scenario");
+  });
+});
+
+describe("manual checklist", () => {
+  test("names are unique and each line is numbered", () => {
+    const names = MANUAL.map((m) => m.name);
+    expect(new Set(names).size).toBe(names.length);
+    const lines = manualChecklist();
+    expect(lines).toHaveLength(MANUAL.length);
+    expect(lines[0]).toStartWith("1. MANUAL ");
+    for (const m of MANUAL) expect(m.steps.length).toBeGreaterThan(20);
+  });
+});
+
+describe("script sources", () => {
+  const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
+  const compiles = (source: string, params: string[] = ["figma", "relay"]) =>
+    new AsyncFunction(...params, source);
+
+  test("every generated script compiles as an async function body", () => {
+    const sources = [
+      sleepScript("t", 1000),
+      framesScript("t", `${PREFIX}x`, 10, 20),
+      framesScript("t", `${PREFIX}x`, 10, 0),
+      oneFrameScript("t", `${PREFIX}x`),
+      listNamesScript(),
+      cleanupScript(),
+      progressScript("t", 1000, 20),
+      silentScript("t", 1000),
+      guardedInspectScript(),
+      guardBasicsScript(),
+      heldNamespaceScript("t", 1000),
+      ...["promise-resolve", "get-node", "load-font", "set-timeout-0"].map((k) =>
+        awaitKindScript("t", k, 1000)
+      ),
+      syncLoopScript("t", 1000, true),
+      syncLoopScript("t", 1000, false),
+      hungScript("t"),
+      overheadScript(10, 10),
+      guardApisScript(),
+      redeclareScript("function-relay"),
+    ];
+    for (const s of sources) expect(() => compiles(s)).not.toThrow();
+  });
+
+  test("scripts that declare their own figma compile only without it as a parameter", () => {
+    for (const s of [unguardedScript("t", 1000), redeclareScript("const-figma")]) {
+      expect(() => compiles(s, [])).not.toThrow();
+      expect(() => compiles(s, ["figma"])).toThrow(SyntaxError);
+    }
+  });
+
+  test("const relay compiles with figma alone, not with both", () => {
+    const s = redeclareScript("const-relay");
+    expect(() => compiles(s, ["figma"])).not.toThrow();
+    expect(() => compiles(s, ["figma", "relay"])).toThrow(SyntaxError);
+  });
+
+  test("a job tag is the first line, inside the 120 characters the relay keeps as a preview", () => {
+    for (const s of [sleepScript("tag1", 1), framesScript("tag1", `${PREFIX}n`, 1, 1)]) {
+      expect(s.slice(0, 120)).toContain("JL:tag1");
+    }
+  });
+
+  test("cleanup only touches the suite's prefix", () => {
+    expect(cleanupScript()).toContain(JSON.stringify(PREFIX));
+    expect(() => awaitKindScript("t", "nope", 1)).toThrow("unknown await kind");
+    expect(() => redeclareScript("nope")).toThrow("unknown redeclaration");
+  });
+});

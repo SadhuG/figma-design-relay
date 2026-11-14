@@ -105,6 +105,62 @@ port `<port>`)** per live worktree, imported from that worktree's `plugin/dist/m
 imports under one name means an old worktree was not torn down. A probe with a bogus `nodeId` tells
 an old build from a current one — old builds ignore it and describe the selection instead.
 
+## The script-jobs suite
+
+`jobs-live.mjs` is release 3's live suite: timeouts and `running`, `get_job`, `cancel_job`,
+`requestKey`, `relay.progress` / `relay.cancelled`, the editing queue, change records and the guard.
+Each scenario prints `PASS|FAIL|SKIP <name> <details>`; the exit code is 1 on any FAIL. Its pure
+helpers live in `jobs-live-lib.mjs`, tested by `src/jobs-live-lib.test.ts` (`bun test` skips dot
+folders, so the test sits in `src/`).
+
+```bash
+cd server && bun run build
+bun .smoke/jobs-live.mjs --port <slot port> --baseline 1994      # as leader
+bun .smoke/jobs-live.mjs --port <slot port> --follower           # through a follower
+bun .smoke/jobs-live.mjs --port <slot port> --only cancel-awaiting-loop,queue-two-scripts
+bun .smoke/jobs-live.mjs --list                                  # scenario and manual names
+```
+
+| Flag             | Meaning                                                                                |
+| ---------------- | -------------------------------------------------------------------------------------- |
+| `--port <p>`     | the relay's port (defaults to the harness port from `port.mjs`)                        |
+| `--follower`     | expect a running leader (`hold-leader.mjs`, or the client's relay); refuse if none     |
+| `--baseline <p>` | the stable relay, for the quick-call overhead check (skipped without it)               |
+| `--file <key>`   | the file to use when several are connected                                             |
+| `--only a,b`     | run only these scenarios                                                               |
+| `--slow`         | also run `stalled` (2+ minutes), `hung-release` and `guard-overhead`                   |
+| `--wait-ms <n>`  | the relay's wait limit, 10000-170000                                                   |
+| `--manual a,b`   | prompt for these steps, then check the outcome through the tools (`all` runs the five) |
+
+**The wait limit.** Real is 170 s, which would make every "still running" scenario take three
+minutes. In leader mode the suite starts its relay with `FIGMA_DESIGN_RELAY_WAIT_MS=20000` and sizes
+its scripts from it. A follower cannot change its leader's limit: start that leader with the
+variable too and pass the same value to `--wait-ms`, or leave both at 170 s and accept the slow run.
+
+**Leader or follower.** With nothing on the port the suite's own server is the leader and the plugin
+must attach to it (it waits up to 90 s for a file). With `--follower` a leader must already hold the
+port. The "two agents" scenarios use a second client, always a follower of the first.
+
+**Cleanup.** Every layer is named `JOBS-LIVE-*`; each scenario cancels what it left running and
+removes those layers afterwards, and the run sweeps at the start and the end. A leftover layer is a
+FAIL (`<name>/cleanup`). Layers made by hand during a manual step are yours to delete.
+
+Automated scenarios: `timeout-running`, `request-key-once`, `request-key-second-session`,
+`cancel-awaiting-loop`, `cancel-queued-job`, `queue-two-scripts`, `queued-create-frame-refused`,
+`progress-rate`, `change-record`, `unguarded-const-figma`, `guard-namespaces`, `guard-basics`,
+`guard-held-namespace`, `guard-apis`, `redeclarations`, `await-kinds`, `cancel-sync-loop`,
+`cancel-then-rerun`, `screenshot-1440x9000`, `quick-call-overhead`; slow: `stalled`,
+`hung-release`, `guard-overhead`. `guard-apis` adapts to the editor, so run it once per editor
+with `--file`.
+
+The run ends with a numbered `MANUAL <name>: <steps>` checklist for what needs a person: closing
+the plugin, hand edits, a Dev rebuild, a forced socket drop, two windows, version mixes, how the
+chip looks, agent clients (Codex, Claude Code). `--manual plugin-close-lost` and its four siblings
+(`reconnect-keeps-file-key`, `dev-rebuild-lost`, `socket-drop-reattach`, `hand-edits-during-script`)
+prompt you, wait for Enter, and then check the result: for example, close the plugin, press Enter,
+and the suite polls `get_job` for `lost` within 5 s. Paste the output and the manual results into
+`live-check.md`.
+
 ## Scripts
 
 | File                      | Proves                                                       |

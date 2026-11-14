@@ -1,0 +1,674 @@
+// Pure helpers for jobs-live.mjs: argument parsing, statistics, result formatting, the manual
+// checklist and the script sources the suite sends to Figma. Nothing here touches Figma, the
+// network or the filesystem, so `bun test` covers it (jobs-live-lib.test.ts).
+
+/** Every layer the suite makes is named with this prefix, so cleanup can find it. */
+export const PREFIX = "JOBS-LIVE-";
+
+export const USAGE = `usage: bun server/.smoke/jobs-live.mjs --port <p> [options]
+
+  --port <p>        the relay's port (the Dev slot's port; defaults to the harness port)
+  --follower        join a leader that is already running (hold-leader.mjs or an MCP client's
+                    relay) and refuse to start if nothing holds the port
+  --baseline <p>    the stable relay's port, for the quick-call overhead comparison
+  --file <key>      the fileKey to use when several files are connected
+  --only <a,b,...>  run only these scenarios
+  --slow            also run the slow scenarios (stalled, hung-release, guard-overhead)
+  --wait-ms <n>     the relay's wait limit, 10000-170000. Leader mode sets
+                    FIGMA_DESIGN_RELAY_WAIT_MS to this (default 20000); a follower cannot change
+                    its leader's limit, so pass what that leader uses (default 170000)
+  --manual <names>  prompt for the named manual steps (or "all"), then check the outcome
+  --list            print the scenario and manual names and exit`;
+
+/**
+ * Parses argv (without node and the script). Throws an Error whose message is the problem.
+ * @returns the options; `only` and `manual` are arrays of names.
+ */
+export function parseArgs(argv, defaults = {}) {
+  const out = {
+    port: defaults.port,
+    follower: false,
+    baseline: undefined,
+    file: undefined,
+    only: [],
+    slow: false,
+    waitMs: undefined,
+    manual: [],
+    list: false,
+    help: false,
+  };
+  const value = (i, flag) => {
+    const v = argv[i + 1];
+    if (v === undefined || v.startsWith("--")) throw new Error(`${flag} needs a value`);
+    return v;
+  };
+  const port = (v, flag) => {
+    const n = Number(v);
+    if (!Number.isInteger(n) || n < 1 || n > 65535) {
+      throw new Error(`${flag} must be a port number, got ${JSON.stringify(v)}`);
+    }
+    return String(n);
+  };
+  const names = (v) =>
+    v
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+  for (let i = 0; i < argv.length; i++) {
+    const flag = argv[i];
+    switch (flag) {
+      case "--port":
+        out.port = port(value(i, flag), flag);
+        i++;
+        break;
+      case "--baseline":
+        out.baseline = port(value(i, flag), flag);
+        i++;
+        break;
+      case "--file":
+        out.file = value(i, flag);
+        i++;
+        break;
+      case "--only":
+        out.only = names(value(i, flag));
+        i++;
+        break;
+      case "--manual":
+        out.manual = names(value(i, flag));
+        i++;
+        break;
+      case "--wait-ms": {
+        const n = Number(value(i, flag));
+        if (!Number.isInteger(n) || n < 10_000 || n > 170_000) {
+          throw new Error("--wait-ms must be a whole number from 10000 to 170000");
+        }
+        out.waitMs = n;
+        i++;
+        break;
+      }
+      case "--follower":
+        out.follower = true;
+        break;
+      case "--slow":
+        out.slow = true;
+        break;
+      case "--list":
+        out.list = true;
+        break;
+      case "--help":
+      case "-h":
+        out.help = true;
+        break;
+      default:
+        throw new Error(`unknown argument ${JSON.stringify(flag)}`);
+    }
+  }
+  if (!out.help && !out.list && out.port === undefined) throw new Error("--port is required");
+  if (out.baseline !== undefined && out.baseline === out.port) {
+    throw new Error("--baseline must be a different port from --port");
+  }
+  return out;
+}
+
+/** Median of a list of numbers (mean of the middle two for an even count). NaN when empty. */
+export function median(values) {
+  if (values.length === 0) return NaN;
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = sorted.length >> 1;
+  return sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+}
+
+/** The most events that fall inside any window of `windowMs` (a sorted or unsorted list of ms). */
+export function maxPerWindow(times, windowMs = 1000) {
+  const sorted = [...times].sort((a, b) => a - b);
+  let best = 0;
+  let from = 0;
+  for (let to = 0; to < sorted.length; to++) {
+    while (sorted[to] - sorted[from] >= windowMs) from++;
+    best = Math.max(best, to - from + 1);
+  }
+  return best;
+}
+
+/**
+ * True when no interval starts before the previous one (by start time) ended: the runs did not
+ * interleave. Each interval is { start, end } in the same clock.
+ */
+export function runsInOrder(intervals) {
+  const sorted = [...intervals].sort((a, b) => a.start - b.start);
+  for (let i = 1; i < sorted.length; i++) {
+    if (sorted[i].start < sorted[i - 1].end) return false;
+  }
+  return true;
+}
+
+/**
+ * True when, in `names`, every name with prefix `first` comes before every name with prefix
+ * `second` (the layers of one script all precede the other's).
+ */
+export function namesInOrder(names, first, second) {
+  const lastFirst = names.map((n) => n.startsWith(first)).lastIndexOf(true);
+  const firstSecond = names.findIndex((n) => n.startsWith(second));
+  return lastFirst === -1 || firstSecond === -1 || lastFirst < firstSecond;
+}
+
+/** Whether the guarded build is within `limitMs` of the baseline's median. */
+export function overheadVerdict(medianMs, baselineMs, limitMs = 10) {
+  if (!Number.isFinite(medianMs) || !Number.isFinite(baselineMs)) return { ok: false, delta: NaN };
+  const delta = medianMs - baselineMs;
+  return { ok: delta <= limitMs, delta };
+}
+
+/** One result line: `PASS|FAIL|SKIP <name> <details>`, on a single line, at most 600 chars. */
+export function formatLine(status, name, details = "") {
+  if (!["PASS", "FAIL", "SKIP"].includes(status)) throw new Error(`bad status ${status}`);
+  const flat = String(details).replace(/\s+/g, " ").trim();
+  const cut = flat.length > 600 ? `${flat.slice(0, 597)}...` : flat;
+  return cut ? `${status} ${name} ${cut}` : `${status} ${name}`;
+}
+
+/** The text blocks of an MCP tool result, parsed: { isError, text, json, blocks }. */
+export function normalizeResult(result) {
+  const blocks = result?.content ?? [];
+  const texts = blocks.filter((b) => b.type === "text").map((b) => b.text);
+  const text = texts.join("\n");
+  let json;
+  try {
+    json = JSON.parse(texts[0] ?? "");
+  } catch {
+    json = undefined;
+  }
+  return {
+    isError: result?.isError === true,
+    text,
+    json,
+    images: blocks.filter((b) => b.type === "image").length,
+    imageBytes: blocks
+      .filter((b) => b.type === "image")
+      .map((b) => Math.floor((String(b.data ?? "").length * 3) / 4)),
+  };
+}
+
+/** Whether `state` is one a job never leaves. */
+export function isFinished(state) {
+  return ["done", "failed", "cancelled", "lost", "expired"].includes(state);
+}
+
+/** The ids of scenarios to run, given the registry names and the flags; unknown names throw. */
+export function selectScenarios(all, { only, slow }) {
+  const known = new Set(all.map((s) => s.name));
+  for (const name of only) {
+    if (!known.has(name)) throw new Error(`unknown scenario ${JSON.stringify(name)}`);
+  }
+  if (only.length > 0) return all.filter((s) => only.includes(s.name));
+  return all.filter((s) => slow || !s.slow);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Script sources. Each starts with a `// JL:<tag>` line: run_script's job preview is the first 120
+// characters of the code, so the suite can tell its jobs apart in get_job's list.
+
+const tagLine = (tag) => `// JL:${tag}\n`;
+const SLEEP = "const sleep = (ms) => new Promise((r) => setTimeout(r, ms));\n";
+
+/** Awaits a Figma call every 100 ms for `ms`; cancellable. Returns { loops }. */
+export function sleepScript(tag, ms) {
+  return (
+    tagLine(tag) +
+    SLEEP +
+    `const end = Date.now() + ${ms};
+let loops = 0;
+while (Date.now() < end) {
+  await figma.getNodeByIdAsync("0:0");
+  await sleep(100);
+  loops++;
+}
+return { loops, startedAt: end - ${ms}, endedAt: Date.now() };`
+  );
+}
+
+/**
+ * Creates `count` frames named `<name>-<i>`, awaiting a Figma call and `delayMs` per frame, and
+ * returns their ids with the start and end times.
+ */
+export function framesScript(tag, name, count, delayMs) {
+  return (
+    tagLine(tag) +
+    SLEEP +
+    `const startedAt = Date.now();
+const ids = [];
+for (let i = 0; i < ${count}; i++) {
+  await figma.getNodeByIdAsync("0:0");
+  const f = figma.createFrame();
+  f.name = ${JSON.stringify(name)} + "-" + i;
+  f.resize(20, 20);
+  ids.push(f.id);
+  ${delayMs > 0 ? `await sleep(${delayMs});` : ""}
+}
+return { ids, startedAt, endedAt: Date.now() };`
+  );
+}
+
+/** Creates one frame and returns its id. */
+export function oneFrameScript(tag, name) {
+  return (
+    tagLine(tag) +
+    `const f = figma.createFrame();
+f.name = ${JSON.stringify(name)};
+return { id: f.id, name: f.name };`
+  );
+}
+
+/** Lists, in order, the names of top-level layers on every page that start with `prefix`. */
+export function listNamesScript(prefix = PREFIX) {
+  return `const out = [];
+for (const page of figma.root.children) {
+  try {
+    await page.loadAsync();
+    for (const n of page.children) if (n.name.startsWith(${JSON.stringify(prefix)})) out.push(n.name);
+  } catch (e) {}
+}
+return out;`;
+}
+
+/** Removes every top-level layer whose name starts with the suite prefix; returns the count. */
+export function cleanupScript() {
+  return `let removed = 0;
+for (const page of figma.root.children) {
+  try {
+    await page.loadAsync();
+    for (const n of [...page.children]) {
+      if (n.name.startsWith(${JSON.stringify(PREFIX)})) { n.remove(); removed++; }
+    }
+  } catch (e) {}
+}
+return { removed };`;
+}
+
+/** Reports progress `perSecond` times a second for `ms`, awaiting a Figma call each time. */
+export function progressScript(tag, ms, perSecond) {
+  return (
+    tagLine(tag) +
+    SLEEP +
+    `const end = Date.now() + ${ms};
+let i = 0;
+while (Date.now() < end) {
+  await figma.getNodeByIdAsync("0:0");
+  relay.progress(i++, 1000, "step " + i);
+  await sleep(${Math.max(1, Math.floor(1000 / perSecond))});
+}
+return { reports: i };`
+  );
+}
+
+/** Reports once, then stays silent (but cancellable) for `ms`. */
+export function silentScript(tag, ms) {
+  return (
+    tagLine(tag) +
+    SLEEP +
+    `relay.progress(1, 2, "one report, then silence");
+const end = Date.now() + ${ms};
+while (Date.now() < end) {
+  await figma.getNodeByIdAsync("0:0");
+  await sleep(500);
+}
+return { silentFor: ${ms} };`
+  );
+}
+
+/** Declares its own `figma`, so it runs unguarded; awaits for `ms` and inspects the namespaces. */
+export function unguardedScript(tag, ms) {
+  return (
+    tagLine(tag) +
+    SLEEP +
+    `const figma = globalThis.figma;
+const names = ["viewport", "variables", "ui", "clientStorage", "util", "constants", "teamLibrary"];
+const inspect = (ns) => {
+  if (ns === undefined || ns === null) return { present: false };
+  const proto = Object.getPrototypeOf(ns);
+  const own = Object.getOwnPropertyNames(ns);
+  let functions = 0, accessors = 0;
+  for (const k of own) {
+    const d = Object.getOwnPropertyDescriptor(ns, k);
+    if (!d) continue;
+    if (d.get || d.set) accessors++;
+    else if (typeof d.value === "function") functions++;
+  }
+  return {
+    present: true,
+    proto: proto === null ? "null" : proto === Object.prototype ? "Object.prototype" : "other",
+    ownKeys: own.length, functions, accessors,
+  };
+};
+const report = {};
+for (const n of names) { try { report[n] = inspect(figma[n]); } catch (e) { report[n] = { error: String(e.message || e) }; } }
+const end = Date.now() + ${ms};
+while (Date.now() < end) { await figma.getNodeByIdAsync("0:0"); await sleep(100); }
+return { report, editorType: figma.editorType };`
+  );
+}
+
+/** The same inspection, in a guarded script (no own `figma`). */
+export function guardedInspectScript() {
+  return `const names = ["viewport", "variables", "ui", "clientStorage", "util", "constants", "teamLibrary"];
+const report = {};
+for (const n of names) {
+  try {
+    const ns = figma[n];
+    if (ns === undefined || ns === null) { report[n] = { present: false }; continue; }
+    const proto = Object.getPrototypeOf(ns);
+    report[n] = {
+      present: true,
+      proto: proto === null ? "null" : proto === Object.prototype ? "Object.prototype" : "other",
+      ownKeys: Object.getOwnPropertyNames(ns).length,
+    };
+  } catch (e) { report[n] = { error: String(e.message || e) }; }
+}
+return { report, editorType: figma.editorType };`;
+}
+
+/** Guard checks that need no cancel: key listing, mixed identity, viewport round trip. */
+export function guardBasicsScript() {
+  return `const keys = Object.keys(figma);
+const mixedSame = figma.mixed === figma.mixed;
+const c = figma.viewport.center;
+figma.viewport.center = { x: c.x, y: c.y };
+const c2 = figma.viewport.center;
+const plain = Object.getPrototypeOf(c) === Object.prototype;
+return {
+  keyCount: keys.length,
+  hasViewport: keys.includes("viewport"),
+  hasCurrentPage: keys.includes("currentPage"),
+  mixedType: typeof figma.mixed,
+  mixedSame,
+  center: c, centerAfter: c2, centerIsPlain: plain,
+  boundsKeys: Object.keys(figma.viewport.bounds).sort(),
+};`;
+}
+
+/** Holds a namespace across a cancel, then reports what the held objects do. */
+export function heldNamespaceScript(tag, ms) {
+  return (
+    tagLine(tag) +
+    SLEEP +
+    `const vars = figma.variables;
+const vp = figma.viewport;
+const end = Date.now() + ${ms};
+while (!relay.cancelled() && Date.now() < end) await sleep(50);
+const out = { cancelledSeen: relay.cancelled() };
+try { await vars.getLocalVariableCollectionsAsync(); out.varsThrew = false; }
+catch (e) { out.varsThrew = true; out.varsMessage = String(e.message || e); }
+try { void vp.zoom; out.vpThrew = false; }
+catch (e) { out.vpThrew = true; out.vpMessage = String(e.message || e); }
+return out;`
+  );
+}
+
+/** A loop with a particular await in it; stops itself at the hard limit. Returns what ran. */
+export function awaitKindScript(tag, kind, hardMs) {
+  const step = {
+    "promise-resolve": "await Promise.resolve();",
+    "get-node": 'await figma.getNodeByIdAsync("0:0");',
+    "load-font": 'await figma.loadFontAsync({ family: "Inter", style: "Regular" });',
+    "set-timeout-0": "await new Promise((r) => setTimeout(r, 0));",
+  }[kind];
+  if (!step) throw new Error(`unknown await kind ${kind}`);
+  return (
+    tagLine(tag) +
+    `const startedAt = Date.now();
+let iterations = 0;
+while (Date.now() - startedAt < ${hardMs}) { ${step} iterations++; }
+return { iterations, ranToLimit: true };`
+  );
+}
+
+/** A loop with no await. `report` also calls relay.progress each 100 ms. */
+export function syncLoopScript(tag, ms, report) {
+  return (
+    tagLine(tag) +
+    `const end = Date.now() + ${ms};
+let next = 0, reports = 0;
+while (Date.now() < end) {
+  ${report ? "if (Date.now() >= next) { relay.progress(reports++, 100, 'sync'); next = Date.now() + 100; }" : ""}
+}
+return { reports, endedAt: Date.now() };`
+  );
+}
+
+/** A promise that never settles and never calls figma: the guard cannot stop it. */
+export function hungScript(tag) {
+  return tagLine(tag) + "await new Promise(() => {});\nreturn 1;";
+}
+
+/** Redeclares `name` ("relay" or "figma") in each declared form and reports the result. */
+export function redeclareScript(form) {
+  const source = {
+    "const-relay": "const relay = 42;\nreturn { relay };",
+    "function-relay": "function relay() { return 7; }\nreturn { relay: relay() };",
+    "const-figma": "const figma = globalThis.figma;\nreturn { editor: figma.editorType };",
+  }[form];
+  if (!source) throw new Error(`unknown redeclaration ${form}`);
+  return source;
+}
+
+/** Times `n` createFrame calls and `m` figma.mixed reads inside one script; removes the frames. */
+export function overheadScript(frames, reads) {
+  return `const t0 = Date.now();
+const made = [];
+for (let i = 0; i < ${frames}; i++) made.push(figma.createFrame());
+const t1 = Date.now();
+for (const f of made) { f.name = ${JSON.stringify(PREFIX)} + "overhead"; }
+let x;
+for (let i = 0; i < ${reads}; i++) x = figma.mixed;
+const t2 = Date.now();
+for (const f of made) f.remove();
+return { createMs: t1 - t0, mixedMs: t2 - t1 };`;
+}
+
+/** Figma APIs through the guard, each in its own try so one failure does not hide the rest. */
+export function guardApisScript() {
+  return `const out = {};
+const editor = figma.editorType;
+out.editor = editor;
+const step = async (name, fn) => {
+  try { out[name] = { ok: true, value: await fn() }; }
+  catch (e) { out[name] = { ok: false, error: String(e.message || e) }; }
+};
+await step("ui.postMessage", () => { figma.ui.postMessage({ jobsLive: true }); return "sent"; });
+await step("on/off removes", async () => {
+  let calls = 0;
+  const h = () => { calls++; };
+  const holder = figma.createFrame();
+  holder.name = ${JSON.stringify(PREFIX)} + "guard-apis-holder";
+  figma.on("selectionchange", h);
+  figma.currentPage.selection = [holder];
+  await new Promise((r) => setTimeout(r, 400));
+  const before = calls;
+  figma.off("selectionchange", h);
+  figma.currentPage.selection = [];
+  await new Promise((r) => setTimeout(r, 400));
+  return { before, after: calls, removed: before >= 1 && calls === before };
+});
+await step("viewport round trip", () => {
+  const c = figma.viewport.center;
+  figma.viewport.center = { x: c.x, y: c.y };
+  return Object.keys(figma.viewport.center).sort().join(",");
+});
+await step("viewport.bounds", () => figma.viewport.bounds);
+await step("scrollAndZoomIntoView", () => { figma.viewport.scrollAndZoomIntoView(figma.currentPage.children.slice(0, 1)); return "ok"; });
+await step("Object.keys(figma)", () => Object.keys(figma).length);
+if (editor === "figma" || editor === "dev") {
+  await step("loadFontAsync(node.fontName)", async () => {
+    await figma.loadFontAsync({ family: "Inter", style: "Regular" });
+    const t = figma.createText();
+    t.name = ${JSON.stringify(PREFIX)} + "guard-apis-text";
+    t.characters = "x";
+    await figma.loadFontAsync(t.fontName);
+    return "ok";
+  });
+  await step("setCurrentPageAsync", async () => {
+    const page = figma.currentPage;
+    await figma.setCurrentPageAsync(page);
+    return page.name;
+  });
+}
+if (editor === "figjam") {
+  await step("figma.constants colour on a sticky", () => {
+    const s = figma.createSticky();
+    s.name = ${JSON.stringify(PREFIX)} + "guard-apis-sticky";
+    const colour = figma.constants && figma.constants.colors ? Object.values(figma.constants.colors)[0] : undefined;
+    if (!colour) throw new Error("figma.constants.colors is missing");
+    s.fills = [{ type: "SOLID", color: colour.rgb || colour }];
+    return "ok";
+  });
+}
+return out;`;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Manual checklist. Each entry: name, steps (what to do and what to record), and, for the ones
+// `--manual <name>` can drive, a `prompt` (the step the person does at the Enter prompt).
+
+/** @type {{name: string, steps: string, driven?: boolean}[]} */
+export const MANUAL = [
+  {
+    name: "plugin-close-lost",
+    driven: true,
+    steps:
+      "Start a 60 s run_script (the suite does), close the plugin panel in Figma when asked, and press Enter. The suite polls get_job and expects `lost` within 5 s. Record the seconds, and whether a close frame or the heartbeat ended it.",
+  },
+  {
+    name: "reconnect-keeps-file-key",
+    driven: true,
+    steps:
+      "Note list_files, close the plugin and run it again from the Development menu (or drop the socket). The suite then lists files and expects the same fileKey.",
+  },
+  {
+    name: "dev-rebuild-lost",
+    driven: true,
+    steps:
+      "Start a 60 s script, run `bun run build` in plugin/ (hot reload) and press Enter. Expect `lost` within 5 s; record whether the close frame or the heartbeat caused it, when the next hello finalises the job, and what Figma's undo does with the partial edits.",
+  },
+  {
+    name: "socket-drop-reattach",
+    driven: true,
+    steps:
+      "Start a 60 s script, force a panel-only socket drop (kill the relay connection, not the plugin) and press Enter. Expect the job to re-attach and finish `done`; record whether buffered answers flushed, whether a job started during the drop read `running`, and that the chip line returned.",
+  },
+  {
+    name: "hand-edits-during-script",
+    driven: true,
+    steps:
+      "While a 40 s script runs, draw a rectangle by hand and press Enter. The suite expects the change record to list more created ids than the script's own and to say edits by others may be included. Record the undo boundaries.",
+  },
+  {
+    name: "hand-page-switch",
+    steps:
+      "While a script runs, switch page by hand, and use the panel's `show nodes`. Record what the change record compares (the start page and pages the script made current) and the note text.",
+  },
+  {
+    name: "two-undos",
+    steps:
+      "Send two run_script calls that each create a few frames, from two agents at once, and let both finish. Press undo twice in Figma: the first removes B's work, the second A's, with no split undo. (The suite cleans up its own layers, so do this by hand.)",
+  },
+  {
+    name: "one-undo-per-script",
+    steps:
+      "Run a script that creates 5 frames in a loop with awaits, then press Cmd/Ctrl+Z once. All five go. Repeat for a cancelled script (one undo removes what it made).",
+  },
+  {
+    name: "cancel-after-relaunch",
+    steps:
+      "Cancel in the states the suite cannot reach: a job lost after a plugin relaunch, and a job that re-attached after a socket drop. Record each final state, and that a cancelled job's record still lists its changes in the answer and in get_job.",
+  },
+  {
+    name: "cancel-font-preload",
+    steps:
+      "run_script with `fonts` listing a font that loads slowly (an uncached one) and cancel at once. The body never runs; record the final state.",
+  },
+  {
+    name: "await-kinds-background",
+    steps:
+      "Repeat `await-kinds` with the Figma tab in the background, then active again (`--only await-kinds`). Record the cost (iterations, cancel latency) of each await kind in both.",
+  },
+  {
+    name: "background-progress",
+    steps:
+      "Run `--only progress-rate` with Figma in a background tab. Progress must still arrive, at most 5 a second.",
+  },
+  {
+    name: "guard-apis-editors",
+    steps:
+      "Run `--only guard-apis,guard-basics,guard-namespaces` once per editor: a design file, FigJam, Slides, and Dev Mode (a paid seat; if unavailable, say so), each with `--file <key>`. Record every `ok: false`.",
+  },
+  {
+    name: "guard-overhead",
+    steps:
+      "Run `--slow --only guard-overhead --baseline 1994` five times. Record the median of each, and the ratio against the stable build (10,000 createFrame and 100,000 figma.mixed reads).",
+  },
+  {
+    name: "change-record-cost",
+    steps:
+      "Run a trivial create-one-frame script on a 20k-node page and on a page over 50k nodes (expect the page to be skipped, with a note), on `dynamic-page` with a guarded page switch, with a page deleted mid-job, and in FigJam and Slides. Record the time the note reports for the snapshots.",
+  },
+  {
+    name: "chip-and-dashboard",
+    steps:
+      "At a 200 px panel width: a long agent name, `+10`, `1234 done`, the collapsed bar, and the dark theme. Then the dashboard's jobs line. This is the user's design check: screenshots into live-check.md.",
+  },
+  {
+    name: "version-mixes",
+    steps:
+      "A new Dev plugin against the stable 1994 leader: a big get_document, and a script calling relay.progress; neither answer may be broken. The Dev leader sending cancel_job to an older plugin. A 0.13 leader with the new plugin (stderr noise, queue refusals), and a 0.13 plugin with the new leader. A new follower with a 0.13 leader, using get_job and requestKey.",
+  },
+  {
+    name: "codex-timeout",
+    steps:
+      "In Codex at its default MCP tool timeout, run a 90 s script. Record what the agent sees; then get_job without a jobId finds it, and get_job with the largest waitMs survives the client.",
+  },
+  {
+    name: "claude-code-esc",
+    steps:
+      "In Claude Code, record the effective MCP_TOOL_TIMEOUT. Press Esc mid-script, then re-send with the same requestKey: the answer is a duplicate.",
+  },
+  {
+    name: "follower-170s",
+    steps:
+      "With --follower and no --wait-ms, run `--only timeout-running` for a real 170 s wait through a follower, then get_job with waitMs through the follower.",
+  },
+  {
+    name: "blocking-no-awaits",
+    steps:
+      "A script with no awaits that blocks for over 60 s: does the 30 s heartbeat drop the socket and mark the job `lost` while Figma still finishes? Record it.",
+  },
+  {
+    name: "leader-handover",
+    steps:
+      "Kill the leader mid-job so another process takes over: get_job reads `lost` with the inspect-first text.",
+  },
+  {
+    name: "search-over-limit",
+    steps:
+      "search_design_system with allPages over 170 s gives a `still running as job` entry, then a get_job result.",
+  },
+  {
+    name: "request-key-other-tools",
+    steps:
+      "generate_diagram and import_html_layers sent twice with one requestKey produce one result (these tools name layers themselves, so the suite cannot clean them up: delete them by hand).",
+  },
+  {
+    name: "hashing-cost",
+    steps:
+      "canonicalParamsHash on a multi-megabyte import_html_layers with a requestKey. Record the leader's time.",
+  },
+  {
+    name: "cancel-through-follower",
+    steps:
+      "Run the whole suite with --follower: its cancel scenarios then exercise cancel_job through a follower on really running scripts.",
+  },
+];
+
+/** The numbered checklist printed at the end of a run. */
+export function manualChecklist(list = MANUAL) {
+  return list.map((m, i) => `${i + 1}. MANUAL ${m.name}: ${m.steps}`);
+}
