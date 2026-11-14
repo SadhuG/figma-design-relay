@@ -4,6 +4,8 @@ import { CAPABILITIES } from "./capabilities";
 export function isEditingRequest(type: string, params?: Record<string, unknown>): boolean {
   // script_helpers' list only reads: it runs beside edits, in every editor.
   if (type === "script_helpers" && params?.action === "list") return false;
+  // file_notes' read only reads, the same way.
+  if (type === "file_notes" && params?.action === "read") return false;
   const capability = CAPABILITIES[type];
   return capability !== undefined && !capability.editors.includes("dev");
 }

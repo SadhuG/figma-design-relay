@@ -1521,6 +1521,22 @@ export const toolInputSchemas = {
     fileKey: fileKeyField,
   }),
 
+  file_notes: z.object({
+    action: z
+      .enum(["read", "append", "replace"])
+      .describe(
+        "read returns the notes; append adds one entry; replace rewrites all notes as one entry (empty text clears them)."
+      ),
+    text: z
+      .string()
+      .max(4000, "text must be at most 4000 characters")
+      .optional()
+      .describe(
+        "append: the note, 1 to 4000 characters. replace: the new notes as one entry; an empty string clears them. Ignored by read."
+      ),
+    fileKey: fileKeyField,
+  }),
+
   list_fonts: z.object({
     family: z
       .string()
@@ -1896,6 +1912,7 @@ const rpcToArgs: Record<
   set_timeline_duration: (nodeIds, params) => ({ ...params, nodeId: nodeIds?.[0] }),
   run_script: (_nodeIds, params) => ({ ...params }),
   script_helpers: (_nodeIds, params) => ({ ...params }),
+  file_notes: (_nodeIds, params) => ({ ...params }),
   get_code_connect_map: (nodeIds, params) => ({ nodeIds, ...params }),
   get_context_for_code_connect: (nodeIds, params) => ({ ...params, nodeId: nodeIds?.[0] }),
   get_code_connect_suggestions: (nodeIds, params) => ({ nodeIds, ...params }),

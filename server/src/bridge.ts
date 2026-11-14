@@ -71,6 +71,8 @@ interface ConnectionEntry {
   /** False when the key lasts only this plugin run. Absent on older plugins. */
   durable?: boolean;
   keyReason?: "duplicate" | "readonly";
+  /** From the plugin's relay-file-state frame; absent until one arrives (older plugins never send it). */
+  hasNotes?: boolean;
   /** Dialled with `relayStatus=1`: the plugin understands `relay-status` frames. */
   wantsStatus: boolean;
   connectedAt: number;
@@ -439,6 +441,16 @@ export class Bridge {
           this.handleHello(ws, fileKey, (parsed as { running?: unknown }).running, session);
           return;
         }
+        if (
+          parsed &&
+          typeof parsed === "object" &&
+          (parsed as { type?: unknown }).type === "relay-file-state"
+        ) {
+          const entry = this.connections.get(fileKey);
+          const hasNotes = (parsed as { hasNotes?: unknown }).hasNotes;
+          if (entry && entry.ws === ws && typeof hasNotes === "boolean") entry.hasNotes = hasNotes;
+          return;
+        }
         const resp = parsed as BridgeResponse;
         if (
           !resp ||
@@ -739,6 +751,7 @@ export class Bridge {
       ...(entry.build ? { build: entry.build } : {}),
       ...(entry.durable === undefined ? {} : { durable: entry.durable }),
       ...(entry.keyReason ? { keyReason: entry.keyReason } : {}),
+      ...(entry.hasNotes === undefined ? {} : { hasNotes: entry.hasNotes }),
     }));
   }
 

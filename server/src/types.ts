@@ -70,6 +70,8 @@ export interface ConnectedFile {
   durable?: boolean;
   /** With `durable: false`: a second window or duplicate, or a file that cannot be written. */
   keyReason?: "duplicate" | "readonly";
+  /** Whether the file holds file_notes entries, as its plugin last said. Absent on older plugins. */
+  hasNotes?: boolean;
 }
 
 export enum Role {

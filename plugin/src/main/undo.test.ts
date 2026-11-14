@@ -102,6 +102,13 @@ describe("isEditingRequest with params", () => {
     expect(isEditingRequest("script_helpers")).toBe(true);
   });
 
+  test("file_notes read is not an edit; append and replace are", () => {
+    expect(isEditingRequest("file_notes", { action: "read" })).toBe(false);
+    expect(isEditingRequest("file_notes", { action: "append" })).toBe(true);
+    expect(isEditingRequest("file_notes", { action: "replace" })).toBe(true);
+    expect(isEditingRequest("file_notes")).toBe(true);
+  });
+
   test("a list takes no undo step", async () => {
     const commits: string[] = [];
     await withUndoStep(

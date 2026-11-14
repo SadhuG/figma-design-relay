@@ -26,6 +26,7 @@ import { cancelJob, PluginJobs, readProgressMessages, TRACKED_TOOLS } from "./jo
 import { guardFigma, type CancelToken } from "./script-guard";
 import { FontCatalogue, listFonts, runScriptWithFonts } from "./fonts";
 import { findFreeSpaceInFile, type FreeSpaceApi } from "./free-space";
+import { appendNote, hasNotes, readNotes, replaceNotes } from "./file-notes";
 import { deleteHelper, listHelpers, loadHelpers, saveHelper } from "./helpers-store";
 import {
   loadColourSources,
@@ -150,6 +151,7 @@ export type RequestType =
   | "set_timeline_duration"
   | "run_script"
   | "script_helpers"
+  | "file_notes"
   | "get_context_for_code_connect"
   | "whoami"
   | "cancel_job"
@@ -196,6 +198,8 @@ type ServerRequest = {
   requestId: string;
   nodeIds?: string[];
   params?: ServerRequestParams;
+  /** The calling MCP client's name, when the relay knows it; file_notes stamps it on an entry. */
+  agent?: string;
   /** How long the relay waits for the answer; an untracked edit gives up in the queue before. */
   waitBudgetMs?: number;
 };
@@ -216,6 +220,14 @@ const fileIdentity = createFileIdentity({
   newId: newRelayId,
 });
 
+const safeHasNotes = (): boolean => {
+  try {
+    return hasNotes(figma.root);
+  } catch {
+    return false;
+  }
+};
+
 const sendStatus = () => {
   figma.ui.postMessage({
     type: "plugin-status",
@@ -225,6 +237,8 @@ const sendStatus = () => {
       durable: fileIdentity.current().durable,
       keyReason: fileIdentity.current().keyReason,
       session: fileIdentity.session,
+      /** Whether this plugin has notes in the file; the panel tells the relay for list_files. */
+      hasNotes: safeHasNotes(),
       editorType: figma.editorType,
       selectionCount: figma.currentPage.selection.length,
       /** Lets the panel tell whether the selection is still the one an agent just read. */
@@ -721,7 +735,11 @@ const handleRequest = async (
     // APIs in FigJam or Slides, FigJam-only nodes elsewhere — before any of it
     // fails deep inside the Plugin API with a less useful message.
     // script_helpers' list only reads, so Dev Mode may run it; save and delete write.
-    if (request.type !== "script_helpers" || isEditingRequest(request.type, request.params)) {
+    // file_notes' read action does the same.
+    if (
+      (request.type !== "script_helpers" && request.type !== "file_notes") ||
+      isEditingRequest(request.type, request.params)
+    ) {
       assertEditorSupports(request.type, figma.editorType as EditorType);
     }
     switch (request.type) {
@@ -2567,6 +2585,21 @@ const handleRequest = async (
                   })();
         return { type: request.type, requestId: request.requestId, data };
       }
+      case "file_notes": {
+        const action = request.params?.action;
+        const agent = request.agent;
+        const data =
+          action === "read"
+            ? readNotes(figma.root)
+            : action === "append"
+              ? appendNote(figma.root, request.params?.text, agent)
+              : action === "replace"
+                ? replaceNotes(figma.root, request.params?.text, agent)
+                : (() => {
+                    throw new Error("file_notes action must be read, append or replace.");
+                  })();
+        return { type: request.type, requestId: request.requestId, data };
+      }
       case "get_context_for_code_connect": {
         // The id rides on nodeIds: validateRpc strips `nodeId` from params on
         // the follower → leader hop.
@@ -3200,7 +3233,7 @@ figma.ui.onmessage = async (message) => {
     }
     // Posted after the finish and before the response, so the panel's list never names a job
     // whose answer it already holds.
-    if (token) sendStatus();
+    if (token || request.type === "file_notes") sendStatus();
     try {
       figma.ui.postMessage(response);
     } catch (err) {

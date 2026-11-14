@@ -23,6 +23,14 @@ Every tip carries a mark:
   working when its plugin closes. Only copies open at the same time are told apart. Call `list_files` again whenever a key stops working. _fixed in this release_ for keys surviving
   a restart. _fixed in v0.12.0_ for the common slip: an unknown or stale `fileKey` is routed to the only
   open file, or to the one whose name matches, and the reply carries a notice saying so.
+- **Read `file_notes` at the start, and append at the end.** `file_notes` keeps short text notes
+  inside the Figma file (20,000 characters at most) so the next session, or another agent, knows
+  what was built and what is left. Read it first (`list_files` shows `hasNotes` for each file); when
+  you finish, append what you built and what remains. Each entry carries the time and your client
+  name. They are not Figma comments, and people do not see them in the file. Notes belong to one
+  plugin: the stable plugin and a Dev plugin keep separate notes, so a Dev build starts with none.
+  Reading works in Dev Mode; append and replace do not. If an append would pass the limit it is
+  refused with the current size: call `replace` with a shorter rewrite. _fixed in this release_
 - **Use whichever Figma server is connected this session.** The upstream bridge and this relay
   expose most of the same tool names, but not all of them: the relay adds tools and options the
   upstream server lacks (for example `process_image`, which runs on the server without Figma, and

@@ -6,6 +6,7 @@ import {
   JobProgressLog,
   SYNC_DELAY_MS,
   relayHelloFrame,
+  relayFileStateFrame,
   UndeliveredResponses,
   ActivityLog,
   agentDisplayName,
@@ -439,5 +440,16 @@ describe("jobShort", () => {
     expect(jobShort({ tool: "run_script", percent: 45 })).toBe("Script 45%");
     expect(jobShort({ tool: "run_script", done: 9 })).toBe("Script 9 done");
     expect(jobShort({ tool: "render_diagram" })).toBe("Diagram");
+  });
+});
+
+test("relayFileStateFrame carries hasNotes", () => {
+  expect(JSON.parse(relayFileStateFrame(true))).toEqual({
+    type: "relay-file-state",
+    hasNotes: true,
+  });
+  expect(JSON.parse(relayFileStateFrame(false))).toEqual({
+    type: "relay-file-state",
+    hasNotes: false,
   });
 });

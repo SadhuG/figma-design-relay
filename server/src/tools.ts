@@ -1393,6 +1393,17 @@ export function registerTools(
   );
 
   server.tool(
+    "file_notes",
+    "Read, append to or replace short text notes kept inside this Figma file for agents to hand work to each other, at most 20000 characters in total and per plugin (the stable plugin and a Dev plugin keep separate notes); they are not Figma comments and people do not see them in the file. A relay feature Figma's own server lacks: append and replace edit the file (refused in Dev Mode), read works everywhere. Read at the start of a session; append what you built and what is left at the end. read returns { entries: [{ at, agent, text }], totalChars, limit }. append needs text (1 to 4000 characters) and stamps the time and your client name; past the cap it is refused with the current size, and replace rewrites the notes shorter. replace stores exactly one entry with your text; an empty text clears all notes. list_files shows hasNotes for each file. When multiple files are connected, specify fileKey.",
+    toolInputSchemas.file_notes.shape,
+    async ({ action, text, fileKey }): Promise<ToolResult> => {
+      return renderResponse(() =>
+        node.sendWithParams("file_notes", undefined, { action, text }, fileKey)
+      );
+    }
+  );
+
+  server.tool(
     "list_fonts",
     "List the fonts available to Figma on this computer and in the file's organisation, not web fonts. Returns { families: [{ family, styles }], total, truncated }, sorted by family, at most 500 families. Pass `family` to filter by name (case-insensitive substring); `refresh: true` re-reads Figma's list. Use it to find the exact style names to pass in run_script's `fonts`. When multiple files are connected, specify fileKey.",
     toolInputSchemas.list_fonts.shape,

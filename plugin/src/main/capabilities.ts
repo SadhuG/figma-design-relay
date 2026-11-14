@@ -98,6 +98,8 @@ export const CAPABILITIES: Record<string, Capability> = {
   // Save and delete write plugin data on the file. Its `list` action only reads and skips the
   // gate in the dispatcher, so Dev Mode can still list helpers.
   script_helpers: { editors: EDITABLE },
+  // Append and replace write plugin data; the read action skips the gate in the dispatcher.
+  file_notes: { editors: EDITABLE },
   import_library_asset: designWrite(),
 
   // Motion, design only.

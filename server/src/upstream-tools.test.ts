@@ -20,6 +20,7 @@ interface SentRequest {
 
 const handlers = new Map<string, (...args: any[]) => Promise<any>>();
 const registrations: string[] = [];
+const descriptions = new Map<string, string>();
 const sent: SentRequest[] = [];
 let nextData: unknown;
 
@@ -74,6 +75,7 @@ beforeEach(() => {
     {
       tool(name: string, ...args: any[]) {
         registrations.push(name);
+        if (typeof args[0] === "string") descriptions.set(name, args[0]);
         handlers.set(name, args.at(-1));
       },
     } as any,
@@ -694,5 +696,32 @@ describe("find_free_space", () => {
         fileKey: "k",
       },
     ]);
+  });
+});
+
+describe("file_notes", () => {
+  test("sends action and text as params and keeps the fileKey", async () => {
+    nextData = { entries: [], totalChars: 0, limit: 20000 };
+    const result = await call("file_notes", {
+      action: "append",
+      text: "left: footer",
+      fileKey: "k",
+    });
+    expect(result.isError).toBeUndefined();
+    expect(sent).toEqual([
+      {
+        type: "file_notes",
+        nodeIds: undefined,
+        params: { action: "append", text: "left: footer" },
+        fileKey: "k",
+      },
+    ]);
+  });
+
+  test("the description opens with what the notes are and says they are not comments", async () => {
+    const description = descriptions.get("file_notes") ?? "";
+    expect(description.split(". ")[0]).toContain("20000");
+    expect(description.split(". ")[0]).toContain("per plugin");
+    expect(description.split(". ")[0]).toContain("not Figma comments");
   });
 });

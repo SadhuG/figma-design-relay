@@ -2,7 +2,7 @@ import { expect, spyOn, test } from "bun:test";
 import { WebSocket } from "ws";
 import { REQUEST_TIMEOUT_MS, timeoutMessage } from "./bridge.js";
 import { WAIT_LIMIT_MS } from "./jobs.js";
-import { FOLLOWER_RPC_TIMEOUT_MS } from "./follower.js";
+import { FOLLOWER_RPC_TIMEOUT_MS, Follower } from "./follower.js";
 import { Leader } from "./leader.js";
 import { Node } from "./node.js";
 import { registerTools } from "./tools.js";
@@ -565,6 +565,48 @@ test("a follower's create_image reuses the upload by hash and fills the target",
       replaceFills: true,
       imageHash: "hh",
     });
+  } finally {
+    plugin.terminate();
+    leader.stop();
+  }
+});
+
+test("file_notes params reach the plugin through a follower; hasNotes shows in list_files", async () => {
+  const leader = new Leader(0);
+  await leader.start();
+  const port = leader.address()!.port;
+  const plugin = new WebSocket(`ws://127.0.0.1:${port}/ws?fileKey=real&fileName=Real%20File`);
+  await new Promise<void>((resolve, reject) => {
+    plugin.once("open", resolve);
+    plugin.once("error", reject);
+  });
+  const seen: any[] = [];
+  plugin.on("message", (raw) => {
+    const request = JSON.parse(raw.toString());
+    seen.push(request);
+    plugin.send(JSON.stringify({ ...request, data: { entries: [], totalChars: 0, limit: 20000 } }));
+  });
+  try {
+    const node = new Node(port); // never became leader, so it proxies over /rpc
+    await node.sendWithParams("file_notes", undefined, { action: "append", text: "done" }, "real");
+    const request = seen.find((r) => r.type === "file_notes");
+    expect(request.params).toEqual({ action: "append", text: "done" });
+    // An older plugin sends no frame: no hasNotes field.
+    const follower = new Follower(`http://127.0.0.1:${port}`);
+    expect((await follower.listFiles()).files[0]).not.toHaveProperty("hasNotes");
+    plugin.send(JSON.stringify({ type: "relay-file-state", hasNotes: true }));
+    for (let i = 0; i < 50; i++) {
+      const [file] = (await follower.listFiles()).files;
+      if (file.hasNotes === true) break;
+      await Bun.sleep(10);
+    }
+    expect((await follower.listFiles()).files[0].hasNotes).toBe(true);
+    plugin.send(JSON.stringify({ type: "relay-file-state", hasNotes: false }));
+    for (let i = 0; i < 50; i++) {
+      if ((await follower.listFiles()).files[0].hasNotes === false) break;
+      await Bun.sleep(10);
+    }
+    expect((await follower.listFiles()).files[0].hasNotes).toBe(false);
   } finally {
     plugin.terminate();
     leader.stop();

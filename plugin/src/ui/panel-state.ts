@@ -414,6 +414,14 @@ export function relayHelloFrame(running: readonly RunningJob[]): string {
   return JSON.stringify({ type: "relay-hello", running });
 }
 
+/**
+ * The frame that tells the relay what the file holds beyond its identity: whether it has notes
+ * (file_notes), for list_files. Sent after the hello, and again whenever the answer changes.
+ */
+export function relayFileStateFrame(hasNotes: boolean): string {
+  return JSON.stringify({ type: "relay-file-state", hasNotes });
+}
+
 const UNDELIVERED_LIMIT = 20;
 const UNDELIVERED_MS = 300_000;
 

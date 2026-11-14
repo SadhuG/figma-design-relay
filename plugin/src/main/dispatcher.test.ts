@@ -1811,6 +1811,91 @@ test("script_helpers list answers while a script holds the queue and takes no un
   }
 });
 
+const dispatchAs = async (
+  type: string,
+  params: Record<string, unknown>,
+  agent?: string
+): Promise<any> => {
+  messages.length = 0;
+  const requestId = `${type}-${Math.random()}`;
+  await api.ui.onmessage({
+    type: "server-request",
+    payload: { type, requestId, params, ...(agent ? { agent } : {}) },
+  });
+  return messages.find((message) => message.requestId === requestId && message.type === type);
+};
+
+test("file_notes appends with the agent label, reads, replaces and updates the status", async () => {
+  const store = helperData();
+  try {
+    const first = await dispatchAs(
+      "file_notes",
+      { action: "append", text: "Built header" },
+      "claude-code"
+    );
+    expect(first.error).toBeUndefined();
+    expect(first.data.entries[0]).toMatchObject({ agent: "claude-code", text: "Built header" });
+    expect(Number.isNaN(Date.parse(first.data.entries[0].at))).toBe(false);
+    // The status the panel forwards to the relay now says the file has notes.
+    expect(messages.filter((m) => m.type === "plugin-status").at(-1).payload.hasNotes).toBe(true);
+    const second = await dispatchAs("file_notes", { action: "append", text: "Footer left" });
+    expect(second.data.entries[1].agent).toBe("unknown agent");
+    const read = await dispatchAs("file_notes", { action: "read" });
+    expect(read.data.entries).toHaveLength(2);
+    expect(read.data.limit).toBe(20000);
+    await dispatchAs("file_notes", { action: "replace", text: "" });
+    expect(messages.filter((m) => m.type === "plugin-status").at(-1).payload.hasNotes).toBe(false);
+    const bad = await dispatchAs("file_notes", { action: "nope" });
+    expect(bad.error).toContain("read, append or replace");
+  } finally {
+    store.restore();
+  }
+});
+
+test("in Dev Mode file_notes may read but not append or replace", async () => {
+  const store = helperData();
+  api.editorType = "dev";
+  try {
+    const read = await dispatchAs("file_notes", { action: "read" });
+    expect(read.error).toBeUndefined();
+    expect(read.data.entries).toEqual([]);
+    const appended = await dispatchAs("file_notes", { action: "append", text: "x" });
+    expect(appended.error).toContain("Dev Mode is read-only");
+    const replaced = await dispatchAs("file_notes", { action: "replace", text: "x" });
+    expect(replaced.error).toContain("Dev Mode is read-only");
+  } finally {
+    store.restore();
+  }
+});
+
+test("file_notes read answers while a script holds the queue and takes no undo step", async () => {
+  const store = helperData();
+  let release!: () => void;
+  const g = globalThis as { __holdNotes?: Promise<void> };
+  g.__holdNotes = new Promise<void>((r) => (release = r));
+  try {
+    const long = api.ui.onmessage({
+      type: "server-request",
+      payload: {
+        type: "run_script",
+        requestId: "hold-notes",
+        params: { code: "await globalThis.__holdNotes; return 1;" },
+      },
+    });
+    await new Promise((r) => setTimeout(r, 20));
+    const before = commits.length;
+    const read = await dispatchAs("file_notes", { action: "read" });
+    expect(read.error).toBeUndefined();
+    expect(commits.length).toBe(before);
+    release();
+    await long;
+  } finally {
+    release();
+    delete g.__holdNotes;
+    store.restore();
+  }
+});
+
 test("create_image with imageHash and targetNodeId fills the target and answers about it", async () => {
   const target: any = { id: "7:1", type: "RECTANGLE", name: "Hero", fills: [{ type: "SOLID" }] };
   nodes.set("7:1", target);

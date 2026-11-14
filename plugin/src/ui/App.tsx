@@ -23,6 +23,7 @@ import {
   buildLabel,
   relayAddress,
   relayHelloFrame,
+  relayFileStateFrame,
   relayProgressFrame,
   UndeliveredResponses,
   type RunningJob,
@@ -94,6 +95,8 @@ type PluginStatus = {
   durable?: boolean;
   /** Why a non-durable key lasts only this session. */
   keyReason?: "duplicate" | "readonly";
+  /** Whether the file holds file_notes entries; sent to the relay for list_files. Absent on older builds. */
+  hasNotes?: boolean;
   /** Tells the relay which editor this file is open in, so list_files can say. */
   editorType?: string;
   selectionCount: number;
@@ -205,6 +208,8 @@ export default function App() {
   const socketRef = useRef<WebSocket | null>(null);
   /** The jobs running in the plugin, as of its last status. */
   const runningJobs = useRef<RunningJob[]>([]);
+  /** The latest hasNotes the plugin reported, so a fresh socket can announce it. */
+  const hasNotesRef = useRef<boolean | undefined>(undefined);
   /** Answers that finished while the socket was down; sent after the next hello. */
   const undelivered = useRef(new UndeliveredResponses());
   const reconnectTimer = useRef<number | null>(null);
@@ -329,6 +334,13 @@ export default function App() {
           : [];
         undelivered.current.noteRunning(runningJobs.current);
         jobs.current.noteRunning(runningJobs.current);
+        const notes = typeof msg.payload?.hasNotes === "boolean" ? msg.payload.hasNotes : undefined;
+        hasNotesRef.current = notes;
+        // A change after the socket opened reaches the relay without a reconnect.
+        const open = socketRef.current;
+        if (notes !== undefined && open && open.readyState === WebSocket.OPEN) {
+          open.send(relayFileStateFrame(notes));
+        }
         setStatus(msg.payload);
         return;
       }
@@ -480,6 +492,7 @@ export default function App() {
         // First the hello, so the relay re-attaches jobs it marked lost; then the answers that
         // finished meanwhile. The bridge holds these frames while it probes a duplicate key.
         ws.send(relayHelloFrame(runningJobs.current));
+        if (hasNotesRef.current !== undefined) ws.send(relayFileStateFrame(hasNotesRef.current));
         for (const frame of undelivered.current.take(Date.now())) ws.send(frame);
         parent.postMessage({ pluginMessage: { type: "ui-ready" } }, "*");
       };

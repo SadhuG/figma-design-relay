@@ -174,6 +174,31 @@ describe("validateRpc script_helpers and run_script use", () => {
   });
 });
 
+describe("validateRpc file_notes", () => {
+  test("read, append and replace params survive; fileKey is dropped", () => {
+    const append = validateRpc("file_notes", undefined, {
+      action: "append",
+      text: "done",
+      fileKey: "k",
+    });
+    expect(append.error).toBeNull();
+    expect(append.params).toEqual({ action: "append", text: "done" });
+    expect(validateRpc("file_notes", undefined, { action: "read" }).error).toBeNull();
+    expect(validateRpc("file_notes", undefined, { action: "replace", text: "" }).error).toBeNull();
+  });
+
+  test("the action and the 4000-character text limit hold", () => {
+    expect(validateRpc("file_notes", undefined, { action: "nope" }).error).not.toBeNull();
+    expect(validateRpc("file_notes", undefined, {}).error).not.toBeNull();
+    expect(
+      validateRpc("file_notes", undefined, { action: "append", text: "x".repeat(4000) }).error
+    ).toBeNull();
+    expect(
+      validateRpc("file_notes", undefined, { action: "append", text: "x".repeat(4001) }).error
+    ).not.toBeNull();
+  });
+});
+
 describe("validateRpc check_layout", () => {
   test("nodeId rides on nodeIds; deep and maxFindings survive; fileKey is dropped", () => {
     const result = validateRpc("check_layout", ["1:2"], {
