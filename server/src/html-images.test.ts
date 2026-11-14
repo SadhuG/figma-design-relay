@@ -417,3 +417,39 @@ test("a tree nested too deeply is refused before any image loads", async () => {
   ).rejects.toThrow(/nested 501 levels deep; the relay imports at most 500/);
   expect(fetched).toBe(0);
 });
+
+/** The fidelity fixture, exported in a real browser (plugin/src/html-figma/fixtures). */
+const FIXTURES = new URL("../../plugin/src/html-figma/fixtures/", import.meta.url);
+
+test("the fidelity fixture's images all load: the data URL and the file, by path or file: url", async () => {
+  const png = await readFile(new URL("fidelity.png", FIXTURES));
+  await writeFile(path.join(root, "fidelity.png"), png);
+  const json = await readFile(new URL("fidelity.json", FIXTURES), "utf8");
+  await writeFile(path.join(root, "fidelity.json"), json);
+  // The raw export from a file:// page names the file by a file: url.
+  const fileUrl = pathToFileURL(path.join(root, "fidelity.png")).href;
+  await writeFile(
+    path.join(root, "fidelity-file-url.json"),
+    json.replaceAll('"url": "fidelity.png"', `"url": ${JSON.stringify(fileUrl)}`)
+  );
+
+  for (const source of ["fidelity.json", "fidelity-file-url.json"]) {
+    const { layers, images } = await loadHtmlImport(source, root, deps());
+    expect(images).toEqual({ skipped: {}, notes: [] });
+    const fills: any[] = [];
+    const visit = (layer: any) => {
+      for (const fill of layer.fills ?? []) if (fill.type === "IMAGE") fills.push(fill);
+      for (const child of layer.children ?? []) visit(child);
+    };
+    visit(layers);
+    expect(fills).toHaveLength(3);
+    for (const fill of fills) {
+      expect(fill.url).toBeUndefined();
+      expect(typeof bytesOf(layers, fill)).toBe("string");
+    }
+    // Two distinct images, each sent once.
+    expect(Object.keys(layers.relayImages as object)).toHaveLength(2);
+    expect(fills.map((fill) => bytesOf(layers, fill))).toContain(png.toString("base64"));
+    expect(layers.relaySerializer).toBe(1);
+  }
+});

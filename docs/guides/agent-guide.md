@@ -189,32 +189,79 @@ Every tip carries a mark:
 
 ## Importing HTML (`import_html_layers`)
 
-The importer is a vendored `html-figma`. Several fidelity problems were seen on an earlier
-build; the plan is to re-test them on the current build and add a preflight that lists
-unsupported CSS. None is fixed in v0.12.0; each item is marked _still needed_ below:
+Turns a web page, or one part of it, into editable Figma layers in two steps: a script in the
+browser describes the page as JSON, then `import_html_layers` builds it in Figma. Each item below
+was re-tested on 2026-11-14 with the fidelity fixture
+(`plugin/src/html-figma/fixtures/fidelity.html`, exported in Chromium to `fidelity.json`). The
+import into real Figma is _pending the v0.15.0 live check_; items that depend on it say so.
 
-- **Bundle the library yourself.** It ships unbundled ESM with extensionless imports; bundle it
-  (for example with esbuild, `--format=iife --global-name=htmlFigma`) and run `htmlToFigma()` in
-  a browser to produce the JSON. _still needed_
-- **The `source` path is relative to the MCP server's working directory,** the folder the
-  agent session started in. _still needed_
-- **Image fills (data URLs) can arrive as grey solids.** Name each image rectangle
-  `img:<path>`, upload each unique file once with `create_image`, then set the fill from a
-  script by name. _still needed_
-- **Stacking order can invert:** later siblings end up under earlier ones. Sort children by
-  z-index, then by reverse DOM index, before exporting. _still needed_
-- **Font weights collapse to Regular.** Record each text node's computed weight in the browser,
-  match nodes by characters and position afterwards, and set the weight in Figma. _still needed_
-- **SVG `<polygon fill="rgb(...)">` imports with no fill.** Set those vector fills afterwards.
-  Stroke icons are fine once `currentColor` is replaced with a real colour. _still needed_
-- **Not imported:** CSS gradients, `::before` and `::after`, transforms, clip-path. Flatten
-  photo-plus-gradient blocks by screenshotting the element with its text hidden; turn
-  pseudo-elements into real spans; replace rotated squares with SVG diamonds; flatten
-  wrapped paragraphs that mix text and inline spans. _still needed_
-- **Limit and prep:** the JSON is capped at 16 MB. Hide scrollbars and make sticky headers
-  static before exporting. _still needed_
-- **Headless-browser scripts often have no `require` or `fs`.** POST the data to a small local
-  server that writes the file. _still needed_
+**How to import.** _fixed in v0.15.0_
+
+1. Load the relay's own serializer into the page: `http://127.0.0.1:<port>/html-to-figma.js`
+   (the leader's port, shown on the dashboard; 1994 for the stable relay). Use a `<script>` tag
+   or Playwright's `page.addScriptTag({ url })`. Don't `fetch` it: the relay refuses requests
+   from other origins.
+2. Run `await htmlFigma.htmlToFigmaAsync('body')`, or a narrower selector such as `'#main'`. It
+   embeds the page's images when the page may fetch them (same origin, or allowed by CORS);
+   the rest keep their address, and the relay loads them during the import.
+3. Save the result as a JSON file inside the working directory (the folder the agent session
+   started in). `source` is read relative to it, and the file may be up to 16 MB.
+4. Call `import_html_layers` with `source`. Read `skipped` (what didn't come across, with counts)
+   and `notes` (why an image didn't load). A `layerCount` below `expectedLayerCount` means some
+   layers failed.
+
+**Saving the JSON from a headless browser.** Playwright's run-code step has no `require`, `fs`
+or `import()` (seen 2026-11-14). Have the page offer the JSON as a download (a `Blob` link it
+clicks) and save it with Playwright's `waitForEvent('download')` and `download.saveAs(path)`; or
+POST it to a small local server that writes the file. _still needed_
+
+**The earlier list, re-tested:**
+
+- **Bundling html-figma yourself.** Dropped because the relay now serves its own serializer.
+  _fixed in v0.15.0_
+- **Images arrived as grey boxes.** The relay loads every image itself: data URLs, files inside
+  the working directory (by path or `file:` address) and web addresses, shrinking any over
+  4096 px and uploading each one once. An image it can't load is left out and counted as
+  `image-not-loaded`, never grey. On a `file://` page the serializer can't embed the page's own
+  files (the fixture's `fidelity.png` kept its address), so keep such a page inside the
+  working directory, or serve it over `http://localhost`, where they are embedded. At most 100
+  images and 48 MB per import. The `img:<path>` workaround is no longer needed.
+  _fixed in v0.15.0, pending the v0.15.0 live check_
+- **Stacking order inverted.** Layers now follow z-index, then page order: in the fixture,
+  z-index 2 sits above z-index 1, and of two overlapping boxes with the same z-index the later
+  one is on top. Not modelled: a positioned `z-index: auto` box painting above later
+  unpositioned siblings, text painting above earlier block backgrounds, order across separate
+  stacking contexts, and a child with a negative z-index, which lands under its parent's
+  border instead of above it. Check
+  those by eye after the import. _fixed in v0.15.0, pending the v0.15.0 live check_
+- **Font weights collapsed to Regular.** Each text layer carries its weight (400, 500, 600 and
+  700 in the fixture), and the import picks Regular, Medium, SemiBold or Bold from the installed
+  family, falling back to the nearest style it has (Roboto Regular when the family isn't
+  installed).
+  _fixed in v0.15.0, pending the v0.15.0 live check_
+- **SVG `<polygon fill="rgb(...)">` imported with no fill.** `rgb()`/`rgba()` fills and strokes
+  and `currentColor` are now converted to hex before Figma reads the SVG (the fixture's
+  polygon arrives as `fill="#ff8000"`, its stroke icon as `#c82878`). Not converted: `oklch()`,
+  `color()` and colours set in an inline `style`; `currentColor` takes the `<svg>` element's
+  colour, not each shape's. _fixed in v0.15.0, pending the v0.15.0 live check_
+- **Gradients, transforms, clip-path, filters, blend modes and text shadows aren't imported.**
+  They are now listed in `skipped`. In the fixture the gradient block arrives as an empty frame,
+  and the square rotated 45° arrives unrotated at the size of its rotated outline (45 px for a
+  32 px square). Add gradients afterwards with `set_gradient_fill`, flatten photo-plus-gradient
+  blocks by screenshotting the element with its text hidden, and replace rotated squares with
+  SVG diamonds. _still needed_
+- **`::before` and `::after` text isn't imported.** Now counted as `pseudo-element`. The box
+  comes out wrong too: the fixture's red "NEW" badge became an 8 × 17 px red sliver over the
+  start of the label. Turn pseudo-elements that matter into real spans before exporting.
+  _still needed_
+- **Wrapped paragraphs that mix plain text with `<strong>` or `<span>`.** Each run becomes its
+  own text layer (the fixture's paragraph became five), and a run that wraps gets one box
+  covering both lines from the left edge, so in Figma it overlaps the run before it. Not listed
+  in `skipped`. Flatten such paragraphs before exporting (one style per paragraph), or rebuild
+  them in Figma as one text layer with mixed styles. _still needed_
+- **Size limits.** The JSON is capped at 16 MB, and trees nested more than 500 levels are
+  refused; export a narrower selector. Hide scrollbars and make sticky headers static before
+  exporting. _still needed_
 - **Often simpler:** skip HTML and build the layout directly with `run_script` and a helper
   prelude (see _Building layouts_). It avoids every item above. _still needed_
 
