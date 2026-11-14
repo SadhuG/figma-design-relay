@@ -67,9 +67,14 @@ class FakeElement {
   prepend() {}
   append() {}
   removeChild() {}
+  setAttribute() {}
+  removeAttribute() {}
 }
 
 class Unused {}
+
+/** The <style> host getBoundingClientRectPseudo borrows while it measures. */
+const fakeHead = { appendChild() {}, removeChild() {} };
 
 let pseudoRect: Rect = { left: 0, top: 0, width: 0, height: 0 };
 
@@ -95,6 +100,7 @@ const fakeWindow = {
     },
     // getBoundingClientRectPseudo measures a ::before/::after with a copied span
     createElement: () => ({ style: {}, getBoundingClientRect: () => toClientRect(pseudoRect) }),
+    head: fakeHead,
   },
   HTMLInputElement: Unused,
   HTMLTextAreaElement: Unused,

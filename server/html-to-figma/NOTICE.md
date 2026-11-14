@@ -40,7 +40,12 @@ modules and their tests, `tsconfig.json`) are the relay's own. In summary:
   `paint-order.ts`; skipped CSS is counted with `skipped.ts`; the root layer gains
   `relaySerializer: 1` and `relaySkipped`.
 - `browser/dom-utils.ts`: `getBoundingClientRectPseudo` creates its measuring span
-  through `context.document`, like the rest of the module, so `setContext` applies.
+  through `context.document`, like the rest of the module, so `setContext` applies. The span
+  holds the pseudo-element's text (`pseudo-content.ts` reads it from the computed `content`),
+  and the real pseudo-element is switched off with a temporary `<style>` rule and a
+  `data-relay-measure` attribute while the span is measured, so the box lands where the
+  pseudo-element renders instead of as an empty span after it. The page is restored in a
+  `finally`.
 - `browser/text-to-figma.ts`: text layers carry `fontWeight` (`font-weight.ts`).
 - `browser/element-to-figma.ts`: SVG markup goes through `svgColours`.
 - All files are reformatted by the repository's Prettier config.
@@ -57,6 +62,9 @@ modules and their tests, `tsconfig.json`) are the relay's own. In summary:
   `color`, not to each descendant's own.
 - **SVG colours** in `oklch()`, `color()` and other non-`rgb()` functions, and fills
   set in an inline `style` attribute, are left unchanged.
+- **`::before`/`::after` boxes** are measured with the text of their quoted strings only:
+  `counter()`, `attr()`, quotes and images add no width, so such a box comes out narrower than
+  the browser draws it.
 - **Inlined images:** each url gets 10 s (request and body together), six urls are
   fetched at once, and an image over 5 MB keeps its url.
 

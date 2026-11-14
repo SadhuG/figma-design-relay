@@ -101,6 +101,22 @@ test("images are fills with urls: the data URL, and the file the serializer coul
   expect(urls.filter((url) => url.startsWith("data:image/png;base64,"))).toHaveLength(1);
 });
 
+test("a ::before box sits where it renders, before the label, at its text's width", () => {
+  // In Chromium the badge's "NEW" ::before starts after the 8 px padding and is 45.3 px wide;
+  // "Label" starts 4 px (its margin) after it. Its text itself is not imported.
+  const holders = all(loadJson(), (layer) =>
+    (layer.children ?? []).some((child) => child.name === "::before")
+  );
+  expect(holders).toHaveLength(1);
+  const badge = holders[0];
+  const before = badge.children!.find((child) => child.name === "::before")!;
+  const label = badge.children!.find((child) => child.characters === "Label")!;
+  expect(before).toMatchObject({ x: 8, y: 4, width: 45, height: 17 });
+  expect(rgb(before.fills![0])).toBe("220,0,0");
+  expect(before.children).toEqual([]);
+  expect(before.x + before.width + 4).toBe(label.x);
+});
+
 test("a wrapped paragraph of mixed inline text comes out as one text layer per run", () => {
   // Recorded, not fixed (the guide's "still needed" item): each run is its own layer, and a run
   // that wraps gets the box of both lines, starting at the left edge.

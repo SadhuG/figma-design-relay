@@ -3,6 +3,7 @@
 import { parseUnits } from "../utils";
 import { Unit } from "../types";
 import { context } from "./utils";
+import { pseudoContentText } from "../pseudo-content"; // relay
 
 export function getAggregateRectOfElements(elements: Element[]) {
   if (!elements.length) {
@@ -57,10 +58,12 @@ export function getBoundingClientRectPseudo(
   pseudo: string,
   style: CSSStyleDeclaration
 ): ClientRect {
-  const dest: Record<string, string> = {};
   // relay: context.document, like the rest of the module (the global ignored setContext)
-  const copy = context.document.createElement("span");
+  const doc = context.document;
+  const copy = doc.createElement("span");
 
+  // relay: read everything off the live computed style before switching the real pseudo-element
+  // off below, which changes it.
   for (let i = 0, l = style.length; i < l; i++) {
     const prop = style[i];
 
@@ -68,13 +71,30 @@ export function getBoundingClientRectPseudo(
     copy.style[prop] = style.getPropertyValue(prop) || style[prop];
   }
 
-  pseudo === "after" ? el.append(copy) : el.prepend(copy);
-
-  const rect = copy.getBoundingClientRect();
-  el.removeChild(copy);
-
-  return rect;
+  // relay: upstream measured an empty copy beside the real pseudo-element, so the box came out
+  // as the padding alone, after the real one. The copy now holds the pseudo-element's text, and
+  // the real one is switched off while it is measured, so the copy renders where it did. The
+  // page is restored whatever happens.
+  copy.textContent = pseudoContentText(style.content);
+  const mark = `${++pseudoMeasureCount}`;
+  const off = doc.createElement("style");
+  off.textContent = `[${PSEUDO_MEASURE_ATTRIBUTE}="${mark}"]::${pseudo} { content: none !important; }`;
+  const host = doc.head ?? doc.documentElement;
+  try {
+    host.appendChild(off);
+    el.setAttribute(PSEUDO_MEASURE_ATTRIBUTE, mark);
+    pseudo === "after" ? el.append(copy) : el.prepend(copy);
+    return copy.getBoundingClientRect();
+  } finally {
+    if (copy.parentNode === el) el.removeChild(copy);
+    el.removeAttribute(PSEUDO_MEASURE_ATTRIBUTE);
+    if (off.parentNode === host) host.removeChild(off);
+  }
 }
+
+// relay: marks the element whose pseudo-element is being measured
+const PSEUDO_MEASURE_ATTRIBUTE = "data-relay-measure";
+let pseudoMeasureCount = 0;
 
 export function getDirectionMostOfElements(
   direction: "left" | "right" | "top" | "bottom",

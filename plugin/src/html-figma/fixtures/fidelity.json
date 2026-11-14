@@ -388,9 +388,9 @@
             },
             {
               "type": "FRAME",
-              "x": 57,
+              "x": 8,
               "y": 4,
-              "width": 8,
+              "width": 45,
               "height": 17,
               "clipsContent": false,
               "fills": [

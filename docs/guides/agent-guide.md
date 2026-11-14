@@ -250,10 +250,12 @@ POST it to a small local server that writes the file. _still needed_
   32 px square). Add gradients afterwards with `set_gradient_fill`, flatten photo-plus-gradient
   blocks by screenshotting the element with its text hidden, and replace rotated squares with
   SVG diamonds. _still needed_
-- **`::before` and `::after` text isn't imported.** Now counted as `pseudo-element`. The box
-  comes out wrong too: the fixture's red "NEW" badge became an 8 × 17 px red sliver over the
-  start of the label. Turn pseudo-elements that matter into real spans before exporting.
-  _still needed_
+- **`::before` and `::after` text isn't imported.** Now counted as `pseudo-element`. Its box
+  does arrive where the browser draws it, at the text's size (the fixture's red "NEW" badge is
+  a 45 × 17 px red box before the label, without the word); boxes whose content is a counter,
+  `attr()` or an image come out narrower. Turn pseudo-elements that matter into real spans
+  before exporting. _still needed_ (the box: _fixed in v0.15.0, pending the v0.15.0 live
+  check_)
 - **Wrapped paragraphs that mix plain text with `<strong>` or `<span>`.** Each run becomes its
   own text layer (the fixture's paragraph became five), and a run that wraps gets one box
   covering both lines from the left edge, so in Figma it overlaps the run before it. Not listed
