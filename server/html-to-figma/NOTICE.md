@@ -1,0 +1,56 @@
+# Vendored: html-figma (browser-side serializer)
+
+The upstream files in this directory are vendored from
+[sergcen/html-to-figma](https://github.com/sergcen/html-to-figma)
+(npm package `html-figma`, version 0.3.1; source taken from commit
+`27dc42d04836044b1e04b3943c5e535db7f86e25`, the "0.3.1" commit at the head of
+`master` — upstream has no git tags), licensed under the MIT License.
+
+Copyright (c) Sergei Savelev
+
+Vendored because the upstream package is unmaintained (last release ~5 years
+ago) and the relay serves its own patched copy of the browser half at
+`/html-to-figma.js`, so agents no longer bundle html-figma themselves. The
+Figma-side renderer lives separately in `plugin/src/html-figma/`.
+
+## What is included
+
+- `browser/*.ts` — all of upstream `src/browser/` (`build-tree.ts` is kept as
+  upstream ships it, although nothing imports it).
+- `utils.ts`, `types.ts` — upstream `src/utils.ts` and `src/types.ts`, which the
+  browser files import.
+
+Upstream's tests, dev plugin and Figma-side files are not included.
+
+## Local changes
+
+Every local change in an upstream file is marked with a `// relay:` comment.
+Files without upstream counterparts (the entry `index.ts`, the relay's patch
+modules and their tests, `tsconfig.json`) are the relay's own. In summary:
+
+- `browser/dom-utils.ts`: removed `processImages` and its private helpers, the
+  only users of the `file-type` dependency; the relay adds no dependencies.
+- Minimal type fixes for current TypeScript and Figma typings: the obsolete
+  fourth `createTreeWalker` argument, `ShadowEffect` → `DropShadowEffect`, and an
+  `unknown` catch variable.
+- All files are reformatted by the repository's Prettier config.
+
+MIT License
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
