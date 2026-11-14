@@ -113,3 +113,62 @@ export function cropPixels(
   }
   return { rgba: out, width: rect.width, height: rect.height };
 }
+
+/**
+ * Turns RGBA pixels upright for an EXIF Orientation (1-8). 1 returns the input untouched; 5-8
+ * swap width and height. A plain pixel copy, no resampling.
+ */
+export function orientPixels(
+  rgba: Uint8Array,
+  width: number,
+  height: number,
+  orientation: number
+): { rgba: Uint8Array; width: number; height: number } {
+  if (orientation < 2 || orientation > 8) return { rgba, width, height };
+  const swap = orientation >= 5;
+  const outWidth = swap ? height : width;
+  const outHeight = swap ? width : height;
+  const out = new Uint8Array(rgba.length);
+  for (let y = 0; y < outHeight; y++) {
+    for (let x = 0; x < outWidth; x++) {
+      let sx: number;
+      let sy: number;
+      switch (orientation) {
+        case 2:
+          sx = width - 1 - x;
+          sy = y;
+          break;
+        case 3:
+          sx = width - 1 - x;
+          sy = height - 1 - y;
+          break;
+        case 4:
+          sx = x;
+          sy = height - 1 - y;
+          break;
+        case 5:
+          sx = y;
+          sy = x;
+          break;
+        case 6:
+          sx = y;
+          sy = height - 1 - x;
+          break;
+        case 7:
+          sx = width - 1 - y;
+          sy = height - 1 - x;
+          break;
+        default:
+          sx = width - 1 - y;
+          sy = x;
+      }
+      const from = (sy * width + sx) * 4;
+      const to = (y * outWidth + x) * 4;
+      out[to] = rgba[from];
+      out[to + 1] = rgba[from + 1];
+      out[to + 2] = rgba[from + 2];
+      out[to + 3] = rgba[from + 3];
+    }
+  }
+  return { rgba: out, width: outWidth, height: outHeight };
+}

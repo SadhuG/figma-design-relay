@@ -1,3 +1,4 @@
+import { jpegWithOrientation } from "./image-orientation-fixture.test.js";
 import { describe, expect, test } from "bun:test";
 import { readImageSize } from "./image-size.js";
 
@@ -107,6 +108,14 @@ describe("readImageSize", () => {
       height: 2000,
       format: "jpeg",
     });
+  });
+  test("a JPEG's size is the upright one: EXIF orientations 5-8 swap it", () => {
+    const sideways = (o: number) =>
+      readImageSize(jpegWithOrientation(o, { width: 6000, height: 4000 }));
+    expect(sideways(1)).toEqual({ width: 6000, height: 4000, format: "jpeg" });
+    expect(sideways(3)).toEqual({ width: 6000, height: 4000, format: "jpeg" });
+    expect(sideways(6)).toEqual({ width: 4000, height: 6000, format: "jpeg" });
+    expect(sideways(8)).toEqual({ width: 4000, height: 6000, format: "jpeg" });
   });
   test("reads a GIF screen descriptor", () => {
     expect(readImageSize(gif(320, 240))).toEqual({ width: 320, height: 240, format: "gif" });

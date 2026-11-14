@@ -6,7 +6,8 @@
 import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
-import { GIF_REFUSAL, sniffFormat, type OutFormat } from "./image-math.js";
+import { GIF_REFUSAL, orientPixels, sniffFormat, type OutFormat } from "./image-math.js";
+import { readJpegOrientation } from "./image-orientation.js";
 
 export interface DecodedImage {
   width: number;
@@ -158,7 +159,10 @@ export function encodeFailure(format: string, reason: unknown): Error {
 const FORMATS_READ =
   "process_image reads PNG, JPEG and WebP (and measures GIF). Convert the image to PNG, JPEG or WebP first, then try again.";
 
-/** Decodes PNG, JPEG or WebP into RGBA. The format comes from the first bytes. */
+/**
+ * Decodes PNG, JPEG or WebP into RGBA. The format comes from the first bytes. A JPEG comes back
+ * upright (its EXIF orientation applied); colour profiles are dropped.
+ */
 export async function decodeImage(bytes: Uint8Array): Promise<DecodedImage> {
   const format = sniffFormat(bytes);
   if (format === "gif") {
@@ -187,6 +191,12 @@ export async function decodeImage(bytes: Uint8Array): Promise<DecodedImage> {
       hasAlpha = true;
       break;
     }
+  }
+  // A photo stored sideways carries an EXIF turn; apply it so every later step sees it upright.
+  const turn = format === "jpeg" ? readJpegOrientation(bytes) : 1;
+  if (turn > 1) {
+    const upright = orientPixels(rgba, image.width, image.height, turn);
+    return { ...upright, format, hasAlpha };
   }
   return { width: image.width, height: image.height, format, rgba, hasAlpha };
 }

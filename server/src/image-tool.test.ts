@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { jpegWithOrientation } from "./image-orientation-fixture.test.js";
 import { readImageSize } from "./image-size.js";
 import { registerTools } from "./tools.js";
 
@@ -415,4 +416,16 @@ test("with several files and no fileKey nothing is cached", async () => {
   await handler({ source: "a.png" });
   await handler({ source: "a.png" });
   expect(typeof calls[1].params.imageBase64).toBe("string");
+});
+
+test("a sideways photo reports its upright size as originalSize", async () => {
+  await writeFile(
+    path.join(root, "phone.jpg"),
+    jpegWithOrientation(6, { width: 6000, height: 4000 })
+  );
+  answers = [okAnswer("h1")];
+  const result = data(await handler({ source: "phone.jpg" }));
+  expect(runnerOps).toEqual([{ kind: "transform", maxSidePx: 4096, format: "jpeg" }]);
+  expect(result.originalSize).toEqual({ width: 4000, height: 6000 });
+  expect(result.finalSize).toEqual({ width: 2731, height: 4096 });
 });

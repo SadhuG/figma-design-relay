@@ -91,15 +91,18 @@ Every tip carries a mark:
   once per file per relay session (the result says `reused: true`), and `targetNodeId` fills an
   existing layer with the image instead of creating a rectangle. A file rewritten with the same
   timestamp and size, or a changed image at the same URL, reuses the earlier upload for the
-  session; restart the relay or rename the file to force a fresh one.
+  session; restart the relay or rename the file to force a fresh one. _fixed in v0.15.0_
 - **`create_image` shrinks large photos for you.** An image over 4096 px on its long side is
   resized to 4096 px before upload (PNG stays PNG, JPEG stays JPEG, WebP becomes PNG), and the
   result reports `originalSize` and `finalSize`. Pass `downscale: false` to refuse such an image
   instead. The relay shrinks images up to 40 million pixels, checked from the file header: a
   48-megapixel phone photo (8064×6048) is refused with a message to shrink it in another app
-  first. A GIF over 4096 px is refused too. A shrink takes a few seconds and a step can use up to
+  first. A GIF over 4096 px is refused too. _fixed in v0.15.0_ A shrink takes a few seconds and a step can use up to
   about 2.3 GB of memory. Figma itself refuses an "Image is too large" upload of over about
-  4096 px on a side (_fixed in v0.12.0_ for the message). To control the resize yourself, call `process_image` with `maxSidePx: 4096` and `output.path`, then pass that
+  4096 px on a side (_fixed in v0.12.0_ for the message). A JPEG that was shot sideways (EXIF
+  orientation) is turned upright when shrunk, and `originalSize` is the upright size; colour
+  profiles are dropped, so a wide-gamut (Display P3) photo can shift slightly in colour.
+  To control the resize yourself, call `process_image` with `maxSidePx: 4096` and `output.path`, then pass that
   saved path to `create_image`. _fixed in v0.13.0_. It runs on the relay server, so it works with
   Figma closed or no file open, and it never touches a document. It reads PNG, JPEG and WebP; a GIF
   can only be measured (`info: true`), and AVIF, HEIC, TIFF and PSD are not read. The source is a
