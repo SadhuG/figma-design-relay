@@ -163,6 +163,27 @@ describe("runScript", () => {
       delete g.__r7Runs;
     });
 
+    test("an unguarded script reports it before its body runs; a guarded one never does", async () => {
+      const { relay } = makeRelay();
+      const seen: string[] = [];
+      const g = globalThis as { __r7Seen?: string[] };
+      g.__r7Seen = seen;
+      await runScript("globalThis.__r7Seen.push('body'); const figma = 1; return figma", evaluate, {
+        figma: {},
+        relay,
+        onUnguarded: () => seen.push("unguarded"),
+      });
+      expect(seen).toEqual(["unguarded", "body"]);
+      seen.length = 0;
+      await runScript("return 1", evaluate, {
+        figma: {},
+        relay,
+        onUnguarded: () => seen.push("unguarded"),
+      });
+      expect(seen).toEqual([]);
+      delete g.__r7Seen;
+    });
+
     test("a script declaring both figma and relay runs too", async () => {
       const { relay } = makeRelay();
       const outcome = await runScript(

@@ -302,6 +302,23 @@ describe("EditQueue", () => {
       expect(started).toEqual(["b", "c"]);
     });
 
+    test("a task that can't be released (an unguarded script) keeps the queue until it ends", async () => {
+      const fake = fakeTimers();
+      const queue = new EditQueue(() => {}, fake.timers);
+      const hung = gate();
+      const a = queue.run("a", "run_script", () => hung.promise);
+      let started = false;
+      const b = queue.run("b", "create_frame", async () => void (started = true));
+      queue.cancelRequested("a", () => false);
+      fake.advance(60_000);
+      await tick();
+      expect(started).toBe(false);
+      hung.open();
+      await a;
+      await b;
+      expect(started).toBe(true);
+    });
+
     test("a cancel for a waiting or unknown task sets no timer", () => {
       const fake = fakeTimers();
       const queue = new EditQueue(() => {}, fake.timers);

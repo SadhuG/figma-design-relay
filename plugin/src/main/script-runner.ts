@@ -42,7 +42,12 @@ const SCOPED_FORMS: ReadonlyArray<ReadonlyArray<"figma" | "relay">> = [
 export const runScript = async (
   code: string,
   evaluate: (source: string) => unknown = evalDirect,
-  scope?: { figma: unknown; relay: RelayScriptApi }
+  scope?: {
+    figma: unknown;
+    relay: RelayScriptApi;
+    /** Hears, before the body runs, that the script fell back to the unguarded `()` form. */
+    onUnguarded?: () => void;
+  }
 ): Promise<ScriptOutcome> => {
   if (typeof code !== "string" || code.trim() === "") {
     return { ok: false, error: "run_script requires a non-empty `code` string." };
@@ -73,7 +78,10 @@ export const runScript = async (
         continue;
       }
       args = params.map((name) => scope![name]);
-      if (scope && params.length === 0) note = UNGUARDED_NOTE;
+      if (scope && params.length === 0) {
+        note = UNGUARDED_NOTE;
+        scope.onUnguarded?.();
+      }
       break;
     }
     if (typeof factory !== "function") {

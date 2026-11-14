@@ -6,6 +6,8 @@ interface Entry {
   token: CancelToken;
   /** Its place in the edit queue: 0 once it runs (or for a job that never waits). */
   queuePosition: number;
+  /** A script that declared its own `figma`: it runs without the guard, so it can't stop. */
+  unguarded?: boolean;
 }
 
 /** The tracked requests running in this plugin, each with the token its script checks. */
@@ -26,6 +28,16 @@ export class PluginJobs {
     if (!entry) return false;
     entry.queuePosition = position;
     return true;
+  }
+
+  /** The job's script runs without the guard (it declared its own `figma`). */
+  markUnguarded(requestId: string): void {
+    const entry = this.entries.get(requestId);
+    if (entry) entry.unguarded = true;
+  }
+
+  unguarded(requestId: string): boolean {
+    return this.entries.get(requestId)?.unguarded === true;
   }
 
   /** Flips the job's token. Whether the work can actually stop is the caller's business. */
@@ -94,6 +106,13 @@ export function cancelJob(jobs: PluginJobs, jobId: unknown): CancelAnswer {
       jobId,
       outcome: "not-running",
       message: "This plugin is not running that job (it may have finished already).",
+    };
+  }
+  if (jobs.unguarded(jobId)) {
+    return {
+      jobId,
+      outcome: "cannot-stop",
+      message: "This script declares its own figma, so it can't be cancelled; it will finish.",
     };
   }
   if (!STOPPABLE_TOOLS.has(job.type)) {

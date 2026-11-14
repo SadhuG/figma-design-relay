@@ -89,6 +89,20 @@ describe("cancelJob", () => {
     expect(token.cancelled).toBe(false);
   });
 
+  test("a script that declares its own figma can't be cancelled, and its token is left alone", () => {
+    const jobs = new PluginJobs();
+    const token = jobs.start("u", "run_script");
+    jobs.markUnguarded("u");
+    expect(jobs.unguarded("u")).toBe(true);
+    expect(jobs.unguarded("other")).toBe(false);
+    expect(cancelJob(jobs, "u")).toEqual({
+      jobId: "u",
+      outcome: "cannot-stop",
+      message: "This script declares its own figma, so it can't be cancelled; it will finish.",
+    });
+    expect(token.cancelled).toBe(false);
+  });
+
   test("an unknown job is not-running; a missing id is refused", () => {
     expect(cancelJob(new PluginJobs(), "x").outcome).toBe("not-running");
     expect(() => cancelJob(new PluginJobs(), undefined)).toThrow("jobId");

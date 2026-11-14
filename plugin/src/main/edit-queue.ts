@@ -137,13 +137,14 @@ export class EditQueue {
 
   /**
    * A cancel was requested for the running task. If it hasn't finished HUNG_RELEASE_MS later,
-   * the next task starts anyway. Anything else (a waiting or unknown id) is ignored.
+   * the next task starts anyway, unless `canRelease` then says no (a script running without
+   * the guard could still write anywhere). Anything else (a waiting or unknown id) is ignored.
    */
-  cancelRequested(requestId: string): void {
+  cancelRequested(requestId: string, canRelease: () => boolean = () => true): void {
     const running = this.current;
     if (!running || running.requestId !== requestId || running.releaseTimer !== undefined) return;
     running.releaseTimer = this.timers.set(() => {
-      if (this.current !== running) return;
+      if (this.current !== running || !canRelease()) return;
       running.released = true;
       this.current = undefined;
       this.next();

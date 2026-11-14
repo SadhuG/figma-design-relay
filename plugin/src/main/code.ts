@@ -2299,6 +2299,8 @@ const handleRequest = async (
                       ),
                       cancelled: () => token.cancelled,
                     },
+                    // Declared its own figma: no guard, so no cancel and no early queue release.
+                    onUnguarded: () => pluginJobs.markUnguarded(request.requestId),
                   })
                 : runScript(source),
           }
@@ -2681,7 +2683,11 @@ const handleRequest = async (
         const answer = removed ?? cancelJob(pluginJobs, jobId);
         // A running script that ignores the cancel (stuck before its next figma call) must not
         // hold the file's queue: 10 s on, the next editing call starts anyway.
-        if (!removed && answer.outcome === "cancelled") editQueue.cancelRequested(answer.jobId);
+        if (!removed && answer.outcome === "cancelled") {
+          const id = answer.jobId;
+          // The script may compile into the unguarded form after the cancel: check at release.
+          editQueue.cancelRequested(id, () => !pluginJobs.unguarded(id));
+        }
         return {
           type: request.type,
           requestId: request.requestId,
