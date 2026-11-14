@@ -52,29 +52,39 @@ other symbol → `"mixed"`; circular references → `"[circular]"`; functions �
 
 ## Jobs
 
-- **`running` is not a failure.** Call `get_job` (with `waitMs`); do not re-run. If your client
-  timed out first, call `get_job` without a jobId, or re-send with the same `requestKey`. A
-  `requestKey` is forgotten when the leader relay session changes; use a fresh one for each
-  distinct script.
-- **`relay.progress(done, total?, note?)`** reports progress (at most 5 a second) and extends the
-  deadline. `relay.cancelled()` is true once a cancel is pending. `stalled` means "not reporting",
-  also for a job that never reports; it is not "stuck".
-- **To be cancellable,** pause about 20 ms between steps and keep calling `figma`:
+- **`running` is not a failure.** Call `get_job` (with `waitMs`); do not re-run. `queued` means
+  the same. If your client timed out first, call `get_job` without a jobId, or re-send with the
+  same `requestKey`. A `requestKey` is forgotten 30 minutes after its job finished, when the job
+  is evicted (past 100 per file) or when the leader relay session changes; then a re-send runs
+  again. Use a fresh one for each distinct script.
+- **Ceilings.** Without progress a job fails at 15 minutes (a cancel is sent); progress extends
+  it, up to 60 minutes. `stalled` means no progress for 2 minutes.
+- **`relay.progress(done, total?, note?)`** reports progress (at most 5 a second).
+  `relay.cancelled()` is true once a cancel is pending. `stalled` means "not reporting", also for
+  a job that never reports; it is not "stuck".
+- **To be cancellable,** pause about 20 ms between batches (not per node) and then call `figma`:
   `await new Promise((r) => setTimeout(r, 20))`. Awaiting Figma's async calls or
-  `Promise.resolve()` does not let a cancel in; a 0 ms timer starves the sandbox. A script that
-  declares its own `figma` runs but cannot be cancelled. The guard is cooperative, not a security
-  boundary.
+  `Promise.resolve()` lets no cancel in; a 0 ms timer receives it but starves the sandbox, so the
+  script does not stop. A script without pauses runs to the end; wait with `get_job`. A script
+  that declares its own `figma` runs but cannot be cancelled. The guard is cooperative, not a
+  security boundary.
 - **Queueing.** Editing calls to one file run one at a time. A call can answer `queued` (with
   `queuePosition` and the job it waits behind). A quick editing call stuck behind a job is
-  refused with "Not run ... Nothing was changed". A cancelled hung script releases the queue
-  after 10 s but can still write to layers it holds.
-- **Timers are throttled** in a background tab or a Figma window hidden behind another app, so
-  long scripts and their progress run slower there.
+  refused after about 170 s with "Not run ... Nothing was changed". A cancelled hung script
+  releases the queue 10 s after the plugin receives the cancel (a synchronous loop never does;
+  an unguarded script is never released), and it can still write to layers it holds.
+- **`lost` can be final.** Read the reason: after a disconnect it can return to `running` or
+  settle late (within 5 minutes, for a job the relay still knows); after a relay restart or
+  session change, or with the reason "The plugin restarted...", it is final.
+- **Timers are throttled** in a background tab or a Figma window hidden behind another app (about
+  0.9 s per 100 ms sleep), so long scripts and their progress run slower there.
 - **`changes`.** The result lists `created` and `removed` ids with `counts`. `changed` is always
-  empty (`counts.changed` is `null`); `truncated` and a `note` say what was cut or skipped. Only
-  the start page and pages the script made current are compared, and hand edits or other
-  people's edits during the job are included. An error ends with a `Changes:` line; the full
-  list is in `get_job`.
+  empty (`counts.changed` is `null`). `changes.truncated` is an id list cut at 2,000, not the
+  result's own `truncated`; `changes.note` says what was skipped, and the result-level `note`
+  says the script is unguarded. The start page and pages made current during the job are
+  compared, by the script, by hand or by "show nodes"; other people's edits may appear as created
+  or removed layers, and property changes are never listed. An error ends with a `Changes:` line
+  only when something was created or removed; the full list is in `get_job`.
 
 ## Gotchas
 

@@ -1955,7 +1955,7 @@ describe("get_job", () => {
           const got = await leader.getBridge().handleLocal("get_job", { jobId: id });
           expect(got.data).toMatchObject({ state: "running", cancelRequested: true });
           expect(CANCEL_BUSY_MESSAGE).toBe(
-            "Figma is busy running the script; the cancel is queued and takes effect when the script next awaits a Figma call. The job keeps running; call get_job."
+            "Figma is busy running the script, so the cancel couldn't be confirmed. It is queued and takes effect only if the script pauses (about 20 ms) between batches and then calls figma; a script without such pauses runs to the end. The job keeps running; call get_job."
           );
           expect(CANCEL_BUSY_MESSAGE).not.toContain("3 minutes");
           // The queued cancel later stops the script: the job still ends as cancelled.

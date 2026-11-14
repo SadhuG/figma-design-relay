@@ -1414,7 +1414,7 @@ export const toolInputSchemas = {
         "code must be at most 100000 characters — split it into smaller run_script calls"
       )
       .describe(
-        "JavaScript executed inside the Figma plugin sandbox with the full Plugin API in scope as `figma`. Top-level `await` and top-level `return` are supported."
+        "JavaScript executed inside the Figma plugin sandbox with the full Plugin API in scope as `figma`. Top-level `await` and top-level `return` are supported. A `relay` object offers relay.progress(done, total?, note?) and relay.cancelled()."
       ),
     fonts: z
       .array(z.object({ family: z.string().min(1), style: z.string().min(1) }))

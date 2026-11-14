@@ -36,7 +36,7 @@ export interface JobRecord {
   progress?: JobProgress;
   response?: BridgeResponse;
   reason?: string;
-  /** The plugin confirmed a cancel; the job still runs until the script next awaits Figma. */
+  /** The plugin confirmed a cancel; the job still runs until the script pauses and next calls figma. */
   cancelRequested?: boolean;
   cancelRequestedAt?: number;
   /** When a queued job began to run: its 15-minute ceiling counts from here. */

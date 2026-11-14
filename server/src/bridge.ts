@@ -153,7 +153,8 @@ const LIST_LIMIT = 20;
 
 /**
  * How long cancel_job waits for the plugin to confirm. The plugin reads the cancel only when
- * the script awaits a Figma call, so a script busy in a loop keeps it waiting.
+ * the script pauses (about 20 ms, between batches) and then calls figma, so a script busy in a
+ * loop keeps it waiting.
  */
 export const CANCEL_TIMEOUT_MS = 10_000;
 
@@ -163,7 +164,7 @@ export const CANCELLED_MESSAGE =
 
 /** cancel_job's answer when the plugin did not confirm in time: Figma is still in the script. */
 export const CANCEL_BUSY_MESSAGE =
-  "Figma is busy running the script; the cancel is queued and takes effect when the script next awaits a Figma call. The job keeps running; call get_job.";
+  "Figma is busy running the script, so the cancel couldn't be confirmed. It is queued and takes effect only if the script pauses (about 20 ms) between batches and then calls figma; a script without such pauses runs to the end. The job keeps running; call get_job.";
 
 /** cancel_job's answer once the plugin confirmed: the job stops later, not now. */
 const CANCEL_SENT_MESSAGE =
@@ -802,8 +803,8 @@ export class Bridge {
 
   /**
    * Stop a running job: ask the job's file to cancel it. A confirmed cancel marks the job
-   * `cancelRequested` and leaves it running: the script stops only when it next awaits a Figma
-   * call, and its answer then settles the job (see sendWithParams' resolve). A finished job
+   * `cancelRequested` and leaves it running: the script stops only if it pauses (about 20 ms)
+   * between batches and then calls figma, and its answer then settles the job (see sendWithParams' resolve). A finished job
    * answers with its state unchanged; the plugin is only asked about a job still running here.
    */
   private async cancelJob(rawJobId: unknown): Promise<BridgeResponse> {

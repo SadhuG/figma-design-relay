@@ -209,41 +209,57 @@ unsupported CSS. None is fixed in v0.12.0; each item is marked _still needed_ be
 ## Timeouts, jobs and duplicates
 
 A call that can outlive one MCP call (`run_script`, `import_html_layers`, `generate_diagram`,
-`search_design_system`) runs as a **job**.
+`search_design_system`) runs as a **job**. `get_job` lists `generate_diagram` as `render_diagram`.
 
 - **After about 170 s the relay answers `running` with a jobId.** The script still runs in
-  Figma. Call `get_job` (with `waitMs` to wait); do not re-run. The job ends in `done`, `failed`,
-  `cancelled`, `lost` or `expired`.
+  Figma. Call `get_job` (with `waitMs` to wait); do not re-run. `queued` means the same: call
+  `get_job`. A job ends as `done`, `failed`, `cancelled` or `lost`; `expired` is only the
+  30-minute tombstone of a finished job, not an ending.
+- **Ceilings.** A job that never reports progress fails at 15 minutes and the relay sends a
+  cancel. Progress extends that, up to 60 minutes. `stalled` means no progress for 2 minutes.
 - **If your client timed out before the relay answered,** call `get_job` without a jobId to list
-  this file's recent jobs, or re-send with the same `requestKey`. A `requestKey` is forgotten when
-  the leader relay session changes. Use a fresh `requestKey` for each distinct script.
+  this file's recent jobs, or re-send with the same `requestKey`. A `requestKey` is forgotten
+  when the job expires (30 minutes after it finished), when it is evicted (past 100 jobs per
+  file) or when the leader relay session changes; after that a re-send runs again. Use a fresh
+  `requestKey` for each distinct script.
 - **Progress.** `relay.progress(done, total?, note?)` inside a script reports progress and
   extends its deadline; it is throttled to 5 a second. `stalled` also appears for a job that never
   reports progress. It means "not reporting", not "stuck" or failed: do not re-run.
 - **Cancelling.** `cancel_job` reaches a script only at its next call into `figma`, and
   `relay.cancelled()` tells the script a cancel is pending. To be cancellable, a script must pause
-  about 20 ms between steps and keep calling `figma`:
-  `await new Promise((r) => setTimeout(r, 20))`. That loop stopped 0.3-1.3 s after a cancel in
-  the live check. Awaiting Figma's own async calls (`getNodeByIdAsync`, `loadFontAsync`) or
-  `Promise.resolve()` does not let a cancel in, and a 0 ms timer starves the sandbox. A script
-  that declares its own `figma` runs but cannot be cancelled. The guard is cooperative, not a
-  security boundary. Changes made before a cancel stay; one undo removes them. Record:
-  [`2026-11-14-release-3-live-check.md`](../reference/2026-11-14-release-3-live-check.md).
+  about 20 ms between batches of work (not per node, which would clash with the "no awaits in a
+  loop" rule above) and then call `figma`: `await new Promise((r) => setTimeout(r, 20))`. That
+  loop stopped 0.3-1.3 s after a cancel in the live check; the pause is throttled in a
+  background tab. Awaiting Figma's own async calls (`getNodeByIdAsync`, `loadFontAsync`) or
+  `Promise.resolve()` lets no cancel in. A 0 ms timer receives the cancel but starves the
+  sandbox, so the script does not stop. A script without pauses runs to the end: wait with
+  `get_job`. A script that declares its own `figma` runs but cannot be cancelled. The guard is
+  cooperative, not a security boundary. Changes made before a cancel stay; one undo removes
+  them. Record: [`2026-11-14-release-3-live-check.md`](../reference/2026-11-14-release-3-live-check.md).
 - **Queueing.** Editing calls to one file run one at a time. A call can answer `queued` with a
-  `queuePosition` (1 is next) and the job it waits behind. A quick editing call stuck behind a job
-  is refused with "Not run ... Nothing was changed"; retry once that job finishes. Cancelling a
-  queued job removes it ("Nothing was changed"). A hung script, once cancelled, releases the
-  queue after 10 s, and it can still write to layers it already holds.
-- **`lost` is not a verdict.** The relay lost track of the job (restart, another relay session, a
-  disconnect). It can return to `running` or settle late, and a restarted plugin finalises its
-  lost jobs. A "Plugin disconnected" error ends with the job id: call `get_job`, then inspect the
-  file (`get_node`, `get_screenshot`) before re-running.
+  `queuePosition` (1 is next) and the job it waits behind. A quick editing call stuck behind a
+  job is refused after about 170 s with "Not run ... Nothing was changed"; retry once that job
+  finishes. Cancelling a queued job removes it ("Nothing was changed"). A cancelled hung script
+  releases the queue 10 s after the plugin receives the cancel; a synchronous loop never
+  receives it, and an unguarded script is never released. A released script can still write to
+  layers it already holds.
+- **`lost` can be final.** Read the reason. After a disconnect, the job can come back to
+  `running` or settle late, but only within 5 minutes and only for a job the relay still knows;
+  `waitMs` returns at once for a `lost` job, so poll. After a relay restart or session change,
+  `lost` is final. If the reason says "The plugin restarted...", the plugin finalised it and it
+  is final. Either way, inspect the file (`get_node`, `get_screenshot`) before re-running. A
+  "Plugin disconnected" error ends with the job id: call `get_job`.
 - **Change records.** `run_script`, `import_html_layers` and `generate_diagram` results gain
   `changes`: `created` and `removed` ids with `counts`. `changed` is always empty
   (`counts.changed` is `null`): Figma doesn't report which existing layers a plugin changed.
-  `truncated` and a `note` say what was cut or skipped. Only the start page and pages made
-  current during the job are compared. Hand edits and other people's edits during the job are
-  included. An error ends with a `Changes:` line; the full list is in `get_job`.
+  `changes.truncated` means an id list was cut at 2,000; it is not the result's own `truncated`
+  (a value over 200,000 characters). `changes.note` says what was skipped; the result-level `note`
+  says the script is unguarded. The start page and pages made current during the job are
+  compared, whether by the script, by hand or by "show nodes". Other people's edits during the
+  job can appear as created or removed layers; property changes are never listed. A job released
+  from the queue while running reports `changes: { unreliable: true, note }` with no ids. An
+  error ends with a `Changes:` line only when something was created or removed (never for an
+  unreliable record or a disconnect error); the full list is in `get_job`.
 - **If a script did run twice,** find duplicates from `changes.created` or the ids you returned
   and delete them with `delete_nodes`.
 - **Script length is not the cause; awaits and font loads are.** A long script with no awaits
@@ -260,9 +276,13 @@ Figma may throttle work when its window is not in front. The timings below are f
 | Behind another window | 60.028 s                 |
 | Minimised             | 92.540 s (1.54× slower)  |
 
-Minimised is 1.54× slower, over the 25% threshold. Behind another window is fine. So for long
-scripts, ask the user to keep Figma restored, not minimised. _still needed_ (agents get this advice on connect through `RELAY_INSTRUCTIONS`). Measured 2026-11-13; see
-`docs/reference/2026-11-13-relay-quick-wins-live-check.md`, Case 8.
+Minimised is 1.54× slower, over the 25% threshold. Behind another window is fine for a script
+that does not sleep. Timers are another matter: with Figma behind another app, a 100 ms sleep took
+about 0.9 s, so a script that pauses between batches (to be cancellable) and its progress run
+much slower there. Keep batches few, and ask the user to keep Figma restored and in front for long
+scripts (`RELAY_INSTRUCTIONS` says so on connect). Measured 2026-11-13 and 2026-11-14; see
+`docs/reference/2026-11-13-relay-quick-wins-live-check.md`, Case 8, and
+`docs/reference/2026-11-14-release-3-live-check.md`.
 
 ## Dropped notes
 
