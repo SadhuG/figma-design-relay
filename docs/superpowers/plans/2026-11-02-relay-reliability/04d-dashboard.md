@@ -112,6 +112,43 @@ From the [spec](../../specs/2026-11-02-relay-reliability-requirements.md):
   - The fidelity fixture imports as recorded in 4c.
   - The dashboard matches a scripted run of known calls.
   - One follower call for each new tool.
+  - From 4a's final review:
+    - **Hash reuse:**
+      - The same path placed twice answers `reused: true`.
+      - After a save and reopen, `getImageByHash` still works, or `image-missing` triggers one resend.
+    - **Cross-file hash:**
+      - A hash from file A passed to file B: does `getImageByHash` return null?
+      - Does the fill render for a second viewer?
+    - **`targetNodeId`:**
+      - a rectangle (appends) and a frame;
+      - text with mixed fills, refused without `replaceFills` and taken with it;
+      - a group or page, refused;
+      - a layer inside an instance;
+      - one undo removes the fill.
+    - **Shrinking:**
+      - 6000 px PNG, JPEG and WebP: `finalSize`, the time, and the size of the PNG made from WebP;
+      - a portrait JPEG with EXIF Orientation 6 lands upright, which also shows whether Figma
+        honours EXIF on unshrunk images;
+      - an 8064×6048 photo is refused before any helper starts;
+      - a GIF over 4096 px is refused;
+      - `downscale: false` on a cached oversized image is refused;
+      - 3–5 oversized images in parallel: the runner queue and its deadline.
+    - **Mixed versions:**
+      - a plugin built before 4a, repeating `create_image`: one fallback, then bytes;
+      - a leader from before 4a with a new follower, repeating `create_image`.
+    - **Helpers:**
+      - save, list and delete in design, FigJam and Slides;
+      - in Dev Mode, `list` works and save is refused;
+      - three 50,000-character helpers, plus one 50,000-character helper in non-ASCII text, to test
+        Figma's 100 kB entry limit and its message;
+      - an error line number (does Figma's engine honour `//# sourceURL`?);
+      - `cancel_job` while a helper loops with 20 ms pauses;
+      - `list` answers while a long script holds the queue;
+      - the stable plugin and a Dev plugin don't see each other's helpers.
+    - **Follower:**
+      - a `create_image` hash hit with `targetNodeId`;
+      - `script_helpers save`;
+      - `run_script` with `use`.
 - [ ] **Step 2: Run `finish-task`.** Bump to 0.15.0 and land it as in release 1. Mark 4a–4d done
       in the overview.
 
