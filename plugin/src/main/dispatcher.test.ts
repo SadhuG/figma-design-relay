@@ -2076,6 +2076,37 @@ test("a cursor without pageable is still honoured, never read again from the sta
   }
 });
 
+test("notes and helpers write only root plugin data, so a paged read's cursor survives them", async () => {
+  const previous = api.currentPage;
+  const { page } = bigCurrentPage("0:12");
+  api.currentPage = page;
+  nodes.set("0:12", page);
+  const store = helperData();
+  try {
+    let part = await dispatch("get_document", undefined, PAGEABLE);
+    const edits: Array<[string, Record<string, unknown>]> = [
+      ["file_notes", { action: "append", text: "Built the header" }],
+      ["file_notes", { action: "replace", text: "Header done" }],
+      ["script_helpers", { action: "save", name: "math", code: "return { one: () => 1 };" }],
+      ["script_helpers", { action: "delete", name: "math" }],
+    ];
+    for (const [type, params] of edits) {
+      const done = await dispatch(type, undefined, params);
+      expect(done.error).toBeUndefined();
+      const next = await dispatch("get_document", undefined, {
+        ...PAGEABLE,
+        cursor: part.data.cursor,
+      });
+      expect(next.error).toBeUndefined();
+      expect(typeof next.data.cursor).toBe("string");
+      part = next;
+    }
+  } finally {
+    store.restore();
+    api.currentPage = previous;
+  }
+});
+
 test("a cursor requested while an editing request is pending: none is handed out until it ends", async () => {
   const previous = api.currentPage;
   const { page } = bigCurrentPage("0:2");

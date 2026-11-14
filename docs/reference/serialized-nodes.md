@@ -162,7 +162,8 @@ once as the budget left could hold at 150 characters each, between 64 and 1,000 
 a page of about a thousand nodes runs as parallel as before. The cursor is base64 of
 `{ rootId, path, version, depth? }`; `version` is a per-page counter that moves on that page's
 `nodechange` (watched only once a cursor is handed out there, at most 16 pages) and when an editing
-request starts and ends, so a stale cursor is refused with
+request starts and ends (not `file_notes` or `script_helpers`, which write only root plugin data
+and change no page), so a stale cursor is refused with
 `the document changed since this cursor; read again from the start`. The plugin counts editing
 requests in flight, jobs the edit queue released while they still run included: a part whose walk
 ends while one runs comes with no cursor, `editRunning: true` and a note to read again from the

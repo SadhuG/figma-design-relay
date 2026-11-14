@@ -301,17 +301,23 @@ type ReadNode = (SceneNode | PageNode) & PageableNode;
 /** Page versions for read cursors (paged-read.ts); edits move them through `whileEditing`. */
 const readVersions = new ReadVersions();
 
+/** Editing tools that write only `figma.root` plugin data: file_notes and script_helpers. */
+const ROOT_DATA_ONLY: ReadonlySet<string> = new Set(["file_notes", "script_helpers"]);
+
 /**
  * Runs an editing request's queue task with the read versions told when it starts and ends.
  * Figma sends no nodechange for this plugin's own edits, so this is what retires read cursors,
  * and while any edit runs a paged read hands out none (R12). The count drops when the task
  * itself ends, so a job the queue released while it still runs keeps counting until then.
+ * Edits that write only root plugin data change no page, so they retire nothing (R13).
  */
 const whileEditing = async <T>(
   request: { type: string; params?: Record<string, unknown> },
   run: () => Promise<T>
 ): Promise<T> => {
-  if (!isEditingRequest(request.type, request.params)) return run();
+  if (!isEditingRequest(request.type, request.params) || ROOT_DATA_ONLY.has(request.type)) {
+    return run();
+  }
   readVersions.editStarted();
   try {
     return await run();
