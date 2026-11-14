@@ -565,9 +565,10 @@ const releasedJobs = new ReleasedJobs();
 const editQueue = new EditQueue(
   (requestId, queuePosition, behind) => {
     if (!pluginJobs.setQueuePosition(requestId, queuePosition)) return;
-    // A waiting job names the one it waits behind, so the relay's answer can say so.
+    // A waiting job names the job it waits behind, so the relay's answer can say so. An
+    // untracked call has no job to look up: the relay then says "behind other editing calls".
     const waitingBehind =
-      queuePosition > 0 && behind
+      queuePosition > 0 && behind?.tracked
         ? { waitingBehind: { jobId: behind.requestId, tool: behind.type } }
         : {};
     figma.ui.postMessage({
@@ -2930,7 +2931,7 @@ figma.ui.onmessage = async (message) => {
             })
           ),
         // A tracked job outlives the relay's wait, so only an untracked call gives up in line.
-        token ? {} : { waitBudgetMs: request.waitBudgetMs }
+        token ? { tracked: true } : { waitBudgetMs: request.waitBudgetMs }
       );
     } catch (err) {
       // A task removed from the queue, or an error handleRequest did not answer itself.

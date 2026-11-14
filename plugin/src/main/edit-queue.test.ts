@@ -158,7 +158,7 @@ describe("EditQueue", () => {
       const reports: Array<[string, number]> = [];
       const queue = new EditQueue((id, n) => reports.push([id, n]), fake.timers);
       const g = gate();
-      const job = queue.run("req-job", "run_script", () => g.promise);
+      const job = queue.run("req-job", "run_script", () => g.promise, { tracked: true });
       let ran = false;
       const edit = queue.run(
         "req-edit",
@@ -186,6 +186,46 @@ describe("EditQueue", () => {
       await job;
       expect(await after).toBe("after");
       expect(ran).toBe(false);
+    });
+
+    test("behind an untracked call, the message names the call, not a job", async () => {
+      const fake = fakeTimers();
+      const queue = new EditQueue(() => {}, fake.timers);
+      const g = gate();
+      const first = queue.run("req-a", "create_frame", () => g.promise);
+      const edit = queue
+        .run("req-b", "set_solid_fill", async () => {}, { waitBudgetMs: 30_000 })
+        .catch((e: Error) => e.message);
+      fake.advance(20_000);
+      expect(await edit).toBe(
+        "Not run: it waited behind another editing call (create_frame) for 20 s and never started. Nothing was changed. Retry once that call finishes."
+      );
+      g.open();
+      await first;
+    });
+
+    test("a call past its give-up time never starts late, even if its timer hasn't fired", async () => {
+      const fake = fakeTimers();
+      // A clock that moves without firing timers: the main thread was blocked.
+      let clock = 0;
+      const timers = { ...fake.timers, now: () => clock };
+      const queue = new EditQueue(() => {}, timers);
+      const g = gate();
+      const job = queue.run("req-job", "run_script", () => g.promise, { tracked: true });
+      let ran = false;
+      const late = queue
+        .run("req-late", "create_frame", async () => void (ran = true), { waitBudgetMs: 180_000 })
+        .catch((e: Error) => e.message);
+      const after = queue.run("req-after", "create_frame", async () => "after");
+      clock = 175_000;
+      g.open();
+      await job;
+      expect(await late).toBe(
+        "Not run: it waited behind job req-job (run_script) for 175 s and never started. Nothing was changed. Retry once that job finishes (get_job)."
+      );
+      expect(ran).toBe(false);
+      expect(await after).toBe("after");
+      expect(fake.count).toBe(0);
     });
 
     test("a call that starts in time clears its give-up timer", async () => {
