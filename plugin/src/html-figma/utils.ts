@@ -208,9 +208,4 @@ export const parseBoxShadowValues = (str: string): ParsedBoxShadow[] => {
   return values.map((s) => parseBoxShadowValue(s));
 };
 
-export function getImageFills(layer: RectangleNode | TextNode) {
-  const images = Array.isArray(layer.fills) && layer.fills.filter((item) => item.type === "IMAGE");
-  return images;
-}
-
 export const defaultPlaceholderColor = getRgb("rgba(178, 178, 178, 1)");

@@ -55,6 +55,12 @@ Adding a tool? Use the `add-mcp-tool` skill — it is a checklist across both pa
   foreign `Origin` and cross-site `Sec-Fetch-Site`, and every reply carries a strict CSP. Never add
   a route that calls a tool, and never log a call's params or results in `ActivityLog`. The page's
   files live in `server/dashboard/` and are copied into the release by `release.yml`.
+- **`/html-to-figma.js` deliberately answers cross-site script loads.** A page the agent drives
+  loads the serializer with `<script src>` or Playwright `addScriptTag`, which sends no `Origin`,
+  so the route keeps the dashboard's Host and Origin checks but skips the `Sec-Fetch-Site` one.
+  Accepted cost: any web page can tell that a relay is running by probing 127.0.0.1:1994–2019
+  for the script. The file is static and reads nothing from the relay; every other route stays
+  same-origin. A refusal says to use a script tag, not fetch (`serializerRefusal`).
 - **Follower telemetry is bounded to 256 labels.** Every heartbeat or RPC observation expires
   labels silent for over 60 seconds, then refreshes the current label. At capacity, the least
   recently observed label is evicted (observation order breaks clock ties). The registry prunes on
