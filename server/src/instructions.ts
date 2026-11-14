@@ -3,7 +3,7 @@ export const RELAY_INSTRUCTIONS = `Figma Design Relay rules. Follow them to avoi
 
 START
 - Call list_files first. It shows which files are open and their editor type (design, FigJam, Slides). File keys last across restarts, except those list_files marks session-only; call it again if a key stops working.
-- file_notes: read the file's notes before you start; append what you built and what is left when you finish.
+- When list_files shows hasNotes: true for a file, read its file_notes first. Append what you built and what is left when you finish.
 
 TOOLS
 - Prefer a dedicated tool (create_frame, set_auto_layout, set_text_content, ...) over run_script. Use run_script only when no tool does the job.

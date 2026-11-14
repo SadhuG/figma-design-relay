@@ -26,6 +26,13 @@ describe("agent rules on connect", () => {
     }
   });
 
+  test("file_notes is read only when list_files shows notes, not on every session", () => {
+    const line = RELAY_INSTRUCTIONS.split("\n").find((l) => l.includes("file_notes"));
+    expect(line).toBeDefined();
+    expect(line).toContain("hasNotes: true");
+    expect(line).not.toMatch(/read the file's notes before you start/);
+  });
+
   test("run_script description carries the four speed rules", () => {
     expect(RUN_SCRIPT_DESCRIPTION).toMatch(/still runs? in Figma/);
     expect(RUN_SCRIPT_DESCRIPTION).toMatch(/load .*fonts? once/i);
