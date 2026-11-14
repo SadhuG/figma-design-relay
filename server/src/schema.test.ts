@@ -57,6 +57,15 @@ describe("validateRpc get_design_context", () => {
     const result = validateRpc("get_design_context", undefined, { format: "vue" });
     expect(result.error).not.toBeNull();
   });
+
+  test("depth is a whole number of 0 or more", () => {
+    const schema = toolInputSchemas.get_design_context;
+    expect(schema.safeParse({ depth: 0 }).success).toBe(true);
+    expect(schema.safeParse({ depth: 3 }).success).toBe(true);
+    expect(schema.safeParse({ depth: 2.5 }).success).toBe(false);
+    expect(schema.safeParse({ depth: -1 }).success).toBe(false);
+    expect(validateRpc("get_design_context", undefined, { depth: 1.5 }).error).not.toBeNull();
+  });
 });
 
 describe("validateRpc run_script", () => {

@@ -1191,8 +1191,10 @@ export const toolInputSchemas = {
       ),
     depth: z
       .number()
+      .int()
+      .min(0)
       .optional()
-      .describe("How many levels deep to traverse the node tree (default 2)"),
+      .describe("How many levels deep to traverse the node tree, a whole number (default 2)"),
     format: z
       .enum(["react", "html", "css", "json"])
       .optional()

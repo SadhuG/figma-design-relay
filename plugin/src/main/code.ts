@@ -1003,7 +1003,10 @@ const handleRequest = async (
             data: { ...header(), rootCount: 1, ...part },
           };
         }
-        const depth = typeof request.params?.depth === "number" ? request.params.depth : 2;
+        // Floored: a cursor carries the depth and accepts only a whole number of 0 or more.
+        const asked = request.params?.depth;
+        const depth =
+          typeof asked === "number" && Number.isFinite(asked) ? Math.max(0, Math.floor(asked)) : 2;
         // One bounded walk. Serializing every subtree in full and then discarding
         // the levels past the limit multiplied the async lookups by the depth.
 

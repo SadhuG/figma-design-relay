@@ -2214,6 +2214,31 @@ test("get_document under the budget is unchanged: the page itself, no cursor", a
   }
 });
 
+test("a decimal or negative depth is floored, so its cursor still continues", async () => {
+  const previous = api.currentPage;
+  const { page } = bigCurrentPage("0:13");
+  api.currentPage = page;
+  nodes.set("0:13", page);
+  try {
+    const first = await dispatch("get_design_context", ["0:13"], { ...PAGEABLE, depth: 2.5 });
+    expect(first.error).toBeUndefined();
+    expect(typeof first.data.cursor).toBe("string");
+    const second = await dispatch("get_design_context", undefined, {
+      ...PAGEABLE,
+      cursor: first.data.cursor,
+    });
+    expect(second.error).toBeUndefined();
+    expect(second.data.nodes.length).toBeGreaterThan(0);
+    // A negative depth reads as 0: the root alone, which fits.
+    const shallow = await dispatch("get_design_context", ["0:13"], { ...PAGEABLE, depth: -3 });
+    expect(shallow.error).toBeUndefined();
+    expect(shallow.data.context[0]).toMatchObject({ id: "0:13" });
+    expect(shallow.data.context[0].children ?? []).toHaveLength(0);
+  } finally {
+    api.currentPage = previous;
+  }
+});
+
 test("get_design_context over the budget pages the described root with its depth", async () => {
   const previous = api.currentPage;
   const { page } = bigCurrentPage();
