@@ -188,6 +188,17 @@ describe("serializer route", () => {
     expect((await rawRequest(port, "/html-to-figma.js", {}, "POST")).status).toBe(404);
   });
 
+  test("a refusal says to load it with a script tag, not fetch", async () => {
+    for (const headers of [{ Origin: "https://evil.example" }, { Host: `evil.example:${port}` }]) {
+      const reply = await rawRequest(port, "/html-to-figma.js", headers);
+      expect(reply.status).toBe(403);
+      expect(reply.body).toContain("<script src>");
+      expect(reply.body).toContain("addScriptTag");
+      expect(reply.body).toContain(`http://127.0.0.1:${port}/html-to-figma.js`);
+      expect(reply.body).not.toContain("dashboard");
+    }
+  });
+
   test("a missing build answers 404 naming the fix", async () => {
     const reply = await rawRequest(missingPort, "/html-to-figma.js");
     expect(reply.status).toBe(404);

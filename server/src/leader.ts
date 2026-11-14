@@ -16,6 +16,7 @@ import {
   SERIALIZER_PATH,
   STATUS_PATH,
   refuseDashboardRequest,
+  serializerRefusal,
 } from "./dashboard-http.js";
 import type { RelayStatus } from "./dashboard-http.js";
 import { validateRpc } from "./schema.js";
@@ -343,10 +344,11 @@ export class Leader {
     res: http.ServerResponse
   ): Promise<void> {
     const port = this.address()?.port ?? this.port;
+    // The same Host and Origin guard as the dashboard, in the serializer's own words.
     const refusal = refuseDashboardRequest(req.headers, port, false);
     if (refusal !== null) {
       res.writeHead(403, { ...SERIALIZER_HEADERS, "Content-Type": "text/plain; charset=utf-8" });
-      res.end(refusal);
+      res.end(serializerRefusal(port));
       return;
     }
     let body: Buffer;

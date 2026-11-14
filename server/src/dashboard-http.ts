@@ -51,6 +51,16 @@ export const SERIALIZER_HEADERS: Record<string, string> = {
 const FOREIGN_SITE = "The relay dashboard does not answer requests from other websites.";
 
 /**
+ * The serializer's own wording for a refusal by `refuseDashboardRequest`: a page loads the file
+ * with a script tag, which sends no Origin; a fetch from another site, or another host name, is
+ * refused.
+ */
+export function serializerRefusal(port: number): string {
+  const url = `http://127.0.0.1:${port}${SERIALIZER_PATH}`;
+  return `Load the html-to-figma serializer from ${url} with a <script src> tag, or Playwright's page.addScriptTag({ url: "${url}" }). The relay refuses fetch or XHR from another website, and host names other than 127.0.0.1 and localhost.`;
+}
+
+/**
  * Why a dashboard request is refused, or null to serve it. The page is
  * read-only but names the files open in Figma, so no other site may read it —
  * including through DNS rebinding, where the browser sends the attacker's Host.
