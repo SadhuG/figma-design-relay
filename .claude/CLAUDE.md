@@ -65,7 +65,7 @@ server/src/
   dashboard-http.ts guard, headers and file table for the status page
   election.ts   leader election
   schema.ts     Zod input schemas + the RPC validation layer
-  tools.ts      all 70 MCP tool registrations
+  tools.ts      all 71 MCP tool registrations
   fields.ts     the opt-in `fields` filter the JSON read tools apply to their replies
   content.ts    typed MCP content blocks (text + image) for tool results
   assets.ts     writes exported design assets inside the working directory

@@ -2059,3 +2059,72 @@ test("a multi-selection over the shared budget, whose first root fits, sends tha
     api.currentPage = previous;
   }
 });
+
+/** A page of top-level boxes for find_free_space, with a parent link on every child. */
+const freeSpacePage = (id: string, boxes: Array<[string, number, number, number, number]>) => {
+  const pageNode: any = { id, type: "PAGE", selection: [], async loadAsync() {} };
+  pageNode.children = boxes.map(([childId, x, y, width, height]) => ({
+    id: childId,
+    type: "FRAME",
+    parent: pageNode,
+    absoluteBoundingBox: { x, y, width, height },
+    absoluteRenderBounds: null,
+    children: [
+      {
+        id: `${childId}:in`,
+        type: "TEXT",
+        absoluteBoundingBox: { x: 9000, y: 9000, width: 5, height: 5 },
+      },
+    ],
+  }));
+  nodes.set(id, pageNode);
+  for (const child of pageNode.children) nodes.set(child.id, child);
+  return pageNode;
+};
+
+test("find_free_space collects top-level boxes and answers in a design file", async () => {
+  const previous = api.currentPage;
+  api.currentPage = freeSpacePage("7:0", [["7:1", 0, 0, 100, 100]]);
+  try {
+    const response = await dispatch("find_free_space", undefined, {
+      width: 100,
+      height: 100,
+      gap: 50,
+    });
+    expect(response.error).toBeUndefined();
+    expect(response.data).toMatchObject({ pageId: "7:0", occupiedCount: 1, x: 150, y: 0 });
+  } finally {
+    api.currentPage = previous;
+  }
+});
+
+test("find_free_space refuses a nearNodeId on another page", async () => {
+  const previous = api.currentPage;
+  api.currentPage = freeSpacePage("7:0", [["7:1", 0, 0, 100, 100]]);
+  freeSpacePage("8:0", [["8:1", 0, 0, 100, 100]]);
+  try {
+    const response = await dispatch("find_free_space", undefined, {
+      width: 10,
+      height: 10,
+      nearNodeId: "8:1",
+    });
+    expect(response.error).toMatch(/another page/);
+  } finally {
+    api.currentPage = previous;
+  }
+});
+
+test("find_free_space runs in Dev Mode, which only reads", async () => {
+  const commitsBefore = commits.length;
+  const previous = api.currentPage;
+  api.currentPage = freeSpacePage("7:0", [["7:1", 0, 0, 100, 100]]);
+  api.editorType = "dev";
+  try {
+    const response = await dispatch("find_free_space", undefined, { width: 10, height: 10 });
+    expect(response.error).toBeUndefined();
+    expect(response.data).toMatchObject({ pageId: "7:0" });
+    expect(commits.length).toBe(commitsBefore);
+  } finally {
+    api.currentPage = previous;
+  }
+});

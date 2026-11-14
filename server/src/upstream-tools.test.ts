@@ -663,3 +663,36 @@ describe("FigJam creators", () => {
     expect(sent).toEqual([]);
   });
 });
+
+describe("find_free_space", () => {
+  test("sends its options as params, with no node ids, and keeps the fileKey", async () => {
+    nextData = { x: 0, y: 0, width: 10, height: 10, pageId: "0:1", occupiedCount: 0 };
+    const result = await call("find_free_space", {
+      pageId: "0:1",
+      sectionId: "1:2",
+      width: 10,
+      height: 10,
+      nearNodeId: "1:3",
+      prefer: "below",
+      gap: 50,
+      fileKey: "k",
+    });
+    expect(result.isError).toBeUndefined();
+    expect(sent).toEqual([
+      {
+        type: "find_free_space",
+        nodeIds: undefined,
+        params: {
+          pageId: "0:1",
+          sectionId: "1:2",
+          width: 10,
+          height: 10,
+          nearNodeId: "1:3",
+          prefer: "below",
+          gap: 50,
+        },
+        fileKey: "k",
+      },
+    ]);
+  });
+});

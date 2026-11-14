@@ -844,3 +844,51 @@ describe("create_image input", () => {
     ).toContain("x");
   });
 });
+
+describe("find_free_space schema", () => {
+  test("the follower hop keeps every id and option; fileKey is dropped", () => {
+    const result = validateRpc("find_free_space", undefined, {
+      pageId: "0:1",
+      sectionId: "1:2",
+      width: 400,
+      height: 300,
+      nearNodeId: "1:3",
+      prefer: "below",
+      gap: 120,
+      fileKey: "abc",
+    });
+    expect(result.error).toBeNull();
+    expect(result.params).toEqual({
+      pageId: "0:1",
+      sectionId: "1:2",
+      width: 400,
+      height: 300,
+      nearNodeId: "1:3",
+      prefer: "below",
+      gap: 120,
+    });
+  });
+
+  test("width and height are required, positive and at most 100000", () => {
+    const check = (params: Record<string, unknown>) =>
+      toolInputSchemas.find_free_space.safeParse(params).success;
+    expect(check({ width: 10, height: 10 })).toBe(true);
+    expect(check({ width: 100_000, height: 100_000 })).toBe(true);
+    expect(check({ height: 10 })).toBe(false);
+    expect(check({ width: 10 })).toBe(false);
+    expect(check({ width: 0, height: 10 })).toBe(false);
+    expect(check({ width: 10, height: -1 })).toBe(false);
+    expect(check({ width: 100_001, height: 10 })).toBe(false);
+  });
+
+  test("gap is 0 to 2000 and prefer is right or below", () => {
+    const check = (extra: Record<string, unknown>) =>
+      toolInputSchemas.find_free_space.safeParse({ width: 10, height: 10, ...extra }).success;
+    expect(check({ gap: 0 })).toBe(true);
+    expect(check({ gap: 2000 })).toBe(true);
+    expect(check({ gap: -1 })).toBe(false);
+    expect(check({ gap: 2001 })).toBe(false);
+    expect(check({ prefer: "right" })).toBe(true);
+    expect(check({ prefer: "above" })).toBe(false);
+  });
+});

@@ -1420,6 +1420,17 @@ export function registerTools(
   );
 
   server.tool(
+    "find_free_space",
+    'Find an empty spot for a new box of a given size, looking only at top-level layers on a page (or a section\'s direct children), not at what is inside them; it moves and creates nothing. It returns { x, y, width, height, pageId, occupiedCount } where x and y are canvas coordinates, kept `gap` pixels (default 200) clear of every layer, as near as possible to nearNodeId, otherwise to the top-left of the content, preferring right of, then below (prefer: "below" flips it). With sectionId it searches that section, stays inside it when the box fits and adds sectionId, relativeX and relativeY: pass relativeX/relativeY to create_frame with parentId set to the section, and x/y when it has no parent. If nothing fits inside the section it still returns the nearest clear spot with fitsInBounds: false. Hidden layers count as occupied. Call it before placing a new frame, then pass its x and y. When multiple files are connected, specify fileKey.',
+    toolInputSchemas.find_free_space.shape,
+    async ({ fileKey, ...params }): Promise<ToolResult> => {
+      return renderResponse(() =>
+        node.sendWithParams("find_free_space", undefined, params, fileKey)
+      );
+    }
+  );
+
+  server.tool(
     "get_context_for_code_connect",
     "Describe a Figma component's properties and variant axes so a Code Connect mapping can be authored accurately: the property definitions, the options on each variant axis, the component key, and any description the designer wrote. Pass a COMPONENT or COMPONENT_SET; a variant is described through its set, which is what a mapping should target. When multiple files are connected, specify fileKey.",
     toolInputSchemas.get_context_for_code_connect.shape,

@@ -285,6 +285,12 @@ test("fonts, fontsOptional, family and refresh survive the follower hop", async 
       "real"
     );
     await node.sendWithParams("check_layout", ["1:2"], { deep: true, maxFindings: 25 }, "real");
+    await node.sendWithParams(
+      "find_free_space",
+      undefined,
+      { pageId: "0:1", width: 300, height: 200, nearNodeId: "1:5", prefer: "below", gap: 80 },
+      "real"
+    );
     const script = seen.find((r) => r.type === "run_script");
     expect(script.params).toMatchObject({ code: "1", fonts, fontsOptional: true });
     const helper = seen.find((r) => r.type === "script_helpers");
@@ -293,6 +299,15 @@ test("fonts, fontsOptional, family and refresh survive the follower hop", async 
     expect(used.params.use).toEqual(["slug-tools"]);
     const listed = seen.find((r) => r.type === "list_fonts");
     expect(listed.params).toMatchObject({ family: "int", refresh: true });
+    const free = seen.find((r) => r.type === "find_free_space");
+    expect(free.params).toMatchObject({
+      pageId: "0:1",
+      width: 300,
+      height: 200,
+      nearNodeId: "1:5",
+      prefer: "below",
+      gap: 80,
+    });
     const checked = seen.find((r) => r.type === "check_layout");
     expect(checked.nodeIds).toEqual(["1:2"]);
     expect(checked.params).toMatchObject({ deep: true, maxFindings: 25 });

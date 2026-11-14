@@ -25,6 +25,7 @@ import { runScript } from "./script-runner";
 import { cancelJob, PluginJobs, readProgressMessages, TRACKED_TOOLS } from "./jobs";
 import { guardFigma, type CancelToken } from "./script-guard";
 import { FontCatalogue, listFonts, runScriptWithFonts } from "./fonts";
+import { findFreeSpaceInFile, type FreeSpaceApi } from "./free-space";
 import { deleteHelper, listHelpers, loadHelpers, saveHelper } from "./helpers-store";
 import {
   loadColourSources,
@@ -154,6 +155,7 @@ export type RequestType =
   | "cancel_job"
   | "list_fonts"
   | "check_layout"
+  | "find_free_space"
   | "get_libraries"
   | "import_library_asset"
   | "search_design_system"
@@ -2873,6 +2875,33 @@ const handleRequest = async (
             refresh: request.params?.refresh === true,
           }),
         };
+      case "find_free_space": {
+        // A read, so absent from CAPABILITIES: it works in every editor, Dev Mode included.
+        const params = request.params ?? {};
+        const width = numberParam(params.width);
+        const height = numberParam(params.height);
+        if (width === undefined || height === undefined) {
+          throw new Error("find_free_space needs width and height.");
+        }
+        const strOf = (value: unknown) => (typeof value === "string" ? value : undefined);
+        return {
+          type: request.type,
+          requestId: request.requestId,
+          data: await findFreeSpaceInFile(
+            {
+              pageId: strOf(params.pageId),
+              sectionId: strOf(params.sectionId),
+              nearNodeId: strOf(params.nearNodeId),
+              prefer:
+                params.prefer === "below" || params.prefer === "right" ? params.prefer : undefined,
+              gap: numberParam(params.gap),
+              width,
+              height,
+            },
+            figma as unknown as FreeSpaceApi
+          ),
+        };
+      }
       case "check_layout": {
         // A read, so absent from CAPABILITIES: it works in every editor.
         const nodeId = request.nodeIds?.[0];

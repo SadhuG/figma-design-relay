@@ -1555,6 +1555,33 @@ export const toolInputSchemas = {
     fileKey: fileKeyField,
   }),
 
+  find_free_space: z.object({
+    pageId: createFigmaNodeIdSchema()
+      .optional()
+      .describe("The page to search. Omit it to search the current page."),
+    sectionId: createFigmaNodeIdSchema()
+      .optional()
+      .describe(
+        "Search inside this section: its direct children are what the new box must clear, and the spot stays inside the section when it fits."
+      ),
+    width: z.number().positive().max(100_000).describe("Width of the box to place."),
+    height: z.number().positive().max(100_000).describe("Height of the box to place."),
+    nearNodeId: createFigmaNodeIdSchema()
+      .optional()
+      .describe("Place as close to this node as possible. It must be on the page searched."),
+    prefer: z
+      .enum(["right", "below"])
+      .optional()
+      .describe("Which side wins when two spots are equally close (default right)."),
+    gap: z
+      .number()
+      .min(0)
+      .max(2000)
+      .optional()
+      .describe("Clear space to keep around the new box, in pixels (default 200)."),
+    fileKey: fileKeyField,
+  }),
+
   get_code_connect_map: z.object({
     nodeIds: z
       .array(createFigmaNodeIdSchema())
@@ -1875,6 +1902,7 @@ const rpcToArgs: Record<
   add_code_connect_map: (nodeIds, params) => ({ ...params, nodeId: nodeIds?.[0] }),
   list_fonts: (_nodeIds, params) => ({ ...params }),
   check_layout: (nodeIds, params) => ({ ...params, nodeId: nodeIds?.[0] }),
+  find_free_space: (_nodeIds, params) => ({ ...params }),
   whoami: (_nodeIds, params) => ({ ...params }),
   get_libraries: (_nodeIds, params) => ({ ...params }),
   import_library_asset: (_nodeIds, params) => ({ ...params }),

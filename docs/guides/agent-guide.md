@@ -40,6 +40,7 @@ Every tip carries a mark:
   prefer one batched call over many small ones. _fixed in v0.12.0_ This holds while one agent
   edits at a time. Two agents editing the same file at once can split each other's undo steps
   until call queueing ships. _still needed_
+- **Find a clear spot before placing a new frame.** Call `find_free_space` with the size you need, then pass its `x` and `y` (or `relativeX`/`relativeY` with a section as `parentId`) to `create_frame`. It only reads, so it also works in Dev Mode.
 - **Scripts are not atomic.** If one throws or times out halfway, its earlier edits stay. Return
   the ids of everything you create, and clean up by id. See [`run-script.md`](run-script.md).
   _fixed in v0.12.0_ (documented; no rollback exists in Figma)
