@@ -26,6 +26,7 @@ import {
   parseArgs,
   progressScript,
   redeclareScript,
+  resolveRunning,
   runsInOrder,
   selectScenarios,
   silentScript,
@@ -167,6 +168,38 @@ describe("result formatting", () => {
     expect(selectScenarios(all, { only: [], slow: true }).map((s) => s.name)).toEqual(["a", "b"]);
     expect(selectScenarios(all, { only: ["b"], slow: false }).map((s) => s.name)).toEqual(["b"]);
     expect(() => selectScenarios(all, { only: ["zzz"], slow: false })).toThrow("unknown scenario");
+  });
+});
+
+describe("resolveRunning", () => {
+  test("a running answer is resolved through get_job", async () => {
+    const seen: string[] = [];
+    const running = { isError: false, text: "", json: { state: "running", jobId: "j1" } };
+    const out = await resolveRunning(running, async (id: string) => {
+      seen.push(id);
+      return { state: "done", data: { ok: true, value: { n: 1 }, changes: { created: [] } } };
+    });
+    expect(seen).toEqual(["j1"]);
+    expect(out.json.value).toEqual({ n: 1 });
+    expect(out.isError).toBe(false);
+    expect(out.changes).toEqual({ created: [] });
+  });
+
+  test("a job that failed comes back as an error with its text", async () => {
+    const running = { isError: false, text: "", json: { state: "running", jobId: "j2" } };
+    const out = await resolveRunning(running, async () => ({ state: "failed", error: "boom" }));
+    expect(out.isError).toBe(true);
+    expect(out.text).toBe("boom");
+  });
+
+  test("a finished answer is returned untouched and never calls get_job", async () => {
+    const done = { isError: false, text: "", json: { ok: true, value: 1 } };
+    const never = async () => {
+      throw new Error("should not be called");
+    };
+    expect(await resolveRunning(done, never)).toBe(done);
+    const err = { isError: true, text: "x", json: undefined };
+    expect(await resolveRunning(err, never)).toBe(err);
   });
 });
 

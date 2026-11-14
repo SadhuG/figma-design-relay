@@ -56,6 +56,7 @@ import {
   parseArgs,
   progressScript,
   redeclareScript,
+  resolveRunning,
   runsInOrder,
   selectScenarios,
   silentScript,
@@ -251,27 +252,23 @@ class Context {
     }
   }
 
+  /** Follows a `running` answer through get_job (shared by every scenario that reads a value). */
+  settle(session, res) {
+    if (res.json?.state === "running" && res.json.jobId) this.track(session, res.json.jobId);
+    return resolveRunning(res, (jobId) => this.final(session, jobId));
+  }
+
   /** run_script to its end: follows a `running` answer through get_job. */
   async runWait(session, code, extra = {}) {
     const res = await session.call("run_script", { code, ...extra }, this.W + 120_000);
-    if (!res.isError && res.json?.state === "running" && res.json.jobId) {
-      this.track(session, res.json.jobId);
-      const job = await this.final(session, res.json.jobId);
-      return {
-        isError: job.state !== "done",
-        text: job.error ?? "",
-        json: job.data,
-        changes: job.data?.changes ?? job.changes,
-        state: job.state,
-        job,
-      };
-    }
+    const out = await this.settle(session, res);
     return {
-      isError: res.isError,
-      text: res.text,
-      json: res.json,
-      changes: res.json?.changes ?? undefined,
-      state: res.isError ? "failed" : "done",
+      isError: out.isError,
+      text: out.text,
+      json: out.json,
+      changes: out.changes ?? out.json?.changes ?? undefined,
+      state: out.state ?? (out.isError ? "failed" : "done"),
+      ...(out.job ? { job: out.job } : {}),
     };
   }
 
@@ -508,7 +505,7 @@ const SCENARIOS = [
       const other = await c.other();
       const tagA = c.tag("qa");
       const tagB = c.tag("qb");
-      const a = c.start(c.main, framesScript(tagA, `${PREFIX}queue-A`, 40, 100));
+      const a = c.start(c.main, framesScript(tagA, `${PREFIX}queue-A`, 20, 100));
       await c.find(c.main, tagA);
       await sleep(300);
       const b = c.start(other, framesScript(tagB, `${PREFIX}queue-B`, 10, 100));
@@ -526,7 +523,10 @@ const SCENARIOS = [
         /position/.test(queued.message ?? ""),
         "get_job's queued message does not give the position"
       );
-      const [ra, rb] = await Promise.all([a, b]);
+      const [ra, rb] = await Promise.all([
+        a.then((r) => c.settle(c.main, r)),
+        b.then((r) => c.settle(other, r)),
+      ]);
       expect(
         !ra.isError && !rb.isError,
         `a script failed: ${ra.text.slice(0, 120)} ${rb.text.slice(0, 120)}`
@@ -667,7 +667,7 @@ return { created: [a.id, b.id] };`;
         `cancel_job answered: ${answer.message}`
       );
       expect(answer.state === "running", `state after the refused cancel is ${answer.state}`);
-      const res = await run;
+      const res = await c.settle(c.main, await run);
       expect(!res.isError, `script failed: ${res.text}`);
       const note = res.json?.note ?? "";
       expect(/declares its own figma/.test(note), `result note is ${JSON.stringify(note)}`);
@@ -736,7 +736,7 @@ return { created: [a.id, b.id] };`;
       const job = await c.find(c.main, tag);
       await sleep(1500);
       await c.cancel(c.main, job.jobId);
-      const res = await run;
+      const res = await c.settle(c.main, await run);
       expect(!res.isError, `script failed: ${res.text}`);
       const v = res.json.value;
       expect(v.cancelledSeen === true, "relay.cancelled() never read true");
@@ -1150,7 +1150,7 @@ const DRIVEN = [
       await ask(
         "Draw one rectangle by hand in Figma now (the script runs about 40 s), then press Enter. Delete that rectangle afterwards: the suite only removes JOBS-LIVE layers."
       );
-      const res = await run;
+      const res = await c.settle(c.main, await run);
       expect(!res.isError, `script failed: ${res.text.slice(0, 160)}`);
       const rec = res.json.changes;
       expect(rec, "no change record");

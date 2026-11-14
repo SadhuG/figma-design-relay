@@ -195,6 +195,28 @@ export function normalizeResult(result) {
   };
 }
 
+/**
+ * A run_script answer, resolved: a `running` answer (the wait limit passed) is followed through
+ * `finalFn(jobId)` (get_job until the job ends) and replaced by the job's own outcome, so
+ * `json.value` is there to read. Any other answer is returned as it is.
+ */
+export async function resolveRunning(res, finalFn) {
+  if (res.isError || res.json?.state !== "running" || typeof res.json?.jobId !== "string") {
+    return res;
+  }
+  const job = await finalFn(res.json.jobId);
+  return {
+    ...res,
+    isError: job.state !== "done",
+    text: job.error ?? "",
+    json: job.data,
+    changes: job.data?.changes ?? job.changes,
+    state: job.state,
+    job,
+    resolved: true,
+  };
+}
+
 /** Whether `state` is one a job never leaves. */
 export function isFinished(state) {
   return ["done", "failed", "cancelled", "lost", "expired"].includes(state);
