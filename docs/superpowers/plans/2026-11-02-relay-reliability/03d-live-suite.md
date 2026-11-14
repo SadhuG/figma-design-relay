@@ -127,6 +127,42 @@ From the [spec](../../specs/2026-11-02-relay-reliability-requirements.md):
       on `await vars.getLocalVariableCollectionsAsync()` and read `vp.zoom`. Cancel it mid-run;
       the job ends `cancelled`.
     - **Plain data passes through:** `figma.viewport.center` is a plain `{x, y}`, and so on.
+- From 3c's final review:
+  - **Two agents on one file:**
+    - their scripts run in order, without interleaving;
+    - each queued script's position is reported;
+    - two undos remove B's work, then A's;
+    - a follower call answers `queued` before its 210 s wait ends.
+  - **`create_frame` behind a script that runs longer than 3 minutes:** it is refused before
+    the timeout with "Not run … Nothing was changed", and it never runs later.
+  - **Hand edits during a script:**
+    - the undo boundaries hold;
+    - the change record includes layers made by hand, and its note says so;
+    - a hand page switch and the panel's "show nodes" are both compared.
+  - **Cancel in four states** (queued, running, lost after a relaunch, re-attached): each final
+    state is honest, and a cancelled job's record still lists its changes, both in the answer
+    and in `get_job`.
+  - **A Dev rebuild mid-script:**
+    - the job is `lost` within 5 s; time whether the close frame or the heartbeat caused it;
+    - the next hello, from the new session, finalises it;
+    - note what Figma's undo does with the partial edits.
+  - **A panel-only socket drop** (force one):
+    - the job re-attaches, and the buffered answers flush;
+    - a job that started during the drop reads `running`;
+    - the chip line returns.
+  - **Change-record cost:**
+    - a 20k-node page and a page over 50k nodes;
+    - `dynamic-page` with a guarded page switch;
+    - a page deleted mid-job;
+    - FigJam and Slides.
+  - **The panel chip at 200 px:**
+    - a long agent name, "+10" and "1234 done";
+    - the collapsed bar and the dark theme;
+    - the dashboard jobs line (the user's design check).
+  - **Version mixes:**
+    - a 0.13 leader with the new plugin: stderr noise, queue refusals;
+    - a 0.13 plugin with the new leader.
+  - **A hung script that is cancelled:** it releases the queue after 10 s.
 
 - [ ] **Step 1: Write the script** with every scenario above.
 - [ ] **Step 2: Run it against the Dev slot as leader.**
@@ -157,6 +193,27 @@ From the [spec](../../specs/2026-11-02-relay-reliability-requirements.md):
       "stuck";
     - a script that declares its own `figma` runs but can't be cancelled;
     - the guard is cooperative, not a security boundary.
+  - From 3c's final review, also cover:
+    - **`run_script` results** gain `changes`:
+      - `changed` is always empty, with `counts.changed: null`; also cover `truncated` and the
+        note;
+      - which pages are compared;
+      - that hand edits and other people's edits are included.
+    - **Errors** end with a `Changes:` line; the full list is in `get_job`.
+    - **Queueing:**
+      - editing calls to one file run one at a time;
+      - a call can answer `queued`, with `queuePosition` and the job it waits behind;
+      - a quick editing call stuck behind a job is refused with "Not run … Nothing was
+        changed";
+      - a hung script, once cancelled, releases the queue after 10 s, and it can still write to
+        layers it already holds.
+    - **`get_job`:**
+      - explain `queued` and `queuePosition`;
+      - a `lost` job can return to `running` or settle late, so `lost` isn't a verdict;
+      - a restarted plugin finalises its lost jobs.
+    - **`cancel_job`:** a queued job is removed, and the answer says "Nothing was changed".
+    - **`import_html_layers` and `render_diagram`:** their results gain `changes`.
+    - **The disconnect error's job suffix.**
   - Run: `cd server && bun test src/instructions.test.ts`
   - Expected: PASS (length limits still hold).
 - [ ] **Step 2: Run `finish-task`.** Bump to 0.14.0 and land it as in release 1, with the suite

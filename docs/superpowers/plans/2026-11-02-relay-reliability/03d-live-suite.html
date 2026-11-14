@@ -995,6 +995,94 @@ docs/guides/run-script.md"
               plain <code>{x, y}</code>, and so on.
             </p>
             <ul>
+              <li>
+                From 3c's final review:
+                <ul>
+                  <li>
+                    <strong>Two agents on one file:</strong>
+                    <ul>
+                      <li>their scripts run in order, without interleaving;</li>
+                      <li>each queued script's position is reported;</li>
+                      <li>two undos remove B's work, then A's;</li>
+                      <li>
+                        a follower call answers <code>queued</code> before its 210 s wait ends.
+                      </li>
+                    </ul>
+                  </li>
+                  <li>
+                    <strong
+                      ><code>create_frame</code> behind a script that runs longer than 3
+                      minutes:</strong
+                    >
+                    it is refused before the timeout with &quot;Not run … Nothing was changed&quot;,
+                    and it never runs later.
+                  </li>
+                  <li>
+                    <strong>Hand edits during a script:</strong>
+                    <ul>
+                      <li>the undo boundaries hold;</li>
+                      <li>the change record includes layers made by hand, and its note says so;</li>
+                      <li>
+                        a hand page switch and the panel's &quot;show nodes&quot; are both compared.
+                      </li>
+                    </ul>
+                  </li>
+                  <li>
+                    <strong>Cancel in four states</strong> (queued, running, lost after a relaunch,
+                    re-attached): each final state is honest, and a cancelled job's record still
+                    lists its changes, both in the answer and in <code>get_job</code>.
+                  </li>
+                  <li>
+                    <strong>A Dev rebuild mid-script:</strong>
+                    <ul>
+                      <li>
+                        the job is <code>lost</code> within 5 s; time whether the close frame or the
+                        heartbeat caused it;
+                      </li>
+                      <li>the next hello, from the new session, finalises it;</li>
+                      <li>note what Figma's undo does with the partial edits.</li>
+                    </ul>
+                  </li>
+                  <li>
+                    <strong>A panel-only socket drop</strong> (force one):
+                    <ul>
+                      <li>the job re-attaches, and the buffered answers flush;</li>
+                      <li>a job that started during the drop reads <code>running</code>;</li>
+                      <li>the chip line returns.</li>
+                    </ul>
+                  </li>
+                  <li>
+                    <strong>Change-record cost:</strong>
+                    <ul>
+                      <li>a 20k-node page and a page over 50k nodes;</li>
+                      <li><code>dynamic-page</code> with a guarded page switch;</li>
+                      <li>a page deleted mid-job;</li>
+                      <li>FigJam and Slides.</li>
+                    </ul>
+                  </li>
+                  <li>
+                    <strong>The panel chip at 200 px:</strong>
+                    <ul>
+                      <li>a long agent name, &quot;+10&quot; and &quot;1234 done&quot;;</li>
+                      <li>the collapsed bar and the dark theme;</li>
+                      <li>the dashboard jobs line (the user's design check).</li>
+                    </ul>
+                  </li>
+                  <li>
+                    <strong>Version mixes:</strong>
+                    <ul>
+                      <li>a 0.13 leader with the new plugin: stderr noise, queue refusals;</li>
+                      <li>a 0.13 plugin with the new leader.</li>
+                    </ul>
+                  </li>
+                  <li>
+                    <strong>A hung script that is cancelled:</strong> it releases the queue after 10
+                    s.
+                  </li>
+                </ul>
+              </li>
+            </ul>
+            <ul>
               <li class="step">
                 <span class="box" aria-hidden="true"></span>
                 <div><strong>Step 1: Write the script</strong> with every scenario above.</div>
@@ -1096,6 +1184,69 @@ docs/guides/run-script.md"
                           cancelled;
                         </li>
                         <li>the guard is cooperative, not a security boundary.</li>
+                      </ul>
+                    </li>
+                    <li>
+                      From 3c's final review, also cover:
+                      <ul>
+                        <li>
+                          <strong><code>run_script</code> results</strong> gain
+                          <code>changes</code>:
+                          <ul>
+                            <li>
+                              <code>changed</code> is always empty, with
+                              <code>counts.changed: null</code>; also cover
+                              <code>truncated</code> and the note;
+                            </li>
+                            <li>which pages are compared;</li>
+                            <li>that hand edits and other people's edits are included.</li>
+                          </ul>
+                        </li>
+                        <li>
+                          <strong>Errors</strong> end with a <code>Changes:</code> line; the full
+                          list is in <code>get_job</code>.
+                        </li>
+                        <li>
+                          <strong>Queueing:</strong>
+                          <ul>
+                            <li>editing calls to one file run one at a time;</li>
+                            <li>
+                              a call can answer <code>queued</code>, with
+                              <code>queuePosition</code> and the job it waits behind;
+                            </li>
+                            <li>
+                              a quick editing call stuck behind a job is refused with &quot;Not run
+                              … Nothing was changed&quot;;
+                            </li>
+                            <li>
+                              a hung script, once cancelled, releases the queue after 10 s, and it
+                              can still write to layers it already holds.
+                            </li>
+                          </ul>
+                        </li>
+                        <li>
+                          <strong><code>get_job</code>:</strong>
+                          <ul>
+                            <li>explain <code>queued</code> and <code>queuePosition</code>;</li>
+                            <li>
+                              a <code>lost</code> job can return to <code>running</code> or settle
+                              late, so <code>lost</code> isn't a verdict;
+                            </li>
+                            <li>a restarted plugin finalises its lost jobs.</li>
+                          </ul>
+                        </li>
+                        <li>
+                          <strong><code>cancel_job</code>:</strong> a queued job is removed, and the
+                          answer says &quot;Nothing was changed&quot;.
+                        </li>
+                        <li>
+                          <strong
+                            ><code>import_html_layers</code> and
+                            <code>render_diagram</code>:</strong
+                          >
+                          their results gain <code>changes</code>.
+                        </li>
+                        <li><strong>The disconnect error's job suffix.</strong></li>
                       </ul>
                     </li>
                     <li class="run">
