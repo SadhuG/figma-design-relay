@@ -231,7 +231,10 @@ POST it to a small local server that writes the file. _still needed_
   `image-not-loaded`, never grey. On a `file://` page the serializer can't embed the page's own
   files (the fixture's `fidelity.png` kept its address), so keep such a page inside the
   working directory, or serve it over `http://localhost`, where they are embedded. At most 100
-  images and 48 MB per import. The `img:<path>` workaround is no longer needed.
+  images and 48 MB per import, loaded four at a time with 60 seconds for all of them; images
+  still loading then are left out and counted. WebP images are converted to PNG. SVG and AVIF
+  image files are left out with a note: inline the `<svg>` in the page (or use `create_svg`),
+  and convert AVIF to PNG or JPEG. If Figma refuses an image, its reason is in `notes`. The `img:<path>` workaround is no longer needed.
   _fixed in v0.15.0, pending the v0.15.0 live check_
 - **Stacking order inverted.** Layers now follow z-index, then page order: in the fixture,
   z-index 2 sits above z-index 1, and of two overlapping boxes with the same z-index the later
