@@ -79,3 +79,44 @@ test("a fill whose upload fails is dropped and counted", async () => {
   expect(layer.fills).toEqual([]);
   expect((tally as any).imagesDropped).toBe(1);
 });
+
+test("fills sharing a relay image ref upload it once for the whole import", async () => {
+  let decodes = 0;
+  let uploads = 0;
+  globalThis.figma = {
+    base64Decode: () => {
+      decodes += 1;
+      return new Uint8Array([1]);
+    },
+    createImage: () => {
+      uploads += 1;
+      return { hash: "shared-hash" };
+    },
+  } as any;
+  const fill = () => ({ type: "IMAGE", scaleMode: "FILL", imageHash: null, relayImageRef: "i0" });
+  const layers = [{ fills: [fill(), fill()] }, { fills: [fill()] }] as any[];
+  const tally = { imageRetries: 0, relayImages: { i0: "AQ==" } };
+  for (const layer of layers) await processImages(layer, tally);
+  expect(decodes).toBe(1);
+  expect(uploads).toBe(1);
+  for (const layer of layers) {
+    for (const f of layer.fills) {
+      expect(f).toEqual({ type: "IMAGE", scaleMode: "FILL", imageHash: "shared-hash" });
+    }
+  }
+});
+
+test("a fill whose relay image ref is missing from the table is dropped and counted", async () => {
+  globalThis.figma = {
+    base64Decode: () => new Uint8Array([1]),
+    createImage: () => ({ hash: "h" }),
+  } as any;
+  const solid = { type: "SOLID", color: { r: 0, g: 0, b: 0 } };
+  const layer = {
+    fills: [solid, { type: "IMAGE", imageHash: null, relayImageRef: "i9" }],
+  } as any;
+  const tally = { imageRetries: 0, relayImages: { i0: "AQ==" } };
+  await processImages(layer, tally);
+  expect(layer.fills).toEqual([solid]);
+  expect((tally as any).imagesDropped).toBe(1);
+});

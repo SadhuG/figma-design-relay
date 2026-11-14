@@ -78,3 +78,32 @@ test("FRAME image fill uploads", async () => {
     { type: "IMAGE", scaleMode: "FILL", imageHash: "frame-hash" },
   ]);
 });
+
+test("relay keys on a layer never reach the Figma node", async () => {
+  const set: string[] = [];
+  const frame = new Proxy({ resize() {} } as Record<string, unknown>, {
+    set(target, key, value) {
+      set.push(String(key));
+      target[key as string] = value;
+      return true;
+    },
+  });
+  globalThis.figma = { createFrame: () => frame } as any;
+  await processLayer(
+    {
+      type: "FRAME",
+      x: 0,
+      y: 0,
+      width: 10,
+      height: 10,
+      name: "root",
+      relayImages: { i0: "AQ==" },
+      relaySerializer: 1,
+      relaySkipped: { gradient: 2 },
+    } as any,
+    null,
+    { appendChild() {} } as any
+  );
+  expect(set).toContain("name");
+  expect(set.filter((key) => key.startsWith("relay"))).toEqual([]);
+});

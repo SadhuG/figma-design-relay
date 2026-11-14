@@ -21,6 +21,8 @@ import {
 } from "./paged-read";
 import { countNodes, progressReporter, scriptProgress, type Countable } from "./read-progress";
 import { addLayersToFrame } from "../html-figma/figma";
+import type { RetryTally } from "../html-figma/figma/images";
+import { takeRelayFields } from "./html-import";
 import { runScript } from "./script-runner";
 import { cancelJob, PluginJobs, readProgressMessages, TRACKED_TOOLS } from "./jobs";
 import { guardFigma, type CancelToken } from "./script-guard";
@@ -2131,6 +2133,11 @@ const handleRequest = async (
             "layers (an html-figma LayerNode tree) is required for import_html_layers"
           );
         }
+        // The relay's keys on the root are data, not node properties: take them off before
+        // the renderer assigns the root. relaySerializer and relaySkipped are kept for the
+        // result's skipped-CSS report, which does not exist yet.
+        const { relayImages, ...relayReport } = takeRelayFields(root as Record<string, unknown>);
+        void relayReport;
 
         const wrapper = figma.createFrame();
         wrapper.name =
@@ -2165,7 +2172,7 @@ const handleRequest = async (
         // html-figma renderer: walks the tree, creates frames/text/rects/SVG
         // vectors, matches installed fonts (including weights carried by the
         // serialization), and resolves image fills.
-        const tally = { imageRetries: 0 };
+        const tally: RetryTally = { imageRetries: 0, relayImages };
         await addLayersToFrame(
           [root as never],
           wrapper,
