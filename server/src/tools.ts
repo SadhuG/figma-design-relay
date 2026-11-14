@@ -83,7 +83,6 @@ import { fetchImageBytes } from "./image-fetch.js";
 import {
   ImageCache,
   resolveImageSource,
-  type ImageDimensions,
   type ImageResize,
   type ResolvedImageSource,
 } from "./image-cache.js";
@@ -94,11 +93,11 @@ import {
   checkProcessResult,
   isInfoOnly,
   loadImageSource,
-  MAX_SOURCE_PIXELS,
   toTransformOp,
 } from "./image-source.js";
 import { imageRunner, type ImageRunner } from "./image-runner.js";
-import { readImageSize } from "./image-size.js";
+import { oversizeRefusal, prepareImage } from "./image-prepare.js";
+import { resolveHtmlImages, type HtmlImageReport } from "./html-images.js";
 import { IMAGE_BYTES_BUDGET, screenshotResult, type ScreenshotData } from "./screenshot-result.js";
 import {
   isPagedReply,
@@ -441,15 +440,20 @@ export function composeDesignContext(input: DesignContextInput): ContentBlock[] 
  * @param server - The MCP server instance.
  * @param node - The node coordinator for leader/follower routing.
  * @param port - The port used for follower-to-leader HTTP calls.
- * @param deps - Test seam: replaces the image helper runner process_image uses.
+ * @param deps - Test seams: the image helper runner (process_image, create_image and
+ *   import_html_layers) and the web image fetch import_html_layers uses.
  */
 export function registerTools(
   server: McpServer,
   node: Node,
   port: number,
-  deps: { imageRunner?: Pick<ImageRunner, "run"> } = {}
+  deps: {
+    imageRunner?: Pick<ImageRunner, "run">;
+    fetchImage?: (url: string) => Promise<Uint8Array>;
+  } = {}
 ): void {
   const runner = deps.imageRunner ?? imageRunner;
+  const fetchImage = deps.fetchImage ?? fetchImageBytes;
   // The leader knows its files; a follower asks the leader.
   // Plugins connect to the leader, so its version is the relay server's version.
   const connectedFiles = async (): Promise<{ files: ConnectedFile[]; serverVersion?: string }> => {
@@ -1091,7 +1095,8 @@ export function registerTools(
     importHtmlLayersInput.shape,
     async ({ source, fileKey, ...params }): Promise<ToolResult> => {
       try {
-        const layers = await loadLayersJson(source, process.cwd());
+        // `images` (fills the relay could not load) is not reported to the agent yet.
+        const { layers } = await loadHtmlImport(source, process.cwd(), { runner, fetchImage });
         return await renderResponse(() =>
           node.sendWithParams("import_html_layers", undefined, { ...params, layers }, fileKey)
         );
@@ -1990,6 +1995,23 @@ async function loadLayersJson(
   return root as Record<string, unknown>;
 }
 
+/**
+ * Loads an import_html_layers source and its images: the layer tree as the plugin should get it
+ * (every image fill carrying bytes, or removed), and what the relay left out.
+ */
+export async function loadHtmlImport(
+  source: string,
+  workspaceRoot: string,
+  deps: {
+    runner: Pick<ImageRunner, "run">;
+    fetchImage?: (url: string) => Promise<Uint8Array>;
+  }
+): Promise<{ layers: Record<string, unknown>; images: HtmlImageReport }> {
+  const layers = await loadLayersJson(source, workspaceRoot);
+  const images = await resolveHtmlImages(layers, { workspaceRoot, ...deps });
+  return { layers, images };
+}
+
 const IMAGE_MISSING = "image-missing";
 
 /**
@@ -2008,75 +2030,6 @@ function refuseStrayRectangle(
   return {
     ...resp,
     error: `This file's relay plugin is too old to fill an existing layer, so it created a new rectangle (${stray}) instead of filling ${target}. Delete that rectangle, then relaunch or update the relay plugin in Figma and try again.`,
-  };
-}
-
-/** The longest side Figma accepts for an image; longer ones are shrunk to it. */
-const MAX_FIGMA_IMAGE_SIDE_PX = 4096;
-
-const sizeText = (size: ImageDimensions) => `${size.width}×${size.height}`;
-
-/** The refusal for an oversized image the relay will not shrink (a GIF, or `downscale: false`). */
-function oversizeRefusal(size: ImageDimensions, isGif: boolean): Error {
-  const head = `This ${isGif ? "GIF" : "image"} is ${sizeText(size)} px; Figma accepts images up to ${MAX_FIGMA_IMAGE_SIDE_PX} px on a side.`;
-  return new Error(
-    isGif
-      ? `${head} The relay can't shrink GIFs: convert it to PNG or JPEG at ${MAX_FIGMA_IMAGE_SIDE_PX} px or smaller in another app, then call create_image again.`
-      : `${head} Leave out downscale: false so the relay shrinks it to ${MAX_FIGMA_IMAGE_SIDE_PX} px, or shrink it in another app first.`
-  );
-}
-
-/** Runner failures from running out of memory or time; create_image has no size or crop option. */
-const RUNNER_RESOURCE_ERROR =
-  /image helper stopped|took longer than|could not be resized|could not be encoded/;
-
-/** Swaps the runner's "smaller size or a crop" advice, which create_image can't follow, for its own. */
-function shrinkAdvice(err: unknown): unknown {
-  if (!(err instanceof Error) || !RUNNER_RESOURCE_ERROR.test(err.message)) return err;
-  const plain = err.message.replace(/ Try a smaller [^.]*\.\s*$/, "");
-  return new Error(`${plain} Shrink it with process_image or another app first.`);
-}
-
-/**
- * Load a source's bytes and make them fit Figma: read the header, refuse what the relay cannot
- * shrink, and shrink what is over 4096 px (PNG stays PNG, JPEG stays JPEG, WebP becomes PNG).
- * Bytes whose header isn't recognised go through untouched; the plugin reports a bad image.
- */
-async function prepareImage(
-  image: ResolvedImageSource,
-  opts: { downscale: boolean; runner: Pick<ImageRunner, "run"> }
-): Promise<{ base64: string; resize?: ImageResize }> {
-  const base64 = await image.load();
-  const bytes = Buffer.from(base64, "base64");
-  const header = readImageSize(bytes);
-  if (!header) return { base64 };
-  const originalSize = { width: header.width, height: header.height };
-  const pixels = header.width * header.height;
-  if (pixels > MAX_SOURCE_PIXELS) {
-    throw new Error(
-      `This image is ${sizeText(originalSize)} (${(pixels / 1_000_000).toFixed(1)} million pixels). The relay can shrink images up to ${MAX_SOURCE_PIXELS / 1_000_000} million pixels; shrink it in another app first.`
-    );
-  }
-  if (Math.max(header.width, header.height) <= MAX_FIGMA_IMAGE_SIDE_PX) return { base64 };
-  if (header.format === "gif" || !opts.downscale) {
-    throw oversizeRefusal(originalSize, header.format === "gif");
-  }
-  const out = await opts.runner
-    .run<{
-      bytes: Uint8Array;
-      width: number;
-      height: number;
-    }>(bytes, {
-      kind: "transform",
-      maxSidePx: MAX_FIGMA_IMAGE_SIDE_PX,
-      format: header.format === "jpeg" ? "jpeg" : "png",
-    })
-    .catch((err) => {
-      throw shrinkAdvice(err);
-    });
-  return {
-    base64: Buffer.from(out.bytes).toString("base64"),
-    resize: { originalSize, finalSize: { width: out.width, height: out.height } },
   };
 }
 

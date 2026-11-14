@@ -813,6 +813,18 @@ describe("requestKey on every tracked tool's RPC path", () => {
   });
 });
 
+test("import_html_layers keeps loaded image bytes across the follower hop", () => {
+  const fill = { type: "IMAGE", scaleMode: "FILL", imageHash: null, bytesBase64: "AQID" };
+  const layers = {
+    type: "FRAME",
+    fills: [fill],
+    children: [{ type: "FRAME", fills: [{ type: "SOLID" }, fill] }],
+  };
+  const result = validateRpc("import_html_layers", undefined, { layers });
+  expect(result.error).toBeNull();
+  expect((result.params ?? { layers }).layers).toEqual(layers);
+});
+
 describe("cancel_job input", () => {
   test("needs a jobId and takes an optional fileKey", () => {
     expect(toolInputSchemas.cancel_job.safeParse({}).success).toBe(false);
