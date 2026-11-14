@@ -11,15 +11,16 @@ TOOLS
 - After edits, confirm the layout with check_layout before taking a screenshot.
 
 SCRIPTS
-- Collect every font the script needs, dedupe by family and style, and load fonts once with Promise.all before any edit. Never load fonts per text segment or per node.
-- Pass the fonts a script needs in run_script's fonts option, so the plugin loads them first.
+- Collect every font the script needs, dedupe by family and style, and load fonts once with Promise.all before any edit. Pass them in run_script's fonts option.
 - Do not await once per item in a loop over many nodes. Fetch the nodes in one batch first, then edit them.
 - Return the ids of every node you create or change. console.log is discarded.
-- Scripts are not atomic. If one throws halfway, its earlier changes stay in the file.
-- Figma runs scripts about 1.5x slower when its window is minimised (behind another window is fine). For long scripts, tell the user to keep Figma restored, not minimised.
+- Scripts are not atomic. If one throws halfway, its earlier changes stay in the file. Results and errors list what was created or removed (changes).
+- Figma runs scripts slower when its window is minimised or hidden (timers throttle). Tell the user to keep Figma restored for long scripts.
 
-TIMEOUTS
-- When the relay stops waiting (after 3 minutes) the script may still be running in Figma. Do not re-run it straight away. Inspect the file first (get_node, get_screenshot) to see what it already did, then continue from there. Re-running blindly duplicates nodes.
+JOBS
+- After about 170 s a call answers running with a jobId: the script is still running. Call get_job; do not re-run. A call may answer queued: editing calls to one file run one at a time.
+- Set a requestKey on scripts that create layers, a fresh one per distinct script. If your client timed out first, call get_job without a jobId or re-send with the same requestKey.
+- To cancel (cancel_job), a script must pause about 20 ms between steps and keep calling figma. stalled means not reporting; lost is not a verdict. Inspect the file before re-running.
 
 MORE
 - Full workflow guide and gotchas: docs/guides/agent-guide.md in the figma-design-relay repository.`;

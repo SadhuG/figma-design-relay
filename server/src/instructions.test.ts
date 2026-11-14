@@ -18,7 +18,7 @@ describe("agent rules on connect", () => {
       "create_image",
       "save_screenshots",
       "load fonts once",
-      "still be running",
+      "still running",
       "docs/guides/agent-guide.md",
       "minimised",
     ]) {

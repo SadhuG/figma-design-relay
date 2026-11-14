@@ -59,8 +59,9 @@ Every tip carries a mark:
   _still needed_
 - **Do not spend awaits.** Fetch the nodes you need in one batch, then edit them with
   synchronous code. A loop that awaits once per node can stall behind Figma's re-render and run
-  into the 3-minute limit. _fixed in v0.12.0_ (in the instructions and the `run_script`
-  description)
+  into the relay's wait limit. _fixed in v0.12.0_ (in the instructions and the `run_script`
+  description) A script you want to be able to cancel is the exception: pause 20 ms between
+  batches of work, not per node (see _Timeouts, jobs and duplicates_).
 
 ## Text and fonts
 
@@ -197,7 +198,7 @@ unsupported CSS. None is fixed in v0.12.0; each item is marked _still needed_ be
   example `Roles` and `Roles dark`) aliased to the alternate palette, and bind the alternate
   design to the twin. If the plan is upgraded, fold the twin into a mode on the original.
 - **Do bulk paint edits as one loop with no awaits.** Load fonts first, then loop. Awaiting
-  inside the loop stalls behind Figma's re-render and times out. _fixed in v0.12.0_ (the
+  inside the loop stalls behind Figma's re-render and runs slowly. _fixed in v0.12.0_ (the
   instructions and the `run_script` description say so)
 - **Dev Mode cannot be tried by hand on a free plan.** Verify Dev Mode behaviour by unit-testing
   the editor gate with the editor type passed in. _still needed_ (applies to contributors)
@@ -205,19 +206,48 @@ unsupported CSS. None is fixed in v0.12.0; each item is marked _still needed_ be
   `get_libraries`, plan limits and permission refusals. _fixed in v0.12.0_ (that guide covers
   them)
 
-## Timeouts and duplicates
+## Timeouts, jobs and duplicates
 
-- **The relay stops waiting after 3 minutes, but the script may keep running in Figma.** Edits
-  can keep appearing. Do not re-run it straight away: inspect first (`get_node` on the ids you
-  planned to create, or `get_screenshot` of the page), then continue from there. The timeout
-  message now says this. _fixed in v0.12.0_
-- **If a script did run twice,** find duplicates by name or by the ids you returned and delete
-  them with `delete_nodes`. _still needed_ (no change record yet)
-- **Script jobs** (a job id on timeout, `get_job`, cancel, deadline extended by progress) are
-  planned. Until they ship, a script cannot be stopped from outside. _still needed_
+A call that can outlive one MCP call (`run_script`, `import_html_layers`, `generate_diagram`,
+`search_design_system`) runs as a **job**.
+
+- **After about 170 s the relay answers `running` with a jobId.** The script still runs in
+  Figma. Call `get_job` (with `waitMs` to wait); do not re-run. The job ends in `done`, `failed`,
+  `cancelled`, `lost` or `expired`.
+- **If your client timed out before the relay answered,** call `get_job` without a jobId to list
+  this file's recent jobs, or re-send with the same `requestKey`. A `requestKey` is forgotten when
+  the leader relay session changes. Use a fresh `requestKey` for each distinct script.
+- **Progress.** `relay.progress(done, total?, note?)` inside a script reports progress and
+  extends its deadline; it is throttled to 5 a second. `stalled` also appears for a job that never
+  reports progress. It means "not reporting", not "stuck" or failed: do not re-run.
+- **Cancelling.** `cancel_job` reaches a script only at its next call into `figma`, and
+  `relay.cancelled()` tells the script a cancel is pending. To be cancellable, a script must pause
+  about 20 ms between steps and keep calling `figma`:
+  `await new Promise((r) => setTimeout(r, 20))`. That loop stopped 0.3-1.3 s after a cancel in
+  the live check. Awaiting Figma's own async calls (`getNodeByIdAsync`, `loadFontAsync`) or
+  `Promise.resolve()` does not let a cancel in, and a 0 ms timer starves the sandbox. A script
+  that declares its own `figma` runs but cannot be cancelled. The guard is cooperative, not a
+  security boundary. Changes made before a cancel stay; one undo removes them. Record:
+  [`2026-11-14-release-3-live-check.md`](../reference/2026-11-14-release-3-live-check.md).
+- **Queueing.** Editing calls to one file run one at a time. A call can answer `queued` with a
+  `queuePosition` (1 is next) and the job it waits behind. A quick editing call stuck behind a job
+  is refused with "Not run ... Nothing was changed"; retry once that job finishes. Cancelling a
+  queued job removes it ("Nothing was changed"). A hung script, once cancelled, releases the
+  queue after 10 s, and it can still write to layers it already holds.
+- **`lost` is not a verdict.** The relay lost track of the job (restart, another relay session, a
+  disconnect). It can return to `running` or settle late, and a restarted plugin finalises its
+  lost jobs. A "Plugin disconnected" error ends with the job id: call `get_job`, then inspect the
+  file (`get_node`, `get_screenshot`) before re-running.
+- **Change records.** `run_script`, `import_html_layers` and `generate_diagram` results gain
+  `changes`: `created` and `removed` ids with `counts`. `changed` is always empty
+  (`counts.changed` is `null`): Figma doesn't report which existing layers a plugin changed.
+  `truncated` and a `note` say what was cut or skipped. Only the start page and pages made
+  current during the job are compared. Hand edits and other people's edits during the job are
+  included. An error ends with a `Changes:` line; the full list is in `get_job`.
+- **If a script did run twice,** find duplicates from `changes.created` or the ids you returned
+  and delete them with `delete_nodes`.
 - **Script length is not the cause; awaits and font loads are.** A long script with no awaits
-  in a loop runs fine, and a short one that awaits per node can time out. _fixed in v0.12.0_
-  (the instructions say so)
+  in a loop runs fine, and a short one that awaits per node can be slow.
 
 ## Figma in the background
 
