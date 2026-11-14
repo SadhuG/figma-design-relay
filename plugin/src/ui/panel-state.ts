@@ -547,11 +547,25 @@ export class JobProgressLog {
     job.tracked = true;
   }
 
-  /** The plugin's own list of tracked jobs: mark each as a job. */
+  /**
+   * The plugin's own list of tracked jobs: mark each as a job. A job the log doesn't know (it
+   * was forgotten when the socket dropped, and the relay re-attached it) is added again, from
+   * the plugin's start time and queue place; its agent is no longer known.
+   */
   noteRunning(running: readonly RunningJob[]): void {
-    for (const { requestId } of running) {
+    for (const { requestId, type, startedAt, queuePosition } of running) {
       const job = this.jobs.get(requestId);
-      if (job) job.tracked = true;
+      if (job) {
+        job.tracked = true;
+        continue;
+      }
+      this.jobs.set(requestId, {
+        tool: type,
+        agent: null,
+        startedAt,
+        tracked: true,
+        progress: typeof queuePosition === "number" ? { queuePosition } : {},
+      });
     }
   }
 

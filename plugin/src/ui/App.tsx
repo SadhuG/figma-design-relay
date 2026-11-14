@@ -413,10 +413,13 @@ export default function App() {
   };
 
   /**
-   * Forgets every request of the socket that is going away: their responses will never reach the
-   * agent, so neither their working state nor a late Sent, Diagram or progress event may show.
-   * Runs whenever a socket closes or is replaced, including the deliberate replacements below,
-   * which detach the old socket's onclose first.
+   * Forgets every request of the socket that is going away: a plain call's response will never
+   * reach the agent, so neither its working state nor a late Sent, Diagram or progress event may
+   * show. Tracked jobs are forgotten here too, but they outlive the socket: the plugin's next
+   * status lists the ones still running and `JobProgressLog.noteRunning` puts them back on the
+   * chip, while their answers wait in `undelivered` for the relay to re-attach them. Runs
+   * whenever a socket closes or is replaced, including the deliberate replacements below, which
+   * detach the old socket's onclose first.
    */
   const forgetRequests = () => {
     activity.current.clear();

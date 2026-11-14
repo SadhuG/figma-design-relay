@@ -372,6 +372,26 @@ describe("JobProgressLog", () => {
     log.noteRunning([{ requestId: "r1", type: "render_diagram", startedAt: T0 }]);
     expect(log.line(T0 + 600)?.text).toBe("Diagram");
   });
+  test("a running job the log doesn't know (re-attached after a reconnect) reappears", () => {
+    const log = new JobProgressLog();
+    log.start("r1", "run_script", null, T0);
+    log.clear(); // the socket dropped
+    log.noteRunning([
+      { requestId: "r1", type: "run_script", startedAt: T0, queuePosition: 0 },
+      { requestId: "r2", type: "run_script", startedAt: T0, queuePosition: 1 },
+    ]);
+    expect(log.line(T0 + 600)?.text).toBe("Script · +1");
+    log.finish("r1");
+    log.progress("r2", { queuePosition: 0 });
+    expect(log.line(T0 + 600)?.text).toBe("Script");
+  });
+  test("noteRunning keeps what the log already knows of a job", () => {
+    const log = new JobProgressLog();
+    log.start("r1", "run_script", "claude-code", T0);
+    log.progress("r1", { percent: 30 });
+    log.noteRunning([{ requestId: "r1", type: "run_script", startedAt: T0 - 5_000 }]);
+    expect(log.line(T0 + 600)?.text).toBe("Script 30% · Claude Code");
+  });
   test("finish and clear remove the job", () => {
     const log = new JobProgressLog();
     log.start("r1", "run_script", null, T0);
