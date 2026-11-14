@@ -1,5 +1,6 @@
 import type http from "node:http";
 import type { ActivityEntry, FollowerSeen } from "./activity.js";
+import type { ToolStats } from "./history.js";
 import type { FileJobsStatus } from "./jobs.js";
 import type { ConnectedFile } from "./types.js";
 
@@ -13,6 +14,16 @@ export interface RelayStatus {
   files: Array<ConnectedFile & { connectedAt: number; lastCallAt?: number; jobs: FileJobsStatus }>;
   followers: FollowerSeen[];
   activity: ActivityEntry[];
+  reliability: {
+    /** Per tool since this relay started; empty without a call history. */
+    session: ToolStats[];
+    /** Per tool over the last 7 days. */
+    week: ToolStats[];
+    /** Jobs now, by state, over the connected files. */
+    jobs: Record<"running" | "queued" | "stalled" | "lost", number>;
+    /** Why calls are not being saved, when the history file can't be written. */
+    historyError?: string;
+  };
 }
 
 export const STATUS_PATH = "/api/status";

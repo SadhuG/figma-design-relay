@@ -1,9 +1,17 @@
-import { renderActivity, renderFiles, renderFollowers, renderHeader } from "./render.js";
+import {
+  renderActivity,
+  renderFiles,
+  renderFollowers,
+  renderHeader,
+  renderReliability,
+} from "./render.js";
 
 const POLL_MS = 2_000;
 /** Find a control or output region defined by the dashboard's static HTML shell. */
 const byId = (id) => document.getElementById(id);
 let latest = null;
+/** Which reliability window is shown: "session" or "week". */
+let reliabilityWindow = "session";
 
 /** Render the latest successful snapshot using the current failed-call filter. */
 function draw() {
@@ -11,6 +19,7 @@ function draw() {
   byId("header").innerHTML = renderHeader(latest);
   byId("files").innerHTML = renderFiles(latest);
   byId("activity").innerHTML = renderActivity(latest, { errorsOnly });
+  byId("reliability").innerHTML = renderReliability(latest, reliabilityWindow);
   byId("followers").innerHTML = renderFollowers(latest);
 }
 
@@ -33,6 +42,12 @@ async function poll() {
 }
 
 byId("errors-only").addEventListener("change", () => {
+  if (latest) draw();
+});
+byId("reliability").addEventListener("click", (event) => {
+  const button = event.target.closest?.("button[data-window]");
+  if (!button) return;
+  reliabilityWindow = button.dataset.window === "week" ? "week" : "session";
   if (latest) draw();
 });
 poll();

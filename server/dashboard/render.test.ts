@@ -9,6 +9,7 @@ import {
   renderFiles,
   renderFollowers,
   renderHeader,
+  renderReliability,
 } from "./render.js";
 
 const NOW = new Date(2026, 9, 14, 9, 5, 3).getTime();
@@ -193,5 +194,111 @@ describe("renderFollowers", () => {
     expect(html).toContain("5151");
     expect(html).toContain("just now");
     expect(html).toContain(">7<");
+  });
+});
+
+describe("renderReliability", () => {
+  const stats = (overrides: Record<string, unknown> = {}) => ({
+    tool: "get_node",
+    calls: 10,
+    errors: { timeout: 0, "not-connected": 0, plugin: 0, validation: 0 },
+    medianMs: 42,
+    slowestMs: 1_260,
+    duplicates: 0,
+    answeredRunning: 0,
+    cancelled: 0,
+    ...overrides,
+  });
+  const reliability = (overrides: Record<string, unknown> = {}) => ({
+    session: [] as unknown[],
+    week: [] as unknown[],
+    jobs: { running: 0, queued: 0, stalled: 0, lost: 0 },
+    ...overrides,
+  });
+
+  test("table lists calls, errors by kind, median and slowest per tool", () => {
+    const html = renderReliability(
+      status({
+        reliability: reliability({
+          session: [
+            stats({ tool: "get_node", calls: 5 }),
+            stats({
+              tool: "run_script",
+              calls: 20,
+              errors: { timeout: 2, "not-connected": 1, plugin: 0, validation: 0 },
+              medianMs: 900,
+              slowestMs: 12_000,
+              answeredRunning: 3,
+              cancelled: 1,
+            }),
+          ],
+        }),
+      }),
+      "session"
+    );
+    expect(html.indexOf("run_script")).toBeLessThan(html.indexOf("get_node"));
+    expect(html).toContain("900 ms");
+    expect(html).toContain("12.0 s");
+    expect(html).toContain("2 timeout");
+    expect(html).toContain("1 not connected");
+    expect(html).not.toContain("0 plugin");
+    expect(html).toContain("Summary");
+  });
+
+  test("job states and duplicates prevented shown", () => {
+    const html = renderReliability(
+      status({
+        reliability: reliability({
+          session: [
+            stats({
+              calls: 8,
+              duplicates: 4,
+              errors: { timeout: 2, "not-connected": 0, plugin: 0, validation: 0 },
+            }),
+          ],
+          jobs: { running: 1, queued: 2, stalled: 3, lost: 4 },
+        }),
+      }),
+      "session"
+    );
+    expect(html).toContain("4 duplicates prevented");
+    expect(html).toContain("1 running");
+    expect(html).toContain("2 queued");
+    expect(html).toContain("3 stalled");
+    expect(html).toContain("4 lost");
+    expect(html).toContain("25% errors");
+  });
+
+  test('empty history shows "no calls yet"', () => {
+    const html = renderReliability(status({ reliability: reliability() }), "session");
+    expect(html).toContain("No calls yet");
+    const week = renderReliability(
+      status({ reliability: reliability({ session: [stats()] }) }),
+      "week"
+    );
+    expect(week).toContain("No calls in the last 7 days");
+  });
+
+  test("switch marks the chosen window and the history error shows once", () => {
+    const st = status({
+      reliability: reliability({ historyError: "Could not write the history file: EACCES" }),
+    });
+    const html = renderReliability(st, "week");
+    expect(html).toContain('data-window="session"');
+    expect(html).toMatch(/data-window="week"[^>]*aria-pressed="true"/);
+    expect(html).toMatch(/data-window="session"[^>]*aria-pressed="false"/);
+    expect(html).toContain("aren't being saved");
+    expect(html.split("aren't being saved").length).toBe(2);
+  });
+
+  test("escapes a hostile tool name and history error; tolerates a missing section", () => {
+    const html = renderReliability(
+      status({
+        reliability: reliability({ session: [stats({ tool: HOSTILE })], historyError: HOSTILE }),
+      }),
+      "session"
+    );
+    expect(html).not.toContain("<img");
+    expect(renderReliability(status(), "session")).toContain("No calls yet");
   });
 });

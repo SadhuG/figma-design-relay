@@ -752,6 +752,17 @@ export class Bridge {
     }));
   }
 
+  /** Jobs now, by state, summed over the connected files: running, queued, stalled and lost. */
+  jobCounts(): Record<"running" | "queued" | "stalled" | "lost", number> {
+    const counts = { running: 0, queued: 0, stalled: 0, lost: 0 };
+    for (const entry of this.connections.values()) {
+      for (const summary of this.jobs.list(entry.fileKey)) {
+        if (summary.state in counts) counts[summary.state as keyof typeof counts] += 1;
+      }
+    }
+    return counts;
+  }
+
   /** The file's running job (with its agent and progress) and how many jobs wait behind it. */
   private fileJobs(fileKey: string): FileJobsStatus {
     let running: FileJobsStatus["running"];

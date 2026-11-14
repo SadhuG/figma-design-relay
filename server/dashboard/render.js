@@ -145,3 +145,80 @@ export function renderActivity(status, { errorsOnly = false } = {}) {
   );
   return `<table><thead><tr><th>Time</th><th>Tool</th><th>File</th><th>Via</th><th>Took</th><th>Result</th></tr></thead><tbody>${rows.join("")}</tbody></table>`;
 }
+
+const ERROR_KIND_LABELS = {
+  timeout: "timeout",
+  "not-connected": "not connected",
+  plugin: "plugin",
+  validation: "validation",
+};
+const WINDOWS = [
+  { id: "session", label: "Session" },
+  { id: "week", label: "Last 7 days" },
+];
+
+/** `n word` with an s on the word unless n is 1. */
+const count = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+/** The errors cell: the total, then each non-zero kind beside it. @param {Record<string, number>} errors */
+function errorsCell(errors) {
+  const kinds = Object.entries(ERROR_KIND_LABELS)
+    .filter(([kind]) => (errors?.[kind] ?? 0) > 0)
+    .map(([kind, label]) => `${escapeHtml(errors[kind])} ${label}`);
+  if (kinds.length === 0) return `<td class="num dim">0</td>`;
+  const total = Object.keys(ERROR_KIND_LABELS).reduce((sum, kind) => sum + (errors[kind] ?? 0), 0);
+  return `<td class="num fail">${escapeHtml(total)} <span class="kinds">(${kinds.join(" · ")})</span></td>`;
+}
+
+/** A count cell, dimmed when zero. */
+const countCell = (n) => `<td class="num${n > 0 ? "" : " dim"}">${escapeHtml(n)}</td>`;
+
+/**
+ * The reliability section: a Session / Last 7 days switch, a summary line, and one row per tool
+ * from the relay's call history. `windowId` is the window shown; the page keeps it.
+ * @param {{ reliability?: { session: any[], week: any[], jobs?: Record<string, number>, historyError?: string } }} status
+ * @param {"session" | "week"} windowId
+ */
+export function renderReliability(status, windowId = "session") {
+  const shown = windowId === "week" ? "week" : "session";
+  const r = status.reliability ?? { session: [], week: [] };
+  const tools = [...(r[shown] ?? [])].sort(
+    (a, b) => b.calls - a.calls || String(a.tool).localeCompare(String(b.tool))
+  );
+  const switchHtml = `<div class="switch" role="group" aria-label="Time window">${WINDOWS.map(
+    (w) =>
+      `<button type="button" data-window="${w.id}" aria-pressed="${w.id === shown}">${w.label}</button>`
+  ).join("")}</div>`;
+  const warning = r.historyError
+    ? `<p class="history-warning">Calls aren't being saved, so the 7-day view will stay short. ${escapeHtml(r.historyError)}</p>`
+    : "";
+  const jobs = r.jobs ?? {};
+  const jobText = ["running", "queued", "stalled", "lost"]
+    .map((state) => `${jobs[state] ?? 0} ${state}`)
+    .join(" · ");
+  let body;
+  if (tools.length === 0) {
+    body = `<p class="summary" role="group" aria-label="Summary">Jobs now: ${escapeHtml(jobText)}</p>
+<p class="empty">${shown === "week" ? "No calls in the last 7 days." : "No calls yet."} Ask your AI tool to read something from Figma and its timings appear here.</p>`;
+  } else {
+    const calls = tools.reduce((sum, t) => sum + t.calls, 0);
+    const errors = tools.reduce(
+      (sum, t) => sum + Object.values(t.errors ?? {}).reduce((a, b) => a + b, 0),
+      0
+    );
+    const duplicates = tools.reduce((sum, t) => sum + t.duplicates, 0);
+    const rate =
+      errors === 0 || calls === 0
+        ? "0"
+        : errors / calls < 0.01
+          ? "<1"
+          : String(Math.round((errors / calls) * 100));
+    const rows = tools.map(
+      (t) =>
+        `<tr><td><code>${escapeHtml(t.tool)}</code></td><td class="num">${escapeHtml(t.calls)}</td>${errorsCell(t.errors)}<td class="num">${formatDuration(t.medianMs)}</td><td class="num">${formatDuration(t.slowestMs)}</td>${countCell(t.answeredRunning)}${countCell(t.duplicates)}${countCell(t.cancelled)}</tr>`
+    );
+    body = `<p class="summary" role="group" aria-label="Summary">${count(calls, "call")} · ${rate}% errors · ${count(duplicates, "duplicate")} prevented · Jobs now: ${escapeHtml(jobText)}</p>
+<div class="table-scroll"><table class="reliability"><thead><tr><th>Tool</th><th class="num">Calls</th><th class="num">Errors</th><th class="num">Median</th><th class="num">Slowest</th><th class="num" title="Calls answered &quot;running&quot; at the wait limit">Answered running</th><th class="num" title="Repeats answered from the first job">Duplicates prevented</th><th class="num">Cancelled</th></tr></thead><tbody>${rows.join("")}</tbody></table></div>`;
+  }
+  return `<div class="section-head"><h2 id="reliability-title">Reliability</h2>${switchHtml}</div>${warning}${body}`;
+}

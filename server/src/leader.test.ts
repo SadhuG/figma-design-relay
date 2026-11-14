@@ -1,4 +1,9 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import WebSocket from "ws";
+import { CallHistory } from "./history.js";
 import http from "node:http";
 import { INSTANCE_HEADER, INSTANCE_ID } from "./activity.js";
 import { Follower } from "./follower.js";
@@ -238,5 +243,59 @@ describe("follower tracking", () => {
         .active()
         .map((f) => f.instance)
     ).toContain(INSTANCE_ID);
+  });
+});
+
+describe("Leader status reliability", () => {
+  test("without a history, the windows are empty and the job counts are zero", () => {
+    const bare = new Leader(0);
+    expect(bare.status().reliability).toEqual({
+      session: [],
+      week: [],
+      jobs: { running: 0, queued: 0, stalled: 0, lost: 0 },
+    });
+  });
+
+  test("with a history: both windows, the job counts of connected files, and a write error", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "relay-status-history-"));
+    try {
+      // A file where the history's folder should be, so every write fails.
+      const blocker = join(dir, "blocker");
+      writeFileSync(blocker, "x");
+      const history = new CallHistory(join(blocker, "history.jsonl"));
+      const tracked = new Leader(0, { history });
+      await tracked.start();
+      const port = tracked.address()!.port;
+      const socket = new WebSocket(`ws://127.0.0.1:${port}/ws?fileKey=f1`);
+      await new Promise<void>((resolve, reject) => {
+        socket.once("open", resolve);
+        socket.once("error", reject);
+      });
+      try {
+        const jobs = tracked.getBridge().jobs;
+        const job = (jobId: string) => ({
+          jobId,
+          tool: "run_script",
+          fileKey: "f1",
+          fileName: "F",
+          paramsHash: jobId,
+          preview: jobId,
+        });
+        jobs.create(job("a"));
+        jobs.create(job("b"));
+        jobs.fail("b", "lost", "gone");
+        history.append({ at: Date.now(), tool: "get_node", ms: 40 });
+        const { reliability } = tracked.status();
+        expect(reliability.session.map((s) => s.tool)).toEqual(["get_node"]);
+        expect(reliability.week[0].calls).toBe(1);
+        expect(reliability.jobs).toEqual({ running: 1, queued: 0, stalled: 0, lost: 1 });
+        expect(typeof reliability.historyError).toBe("string");
+      } finally {
+        socket.terminate();
+        tracked.stop();
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

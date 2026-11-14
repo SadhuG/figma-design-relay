@@ -171,3 +171,66 @@ tr.failed td:last-child {
 tr.ok td:last-child {
   color: var(--ok);
 }
+
+.switch {
+  display: inline-flex;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.switch button {
+  font: inherit;
+  padding: 2px 12px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.switch button[aria-pressed="true"] {
+  background: var(--accent);
+  color: #ffffff;
+}
+
+.switch button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.summary {
+  margin: 0 0 12px;
+}
+
+.history-warning {
+  margin: 0 0 12px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+/* A wide table scrolls inside its section, never the page. */
+.table-scroll {
+  overflow-x: auto;
+}
+
+table.reliability {
+  min-width: 640px;
+}
+
+.reliability .num,
+.reliability th.num {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.reliability .dim {
+  color: var(--muted);
+}
+
+.reliability td.fail {
+  color: var(--fail);
+}
+
+.reliability .kinds {
+  color: var(--muted);
+}

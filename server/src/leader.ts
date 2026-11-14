@@ -317,6 +317,8 @@ export class Leader {
 
   /** Snapshot connection, call and active-follower state without dispatching any plugin request. */
   status(): RelayStatus {
+    const windows = this.history?.windows(this.startedAt) ?? { session: [], week: [] };
+    const historyError = this.history?.lastError;
     return {
       version: VERSION,
       port: this.address()?.port ?? this.port,
@@ -326,6 +328,11 @@ export class Leader {
       files: this.bridge.describeConnections(),
       followers: this.followers.active(),
       activity: this.bridge.getActivity().recent(),
+      reliability: {
+        ...windows,
+        jobs: this.bridge.jobCounts(),
+        ...(historyError ? { historyError } : {}),
+      },
     };
   }
 
