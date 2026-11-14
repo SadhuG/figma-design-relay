@@ -15,6 +15,8 @@ let closeListeners: Array<(fileKey: string) => void>;
 let answers: Array<(params: Record<string, unknown>) => any>;
 /** Every transform the fake runner was asked for, and the size/format it answers with. */
 let runnerOps: any[];
+/** When set, the fake runner fails with it. */
+let runnerError: Error | undefined;
 /** The files the fake relay says are connected. */
 let files: Array<{ fileKey: string; fileName: string }>;
 
@@ -22,6 +24,11 @@ const okAnswer = (hash: string) => () => ({
   type: "create_image",
   requestId: "r",
   data: { nodeId: "1:2", imageHash: hash },
+});
+const targetAnswer = (hash: string, nodeId: string) => () => ({
+  type: "create_image",
+  requestId: "r",
+  data: { nodeId, nodeType: "RECTANGLE", nodeName: "n", imageHash: hash },
 });
 const missing = () => ({ type: "create_image", requestId: "r", error: "image-missing: gone" });
 
@@ -32,6 +39,7 @@ beforeEach(async () => {
   calls = [];
   answers = [];
   runnerOps = [];
+  runnerError = undefined;
   closeListeners = [];
   files = [{ fileKey: "relay-a", fileName: "A" }];
   const node = {
@@ -63,6 +71,7 @@ beforeEach(async () => {
       imageRunner: {
         async run(bytes: Uint8Array, op: any) {
           runnerOps.push(op);
+          if (runnerError) throw runnerError;
           const size = readImageSize(bytes)!;
           const scale = op.maxSidePx / Math.max(size.width, size.height);
           return {
@@ -188,7 +197,7 @@ test("a data uri hit reuses the upload", async () => {
 
 test("a hit with targetNodeId sends the hash and the target", async () => {
   await writeFile(path.join(root, "a.png"), "pixels");
-  answers = [okAnswer("h1"), okAnswer("h1")];
+  answers = [okAnswer("h1"), targetAnswer("h1", "1:9")];
   await handler({ source: "a.png" });
   const result = data(await handler({ source: "a.png", targetNodeId: "1:9", replaceFills: true }));
   expect(result.reused).toBe(true);
@@ -428,4 +437,45 @@ test("a sideways photo reports its upright size as originalSize", async () => {
   expect(runnerOps).toEqual([{ kind: "transform", maxSidePx: 4096, format: "jpeg" }]);
   expect(result.originalSize).toEqual({ width: 4000, height: 6000 });
   expect(result.finalSize).toEqual({ width: 2731, height: 4096 });
+});
+
+test("a plugin that ignored targetNodeId is reported with the stray rectangle's id", async () => {
+  await writeFile(path.join(root, "a.png"), "pixels");
+  answers = [okAnswer("h1")];
+  const result = await handler({ source: "a.png", targetNodeId: "1:9" });
+  expect(result.isError).toBe(true);
+  expect(result.content[0].text).toContain("1:2");
+  expect(result.content[0].text).toContain("too old to fill an existing layer");
+  expect(result.content[0].text).toContain("Delete that rectangle");
+});
+
+test("an answer about some other node than the target is refused too", async () => {
+  await writeFile(path.join(root, "a.png"), "pixels");
+  answers = [targetAnswer("h1", "7:7")];
+  const result = await handler({ source: "a.png", targetNodeId: "1:9" });
+  expect(result.isError).toBe(true);
+  expect(result.content[0].text).toContain("7:7");
+});
+
+test.each([
+  "The image helper stopped while working on this image (it may have run out of memory). Try a smaller size or a crop.",
+  "Image processing took longer than 150 seconds and was stopped. Try a smaller size, a crop, or a smaller image.",
+  "The image could not be resized (oom). Try a smaller size or a crop.",
+])("a runner resource failure points to process_image, not a crop: %s", async (message) => {
+  await writeFile(path.join(root, "big.png"), pngHeader(6000, 3000));
+  runnerError = new Error(message);
+  const result = await handler({ source: "big.png" });
+  expect(result.isError).toBe(true);
+  const text = result.content[0].text as string;
+  expect(text).toContain("Shrink it with process_image or another app first.");
+  expect(text).not.toContain("crop");
+  expect(text).not.toContain("Try a smaller");
+  expect(calls).toHaveLength(0);
+});
+
+test("a decode failure keeps its own message", async () => {
+  await writeFile(path.join(root, "big.png"), pngHeader(6000, 3000));
+  runnerError = new Error("The PNG image could not be decoded. It may be damaged.");
+  const result = await handler({ source: "big.png" });
+  expect(result.content[0].text).toBe("The PNG image could not be decoded. It may be damaged.");
 });

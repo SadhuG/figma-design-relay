@@ -813,16 +813,19 @@ export function registerTools(
       const { source, fileKey, downscale, ...params } = parsed.data;
       try {
         const image = await resolveImageSource(source, process.cwd(), imageCache);
-        return await renderResponse(() =>
-          sendImage(
-            node,
-            async () => (await connectedFiles()).files,
-            imageCache,
-            noHashScopes,
-            image,
-            fileKey,
+        return await renderResponse(async () =>
+          refuseStrayRectangle(
             params as Record<string, unknown>,
-            { downscale: downscale !== false, runner }
+            await sendImage(
+              node,
+              async () => (await connectedFiles()).files,
+              imageCache,
+              noHashScopes,
+              image,
+              fileKey,
+              params as Record<string, unknown>,
+              { downscale: downscale !== false, runner }
+            )
           )
         );
       } catch (err) {
@@ -1820,6 +1823,25 @@ async function loadLayersJson(
 
 const IMAGE_MISSING = "image-missing";
 
+/**
+ * A plugin from before `targetNodeId` ignores it and makes a new rectangle. When a target was
+ * asked for, the answer must describe that node; otherwise say what was left behind.
+ */
+function refuseStrayRectangle(
+  params: Record<string, unknown>,
+  resp: BridgeResponse
+): BridgeResponse {
+  const target = params.targetNodeId;
+  if (typeof target !== "string" || resp.error) return resp;
+  const data = resp.data as { nodeId?: unknown; nodeType?: unknown } | undefined;
+  if (typeof data?.nodeType === "string" && data.nodeId === target) return resp;
+  const stray = typeof data?.nodeId === "string" ? data.nodeId : "unknown";
+  return {
+    ...resp,
+    error: `This file's relay plugin is too old to fill an existing layer, so it created a new rectangle (${stray}) instead of filling ${target}. Delete that rectangle, then relaunch or update the relay plugin in Figma and try again.`,
+  };
+}
+
 /** The longest side Figma accepts for an image; longer ones are shrunk to it. */
 const MAX_FIGMA_IMAGE_SIDE_PX = 4096;
 
@@ -1833,6 +1855,17 @@ function oversizeRefusal(size: ImageDimensions, isGif: boolean): Error {
       ? `${head} The relay can't shrink GIFs: convert it to PNG or JPEG at ${MAX_FIGMA_IMAGE_SIDE_PX} px or smaller in another app, then call create_image again.`
       : `${head} Leave out downscale: false so the relay shrinks it to ${MAX_FIGMA_IMAGE_SIDE_PX} px, or shrink it in another app first.`
   );
+}
+
+/** Runner failures from running out of memory or time; create_image has no size or crop option. */
+const RUNNER_RESOURCE_ERROR =
+  /image helper stopped|took longer than|could not be resized|could not be encoded/;
+
+/** Swaps the runner's "smaller size or a crop" advice, which create_image can't follow, for its own. */
+function shrinkAdvice(err: unknown): unknown {
+  if (!(err instanceof Error) || !RUNNER_RESOURCE_ERROR.test(err.message)) return err;
+  const plain = err.message.replace(/ Try a smaller [^.]*\.\s*$/, "");
+  return new Error(`${plain} Shrink it with process_image or another app first.`);
 }
 
 /**
@@ -1859,15 +1892,19 @@ async function prepareImage(
   if (header.format === "gif" || !opts.downscale) {
     throw oversizeRefusal(originalSize, header.format === "gif");
   }
-  const out = await opts.runner.run<{
-    bytes: Uint8Array;
-    width: number;
-    height: number;
-  }>(bytes, {
-    kind: "transform",
-    maxSidePx: MAX_FIGMA_IMAGE_SIDE_PX,
-    format: header.format === "jpeg" ? "jpeg" : "png",
-  });
+  const out = await opts.runner
+    .run<{
+      bytes: Uint8Array;
+      width: number;
+      height: number;
+    }>(bytes, {
+      kind: "transform",
+      maxSidePx: MAX_FIGMA_IMAGE_SIDE_PX,
+      format: header.format === "jpeg" ? "jpeg" : "png",
+    })
+    .catch((err) => {
+      throw shrinkAdvice(err);
+    });
   return {
     base64: Buffer.from(out.bytes).toString("base64"),
     resize: { originalSize, finalSize: { width: out.width, height: out.height } },
