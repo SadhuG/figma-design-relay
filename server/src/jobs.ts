@@ -119,6 +119,13 @@ function sortKeys(value: unknown): unknown {
 }
 
 /**
+ * The param a tool handler sets to name its call for requestKey dedupe, in place of hashing the
+ * params it forwards (import_html_layers: its own params plus the source file's SHA-256). The
+ * bridge takes it off before the plugin; only the wire schemas that need it accept it.
+ */
+export const RELAY_PARAMS_HASH = "relayParamsHash";
+
+/**
  * SHA-256 hex of the canonical JSON (keys sorted at every depth) of a call's params without
  * `requestKey`, plus its node ids when it has any. Two calls with the same hash are the same call.
  */

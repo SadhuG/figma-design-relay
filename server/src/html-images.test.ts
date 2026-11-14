@@ -4,6 +4,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import {
+  HTML_IMAGE_CONCURRENCY,
+  HTML_IMAGE_DEADLINE_MS,
   IMAGE_NOT_LOADED,
   MAX_HTML_IMAGE_BYTES,
   MAX_HTML_IMAGES,
@@ -239,10 +241,68 @@ test("over 48 MB the rest are removed and counted", async () => {
   expect(report.notes.join(" ")).toContain("50-byte limit");
 });
 
-test("the default limits are 100 images, 48 MB and 500 levels", () => {
+test("the default limits are 100 images, 48 MB, 500 levels, 4 at once and 60 s", () => {
   expect(MAX_HTML_IMAGES).toBe(100);
   expect(MAX_HTML_IMAGE_BYTES).toBe(48 * 1024 * 1024);
   expect(MAX_HTML_LAYER_DEPTH).toBe(500);
+  expect(HTML_IMAGE_CONCURRENCY).toBe(4);
+  expect(HTML_IMAGE_DEADLINE_MS).toBe(60_000);
+});
+
+test("four images load at a time, and a slow one does not hold up the rest", async () => {
+  const urls = Array.from({ length: 10 }, (_, i) => `https://images.example/${i}.png`);
+  let inFlight = 0;
+  let most = 0;
+  let started = 0;
+  let releaseSlow!: () => void;
+  const slowDone = new Promise<void>((resolve) => (releaseSlow = resolve));
+  const layers = tree(...urls.map(imageFill));
+  const report = await resolveHtmlImages(
+    layers,
+    deps({
+      // Lockstep batches would wait for the slow first image before starting the fifth, and
+      // the slow one waits for all ten to start: only a pool finishes.
+      deadlineMs: 2_000,
+      fetchImage: async (url) => {
+        inFlight += 1;
+        most = Math.max(most, inFlight);
+        started += 1;
+        if (started === urls.length) releaseSlow();
+        if (url === urls[0]) await slowDone;
+        else await new Promise((resolve) => setTimeout(resolve, 2));
+        inFlight -= 1;
+        return Buffer.from(url);
+      },
+    })
+  );
+  expect(report).toEqual({ skipped: {}, notes: [] });
+  expect(most).toBe(4);
+  // Results are committed in document order, whatever order they finished in.
+  expect(Object.keys((layers as any).relayImages)).toEqual(urls.map((_, i) => `i${i}`));
+  expect(bytesOf(layers, childFills(layers)[0])).toBe(b64(urls[0]));
+});
+
+test("images not loaded by the deadline are removed and counted, with one note", async () => {
+  const fast = "https://images.example/fast.png";
+  const layers = tree(
+    imageFill(fast),
+    imageFill("https://images.example/hangs-1.png"),
+    imageFill("https://images.example/hangs-2.png")
+  );
+  const report = await resolveHtmlImages(
+    layers,
+    deps({
+      deadlineMs: 50,
+      fetchImage: (url) =>
+        url === fast ? Promise.resolve(Buffer.from("fast")) : new Promise<Uint8Array>(() => {}),
+    })
+  );
+  expect(childFills(layers)).toHaveLength(1);
+  expect(bytesOf(layers, childFills(layers)[0])).toBe(b64("fast"));
+  expect(report.skipped).toEqual({ [IMAGE_NOT_LOADED]: 2 });
+  expect(report.notes).toEqual([
+    "2 images had not loaded after 0.05 s, the relay's limit for one import, and were left out.",
+  ]);
 });
 
 test("images below the depth limit are removed and counted", async () => {
@@ -396,6 +456,57 @@ test("a running job's answer is returned unchanged", async () => {
     );
     const result = await handler!({ source: "plain.json" });
     expect(JSON.parse(result.content[0].text)).toEqual(stub);
+  } finally {
+    process.chdir(previousCwd);
+  }
+});
+
+test("the call's dedupe hash comes from the agent's params and the file, not the loaded images", async () => {
+  const previousCwd = process.cwd();
+  process.chdir(root);
+  try {
+    const layers = { type: "FRAME", fills: [imageFill("https://flaky.example/a.png")] };
+    await writeFile(path.join(root, "page.json"), JSON.stringify(layers));
+    const sent: Array<Record<string, unknown>> = [];
+    let online = true;
+    let handler: ((args: any) => Promise<any>) | undefined;
+    registerTools(
+      {
+        tool(name: string, ...args: any[]) {
+          if (name === "import_html_layers") handler = args.at(-1);
+        },
+      } as any,
+      {
+        async sendWithParams(_t: string, _i: unknown, params: Record<string, unknown>) {
+          sent.push(params);
+          return { type: "import_html_layers", requestId: "r", data: {} };
+        },
+      } as any,
+      1994,
+      {
+        imageRunner: runner,
+        fetchImage: async () => {
+          if (!online) throw new Error("offline");
+          return Buffer.from("remote");
+        },
+      }
+    );
+    await handler!({ source: "page.json", requestKey: "k" });
+    online = false;
+    await handler!({ source: "page.json", requestKey: "k" });
+    await handler!({ source: "page.json", requestKey: "k", name: "Other" });
+    await writeFile(path.join(root, "page.json"), JSON.stringify({ ...layers, name: "edited" }));
+    await handler!({ source: "page.json", requestKey: "k" });
+
+    const hashes = sent.map((params) => params.relayParamsHash);
+    expect(hashes[0]).toMatch(/^[0-9a-f]{64}$/);
+    // The second load lost its image, so the trees differ; the call is the same.
+    expect(sent[0].layers).not.toEqual(sent[1].layers);
+    expect(hashes[1]).toBe(hashes[0]);
+    // Other params, or other file bytes: a different call.
+    expect(hashes[2]).not.toBe(hashes[0]);
+    expect(hashes[3]).not.toBe(hashes[0]);
+    expect(sent[0].requestKey).toBe("k");
   } finally {
     process.chdir(previousCwd);
   }

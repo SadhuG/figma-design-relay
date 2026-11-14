@@ -58,8 +58,13 @@ export const htmlDepthRefusal = (depth: number) =>
 export const IMAGE_NOT_LOADED = "image-not-loaded";
 /** Failure reasons kept in `notes`; the count says how many there were in all. */
 const MAX_REASONS = 3;
-/** Images loaded at the same time. Results are committed in document order. */
-const LOAD_CONCURRENCY = 4;
+/** Images loaded at the same time, by a pool of workers. Results are committed in document order. */
+export const HTML_IMAGE_CONCURRENCY = 4;
+/**
+ * How long one import's images may take to load, all together. Loading happens before the call
+ * is sent (and before its job exists), so it must leave room within the relay's wait for an answer.
+ */
+export const HTML_IMAGE_DEADLINE_MS = 60_000;
 
 export interface HtmlImageDeps {
   /** The MCP server working directory: files must resolve inside it. */
@@ -72,6 +77,7 @@ export interface HtmlImageDeps {
   maxImages?: number;
   maxBytes?: number;
   maxDepth?: number;
+  deadlineMs?: number;
 }
 
 /** What the relay left out of an import: counts by feature, and a few short reasons. */
@@ -138,8 +144,9 @@ type Outcome = { base64: string; bytes: number } | { error: string };
  * through the DNS-pinned fetch, or a path or `file:` url inside the working directory) and shrunk
  * to 4096 px when larger. Each distinct url loads once and is sent once: the root layer gains
  * `relayImages` (ref → base64) and each fill a `relayImageRef` in place of its `url`. A fill that
- * can't load, or that falls past 100 images, 48 MB or 500 levels deep, is removed from its
- * layer and counted under `image-not-loaded`. The tree is changed in place.
+ * can't load, that is still loading after 60 s, or that falls past 100 images, 48 MB or 500
+ * levels deep, is removed from its layer and counted under `image-not-loaded`. Four load at a
+ * time. The tree is changed in place.
  */
 export async function resolveHtmlImages(
   root: unknown,
@@ -148,6 +155,7 @@ export async function resolveHtmlImages(
   const maxImages = deps.maxImages ?? MAX_HTML_IMAGES;
   const maxBytes = deps.maxBytes ?? MAX_HTML_IMAGE_BYTES;
   const maxDepth = deps.maxDepth ?? MAX_HTML_LAYER_DEPTH;
+  const deadlineMs = deps.deadlineMs ?? HTML_IMAGE_DEADLINE_MS;
   const fetchImage = deps.fetchImage ?? fetchImageBytes;
   const cache = new ImageCache();
   if (!root || typeof root !== "object") return { skipped: {}, notes: [] };
@@ -205,33 +213,64 @@ export async function resolveHtmlImages(
     );
   }
 
+  // A pool of workers, each taking the next url as soon as it is free, until the deadline.
+  const outcomes: Array<Outcome | undefined> = new Array(loadable.length);
+  let next = 0;
+  let timedOut = false;
+  const worker = async () => {
+    while (!timedOut && next < loadable.length) {
+      const index = next++;
+      const outcome = await load(loadable[index]);
+      if (!timedOut) outcomes[index] = outcome;
+    }
+  };
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<void>((resolve) => {
+    timer = setTimeout(() => {
+      timedOut = true;
+      resolve();
+    }, deadlineMs);
+  });
+  const workers = Math.min(HTML_IMAGE_CONCURRENCY, loadable.length);
+  try {
+    await Promise.race([Promise.all(Array.from({ length: workers }, worker)), deadline]);
+  } finally {
+    clearTimeout(timer);
+  }
+  // Loads still running at the deadline carry on in the background, but their results are not
+  // used: those fills are removed and counted below with the rest.
+  let unloaded = 0;
+  for (let i = 0; i < loadable.length; i++) if (outcomes[i] === undefined) unloaded += 1;
+  if (unloaded > 0) {
+    limitNotes.push(
+      `${unloaded} image${unloaded === 1 ? "" : "s"} had not loaded after ${deadlineMs / 1000} s, the relay's limit for one import, and ${unloaded === 1 ? "was" : "were"} left out.`
+    );
+  }
+
   let stopped = false;
-  for (let i = 0; i < loadable.length && !stopped; i += LOAD_CONCURRENCY) {
-    const batch = loadable.slice(i, i + LOAD_CONCURRENCY);
-    const outcomes = await Promise.all(batch.map(load));
-    for (let j = 0; j < batch.length && !stopped; j++) {
-      const url = batch[j];
-      const outcome = outcomes[j];
-      if ("error" in outcome) {
-        if (notes.length < MAX_REASONS) {
-          notes.push(`Image not loaded (${shortUrl(url)}): ${outcome.error.slice(0, 200)}`);
-        }
-        continue;
+  for (let j = 0; j < loadable.length && !stopped; j++) {
+    const url = loadable[j];
+    const outcome = outcomes[j];
+    if (outcome === undefined) continue;
+    if ("error" in outcome) {
+      if (notes.length < MAX_REASONS) {
+        notes.push(`Image not loaded (${shortUrl(url)}): ${outcome.error.slice(0, 200)}`);
       }
-      if (totalBytes + outcome.bytes > maxBytes) {
-        stopped = true;
-        limitNotes.push(
-          `Images reached the ${formatSize(maxBytes)} limit for one import; images after that were left out.`
-        );
-        continue;
-      }
-      totalBytes += outcome.bytes;
-      const ref = `i${nextRef++}`;
-      table[ref] = outcome.base64;
-      for (const fill of users.get(url)!) {
-        fill.relayImageRef = ref;
-        delete fill.url;
-      }
+      continue;
+    }
+    if (totalBytes + outcome.bytes > maxBytes) {
+      stopped = true;
+      limitNotes.push(
+        `Images reached the ${formatSize(maxBytes)} limit for one import; images after that were left out.`
+      );
+      continue;
+    }
+    totalBytes += outcome.bytes;
+    const ref = `i${nextRef++}`;
+    table[ref] = outcome.base64;
+    for (const fill of users.get(url)!) {
+      fill.relayImageRef = ref;
+      delete fill.url;
     }
   }
   // Failed, past a limit, or never tried: still waiting for bytes.

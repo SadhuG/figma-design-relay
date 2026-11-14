@@ -1,4 +1,7 @@
 import { expect, spyOn, test } from "bun:test";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { WebSocket } from "ws";
 import { REQUEST_TIMEOUT_MS, timeoutMessage } from "./bridge.js";
 import { WAIT_LIMIT_MS } from "./jobs.js";
@@ -474,6 +477,97 @@ test("requestKey survives the follower hop and a repeat sends nothing to the plu
     expect(frames).toHaveLength(1);
     expect(frames[0].params).toEqual({ code: "1" });
   } finally {
+    plugin.terminate();
+    leader.stop();
+  }
+});
+
+test("import_html_layers through a follower: images, report and text arrive; a retry is a duplicate", async () => {
+  const leader = new Leader(0);
+  await leader.start();
+  const port = leader.address()!.port;
+  const plugin = new WebSocket(`ws://127.0.0.1:${port}/ws?fileKey=html`);
+  await new Promise<void>((resolve, reject) => {
+    plugin.once("open", resolve);
+    plugin.once("error", reject);
+  });
+  const frames: Array<{ requestId: string; type: string; params: Record<string, any> }> = [];
+  plugin.on("message", (data) => {
+    const frame = JSON.parse(data.toString());
+    frames.push(frame);
+    plugin.send(
+      JSON.stringify({ type: frame.type, requestId: frame.requestId, data: { layerCount: 3 } })
+    );
+  });
+  const dir = await mkdtemp(path.join(tmpdir(), "relay-html-follower-"));
+  const previousCwd = process.cwd();
+  process.chdir(dir);
+  try {
+    // Long CJK text: the /rpc body arrives in many chunks, some ending inside a character.
+    const text = "漢字のテキスト".repeat(40_000);
+    const layers = {
+      type: "FRAME",
+      relaySerializer: 1,
+      relaySkipped: { gradient: 1 },
+      children: [
+        { type: "FRAME", fills: [{ type: "IMAGE", url: "data:image/png;base64,AAEC" }] },
+        { type: "FRAME", fills: [{ type: "IMAGE", url: "https://flaky.example/a.png" }] },
+        { type: "TEXT", characters: text },
+      ],
+    };
+    await writeFile(path.join(dir, "page.json"), JSON.stringify(layers));
+    let online = false;
+    let handler!: (args: any) => Promise<any>;
+    const node = new Node(port); // a follower: proxies over /rpc
+    registerTools(
+      {
+        tool(name: string, ...args: any[]) {
+          if (name === "import_html_layers") handler = args.at(-1);
+        },
+      } as any,
+      node,
+      port,
+      {
+        imageRunner: { run: async () => ({}) } as any,
+        fetchImage: async () => {
+          if (!online) throw new Error("offline");
+          return Buffer.from("remote");
+        },
+      }
+    );
+
+    const first = await handler({ source: "page.json", requestKey: "page" });
+    expect(first.isError).toBeUndefined();
+    expect(JSON.parse(first.content[0].text)).toEqual({ layerCount: 3 });
+    expect(frames).toHaveLength(1);
+    const sent = frames[0].params;
+    expect(sent).not.toHaveProperty("relayParamsHash");
+    expect(sent).not.toHaveProperty("requestKey");
+    expect(sent.layers.relayImages).toEqual({ i0: "AAEC" });
+    expect(sent.layers.children[0].fills).toEqual([{ type: "IMAGE", relayImageRef: "i0" }]);
+    expect(sent.layers.children[1].fills).toEqual([]);
+    expect(sent.layers.relaySkipped).toEqual({ gradient: 1 });
+    expect(sent.layers.children[2].characters).toBe(text);
+    expect(sent.relayReport).toEqual({
+      skipped: { "image-not-loaded": 1 },
+      notes: [expect.stringContaining("Image not loaded (https://flaky.example/a.png)")],
+    });
+
+    // The retry loads the flaky image this time; same key, same file: the first job answers.
+    online = true;
+    const retry = await handler({ source: "page.json", requestKey: "page" });
+    expect(JSON.parse(retry.content[0].text)).toEqual({ layerCount: 3, duplicate: true });
+    expect(frames).toHaveLength(1);
+
+    // Same key, edited file: a different call.
+    await writeFile(path.join(dir, "page.json"), JSON.stringify({ ...layers, name: "v2" }));
+    const edited = await handler({ source: "page.json", requestKey: "page" });
+    expect(edited.isError).toBe(true);
+    expect(edited.content[0].text).toContain("with different parameters");
+    expect(frames).toHaveLength(1);
+  } finally {
+    process.chdir(previousCwd);
+    await rm(dir, { recursive: true, force: true });
     plugin.terminate();
     leader.stop();
   }

@@ -1837,6 +1837,12 @@ const importHtmlLayersRpcInput = importHtmlLayersInput
         note: z.string().optional(),
       })
       .optional(),
+    // Set by the handler with a requestKey: the agent's params plus the source file's SHA-256.
+    // The bridge dedupes on it instead of the loaded tree, and takes it off before the plugin.
+    relayParamsHash: z
+      .string()
+      .regex(/^[0-9a-f]{64}$/, "relayParamsHash must be a SHA-256 hex digest")
+      .optional(),
   });
 
 /**

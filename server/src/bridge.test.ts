@@ -2237,6 +2237,64 @@ describe("requestKey", () => {
     expect(ra.requestId).not.toBe(rb.requestId);
   });
 
+  describe("a hash the handler supplies (import_html_layers)", () => {
+    const HASH_A = "a".repeat(64);
+    const HASH_B = "b".repeat(64);
+    const importCall = (layers: unknown, relayParamsHash: string) =>
+      leader
+        .getBridge()
+        .sendWithParams(
+          "import_html_layers",
+          undefined,
+          { layers, relayParamsHash, requestKey: "k" },
+          "target"
+        );
+
+    test("decides duplicates in place of the params, and never reaches the plugin", async () => {
+      const target = await connect("target");
+      const first = nextFrame(target);
+      const p1 = importCall({ type: "FRAME", relayImages: { i0: "AA==" } }, HASH_A);
+      const request = await first;
+      expect(request.params).toEqual({ layers: { type: "FRAME", relayImages: { i0: "AA==" } } });
+      target.send(
+        JSON.stringify({ type: request.type, requestId: request.requestId, data: { n: 1 } })
+      );
+      await p1;
+      // Same file, same agent params; an image failed to load this time, so the tree differs.
+      const seen = countFrames(target);
+      const dup = await importCall({ type: "FRAME" }, HASH_A);
+      await settleLater();
+      expect(seen.frames).toHaveLength(0);
+      expect(dup.data).toEqual({ n: 1, duplicate: true });
+    });
+
+    test("a different hash with the same key is refused as different parameters", async () => {
+      const target = await connect("target");
+      const first = nextFrame(target);
+      void importCall({ type: "FRAME" }, HASH_A).catch(() => {});
+      const request = await first;
+      const refused = await importCall({ type: "FRAME" }, HASH_B);
+      expect(refused.error).toContain(
+        `requestKey "k" was already used for job ${request.requestId} with different parameters`
+      );
+    });
+
+    test("is stripped from an unkeyed call too", async () => {
+      const target = await connect("target");
+      const first = nextFrame(target);
+      void leader
+        .getBridge()
+        .sendWithParams(
+          "import_html_layers",
+          undefined,
+          { layers: { type: "FRAME" }, relayParamsHash: HASH_A },
+          "target"
+        )
+        .catch(() => {});
+      expect((await first).params).toEqual({ layers: { type: "FRAME" } });
+    });
+  });
+
   test("a call without a key never matches another", async () => {
     const target = await connect("target");
     const first = nextFrame(target);

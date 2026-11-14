@@ -12,6 +12,7 @@ import {
   JobStore,
   resolveWaitLimit,
   canonicalParamsHash,
+  RELAY_PARAMS_HASH,
   jobPreview,
 } from "./jobs.js";
 import type { FileJobsStatus, JobRecord } from "./jobs.js";
@@ -1007,7 +1008,20 @@ ${notice}`);
         JOB_TRACKED_TOOLS.has(requestType) && typeof params?.requestKey === "string"
           ? params.requestKey
           : undefined;
-      const paramsHash = requestKey === undefined ? "" : canonicalParamsHash(params, nodeIds);
+      // A handler that rewrites its payload may name the call itself (import_html_layers: the
+      // agent's params plus the source file's hash), so a retry whose images loaded differently
+      // is still the same call, and ~80 MB of layers is never hashed. The plugin never sees it.
+      const supplied = params?.[RELAY_PARAMS_HASH];
+      if (params && RELAY_PARAMS_HASH in params) {
+        const { [RELAY_PARAMS_HASH]: _supplied, ...rest } = params;
+        params = rest;
+      }
+      const paramsHash =
+        requestKey === undefined
+          ? ""
+          : typeof supplied === "string"
+            ? supplied
+            : canonicalParamsHash(params, nodeIds);
       if (requestKey !== undefined) {
         const existing = this.jobs.findByKey(entry.fileKey, requestKey);
         if (existing && existing.state !== "expired") {

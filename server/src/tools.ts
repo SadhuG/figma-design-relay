@@ -1,8 +1,10 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { createHash } from "node:crypto";
 import { mkdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { z } from "zod";
 import type { Node } from "./node.js";
+import { canonicalParamsHash, RELAY_PARAMS_HASH } from "./jobs.js";
 import {
   createFrameInput,
   createImageInput,
@@ -1107,10 +1109,16 @@ export function registerTools(
     importHtmlLayersInput.shape,
     async ({ source, fileKey, ...params }): Promise<ToolResult> => {
       try {
-        const { layers, images } = await loadHtmlImport(source, process.cwd(), {
+        const { layers, images, sourceSha256 } = await loadHtmlImport(source, process.cwd(), {
           runner,
           fetchImage,
         });
+        // A retry with the same requestKey is the same call when the agent's params and the
+        // file are: the loaded tree depends on the network, and is too big to hash quickly.
+        const callHash =
+          typeof params.requestKey === "string"
+            ? { [RELAY_PARAMS_HASH]: canonicalParamsHash({ ...params, source, sourceSha256 }) }
+            : {};
         const relaySerializer = typeof layers.relaySerializer === "number";
         // The plugin merges the relay's half into its result, so the direct answer and a
         // tracked job's later answer (get_job) carry the same report.
@@ -1119,7 +1127,7 @@ export function registerTools(
           node.sendWithParams(
             "import_html_layers",
             undefined,
-            { ...params, layers, ...(relayReport ? { relayReport } : {}) },
+            { ...params, layers, ...(relayReport ? { relayReport } : {}), ...callHash },
             fileKey
           )
         );
@@ -1965,12 +1973,12 @@ async function assertOutputPathFree(outputPath: string, label: string): Promise<
  * the serializer embeds same-origin images, and those count against the image budget instead.
  * @param source - JSON file path (absolute or relative to the workspace root).
  * @param workspaceRoot - The MCP server working directory.
- * @returns The parsed layer tree (root LayerNode).
+ * @returns The parsed layer tree (root LayerNode) and the SHA-256 (hex) of the file's bytes.
  */
 async function loadLayersJson(
   source: string,
   workspaceRoot: string
-): Promise<Record<string, unknown>> {
+): Promise<{ root: Record<string, unknown>; sha256: string }> {
   const resolvedRoot = await realpath(path.resolve(workspaceRoot));
   const lexicalPath = path.resolve(resolvedRoot, source);
   // Resolve symlinks before the containment check — a workspace-local symlink
@@ -2011,12 +2019,14 @@ async function loadLayersJson(
   if (dataBytes > MAX_LAYERS_DATA_BYTES) {
     throw new Error(layersDataRefusal(bytes.length, dataBytes));
   }
-  return root as Record<string, unknown>;
+  const sha256 = createHash("sha256").update(bytes).digest("hex");
+  return { root: root as Record<string, unknown>, sha256 };
 }
 
 /**
  * Loads an import_html_layers source and its images: the layer tree as the plugin should get it
- * (every image fill carrying bytes, or removed), and what the relay left out.
+ * (every image fill carrying bytes, or removed), what the relay left out, and the SHA-256 of the
+ * file as it was read (the call's identity for requestKey dedupe, whatever the images did).
  */
 export async function loadHtmlImport(
   source: string,
@@ -2025,12 +2035,12 @@ export async function loadHtmlImport(
     runner: Pick<ImageRunner, "run">;
     fetchImage?: (url: string) => Promise<Uint8Array>;
   }
-): Promise<{ layers: Record<string, unknown>; images: HtmlImageReport }> {
-  const layers = await loadLayersJson(source, workspaceRoot);
+): Promise<{ layers: Record<string, unknown>; images: HtmlImageReport; sourceSha256: string }> {
+  const { root: layers, sha256: sourceSha256 } = await loadLayersJson(source, workspaceRoot);
   const depth = htmlLayerDepth(layers);
   if (depth > MAX_HTML_LAYER_DEPTH) throw new Error(htmlDepthRefusal(depth));
   const images = await resolveHtmlImages(layers, { workspaceRoot, ...deps });
-  return { layers, images };
+  return { layers, images, sourceSha256 };
 }
 
 const IMAGE_MISSING = "image-missing";
