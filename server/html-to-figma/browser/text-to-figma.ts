@@ -2,6 +2,7 @@ import { MetaTextNode, PlainLayerNode } from "../types";
 import { fastClone, parseUnits, getRgb, defaultPlaceholderColor } from "../utils";
 import { getLineHeight, isHidden } from "./dom-utils";
 import { context } from "./utils";
+import { parseFontWeight } from "../font-weight"; // relay
 
 export const textToFigma = (node: Element, { fromTextInput = false } = {}) => {
   const textValue = (
@@ -119,6 +120,11 @@ export const textToFigma = (node: Element, { fromTextInput = false } = {}) => {
   if (computedStyles.fontFamily) {
     // const font = computedStyles.fontFamily.split(/\s*,\s*/);
     textNode.fontFamily = computedStyles.fontFamily;
+  }
+  // relay: carry the weight; the Figma half's getMatchingFont(family, weight) picks the style
+  const fontWeight = parseFontWeight(computedStyles.fontWeight);
+  if (fontWeight !== undefined) {
+    (textNode as { fontWeight?: number }).fontWeight = fontWeight;
   }
 
   if (computedStyles.textDecoration) {

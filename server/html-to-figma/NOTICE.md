@@ -30,9 +30,17 @@ modules and their tests, `tsconfig.json`) are the relay's own. In summary:
 
 - `browser/dom-utils.ts`: removed `processImages` and its private helpers, the
   only users of the `file-type` dependency; the relay adds no dependencies.
+  `inline-images.ts` fetches images in the page instead (`htmlToFigmaAsync`).
 - Minimal type fixes for current TypeScript and Figma typings: the obsolete
   fourth `createTreeWalker` argument, `ShadowEffect` → `DropShadowEffect`, and an
   `unknown` catch variable.
+- `browser/utils.ts`: `context` tolerates a missing `window` (tests set a fake
+  one with `setContext`); `replaceSvgFill` is the fixed one from `svg-colours.ts`.
+- `browser/html-to-figma.ts`: children are ordered top-most first by
+  `paint-order.ts`; skipped CSS is counted with `skipped.ts`; the root layer gains
+  `relaySerializer: 1` and `relaySkipped`.
+- `browser/text-to-figma.ts`: text layers carry `fontWeight` (`font-weight.ts`).
+- `browser/element-to-figma.ts`: SVG markup goes through `svgColours`.
 - All files are reformatted by the repository's Prettier config.
 
 MIT License

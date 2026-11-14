@@ -4,6 +4,16 @@ import { addConstraintToLayer } from "./add-constraints";
 import { context } from "./utils";
 import { traverse, traverseMap } from "../utils";
 import { ElemTypes, isElemType } from "./dom-utils";
+// relay: the relay's patches
+import { paintOrder } from "../paint-order";
+import {
+  addSkipped,
+  countSkipped,
+  elementSkipStyle,
+  markRelayRoot,
+  pseudoSkipped,
+  type SkippedCounts,
+} from "../skipped";
 
 const removeMeta = (layerWithMeta: WithMeta<LayerNode>): LayerNode | undefined => {
   const { textValue, before, after, borders, ref, type, zIndex, ...rest } = layerWithMeta;
@@ -23,6 +33,7 @@ const mapDOM = (root: Element): LayerNode => {
     // no longer declares it
   );
   const refs = new Map<Element, MetaLayerNode[]>();
+  const skipped: SkippedCounts = {}; // relay
 
   let n: Node | null = walk.currentNode;
 
@@ -32,6 +43,7 @@ const mapDOM = (root: Element): LayerNode => {
 
     if (figmaEl) {
       addConstraintToLayer(figmaEl, n as HTMLElement);
+      countLayerSkips(n, figmaEl, skipped); // relay
 
       const children = refs.get(n.parentElement) || [];
       refs.set(n.parentElement, [...children, figmaEl]);
@@ -45,26 +57,20 @@ const mapDOM = (root: Element): LayerNode => {
     const elem = elems[i];
     if (elem.type !== "FRAME") continue;
 
-    elem.children = elem.children || [];
-
-    elem.before && elem.children.push(elem.before);
-
+    // relay: upstream pushed [::before, ...children, borders, ::after] and sorted by z-index,
+    // highest first, keeping that order within a tie. The Figma half reverses each children
+    // array before appending, so equal-z siblings came out upside down. paintOrder lists them
+    // top-most first. An element with a text value (an input) keeps only that text, the
+    // borders and ::after, as upstream did.
     const children = refs.get(elem.ref as Element) || [];
-
-    children && elem.children.push(...children);
-    // elements with text
-    if (!elem.textValue) {
-      elem.children = elem.children.filter(Boolean);
-    } else {
-      elem.children = [elem.textValue];
-    }
-    // extends elements for show complex borders
-    if (elem.borders) {
-      elem.children = elem.children.concat(elem.borders);
-    }
-    elem.after && elem.children.push(elem.after);
-
-    elem.children.sort((a, b) => (b.zIndex || 0) - (a.zIndex || 0));
+    elem.children = paintOrder<WithMeta<LayerNode>>({
+      borders: elem.borders ? ([] as WithMeta<LayerNode>[]).concat(elem.borders) : undefined,
+      before: elem.textValue ? undefined : elem.before,
+      children: elem.textValue
+        ? [elem.textValue as WithMeta<LayerNode>]
+        : [...(elem.children || []), ...children],
+      after: elem.after,
+    });
   }
 
   // @ts-expect-error
@@ -87,7 +93,32 @@ const mapDOM = (root: Element): LayerNode => {
     }
   });
 
+  // relay: mark the root so the relay knows its serializer made the JSON, with the skip counts
+  if (layersWithoutMeta && typeof layersWithoutMeta === "object") {
+    markRelayRoot(layersWithoutMeta as Record<string, unknown>, skipped);
+  }
+
   return layersWithoutMeta;
+};
+
+// relay: counts what a layer's CSS can't carry into Figma. Element features come from the
+// element's own computed style; text-shadow (inherited) once per text layer, from its parent.
+const countLayerSkips = (node: Node, layer: MetaLayerNode, skipped: SkippedCounts) => {
+  const { getComputedStyle } = context.window;
+  if (node.nodeType === Node.TEXT_NODE) {
+    if (node.parentElement) {
+      countSkipped({ textShadow: getComputedStyle(node.parentElement).textShadow }, skipped);
+    }
+    return;
+  }
+  const el = node as Element;
+  countSkipped(elementSkipStyle(getComputedStyle(el)), skipped);
+  for (const pseudo of ["before", "after"] as const) {
+    const style = getComputedStyle(el, pseudo);
+    const box = layer[pseudo];
+    if (pseudoSkipped(style, !!box)) addSkipped(skipped, "pseudo-element");
+    if (box) countSkipped(elementSkipStyle(style), skipped);
+  }
 };
 
 export function htmlToFigma(selector: HTMLElement | string = "body") {

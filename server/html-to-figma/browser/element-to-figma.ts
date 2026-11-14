@@ -12,6 +12,7 @@ import { context, replaceSvgFill } from "./utils";
 import { textToFigma } from "./text-to-figma";
 import { getBorder, getBorderPin } from "./border";
 import { addConstraintToLayer } from "./add-constraints";
+import { svgColours } from "../svg-colours"; // relay
 
 export const elementToFigma = (el: Element, pseudo?: string): MetaLayerNode | undefined => {
   if (el.nodeType === Node.TEXT_NODE) {
@@ -45,7 +46,8 @@ export const elementToFigma = (el: Element, pseudo?: string): MetaLayerNode | un
       type: "SVG",
       ref: el,
       // add FILL to SVG to get right color in figma
-      svg: replaceSvgFill(el.outerHTML, fill),
+      // relay: then rgb()/rgba()/currentColor → hex, which Figma's SVG importer reads
+      svg: svgColours(replaceSvgFill(el.outerHTML, fill), computedStyle.color),
       x: Math.round(rect.left),
       y: Math.round(rect.top),
       width: Math.round(rect.width),

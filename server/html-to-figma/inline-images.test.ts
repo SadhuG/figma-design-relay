@@ -1,0 +1,120 @@
+import { describe, expect, test } from "bun:test";
+import { inlineImages, isInlinableUrl, readAsDataURL, type InlineImageDeps } from "./inline-images";
+
+const image = (url?: string) => ({ type: "IMAGE", scaleMode: "FILL", imageHash: null, url });
+const solid = { type: "SOLID", color: { r: 0, g: 0, b: 0 } };
+
+function fakeDeps(responses: Record<string, "ok" | "404" | "throw" | "unreadable">) {
+  const fetched: string[] = [];
+  const deps: InlineImageDeps = {
+    async fetch(url) {
+      fetched.push(url);
+      const outcome = responses[url] ?? "throw";
+      if (outcome === "throw") throw new TypeError("Failed to fetch");
+      return { ok: outcome !== "404", blob: async () => ({ url, outcome }) as unknown as Blob };
+    },
+    async readAsDataURL(blob) {
+      const { url, outcome } = blob as unknown as { url: string; outcome: string };
+      if (outcome === "unreadable") throw new Error("read failed");
+      return `data:image/png;base64,${btoa(url)}`;
+    },
+  };
+  return { deps, fetched };
+}
+
+describe("isInlinableUrl", () => {
+  test("http(s), protocol-relative, relative and blob urls; not data or file urls", () => {
+    expect(isInlinableUrl("https://example.com/a.png")).toBe(true);
+    expect(isInlinableUrl("http://localhost:3000/a.png")).toBe(true);
+    expect(isInlinableUrl("//cdn.example.com/a.png")).toBe(true);
+    expect(isInlinableUrl("/img/a.png")).toBe(true);
+    expect(isInlinableUrl("img/a.png")).toBe(true);
+    expect(isInlinableUrl("blob:https://example.com/1234")).toBe(true);
+    expect(isInlinableUrl("data:image/png;base64,AAAA")).toBe(false);
+    expect(isInlinableUrl("file:///C:/a.png")).toBe(false);
+    expect(isInlinableUrl("")).toBe(false);
+  });
+});
+
+describe("inlineImages", () => {
+  test("swaps a fetched image url for a data URL, leaving other fills alone", async () => {
+    const root = {
+      type: "FRAME",
+      fills: [solid, image("https://example.com/a.png")],
+      children: [{ type: "FRAME", fills: [image("data:image/png;base64,AAAA")], children: [] }],
+    };
+    const { deps, fetched } = fakeDeps({ "https://example.com/a.png": "ok" });
+    expect(await inlineImages(root, deps)).toEqual({ inlined: 1, failed: 0 });
+    expect(root.fills[0]).toBe(solid);
+    expect(root.fills[1].url).toBe(`data:image/png;base64,${btoa("https://example.com/a.png")}`);
+    expect(root.children[0].fills[0].url).toBe("data:image/png;base64,AAAA");
+    expect(fetched).toEqual(["https://example.com/a.png"]);
+  });
+
+  test("fetches each url once, however many fills use it", async () => {
+    const url = "https://example.com/logo.png";
+    const root = {
+      type: "FRAME",
+      fills: [image(url)],
+      children: [
+        { type: "FRAME", fills: [image(url)], children: [] },
+        { type: "RECTANGLE", fills: [image(url)] },
+      ],
+    };
+    const { deps, fetched } = fakeDeps({ [url]: "ok" });
+    expect(await inlineImages(root, deps)).toEqual({ inlined: 3, failed: 0 });
+    expect(fetched).toEqual([url]);
+    expect(root.children[1].fills[0].url).toStartWith("data:");
+  });
+
+  test("leaves the url when the fetch throws, is not ok, or cannot be read", async () => {
+    const root = {
+      type: "FRAME",
+      fills: [image("https://blocked.example/a.png"), image("/missing.png"), image("/bad.png")],
+      children: [],
+    };
+    const { deps } = fakeDeps({ "/missing.png": "404", "/bad.png": "unreadable" });
+    expect(await inlineImages(root, deps)).toEqual({ inlined: 0, failed: 3 });
+    expect(root.fills.map((f) => f.url)).toEqual([
+      "https://blocked.example/a.png",
+      "/missing.png",
+      "/bad.png",
+    ]);
+  });
+
+  test("a tree without image urls makes no requests", async () => {
+    const root = { type: "FRAME", fills: [solid, image()], children: [{ type: "TEXT" }] };
+    const { deps, fetched } = fakeDeps({});
+    expect(await inlineImages(root, deps)).toEqual({ inlined: 0, failed: 0 });
+    expect(fetched).toEqual([]);
+  });
+});
+
+describe("readAsDataURL", () => {
+  test("resolves with the reader's result", async () => {
+    class FakeReader {
+      result: string | null = null;
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      readAsDataURL(blob: Blob) {
+        this.result = `data:text/plain;base64,${btoa(String(blob))}`;
+        queueMicrotask(() => this.onload?.());
+      }
+    }
+    const result = await readAsDataURL("hi" as unknown as Blob, FakeReader as never);
+    expect(result).toBe(`data:text/plain;base64,${btoa("hi")}`);
+  });
+
+  test("rejects when the reader fails", async () => {
+    class FailingReader {
+      result: string | null = null;
+      error = new Error("nope");
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      readAsDataURL() {
+        queueMicrotask(() => this.onerror?.());
+      }
+    }
+    await expect(readAsDataURL({} as Blob, FailingReader as never)).rejects.toThrow("nope");
+  });
+});

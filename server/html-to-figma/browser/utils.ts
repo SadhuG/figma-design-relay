@@ -8,10 +8,11 @@ interface FigmaToHtmlContext {
   document: Document;
 }
 
+// relay: tolerate a missing `window`/`document` (bun tests import this module, then call
+// setContext with a fake window)
 export const context: FigmaToHtmlContext = {
-  // @ts-expect-error
-  window,
-  document,
+  window: (typeof window === "undefined" ? undefined : window) as unknown as ExtendedWindow,
+  document: (typeof document === "undefined" ? undefined : document) as Document,
 };
 
 export const setContext = (window: Window) => {
@@ -20,13 +21,7 @@ export const setContext = (window: Window) => {
   context.window = window;
 };
 
-export const replaceSvgFill = (svg: string, fillColor: string) => {
-  const endTagIndex = svg.indexOf(">");
-  const mainTag = svg.slice(1, endTagIndex);
-  const fillAttr = `fill="${fillColor}"`;
-  const mainTagWithFill = mainTag.includes("fill=")
-    ? mainTag.replace(/fill\=(.*?)\s/, `fill="${fillColor}" `)
-    : mainTag + fillAttr;
-
-  return `<${mainTagWithFill}>${svg.slice(endTagIndex)}`;
-};
+// relay: upstream's replaceSvgFill missed a `fill` that was the root tag's last attribute, glued
+// an added `fill` to the previous attribute and repeated the root's `>`; the fixed version lives
+// in ../svg-colours.ts with its tests.
+export { replaceSvgFill } from "../svg-colours";
