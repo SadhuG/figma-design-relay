@@ -161,9 +161,12 @@ part costs about one part's work, not the whole page's. A budgeted walk serializ
 once as the budget left could hold at 150 characters each, between 64 and 1,000 (`readWindow`), so
 a page of about a thousand nodes runs as parallel as before. The cursor is base64 of
 `{ rootId, path, version, depth? }`; `version` is a per-page counter that moves on that page's
-`nodechange` (watched only once a cursor is handed out there, at most 16 pages) and after every
-editing request, so a stale cursor is refused with
-`the document changed since this cursor; read again from the start`. Editing a style or variable
+`nodechange` (watched only once a cursor is handed out there, at most 16 pages) and when an editing
+request starts and ends, so a stale cursor is refused with
+`the document changed since this cursor; read again from the start`. The plugin counts editing
+requests in flight, jobs the edit queue released while they still run included: a part whose walk
+ends while one runs comes with no cursor, `editRunning: true` and a note to read again from the
+start once the edit finishes. Editing a style or variable
 in Figma (not through the relay) fires no `nodechange`, so it does not make a cursor stale: later
 parts may then show the new style or variable names.
 

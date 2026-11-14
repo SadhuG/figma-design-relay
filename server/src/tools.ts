@@ -186,7 +186,13 @@ export interface DesignContextPart {
   nodes: PagedItem[];
   /** The next part's cursor; absent on the last part. */
   cursor?: string;
+  /** An edit ran in Figma as the part was read: no cursor, so the agent reads again later. */
+  editRunning?: boolean;
 }
+
+/** Closes a part read while an edit ran, in place of the "More:" line. */
+const EDIT_RUNNING_LINE =
+  "An edit was running in Figma while this part was read, so no cursor follows and these layers may not match the rest of the design. Wait for the edit to finish (get_job shows a running job), then call get_design_context again without a cursor to read from the start.";
 
 /**
  * What the plugin's get_design_context reply describes. Unpaged, the first root's tree. Paged,
@@ -218,7 +224,9 @@ export function readDesignContext(data: unknown): {
       type: "PAGED_PART",
       children: data.nodes.map((item) => item.node as SerializedNode),
     } as SerializedNode;
-    return { tree, part: { nodes: data.nodes, cursor: data.cursor }, root, selected };
+    const part: DesignContextPart = { nodes: data.nodes, cursor: data.cursor };
+    if (data.editRunning) part.editRunning = true;
+    return { tree, part, root, selected };
   }
   const context = (data as { context?: SerializedNode[] } | undefined)?.context;
   const tree = context?.[0];
@@ -416,6 +424,8 @@ export function composeDesignContext(input: DesignContextInput): ContentBlock[] 
   // After the guard, so a cut part still says how to go on.
   if (input.part?.cursor) {
     text += `\n\nMore: call get_design_context again with cursor ${input.part.cursor}`;
+  } else if (input.part?.editRunning) {
+    text += `\n\n${EDIT_RUNNING_LINE}`;
   }
 
   const blocks: ContentBlock[] = [textBlock(text)];

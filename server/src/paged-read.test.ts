@@ -179,6 +179,26 @@ test("get_design_context over the budget builds code for the part's roots and en
   expect(body).not.toContain("[truncated");
 });
 
+test("a part read while an edit ran ends with what to do instead of More", async () => {
+  const { cursor: _none, ...lastPart } = part("unused=");
+  answers.set("get_design_context", {
+    fileName: "F",
+    currentPage: { id: "0:1", name: "Page" },
+    selectionCount: 0,
+    rootCount: 1,
+    ...lastPart,
+    editRunning: true,
+    note: "An edit was running in this file while this part was read, …",
+  });
+  answers.set("get_screenshot", { exports: [] });
+  const result = await handlers.get("get_design_context")!({ nodeId: "0:1" });
+  const body = text(result);
+  expect(body).not.toContain("More: call get_design_context");
+  expect(body.trimEnd()).toMatch(
+    /An edit was running in Figma while this part was read[^\n]*call get_design_context again without a cursor[^\n]*$/
+  );
+});
+
 test("a later part sends the cursor, takes no screenshot and ends without More on the last part", async () => {
   answers.set("get_design_context", {
     fileName: "F",

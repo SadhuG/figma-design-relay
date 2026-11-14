@@ -55,6 +55,8 @@ export interface PagedReply {
   nodes: PagedItem[];
   cursor?: string;
   note: string;
+  /** The walk ended while an edit ran in Figma: no cursor, and the read should start over. */
+  editRunning?: true;
 }
 
 /** True for a paged reply. A read that fits one reply never has this shape. */

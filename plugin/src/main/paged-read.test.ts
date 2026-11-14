@@ -492,6 +492,80 @@ describe("paged reads: edges", () => {
     await expect(openCursor("get_document", second.cursor!, cursors)).rejects.toThrow(CURSOR_STALE);
   });
 
+  test("a first part read while an edit runs hands out no cursor and says to read again", async () => {
+    const root = bigPage();
+    const env = setup(root);
+    env.versions.editStarted();
+    const during = (await readFromStart(
+      "get_document",
+      root,
+      undefined,
+      env.read,
+      env.cursors
+    )) as PagedRead;
+    expect(during.paged).toBe(true);
+    expect(during.nodes.length).toBeGreaterThan(0);
+    expect(during.cursor).toBeUndefined();
+    expect(during.editRunning).toBe(true);
+    expect(during.note).toMatch(/edit was running/);
+    expect(during.note).toMatch(/without a cursor/);
+    env.versions.editFinished();
+    const after = (await readFromStart(
+      "get_document",
+      root,
+      undefined,
+      env.read,
+      env.cursors
+    )) as PagedRead;
+    expect(after.cursor).toBeDefined();
+    expect(after.editRunning).toBeUndefined();
+  });
+
+  test("an edit that starts during a later part's walk: that part has no cursor", async () => {
+    const root = bigPage();
+    const env = setup(root);
+    const first = (await readFromStart(
+      "get_document",
+      root,
+      undefined,
+      env.read,
+      env.cursors
+    )) as PagedRead;
+    let started = false;
+    const editing = {
+      ...env.read,
+      serialize: async (node: FakeNode, at: { depth: number; maxDepth?: number; budget?: any }) => {
+        if (!started) {
+          started = true;
+          env.versions.editStarted();
+        }
+        return env.read.serialize(node, at);
+      },
+    };
+    const opened = await openCursor("get_document", first.cursor!, env.cursors);
+    const second = await continueRead(opened, editing, env.cursors);
+    expect(second.cursor).toBeUndefined();
+    expect(second.editRunning).toBe(true);
+    expect(second.note).toMatch(/edit was running/);
+  });
+
+  test("every edit in flight counts: a cursor comes back only once all of them end", async () => {
+    const root = bigPage();
+    const env = setup(root);
+    const read = () =>
+      readFromStart("get_document", root, undefined, env.read, env.cursors) as Promise<PagedRead>;
+    // One editing request, and a job the queue released while it still runs.
+    env.versions.editStarted();
+    env.versions.editStarted();
+    env.versions.editFinished();
+    expect((await read()).cursor).toBeUndefined();
+    env.versions.editFinished();
+    expect((await read()).cursor).toBeDefined();
+    // An extra finish never takes the count below zero.
+    env.versions.editFinished();
+    expect(env.versions.running).toBe(0);
+  });
+
   test("a small tree is serialized fully in parallel, as before paged reads", async () => {
     const figma = (globalThis as Record<string, any>).figma;
     const previous = figma.getStyleByIdAsync;

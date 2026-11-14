@@ -150,7 +150,9 @@ Every tip carries a mark:
   unchanged for the next part, and read again from the start if it is refused because the document
   changed. A read that fits comes back exactly as before. `get_document` with `fields` is never
   paged: the page is read whole and filtered, as before, so a filtered read of a big page is one
-  reply. Editing a style or variable in Figma does not make a cursor stale.
+  reply. A part read while an edit runs (a long `run_script`) has no cursor and says so: read
+  again from the start once the edit finishes. Editing a style or variable in Figma does not make
+  a cursor stale.
 
 - **A long read in a background tab no longer stalls**, but its progress bar stops moving when
   Figma throttles that tab: the read finishes at full speed without further progress updates.

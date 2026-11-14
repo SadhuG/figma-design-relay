@@ -2076,6 +2076,52 @@ test("a cursor without pageable is still honoured, never read again from the sta
   }
 });
 
+test("a cursor requested while an editing request is pending: none is handed out until it ends", async () => {
+  const previous = api.currentPage;
+  const { page } = bigCurrentPage("0:2");
+  api.currentPage = page;
+  nodes.set("0:2", page);
+  let release!: () => void;
+  const g = globalThis as { __holdRead?: Promise<void> };
+  g.__holdRead = new Promise<void>((r) => (release = r));
+  try {
+    const before = await dispatch("get_document", undefined, PAGEABLE);
+    expect(typeof before.data.cursor).toBe("string");
+    // A script starts editing and is still running while the agent reads.
+    const long = api.ui.onmessage({
+      type: "server-request",
+      payload: {
+        type: "run_script",
+        requestId: "hold-read",
+        params: { code: "await globalThis.__holdRead; return 1;" },
+      },
+    });
+    await new Promise((r) => setTimeout(r, 20));
+    // A cursor handed out before the edit started no longer continues.
+    const old = await dispatch("get_document", undefined, {
+      ...PAGEABLE,
+      cursor: before.data.cursor,
+    });
+    expect(old.error).toContain("the document changed since this cursor");
+    // A fresh read while it runs answers with what it read, no cursor, and says why.
+    const during = await dispatch("get_document", undefined, PAGEABLE);
+    expect(during.error).toBeUndefined();
+    expect(during.data.paged).toBe(true);
+    expect(during.data.cursor).toBeUndefined();
+    expect(during.data.editRunning).toBe(true);
+    expect(during.data.note).toMatch(/edit was running/);
+    release();
+    await long;
+    const after = await dispatch("get_document", undefined, PAGEABLE);
+    expect(typeof after.data.cursor).toBe("string");
+    expect(after.data.editRunning).toBeUndefined();
+  } finally {
+    release();
+    delete g.__holdRead;
+    api.currentPage = previous;
+  }
+});
+
 test("get_document over the budget answers in parts, and an editing request makes the cursor stale", async () => {
   const previous = api.currentPage;
   const { page, handlers } = bigCurrentPage();

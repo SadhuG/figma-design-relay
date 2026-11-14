@@ -298,8 +298,27 @@ const postReadDone = (request: { type: string; requestId: string }) => {
 /** What a paged read walks: scene nodes and pages. */
 type ReadNode = (SceneNode | PageNode) & PageableNode;
 
-/** Page versions for read cursors (paged-read.ts); edits move them in the request handler. */
+/** Page versions for read cursors (paged-read.ts); edits move them through `whileEditing`. */
 const readVersions = new ReadVersions();
+
+/**
+ * Runs an editing request's queue task with the read versions told when it starts and ends.
+ * Figma sends no nodechange for this plugin's own edits, so this is what retires read cursors,
+ * and while any edit runs a paged read hands out none (R12). The count drops when the task
+ * itself ends, so a job the queue released while it still runs keeps counting until then.
+ */
+const whileEditing = async <T>(
+  request: { type: string; params?: Record<string, unknown> },
+  run: () => Promise<T>
+): Promise<T> => {
+  if (!isEditingRequest(request.type, request.params)) return run();
+  readVersions.editStarted();
+  try {
+    return await run();
+  } finally {
+    readVersions.editFinished();
+  }
+};
 
 const readCursors: CursorDeps<ReadNode> = {
   versions: readVersions,
@@ -3236,15 +3255,17 @@ figma.ui.onmessage = async (message) => {
         request.requestId,
         request.type,
         () =>
-          withUndoStep(
-            request.type,
-            () => withChangeRecord(request, () => handleRequest(request, token)),
-            // A released job's late end must not close the next job's undo step.
-            safeCommit(figma.editorType, () => {
-              if (!releasedJobs.isReleased(request.requestId)) figma.commitUndo();
-            }),
-            undefined,
-            request.params
+          whileEditing(request, () =>
+            withUndoStep(
+              request.type,
+              () => withChangeRecord(request, () => handleRequest(request, token)),
+              // A released job's late end must not close the next job's undo step.
+              safeCommit(figma.editorType, () => {
+                if (!releasedJobs.isReleased(request.requestId)) figma.commitUndo();
+              }),
+              undefined,
+              request.params
+            )
           ),
         // A tracked job outlives the relay's wait, so only an untracked call gives up in line.
         token
@@ -3263,8 +3284,6 @@ figma.ui.onmessage = async (message) => {
     } finally {
       pluginJobs.finish(request.requestId);
       releasedJobs.forget(request.requestId);
-      // Figma sends no nodechange for this plugin's own edits: any edit retires the read cursors.
-      if (isEditingRequest(request.type, request.params)) readVersions.editFinished();
     }
     // Posted after the finish and before the response, so the panel's list never names a job
     // whose answer it already holds.

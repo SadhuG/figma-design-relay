@@ -165,8 +165,11 @@ and nothing is written.
   `More: call get_design_context again with cursor <c>`; the last part has no
   such line. Only the first part carries the screenshot. A cursor is refused
   once the document changes (any edit through the relay, or an edit on that
-  page in Figma): read again from the start. Editing a style or variable in
-  Figma does not count as a change. A design that fits answers exactly as
+  page in Figma): read again from the start. A part read while an edit is still
+  running (a long `run_script`, say) ends with a line saying so instead of
+  `More:`: wait for the edit, then read again from the start. Editing a style
+  or variable in Figma does not count as a change. A design that fits answers
+  exactly as
   before. Each block's code sees its subtree on its own, without its parent's
   layout: place it inside the parent named in its heading.
 - **Characters.** The text block is capped at **200,000 characters**, as a last

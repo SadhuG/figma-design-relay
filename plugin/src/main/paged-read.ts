@@ -252,9 +252,27 @@ export class ReadVersions {
    */
   edits = 0;
 
+  /**
+   * Editing requests running now, including jobs the edit queue released while they still run
+   * (R12). Reads skip the queue and Figma sends no nodechange for this plugin's own edits, so a
+   * paged read that ends while this is above 0 hands out no cursor.
+   */
+  running = 0;
+
+  /** An editing request starts: it may change any page from now on. */
+  editStarted(): void {
+    this.running++;
+    this.retire();
+  }
+
   /** A finished editing request: it may have changed any page. */
   editFinished(): void {
+    this.running = Math.max(0, this.running - 1);
     this.edits++;
+    this.retire();
+  }
+
+  private retire(): void {
     for (const entry of this.watched.values()) entry.version = ++this.seq;
   }
 }
@@ -279,13 +297,15 @@ export interface PagedItem {
   split?: true;
 }
 
-/** A paged reply. The last part has no cursor. */
+/** A paged reply. The last part has no cursor, and neither has a part read while an edit ran. */
 export interface PagedRead {
   paged: true;
   rootId: string;
   nodes: PagedItem[];
   cursor?: string;
   note: string;
+  /** Set when an edit ran as the walk ended: no cursor, and the read should start over (R12). */
+  editRunning?: true;
 }
 
 /** Where a node sits for the serializer: its depth below the root and the read's depth limit. */
@@ -436,6 +456,18 @@ const paged = (
   return read;
 };
 
+/**
+ * A part whose walk ended while an edit ran (R12): what it read goes out, with no cursor, since
+ * the next part could show the page at another moment of that edit.
+ */
+const editRunningPart = (tool: PagedTool, rootId: string, nodes: PagedItem[]): PagedRead => ({
+  paged: true,
+  rootId,
+  nodes,
+  note: `An edit was running in this file while this part was read, so no cursor follows and these layers may not match the rest of the page. Wait for the edit to finish (get_job shows a running job), then call ${tool} again without a cursor to read from the start.`,
+  editRunning: true,
+});
+
 /** A whole read put in the paged shape, for a caller that has already gone over the budget. */
 export function wholeAsPaged(tool: PagedTool, whole: SerializedNode): PagedRead {
   return paged(tool, whole.id, [{ parentId: null, index: 0, node: whole }], undefined);
@@ -458,6 +490,8 @@ export async function readFromStart<N extends PageableNode>(
   const editsBefore = cursors.versions.edits;
   const { items, next } = await walkPages(root, undefined, { budget, maxDepth }, read);
   if (!next && items.length === 1 && !items[0].split) return { whole: items[0].node };
+  // An edit still running could change the page between this part and the next (R12).
+  if (next && cursors.versions.running > 0) return editRunningPart(tool, root.id, items);
   let cursor: string | undefined;
   if (next) {
     // A page edited during this walk hands out a cursor that is already stale: a watched page's
@@ -511,7 +545,10 @@ export async function openCursor<N extends PageableNode>(
   return { tool, cursor, root, page };
 }
 
-/** The next part after an opened cursor. A change during the walk refuses the part. */
+/**
+ * The next part after an opened cursor. A change during the walk refuses the part; an edit still
+ * running as it ends returns the part with no cursor and says to read again from the start.
+ */
 export async function continueRead<N extends PageableNode>(
   opened: OpenedCursor<N>,
   read: ReadDeps<N>,
@@ -525,6 +562,7 @@ export async function continueRead<N extends PageableNode>(
     { budget, maxDepth: cursor.depth },
     read
   );
+  if (cursors.versions.running > 0) return editRunningPart(tool, root.id, items);
   if (cursors.versions.current(page.id) !== cursor.version) throw new Error(CURSOR_STALE);
   cursors.versions.watch(page);
   const following = next ? encodeCursor({ ...cursor, path: next }) : undefined;
