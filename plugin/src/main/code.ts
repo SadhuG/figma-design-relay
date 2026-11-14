@@ -15,14 +15,16 @@ import {
   type SourceNode,
 } from "./layout-check";
 import { assertEditorSupports, type EditorType } from "./capabilities";
-import { EditQueue } from "./edit-queue";
+import { EditQueue, ReleasedJobs } from "./edit-queue";
 import { safeCommit, isEditingRequest, withUndoStep } from "./undo";
 import {
   ChangeTracker,
   attachChanges,
+  attachUnreliable,
   followPageSwitches,
   snapshotPage,
   type ChangeRecord,
+  type UnreliableChanges,
 } from "./change-record";
 import { retryTransient, uploadImage } from "./retry";
 import {
@@ -179,8 +181,8 @@ type PluginResponse = {
   requestId: string;
   data?: unknown;
   error?: string;
-  /** A failed tracked job's change record (see attachChanges). */
-  changes?: ChangeRecord;
+  /** A failed tracked job's change record (see attachChanges and attachUnreliable). */
+  changes?: ChangeRecord | UnreliableChanges;
 };
 
 const fileIdentity = createFileIdentity({
@@ -557,21 +559,32 @@ const styleConnector = async (
 const pluginJobs = new PluginJobs();
 
 /** Editing calls to this file run one at a time; a tracked one tells the relay its place in line. */
-const editQueue = new EditQueue((requestId, queuePosition, behind) => {
-  if (!pluginJobs.setQueuePosition(requestId, queuePosition)) return;
-  // A waiting job names the one it waits behind, so the relay's answer can say so.
-  const waitingBehind =
-    queuePosition > 0 && behind
-      ? { waitingBehind: { jobId: behind.requestId, tool: behind.type } }
-      : {};
-  figma.ui.postMessage({
-    type: "job-progress",
-    jobId: requestId,
-    progress: { queuePosition, ...waitingBehind },
-  });
-  // The panel's running list feeds its hello after a reconnect: keep each job's place current.
-  sendStatus();
-});
+/** Jobs the queue moved on from while they still ran (a hung, cancelled script). */
+const releasedJobs = new ReleasedJobs();
+
+const editQueue = new EditQueue(
+  (requestId, queuePosition, behind) => {
+    if (!pluginJobs.setQueuePosition(requestId, queuePosition)) return;
+    // A waiting job names the one it waits behind, so the relay's answer can say so.
+    const waitingBehind =
+      queuePosition > 0 && behind
+        ? { waitingBehind: { jobId: behind.requestId, tool: behind.type } }
+        : {};
+    figma.ui.postMessage({
+      type: "job-progress",
+      jobId: requestId,
+      progress: { queuePosition, ...waitingBehind },
+    });
+    // The panel's running list feeds its hello after a reconnect: keep each job's place current.
+    sendStatus();
+  },
+  undefined,
+  (requestId) => releasedJobs.release(requestId)
+);
+
+/** Said in the change record when Figma refused the page-switch listener. */
+const NO_PAGE_FOLLOWING_NOTE =
+  "Page switches made outside the script couldn't be followed, so those pages are not compared.";
 
 /** The change tracker of the editing job now running; the edit queue keeps it to one at a time. */
 let activeTracker: ChangeTracker | undefined;
@@ -602,16 +615,31 @@ const withChangeRecord = async (
     return run();
   }
   activeTracker = tracker;
-  // Pages made current outside the script's guard (by hand, or "show nodes") are compared too.
-  const stopFollowing = followPageSwitches(figma, tracker);
-  let response: PluginResponse;
-  try {
-    response = await run();
-  } finally {
+  let stopFollowing = (): void => {};
+  let keepOnRelease = (): void => {};
+  const letGo = (): void => {
     stopFollowing();
     // A hung job the queue moved on from may end while the next job's tracker is active.
     if (activeTracker === tracker) activeTracker = undefined;
+  };
+  let response: PluginResponse;
+  try {
+    // Pages made current outside the script's guard (by hand, or "show nodes") are compared
+    // too. A listener Figma refuses costs only that, never the job.
+    try {
+      stopFollowing = followPageSwitches(figma, tracker);
+    } catch {
+      tracker.addNote(NO_PAGE_FOLLOWING_NOTE);
+    }
+    // Released from the queue while still running: the next job owns the file from then on.
+    keepOnRelease = releasedJobs.atRelease(request.requestId, letGo);
+    response = await run();
+  } finally {
+    keepOnRelease();
+    letGo();
   }
+  // Its after-snapshot would hold the next job's edits too: say so instead of listing ids.
+  if (releasedJobs.isReleased(request.requestId)) return attachUnreliable(response);
   try {
     return attachChanges(response, await tracker.finish());
   } catch {
@@ -2896,7 +2924,10 @@ figma.ui.onmessage = async (message) => {
           withUndoStep(
             request.type,
             () => withChangeRecord(request, () => handleRequest(request, token)),
-            safeCommit(figma.editorType, () => figma.commitUndo())
+            // A released job's late end must not close the next job's undo step.
+            safeCommit(figma.editorType, () => {
+              if (!releasedJobs.isReleased(request.requestId)) figma.commitUndo();
+            })
           ),
         // A tracked job outlives the relay's wait, so only an untracked call gives up in line.
         token ? {} : { waitBudgetMs: request.waitBudgetMs }
@@ -2910,6 +2941,7 @@ figma.ui.onmessage = async (message) => {
       };
     } finally {
       pluginJobs.finish(request.requestId);
+      releasedJobs.forget(request.requestId);
     }
     // Posted after the finish and before the response, so the panel's list never names a job
     // whose answer it already holds.

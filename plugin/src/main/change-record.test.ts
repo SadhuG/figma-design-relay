@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
   ChangeTracker,
   attachChanges,
+  attachUnreliable,
   diffSnapshots,
   followPageSwitches,
   snapshotPage,
@@ -253,6 +254,46 @@ describe("followPageSwitches", () => {
     expect(record.note).toContain(
       "Only the start page and the pages made current during the job are compared"
     );
+  });
+});
+
+describe("released jobs and notes", () => {
+  const unreliable = {
+    unreliable: true,
+    note: "This job was released from the queue while still running; its changes can't be told apart from the next job's.",
+  };
+
+  test("a released job's failure carries no ids and no Changes line", () => {
+    const out = attachUnreliable({ type: "t", requestId: "r", error: "Cancelled by request" });
+    expect(out.error).toBe("Cancelled by request");
+    expect(out.changes).toEqual(unreliable);
+  });
+
+  test("a released job's success says the same in data.changes", () => {
+    expect(attachUnreliable({ type: "t", requestId: "r", data: { ok: 1 } }).data).toEqual({
+      ok: 1,
+      changes: unreliable,
+    });
+    expect(attachUnreliable({ type: "t", requestId: "r", data: 5 }).data).toBe(5);
+  });
+
+  test("a note added to the tracker always shows, even when nothing changed", async () => {
+    const file = makeFile({ p1: ["a"] });
+    const tracker = new ChangeTracker({ snapshot: file.snapshot });
+    await tracker.begin(file.page("p1"));
+    tracker.addNote("Page switches couldn't be followed.");
+    expect((await tracker.finish()).note).toContain("Page switches couldn't be followed.");
+  });
+
+  test("stopping page following twice removes the listener once", () => {
+    let offs = 0;
+    const stop = followPageSwitches(
+      { currentPage: { id: "p" }, on: () => {}, off: () => void (offs += 1) },
+      new ChangeTracker({ snapshot: async () => new Set() })
+    );
+    stop();
+    stop();
+    expect(offs).toBe(1);
   });
 });
 

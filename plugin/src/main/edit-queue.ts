@@ -77,7 +77,9 @@ export class EditQueue {
 
   constructor(
     private readonly onQueued: (requestId: string, position: number, behind?: Blocker) => void,
-    private readonly timers: QueueTimers = REAL_TIMERS
+    private readonly timers: QueueTimers = REAL_TIMERS,
+    /** Hears a hung task's release, before the next task starts. */
+    private readonly onRelease: (requestId: string) => void = () => {}
   ) {}
 
   get length(): number {
@@ -147,6 +149,7 @@ export class EditQueue {
       if (this.current !== running || !canRelease()) return;
       running.released = true;
       this.current = undefined;
+      this.onRelease(running.requestId);
       this.next();
     }, HUNG_RELEASE_MS);
   }
@@ -186,5 +189,52 @@ export class EditQueue {
     for (let i = from; i < this.waiting.length; i++) {
       this.onQueued(this.waiting[i].requestId, i + 1, this.blocker());
     }
+  }
+}
+
+/**
+ * The tasks the queue released while still running, and what each must undo at that moment
+ * (stop following page switches, give up the active tracker). A released task's late finish
+ * then skips its closing undo commit and reports its change record as unreliable: the next
+ * job's edits are mixed in.
+ */
+export class ReleasedJobs {
+  private readonly released = new Set<string>();
+  private readonly hooks = new Map<string, Set<() => void>>();
+
+  /** Runs `fn` if `requestId` is released. Returns the function that cancels it. */
+  atRelease(requestId: string, fn: () => void): () => void {
+    let set = this.hooks.get(requestId);
+    if (!set) {
+      set = new Set();
+      this.hooks.set(requestId, set);
+    }
+    set.add(fn);
+    return () => {
+      this.hooks.get(requestId)?.delete(fn);
+    };
+  }
+
+  release(requestId: string): void {
+    this.released.add(requestId);
+    const set = this.hooks.get(requestId);
+    this.hooks.delete(requestId);
+    for (const fn of set ?? []) {
+      try {
+        fn();
+      } catch {
+        // Cleanup is best effort: the queue moves on regardless.
+      }
+    }
+  }
+
+  isReleased(requestId: string): boolean {
+    return this.released.has(requestId);
+  }
+
+  /** The task's answer is out: nothing about it needs remembering. */
+  forget(requestId: string): void {
+    this.released.delete(requestId);
+    this.hooks.delete(requestId);
   }
 }

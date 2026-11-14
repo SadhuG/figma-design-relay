@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, expect, spyOn, test } from "bun:test";
 
 const previousFigma = globalThis.figma;
 const previousHtml = (globalThis as any).__html__;
@@ -1631,5 +1631,88 @@ test("in Dev Mode a refused script never walks the page for its change record", 
     expect(walks).toBe(0);
   } finally {
     api.currentPage = previous;
+  }
+});
+
+test("a released job's late end skips its undo commit, stops following pages at release, and reports unreliable changes", async () => {
+  const realSetTimeout = globalThis.setTimeout;
+  const releases: Array<() => void> = [];
+  const spy = spyOn(globalThis, "setTimeout").mockImplementation(((
+    handler: () => void,
+    ms?: number,
+    ...rest: unknown[]
+  ) => {
+    if (ms === 10_000) {
+      releases.push(handler);
+      return 0 as unknown as ReturnType<typeof setTimeout>;
+    }
+    return (realSetTimeout as any)(handler, ms, ...rest);
+  }) as typeof setTimeout);
+  const listeners = new Set<unknown>();
+  const { on, off, currentPage } = api;
+  api.on = (type: string, cb: unknown) => {
+    if (type === "currentpagechange") listeners.add(cb);
+  };
+  api.off = (_type: string, cb: unknown) => listeners.delete(cb);
+  api.currentPage = { id: "1:0", selection: [], async loadAsync() {}, children: [] };
+  const g = globalThis as { __relA?: () => void };
+  const until = async (done: () => boolean) => {
+    while (!done()) await new Promise((r) => realSetTimeout(r, 1));
+  };
+  const send = (type: string, requestId: string, params: Record<string, unknown>) =>
+    api.ui.onmessage({ type: "server-request", payload: { type, requestId, params } });
+  try {
+    messages.length = 0;
+    const a = send("run_script", "rel-a", {
+      code: "await new Promise((r) => { globalThis.__relA = r; }); return figma.currentPage.id;",
+    });
+    await until(() => typeof g.__relA === "function");
+    expect(listeners.size).toBe(1);
+    await send("cancel_job", "rel-cancel", { jobId: "rel-a" });
+    expect(releases).toHaveLength(1);
+    const b = send("run_script", "rel-b", { code: "return 2;" });
+    releases[0]();
+    // Released: its page listener is gone before the next job starts.
+    expect(listeners.size).toBe(0);
+    await b;
+    const commitsBefore = commits.length;
+    g.__relA!();
+    await a;
+    expect(commits.length).toBe(commitsBefore);
+    const answer = messages.find((m) => m.requestId === "rel-a" && m.type === "run_script");
+    expect(answer.error).toContain("Cancelled by request");
+    expect(answer.error).not.toContain("Changes:");
+    expect(answer.changes).toEqual({
+      unreliable: true,
+      note: "This job was released from the queue while still running; its changes can't be told apart from the next job's.",
+    });
+    const second = messages.find((m) => m.requestId === "rel-b" && m.type === "run_script");
+    expect(second.data.value).toBe(2);
+    expect(second.data.changes.unreliable).toBeUndefined();
+    expect(listeners.size).toBe(0);
+  } finally {
+    spy.mockRestore();
+    delete g.__relA;
+    Object.assign(api, { on, off, currentPage });
+  }
+});
+
+test("a job runs without page following when Figma refuses the listener, and says so", async () => {
+  const { on, currentPage } = api;
+  api.on = (type: string) => {
+    if (type === "currentpagechange") throw new Error("not supported");
+  };
+  api.currentPage = { id: "1:0", selection: [], async loadAsync() {}, children: [] };
+  try {
+    const response = await dispatch("run_script", undefined, { code: "return 3;" });
+    expect(response.error).toBeUndefined();
+    expect(response.data.value).toBe(3);
+    expect(response.data.changes.note).toContain("Page switches made outside the script");
+    // The tracker is let go: a later job tracks normally.
+    api.on = on;
+    const next = await dispatch("run_script", undefined, { code: "return 4;" });
+    expect(next.data.changes.note).toBeUndefined();
+  } finally {
+    Object.assign(api, { on, currentPage });
   }
 });

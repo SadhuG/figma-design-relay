@@ -24,6 +24,15 @@ export interface ChangeRecord {
   note?: string;
 }
 
+/** What a job released from the queue while still running reports instead of ids. */
+export interface UnreliableChanges {
+  unreliable: true;
+  note: string;
+}
+
+export const RELEASED_NOTE =
+  "This job was released from the queue while still running; its changes can't be told apart from the next job's.";
+
 export interface SkippedPage {
   pageId: string;
   reason: "too-large" | "unreadable";
@@ -33,6 +42,8 @@ export interface DiffOptions {
   limit?: number;
   skipped?: SkippedPage[];
   elapsedMs?: number;
+  /** Extra sentences for the note (a page-following failure, say). */
+  notes?: string[];
 }
 
 const BASE_NOTE =
@@ -43,6 +54,7 @@ const BASE_NOTE =
 
 const buildNote = (opts: DiffOptions): string => {
   const parts = [BASE_NOTE];
+  parts.push(...(opts.notes ?? []));
   for (const skip of opts.skipped ?? []) {
     parts.push(
       skip.reason === "too-large"
@@ -89,6 +101,7 @@ export const diffSnapshots = (
     createdCount === 0 &&
     removedCount === 0 &&
     (opts.skipped ?? []).length === 0 &&
+    (opts.notes ?? []).length === 0 &&
     (opts.elapsedMs ?? 0) <= SLOW_SNAPSHOT_MS;
   return {
     created,
@@ -149,6 +162,7 @@ export class ChangeTracker {
   private readonly skipped: SkippedPage[] = [];
   /** First snapshots still being taken: `finish` waits for them. */
   private readonly visiting = new Set<Promise<void>>();
+  private readonly notes: string[] = [];
   private elapsed = 0;
   private readonly now: () => number;
 
@@ -159,6 +173,11 @@ export class ChangeTracker {
   /** Snapshots the start page; call before the job runs. */
   begin(page: SnapshotPage): Promise<void> {
     return this.add(page);
+  }
+
+  /** Adds a sentence to the record's note. */
+  addNote(note: string): void {
+    this.notes.push(note);
   }
 
   /** A page the job switched to: snapshotted the first time it is reached. */
@@ -209,6 +228,7 @@ export class ChangeTracker {
     return diffSnapshots(this.before, after, {
       skipped: this.skipped,
       elapsedMs: this.elapsed,
+      notes: this.notes,
     });
   }
 }
@@ -232,15 +252,34 @@ export const followPageSwitches = (
     void tracker.visit(source.currentPage);
   };
   source.on("currentpagechange", onSwitch);
-  return () => source.off("currentpagechange", onSwitch);
+  let stopped = false;
+  return () => {
+    if (stopped) return;
+    stopped = true;
+    source.off("currentpagechange", onSwitch);
+  };
 };
 
 interface ResponseLike {
   data?: unknown;
   error?: string;
   /** A failure's change record; the relay keeps it on the job for get_job. */
-  changes?: ChangeRecord;
+  changes?: ChangeRecord | UnreliableChanges;
 }
+
+/**
+ * Marks a released job's changes as unreliable: no ids, on a success's `data.changes` (object
+ * data only) or a failure's `changes`, and no `Changes:` line in the error text.
+ */
+export const attachUnreliable = <T extends ResponseLike>(response: T): T => {
+  const changes: UnreliableChanges = { unreliable: true, note: RELEASED_NOTE };
+  if (response.error !== undefined) return { ...response, changes };
+  const { data } = response;
+  if (typeof data === "object" && data !== null && !Array.isArray(data)) {
+    return { ...response, data: { ...(data as Record<string, unknown>), changes } };
+  }
+  return response;
+};
 
 /**
  * Adds the record to a response. A success gains `data.changes`, but only when `data` is an

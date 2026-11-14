@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { EditQueue } from "./edit-queue";
+import { EditQueue, ReleasedJobs } from "./edit-queue";
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
@@ -319,6 +319,22 @@ describe("EditQueue", () => {
       expect(started).toBe(true);
     });
 
+    test("tells the owner which task it released, before the next one starts", async () => {
+      const fake = fakeTimers();
+      const log: string[] = [];
+      const queue = new EditQueue(
+        () => {},
+        fake.timers,
+        (id) => log.push(`released ${id}`)
+      );
+      void queue.run("a", "run_script", () => new Promise(() => {}));
+      const b = queue.run("b", "run_script", async () => void log.push("b ran"));
+      queue.cancelRequested("a");
+      fake.advance(10_000);
+      await b;
+      expect(log).toEqual(["released a", "b ran"]);
+    });
+
     test("a cancel for a waiting or unknown task sets no timer", () => {
       const fake = fakeTimers();
       const queue = new EditQueue(() => {}, fake.timers);
@@ -346,5 +362,35 @@ describe("EditQueue", () => {
       ["c", 1, "b"],
       ["c", 0, undefined],
     ]);
+  });
+});
+
+describe("ReleasedJobs", () => {
+  test("runs a job's release hooks once, and remembers it until forgotten", () => {
+    const jobs = new ReleasedJobs();
+    const log: string[] = [];
+    jobs.atRelease("a", () => log.push("a1"));
+    const cancel = jobs.atRelease("a", () => log.push("a2"));
+    jobs.atRelease("b", () => log.push("b"));
+    cancel();
+    expect(jobs.isReleased("a")).toBe(false);
+    jobs.release("a");
+    jobs.release("a");
+    expect(log).toEqual(["a1"]);
+    expect(jobs.isReleased("a")).toBe(true);
+    expect(jobs.isReleased("b")).toBe(false);
+    jobs.forget("a");
+    expect(jobs.isReleased("a")).toBe(false);
+  });
+
+  test("a hook that throws doesn't stop the others", () => {
+    const jobs = new ReleasedJobs();
+    let ran = false;
+    jobs.atRelease("a", () => {
+      throw new Error("x");
+    });
+    jobs.atRelease("a", () => void (ran = true));
+    jobs.release("a");
+    expect(ran).toBe(true);
   });
 });
