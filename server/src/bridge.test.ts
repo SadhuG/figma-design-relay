@@ -1324,7 +1324,9 @@ describe("job progress", () => {
 
   test("a malformed waitingBehind is dropped", async () => {
     await withClock(async () => {
-      const { target, id } = await started();
+      const { target, id, call } = await started();
+      // The call outlives the test; the bridge's close rejects it.
+      call.catch(() => {});
       target.send(frame(id, { queuePosition: 1, waitingBehind: { jobId: 7, tool: "x" } }));
       await settled(target);
       const job = leader.getBridge().jobs.get(id)!;
