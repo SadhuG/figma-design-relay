@@ -150,7 +150,7 @@ After `hung-release`, reload the plugin: its hung script never ends and would ho
 Automated scenarios: `timeout-running`, `request-key-once`, `request-key-second-session`,
 `cancel-awaiting-loop`, `cancel-queued-job`, `queue-two-scripts`,
 `progress-rate`, `change-record`, `unguarded-const-figma`, `guard-namespaces`, `guard-basics`,
-`guard-held-namespace`, `guard-apis`, `redeclarations`, `await-kinds`, `cancel-sync-loop`,
+`guard-held-namespace`, `guard-apis`, `redeclarations`, `await-kinds`, `cancel-needs-a-pause`, `cancel-sync-loop`,
 `cancel-then-rerun`, `screenshot-1440x9000`, `quick-call-overhead`; slow: `stalled`,
 `queued-create-frame-refused`, `hung-release`, `guard-overhead`. `guard-apis` adapts to the editor, so run it once per editor
 with `--file`.

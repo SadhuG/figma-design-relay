@@ -33,6 +33,7 @@ import {
   PREFIX,
   USAGE,
   awaitKindScript,
+  bareAwaitScript,
   cleanupScript,
   framesScript,
   formatLine,
@@ -572,8 +573,10 @@ const SCENARIOS = [
         `refused after ${Math.round(res.ms)} ms, expected 160000-180000`
       );
       expect(res.text.includes(job.jobId), "the refusal does not name the job it waited behind");
-      await c.cancel(c.main, job.jobId);
-      await c.final(c.main, job.jobId, 30_000);
+      // The blocker reads `stalled` after 120 s, which is expected. Cancel it, and give it up to
+      // 60 s: if the cancel is not received it ends on its own at 200 s.
+      await c.cancel(c.main, job.jobId).catch(() => {});
+      await c.final(c.main, job.jobId, 60_000);
       const early = (await c.names()).filter((n) => n === `${PREFIX}queued-frame`);
       await sleep(3000);
       const late = (await c.names()).filter((n) => n === `${PREFIX}queued-frame`);
@@ -790,28 +793,67 @@ return { created: [a.id, b.id] };`;
   {
     name: "await-kinds",
     async run(c) {
-      // A measurement: which awaits let a cancel through, how fast, and how far each loop got.
+      // Each step is `await <pause>; figma.currentPage.name;`. Only set-timeout-20 is asserted;
+      // the other kinds are measurements (live: set-timeout-0 starves the sandbox).
       const out = [];
-      let stoppedCount = 0;
-      for (const kind of ["promise-resolve", "get-node", "load-font", "set-timeout-0"]) {
+      let pauseOk = false;
+      for (const kind of ["promise-resolve", "get-node", "set-timeout-0", "set-timeout-20"]) {
         const tag = c.tag(`aw-${kind}`);
-        const run = c.start(c.main, awaitKindScript(tag, kind, 6000));
+        const run = c.start(c.main, awaitKindScript(tag, kind, 8000), {
+          requestKey: `jl-${tag}`,
+        });
         const job = await c.find(c.main, tag);
-        await sleep(1500);
+        await sleep(2000);
         const t0 = Date.now();
-        await c.cancel(c.main, job.jobId).catch(() => {});
+        const answer = await c.cancel(c.main, job.jobId).catch((e) => ({ message: e.message }));
         const res = await run;
         const latency = Date.now() - t0;
         const stopped = res.isError && /ancel/i.test(res.text);
-        const final = await c.final(c.main, job.jobId, 30_000).catch(() => undefined);
+        const final = await c.final(c.main, job.jobId, 40_000).catch(() => undefined);
         const iterations = final?.data?.value?.iterations ?? final?.progress?.done;
-        if (stopped) stoppedCount++;
+        if (kind === "set-timeout-20") {
+          pauseOk = stopped && latency <= 3000;
+        }
         out.push(
-          `${kind}: ${stopped ? `cancel landed ${latency} ms after cancel_job` : `cancel did not land, ran to its limit (${latency} ms)`}, ${iterations === undefined ? "iterations unknown" : `${iterations} iterations${final?.data?.value ? "" : " (last reported)"}`}`
+          `${kind}: ${stopped ? `cancel landed ${latency} ms after cancel_job` : `cancel did not land (${latency} ms; cancel_job said "${String(answer.message).slice(0, 60)}")`}, ${iterations === undefined ? "iterations unknown" : `${iterations} iterations${final?.data?.value ? "" : " (last reported)"}`}`
         );
       }
-      expect(stoppedCount > 0, `no await kind let the cancel through: ${out.join("; ")}`);
-      return `${stoppedCount} of 4 let the cancel through. ${out.join("; ")} (tab active; repeat with the tab in the background)`;
+      expect(pauseOk, `set-timeout-20 was not cancelled within 3 s: ${out.join("; ")}`);
+      return `${out.join("; ")} (tab active; repeat with the tab in the background)`;
+    },
+  },
+  {
+    name: "cancel-needs-a-pause",
+    async run(c) {
+      const tagA = c.tag("np-a");
+      const withPause = c.start(c.main, awaitKindScript(tagA, "set-timeout-20", 20_000));
+      const jobA = await c.find(c.main, tagA);
+      await sleep(1500);
+      const t0 = Date.now();
+      await c.cancel(c.main, jobA.jobId);
+      const resA = await withPause;
+      const latency = Date.now() - t0;
+      expect(
+        resA.isError && /ancel/i.test(resA.text) && latency <= 3000,
+        `the loop with a 20 ms pause was not cancelled within 3 s (${latency} ms): ${resA.text.slice(0, 120)}`
+      );
+
+      const tagB = c.tag("np-b");
+      const bare = c.start(c.main, bareAwaitScript(tagB, 6000));
+      const jobB = await c.find(c.main, tagB);
+      await sleep(1500);
+      const answer = await c.cancel(c.main, jobB.jobId);
+      const resB = await bare;
+      const finalB = await c.final(c.main, jobB.jobId, 30_000);
+      expect(
+        /busy|not running|nothing to cancel|already|queued/i.test(answer.message),
+        `cancel_job on the bare-await loop answered: ${answer.message}`
+      );
+      expect(
+        finalB.state !== "cancelled" && !resB.isError,
+        `the bare-await loop was cancelled (state ${finalB.state}); it should run to its end`
+      );
+      return `a 20 ms pause was cancelled in ${latency} ms; a loop that only awaits getNodeByIdAsync was not (cancel_job: "${String(answer.message).slice(0, 80)}", final ${finalB.state})`;
     },
   },
   {

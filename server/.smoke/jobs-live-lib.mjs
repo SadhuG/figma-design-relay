@@ -227,6 +227,7 @@ let loops = 0;
 while (Date.now() < end) {
   await figma.getNodeByIdAsync("0:0");
   await sleep(100);
+  figma.currentPage.name;
   loops++;
 }
 return { loops, startedAt: end - ${ms}, endedAt: Date.now() };`
@@ -411,20 +412,34 @@ return out;`
   );
 }
 
-/** A loop with a particular await in it; stops itself at the hard limit. Returns what ran. */
+/**
+ * A loop whose step is `await <pause>; figma.currentPage.name;`, so the guard has a figma access
+ * to throw from. Stops itself at the hard limit. Reports its count through relay.progress.
+ */
 export function awaitKindScript(tag, kind, hardMs) {
-  const step = {
+  const pause = {
     "promise-resolve": "await Promise.resolve();",
     "get-node": 'await figma.getNodeByIdAsync("0:0");',
-    "load-font": 'await figma.loadFontAsync({ family: "Inter", style: "Regular" });',
     "set-timeout-0": "await new Promise((r) => setTimeout(r, 0));",
+    "set-timeout-20": "await new Promise((r) => setTimeout(r, 20));",
   }[kind];
-  if (!step) throw new Error(`unknown await kind ${kind}`);
+  if (!pause) throw new Error(`unknown await kind ${kind}`);
   return (
     tagLine(tag) +
     `const startedAt = Date.now();
 let iterations = 0;
-while (Date.now() - startedAt < ${hardMs}) { ${step} iterations++; if (iterations % 200 === 0) relay.progress(iterations); }
+while (Date.now() - startedAt < ${hardMs}) { ${pause} figma.currentPage.name; iterations++; if (iterations % 50 === 0) relay.progress(iterations); }
+return { iterations, ranToLimit: true };`
+  );
+}
+
+/** A loop that only awaits a Figma call: no pause and no property read. */
+export function bareAwaitScript(tag, hardMs) {
+  return (
+    tagLine(tag) +
+    `const startedAt = Date.now();
+let iterations = 0;
+while (Date.now() - startedAt < ${hardMs}) { await figma.getNodeByIdAsync("0:0"); iterations++; }
 return { iterations, ranToLimit: true };`
   );
 }

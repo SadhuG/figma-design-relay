@@ -3,6 +3,7 @@ import {
   MANUAL,
   PREFIX,
   awaitKindScript,
+  bareAwaitScript,
   cleanupScript,
   formatLine,
   framesScript,
@@ -198,12 +199,13 @@ describe("script sources", () => {
       guardedInspectScript(),
       guardBasicsScript(),
       heldNamespaceScript("t", 1000),
-      ...["promise-resolve", "get-node", "load-font", "set-timeout-0"].map((k) =>
+      ...["promise-resolve", "get-node", "set-timeout-0", "set-timeout-20"].map((k) =>
         awaitKindScript("t", k, 1000)
       ),
       syncLoopScript("t", 1000, true),
       syncLoopScript("t", 1000, false),
       hungScript("t"),
+      bareAwaitScript("t", 1000),
       overheadScript(10, 10),
       guardApisScript(),
       redeclareScript("function-relay"),
@@ -226,6 +228,11 @@ describe("script sources", () => {
     const s = redeclareScript("const-relay");
     expect(() => compiles(s, ["figma"])).not.toThrow();
     expect(() => compiles(s, ["figma", "relay"])).toThrow(SyntaxError);
+  });
+
+  test("an await-kind loop reads a figma property after its pause", () => {
+    expect(awaitKindScript("t", "set-timeout-20", 1000)).toContain("figma.currentPage.name;");
+    expect(sleepScript("t", 1000)).toContain("figma.currentPage.name;");
   });
 
   test("a job tag is the first line, inside the 120 characters the relay keeps as a preview", () => {
