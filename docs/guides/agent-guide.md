@@ -148,9 +148,9 @@ Every tip carries a mark:
 - **A big page comes in parts.** Past 150,000 characters, `get_document` and
   `get_design_context` answer in parts that end on whole layers, each with a `cursor`: pass it back
   unchanged for the next part, and read again from the start if it is refused because the document
-  changed. A read that fits comes back exactly as before. `get_document` with `fields` joins up to
-  50 parts itself, so a filtered read of a big page is still one reply. Editing a style or variable
-  in Figma does not make a cursor stale.
+  changed. A read that fits comes back exactly as before. `get_document` with `fields` is never
+  paged: the page is read whole and filtered, as before, so a filtered read of a big page is one
+  reply. Editing a style or variable in Figma does not make a cursor stale.
 
 - **A long read in a background tab no longer stalls**, but its progress bar stops moving when
   Figma throttles that tab: the read finishes at full speed without further progress updates.

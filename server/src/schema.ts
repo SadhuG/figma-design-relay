@@ -1837,8 +1837,17 @@ const getScreenshotRpcInput = toolInputSchemas.get_screenshot.extend({
   fit: z.enum(["tiles", "single"]).optional(),
 });
 
+/**
+ * `pageable` is set by the get_document and get_design_context handlers, never by the agent
+ * (R11): the plugin answers in parts only when it is there. An older leader drops it, and the
+ * plugin then answers with one whole read, as before paged reads. The follower hop carries it.
+ */
+const pageableField = z.literal(true).optional();
+
 const rpcInputSchemas = {
   ...toolInputSchemas,
+  get_document: toolInputSchemas.get_document.extend({ pageable: pageableField }),
+  get_design_context: toolInputSchemas.get_design_context.extend({ pageable: pageableField }),
   get_screenshot: getScreenshotRpcInput,
   create_image: createImageRpcInput,
   create_svg: createSvgRpcInput,

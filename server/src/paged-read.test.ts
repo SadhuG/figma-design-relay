@@ -5,7 +5,6 @@ import { Node } from "./node.js";
 import { toolInputSchemas, validateRpc } from "./schema.js";
 import { composeDesignContext, registerTools } from "./tools.js";
 import { pickFields } from "./fields.js";
-import { MAX_STITCH_PARTS } from "./paged-stitch.js";
 import type { SerializedNode } from "./codegen/tokens.js";
 
 interface Sent {
@@ -20,9 +19,6 @@ const sent: Sent[] = [];
 const answers = new Map<string, unknown>();
 const handlers = new Map<string, (...args: any[]) => Promise<any>>();
 
-/** Marks a sequenced answer that is a plugin error rather than data. */
-const pluginError = (error: string) => ({ __error: error });
-
 /** A node that sends every call through validateRpc, as the follower hop does. */
 const node = {
   listConnectedFiles: () => [],
@@ -32,9 +28,6 @@ const node = {
     sent.push({ type, nodeIds, params: validation.params ?? params, given: params });
     const answer = answers.get(type);
     const data = typeof answer === "function" ? answer(params) : answer;
-    if (data && typeof data === "object" && "__error" in data) {
-      return { type, requestId: "r", error: (data as { __error: string }).__error };
-    }
     return { type, requestId: "r", data };
   },
   send(type: string, nodeIds?: string[]) {
@@ -84,12 +77,54 @@ test("the cursor is on get_document and get_design_context only", () => {
   expect(toolInputSchemas.get_document.safeParse({ cursor: "x".repeat(5000) }).success).toBe(false);
 });
 
-test("get_document sends the cursor, and no params without one", async () => {
+test("the pageable flag is set by the server: off the agent's schemas, kept on the wire", () => {
+  expect(Object.keys(toolInputSchemas.get_document.shape)).not.toContain("pageable");
+  expect(Object.keys(toolInputSchemas.get_design_context.shape)).not.toContain("pageable");
+  // The agent cannot set it: the advertised schema drops it.
+  const parsed = toolInputSchemas.get_document.parse({ pageable: true });
+  expect(parsed).not.toHaveProperty("pageable");
+  // A new leader keeps it for a follower, beside the cursor.
+  expect(validateRpc("get_document", undefined, { pageable: true, cursor: "c=" }).params).toEqual({
+    pageable: true,
+    cursor: "c=",
+  });
+  expect(validateRpc("get_design_context", ["1:2"], { pageable: true, depth: 2 }).params).toEqual({
+    pageable: true,
+    depth: 2,
+  });
+  expect(validateRpc("get_document", undefined, { pageable: "yes" }).error).not.toBeNull();
+});
+
+test("get_document without fields asks for parts, and passes a cursor beside the flag", async () => {
   answers.set("get_document", { id: "0:1", name: "Page", type: "PAGE", children: [] });
   await handlers.get("get_document")!({});
-  expect(sent[0].given).toBeUndefined();
+  expect(sent[0].params).toEqual({ pageable: true });
   await handlers.get("get_document")!({ cursor: "abc=" });
-  expect(sent[1].params).toEqual({ cursor: "abc=" });
+  expect(sent[1].params).toEqual({ pageable: true, cursor: "abc=" });
+});
+
+test("get_document with fields is one whole read: no flag, one call, today's filtered tree", async () => {
+  const fields = ["id", "name"];
+  answers.set("get_document", fullPage());
+  const result = await handlers.get("get_document")!({ fields });
+  expect(sent).toHaveLength(1);
+  expect(sent[0].given).toBeUndefined();
+  expect(JSON.parse(text(result))).toEqual(pickFields(fullPage(), fields).value);
+});
+
+test("get_design_context asks for parts", async () => {
+  answers.set("get_design_context", {
+    fileName: "F",
+    currentPage: { id: "0:1", name: "Page" },
+    selectionCount: 0,
+    context: [card("1:1", "Card")],
+  });
+  answers.set("get_screenshot", { exports: [] });
+  await handlers.get("get_design_context")!({ nodeId: "1:1", depth: 3 });
+  expect(sent[0]).toMatchObject({
+    type: "get_design_context",
+    params: { pageable: true, depth: 3 },
+  });
 });
 
 test("a paged get_document passes through whole, and fields with a cursor trims each node", async () => {
@@ -206,16 +241,24 @@ test("a cursor survives the follower hop for both paged tools", async () => {
   });
   try {
     const follower = new Node(port); // never became leader, so it proxies over /rpc
-    await follower.sendWithParams("get_document", undefined, { cursor: "doc=" }, "real");
+    await follower.sendWithParams(
+      "get_document",
+      undefined,
+      { pageable: true, cursor: "doc=" },
+      "real"
+    );
     await follower.sendWithParams(
       "get_design_context",
       ["1:2"],
-      { cursor: "ctx=", depth: 2 },
+      { pageable: true, cursor: "ctx=", depth: 2 },
       "real"
     );
-    expect(seen.find((r) => r.type === "get_document").params).toEqual({ cursor: "doc=" });
+    expect(seen.find((r) => r.type === "get_document").params).toEqual({
+      pageable: true,
+      cursor: "doc=",
+    });
     const context = seen.find((r) => r.type === "get_design_context");
-    expect(context.params).toMatchObject({ cursor: "ctx=", depth: 2 });
+    expect(context.params).toMatchObject({ pageable: true, cursor: "ctx=", depth: 2 });
     expect(context.nodeIds).toEqual(["1:2"]);
   } finally {
     plugin.terminate();
@@ -223,7 +266,7 @@ test("a cursor survives the follower hop for both paged tools", async () => {
   }
 });
 
-// --- R7: fields on a big get_document joins the parts, then filters ---
+// --- A whole page and its parts, for the reads above and below ---
 
 const fullPage = () => ({
   id: "0:1",
@@ -260,74 +303,6 @@ const threeParts = (params?: Record<string, unknown>) => {
   }
   throw new Error(`unexpected cursor ${String(params?.cursor)}`);
 };
-
-const STALE = "Cursor refused: the document changed since this cursor; read again from the start.";
-
-test("with fields, a multi-part page equals today's filtered whole read", async () => {
-  const fields = ["id", "name"];
-  answers.set("get_document", fullPage());
-  const today = await handlers.get("get_document")!({ fields });
-  answers.set("get_document", threeParts);
-  sent.length = 0;
-  const joined = await handlers.get("get_document")!({ fields });
-  expect(joined.content).toEqual(today.content);
-  expect(JSON.parse(text(joined))).toEqual(pickFields(fullPage(), fields).value);
-  expect(sent.map((s) => s.given?.cursor)).toEqual([undefined, "c1", "c2"]);
-});
-
-test("an edit mid-stitch restarts the join once, then succeeds", async () => {
-  let staleOnce = true;
-  answers.set("get_document", (params?: Record<string, unknown>) => {
-    if (params?.cursor === "c2" && staleOnce) {
-      staleOnce = false;
-      return pluginError(STALE);
-    }
-    return threeParts(params);
-  });
-  const result = await handlers.get("get_document")!({ fields: ["id"] });
-  expect(result.isError).toBeUndefined();
-  expect(JSON.parse(text(result))).toEqual(pickFields(fullPage(), ["id"]).value);
-  // c1, stale c2, then the restart from the start: c1, c2.
-  expect(sent.map((s) => s.given?.cursor)).toEqual([undefined, "c1", "c2", undefined, "c1", "c2"]);
-});
-
-test("a second stale cursor mid-stitch fails with the stale message", async () => {
-  answers.set("get_document", (params?: Record<string, unknown>) =>
-    params?.cursor === "c1" ? pluginError(STALE) : threeParts(params)
-  );
-  const result = await handlers.get("get_document")!({ fields: ["id"] });
-  expect(result).toEqual({ content: [{ type: "text", text: STALE }], isError: true });
-  expect(sent.filter((s) => s.given?.cursor === undefined)).toHaveLength(2);
-});
-
-test("past 50 parts, the joined parts come back paged, filtered per item, with a note", async () => {
-  // A page whose every part holds one node and names the next: it never ends.
-  answers.set("get_document", (params?: Record<string, unknown>) => {
-    const n = params?.cursor === undefined ? 0 : Number(params.cursor);
-    return {
-      paged: true,
-      rootId: "0:1",
-      nodes:
-        n === 0
-          ? [{ parentId: null, index: 0, node: { ...fullPage(), children: [] }, split: true }]
-          : [{ parentId: "0:1", index: n - 1, node: card(`1:${n}`, `Card ${n}`) }],
-      cursor: String(n + 1),
-      note: "…",
-    };
-  });
-  const result = await handlers.get("get_document")!({ fields: ["name"] });
-  expect(sent).toHaveLength(MAX_STITCH_PARTS);
-  const reply = JSON.parse(text(result));
-  expect(reply).toMatchObject({ paged: true, rootId: "0:1", cursor: String(MAX_STITCH_PARTS) });
-  expect(reply.nodes).toHaveLength(MAX_STITCH_PARTS);
-  expect(reply.nodes[1]).toEqual({
-    parentId: "0:1",
-    index: 0,
-    node: { id: "1:1", name: "Card 1" },
-  });
-  expect(reply.note).toContain(`${MAX_STITCH_PARTS} parts`);
-  expect(reply.note).toContain("cursor");
-});
 
 test("without fields a paged get_document is passed through, part by part", async () => {
   answers.set("get_document", threeParts);

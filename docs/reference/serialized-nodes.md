@@ -126,7 +126,11 @@ its own — it is a container, and its children serialize like any other.
 
 `get_document` and `get_design_context` read in parts once the serialized tree passes
 `READ_PAGE_CHARS` (150,000 characters; [`paged-read.ts`](../../plugin/src/main/paged-read.ts)). A
-read that fits returns the tree exactly as before. Past it, the reply is:
+read that fits returns the tree exactly as before. The plugin pages only when the server sets the
+hidden `pageable: true` param, which agents never see: the server sets it on `get_document` without
+`fields` and on `get_design_context`. A `get_document` with `fields`, or any read through an older
+leader (whose schema drops the param), is one whole read as before paged reads. A `cursor` that
+arrives without the flag is still followed. Past the budget, the reply is:
 
 ```json
 {

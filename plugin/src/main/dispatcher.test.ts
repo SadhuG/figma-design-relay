@@ -2016,19 +2016,82 @@ const bigCurrentPage = (id = "0:9") => {
   return { page, handlers };
 };
 
+/** What a relay that pages sets on get_document and get_design_context (R11). */
+const PAGEABLE = { pageable: true };
+
+test("an older leader drops pageable and cursor: a big get_document comes back whole, no cursor", async () => {
+  const previous = api.currentPage;
+  const { page, handlers } = bigCurrentPage("0:5");
+  api.currentPage = page;
+  nodes.set("0:5", page);
+  try {
+    // An older leader's schema has neither key, so the plugin gets no params at all.
+    const response = await dispatch("get_document");
+    expect(response.error).toBeUndefined();
+    expect(response.data.paged).toBeUndefined();
+    expect(response.data.cursor).toBeUndefined();
+    expect(response.data).toMatchObject({ id: "0:5", type: "PAGE" });
+    expect(response.data.children).toHaveLength(400);
+    expect(response.data.children[399].children).toHaveLength(20);
+    // No cursor was handed out, so the page is not watched.
+    expect(handlers.size).toBe(0);
+  } finally {
+    api.currentPage = previous;
+  }
+});
+
+test("without pageable a big get_design_context comes back whole, as before paged reads", async () => {
+  const previous = api.currentPage;
+  const { page } = bigCurrentPage("0:4");
+  api.currentPage = page;
+  nodes.set("0:4", page);
+  try {
+    const response = await dispatch("get_design_context", ["0:4"], { depth: 3 });
+    expect(response.error).toBeUndefined();
+    expect(response.data.paged).toBeUndefined();
+    expect(response.data.context).toHaveLength(1);
+    expect(response.data.context[0]).toMatchObject({ id: "0:4", type: "PAGE" });
+    expect(response.data.context[0].children).toHaveLength(400);
+  } finally {
+    api.currentPage = previous;
+  }
+});
+
+test("a cursor without pageable is still honoured, never read again from the start", async () => {
+  const previous = api.currentPage;
+  const { page } = bigCurrentPage("0:3");
+  api.currentPage = page;
+  nodes.set("0:3", page);
+  try {
+    const first = await dispatch("get_document", undefined, PAGEABLE);
+    expect(typeof first.data.cursor).toBe("string");
+    const second = await dispatch("get_document", undefined, { cursor: first.data.cursor });
+    expect(second.error).toBeUndefined();
+    expect(second.data.paged).toBe(true);
+    // The next part, not the first again.
+    expect(second.data.nodes[0].parentId).toBe("0:3");
+    expect(second.data.nodes[0].index).toBeGreaterThan(0);
+  } finally {
+    api.currentPage = previous;
+  }
+});
+
 test("get_document over the budget answers in parts, and an editing request makes the cursor stale", async () => {
   const previous = api.currentPage;
   const { page, handlers } = bigCurrentPage();
   api.currentPage = page;
   nodes.set("0:9", page);
   try {
-    const first = await dispatch("get_document");
+    const first = await dispatch("get_document", undefined, PAGEABLE);
     expect(first.error).toBeUndefined();
     expect(first.data).toMatchObject({ paged: true, rootId: "0:9" });
     expect(typeof first.data.cursor).toBe("string");
     expect(handlers.size).toBe(1);
     // Nothing changed: the cursor continues.
-    const second = await dispatch("get_document", undefined, { cursor: first.data.cursor });
+    const second = await dispatch("get_document", undefined, {
+      ...PAGEABLE,
+      cursor: first.data.cursor,
+    });
     expect(second.error).toBeUndefined();
     expect(second.data.nodes[0].parentId).toBe("0:9");
     // An editing request finishes (here it fails): every cursor handed out before it is stale.
@@ -2037,12 +2100,15 @@ test("get_document over the budget answers in parts, and an editing request make
       visible: false,
     });
     expect(edit).toBeDefined();
-    const stale = await dispatch("get_document", undefined, { cursor: second.data.cursor });
+    const stale = await dispatch("get_document", undefined, {
+      ...PAGEABLE,
+      cursor: second.data.cursor,
+    });
     expect(stale.error).toBe(
       "Cursor refused: the document changed since this cursor; read again from the start."
     );
     // A malformed cursor says what to do.
-    const bad = await dispatch("get_document", undefined, { cursor: "nope" });
+    const bad = await dispatch("get_document", undefined, { ...PAGEABLE, cursor: "nope" });
     expect(bad.error).toMatch(/^Cursor refused: .*omit it to read from the start/);
   } finally {
     api.currentPage = previous;
@@ -2063,7 +2129,7 @@ test("get_document under the budget is unchanged: the page itself, no cursor", a
   };
   api.currentPage = page;
   try {
-    const response = await dispatch("get_document");
+    const response = await dispatch("get_document", undefined, PAGEABLE);
     expect(response.data).toMatchObject({ id: "0:8", type: "PAGE", children: [{ id: "1:1" }] });
     expect(response.data.paged).toBeUndefined();
   } finally {
@@ -2077,14 +2143,20 @@ test("get_design_context over the budget pages the described root with its depth
   api.currentPage = page;
   nodes.set("0:9", page);
   try {
-    const first = await dispatch("get_design_context", ["0:9"], { depth: 3 });
+    const first = await dispatch("get_design_context", ["0:9"], { ...PAGEABLE, depth: 3 });
     expect(first.error).toBeUndefined();
     expect(first.data).toMatchObject({ paged: true, rootId: "0:9", rootCount: 1 });
     expect(first.data.context).toBeUndefined();
-    const second = await dispatch("get_design_context", undefined, { cursor: first.data.cursor });
+    const second = await dispatch("get_design_context", undefined, {
+      ...PAGEABLE,
+      cursor: first.data.cursor,
+    });
     expect(second.error).toBeUndefined();
     expect(second.data.nodes.length).toBeGreaterThan(0);
-    const wrongTool = await dispatch("get_document", undefined, { cursor: first.data.cursor });
+    const wrongTool = await dispatch("get_document", undefined, {
+      ...PAGEABLE,
+      cursor: first.data.cursor,
+    });
     expect(wrongTool.error).toContain("get_design_context");
   } finally {
     api.currentPage = previous;
@@ -2097,11 +2169,14 @@ test("a nodechange on the cursor's page refuses the cursor", async () => {
   api.currentPage = page;
   nodes.set("0:6", page);
   try {
-    const first = await dispatch("get_document");
+    const first = await dispatch("get_document", undefined, PAGEABLE);
     expect(handlers.size).toBe(1);
     // Someone edits a layer on that page in Figma.
     for (const handler of handlers) handler();
-    const stale = await dispatch("get_document", undefined, { cursor: first.data.cursor });
+    const stale = await dispatch("get_document", undefined, {
+      ...PAGEABLE,
+      cursor: first.data.cursor,
+    });
     expect(stale.error).toBe(
       "Cursor refused: the document changed since this cursor; read again from the start."
     );
@@ -2133,7 +2208,7 @@ test("a multi-selection over the shared budget, whose first root fits, sends tha
   for (const frame of selection) (frame as any).parent = page;
   api.currentPage = page;
   try {
-    const response = await dispatch("get_design_context", undefined, { depth: 3 });
+    const response = await dispatch("get_design_context", undefined, { ...PAGEABLE, depth: 3 });
     expect(response.error).toBeUndefined();
     expect(response.data).toMatchObject({ paged: true, rootId: "1:1", rootCount: 2 });
     expect(response.data.cursor).toBeUndefined();

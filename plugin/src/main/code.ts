@@ -765,6 +765,15 @@ const handleRequest = async (
         }
         const page = figma.currentPage as ReadNode;
         const options = readOptions(request, [page]);
+        // Parts only when the relay asks for them (R11): an older leader drops `pageable`, and a
+        // read with fields is sent without it, so either gets the whole page as before.
+        if (request.params?.pageable !== true) {
+          return {
+            type: request.type,
+            requestId: request.requestId,
+            data: await serializeNode(page, options),
+          };
+        }
         const read = await readFromStart(
           "get_document",
           page,
@@ -1010,7 +1019,10 @@ const handleRequest = async (
         // The server describes the first root; past the budget, only that root is read, in parts.
         let contextNodes: SerializedNode[] | undefined;
         let part: PagedRead | undefined;
-        if (roots.length === 1) {
+        if (request.params?.pageable !== true) {
+          // An older leader dropped `pageable` (R11): every root whole, as before paged reads.
+          contextNodes = await Promise.all(roots.map((node) => serializeNode(node, options)));
+        } else if (roots.length === 1) {
           const read = await readFromStart(
             "get_design_context",
             roots[0] as ReadNode,

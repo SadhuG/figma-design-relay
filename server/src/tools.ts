@@ -109,7 +109,6 @@ import {
 } from "./fields.js";
 import { VERSION } from "./version.js";
 import { versionSummary } from "./versions.js";
-import { stitchDocument } from "./paged-stitch.js";
 
 export const RUN_SCRIPT_DESCRIPTION = `Execute JavaScript against the Figma Plugin API in the connected file, narrower than Figma's own server: it runs in the plugin sandbox, is not atomic, and a cancel is cooperative. It is the escape hatch for what no dedicated tool does. Prefer a dedicated tool when one exists.
 
@@ -501,20 +500,24 @@ export function registerTools(
 
   server.tool(
     "get_document",
-    "Get the current Figma page's layer tree, in parts once it passes 150,000 characters: such a reply has paged: true, a list of nodes that end on whole layers, and a cursor for the next part. Pass the cursor back unchanged to continue; the last part has none, and a cursor is refused once the document changes (read again from the start). To rebuild the tree, put each item's node at children[index] of the node whose id is parentId; a split node's children come as later items. A page that fits returns the tree as before. With fields and no cursor, the relay joins up to 50 parts itself and returns the filtered whole tree. When multiple files are connected, specify fileKey.",
+    "Get the current Figma page's layer tree, in parts once it passes 150,000 characters: such a reply has paged: true, a list of nodes that end on whole layers, and a cursor for the next part. Pass the cursor back unchanged to continue; the last part has none, and a cursor is refused once the document changes (read again from the start). To rebuild the tree, put each item's node at children[index] of the node whose id is parentId; a split node's children come as later items. A page that fits returns the tree as before. With fields the page is read whole, never in parts, and filtered. When multiple files are connected, specify fileKey.",
     toolInputSchemas.get_document.shape,
     async ({ fileKey, fields, cursor }): Promise<ToolResult> => {
-      const send = (part?: string) =>
-        node.sendWithParams(
-          "get_document",
-          undefined,
-          part === undefined ? undefined : { cursor: part },
-          fileKey
-        );
-      // With fields and no cursor, the parts are joined first so the filter sees the whole tree
-      // and the reply keeps today's shape (R7). A cursor means the caller is paging itself.
-      const read = fields && cursor === undefined ? () => stitchDocument(send) : () => send(cursor);
-      return renderResponse(read, fields);
+      // Parts only without fields (R11): a filtered read is one whole read, as before paged reads,
+      // so it cannot go stale part-way. The plugin pages only when `pageable` is set, which an
+      // older leader drops, so an older relay still gets one whole read.
+      const params: Record<string, unknown> = fields ? {} : { pageable: true };
+      if (cursor !== undefined) params.cursor = cursor;
+      return renderResponse(
+        () =>
+          node.sendWithParams(
+            "get_document",
+            undefined,
+            Object.keys(params).length > 0 ? params : undefined,
+            fileKey
+          ),
+        fields
+      );
     }
   );
 
@@ -602,7 +605,8 @@ export function registerTools(
     async ({ nodeId, depth, format, assetDir, cursor, fileKey }): Promise<ToolResult> => {
       try {
         const lookup = noticeCollector();
-        const params: Record<string, unknown> = {};
+        // `pageable` lets the plugin answer in parts (R11); the agent never sets it.
+        const params: Record<string, unknown> = { pageable: true };
         if (depth !== undefined && depth > 0) params.depth = depth;
         if (cursor !== undefined) params.cursor = cursor;
 
