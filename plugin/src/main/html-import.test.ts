@@ -34,6 +34,20 @@ test("takeRelayFields ignores malformed values", () => {
   expect(root).toEqual({ type: "FRAME" });
 });
 
+test("takeRelayFields bounds a crafted relaySkipped", () => {
+  const many: Record<string, unknown> = {};
+  for (let i = 0; i < 100; i++) many[`feature-${String(i).padStart(3, "0")}`] = 1;
+  const root: Record<string, unknown> = { type: "FRAME", relaySkipped: many };
+  expect(Object.keys(takeRelayFields(root).relaySkipped!)).toHaveLength(32);
+
+  const long = "x".repeat(500);
+  const odd: Record<string, unknown> = {
+    type: "FRAME",
+    relaySkipped: { [long]: 2, half: 1.5, negative: -1, infinite: Infinity, zero: 0, ok: 3 },
+  };
+  expect(takeRelayFields(odd).relaySkipped).toEqual({ ["x".repeat(64)]: 2, ok: 3 });
+});
+
 test("skippedList merges the serializer's counts with dropped images, biggest first", () => {
   expect(skippedList({ transform: 2, gradient: 5, filter: 2 }, 3)).toEqual([
     { feature: "gradient", count: 5 },

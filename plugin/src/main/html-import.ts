@@ -30,14 +30,29 @@ export function takeRelayFields(root: Record<string, unknown>): RelayFields {
     fields.relayImages = table;
   }
   if (typeof relaySerializer === "number") fields.relaySerializer = relaySerializer;
-  if (isRecord(relaySkipped)) {
-    const counts: Record<string, number> = {};
-    for (const [feature, count] of Object.entries(relaySkipped)) {
-      if (typeof count === "number" && Number.isFinite(count) && count > 0) counts[feature] = count;
-    }
-    fields.relaySkipped = counts;
-  }
+  if (isRecord(relaySkipped)) fields.relaySkipped = boundedCounts(relaySkipped);
   return fields;
+}
+
+/** Most features a JSON's `relaySkipped` may name; the relay's serializer names 8. */
+export const MAX_SKIPPED_FEATURES = 32;
+/** Longest feature name passed on to the agent; longer ones are cut. */
+export const MAX_FEATURE_NAME = 64;
+
+/**
+ * The counts a JSON file may claim, bounded: the file is data the agent didn't write, and the
+ * names reach the agent verbatim. At most 32 features, names cut to 64 characters, and only
+ * positive whole numbers.
+ */
+function boundedCounts(raw: Record<string, unknown>): Record<string, number> {
+  const counts = new Map<string, number>();
+  for (const [name, count] of Object.entries(raw)) {
+    if (typeof count !== "number" || !Number.isSafeInteger(count) || count <= 0) continue;
+    const feature = name.slice(0, MAX_FEATURE_NAME);
+    if (!counts.has(feature) && counts.size >= MAX_SKIPPED_FEATURES) continue;
+    counts.set(feature, (counts.get(feature) ?? 0) + count);
+  }
+  return Object.fromEntries(counts);
 }
 
 /** The `skipped` feature for an image fill that could not load; the relay's and Figma's drops share it. */
