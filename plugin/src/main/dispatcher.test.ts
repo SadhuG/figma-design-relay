@@ -1810,3 +1810,82 @@ test("script_helpers list answers while a script holds the queue and takes no un
     store.restore();
   }
 });
+
+test("create_image with imageHash and targetNodeId fills the target and answers about it", async () => {
+  const target: any = { id: "7:1", type: "RECTANGLE", name: "Hero", fills: [{ type: "SOLID" }] };
+  nodes.set("7:1", target);
+  stub("getImageByHash", (hash: string) => (hash === "abc" ? { hash } : null));
+  stub("mixed", Symbol("mixed"));
+  const response = await dispatch("create_image", undefined, {
+    imageHash: "abc",
+    targetNodeId: "7:1",
+    scaleMode: "FIT",
+  });
+  expect(response.error).toBeUndefined();
+  expect(response.data).toEqual({
+    nodeId: "7:1",
+    nodeType: "RECTANGLE",
+    nodeName: "Hero",
+    imageHash: "abc",
+  });
+  expect(target.fills).toEqual([
+    { type: "SOLID" },
+    { type: "IMAGE", imageHash: "abc", scaleMode: "FIT" },
+  ]);
+  // replaceFills: true swaps them out.
+  const replaced = await dispatch("create_image", undefined, {
+    imageHash: "abc",
+    targetNodeId: "7:1",
+    replaceFills: true,
+  });
+  expect(replaced.error).toBeUndefined();
+  expect(target.fills).toEqual([{ type: "IMAGE", imageHash: "abc", scaleMode: "FILL" }]);
+});
+
+test("create_image with an unknown hash asks for the bytes", async () => {
+  nodes.set("7:1", { id: "7:1", type: "RECTANGLE", name: "Hero", fills: [] });
+  stub("getImageByHash", () => null);
+  stub("mixed", Symbol("mixed"));
+  const response = await dispatch("create_image", undefined, {
+    imageHash: "gone",
+    targetNodeId: "7:1",
+  });
+  expect(response.error).toContain("image-missing");
+});
+
+test("cancel_job while a helper is running ends the run cancelled, and the script never starts", async () => {
+  const store = helperData();
+  const g = globalThis as { __helperGate?: () => void; __scriptStarted?: boolean };
+  g.__scriptStarted = false;
+  try {
+    await dispatch("script_helpers", undefined, {
+      action: "save",
+      name: "slow",
+      code: "await new Promise((r) => { globalThis.__helperGate = r; }); await figma.getNodeByIdAsync('1:1'); return {};",
+    });
+    messages.length = 0;
+    const run = api.ui.onmessage({
+      type: "server-request",
+      payload: {
+        type: "run_script",
+        requestId: "helper-cancel",
+        params: { code: "globalThis.__scriptStarted = true; return 1;", use: ["slow"] },
+      },
+    });
+    while (typeof g.__helperGate !== "function") await new Promise((r) => setTimeout(r, 1));
+    const cancel = api.ui.onmessage({
+      type: "server-request",
+      payload: { type: "cancel_job", requestId: "cancel-1", params: { jobId: "helper-cancel" } },
+    });
+    g.__helperGate();
+    await run;
+    await cancel;
+    const answer = messages.find((m) => m.requestId === "helper-cancel" && m.type === "run_script");
+    expect(answer.error).toContain("Cancelled by request");
+    expect(g.__scriptStarted).toBe(false);
+  } finally {
+    delete g.__helperGate;
+    delete g.__scriptStarted;
+    store.restore();
+  }
+});

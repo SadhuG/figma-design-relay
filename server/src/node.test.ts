@@ -493,3 +493,65 @@ test("a repeated generate_diagram key is a duplicate through a follower", async 
     leader.stop();
   }
 });
+
+test("a follower's create_image reuses the upload by hash and fills the target", async () => {
+  const leader = new Leader(0);
+  await leader.start();
+  const port = leader.address()!.port;
+  const plugin = new WebSocket(`ws://127.0.0.1:${port}/ws?fileKey=relay-img`);
+  await new Promise<void>((resolve, reject) => {
+    plugin.once("open", resolve);
+    plugin.once("error", reject);
+  });
+  const frames: Array<{ requestId: string; type: string; params: Record<string, unknown> }> = [];
+  plugin.on("message", (data) => {
+    const frame = JSON.parse(data.toString());
+    frames.push(frame);
+    const target = frame.params?.targetNodeId;
+    plugin.send(
+      JSON.stringify({
+        type: frame.type,
+        requestId: frame.requestId,
+        data:
+          typeof target === "string"
+            ? { nodeId: target, nodeType: "RECTANGLE", nodeName: "Hero", imageHash: "hh" }
+            : { nodeId: "9:1", imageHash: "hh" },
+      })
+    );
+  });
+  let handler!: (args: any) => Promise<any>;
+  const node = new Node(port); // a follower: proxies over /rpc
+  registerTools(
+    {
+      tool(name: string, ...args: any[]) {
+        if (name === "create_image") handler = args.at(-1);
+      },
+    } as any,
+    node,
+    port
+  );
+  try {
+    const source = "data:image/png;base64,AAEC";
+    const first = await handler({ source });
+    expect(first.isError).toBeUndefined();
+    const second = await handler({ source, targetNodeId: "4:7", replaceFills: true });
+    expect(second.isError).toBeUndefined();
+    expect(JSON.parse(second.content[0].text)).toEqual({
+      nodeId: "4:7",
+      nodeType: "RECTANGLE",
+      nodeName: "Hero",
+      imageHash: "hh",
+      reused: true,
+    });
+    expect(frames).toHaveLength(2);
+    expect(typeof frames[0].params.imageBase64).toBe("string");
+    expect(frames[1].params).toEqual({
+      targetNodeId: "4:7",
+      replaceFills: true,
+      imageHash: "hh",
+    });
+  } finally {
+    plugin.terminate();
+    leader.stop();
+  }
+});
