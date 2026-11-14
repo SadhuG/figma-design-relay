@@ -786,9 +786,13 @@ export function registerTools(
   // Image hashes this process has uploaded, per file. A follower's cache can go stale when the
   // leader's socket closes; the plugin's `image-missing` answer covers that.
   const imageCache = new ImageCache();
-  node.onFileClosed?.((closedKey) => imageCache.forgetFile(closedKey));
-  // Scopes whose plugin or leader predates image hashes: they only ever get bytes.
+  // Scopes whose plugin or leader predates image hashes: they get bytes until the file closes
+  // (an upgraded plugin reconnects and may take hashes again).
   const noHashScopes = new Set<string>();
+  node.onFileClosed?.((closedKey) => {
+    imageCache.forgetFile(closedKey);
+    noHashScopes.delete(closedKey);
+  });
 
   server.tool(
     "create_image",
