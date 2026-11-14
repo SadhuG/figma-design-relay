@@ -124,15 +124,20 @@ export function htmlLayerDepth(root: unknown): number {
 export const htmlDepthRefusal = (depth: number) =>
   `The layers are nested ${depth} levels deep; the relay imports at most ${MAX_HTML_LAYER_DEPTH}. Nothing was created. Export a narrower part of the page, e.g. htmlFigma.htmlToFigmaAsync('#main'), and try again.`;
 
+/** Most notes an import's result carries. */
+export const MAX_IMPORT_NOTES = 5;
+
 /**
  * The report fields of an import's result: the serializer's counts, the image fills Figma's half
  * dropped, and the server's half (`params.relayReport`: images it could not load, their reasons,
- * the no-serializer note), merged by feature name. Fields with nothing to say are left out.
+ * the no-serializer note), merged by feature name, plus Figma's reason for the first image it
+ * refused. At most five notes; Figma's reason is kept. Fields with nothing to say are left out.
  */
 export function buildImportReport(
   relaySkipped: Record<string, number> | undefined,
   imagesDropped: number | undefined,
-  relayReport: unknown
+  relayReport: unknown,
+  firstUploadError?: string
 ): { skipped?: SkippedFeature[]; notes?: string[]; note?: string } {
   const server = isRecord(relayReport) ? relayReport : {};
   const counts: Record<string, number> = { ...relaySkipped };
@@ -144,9 +149,11 @@ export function buildImportReport(
     }
   }
   const skipped = skippedList(counts, imagesDropped);
-  const notes = Array.isArray(server.notes)
+  const own = firstUploadError ? [`Figma refused an image: ${firstUploadError}`] : [];
+  const serverNotes = Array.isArray(server.notes)
     ? server.notes.filter((n): n is string => typeof n === "string")
     : [];
+  const notes = [...serverNotes.slice(0, MAX_IMPORT_NOTES - own.length), ...own];
   return {
     ...(skipped.length > 0 ? { skipped } : {}),
     ...(notes.length > 0 ? { notes } : {}),

@@ -9,7 +9,12 @@ export interface RetryTally {
   relayImages?: Record<string, string>;
   /** Each ref's upload, made once per import: the hash, or undefined if it failed. */
   relayImageHashes?: Map<string, Promise<string | undefined>>;
+  /** Figma's reason for the first failed upload, cut short, for the result's notes. */
+  firstUploadError?: string;
 }
+
+/** Longest upload error kept for the notes. */
+const MAX_UPLOAD_ERROR = 160;
 
 type Paint = Record<string, unknown>;
 type RetryOpts = Parameters<typeof retryTransient>[1];
@@ -38,6 +43,11 @@ async function upload(
     return value.hash;
   } catch (err) {
     console.warn("Image upload failed:", err);
+    if (tally && tally.firstUploadError === undefined) {
+      const message = err instanceof Error ? err.message : String(err);
+      tally.firstUploadError =
+        message.length > MAX_UPLOAD_ERROR ? `${message.slice(0, MAX_UPLOAD_ERROR - 1)}…` : message;
+    }
     return undefined;
   }
 }

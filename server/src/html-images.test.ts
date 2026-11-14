@@ -391,6 +391,60 @@ test("import_html_layers sends loaded image bytes, not urls", async () => {
   }
 });
 
+describe("formats Figma won't take", () => {
+  // A VP8X WebP header: just enough for readImageSize.
+  const u24 = (n: number) => Buffer.from([n & 255, (n >> 8) & 255, (n >> 16) & 255]);
+  const webpHeader = (w: number, h: number) =>
+    Buffer.concat([
+      Buffer.from("RIFF"),
+      Buffer.alloc(4),
+      Buffer.from("WEBPVP8X"),
+      Buffer.alloc(8),
+      u24(w - 1),
+      u24(h - 1),
+    ]);
+  const avif = Buffer.concat([
+    Buffer.from([0, 0, 0, 16]),
+    Buffer.from("ftypavif"),
+    Buffer.alloc(4),
+  ]);
+
+  test("a WebP becomes a PNG on the relay", async () => {
+    const converted: any[] = [];
+    const layers = tree(imageFill(dataUrl(webpHeader(800, 600), "image/webp")));
+    const report = await resolveHtmlImages(
+      layers,
+      deps({
+        runner: {
+          async run(_bytes: Uint8Array, op: any) {
+            converted.push(op);
+            return { bytes: pngHeader(800, 600), width: 800, height: 600, format: "png" };
+          },
+        },
+      })
+    );
+    expect(report).toEqual({ skipped: {}, notes: [] });
+    expect(converted).toEqual([{ kind: "transform", format: "png" }]);
+    expect(bytesOf(layers, childFills(layers)[0])).toBe(pngHeader(800, 600).toString("base64"));
+  });
+
+  test("an SVG image is left out, with a note to inline it or use create_svg", async () => {
+    const layers = tree(solid, imageFill(dataUrl('<svg xmlns="http://www.w3.org/2000/svg"/>')));
+    const report = await resolveHtmlImages(layers, deps());
+    expect(childFills(layers)).toEqual([solid]);
+    expect(report.skipped).toEqual({ [IMAGE_NOT_LOADED]: 1 });
+    expect(report.notes.join(" ")).toContain("inline the <svg> in the page or use create_svg");
+  });
+
+  test("an AVIF image is left out, with a note to convert it", async () => {
+    const layers = tree(imageFill(dataUrl(avif, "image/avif")));
+    const report = await resolveHtmlImages(layers, deps());
+    expect(childFills(layers)).toEqual([]);
+    expect(report.skipped).toEqual({ [IMAGE_NOT_LOADED]: 1 });
+    expect(report.notes.join(" ")).toContain("convert it to PNG or JPEG");
+  });
+});
+
 test("an oversized GIF's note does not tell the agent to call create_image", async () => {
   const gif = Buffer.concat([
     Buffer.from("GIF89a"),

@@ -80,6 +80,29 @@ test("a fill whose upload fails is dropped and counted", async () => {
   expect((tally as any).imagesDropped).toBe(1);
 });
 
+test("the first upload error is kept, short, for the import's notes", async () => {
+  let calls = 0;
+  globalThis.figma = {
+    createImage: () => {
+      calls += 1;
+      throw new Error(
+        calls === 1 ? `Image type is unsupported${" (details)".repeat(40)}` : "Other"
+      );
+    },
+  } as any;
+  const layer = {
+    fills: [
+      { type: "IMAGE", intArr: [1], imageHash: null },
+      { type: "IMAGE", intArr: [2], imageHash: null },
+    ],
+  } as any;
+  const tally: any = { imageRetries: 0 };
+  await processImages(layer, tally);
+  expect(tally.imagesDropped).toBe(2);
+  expect(tally.firstUploadError).toStartWith("Image type is unsupported");
+  expect(tally.firstUploadError.length).toBeLessThanOrEqual(160);
+});
+
 test("fills sharing a relay image ref upload it once for the whole import", async () => {
   let decodes = 0;
   let uploads = 0;

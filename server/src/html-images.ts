@@ -3,6 +3,7 @@ import { ImageCache, resolveImageSource } from "./image-cache.js";
 import { fetchImageBytes } from "./image-fetch.js";
 import { prepareImage } from "./image-prepare.js";
 import type { ImageRunner } from "./image-runner.js";
+import { sniffImageFormat } from "./image-size.js";
 
 /** Most distinct images one import loads (failed ones included); fills past it are left out. */
 export const MAX_HTML_IMAGES = 100;
@@ -138,6 +139,28 @@ function formatSize(bytes: number): string {
 
 type Outcome = { base64: string; bytes: number } | { error: string };
 
+/** Figma's image fills take PNG, JPEG and GIF; an SVG would only fail in the plugin. */
+export const SVG_IMAGE_REFUSAL =
+  "Figma can't use an SVG file as an image fill: inline the <svg> in the page or use create_svg.";
+/** Figma's image fills don't take AVIF, and the relay can't decode it. */
+export const AVIF_IMAGE_REFUSAL =
+  "Figma can't use an AVIF image: convert it to PNG or JPEG and point the page at the converted file.";
+
+/**
+ * Bytes Figma's createImage accepts. A WebP becomes a PNG (prepareImage already turned one over
+ * 4096 px into a PNG); SVG and AVIF are refused with what to do instead. Anything unrecognised
+ * goes through: the plugin reports a bad image.
+ */
+async function figmaReady(base64: string, runner: Pick<ImageRunner, "run">): Promise<string> {
+  const bytes = Buffer.from(base64, "base64");
+  const format = sniffImageFormat(bytes);
+  if (format === "svg") throw new Error(SVG_IMAGE_REFUSAL);
+  if (format === "avif") throw new Error(AVIF_IMAGE_REFUSAL);
+  if (format !== "webp") return base64;
+  const out = await runner.run<{ bytes: Uint8Array }>(bytes, { kind: "transform", format: "png" });
+  return Buffer.from(out.bytes).toString("base64");
+}
+
 /**
  * Load every image an html-figma layer tree names by url, so the plugin receives bytes. Each
  * IMAGE fill with a `url` and no bytes is resolved like create_image's source (data URL, http(s)
@@ -191,11 +214,12 @@ export async function resolveHtmlImages(
   const load = async (url: string): Promise<Outcome> => {
     try {
       const source = await resolveImageSource(toSource(url), deps.workspaceRoot, cache, fetchImage);
-      const { base64 } = await prepareImage(source, {
+      const prepared = await prepareImage(source, {
         downscale: true,
         runner: deps.runner,
         retry: "point the page at the converted file and export again",
       });
+      const base64 = await figmaReady(prepared.base64, deps.runner);
       return { base64, bytes: Buffer.byteLength(base64, "base64") };
     } catch (err) {
       return { error: err instanceof Error ? err.message : String(err) };

@@ -93,6 +93,24 @@ test("buildImportReport merges the server's half with the plugin's, summing a fe
   });
 });
 
+test("buildImportReport adds Figma's first upload error to the server's notes, at most five", () => {
+  expect(
+    buildImportReport(undefined, 1, { notes: ["server note"] }, "Image type is unsupported").notes
+  ).toEqual(["server note", "Figma refused an image: Image type is unsupported"]);
+  const many = buildImportReport(
+    undefined,
+    1,
+    { notes: ["a", "b", "c", "d", "e", "f"] },
+    "Image type is unsupported"
+  );
+  expect(many.notes).toHaveLength(5);
+  // Figma's own reason is never the one cut.
+  expect(many.notes!.at(-1)).toBe("Figma refused an image: Image type is unsupported");
+  expect(buildImportReport(undefined, 1, undefined, "bad").notes).toEqual([
+    "Figma refused an image: bad",
+  ]);
+});
+
 test("buildImportReport adds nothing when nothing was skipped, and ignores a malformed report", () => {
   expect(buildImportReport(undefined, 0, undefined)).toEqual({});
   expect(buildImportReport({}, undefined, { skipped: "x", notes: [1, "ok"], note: 5 })).toEqual({

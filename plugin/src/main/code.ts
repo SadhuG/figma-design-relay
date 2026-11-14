@@ -2183,7 +2183,12 @@ const handleRequest = async (
           tally
         );
 
-        const report = buildImportReport(relaySkipped, tally.imagesDropped, params.relayReport);
+        const report = buildImportReport(
+          relaySkipped,
+          tally.imagesDropped,
+          params.relayReport,
+          tally.firstUploadError
+        );
         return {
           type: request.type,
           requestId: request.requestId,
