@@ -1609,3 +1609,27 @@ test("a tracked job gets a change record from two snapshots", async () => {
   expect(walks.reads).toBe(2);
   api.currentPage = { selection: [] };
 });
+
+test("in Dev Mode a refused script never walks the page for its change record", async () => {
+  let walks = 0;
+  const previous = api.currentPage;
+  api.currentPage = {
+    id: "1:0",
+    selection: [],
+    async loadAsync() {
+      walks += 1;
+    },
+    get children() {
+      walks += 1;
+      return [];
+    },
+  };
+  api.editorType = "dev";
+  try {
+    const response = await dispatch("run_script", undefined, { code: "return 1;" });
+    expect(response.error).toContain("Dev Mode is read-only");
+    expect(walks).toBe(0);
+  } finally {
+    api.currentPage = previous;
+  }
+});

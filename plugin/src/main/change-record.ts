@@ -20,7 +20,8 @@ export interface ChangeRecord {
   removed: string[];
   counts: { created: number; changed: number | null; removed: number };
   truncated: boolean;
-  note: string;
+  /** Absent when nothing was created, removed or skipped and the snapshots were quick. */
+  note?: string;
 }
 
 export interface SkippedPage {
@@ -32,7 +33,6 @@ export interface DiffOptions {
   limit?: number;
   skipped?: SkippedPage[];
   elapsedMs?: number;
-  startPageOnly?: boolean;
 }
 
 const BASE_NOTE =
@@ -43,9 +43,6 @@ const BASE_NOTE =
 
 const buildNote = (opts: DiffOptions): string => {
   const parts = [BASE_NOTE];
-  if (opts.startPageOnly) {
-    parts.push("An unguarded script is compared on its start page only.");
-  }
   for (const skip of opts.skipped ?? []) {
     parts.push(
       skip.reason === "too-large"
@@ -87,13 +84,19 @@ export const diffSnapshots = (
       push(removed, id);
     }
   }
+  // Nothing to explain when nothing changed, nothing was skipped and the snapshots were quick.
+  const quiet =
+    createdCount === 0 &&
+    removedCount === 0 &&
+    (opts.skipped ?? []).length === 0 &&
+    (opts.elapsedMs ?? 0) <= SLOW_SNAPSHOT_MS;
   return {
     created,
     changed: [],
     removed,
     counts: { created: createdCount, changed: null, removed: removedCount },
     truncated: createdCount > created.length || removedCount > removed.length,
-    note: buildNote(opts),
+    ...(quiet ? {} : { note: buildNote(opts) }),
   };
 };
 
@@ -146,7 +149,6 @@ export class ChangeTracker {
   private readonly skipped: SkippedPage[] = [];
   /** First snapshots still being taken: `finish` waits for them. */
   private readonly visiting = new Set<Promise<void>>();
-  private onlyStart = false;
   private elapsed = 0;
   private readonly now: () => number;
 
@@ -161,16 +163,10 @@ export class ChangeTracker {
 
   /** A page the job switched to: snapshotted the first time it is reached. */
   visit(page: SnapshotPage): Promise<void> {
-    if (this.onlyStart) return Promise.resolve();
     const visit = this.add(page);
     this.visiting.add(visit);
     void visit.finally(() => this.visiting.delete(visit));
     return visit;
-  }
-
-  /** The job is an unguarded script: later pages are not followed. */
-  startPageOnly(): void {
-    this.onlyStart = true;
   }
 
   private async take(page: SnapshotPage): Promise<Set<string> | null | "failed"> {
@@ -213,7 +209,6 @@ export class ChangeTracker {
     return diffSnapshots(this.before, after, {
       skipped: this.skipped,
       elapsedMs: this.elapsed,
-      startPageOnly: this.onlyStart,
     });
   }
 }

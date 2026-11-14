@@ -210,6 +210,7 @@ export class JobStore {
     if (!record || FINISHED.has(record.state)) return;
     record.progress = { ...record.progress, ...p };
     record.lastProgressAt = this.now();
+    const progress = record.progress;
     // Waiting behind another editing call reads `queued` (never stalled); position 0 means it
     // began, and so does any work reported (a missed position 0 must not leave it queued).
     if (typeof p.queuePosition === "number" && p.queuePosition > 0) {
@@ -221,6 +222,8 @@ export class JobStore {
     ) {
       this.begin(record);
     }
+    // A job that runs has no place in line.
+    if (record.state !== "queued") delete progress.queuePosition;
   }
 
   /** A queued job began to run: its 15-minute ceiling counts from now. */
@@ -229,6 +232,7 @@ export class JobStore {
     record.ranFrom = this.now();
     const progress = record.progress;
     if (!progress) return;
+    delete progress.queuePosition;
     // Who it waited behind no longer applies.
     if (progress.waitingBehind && progress.note === queueNote(progress.waitingBehind)) {
       delete progress.note;
@@ -298,6 +302,17 @@ export class JobStore {
     // The hello is a sign of life: the job must not read stalled, or hit the ceiling, at once.
     record.lastProgressAt = this.now();
     return true;
+  }
+
+  /**
+   * A `lost` job that can no longer answer (its plugin restarted): it stays lost, with this
+   * reason (its waiters already woke when it was lost). Any other state is left alone.
+   */
+  endLost(jobId: string, reason: string): void {
+    const record = this.jobs.get(jobId);
+    if (!record || record.state !== "lost") return;
+    record.reason = reason;
+    record.finishedAt = this.now();
   }
 
   fail(jobId: string, state: "failed" | "cancelled" | "lost", reason: string): void {

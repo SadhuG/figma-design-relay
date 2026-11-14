@@ -2603,6 +2603,63 @@ describe("lost and re-attached jobs", () => {
     expect(job.progress?.queuePosition).toBe(1);
   });
 
+  /** A run_script job sent to a socket dialled with `query`, then lost with it. */
+  async function lostOn(query: string) {
+    const target = await connectWith(query);
+    const received = frameOf(target);
+    const bridge = leader.getBridge();
+    bridge.sendWithParams("run_script", undefined, { code: "1" }, "target").catch(() => {});
+    const { requestId: id } = await received;
+    await closeAndWaitLost(target, id);
+    return { id, bridge };
+  }
+
+  test("a relaunch's empty hello ends the file's lost jobs at once", async () => {
+    const { id, bridge } = await lostOn("fileKey=target&session=s1&durable=1");
+    const next = await connectWith("fileKey=target&session=s2&durable=1");
+    next.send(JSON.stringify({ type: "relay-hello", running: [] }));
+    await until(() => !lostOf().has(id));
+    const job = bridge.jobs.get(id)!;
+    expect(job.state).toBe("lost");
+    expect(job.reason).toBe(
+      "The plugin restarted, so this job is no longer running. Inspect the file before re-running."
+    );
+    // Nothing can settle it any more.
+    next.send(answer(id, { data: "impossible" }));
+    await settled();
+    expect(bridge.jobs.get(id)!.state).toBe("lost");
+  });
+
+  test("an empty hello from the same plugin run keeps lost jobs for their flushed answers", async () => {
+    const { id, bridge } = await lostOn("fileKey=target&session=s1&durable=1");
+    const next = await connectWith("fileKey=target&session=s1&durable=1");
+    next.send(JSON.stringify({ type: "relay-hello", running: [] }));
+    next.send(answer(id, { data: "flushed" }));
+    await until(() => bridge.jobs.get(id)!.state !== "lost");
+    expect(bridge.jobs.get(id)!.response?.data).toBe("flushed");
+  });
+
+  test("a relaunch's empty hello leaves other files' lost jobs alone", async () => {
+    const { id, bridge } = await lostOn("fileKey=target&session=s1&durable=1");
+    const other = await connectWith("fileKey=other&session=s9&durable=1");
+    other.send(JSON.stringify({ type: "relay-hello", running: [] }));
+    await settled();
+    expect(lostOf().has(id)).toBe(true);
+    expect(bridge.jobs.get(id)!.reason).toContain("Plugin disconnected");
+  });
+
+  test("a flushed answer from the file's new socket settles a job still pending on the old one", async () => {
+    const fresh = await connect("target");
+    const received = frameOf(fresh);
+    const bridge = leader.getBridge();
+    const result = bridge.sendWithParams("run_script", undefined, { code: "1" }, "target");
+    const { requestId: id } = await received;
+    // As if the request went out on an older socket of this file whose close isn't seen yet.
+    (bridge as any).pending.get(id).ws = { readyState: WebSocket.CLOSING };
+    fresh.send(answer(id, { data: "from the new socket" }));
+    expect((await result).data).toBe("from the new socket");
+  });
+
   test("the waiting caller's disconnect error names the job", async () => {
     const target = await connect("target");
     const received = frameOf(target);

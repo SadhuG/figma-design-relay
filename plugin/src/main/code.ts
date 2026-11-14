@@ -586,6 +586,12 @@ const withChangeRecord = async (
   run: () => Promise<PluginResponse>
 ): Promise<PluginResponse> => {
   if (!TRACKED_TOOLS.has(request.type) || !isEditingRequest(request.type)) return run();
+  // A tool this editor refuses (a write in Dev Mode) fails in `run` at once: never walk the page.
+  try {
+    assertEditorSupports(request.type, figma.editorType as EditorType);
+  } catch {
+    return run();
+  }
   const tracker = new ChangeTracker({
     snapshot: (page) => snapshotPage(page as PageNode),
     isRemoved: (page) => (page as PageNode).removed,
@@ -2294,7 +2300,7 @@ const handleRequest = async (
                       cancelled: () => token.cancelled,
                     },
                   })
-                : (activeTracker?.startPageOnly(), runScript(source)),
+                : runScript(source),
           }
         );
         // Surface failures on the response's `error` channel so the MCP layer

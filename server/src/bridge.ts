@@ -48,6 +48,8 @@ interface PendingRequest {
   ws: WebSocket;
   /** The file the request went to: a lost job's answer must come from the same file. */
   fileKey: string;
+  /** The plugin run it went to; a hello from another run (a relaunch) ends a lost job. */
+  session?: string;
 }
 
 /** A tracked job's request kept after its socket closed, so a late answer can still settle it. */
@@ -136,6 +138,10 @@ export const LOCAL_TOOLS: ReadonlySet<string> = new Set(["list_files", "get_job"
 
 const LOST_REASON =
   "unknown to this relay — it may have restarted, or another relay session took over. The script may have finished: inspect the file (get_node, get_screenshot) before re-running.";
+
+/** Why a relaunch ended a lost job: the new plugin run is not running it. */
+export const RELAUNCHED_REASON =
+  "The plugin restarted, so this job is no longer running. Inspect the file before re-running.";
 
 /** Read once at startup: the env var can only lower the 170 s default. */
 const WAIT_LIMIT_MS = resolveWaitLimit(process.env);
@@ -426,7 +432,7 @@ export class Bridge {
           typeof parsed === "object" &&
           (parsed as { type?: unknown }).type === "relay-hello"
         ) {
-          this.handleHello(ws, fileKey, (parsed as { running?: unknown }).running);
+          this.handleHello(ws, fileKey, (parsed as { running?: unknown }).running, session);
           return;
         }
         const resp = parsed as BridgeResponse;
@@ -439,8 +445,10 @@ export class Bridge {
         ) {
           throw new Error("Malformed plugin response");
         }
+        // Any socket of the request's file may answer: after a reconnect, the old socket's close
+        // can arrive after the new socket's flushed answers.
         const pending = this.pending.get(resp.requestId);
-        if (pending && pending.ws === ws) {
+        if (pending && pending.fileKey === fileKey) {
           clearTimeout(pending.timeout);
           clearTimeout(pending.ceiling);
           this.pending.delete(resp.requestId);
@@ -564,8 +572,9 @@ export class Bridge {
    * the file's previous socket (its close not yet seen) moves to this socket. Unknown,
    * finished, cancelled and expired ids are ignored.
    */
-  private handleHello(ws: WebSocket, fileKey: string, running: unknown): void {
+  private handleHello(ws: WebSocket, fileKey: string, running: unknown, session?: string): void {
     if (!Array.isArray(running)) return;
+    if (running.length === 0) this.endRelaunchedJobs(fileKey, session);
     for (const item of running) {
       const id = (item as { requestId?: unknown } | null)?.requestId;
       if (typeof id !== "string") continue;
@@ -602,6 +611,25 @@ export class Bridge {
               );
         kept.pending.rescheduleCeiling?.(limit - Date.now());
       }
+    }
+  }
+
+  /**
+   * A hello with nothing running, from a new run of the file's plugin (a relaunch): the jobs
+   * lost with the previous run can never answer, so they end now rather than after five
+   * minutes. A hello from the same run keeps them: their answers may follow it, flushed from
+   * the panel's buffer. Without a session on either side, nothing is ended.
+   */
+  private endRelaunchedJobs(fileKey: string, session: string | undefined): void {
+    if (session === undefined) return;
+    for (const [id, kept] of [...this.lostPending]) {
+      const was = kept.pending;
+      if (was.fileKey !== fileKey || was.session === undefined || was.session === session) {
+        continue;
+      }
+      this.dropLost(id);
+      this.cancelsSent.delete(id);
+      this.jobs.endLost(id, RELAUNCHED_REASON);
     }
   }
 
@@ -1116,6 +1144,7 @@ ${notice}`);
         timeout,
         ws: conn,
         fileKey: entry.fileKey,
+        ...(entry.session === undefined ? {} : { session: entry.session }),
       };
       if (tracked) {
         // The job fails at 15 minutes from its start, or, while it keeps reporting progress, once

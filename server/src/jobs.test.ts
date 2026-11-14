@@ -208,6 +208,21 @@ describe("JobStore", () => {
     expect(store.get("a")!.ranFrom).toBeUndefined();
   });
 
+  test("a job that starts drops its queue position from its progress", () => {
+    const store = new JobStore({ now: clock().now });
+    store.create(input({ jobId: "a" }));
+    store.progress("a", { queuePosition: 2 });
+    store.progress("a", { queuePosition: 0 });
+    expect(store.get("a")!.progress).toEqual({});
+    store.create(input({ jobId: "b" }));
+    store.progress("b", { queuePosition: 1 });
+    store.progress("b", { percent: 5 });
+    expect(store.get("b")!.progress).toEqual({ percent: 5 });
+    store.create(input({ jobId: "c" }));
+    store.progress("c", { queuePosition: 0, done: 1 });
+    expect(store.get("c")!.progress).toEqual({ done: 1 });
+  });
+
   test("progress with done or percent on a queued job marks it started", () => {
     const c = clock();
     const store = new JobStore({ now: c.now });

@@ -63,6 +63,16 @@ describe("diffSnapshots", () => {
     expect(record.removed).toEqual([]);
   });
 
+  test("no note when nothing changed and nothing was skipped", () => {
+    const record = diffSnapshots(pageMap({ p1: ["a"] }), pageMap({ p1: ["a"] }));
+    expect(record.counts).toEqual({ created: 0, changed: null, removed: 0 });
+    expect("note" in record).toBe(false);
+    const skipped = diffSnapshots(pageMap({}), pageMap({}), {
+      skipped: [{ pageId: "p9", reason: "unreadable" }],
+    });
+    expect(skipped.note).toContain("p9");
+  });
+
   test("caps each list at 2000 ids and keeps the counts", () => {
     const made = Array.from({ length: 2500 }, (_, i) => `n${i}`);
     const record = diffSnapshots(pageMap({ p1: [] }), pageMap({ p1: made }));
@@ -140,19 +150,6 @@ describe("ChangeTracker", () => {
     expect(record.created).toEqual(["b"]);
     expect(record.note).toContain("big");
     expect(record.note).toContain("50,000");
-  });
-
-  test("an unguarded script is diffed on the start page only, and says so", async () => {
-    const file = makeFile({ p1: ["a"], p2: ["x"] });
-    const tracker = new ChangeTracker({ snapshot: file.snapshot });
-    await tracker.begin(file.page("p1"));
-    tracker.startPageOnly();
-    await tracker.visit(file.page("p2"));
-    file.live.get("p2")!.add("y");
-    file.live.get("p1")!.add("b");
-    const record = await tracker.finish();
-    expect(record.created).toEqual(["b"]);
-    expect(record.note).toContain("start page only");
   });
 
   test("adds the snapshot time to the note when it passes 2 s", async () => {
