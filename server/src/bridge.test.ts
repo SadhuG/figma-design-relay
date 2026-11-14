@@ -980,6 +980,43 @@ describe("jobs for tracked tools", () => {
     });
   });
 
+  test("an import answered running reports what it skipped through get_job", async () => {
+    const target = await connect("target");
+    const received = nextFrame(target);
+    await withManualTimers(async (fire) => {
+      const result = leader.getBridge().sendWithParams(
+        "import_html_layers",
+        undefined,
+        {
+          layers: { type: "FRAME" },
+          relayReport: { skipped: { "image-not-loaded": 1 }, notes: ["Image not loaded (x)"] },
+        },
+        "target"
+      );
+      const request = await received;
+      // The relay's half of the report rides in the request, for the plugin to merge.
+      expect((request.params as Record<string, unknown>).relayReport).toBeDefined();
+      fire(WAIT_LIMIT_MS);
+      expect((await result).data).toMatchObject({ state: "running", jobId: request.requestId });
+      const finished = {
+        nodeId: "1:2",
+        layerCount: 3,
+        expectedLayerCount: 3,
+        skipped: [
+          { feature: "gradient", count: 2 },
+          { feature: "image-not-loaded", count: 1 },
+        ],
+        notes: ["Image not loaded (x)"],
+      };
+      target.send(
+        JSON.stringify({ type: request.type, requestId: request.requestId, data: finished })
+      );
+      await leader.getBridge().jobs.waitFor(request.requestId, 2000);
+      const got = await leader.getBridge().handleLocal("get_job", { jobId: request.requestId });
+      expect(got.data).toMatchObject({ state: "done", data: finished });
+    });
+  });
+
   test("quick tracked call returns its normal result unchanged", async () => {
     const target = await connect("target");
     const received = nextFrame(target);
