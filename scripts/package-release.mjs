@@ -157,6 +157,10 @@ export function checkStaged(dir) {
 
   // Server: runnable with `node`, dashboard beside dist/, runtime deps only.
   need("server/dist/index.js", "run `bun run build` in server/");
+  need(
+    "server/dist/html-to-figma.js",
+    "run `bun run build` in server/ (the leader serves it at /html-to-figma.js)"
+  );
   need("server/package.json", "stage from the repository root");
   if (
     has("server/dist/index.js") &&

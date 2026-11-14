@@ -36,6 +36,18 @@ export const DASHBOARD_HEADERS: Record<string, string> = {
   "Cache-Control": "no-store",
 };
 
+/** Where the relay serves its html-to-figma browser serializer (server/html-to-figma/). */
+export const SERIALIZER_PATH = "/html-to-figma.js";
+
+/** dist/html-to-figma.js, built by `bun run build` beside the leader's own module. */
+export const SERIALIZER_FILE = new URL("./html-to-figma.js", import.meta.url);
+
+export const SERIALIZER_HEADERS: Record<string, string> = {
+  "Content-Type": "text/javascript; charset=utf-8",
+  "X-Content-Type-Options": "nosniff",
+  "Cache-Control": "no-store",
+};
+
 const FOREIGN_SITE = "The relay dashboard does not answer requests from other websites.";
 
 /**

@@ -11,6 +11,9 @@ import {
   DASHBOARD_DIR,
   DASHBOARD_FILES,
   DASHBOARD_HEADERS,
+  SERIALIZER_FILE,
+  SERIALIZER_HEADERS,
+  SERIALIZER_PATH,
   STATUS_PATH,
   refuseDashboardRequest,
 } from "./dashboard-http.js";
@@ -33,6 +36,7 @@ const FOLLOWER_RECHECK_MS = 5_000;
  *   /rpc  — JSON RPC for follower tool calls
  *   /            — read-only status page (server/dashboard/)
  *   /api/status  — the JSON the page renders
+ *   /html-to-figma.js — the browser serializer for import_html_layers (server/html-to-figma/)
  */
 export class Leader {
   private bridge: Bridge;
@@ -41,9 +45,15 @@ export class Leader {
   /** Followers age out without a request, so the plugin panel's count is rechecked on a timer. */
   private followerTimer: ReturnType<typeof setInterval> | null = null;
   private startedAt = 0;
+  private serializerFile: URL;
 
-  constructor(private port: number) {
+  /** `serializerFile` overrides dist/html-to-figma.js, for tests. */
+  constructor(
+    private port: number,
+    options: { serializerFile?: URL } = {}
+  ) {
     this.bridge = new Bridge();
+    this.serializerFile = options.serializerFile ?? SERIALIZER_FILE;
   }
 
   /** Return the socket bridge used by local tool calls and dashboard activity reads. */
@@ -109,6 +119,10 @@ export class Leader {
           }
           if (pathname === STATUS_PATH || Object.hasOwn(DASHBOARD_FILES, pathname)) {
             void this.serveDashboard(pathname, req, res);
+            return;
+          }
+          if (pathname === SERIALIZER_PATH) {
+            void this.serveSerializer(req, res);
             return;
           }
         }
@@ -316,6 +330,36 @@ export class Leader {
         `The dashboard's files are missing from ${fileURLToPath(DASHBOARD_DIR)}. Rebuild the server, or re-download the release.`
       );
     }
+  }
+
+  /**
+   * Serve the built html-to-figma serializer. A page loads it with a script tag, which sends
+   * no Origin, so the dashboard's Host/Origin guard still applies; the file is static code
+   * and reads nothing from the relay.
+   */
+  private async serveSerializer(
+    req: http.IncomingMessage,
+    res: http.ServerResponse
+  ): Promise<void> {
+    const port = this.address()?.port ?? this.port;
+    const refusal = refuseDashboardRequest(req.headers, port, false);
+    if (refusal !== null) {
+      res.writeHead(403, { ...SERIALIZER_HEADERS, "Content-Type": "text/plain; charset=utf-8" });
+      res.end(refusal);
+      return;
+    }
+    let body: Buffer;
+    try {
+      body = await readFile(this.serializerFile);
+    } catch {
+      res.writeHead(404, { ...SERIALIZER_HEADERS, "Content-Type": "text/plain; charset=utf-8" });
+      res.end(
+        `The html-to-figma serializer is missing from ${fileURLToPath(this.serializerFile)}. Rebuild the server (cd server && bun run build), or re-download the release.`
+      );
+      return;
+    }
+    res.writeHead(200, SERIALIZER_HEADERS);
+    res.end(body);
   }
 
   private sendJSON(res: http.ServerResponse, status: number, body: RPCResponse): void {
