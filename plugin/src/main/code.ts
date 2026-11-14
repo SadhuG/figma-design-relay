@@ -552,8 +552,10 @@ const pluginJobs = new PluginJobs();
 
 /** Editing calls to this file run one at a time; a tracked one tells the relay its place in line. */
 const editQueue = new EditQueue((requestId, queuePosition) => {
-  if (!pluginJobs.running().some((job) => job.requestId === requestId)) return;
+  if (!pluginJobs.setQueuePosition(requestId, queuePosition)) return;
   figma.ui.postMessage({ type: "job-progress", jobId: requestId, progress: { queuePosition } });
+  // The panel's running list feeds its hello after a reconnect: keep each job's place current.
+  sendStatus();
 });
 
 /** The change tracker of the editing job now running; the edit queue keeps it to one at a time. */

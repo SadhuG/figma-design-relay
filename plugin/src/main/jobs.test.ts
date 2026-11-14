@@ -33,12 +33,28 @@ describe("PluginJobs", () => {
     const jobs = new PluginJobs(() => 42);
     const token = jobs.start("req-1", "run_script");
     expect(token.cancelled).toBe(false);
-    expect(jobs.running()).toEqual([{ requestId: "req-1", type: "run_script", startedAt: 42 }]);
+    expect(jobs.running()).toEqual([
+      { requestId: "req-1", type: "run_script", startedAt: 42, queuePosition: 0 },
+    ]);
     expect(jobs.cancel("req-1")).toBe("cancelled");
     expect(token.cancelled).toBe(true);
     jobs.finish("req-1");
     expect(jobs.running()).toEqual([]);
     expect(jobs.cancel("req-1")).toBe("not-running");
+  });
+
+  test("running() carries each job's current place in the queue", () => {
+    const jobs = new PluginJobs(() => 7);
+    jobs.start("a", "run_script");
+    jobs.start("b", "run_script");
+    expect(jobs.setQueuePosition("b", 1)).toBe(true);
+    expect(jobs.setQueuePosition("untracked", 1)).toBe(false);
+    expect(jobs.running().map((j) => [j.requestId, j.queuePosition])).toEqual([
+      ["a", 0],
+      ["b", 1],
+    ]);
+    jobs.setQueuePosition("b", 0);
+    expect(jobs.running()[1].queuePosition).toBe(0);
   });
 
   test("cancel of an unknown id is not-running", () => {

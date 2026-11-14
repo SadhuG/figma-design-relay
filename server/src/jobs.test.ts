@@ -174,6 +174,56 @@ describe("JobStore", () => {
     expect(store.get("a")!.ranFrom).toBe(c.now());
   });
 
+  test("a job that left the queue during the drop re-attaches running, from the hello's position", () => {
+    const c = clock();
+    const store = new JobStore({ now: c.now });
+    store.create(input({ jobId: "a" }));
+    store.progress("a", { queuePosition: 2 });
+    store.fail("a", "lost", "gone");
+    c.advance(5_000);
+    expect(store.reattach("a", 0)).toBe(true);
+    const a = store.get("a")!;
+    expect(a.state).toBe("running");
+    expect(a.ranFrom).toBe(c.now());
+  });
+
+  test("a job still queued re-attaches queued, at the hello's position", () => {
+    const store = new JobStore({ now: clock().now });
+    store.create(input({ jobId: "a" }));
+    store.progress("a", { queuePosition: 3 });
+    store.fail("a", "lost", "gone");
+    expect(store.reattach("a", 1)).toBe(true);
+    const a = store.get("a")!;
+    expect(a.state).toBe("queued");
+    expect(a.progress?.queuePosition).toBe(1);
+    expect(a.ranFrom).toBeUndefined();
+  });
+
+  test("a running job the hello calls queued is not sent back to the queue", () => {
+    const store = new JobStore({ now: clock().now });
+    store.create(input({ jobId: "a" }));
+    store.fail("a", "lost", "gone");
+    store.reattach("a", 0);
+    expect(store.get("a")!.state).toBe("running");
+    expect(store.get("a")!.ranFrom).toBeUndefined();
+  });
+
+  test("progress with done or percent on a queued job marks it started", () => {
+    const c = clock();
+    const store = new JobStore({ now: c.now });
+    store.create(input({ jobId: "a" }));
+    store.create(input({ jobId: "b" }));
+    store.progress("a", { queuePosition: 1 });
+    store.progress("b", { queuePosition: 1 });
+    c.advance(5_000);
+    store.progress("a", { percent: 10 });
+    store.progress("b", { done: 3 });
+    for (const id of ["a", "b"]) {
+      expect(store.get(id)!.state).toBe("running");
+      expect(store.get(id)!.ranFrom).toBe(c.now());
+    }
+  });
+
   test("requestCancel marks a running job without finishing it", () => {
     const c = clock();
     const store = new JobStore({ now: c.now });

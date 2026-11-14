@@ -550,13 +550,21 @@ export class Bridge {
     for (const item of running) {
       const id = (item as { requestId?: unknown } | null)?.requestId;
       if (typeof id !== "string") continue;
+      // The job's place in the plugin's queue now (0: running); absent from older plugins.
+      const position = (item as { queuePosition?: unknown }).queuePosition;
+      const queuePosition =
+        typeof position === "number" && Number.isFinite(position) && position >= 0
+          ? Math.floor(position)
+          : undefined;
       const live = this.pending.get(id);
       if (live) {
         if (live.fileKey === fileKey) live.ws = ws;
         continue;
       }
       const kept = this.lostPending.get(id);
-      if (!kept || kept.pending.fileKey !== fileKey || !this.jobs.reattach(id)) continue;
+      if (!kept || kept.pending.fileKey !== fileKey || !this.jobs.reattach(id, queuePosition)) {
+        continue;
+      }
       // Back on the live path: this socket owns it, so a later close loses it again.
       clearTimeout(kept.timer);
       this.lostPending.delete(id);

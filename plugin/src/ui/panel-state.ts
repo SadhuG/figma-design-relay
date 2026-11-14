@@ -402,6 +402,8 @@ export interface RunningJob {
   requestId: string;
   type: string;
   startedAt: number;
+  /** Its place in the plugin's edit queue, 0 once it runs; absent from older plugins. */
+  queuePosition?: number;
 }
 
 /**

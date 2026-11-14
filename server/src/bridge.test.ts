@@ -2524,6 +2524,42 @@ describe("lost and re-attached jobs", () => {
     expect(bridge.jobs.get(id)!.ranFrom).toBeDefined();
   });
 
+  /** A job queued at position 2, then lost; `position` is its place in the hello. */
+  async function lostWhileQueued(position: number) {
+    const { target, id } = await startJob();
+    target.send(
+      JSON.stringify({ type: "relay-progress", jobId: id, progress: { queuePosition: 2 } })
+    );
+    const bridge = leader.getBridge();
+    await until(() => bridge.jobs.get(id)!.state === "queued");
+    await closeAndWaitLost(target, id);
+    const next = await connect("target");
+    next.send(
+      JSON.stringify({
+        type: "relay-hello",
+        running: [
+          { requestId: id, type: "run_script", startedAt: Date.now(), queuePosition: position },
+        ],
+      })
+    );
+    await until(() => bridge.jobs.get(id)!.state !== "lost");
+    return { id, bridge };
+  }
+
+  test("a job that started during the drop re-attaches as running", async () => {
+    const { id, bridge } = await lostWhileQueued(0);
+    const job = bridge.jobs.get(id)!;
+    expect(job.state).toBe("running");
+    expect(job.ranFrom).toBeDefined();
+  });
+
+  test("a job still queued after the drop re-attaches as queued, at its new place", async () => {
+    const { id, bridge } = await lostWhileQueued(1);
+    const job = bridge.jobs.get(id)!;
+    expect(job.state).toBe("queued");
+    expect(job.progress?.queuePosition).toBe(1);
+  });
+
   test("the waiting caller's disconnect error names the job", async () => {
     const target = await connect("target");
     const received = frameOf(target);

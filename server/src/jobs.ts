@@ -203,14 +203,21 @@ export class JobStore {
     if (!record || FINISHED.has(record.state)) return;
     record.progress = { ...record.progress, ...p };
     record.lastProgressAt = this.now();
-    // Waiting behind another editing call reads `queued` (never stalled); position 0 means it began.
-    if (typeof p.queuePosition === "number") {
-      if (p.queuePosition > 0) record.state = "queued";
-      else if (record.state === "queued") {
-        record.state = "running";
-        record.ranFrom = this.now();
-      }
+    // Waiting behind another editing call reads `queued` (never stalled); position 0 means it
+    // began, and so does any work reported (a missed position 0 must not leave it queued).
+    if (typeof p.queuePosition === "number" && p.queuePosition > 0) record.state = "queued";
+    else if (
+      record.state === "queued" &&
+      (p.queuePosition === 0 || p.done !== undefined || p.percent !== undefined)
+    ) {
+      this.begin(record);
     }
+  }
+
+  /** A queued job began to run: its 15-minute ceiling counts from now. */
+  private begin(record: JobRecord): void {
+    record.state = "running";
+    record.ranFrom = this.now();
   }
 
   /** Records a confirmed cancel. The job keeps running until its answer arrives. */
@@ -247,14 +254,29 @@ export class JobStore {
   }
 
   /**
-   * A `lost` job whose plugin says it is still running it goes back to `running` (or `queued`). Anything else
-   * (unknown, finished, cancelled, expired) is left alone; returns whether it was re-attached.
+   * A `lost` job whose plugin says it is still running it goes back to `running` (or `queued`).
+   * Anything else (unknown, finished, cancelled, expired) is left alone; returns whether it was
+   * re-attached. `queuePosition` is the plugin's word on its place in line now: a job that
+   * started while the socket was down comes back running. Without it (an older plugin), the
+   * last position the relay heard decides.
    */
-  reattach(jobId: string): boolean {
+  reattach(jobId: string, queuePosition?: number): boolean {
     const record = this.jobs.get(jobId);
     if (!record || record.state !== "lost") return false;
-    // A job that was waiting its turn is still waiting; a later queuePosition 0 starts it.
-    record.state = (record.progress?.queuePosition ?? 0) > 0 ? "queued" : "running";
+    const wasQueued = (record.progress?.queuePosition ?? 0) > 0;
+    if (queuePosition === undefined) {
+      // Still waiting its turn, as far as the relay knows; a later queuePosition 0 starts it.
+      record.state = wasQueued ? "queued" : "running";
+    } else if (queuePosition > 0) {
+      record.state = "queued";
+      record.progress = { ...record.progress, queuePosition };
+    } else if (wasQueued) {
+      // It left the queue during the drop: started now, as near as the relay can tell.
+      record.progress = { ...record.progress, queuePosition: 0 };
+      this.begin(record);
+    } else {
+      record.state = "running";
+    }
     delete record.finishedAt;
     delete record.reason;
     // The hello is a sign of life: the job must not read stalled, or hit the ceiling, at once.

@@ -4,6 +4,8 @@ interface Entry {
   type: string;
   startedAt: number;
   token: CancelToken;
+  /** Its place in the edit queue: 0 once it runs (or for a job that never waits). */
+  queuePosition: number;
 }
 
 /** The tracked requests running in this plugin, each with the token its script checks. */
@@ -14,8 +16,16 @@ export class PluginJobs {
 
   start(requestId: string, type: string): CancelToken {
     const token: CancelToken = { cancelled: false };
-    this.entries.set(requestId, { type, startedAt: this.now(), token });
+    this.entries.set(requestId, { type, startedAt: this.now(), token, queuePosition: 0 });
     return token;
+  }
+
+  /** Records a job's place in the edit queue; false for a request that is not a job. */
+  setQueuePosition(requestId: string, position: number): boolean {
+    const entry = this.entries.get(requestId);
+    if (!entry) return false;
+    entry.queuePosition = position;
+    return true;
   }
 
   /** Flips the job's token. Whether the work can actually stop is the caller's business. */
@@ -30,11 +40,13 @@ export class PluginJobs {
     this.entries.delete(requestId);
   }
 
-  running(): Array<{ requestId: string; type: string; startedAt: number }> {
-    return [...this.entries].map(([requestId, { type, startedAt }]) => ({
+  /** The jobs, each with its current queue place, so a reconnect's hello re-attaches it right. */
+  running(): Array<{ requestId: string; type: string; startedAt: number; queuePosition: number }> {
+    return [...this.entries].map(([requestId, { type, startedAt, queuePosition }]) => ({
       requestId,
       type,
       startedAt,
+      queuePosition,
     }));
   }
 }

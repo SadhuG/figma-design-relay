@@ -114,7 +114,7 @@ test("plugin-status lists the running jobs, and the list empties when they finis
   // The job is registered before the first await: the panel hears of it at once.
   const during = messages.filter((message) => message.type === "plugin-status").at(-1);
   expect(during?.payload.runningJobs).toEqual([
-    { requestId, type: "run_script", startedAt: expect.any(Number) },
+    { requestId, type: "run_script", startedAt: expect.any(Number), queuePosition: 0 },
   ]);
   await done;
   const after = messages.filter((message) => message.type === "plugin-status").at(-1);
