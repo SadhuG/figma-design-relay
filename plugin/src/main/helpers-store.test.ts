@@ -1,0 +1,233 @@
+import { describe, expect, test } from "bun:test";
+import {
+  MAX_HELPER_CHARS,
+  MAX_USE,
+  deleteHelper,
+  evaluateHelpers,
+  helperParams,
+  listHelpers,
+  loadHelpers,
+  saveHelper,
+  type HelperRoot,
+} from "./helpers-store";
+import { runScript } from "./script-runner";
+
+const evaluate = (source: string): unknown => (0, eval)(source);
+
+/** A stand-in for figma.root: plugin data in a Map. */
+const fakeRoot = (): HelperRoot & { data: Map<string, string> } => {
+  const data = new Map<string, string>();
+  return {
+    data,
+    getPluginData: (key) => data.get(key) ?? "",
+    setPluginData: (key, value) => {
+      if (value === "") data.delete(key);
+      else data.set(key, value);
+    },
+    getPluginDataKeys: () => [...data.keys()],
+  };
+};
+
+const relay = { progress: () => {}, cancelled: () => false } as never;
+
+describe("script helper store", () => {
+  test("save, list and delete round trip", () => {
+    const root = fakeRoot();
+    root.setPluginData("somethingElse", "keep");
+    saveHelper(root, "slug-tools", "return { slug: (s) => s.toLowerCase() };");
+    saveHelper(root, "colors", "return { red: { r: 1, g: 0, b: 0 } };");
+    expect(root.data.has("relayHelper:colors")).toBe(true);
+    expect(listHelpers(root).map((h) => h.name)).toEqual(["colors", "slug-tools"]);
+    expect(listHelpers(root)[1]).toMatchObject({
+      name: "slug-tools",
+      characters: "return { slug: (s) => s.toLowerCase() };".length,
+    });
+    // Saving again replaces.
+    saveHelper(root, "colors", "return {};");
+    expect(loadHelpers(root, ["colors"])).toEqual([{ name: "colors", code: "return {};" }]);
+    expect(deleteHelper(root, "colors")).toEqual({ deleted: true });
+    expect(deleteHelper(root, "colors")).toEqual({ deleted: false });
+    expect(listHelpers(root).map((h) => h.name)).toEqual(["slug-tools"]);
+    expect(root.data.get("somethingElse")).toBe("keep");
+  });
+
+  test("name and size limits", () => {
+    const root = fakeRoot();
+    for (const bad of ["", "Upper", "1abc", "has space", "a".repeat(41), "under_score"]) {
+      expect(() => saveHelper(root, bad, "return {};")).toThrow(/name/i);
+    }
+    expect(() => saveHelper(root, "a".repeat(40), "return {};")).not.toThrow();
+    expect(() => saveHelper(root, "big", "x".repeat(MAX_HELPER_CHARS + 1))).toThrow(/50000/);
+    expect(() => saveHelper(root, "big", "x".repeat(MAX_HELPER_CHARS))).not.toThrow();
+    expect(() => saveHelper(root, "empty", "  ")).toThrow(/code/);
+    expect(() => deleteHelper(root, "Bad Name")).toThrow(/name/i);
+  });
+
+  test("an unknown helper name says how to list them", () => {
+    expect(() => loadHelpers(fakeRoot(), ["nope"])).toThrow(
+      'No helper named "nope" in this file. Call script_helpers with action list.'
+    );
+  });
+
+  test("use takes at most five helpers", () => {
+    const root = fakeRoot();
+    const names = ["a", "b", "c", "d", "e", "f"];
+    for (const n of names) saveHelper(root, n, "return {};");
+    expect(MAX_USE).toBe(5);
+    expect(() => loadHelpers(root, names)).toThrow(/at most 5/);
+    expect(loadHelpers(root, names.slice(0, 5))).toHaveLength(5);
+  });
+});
+
+describe("helperParams", () => {
+  test("lists the export names and values in order", () => {
+    const fn = () => 1;
+    const out = helperParams([
+      { name: "a", exports: { one: fn } },
+      { name: "b", exports: { two: 2 } },
+    ]);
+    expect(out.names).toEqual(["one", "two"]);
+    expect(out.values).toEqual([fn, 2]);
+  });
+
+  test("duplicate export names are refused with both helper names", () => {
+    expect(() =>
+      helperParams([
+        { name: "first", exports: { clash: 1 } },
+        { name: "second", exports: { clash: 2 } },
+      ])
+    ).toThrow(/"first".*"second".*"clash"/);
+  });
+
+  test("export names that cannot be parameters are refused", () => {
+    expect(() => helperParams([{ name: "h", exports: { "not-valid": 1 } }])).toThrow(/h/);
+    expect(() => helperParams([{ name: "h", exports: { figma: 1 } }])).toThrow(/figma/);
+    expect(() => helperParams([{ name: "h", exports: { relay: 1 } }])).toThrow(/relay/);
+  });
+});
+
+describe("evaluateHelpers", () => {
+  test("a helper that does not return an object is refused", async () => {
+    const out = await evaluateHelpers([{ name: "bad", code: "return 5;" }], evaluate, {}, relay);
+    expect(out).toEqual({ ok: false, error: expect.stringContaining('helper "bad"') });
+    const arr = await evaluateHelpers([{ name: "arr", code: "return [1];" }], evaluate, {}, relay);
+    expect(arr.ok).toBe(false);
+  });
+
+  test("helper error names the helper and line", async () => {
+    const out = await evaluateHelpers(
+      [{ name: "boom", code: "const a = 1;\nconst b = 2;\nthrow new Error('bad thing');" }],
+      evaluate,
+      {},
+      relay
+    );
+    expect(out.ok).toBe(false);
+    expect((out as { error: string }).error).toBe('helper "boom" line 3: Error: bad thing');
+  });
+
+  test("a helper error without a usable stack omits the line", async () => {
+    const out = await evaluateHelpers(
+      [{ name: "plain", code: "throw { name: 'Odd', message: 'no stack' };" }],
+      evaluate,
+      {},
+      relay
+    );
+    expect((out as { error: string }).error).toBe('helper "plain": Odd: no stack');
+  });
+
+  test("a helper gets the same guarded figma", async () => {
+    const guarded = { tag: "guarded" };
+    const out = await evaluateHelpers(
+      [{ name: "g", code: "return { tag: figma.tag };" }],
+      evaluate,
+      guarded,
+      relay
+    );
+    expect(out).toMatchObject({ ok: true, names: ["tag"], values: ["guarded"] });
+  });
+});
+
+describe("run_script with helpers", () => {
+  const scope = (helpers: Array<{ name: string; code: string }>, figma: unknown = { v: 7 }) => ({
+    figma,
+    relay,
+    helpers,
+  });
+
+  test("script sees helper exports", async () => {
+    const outcome = await runScript(
+      "return [double(figma.v), PI2];",
+      evaluate,
+      scope([{ name: "math", code: "return { double: (n) => n * 2, PI2: 6.28 };" }])
+    );
+    expect(outcome).toEqual({ ok: true, value: [14, 6.28] });
+  });
+
+  test("the script still gets relay", async () => {
+    const outcome = await runScript(
+      "return typeof relay.cancelled + typeof x;",
+      evaluate,
+      scope([{ name: "h", code: "return { x: 1 };" }])
+    );
+    expect(outcome).toEqual({ ok: true, value: "functionnumber" });
+  });
+
+  test("a script declaring its own relay still runs, without relay", async () => {
+    const outcome = await runScript(
+      "const relay = 5; return [relay, x];",
+      evaluate,
+      scope([{ name: "h", code: "return { x: 1 };" }])
+    );
+    expect(outcome).toEqual({ ok: true, value: [5, 1] });
+  });
+
+  test("a script declaring its own figma is refused, never run unguarded", async () => {
+    let ran = false;
+    const outcome = await runScript(
+      "const figma = { v: 1 }; globalThis.__ran = true; return x;",
+      (source) => {
+        ran = true;
+        return evaluate(source);
+      },
+      { ...scope([{ name: "h", code: "return { x: 1 };" }]), onUnguarded: () => (ran = true) }
+    );
+    expect(outcome).toEqual({
+      ok: false,
+      error: "A script that uses helpers can't declare its own figma.",
+    });
+    expect((globalThis as { __ran?: boolean }).__ran).toBeUndefined();
+  });
+
+  test("a real syntax error with helpers is reported as the script's own", async () => {
+    const outcome = await runScript(
+      "return (",
+      evaluate,
+      scope([{ name: "h", code: "return { x: 1 };" }])
+    );
+    expect(outcome.ok).toBe(false);
+    expect((outcome as { error: string }).error).toContain("SyntaxError");
+  });
+
+  test("duplicate exports fail the script before it runs", async () => {
+    const outcome = await runScript(
+      "globalThis.__ran2 = true; return 1;",
+      evaluate,
+      scope([
+        { name: "one", code: "return { dup: 1 };" },
+        { name: "two", code: "return { dup: 2 };" },
+      ])
+    );
+    expect(outcome.ok).toBe(false);
+    expect((outcome as { error: string }).error).toMatch(/one.*two/);
+    expect((globalThis as { __ran2?: boolean }).__ran2).toBeUndefined();
+  });
+
+  test("a helper error is returned as the script's error", async () => {
+    const outcome = await runScript(
+      "return 1;",
+      evaluate,
+      scope([{ name: "bad", code: "throw new Error('x');" }])
+    );
+    expect(outcome).toEqual({ ok: false, error: 'helper "bad" line 1: Error: x' });
+  });
+});

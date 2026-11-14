@@ -104,14 +104,16 @@ RULES — violating these is the usual cause of confusing failures:
 - SPEED: do not await inside a loop over many nodes. Batch the lookups first (\`await Promise.all(ids.map((id) => figma.getNodeByIdAsync(id)))\`), then edit synchronously.
 - IMAGES: figma.createImageAsync(url) is blocked. Use create_image.
 - Switch pages with \`await figma.setCurrentPageAsync(page)\` (the sync \`currentPage\` setter throws); it PERSISTS across calls and moves the viewport. Switch back, or read with \`await page.loadAsync()\`.
-- \`await\` every promise; an unawaited \`loadFontAsync\` or \`setCurrentPageAsync\` fails silently.
+- \`await\` every promise; unawaited ones fail silently.
 - NOT ATOMIC: a script that throws halfway leaves its earlier changes. Inspect and clean up before retrying; never blindly re-run.
-- Work incrementally: several small scripts you validate beat one large one.
+- Work incrementally: validate several small scripts.
 - Set a \`requestKey\` on any script that creates layers, so a re-sent script never runs twice. Use a fresh requestKey for each distinct script. If your client timed out before the relay answered, call get_job without a jobId, or re-send with the same requestKey (forgotten after 30 minutes or a leader change; then it runs again).
 
 RESULT: \`{ ok: true, value }\`, or \`{ ok: true, truncated: true, valuePreview }\` past 200000 characters. Nodes collapse to \`{ id, name, type }\`. It carries \`changes\`: created and removed ids, never \`changed\` (always empty); get_job explains the rest.
 
 JOBS: after about 170 s the relay answers \`running\` with a jobId and the script still runs in Figma. Call get_job; do not re-run. \`queued\` is the same: call get_job. relay.progress(done, total?, note?) (5 a second at most) keeps a long script alive; without progress it fails at 15 minutes. \`stalled\` means no progress for 2 minutes, not stuck. To be cancellable (cancel_job, relay.cancelled()) pause about 20 ms between batches (\`await new Promise(r => setTimeout(r, 20))\`), not per node, then call figma; throttled in a background tab. Without pauses the script runs to the end: wait with get_job. A Figma await or Promise.resolve() lets no cancel in; a 0 ms timer receives it but starves the sandbox. A script declaring its own \`figma\` cannot be cancelled; the guard is cooperative, not security.
+
+HELPERS: \`use: [names]\` runs saved helpers (script_helpers) first; their returned keys become variables.
 
 LIMITS: 100000 characters of source; results capped at depth 12 and 500 items per array. Runs in design files, FigJam and Slides, whose APIs differ (createPage only in design files, createSticky only in FigJam): check figma.editorType.`;
 
@@ -1200,14 +1202,25 @@ export function registerTools(
     "run_script",
     RUN_SCRIPT_DESCRIPTION,
     toolInputSchemas.run_script.shape,
-    async ({ code, fonts, fontsOptional, requestKey, fileKey }): Promise<ToolResult> => {
+    async ({ code, fonts, fontsOptional, use, requestKey, fileKey }): Promise<ToolResult> => {
       return renderResponse(() =>
         node.sendWithParams(
           "run_script",
           undefined,
-          { code, fonts, fontsOptional, requestKey },
+          { code, fonts, fontsOptional, use, requestKey },
           fileKey
         )
+      );
+    }
+  );
+
+  server.tool(
+    "script_helpers",
+    "Save, list or delete reusable JavaScript helpers stored in this Figma file, for run_script's `use`, a relay feature Figma's own server lacks: save and delete edit the file (refused in Dev Mode), list reads and works everywhere. A helper is an async function body with `figma` and `relay` in scope that returns an object, e.g. `return { slugify: (s) => s.toLowerCase() }`. A script that lists it in `use` receives each returned key as a variable. Names are lower-case letters, digits and hyphens (40 characters at most); code is at most 50000 characters; run_script's `use` takes at most 5 helpers whose exports must not clash. list returns each helper's name, size and first line. When multiple files are connected, specify fileKey.",
+    toolInputSchemas.script_helpers.shape,
+    async ({ action, name, code, fileKey }): Promise<ToolResult> => {
+      return renderResponse(() =>
+        node.sendWithParams("script_helpers", undefined, { action, name, code }, fileKey)
       );
     }
   );

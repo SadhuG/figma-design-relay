@@ -1,0 +1,196 @@
+import type { RelayScriptApi } from "./script-guard";
+
+/** Plugin-data key prefix on `figma.root`, one entry per saved helper. */
+export const HELPER_KEY_PREFIX = "relayHelper:";
+
+/** Longest helper source, in characters. Mirrored by the server's Zod schema. */
+export const MAX_HELPER_CHARS = 50_000;
+
+/** Most helpers one run_script call may use. Mirrored by the server's Zod schema. */
+export const MAX_USE = 5;
+
+/** A helper's name: lower-case words joined by hyphens, 40 characters at most. */
+export const HELPER_NAME = /^[a-z][a-z0-9-]{0,39}$/;
+
+/** The slice of `figma.root` the store needs, so Bun can test it. */
+export interface HelperRoot {
+  getPluginData(key: string): string;
+  setPluginData(key: string, value: string): void;
+  getPluginDataKeys(): string[];
+}
+
+export interface HelperSource {
+  name: string;
+  code: string;
+}
+
+export interface HelperSummary {
+  name: string;
+  characters: number;
+  /** The first line, so an agent can tell helpers apart without loading each one. */
+  preview: string;
+}
+
+const checkName = (name: unknown): string => {
+  if (typeof name !== "string" || !HELPER_NAME.test(name)) {
+    throw new Error(
+      `Helper name ${JSON.stringify(name)} is not allowed: use lower-case letters, digits and hyphens, starting with a letter, 40 characters at most.`
+    );
+  }
+  return name;
+};
+
+/** Saves (or replaces) a helper in the file's plugin data. */
+export const saveHelper = (root: HelperRoot, name: unknown, code: unknown): { saved: string } => {
+  const checked = checkName(name);
+  if (typeof code !== "string" || code.trim() === "") {
+    throw new Error("script_helpers save requires a non-empty `code` string.");
+  }
+  if (code.length > MAX_HELPER_CHARS) {
+    throw new Error(
+      `Helper code is ${code.length} characters; the limit is ${MAX_HELPER_CHARS}. Split it into smaller helpers.`
+    );
+  }
+  root.setPluginData(HELPER_KEY_PREFIX + checked, code);
+  return { saved: checked };
+};
+
+/** Removes a helper; says whether one was there. */
+export const deleteHelper = (root: HelperRoot, name: unknown): { deleted: boolean } => {
+  const checked = checkName(name);
+  const key = HELPER_KEY_PREFIX + checked;
+  const existed = root.getPluginData(key) !== "";
+  if (existed) root.setPluginData(key, "");
+  return { deleted: existed };
+};
+
+/** Every saved helper, by name. */
+export const listHelpers = (root: HelperRoot): HelperSummary[] =>
+  root
+    .getPluginDataKeys()
+    .filter((key) => key.startsWith(HELPER_KEY_PREFIX))
+    .map((key) => key.slice(HELPER_KEY_PREFIX.length))
+    .sort()
+    .map((name) => {
+      const code = root.getPluginData(HELPER_KEY_PREFIX + name);
+      return {
+        name,
+        characters: code.length,
+        preview: (code.split("\n").find((line) => line.trim() !== "") ?? "").trim().slice(0, 120),
+      };
+    })
+    .filter((helper) => helper.characters > 0);
+
+/** The sources of the named helpers, each once; refuses an unknown name or more than MAX_USE. */
+export const loadHelpers = (root: HelperRoot, names: readonly string[]): HelperSource[] => {
+  const unique = [...new Set(names)];
+  if (unique.length > MAX_USE) {
+    throw new Error(`run_script's use takes at most ${MAX_USE} helpers; got ${unique.length}.`);
+  }
+  return unique.map((name) => {
+    const code = HELPER_NAME.test(name) ? root.getPluginData(HELPER_KEY_PREFIX + name) : "";
+    if (code === "") {
+      throw new Error(
+        `No helper named "${name}" in this file. Call script_helpers with action list.`
+      );
+    }
+    return { name, code };
+  });
+};
+
+const IDENTIFIER = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
+
+/**
+ * The extra parameters a script gets from its helpers' exports.
+ * @throws When two helpers export the same name (naming both), or a name cannot be a parameter.
+ */
+export const helperParams = (
+  helpers: Array<{ name: string; exports: Record<string, unknown> }>
+): { names: string[]; values: unknown[] } => {
+  const names: string[] = [];
+  const values: unknown[] = [];
+  const owner = new Map<string, string>();
+  for (const helper of helpers) {
+    for (const [key, value] of Object.entries(helper.exports)) {
+      if (!IDENTIFIER.test(key) || key === "figma" || key === "relay") {
+        throw new Error(
+          `helper "${helper.name}" exports "${key}", which cannot be a script parameter. Export plain identifiers other than figma and relay.`
+        );
+      }
+      const first = owner.get(key);
+      if (first !== undefined) {
+        throw new Error(
+          `Helpers "${first}" and "${helper.name}" both export "${key}". Rename one export.`
+        );
+      }
+      owner.set(key, helper.name);
+      names.push(key);
+      values.push(value);
+    }
+  }
+  return { names, values };
+};
+
+/** The helper-source line an error came from, when the engine's stack names one. */
+const helperLine = (error: unknown): number | undefined => {
+  const stack = (error as { stack?: unknown } | null)?.stack;
+  if (typeof stack !== "string") return undefined;
+  // Engines word frames differently; the first one in evaluated code ends in `:line:column`.
+  const frame = stack.split("\n").find((l) => /^\s*at /.test(l) && /<anonymous>|eval/.test(l));
+  const match = frame ? /:(\d+):\d+\)?\s*$/.exec(frame) : null;
+  if (!match) return undefined;
+  // The wrapper puts the helper's first line on line 2.
+  const line = Number(match[1]) - 1;
+  return line >= 1 ? line : undefined;
+};
+
+const describeError = (error: unknown): string =>
+  error instanceof Error
+    ? `${error.name}: ${error.message}`
+    : error && typeof error === "object" && "message" in error
+      ? `${String((error as { name?: unknown }).name ?? "Error")}: ${String((error as { message: unknown }).message)}`
+      : String(error);
+
+export type HelperOutcome =
+  { ok: true; names: string[]; values: unknown[] } | { ok: false; error: string };
+
+/**
+ * Runs each helper as `(async (figma, relay) => {<helper>})` with the script's own (guarded)
+ * `figma`, in order, and gathers their exports. A failure names the helper and, when the
+ * engine's stack gives one, the line.
+ */
+export const evaluateHelpers = async (
+  helpers: readonly HelperSource[],
+  evaluate: (source: string) => unknown,
+  figma: unknown,
+  relay: RelayScriptApi
+): Promise<HelperOutcome> => {
+  const results: Array<{ name: string; exports: Record<string, unknown> }> = [];
+  for (const helper of helpers) {
+    try {
+      const factory = evaluate(`(async (figma, relay) => {\n${helper.code}\n})`);
+      if (typeof factory !== "function") {
+        return { ok: false, error: `helper "${helper.name}" did not compile to a function.` };
+      }
+      const exported = await (factory as (...a: unknown[]) => Promise<unknown>)(figma, relay);
+      if (exported === null || typeof exported !== "object" || Array.isArray(exported)) {
+        return {
+          ok: false,
+          error: `helper "${helper.name}" must return an object whose keys are the names a script receives, e.g. return { slugify }.`,
+        };
+      }
+      results.push({ name: helper.name, exports: exported as Record<string, unknown> });
+    } catch (error) {
+      const line = helperLine(error);
+      return {
+        ok: false,
+        error: `helper "${helper.name}"${line === undefined ? "" : ` line ${line}`}: ${describeError(error)}`,
+      };
+    }
+  }
+  try {
+    return { ok: true, ...helperParams(results) };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : String(error) };
+  }
+};

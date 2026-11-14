@@ -1716,3 +1716,68 @@ test("a job runs without page following when Figma refuses the listener, and say
     Object.assign(api, { on, currentPage });
   }
 });
+
+const helperData = (): { restore: () => void } => {
+  const data = new Map<string, string>();
+  const previous = api.root;
+  api.root = {
+    ...previous,
+    getPluginData: (key: string) => data.get(key) ?? "",
+    setPluginData: (key: string, value: string) => {
+      if (value === "") data.delete(key);
+      else data.set(key, value);
+    },
+    getPluginDataKeys: () => [...data.keys()],
+  };
+  return {
+    restore: () => {
+      api.root = previous;
+    },
+  };
+};
+
+test("script_helpers saves, lists and deletes; run_script use sees the exports", async () => {
+  const store = helperData();
+  try {
+    const saved = await dispatch("script_helpers", undefined, {
+      action: "save",
+      name: "math",
+      code: "return { triple: (n) => n * 3 };",
+    });
+    expect(saved.error).toBeUndefined();
+    const listed = await dispatch("script_helpers", undefined, { action: "list" });
+    expect(listed.data.helpers.map((h: { name: string }) => h.name)).toEqual(["math"]);
+    const ran = await dispatch("run_script", undefined, {
+      code: "return triple(4);",
+      use: ["math"],
+    });
+    expect(ran.error).toBeUndefined();
+    expect(ran.data.value).toBe(12);
+    const missing = await dispatch("run_script", undefined, { code: "return 1;", use: ["nope"] });
+    expect(missing.error).toContain('No helper named "nope"');
+    const deleted = await dispatch("script_helpers", undefined, { action: "delete", name: "math" });
+    expect(deleted.data).toEqual({ deleted: true });
+  } finally {
+    store.restore();
+  }
+});
+
+test("in Dev Mode script_helpers may list but not save or delete", async () => {
+  const store = helperData();
+  api.editorType = "dev";
+  try {
+    const listed = await dispatch("script_helpers", undefined, { action: "list" });
+    expect(listed.error).toBeUndefined();
+    expect(listed.data.helpers).toEqual([]);
+    const saved = await dispatch("script_helpers", undefined, {
+      action: "save",
+      name: "x",
+      code: "return {};",
+    });
+    expect(saved.error).toContain("Dev Mode is read-only");
+    const deleted = await dispatch("script_helpers", undefined, { action: "delete", name: "x" });
+    expect(deleted.error).toContain("Dev Mode is read-only");
+  } finally {
+    store.restore();
+  }
+});

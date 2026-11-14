@@ -272,9 +272,25 @@ test("fonts, fontsOptional, family and refresh survive the follower hop", async 
       "real"
     );
     await node.sendWithParams("list_fonts", undefined, { family: "int", refresh: true }, "real");
+    await node.sendWithParams(
+      "script_helpers",
+      undefined,
+      { action: "save", name: "slug-tools", code: "return {};" },
+      "real"
+    );
+    await node.sendWithParams(
+      "run_script",
+      undefined,
+      { code: "return slugify;", use: ["slug-tools"] },
+      "real"
+    );
     await node.sendWithParams("check_layout", ["1:2"], { deep: true, maxFindings: 25 }, "real");
     const script = seen.find((r) => r.type === "run_script");
     expect(script.params).toMatchObject({ code: "1", fonts, fontsOptional: true });
+    const helper = seen.find((r) => r.type === "script_helpers");
+    expect(helper.params).toMatchObject({ action: "save", name: "slug-tools", code: "return {};" });
+    const used = seen.filter((r) => r.type === "run_script").find((r) => r.params.use);
+    expect(used.params.use).toEqual(["slug-tools"]);
     const listed = seen.find((r) => r.type === "list_fonts");
     expect(listed.params).toMatchObject({ family: "int", refresh: true });
     const checked = seen.find((r) => r.type === "check_layout");

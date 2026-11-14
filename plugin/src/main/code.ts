@@ -6,6 +6,7 @@ import { runScript } from "./script-runner";
 import { cancelJob, PluginJobs, readProgressMessages, TRACKED_TOOLS } from "./jobs";
 import { guardFigma, type CancelToken } from "./script-guard";
 import { FontCatalogue, listFonts, runScriptWithFonts } from "./fonts";
+import { deleteHelper, listHelpers, loadHelpers, saveHelper } from "./helpers-store";
 import {
   loadColourSources,
   type ColourSourceEnv,
@@ -127,6 +128,7 @@ export type RequestType =
   | "remove_manual_keyframe_track"
   | "set_timeline_duration"
   | "run_script"
+  | "script_helpers"
   | "get_context_for_code_connect"
   | "whoami"
   | "cancel_job"
@@ -656,7 +658,10 @@ const handleRequest = async (
     // Refuses a tool the current editor cannot run — Dev Mode writes, design-only
     // APIs in FigJam or Slides, FigJam-only nodes elsewhere — before any of it
     // fails deep inside the Plugin API with a less useful message.
-    assertEditorSupports(request.type, figma.editorType as EditorType);
+    // script_helpers' list only reads, so Dev Mode may run it; save and delete write.
+    if (!(request.type === "script_helpers" && request.params?.action === "list")) {
+      assertEditorSupports(request.type, figma.editorType as EditorType);
+    }
     switch (request.type) {
       case "get_document":
         return {
@@ -2305,6 +2310,15 @@ const handleRequest = async (
           throw new Error("run_script requires a `code` string parameter.");
         }
         const fontParams = request.params?.fonts;
+        const use = request.params?.use;
+        // An unknown helper fails before any font loads or the script runs.
+        const helpers =
+          Array.isArray(use) && use.length > 0
+            ? loadHelpers(
+                figma.root,
+                use.filter((name): name is string => typeof name === "string")
+              )
+            : undefined;
         const outcome = await runScriptWithFonts(
           code,
           Array.isArray(fontParams) ? (fontParams as FontName[]) : undefined,
@@ -2330,6 +2344,7 @@ const handleRequest = async (
                     },
                     // Declared its own figma: no guard, so no cancel and no early queue release.
                     onUnguarded: () => pluginJobs.markUnguarded(request.requestId),
+                    helpers,
                   })
                 : runScript(source),
           }
@@ -2345,6 +2360,20 @@ const handleRequest = async (
           requestId: request.requestId,
           data: outcome,
         };
+      }
+      case "script_helpers": {
+        const action = request.params?.action;
+        const data =
+          action === "save"
+            ? saveHelper(figma.root, request.params?.name, request.params?.code)
+            : action === "delete"
+              ? deleteHelper(figma.root, request.params?.name)
+              : action === "list"
+                ? { helpers: listHelpers(figma.root) }
+                : (() => {
+                    throw new Error("script_helpers action must be save, list or delete.");
+                  })();
+        return { type: request.type, requestId: request.requestId, data };
       }
       case "get_context_for_code_connect": {
         // The id rides on nodeIds: validateRpc strips `nodeId` from params on

@@ -132,6 +132,48 @@ describe("validateRpc list_fonts", () => {
   });
 });
 
+describe("validateRpc script_helpers and run_script use", () => {
+  test("use survives the follower hop and is capped at five", () => {
+    const ok = validateRpc("run_script", undefined, { code: "x", use: ["a", "b"], fileKey: "k" });
+    expect(ok.error).toBeNull();
+    expect(ok.params).toEqual({ code: "x", use: ["a", "b"] });
+    const six = ["a", "b", "c", "d", "e", "f"];
+    expect(validateRpc("run_script", undefined, { code: "x", use: six }).error).not.toBeNull();
+    expect(validateRpc("run_script", undefined, { code: "x", use: ["Bad"] }).error).not.toBeNull();
+  });
+
+  test("save, list and delete params survive; fileKey is dropped", () => {
+    const save = validateRpc("script_helpers", undefined, {
+      action: "save",
+      name: "slug-tools",
+      code: "return {};",
+      fileKey: "k",
+    });
+    expect(save.error).toBeNull();
+    expect(save.params).toEqual({ action: "save", name: "slug-tools", code: "return {};" });
+    expect(validateRpc("script_helpers", undefined, { action: "list" }).error).toBeNull();
+    expect(
+      validateRpc("script_helpers", undefined, { action: "delete", name: "slug-tools" }).error
+    ).toBeNull();
+  });
+
+  test("the name and size limits hold", () => {
+    expect(validateRpc("script_helpers", undefined, { action: "nope" }).error).not.toBeNull();
+    for (const name of ["Upper", "1a", "a b", "a".repeat(41)]) {
+      expect(
+        validateRpc("script_helpers", undefined, { action: "save", name, code: "x" }).error
+      ).not.toBeNull();
+    }
+    expect(
+      validateRpc("script_helpers", undefined, {
+        action: "save",
+        name: "a",
+        code: "x".repeat(50_001),
+      }).error
+    ).not.toBeNull();
+  });
+});
+
 describe("validateRpc check_layout", () => {
   test("nodeId rides on nodeIds; deep and maxFindings survive; fileKey is dropped", () => {
     const result = validateRpc("check_layout", ["1:2"], {

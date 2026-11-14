@@ -1,4 +1,5 @@
 import { evalDirect } from "./eval-direct";
+import { evaluateHelpers, type HelperSource } from "./helpers-store";
 import type { RelayScriptApi } from "./script-guard";
 import { toJsonSafe } from "./script-result";
 
@@ -16,12 +17,14 @@ export type ScriptOutcome =
 /** The note a script gets when it declared its own `figma` and so ran without the guard. */
 export const UNGUARDED_NOTE = "This script declares its own figma, so it can't be cancelled.";
 
+/** What a script gets when it uses helpers but declares its own `figma`. */
+export const HELPERS_OWN_FIGMA = "A script that uses helpers can't declare its own figma.";
+
+/** A declaration of `figma` in the script's source, the usual cause of both forms failing. */
+const DECLARES_FIGMA = /\b(?:const|let|var|function|class)\s+figma\b/;
+
 /** The parameter lists tried in order when a scope is given; each retry follows a SyntaxError. */
-const SCOPED_FORMS: ReadonlyArray<ReadonlyArray<"figma" | "relay">> = [
-  ["figma", "relay"],
-  ["figma"],
-  [],
-];
+const SCOPED_FORMS: ReadonlyArray<ReadonlyArray<string>> = [["figma", "relay"], ["figma"], []];
 
 /**
  * Executes agent-authored JavaScript against the Figma Plugin API.
@@ -47,6 +50,8 @@ export const runScript = async (
     relay: RelayScriptApi;
     /** Hears, before the body runs, that the script fell back to the unguarded `()` form. */
     onUnguarded?: () => void;
+    /** Saved helpers to run first; their exports become extra parameters of the script. */
+    helpers?: readonly HelperSource[];
   }
 ): Promise<ScriptOutcome> => {
   if (typeof code !== "string" || code.trim() === "") {
@@ -66,7 +71,24 @@ export const runScript = async (
   try {
     let factory: unknown;
     let args: unknown[] = [];
-    const forms = scope ? SCOPED_FORMS : [[]];
+    // With helpers, the unguarded `()` form is not tried: a script can't opt out of the guard.
+    let extraNames: string[] = [];
+    let extraValues: unknown[] = [];
+    if (scope?.helpers && scope.helpers.length > 0) {
+      const loaded = await evaluateHelpers(scope.helpers, evaluate, scope.figma, scope.relay);
+      if (!loaded.ok) return { ok: false, error: loaded.error };
+      extraNames = loaded.names;
+      extraValues = loaded.values;
+    }
+    const withHelpers = extraNames.length > 0 || (scope?.helpers?.length ?? 0) > 0;
+    const forms: ReadonlyArray<ReadonlyArray<string>> = !scope
+      ? [[]]
+      : withHelpers
+        ? [
+            ["figma", "relay", ...extraNames],
+            ["figma", ...extraNames],
+          ]
+        : SCOPED_FORMS;
     for (const [index, params] of forms.entries()) {
       try {
         factory = evaluate(`(async (${params.join(", ")}) => {\n${code}\n})`);
@@ -74,10 +96,20 @@ export const runScript = async (
         // Engines word a redeclared parameter differently (Figma: "invalid redefinition of
         // parameter name"), so retry on any SyntaxError; a real one fails every form.
         const last = index === forms.length - 1;
+        const syntax = (error as { name?: unknown } | null)?.name === "SyntaxError";
+        if (last && withHelpers && syntax && DECLARES_FIGMA.test(code)) {
+          return { ok: false, error: HELPERS_OWN_FIGMA };
+        }
         if (last || (error as { name?: unknown } | null)?.name !== "SyntaxError") throw error;
         continue;
       }
-      args = params.map((name) => scope![name]);
+      args = params.map((name) =>
+        name === "figma"
+          ? scope!.figma
+          : name === "relay"
+            ? scope!.relay
+            : extraValues[extraNames.indexOf(name)]
+      );
       if (scope && params.length === 0) {
         note = UNGUARDED_NOTE;
         scope.onUnguarded?.();

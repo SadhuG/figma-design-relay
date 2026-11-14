@@ -1429,7 +1429,38 @@ export const toolInputSchemas = {
       .describe(
         "With fonts: run the script even if some fail to load; the result then carries fontWarnings."
       ),
+    use: z
+      .array(z.string().regex(/^[a-z][a-z0-9-]{0,39}$/, "a helper name"))
+      .max(5)
+      .optional()
+      .describe(
+        "Names of saved helpers (script_helpers) to run first. Each helper's returned object keys become extra variables in the script. At most 5; they cannot export the same name, and the script can't declare its own `figma`."
+      ),
     requestKey: requestKeyField,
+    fileKey: fileKeyField,
+  }),
+
+  script_helpers: z.object({
+    action: z
+      .enum(["save", "list", "delete"])
+      .describe(
+        "save stores a helper in this file under `name`; list shows the saved helpers; delete removes one."
+      ),
+    name: z
+      .string()
+      .regex(
+        /^[a-z][a-z0-9-]{0,39}$/,
+        "name must be lower-case letters, digits and hyphens, starting with a letter, 40 characters at most"
+      )
+      .optional()
+      .describe("The helper's name (save and delete)."),
+    code: z
+      .string()
+      .max(50_000, "code must be at most 50000 characters")
+      .optional()
+      .describe(
+        "save only: the helper's JavaScript, run as an async function body with `figma` and `relay` in scope. It must return an object; the keys are the variables a run_script that lists the helper in `use` receives."
+      ),
     fileKey: fileKeyField,
   }),
 
@@ -1761,6 +1792,7 @@ const rpcToArgs: Record<
   remove_manual_keyframe_track: (nodeIds, params) => ({ ...params, nodeId: nodeIds?.[0] }),
   set_timeline_duration: (nodeIds, params) => ({ ...params, nodeId: nodeIds?.[0] }),
   run_script: (_nodeIds, params) => ({ ...params }),
+  script_helpers: (_nodeIds, params) => ({ ...params }),
   get_code_connect_map: (nodeIds, params) => ({ nodeIds, ...params }),
   get_context_for_code_connect: (nodeIds, params) => ({ ...params, nodeId: nodeIds?.[0] }),
   get_code_connect_suggestions: (nodeIds, params) => ({ nodeIds, ...params }),

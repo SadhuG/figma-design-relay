@@ -65,7 +65,7 @@ server/src/
   dashboard-http.ts guard, headers and file table for the status page
   election.ts   leader election
   schema.ts     Zod input schemas + the RPC validation layer
-  tools.ts      all 69 MCP tool registrations
+  tools.ts      all 70 MCP tool registrations
   fields.ts     the opt-in `fields` filter the JSON read tools apply to their replies
   content.ts    typed MCP content blocks (text + image) for tool results
   assets.ts     writes exported design assets inside the working directory
@@ -104,7 +104,9 @@ plugin/src/
   main/figjam-serializer.ts stickies, connectors (with endpoints), shapes, code blocks, tables
   main/diagram.ts           render_diagram's payload check, shape/cap mapping, placement,
                             connector attaching and label fonts
+  main/helpers-store.ts     script_helpers' save/list/delete (root plugin data) and run_script's `use`
   main/script-runner.ts     run_script; eval-direct.ts + script-result.ts beside it
+  main/helpers-store.ts     script_helpers' plugin-data store, helperParams, and run_script's `use`
   main/prototype.ts         get_prototype_connections / trace_prototype_flow, via PrototypeContext
   main/svg.ts               create_svg's placement and cleanup
   main/node-properties.ts   set_node_properties' preflight and apply, for batches
