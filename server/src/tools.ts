@@ -109,6 +109,7 @@ import {
 } from "./fields.js";
 import { VERSION } from "./version.js";
 import { versionSummary } from "./versions.js";
+import { stitchDocument } from "./paged-stitch.js";
 
 export const RUN_SCRIPT_DESCRIPTION = `Execute JavaScript against the Figma Plugin API in the connected file, narrower than Figma's own server: it runs in the plugin sandbox, is not atomic, and a cancel is cooperative. It is the escape hatch for what no dedicated tool does. Prefer a dedicated tool when one exists.
 
@@ -271,6 +272,39 @@ const nodeNames = (tree: SerializedNode): Record<string, string> => {
   return names;
 };
 
+/**
+ * Fits a paged part's text under MAX_CONTEXT_CHARS by dropping whole code blocks from the end,
+ * never slicing one, and naming the dropped layers so the agent can read each by id.
+ * @param sections - The text's sections; the code section is rewritten in place.
+ * @param code - Where the code section is, its heading text and its blocks, one per item.
+ * @param items - The part's items, in the blocks' order.
+ * @returns The joined text: under the cap, unless the other sections alone are over it.
+ */
+function dropTrailingBlocks(
+  sections: string[],
+  code: { at: number; head: string; blocks: string[] },
+  items: readonly PagedItem[]
+): string {
+  const cutLine = (kept: number): string => {
+    const cut = items.slice(kept).map((item) => `${item.node.name} (${item.node.id})`);
+    return `Cut from this part: ${cut.join(", ")}; read them with get_design_context nodeId <id>`;
+  };
+  const render = (kept: number): string => {
+    sections[code.at] = [code.head, ...code.blocks.slice(0, kept), cutLine(kept)].join("\n\n");
+    return sections.join("\n\n");
+  };
+  // Lengths are summed rather than re-joined for each count: everything but the kept blocks and
+  // the cut line is fixed.
+  const fixed = render(0).length - cutLine(0).length;
+  let kept = code.blocks.length - 1;
+  let blocksChars = code.blocks.slice(0, kept).reduce((sum, block) => sum + block.length + 2, 0);
+  while (kept > 0 && fixed + blocksChars + cutLine(kept).length > MAX_CONTEXT_CHARS) {
+    kept--;
+    blocksChars -= code.blocks[kept].length + 2;
+  }
+  return render(kept);
+}
+
 const tokenRow = (token: TokenUse): string =>
   `- \`${token.name}\` (${token.kind}, ${token.property}) — used by ${token.usedBy.length} node(s)`;
 
@@ -331,15 +365,17 @@ export function composeDesignContext(input: DesignContextInput): ContentBlock[] 
   const assetsById = Object.fromEntries(input.assets.map((asset) => [asset.nodeId, asset.file]));
   const codeOptions = { assets: assetsById, mappings: input.mappings };
   const intro = `## Reference code (${input.format})\n\nAdapt this to the target project's stack — it is a reference, not final code.`;
+  // A part's code is one block per item, kept apart so the guard below can drop whole blocks.
+  let partCode: { at: number; head: string; blocks: string[] } | undefined;
   if (input.part) {
     const blocks = input.part.nodes.map((item) => {
       const where = item.parentId === null ? "the root" : `child ${item.index} of ${item.parentId}`;
       const split = item.split ? "; split: its children follow as blocks of their own" : "";
       return `### ${item.node.name} (${item.node.id}) — ${where}${split}\n\n\`\`\`\n${generateCode(item.node as SerializedNode, input.format, codeOptions)}\n\`\`\``;
     });
-    sections.push(
-      `${intro}\n\nThis is one part of a design too large for one reply, cut on whole layers. Each block is a whole layer subtree, except a split one, whose children follow as blocks of their own.\n\n${blocks.join("\n\n")}`
-    );
+    const head = `${intro}\n\nThis is one part of a design too large for one reply, cut on whole layers. Each block is a whole layer subtree, except a split one, whose children follow as blocks of their own.`;
+    partCode = { at: sections.length, head, blocks };
+    sections.push([head, ...blocks].join("\n\n"));
   } else {
     sections.push(
       `${intro}\n\n\`\`\`\n${generateCode(input.tree, input.format, codeOptions)}\n\`\`\``
@@ -371,6 +407,10 @@ export function composeDesignContext(input: DesignContextInput): ContentBlock[] 
   }
 
   let text = sections.join("\n\n");
+  // A part is never cut mid-block (R8): drop whole trailing code blocks and name them instead.
+  if (text.length > MAX_CONTEXT_CHARS && partCode && input.part) {
+    text = dropTrailingBlocks(sections, partCode, input.part.nodes);
+  }
   if (text.length > MAX_CONTEXT_CHARS) {
     text = `${text.slice(0, MAX_CONTEXT_CHARS)}\n\n[truncated at ${MAX_CONTEXT_CHARS} characters — request a smaller node or a lower depth]`;
   }
@@ -461,19 +501,20 @@ export function registerTools(
 
   server.tool(
     "get_document",
-    "Get the current Figma page's layer tree, in parts once it passes 150,000 characters: such a reply has paged: true, a list of nodes that end on whole layers, and a cursor for the next part. Pass the cursor back unchanged to continue; the last part has none, and a cursor is refused once the document changes (read again from the start). To rebuild the tree, put each item's node at children[index] of the node whose id is parentId; a split node's children come as later items. A page that fits returns the tree as before. When multiple files are connected, specify fileKey.",
+    "Get the current Figma page's layer tree, in parts once it passes 150,000 characters: such a reply has paged: true, a list of nodes that end on whole layers, and a cursor for the next part. Pass the cursor back unchanged to continue; the last part has none, and a cursor is refused once the document changes (read again from the start). To rebuild the tree, put each item's node at children[index] of the node whose id is parentId; a split node's children come as later items. A page that fits returns the tree as before. With fields and no cursor, the relay joins up to 50 parts itself and returns the filtered whole tree. When multiple files are connected, specify fileKey.",
     toolInputSchemas.get_document.shape,
     async ({ fileKey, fields, cursor }): Promise<ToolResult> => {
-      return renderResponse(
-        () =>
-          node.sendWithParams(
-            "get_document",
-            undefined,
-            cursor === undefined ? undefined : { cursor },
-            fileKey
-          ),
-        fields
-      );
+      const send = (part?: string) =>
+        node.sendWithParams(
+          "get_document",
+          undefined,
+          part === undefined ? undefined : { cursor: part },
+          fileKey
+        );
+      // With fields and no cursor, the parts are joined first so the filter sees the whole tree
+      // and the reply keeps today's shape (R7). A cursor means the caller is paging itself.
+      const read = fields && cursor === undefined ? () => stitchDocument(send) : () => send(cursor);
+      return renderResponse(read, fields);
     }
   );
 

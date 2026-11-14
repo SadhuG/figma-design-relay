@@ -153,11 +153,15 @@ each node at `children[index]` of its parent, across every part, rebuilds the un
 `rootCount` beside these keys, and the server turns each part into code.
 
 The walk measures each finished node's serialized length as it goes and stops at the budget, so a
-part costs about one part's work, not the whole page's. A budgeted walk serializes at most
-`READ_WINDOW` (64) nodes at once. The cursor is base64 of `{ rootId, path, version, depth? }`;
-`version` is a per-page counter that moves on that page's `nodechange` (watched only once a cursor
-is handed out there, at most 16 pages) and after every editing request, so a stale cursor is refused
-with `the document changed since this cursor; read again from the start`.
+part costs about one part's work, not the whole page's. A budgeted walk serializes as many nodes at
+once as the budget left could hold at 150 characters each, between 64 and 1,000 (`readWindow`), so
+a page of about a thousand nodes runs as parallel as before. The cursor is base64 of
+`{ rootId, path, version, depth? }`; `version` is a per-page counter that moves on that page's
+`nodechange` (watched only once a cursor is handed out there, at most 16 pages) and after every
+editing request, so a stale cursor is refused with
+`the document changed since this cursor; read again from the start`. Editing a style or variable
+in Figma (not through the relay) fires no `nodechange`, so it does not make a cursor stale: later
+parts may then show the new style or variable names.
 
 ## Why the lookups are async
 

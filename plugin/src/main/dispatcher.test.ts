@@ -1907,11 +1907,12 @@ test("cancel_job while a helper is running ends the run cancelled, and the scrip
 });
 
 /** A current page too large for one reply: 400 frames of 20 rectangles. */
-const bigCurrentPage = () => {
+/** `id` must be new per test: the plugin keeps watching a page id once it handed out a cursor. */
+const bigCurrentPage = (id = "0:9") => {
   const handlers = new Set<() => void>();
   const rect = (id: string) => ({ id, name: `Rectangle ${id}`, type: "RECTANGLE", visible: true });
   const page: any = {
-    id: "0:9",
+    id,
     name: "Big",
     type: "PAGE",
     selection: [],
@@ -1999,6 +2000,61 @@ test("get_design_context over the budget pages the described root with its depth
     expect(second.data.nodes.length).toBeGreaterThan(0);
     const wrongTool = await dispatch("get_document", undefined, { cursor: first.data.cursor });
     expect(wrongTool.error).toContain("get_design_context");
+  } finally {
+    api.currentPage = previous;
+  }
+});
+
+test("a nodechange on the cursor's page refuses the cursor", async () => {
+  const previous = api.currentPage;
+  const { page, handlers } = bigCurrentPage("0:6");
+  api.currentPage = page;
+  nodes.set("0:6", page);
+  try {
+    const first = await dispatch("get_document");
+    expect(handlers.size).toBe(1);
+    // Someone edits a layer on that page in Figma.
+    for (const handler of handlers) handler();
+    const stale = await dispatch("get_document", undefined, { cursor: first.data.cursor });
+    expect(stale.error).toBe(
+      "Cursor refused: the document changed since this cursor; read again from the start."
+    );
+  } finally {
+    api.currentPage = previous;
+  }
+});
+
+test("a multi-selection over the shared budget, whose first root fits, sends that root whole", async () => {
+  const previous = api.currentPage;
+  const rect = (id: string) => ({ id, name: `Rectangle ${id}`, type: "RECTANGLE", visible: true });
+  const frameOf = (id: string) => ({
+    id,
+    name: `Frame ${id}`,
+    type: "FRAME",
+    visible: true,
+    children: Array.from({ length: 1000 }, (_, i) => rect(`${id}:${i}`)),
+  });
+  const selection = [frameOf("1:1"), frameOf("1:2")];
+  const page: any = {
+    id: "0:7",
+    name: "Two frames",
+    type: "PAGE",
+    selection,
+    children: selection,
+    on() {},
+    off() {},
+  };
+  for (const frame of selection) (frame as any).parent = page;
+  api.currentPage = page;
+  try {
+    const response = await dispatch("get_design_context", undefined, { depth: 3 });
+    expect(response.error).toBeUndefined();
+    expect(response.data).toMatchObject({ paged: true, rootId: "1:1", rootCount: 2 });
+    expect(response.data.cursor).toBeUndefined();
+    expect(response.data.nodes).toHaveLength(1);
+    expect(response.data.nodes[0]).toMatchObject({ parentId: null, index: 0 });
+    expect(response.data.nodes[0].split).toBeUndefined();
+    expect(response.data.nodes[0].node.children).toHaveLength(1000);
   } finally {
     api.currentPage = previous;
   }

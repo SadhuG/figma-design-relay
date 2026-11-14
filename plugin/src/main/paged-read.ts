@@ -27,35 +27,51 @@ export type PagedTool = "get_document" | "get_design_context";
 export interface ReadBudget {
   spent: number;
   limit: number;
-  /** Nodes being serialized now, at most READ_WINDOW (see `acquire`). */
+  /** Nodes being serialized now, at most `readWindow(budget)` (see `acquire`). */
   active?: number;
   /** Nodes waiting for a place in the window, first come first served. */
   queue?: (() => void)[];
 }
 
-/**
- * How many nodes a budgeted walk serializes at once. A parent starts all its children together,
- * so without a window every node of a wide page would be under way before the first leaf added
- * its length, and the walk would do almost all of a full read before it could stop. With one,
- * the walk stops within this many nodes of the budget, and lookups still overlap.
- */
-export const READ_WINDOW = 64;
+/** A node's serialized length, guessed low, for sizing the window from the budget left. */
+export const NODE_CHARS_GUESS = 150;
+/** The fewest nodes a budgeted walk serializes at once, however little budget is left. */
+export const MIN_READ_WINDOW = 64;
+/** The most nodes a budgeted walk serializes at once. */
+export const MAX_READ_WINDOW = 1000;
 
-/** Waits for a place in the budget's window. A place given back goes straight to the next waiter. */
+/**
+ * How many nodes a budgeted walk may serialize at once: as many as the budget left could still
+ * hold at NODE_CHARS_GUESS characters each, between MIN_READ_WINDOW and MAX_READ_WINDOW. A parent
+ * starts all its children together, so without a window every node of a wide page would be under
+ * way before the first leaf added its length, and the walk would do almost all of a full read
+ * before it could stop. Sized by the budget left, a page of about a thousand nodes or fewer runs
+ * as parallel as an unbudgeted read, and a big one stops close to the budget.
+ */
+export function readWindow(budget: ReadBudget): number {
+  const room = Math.floor((budget.limit - budget.spent) / NODE_CHARS_GUESS);
+  return Math.min(MAX_READ_WINDOW, Math.max(MIN_READ_WINDOW, room));
+}
+
+/** Waits for a place in the budget's window. */
 export async function acquire(budget: ReadBudget): Promise<void> {
   const active = budget.active ?? 0;
-  if (active < READ_WINDOW) {
+  if (active < readWindow(budget)) {
     budget.active = active + 1;
     return;
   }
+  // `release` counts this node in before it resumes.
   await new Promise<void>((resolve) => (budget.queue ??= []).push(resolve));
 }
 
-/** Gives a place back: to the first waiter if there is one. */
+/** Gives a place back, then lets in as many waiters as the window now has room for. */
 export function release(budget: ReadBudget): void {
-  const next = budget.queue?.shift();
-  if (next) next();
-  else budget.active = (budget.active ?? 1) - 1;
+  budget.active = Math.max(0, (budget.active ?? 1) - 1);
+  const queue = budget.queue;
+  while (queue && queue.length > 0 && budget.active < readWindow(budget)) {
+    budget.active++;
+    queue.shift()!();
+  }
 }
 
 /** Thrown by the serializer once a budgeted walk passes its limit. */
@@ -230,8 +246,15 @@ export class ReadVersions {
     if (entry) entry.version = ++this.seq;
   }
 
+  /**
+   * Finished editing requests, watched page or not. A first read captures it before its walk, so
+   * an edit to a page nobody watched yet still makes the cursor that read hands out stale.
+   */
+  edits = 0;
+
   /** A finished editing request: it may have changed any page. */
   editFinished(): void {
+    this.edits++;
     for (const entry of this.watched.values()) entry.version = ++this.seq;
   }
 }
@@ -432,13 +455,16 @@ export async function readFromStart<N extends PageableNode>(
 ): Promise<{ whole: SerializedNode } | PagedRead> {
   const page = cursors.pageOf(root);
   const before = page ? cursors.versions.current(page.id) : undefined;
+  const editsBefore = cursors.versions.edits;
   const { items, next } = await walkPages(root, undefined, { budget, maxDepth }, read);
   if (!next && items.length === 1 && !items[0].split) return { whole: items[0].node };
   let cursor: string | undefined;
   if (next) {
-    // A page edited during this walk hands out a cursor that is already stale.
+    // A page edited during this walk hands out a cursor that is already stale: a watched page's
+    // version moved, or a relay edit finished (an unwatched page has no version to move).
     const version = page ? cursors.versions.watch(page) : 0;
-    const changed = before !== undefined && before !== version;
+    const changed =
+      (before !== undefined && before !== version) || cursors.versions.edits !== editsBefore;
     cursor = encodeCursor({
       rootId: root.id,
       path: next,

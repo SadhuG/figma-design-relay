@@ -369,6 +369,11 @@ describe("paged reads", () => {
       btoa(JSON.stringify({ rootId: "0:1", path: [1.5], version: 1 })),
       btoa("not json"),
       42,
+      // Hostile: a path deeper than any tree, a string version, a negative depth, a huge text.
+      btoa(JSON.stringify({ rootId: "0:1", path: Array(257).fill(0), version: 1 })),
+      btoa(JSON.stringify({ rootId: "0:1", path: [1], version: "1001" })),
+      btoa(JSON.stringify({ rootId: "0:1", path: [1], version: 1, depth: -1 })),
+      "A".repeat(10_000),
     ]) {
       await expect(openCursor("get_document", bad, env.cursors)).rejects.toThrow(
         /Cursor refused: .*omit it to read from the start/
@@ -407,5 +412,119 @@ describe("paged reads", () => {
     expect(versions.current("a")).toBeUndefined();
     expect(b.handlers.size).toBe(1);
     expect(c.handlers.size).toBe(1);
+  });
+});
+
+describe("paged reads: edges", () => {
+  /** A page holding one rectangle whose name pads the whole read to `chars` characters. */
+  const pageOf = async (chars: number) => {
+    const probe = frame("0:1", [{ ...rect("1:1"), name: "" }], "PAGE");
+    const base = JSON.stringify(await serializeNode(probe as unknown as PageNode)).length;
+    return frame("0:1", [{ ...rect("1:1"), name: "n".repeat(chars - base) }], "PAGE");
+  };
+
+  test("a read of exactly 150,000 characters is whole; 150,001 is paged", async () => {
+    const exact = await pageOf(READ_PAGE_CHARS);
+    expect(JSON.stringify(await serializeNode(exact as unknown as PageNode)).length).toBe(
+      READ_PAGE_CHARS
+    );
+    const env = setup(exact);
+    const fits = await readFromStart("get_document", exact, undefined, env.read, env.cursors);
+    expect("whole" in fits).toBe(true);
+
+    const over = await pageOf(READ_PAGE_CHARS + 1);
+    const env2 = setup(over);
+    const paged = await readFromStart("get_document", over, undefined, env2.read, env2.cursors);
+    expect("whole" in paged).toBe(false);
+    expect((paged as PagedRead).nodes[0]).toMatchObject({ parentId: null, split: true });
+  });
+
+  test("an edit during the first walk of an unwatched page hands out a stale cursor", async () => {
+    const root = bigPage();
+    const env = setup(root);
+    let edited = false;
+    const editing = {
+      ...env.read,
+      serialize: async (node: FakeNode, at: { depth: number; maxDepth?: number; budget?: any }) => {
+        if (!edited) {
+          edited = true;
+          // A relay edit finishes while the page is still unwatched: no version moves.
+          env.versions.editFinished();
+        }
+        return env.read.serialize(node, at);
+      },
+    };
+    const first = (await readFromStart(
+      "get_document",
+      root,
+      undefined,
+      editing,
+      env.cursors
+    )) as PagedRead;
+    expect(first.cursor).toBeDefined();
+    await expect(openCursor("get_document", first.cursor!, env.cursors)).rejects.toThrow(
+      CURSOR_STALE
+    );
+  });
+
+  test("a page whose on() throws is still versioned: relay edits retire its cursors", async () => {
+    const root = bigPage();
+    const env = setup(root);
+    const deaf = {
+      id: root.id,
+      on: () => {
+        throw new Error("nodechange is not supported here");
+      },
+      off: () => {},
+    };
+    const cursors = { ...env.cursors, pageOf: () => deaf };
+    const first = (await readFromStart(
+      "get_document",
+      root,
+      undefined,
+      env.read,
+      cursors
+    )) as PagedRead;
+    const opened = await openCursor("get_document", first.cursor!, cursors);
+    const second = await continueRead(opened, env.read, cursors);
+    expect(second.nodes.length).toBeGreaterThan(0);
+    env.versions.editFinished();
+    await expect(openCursor("get_document", second.cursor!, cursors)).rejects.toThrow(CURSOR_STALE);
+  });
+
+  test("a small tree is serialized fully in parallel, as before paged reads", async () => {
+    const figma = (globalThis as Record<string, any>).figma;
+    const previous = figma.getStyleByIdAsync;
+    const pending: (() => void)[] = [];
+    let resolvedBeforeAllStarted = false;
+    const children = 300;
+    figma.getStyleByIdAsync = (id: string) =>
+      new Promise((resolve) => pending.push(() => resolve({ name: `style ${id}` })));
+    try {
+      const root = frame(
+        "0:1",
+        Array.from({ length: children }, (_, i) => ({ ...rect(`1:${i}`), fillStyleId: `S:${i}` })),
+        "PAGE"
+      );
+      const env = setup(root);
+      const read = readFromStart("get_document", root, undefined, env.read, env.cursors);
+      // Let every child that can start reach its style lookup.
+      for (let i = 0; i < 20 && pending.length < children; i++) {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      }
+      if (pending.length < children) resolvedBeforeAllStarted = true;
+      expect(pending.length).toBe(children);
+      while (pending.length > 0) pending.shift()!();
+      // Lookups resolved later (if any) are released as they appear.
+      const drain = setInterval(() => {
+        while (pending.length > 0) pending.shift()!();
+      }, 0);
+      const result = await read;
+      clearInterval(drain);
+      expect(resolvedBeforeAllStarted).toBe(false);
+      expect("whole" in result).toBe(true);
+    } finally {
+      figma.getStyleByIdAsync = previous;
+    }
   });
 });

@@ -165,12 +165,17 @@ and nothing is written.
   `More: call get_design_context again with cursor <c>`; the last part has no
   such line. Only the first part carries the screenshot. A cursor is refused
   once the document changes (any edit through the relay, or an edit on that
-  page in Figma): read again from the start. A design that fits answers exactly
-  as before.
+  page in Figma): read again from the start. Editing a style or variable in
+  Figma does not count as a change. A design that fits answers exactly as
+  before. Each block's code sees its subtree on its own, without its parent's
+  layout: place it inside the parent named in its heading.
 - **Characters.** The text block is capped at **200,000 characters**, as a last
-  guard. Beyond that it is cut and ends with
+  guard. An unpaged reply beyond that is cut and ends with
   `[truncated at 200000 characters — request a smaller node or a lower depth]`,
-  so a large frame degrades instead of failing. The image block is unaffected.
+  so a large frame degrades instead of failing. A part is never cut mid-block:
+  whole trailing blocks are dropped and named in a
+  `Cut from this part: …; read them with get_design_context nodeId <id>` line,
+  before the `More:` line. The image block is unaffected.
 - **Time.** The relay gives each plugin request 180 seconds. One call to this
   tool makes up to three: the serialization, the asset export (when `assetDir`
   is set), and the screenshot. A very large subtree with many assets can run
