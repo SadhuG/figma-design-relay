@@ -1290,6 +1290,49 @@ describe("job progress", () => {
     });
   });
 
+  test("a queued job's answers and progress note name the job it waits behind", async () => {
+    await withClock(async ({ fire }) => {
+      const { target, id, call } = await started();
+      target.send(
+        frame(id, {
+          queuePosition: 1,
+          waitingBehind: { jobId: "req-090000-1-abcd", tool: "run_script" },
+        })
+      );
+      await settled(target);
+      fire(WAIT_LIMIT_MS);
+      const data = (await call).data as { state: string; message: string };
+      expect(data.state).toBe("queued");
+      expect(data.message).toContain("behind job req-090000-1-abcd (run_script), position 1");
+      const got = (await leader.getBridge().handleLocal("get_job", { jobId: id })).data as {
+        message: string;
+        progress: { note?: string; waitingBehind?: unknown };
+      };
+      expect(got.message).toContain(
+        "Waiting in Figma behind job req-090000-1-abcd (run_script), position 1"
+      );
+      expect(got.progress.note).toBe("Waiting behind job req-090000-1-abcd (run_script).");
+      // Once it starts, the queue fields and the queue note go.
+      target.send(frame(id, { queuePosition: 0 }));
+      await settled(target);
+      const job = leader.getBridge().jobs.get(id)!;
+      expect(job.state).toBe("running");
+      expect(job.progress?.note).toBeUndefined();
+      expect(job.progress?.waitingBehind).toBeUndefined();
+    });
+  });
+
+  test("a malformed waitingBehind is dropped", async () => {
+    await withClock(async () => {
+      const { target, id } = await started();
+      target.send(frame(id, { queuePosition: 1, waitingBehind: { jobId: 7, tool: "x" } }));
+      await settled(target);
+      const job = leader.getBridge().jobs.get(id)!;
+      expect(job.state).toBe("queued");
+      expect(job.progress?.waitingBehind).toBeUndefined();
+    });
+  });
+
   test("a removed queued job's Cancelled before it started answer settles it cancelled", async () => {
     await withClock(async ({ fire }) => {
       const { target, id, call } = await started();

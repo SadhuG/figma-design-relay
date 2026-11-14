@@ -9,6 +9,36 @@ function gate() {
   return { promise, open };
 }
 
+/** Timers the test fires by hand, and a clock it moves. */
+function fakeTimers() {
+  let clock = 0;
+  const pending = new Map<number, { fn: () => void; at: number }>();
+  let next = 1;
+  return {
+    timers: {
+      set: (fn: () => void, ms: number) => {
+        pending.set(next, { fn, at: clock + ms });
+        return next++;
+      },
+      clear: (handle: unknown) => void pending.delete(handle as number),
+      now: () => clock,
+    },
+    /** Moves the clock and fires every timer now due. */
+    advance(ms: number) {
+      clock += ms;
+      for (const [id, t] of [...pending]) {
+        if (t.at <= clock) {
+          pending.delete(id);
+          t.fn();
+        }
+      }
+    },
+    get count() {
+      return pending.size;
+    },
+  };
+}
+
 describe("EditQueue", () => {
   test("two editing tasks that await between writes do not interleave", async () => {
     const queue = new EditQueue(() => {});
@@ -123,36 +153,6 @@ describe("EditQueue", () => {
   });
 
   describe("an untracked call's wait budget", () => {
-    /** Timers the test fires by hand, and a clock it moves. */
-    function fakeTimers() {
-      let clock = 0;
-      const pending = new Map<number, { fn: () => void; at: number }>();
-      let next = 1;
-      return {
-        timers: {
-          set: (fn: () => void, ms: number) => {
-            pending.set(next, { fn, at: clock + ms });
-            return next++;
-          },
-          clear: (handle: unknown) => void pending.delete(handle as number),
-          now: () => clock,
-        },
-        /** Moves the clock and fires every timer now due. */
-        advance(ms: number) {
-          clock += ms;
-          for (const [id, t] of [...pending]) {
-            if (t.at <= clock) {
-              pending.delete(id);
-              t.fn();
-            }
-          }
-        },
-        get count() {
-          return pending.size;
-        },
-      };
-    }
-
     test("an untracked edit stuck behind a long job is rejected before the relay times out, and never runs", async () => {
       const fake = fakeTimers();
       const reports: Array<[string, number]> = [];
@@ -235,5 +235,99 @@ describe("EditQueue", () => {
     g.open();
     await a;
     expect(await b).toBe("ok");
+  });
+  describe("a hung, cancelled job", () => {
+    test("releases the queue 10 s after the cancel, and its late end starts nothing", async () => {
+      const fake = fakeTimers();
+      const queue = new EditQueue(() => {}, fake.timers);
+      const hung = gate();
+      let hungRejected = "";
+      const a = queue
+        .run("a", "run_script", () => hung.promise.then(() => Promise.reject(new Error("late"))))
+        .catch((e: Error) => (hungRejected = e.message));
+      const started: string[] = [];
+      const b = queue.run("b", "run_script", async () => void started.push("b"));
+      const g = gate();
+      const c = queue.run("c", "create_frame", async () => {
+        started.push("c");
+        await g.promise;
+      });
+      queue.cancelRequested("a");
+      fake.advance(9_999);
+      await tick();
+      expect(started).toEqual([]);
+      fake.advance(1);
+      await b;
+      await tick();
+      expect(started).toEqual(["b", "c"]);
+      // The hung task ends at last (with an error) while c runs: nothing else starts.
+      const d = queue.run("d", "create_frame", async () => void started.push("d"));
+      hung.open();
+      await a;
+      await tick();
+      expect(hungRejected).toBe("late");
+      expect(started).toEqual(["b", "c"]);
+      g.open();
+      await c;
+      await d;
+      expect(started).toEqual(["b", "c", "d"]);
+    });
+
+    test("a cancelled job that finishes normally doesn't release the queue twice", async () => {
+      const fake = fakeTimers();
+      const queue = new EditQueue(() => {}, fake.timers);
+      const a = gate();
+      const job = queue.run("a", "run_script", () => a.promise);
+      const started: string[] = [];
+      const b = gate();
+      const second = queue.run("b", "create_frame", async () => {
+        started.push("b");
+        await b.promise;
+      });
+      const third = queue.run("c", "create_frame", async () => void started.push("c"));
+      queue.cancelRequested("a");
+      queue.cancelRequested("a"); // asked twice: one timer
+      expect(fake.count).toBe(1);
+      a.open();
+      await job;
+      await tick();
+      expect(started).toEqual(["b"]);
+      expect(fake.count).toBe(0);
+      fake.advance(60_000);
+      await tick();
+      expect(started).toEqual(["b"]);
+      b.open();
+      await second;
+      await third;
+      expect(started).toEqual(["b", "c"]);
+    });
+
+    test("a cancel for a waiting or unknown task sets no timer", () => {
+      const fake = fakeTimers();
+      const queue = new EditQueue(() => {}, fake.timers);
+      void queue.run("a", "run_script", () => new Promise(() => {}));
+      void queue.run("b", "run_script", async () => {}).catch(() => {});
+      queue.cancelRequested("b");
+      queue.cancelRequested("zzz");
+      expect(fake.count).toBe(0);
+    });
+  });
+
+  test("waiting tasks hear the task they wait behind", async () => {
+    const reports: Array<[string, number, string | undefined]> = [];
+    const queue = new EditQueue((id, n, behind) => reports.push([id, n, behind?.requestId]));
+    const g = gate();
+    const a = queue.run("a", "run_script", () => g.promise);
+    const b = queue.run("b", "run_script", async () => {});
+    const c = queue.run("c", "run_script", async () => {});
+    g.open();
+    await Promise.all([a, b, c]);
+    expect(reports).toEqual([
+      ["b", 1, "a"],
+      ["c", 2, "a"],
+      ["b", 0, undefined],
+      ["c", 1, "b"],
+      ["c", 0, undefined],
+    ]);
   });
 });

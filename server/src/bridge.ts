@@ -190,6 +190,24 @@ const FINISHED_STATES: ReadonlySet<string> = new Set([
   "expired",
 ]);
 
+/** Where a queued job stands: the job it waits behind, when the plugin named it, and its place. */
+function queuedLine(job: JobRecord | undefined): string {
+  const behind = job?.progress?.waitingBehind;
+  const where = behind
+    ? `behind job ${behind.jobId} (${behind.tool})`
+    : "behind other editing calls";
+  return `${where}, position ${job?.progress?.queuePosition ?? "?"}`;
+}
+
+/** The answer text of a job still in Figma: queued (naming what it waits behind) or running. */
+function stillInFigma(jobId: string, job: JobRecord | undefined): string {
+  const where =
+    job?.state === "queued"
+      ? `Waiting in Figma as job ${jobId}, ${queuedLine(job)}.`
+      : `Still running in Figma as job ${jobId}.`;
+  return `${where} Call get_job with this jobId before changing these layers or re-running.`;
+}
+
 /** Wrap a stored answer so the caller can tell it from a fresh run. */
 function markDuplicate(data: unknown): Record<string, unknown> {
   return data && typeof data === "object" && !Array.isArray(data)
@@ -221,7 +239,7 @@ This was a duplicate call: requestKey "${job.requestKey}" matched job ${job.jobI
       ...(job.state === "queued" ? { queuePosition: job.progress?.queuePosition } : {}),
       jobId: job.jobId,
       elapsedMs: Date.now() - (job.startedAt ?? job.createdAt),
-      message: `Still running in Figma as job ${job.jobId}. Call get_job with this jobId before changing these layers or re-running.`,
+      message: stillInFigma(job.jobId, job),
       ...(job.cancelRequested ? { cancelRequested: true } : {}),
       duplicate: true,
     },
@@ -492,6 +510,7 @@ export class Bridge {
       ...(finite(p.queuePosition) && p.queuePosition >= 0
         ? { queuePosition: Math.floor(p.queuePosition) }
         : {}),
+      ...waitingBehind(p.waitingBehind),
     };
     if (Object.keys(update).length === 0) return;
     const wasQueued = this.jobs.get(jobId)?.state === "queued";
@@ -736,7 +755,7 @@ export class Bridge {
       record.state === "running" || record.state === "stalled" || record.state === "queued"
         ? {
             elapsedMs: Date.now() - (record.startedAt ?? record.createdAt),
-            message: `${record.state === "queued" ? `Waiting in Figma behind other editing calls (position ${record.progress?.queuePosition ?? "?"})` : "Still running in Figma"}${record.state === "stalled" ? " (no progress reported for 2 minutes; this is not a failure)" : ""}.${record.cancelRequested ? ` ${CANCEL_REQUESTED_LINE}` : ""} Do not re-run it; call get_job again with this jobId.`,
+            message: `${record.state === "queued" ? `Waiting in Figma ${queuedLine(record)}` : "Still running in Figma"}${record.state === "stalled" ? " (no progress reported for 2 minutes; this is not a failure)" : ""}.${record.cancelRequested ? ` ${CANCEL_REQUESTED_LINE}` : ""} Do not re-run it; call get_job again with this jobId.`,
           }
         : {};
     return {
@@ -1085,7 +1104,7 @@ ${notice}`);
             })(),
             jobId: requestId,
             elapsedMs: Date.now() - startedAt,
-            message: `Still running in Figma as job ${requestId}. Call get_job with this jobId before changing these layers or re-running.`,
+            message: stillInFigma(requestId, this.jobs.get(requestId)),
             ...(this.jobs.get(requestId)?.cancelRequested ? { cancelRequested: true } : {}),
           },
         });
@@ -1224,6 +1243,14 @@ function ceilingReason(startedAt: number, lastProgressAt: number | undefined): s
     return `${ran} reached the 60-minute limit, which progress cannot extend. ${inspect}`;
   }
   return `${ran} stopped reporting progress (none for 2 minutes after the 15-minute limit). ${inspect}`;
+}
+
+/** A progress frame's `waitingBehind`, kept only as two short strings. */
+function waitingBehind(value: unknown): { waitingBehind?: { jobId: string; tool: string } } {
+  const v = value as { jobId?: unknown; tool?: unknown } | null | undefined;
+  if (!v || typeof v !== "object") return {};
+  if (typeof v.jobId !== "string" || typeof v.tool !== "string") return {};
+  return { waitingBehind: { jobId: v.jobId.slice(0, 80), tool: v.tool.slice(0, 80) } };
 }
 
 /** What an older plugin answers for a tool it does not know. */

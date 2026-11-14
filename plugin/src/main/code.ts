@@ -557,9 +557,18 @@ const styleConnector = async (
 const pluginJobs = new PluginJobs();
 
 /** Editing calls to this file run one at a time; a tracked one tells the relay its place in line. */
-const editQueue = new EditQueue((requestId, queuePosition) => {
+const editQueue = new EditQueue((requestId, queuePosition, behind) => {
   if (!pluginJobs.setQueuePosition(requestId, queuePosition)) return;
-  figma.ui.postMessage({ type: "job-progress", jobId: requestId, progress: { queuePosition } });
+  // A waiting job names the one it waits behind, so the relay's answer can say so.
+  const waitingBehind =
+    queuePosition > 0 && behind
+      ? { waitingBehind: { jobId: behind.requestId, tool: behind.type } }
+      : {};
+  figma.ui.postMessage({
+    type: "job-progress",
+    jobId: requestId,
+    progress: { queuePosition, ...waitingBehind },
+  });
   // The panel's running list feeds its hello after a reconnect: keep each job's place current.
   sendStatus();
 });
@@ -594,7 +603,8 @@ const withChangeRecord = async (
     response = await run();
   } finally {
     stopFollowing();
-    activeTracker = undefined;
+    // A hung job the queue moved on from may end while the next job's tracker is active.
+    if (activeTracker === tracker) activeTracker = undefined;
   }
   try {
     return attachChanges(response, await tracker.finish());
@@ -2662,10 +2672,14 @@ const handleRequest = async (
                 message: "Removed from the queue before it started. Nothing was changed.",
               }
             : undefined;
+        const answer = removed ?? cancelJob(pluginJobs, jobId);
+        // A running script that ignores the cancel (stuck before its next figma call) must not
+        // hold the file's queue: 10 s on, the next editing call starts anyway.
+        if (!removed && answer.outcome === "cancelled") editQueue.cancelRequested(answer.jobId);
         return {
           type: request.type,
           requestId: request.requestId,
-          data: removed ?? cancelJob(pluginJobs, jobId),
+          data: answer,
         };
       }
       case "whoami":

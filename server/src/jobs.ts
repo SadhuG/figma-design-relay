@@ -10,6 +10,13 @@ export interface JobProgress {
   percent?: number;
   note?: string;
   queuePosition?: number;
+  /** While queued: the running job (or untracked call) this one waits behind. */
+  waitingBehind?: { jobId: string; tool: string };
+}
+
+/** The progress note a queued job carries: the job it waits behind. */
+export function queueNote(behind: { jobId: string; tool: string }): string {
+  return `Waiting behind job ${behind.jobId} (${behind.tool}).`;
 }
 
 export interface JobRecord {
@@ -205,8 +212,10 @@ export class JobStore {
     record.lastProgressAt = this.now();
     // Waiting behind another editing call reads `queued` (never stalled); position 0 means it
     // began, and so does any work reported (a missed position 0 must not leave it queued).
-    if (typeof p.queuePosition === "number" && p.queuePosition > 0) record.state = "queued";
-    else if (
+    if (typeof p.queuePosition === "number" && p.queuePosition > 0) {
+      record.state = "queued";
+      if (p.waitingBehind) record.progress.note = queueNote(p.waitingBehind);
+    } else if (
       record.state === "queued" &&
       (p.queuePosition === 0 || p.done !== undefined || p.percent !== undefined)
     ) {
@@ -218,6 +227,13 @@ export class JobStore {
   private begin(record: JobRecord): void {
     record.state = "running";
     record.ranFrom = this.now();
+    const progress = record.progress;
+    if (!progress) return;
+    // Who it waited behind no longer applies.
+    if (progress.waitingBehind && progress.note === queueNote(progress.waitingBehind)) {
+      delete progress.note;
+    }
+    delete progress.waitingBehind;
   }
 
   /** Records a confirmed cancel. The job keeps running until its answer arrives. */
