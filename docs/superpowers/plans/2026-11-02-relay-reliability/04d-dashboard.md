@@ -177,6 +177,25 @@ From the [spec](../../specs/2026-11-02-relay-reliability-requirements.md):
     - **Plan limits:** a real Starter-plan `addMode` refusal matches and its hint reads well;
       `whoami` keeps the limit after a relaunch and another file doesn't show it; a tracked
       `run_script` answered `running` and then refused on modes shows the hint in `get_job`.
+  - From 4c's final review:
+    - **Serializer:** `/html-to-figma.js` loads by script tag and by `addScriptTag` on a
+      localhost page, on a public HTTPS site (Chrome's local-network rules may block it; then
+      document `addScriptTag({ path })`), and on a page whose CSP restricts scripts or styles.
+    - **Fixture import:** weights match installed fonts; stacking matches the page; polygon and
+      `currentColor` colours; the `::before` box sits where the browser draws it; `skipped` and
+      `notes` arrive in the direct answer and through `get_job`.
+    - **Images:** data URL, workspace file, `file:` url, a web address, a private address
+      (refused with a note); one over 4096 px is shrunk; WebP, SVG and AVIF `<img>`.
+    - **Size:** about 40 MB of images on the leader and through a follower: plugin memory,
+      message passing, and load time against the 170 s `running` answer; an 80 MB layers file.
+    - **Text:** a CJK page through a follower; single-style text widths; the wrapped
+      mixed-inline paragraph.
+    - **Limits:** a tree near 500 levels deep imports; 501 is refused.
+    - **Mixed versions:** an older plugin with the new relay (no crash, no report); upstream JSON
+      (the no-serializer note).
+    - **Retries:** the same `requestKey` while an image fails now and then returns the first job.
+    - **Export:** time on a big page with many pseudo-elements; the page is unchanged afterwards
+      apart from `<use>`.
 - [ ] **Step 2: Run `finish-task`.** Bump to 0.15.0 and land it as in release 1. Mark 4a–4d done
       in the overview.
 
