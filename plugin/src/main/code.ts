@@ -1883,7 +1883,7 @@ const handleRequest = async (
           node.cornerRadius = params.cornerRadius;
         }
 
-        await appendToParentIfProvided(node, params.parentId);
+        if (parent) parent.appendChild(node);
         positionNode(node, params.x, params.y);
 
         return {
