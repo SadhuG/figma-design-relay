@@ -1847,6 +1847,9 @@ const handleRequest = async (
 
         const image = await getImage();
         const imageSize = knownSize ?? (await retryTransient(() => image.getSizeAsync())).value;
+        // Find the parent first: a bad one then leaves no stray rectangle (and a resend no second).
+        const parent =
+          typeof params.parentId === "string" ? await getParentNodeById(params.parentId) : null;
         const node = figma.createRectangle();
 
         if (typeof params.name === "string") {

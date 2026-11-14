@@ -1842,6 +1842,22 @@ test("create_image with imageHash and targetNodeId fills the target and answers 
   expect(target.fills).toEqual([{ type: "IMAGE", imageHash: "abc", scaleMode: "FILL" }]);
 });
 
+test("create_image with a bad parent creates no rectangle", async () => {
+  nodes.set("9:9", null);
+  let rectangles = 0;
+  stub("getImageByHash", (hash: string) => ({
+    hash,
+    getSizeAsync: async () => ({ width: 10, height: 10 }),
+  }));
+  stub("createRectangle", () => {
+    rectangles += 1;
+    return { id: "5:1", type: "RECTANGLE", resize() {}, fills: [] };
+  });
+  const response = await dispatch("create_image", undefined, { imageHash: "abc", parentId: "9:9" });
+  expect(response.error).toMatch(/9:9/);
+  expect(rectangles).toBe(0);
+});
+
 test("create_image with an unknown hash asks for the bytes", async () => {
   nodes.set("7:1", { id: "7:1", type: "RECTANGLE", name: "Hero", fills: [] });
   stub("getImageByHash", () => null);
