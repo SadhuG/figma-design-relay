@@ -1,4 +1,13 @@
-import { afterAll, afterEach, beforeAll, expect, spyOn, test } from "bun:test";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  spyOn,
+  test,
+} from "bun:test";
 
 const previousFigma = globalThis.figma;
 const previousHtml = (globalThis as any).__html__;
@@ -2416,4 +2425,127 @@ test("a run_script refused with 'Limited to 1 modes only' teaches whoami the lim
     learnedAt: expect.any(String),
   });
   expect(Number.isNaN(Date.parse(answer.data.limits.learnedAt))).toBe(false);
+});
+
+describe("import_html_layers", () => {
+  /** Every frame the import created, the wrapper first; each logs the keys assigned to it. */
+  let frames: any[];
+  const makeFrame = () => {
+    const frame: any = {
+      id: `30:${frames.length + 1}`,
+      name: "",
+      type: "FRAME",
+      x: 0,
+      y: 0,
+      width: 100,
+      height: 100,
+      fills: [],
+      children: [] as any[],
+      parent: { id: "0:1" },
+      assigned: [] as string[],
+      resize(w: number, h: number) {
+        frame.width = w;
+        frame.height = h;
+      },
+      appendChild(child: any) {
+        frame.children.push(child);
+        child.parent = frame;
+      },
+      getSharedPluginData: () => "",
+      setSharedPluginData() {},
+    };
+    frames.push(frame);
+    return new Proxy(frame, {
+      set(target, key, value) {
+        if (typeof key === "string") target.assigned.push(key);
+        target[key] = value;
+        return true;
+      },
+    });
+  };
+  const uploads: number[][] = [];
+  beforeEach(() => {
+    frames = [];
+    uploads.length = 0;
+    stub("createFrame", makeFrame);
+    stub("base64Decode", (base64: string) => new Uint8Array(Buffer.from(base64, "base64")));
+    stub("createImage", (bytes: Uint8Array) => {
+      uploads.push([...bytes]);
+      return { hash: `hash-${bytes[0]}` };
+    });
+  });
+
+  const layers = () => ({
+    type: "FRAME",
+    x: 0,
+    y: 0,
+    width: 200,
+    height: 120,
+    relaySerializer: 1,
+    relaySkipped: { gradient: 2 },
+    relayImages: { i0: Buffer.from([7, 8]).toString("base64") },
+    fills: [{ type: "IMAGE", scaleMode: "FILL", imageHash: null, relayImageRef: "i0" }],
+    children: [
+      {
+        type: "FRAME",
+        x: 10,
+        y: 10,
+        width: 20,
+        height: 20,
+        // A ref missing from the table: Figma's half drops the fill and counts it.
+        fills: [{ type: "IMAGE", scaleMode: "FILL", imageHash: null, relayImageRef: "i9" }],
+      },
+    ],
+  });
+
+  test("renders the tree, keeps relay keys off nodes and merges the report", async () => {
+    const response = await dispatch("import_html_layers", undefined, {
+      layers: layers(),
+      name: "Page",
+      x: 40,
+      y: 50,
+      relayReport: {
+        skipped: { "image-not-loaded": 1 },
+        notes: ["Image not loaded (https://a.example/x.png): offline"],
+      },
+    });
+    expect(response.error).toBeUndefined();
+    const [wrapper, root, child] = frames;
+    // The result's shape: today's fields (with the job's `changes`) plus skipped and notes.
+    expect(response.data).toEqual({
+      changes: expect.objectContaining({ created: expect.any(Array) }),
+      nodeId: wrapper.id,
+      nodeName: "Page",
+      parentId: "0:1",
+      x: 40,
+      y: 50,
+      width: 200,
+      height: 120,
+      layerCount: 2,
+      expectedLayerCount: 2,
+      skipped: [
+        { feature: "gradient", count: 2 },
+        { feature: "image-not-loaded", count: 2 },
+      ],
+      notes: ["Image not loaded (https://a.example/x.png): offline"],
+    });
+    // The relay's keys never reach a node, and its image went up once, as bytes.
+    for (const frame of frames) {
+      expect(frame.assigned.filter((key: string) => key.startsWith("relay"))).toEqual([]);
+    }
+    expect(uploads).toEqual([[7, 8]]);
+    expect(root.fills).toEqual([{ type: "IMAGE", scaleMode: "FILL", imageHash: "hash-7" }]);
+    expect(child.fills).toEqual([]);
+    expect(wrapper.children).toEqual([expect.objectContaining({ id: root.id })]);
+  });
+
+  test("a tree nested too deeply is refused before the wrapper is created", async () => {
+    let deep: Record<string, unknown> = { type: "FRAME", x: 0, y: 0, width: 1, height: 1 };
+    for (let i = 0; i < 501; i++) {
+      deep = { type: "FRAME", x: 0, y: 0, width: 1, height: 1, children: [deep] };
+    }
+    const response = await dispatch("import_html_layers", undefined, { layers: deep });
+    expect(response.error).toContain("nested 501 levels deep");
+    expect(frames).toEqual([]);
+  });
 });
