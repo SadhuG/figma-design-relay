@@ -17,6 +17,39 @@ export function htmlLayerDepth(root: unknown): number {
   return deepest;
 }
 
+/** Largest layers file the relay reads: embedded images (data URLs) included. */
+export const MAX_LAYERS_FILE_BYTES = 80 * 1024 * 1024;
+/** Largest part of a layers file that is not image data URLs: the layers themselves. */
+export const MAX_LAYERS_DATA_BYTES = 16 * 1024 * 1024;
+
+/** How many characters of a layer tree are `data:` urls in IMAGE fills (embedded images). */
+export function imageDataUrlChars(root: unknown): number {
+  let total = 0;
+  for (const { layer } of walk(root)) {
+    if (!Array.isArray(layer.fills)) continue;
+    for (const fill of layer.fills) {
+      if (!fill || typeof fill !== "object") continue;
+      const { type, url } = fill as Fill;
+      if (type === "IMAGE" && typeof url === "string" && /^data:/i.test(url)) total += url.length;
+    }
+  }
+  return total;
+}
+
+/** Megabytes to one decimal, rounded up so a size just over a limit never reads as the limit. */
+const megabytes = (bytes: number) => `${Math.ceil((bytes / (1024 * 1024)) * 10) / 10} MB`;
+
+const NARROWER =
+  "Nothing was imported. Export a narrower part of the page, e.g. htmlFigma.htmlToFigmaAsync('#main')";
+
+/** The refusal for a layers file over 80 MB, made before it is read. */
+export const layersFileRefusal = (bytes: number) =>
+  `The layers file is ${megabytes(bytes)}; the relay accepts layers files up to ${megabytes(MAX_LAYERS_FILE_BYTES)}, embedded images included. ${NARROWER}, or export with htmlFigma.htmlToFigmaAsync('body', { inlineImages: false }), which keeps image web addresses for the relay to load itself instead of embedding them.`;
+
+/** The refusal for a layers file whose non-image part is over 16 MB; images don't help here. */
+export const layersDataRefusal = (bytes: number, dataBytes: number) =>
+  `The layers file is ${megabytes(bytes)} and ${megabytes(dataBytes)} of it is not image data; the relay accepts ${megabytes(MAX_LAYERS_DATA_BYTES)} of layers besides embedded images. ${NARROWER}.`;
+
 /** The refusal for a tree nested past the limit; the plugin words its own the same way. */
 export const htmlDepthRefusal = (depth: number) =>
   `The layers are nested ${depth} levels deep; the relay imports at most ${MAX_HTML_LAYER_DEPTH}. Nothing was imported. Export a narrower part of the page, e.g. htmlFigma.htmlToFigmaAsync('#main'), and try again.`;

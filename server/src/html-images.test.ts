@@ -1,5 +1,5 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { mkdtemp, readFile, rm, truncate, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -416,6 +416,56 @@ test("a tree nested too deeply is refused before any image loads", async () => {
     })
   ).rejects.toThrow(/nested 501 levels deep; the relay imports at most 500/);
   expect(fetched).toBe(0);
+});
+
+describe("layers file size", () => {
+  const MB = 1024 * 1024;
+
+  test("a file over 16 MB loads when the rest is image data URLs", async () => {
+    // 20 MB of JSON, 19 MB of it one embedded image: what a same-origin hero image makes.
+    const payload = Buffer.alloc(Math.floor((19 * MB * 3) / 4), 7).toString("base64");
+    const layers = tree(imageFill(`data:image/png;base64,${payload}`));
+    (layers as any).name = "x".repeat(MB / 2);
+    await writeFile(path.join(root, "heavy.json"), JSON.stringify(layers));
+    const { layers: loaded, images } = await loadHtmlImport("heavy.json", root, deps());
+    expect(images.skipped).toEqual({});
+    expect(Object.keys(loaded.relayImages as object)).toHaveLength(1);
+  });
+
+  test("more than 16 MB that is not image data is refused, naming what to do", async () => {
+    const layers = { type: "FRAME", name: "x".repeat(17 * MB) };
+    await writeFile(path.join(root, "wordy.json"), JSON.stringify(layers));
+    const err = await loadHtmlImport("wordy.json", root, deps()).catch((e: Error) => e);
+    expect(err).toBeInstanceOf(Error);
+    expect((err as Error).message).toMatch(
+      /and 17.1 MB of it is not image data; the relay accepts 16 MB/
+    );
+    expect((err as Error).message).toContain("htmlToFigmaAsync('#main')");
+    expect((err as Error).message).toContain("Nothing was imported");
+  });
+
+  test("data URLs outside image fills count as layer data", async () => {
+    const layers = {
+      type: "FRAME",
+      name: `data:image/png;base64,${"A".repeat(17 * MB)}`,
+    };
+    await writeFile(path.join(root, "named.json"), JSON.stringify(layers));
+    await expect(loadHtmlImport("named.json", root, deps())).rejects.toThrow(
+      /not image data; the relay accepts 16 MB/
+    );
+  });
+
+  test("a file over 80 MB is refused before it is read", async () => {
+    const file = path.join(root, "huge.json");
+    await writeFile(file, "");
+    await truncate(file, 80 * MB + 1);
+    const err = await loadHtmlImport("huge.json", root, deps()).catch((e: Error) => e);
+    expect((err as Error).message).toMatch(
+      /is 80.1 MB; the relay accepts layers files up to 80 MB/
+    );
+    expect((err as Error).message).toContain("inlineImages: false");
+    expect((err as Error).message).toContain("htmlToFigmaAsync('#main')");
+  });
 });
 
 /** The fidelity fixture, exported in a real browser (plugin/src/html-figma/fixtures). */

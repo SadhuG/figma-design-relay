@@ -100,7 +100,12 @@ import { oversizeRefusal, prepareImage } from "./image-prepare.js";
 import {
   htmlDepthRefusal,
   htmlLayerDepth,
+  imageDataUrlChars,
+  layersDataRefusal,
+  layersFileRefusal,
   MAX_HTML_LAYER_DEPTH,
+  MAX_LAYERS_DATA_BYTES,
+  MAX_LAYERS_FILE_BYTES,
   resolveHtmlImages,
   type HtmlImageReport,
 } from "./html-images.js";
@@ -1954,16 +1959,10 @@ async function assertOutputPathFree(outputPath: string, label: string): Promise<
 }
 
 /**
- * Loads an image source as a base64 string from a URL, data URI, or local file.
- * @param source - Image source: URL, data URI, or local file path.
- * @param workspaceRoot - Root directory for resolving relative local paths.
- * @returns Base64-encoded image bytes.
- */
-const MAX_LAYERS_JSON_BYTES = 16 * 1024 * 1024;
-
-/**
  * Reads and parses an html-figma layer-tree JSON file from inside the
  * workspace root. Mirrors the local-path rules of loadImageSourceAsBase64.
+ * The file may be up to 80 MB, of which at most 16 MB may be anything but image data URLs:
+ * the serializer embeds same-origin images, and those count against the image budget instead.
  * @param source - JSON file path (absolute or relative to the workspace root).
  * @param workspaceRoot - The MCP server working directory.
  * @returns The parsed layer tree (root LayerNode).
@@ -1993,9 +1992,7 @@ async function loadLayersJson(
   if (!info.isFile()) {
     throw new Error(`Layers source is not a regular file: ${source}`);
   }
-  if (info.size > MAX_LAYERS_JSON_BYTES) {
-    throw new Error(`Layers JSON exceeds ${MAX_LAYERS_JSON_BYTES} bytes`);
-  }
+  if (info.size > MAX_LAYERS_FILE_BYTES) throw new Error(layersFileRefusal(info.size));
   const bytes = await readFile(resolvedPath);
   let parsed: unknown;
   try {
@@ -2009,6 +2006,10 @@ async function loadLayersJson(
     throw new Error(
       "Layers JSON must be an html-figma LayerNode tree (object with a `type` field)"
     );
+  }
+  const dataBytes = bytes.length - imageDataUrlChars(root);
+  if (dataBytes > MAX_LAYERS_DATA_BYTES) {
+    throw new Error(layersDataRefusal(bytes.length, dataBytes));
   }
   return root as Record<string, unknown>;
 }

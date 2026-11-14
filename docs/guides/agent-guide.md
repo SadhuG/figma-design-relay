@@ -205,7 +205,9 @@ import into real Figma is _pending the v0.15.0 live check_; items that depend on
    embeds the page's images when the page may fetch them (same origin, or allowed by CORS);
    the rest keep their address, and the relay loads them during the import.
 3. Save the result as a JSON file inside the working directory (the folder the agent session
-   started in). `source` is read relative to it, and the file may be up to 16 MB.
+   started in). `source` is read relative to it. The file may be up to 80 MB, of which at most
+   16 MB may be layers rather than embedded images; the serializer stops embedding once the
+   images reach 48 MB, and the rest keep their address for the relay to load.
 4. Call `import_html_layers` with `source`. Read `skipped` (what didn't come across, with counts)
    and `notes` (why an image didn't load). A `layerCount` below `expectedLayerCount` means some
    layers failed.
@@ -261,8 +263,11 @@ POST it to a small local server that writes the file. _still needed_
   covering both lines from the left edge, so in Figma it overlaps the run before it. Not listed
   in `skipped`. Flatten such paragraphs before exporting (one style per paragraph), or rebuild
   them in Figma as one text layer with mixed styles. _still needed_
-- **Size limits.** The JSON is capped at 16 MB, and trees nested more than 500 levels are
-  refused; export a narrower selector. Hide scrollbars and make sticky headers static before
+- **Size limits.** The JSON may be up to 80 MB, embedded images included, and at most 16 MB of
+  it may be anything else; trees nested more than 500 levels are refused. Export a narrower
+  selector, or pass `{ inlineImages: false }` so images keep their address and the relay loads
+  them itself (it can't load a private address such as a `localhost` dev server; those must be
+  embedded). Hide scrollbars and make sticky headers static before
   exporting. _still needed_
 - **Often simpler:** skip HTML and build the layout directly with `run_script` and a helper
   prelude (see _Building layouts_). It avoids every item above. _still needed_

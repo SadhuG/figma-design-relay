@@ -52,19 +52,33 @@ export interface InlineImageOptions {
   concurrency?: number;
   /** A larger image keeps its url (default 5 MB). */
   maxBytes?: number;
+  /**
+   * Image bytes inlined in all (default 48 MB, the relay's image budget for one import). Once
+   * the next image would pass it, inlining stops and the rest keep their urls, so the JSON stays
+   * under the relay's 80 MB file limit.
+   */
+  maxTotalBytes?: number;
 }
 
 export const INLINE_IMAGE_DEFAULTS: Required<InlineImageOptions> = {
   timeoutMs: 10_000,
   concurrency: 6,
   maxBytes: 5 * 1024 * 1024,
+  maxTotalBytes: 48 * 1024 * 1024,
 };
+
+/** The images inlined so far; `full` once one would have passed `maxTotalBytes`. */
+interface Budget {
+  used: number;
+  full: boolean;
+}
 
 /** Fetches one url as a data URL, or null on any failure, timeout or an over-size body. */
 async function loadOne(
   url: string,
   deps: InlineImageDeps,
-  { timeoutMs, maxBytes }: Required<InlineImageOptions>
+  { timeoutMs, maxBytes, maxTotalBytes }: Required<InlineImageOptions>,
+  budget: Budget
 ): Promise<string | null> {
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -83,8 +97,20 @@ async function loadOne(
       })(),
       timedOut,
     ]);
-    if (!blob || (typeof blob.size === "number" && blob.size > maxBytes)) return null;
-    return await deps.readAsDataURL(blob);
+    const size = blob && typeof blob.size === "number" ? blob.size : 0;
+    if (!blob || size > maxBytes || budget.full) return null;
+    if (budget.used + size > maxTotalBytes) {
+      budget.full = true;
+      return null;
+    }
+    // Reserved before the read, so images read at the same time can't pass the budget together.
+    budget.used += size;
+    try {
+      return await deps.readAsDataURL(blob);
+    } catch {
+      budget.used -= size;
+      return null;
+    }
   } catch {
     return null;
   } finally {
@@ -95,7 +121,8 @@ async function loadOne(
 /**
  * Replaces each inlinable IMAGE fill url in the tree with a data URL, fetching each url once,
  * a few at a time. A url whose fetch fails (network, CORS, not ok, timeout, over the size
- * limit, unreadable) is left as it was.
+ * limit, unreadable) is left as it was, and so is every url once the images inlined would pass
+ * `maxTotalBytes` (counted in `failed`): the relay loads those itself.
  */
 export async function inlineImages(
   root: LayerLike,
@@ -113,9 +140,10 @@ export async function inlineImages(
   const queue = [...byUrl.keys()];
   let inlined = 0;
   let failed = 0;
+  const budget: Budget = { used: 0, full: false };
   const worker = async () => {
     for (let url = queue.shift(); url !== undefined; url = queue.shift()) {
-      const dataUrl = await loadOne(url, deps, settings);
+      const dataUrl = budget.full ? null : await loadOne(url, deps, settings, budget);
       for (const fill of byUrl.get(url)!) {
         if (dataUrl) {
           fill.url = dataUrl;

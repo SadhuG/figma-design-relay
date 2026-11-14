@@ -156,6 +156,47 @@ describe("inlineImages bounds", () => {
   });
 });
 
+describe("inlineImages total budget", () => {
+  const MB = 1024 * 1024;
+  const images = (urls: string[]) => ({ type: "FRAME", fills: urls.map((u) => image(u)) });
+
+  test("stops inlining once the images would pass 48 MB in all; the rest keep their urls", async () => {
+    const fetched: string[] = [];
+    const read: string[] = [];
+    const deps: InlineImageDeps = {
+      async fetch(url) {
+        fetched.push(url);
+        return { ok: true, blob: async () => ({ size: 5 * MB, url }) as unknown as Blob };
+      },
+      async readAsDataURL(blob) {
+        read.push((blob as unknown as { url: string }).url);
+        return "data:image/png;base64,AAAA";
+      },
+    };
+    const urls = Array.from({ length: 12 }, (_, i) => `https://example.com/${i}.png`);
+    const root = images(urls);
+    // Nine 5 MB images make 45 MB; the tenth would pass 48 MB.
+    expect(await inlineImages(root, deps, { concurrency: 1 })).toEqual({ inlined: 9, failed: 3 });
+    expect(root.fills.slice(0, 9).every((f) => f.url === "data:image/png;base64,AAAA")).toBe(true);
+    expect(root.fills.slice(9).map((f) => f.url)).toEqual(urls.slice(9));
+    expect(read).toHaveLength(9);
+    // Once the budget is spent nothing more is downloaded.
+    expect(fetched).toHaveLength(10);
+  });
+
+  test("the budget can be lowered", async () => {
+    const deps: InlineImageDeps = {
+      fetch: async () => ({ ok: true, blob: async () => ({ size: 3 * MB }) as Blob }),
+      readAsDataURL: async () => "data:image/png;base64,AAAA",
+    };
+    const root = images(["/a.png", "/b.png"]);
+    expect(await inlineImages(root, deps, { maxTotalBytes: 4 * MB })).toEqual({
+      inlined: 1,
+      failed: 1,
+    });
+  });
+});
+
 describe("readAsDataURL", () => {
   test("resolves with the reader's result", async () => {
     class FakeReader {
