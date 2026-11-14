@@ -18,6 +18,25 @@ import {
 import type { FileJobsStatus, JobRecord } from "./jobs.js";
 import { randomBytes } from "node:crypto";
 import type { BridgeRequest, BridgeResponse, ConnectedFile, EditorType } from "./types.js";
+import { classifyError } from "./history.js";
+import type { ErrorKind } from "./history.js";
+
+/**
+ * Tag an error the relay made itself with its kind for the call history. A plugin's answer is
+ * never tagged: it counts as the plugin's, whatever its text says.
+ */
+function relayError<E extends Error>(err: E, kind: ErrorKind): E {
+  return Object.assign(err, { errorKind: kind });
+}
+
+/**
+ * The kind of an error the relay threw or rejected with: its tag, else (for an untagged error
+ * from the relay's own code, never a plugin's text) the kind its words name.
+ */
+function relayKind(err: Error): ErrorKind {
+  const tag = (err as Error & { errorKind?: unknown }).errorKind;
+  return typeof tag === "string" ? (tag as ErrorKind) : classifyError(err.message);
+}
 
 /** How long a request may wait for the plugin before the relay stops waiting. */
 export const REQUEST_TIMEOUT_MS = 180_000;
@@ -559,7 +578,7 @@ export class Bridge {
         clearTimeout(p.ceiling);
         this.pending.delete(id);
         // The outcome is unknown, so a tracked job reads `lost`, never `failed`.
-        p.reject(new Error(reason), "lost");
+        p.reject(relayError(new Error(reason), "not-connected"), "lost");
         // Its entry stays findable: the file's next socket may still deliver the answer.
         if (p.rescheduleCeiling) this.keepLost(id, p);
       }
@@ -665,18 +684,25 @@ export class Bridge {
       if (exact) return { entry: exact };
       const available = this.listConnectedFiles();
       const { file, notice, error } = matchFile(available, fileKey);
-      if (error) throw new Error(error);
+      // matchFile refuses only a relay- key whose document is not open.
+      if (error) throw relayError(new Error(error), "not-connected");
       const matched = file && this.connections.get(file.fileKey);
       if (matched) return { entry: matched, notice };
       const hint =
         available.length > 0
           ? ` Connected files: ${available.map((f) => `"${f.fileName}" (fileKey: ${f.fileKey})`).join(", ")}. Call list_files and pass one of these fileKeys.`
           : " No files are currently connected.";
-      throw new Error(`No plugin connected for fileKey "${fileKey}".${hint}`);
+      throw relayError(
+        new Error(`No plugin connected for fileKey "${fileKey}".${hint}`),
+        "not-connected"
+      );
     }
 
     if (this.connections.size === 0) {
-      throw new Error("No plugin connected. Open a Figma file and run the relay plugin.");
+      throw relayError(
+        new Error("No plugin connected. Open a Figma file and run the relay plugin."),
+        "not-connected"
+      );
     }
 
     if (this.connections.size === 1) {
@@ -684,8 +710,12 @@ export class Bridge {
     }
 
     const files = this.listConnectedFiles();
-    throw new Error(
-      `Multiple files connected. Specify a fileKey to choose which file to query. Connected files: ${files.map((f) => `"${f.fileName}" (fileKey: ${f.fileKey})`).join(", ")}. Use the list_files tool to see all connected files.`
+    // The caller must name the file: an input to fix, not a missing plugin.
+    throw relayError(
+      new Error(
+        `Multiple files connected. Specify a fileKey to choose which file to query. Connected files: ${files.map((f) => `"${f.fileName}" (fileKey: ${f.fileKey})`).join(", ")}. Use the list_files tool to see all connected files.`
+      ),
+      "validation"
     );
   }
 
@@ -965,7 +995,13 @@ export class Bridge {
       try {
         ({ entry, notice } = this.resolveConnection(fileKey));
       } catch (err) {
-        this.activity.start(requestType, origin, null)((err as Error).message);
+        this.activity.start(
+          requestType,
+          origin,
+          null
+        )((err as Error).message, {
+          errorKind: relayKind(err as Error),
+        });
         rejectCall(err);
         return;
       }
@@ -992,8 +1028,10 @@ ${notice}`,
             : {}),
         });
       };
-      const rejectLogged = (err: Error): void => {
-        finish(err.message);
+      // A rejection is always the relay's own error (a plugin's answer resolves), so its tag
+      // gives the kind.
+      const rejectLogged = (err: Error, kind: ErrorKind = relayKind(err)): void => {
+        finish(err.message, { errorKind: kind });
         if (!notice) return rejectCall(err);
         const withNotice = new Error(`${err.message}
 
@@ -1048,7 +1086,7 @@ ${notice}`);
       }
 
       if (conn.readyState !== WebSocket.OPEN) {
-        rejectLogged(new Error("Plugin not connected"));
+        rejectLogged(relayError(new Error("Plugin not connected"), "not-connected"));
         return;
       }
 
@@ -1117,6 +1155,8 @@ ${notice}`);
         resolveLogged(resp, { cancelled });
       };
       const reject = (err: Error, state?: "failed" | "lost"): void => {
+        // Read before a lost job's error is reworded below.
+        const kind = relayKind(err);
         if (tracked) {
           // A job lost with its socket may still be cancelled by its late answer.
           if (state !== "lost") this.cancelsSent.delete(requestId);
@@ -1129,11 +1169,11 @@ ${notice}`);
         }
         if (answered) {
           // A lost job is recorded as lost; its late answer, if any, is not recorded again.
-          finish.jobEnded(err.message);
+          finish.jobEnded(err.message, { errorKind: kind });
           return;
         }
         answered = true;
-        rejectLogged(err);
+        rejectLogged(err, kind);
       };
 
       const request: BridgeRequest = {
@@ -1157,10 +1197,13 @@ ${notice}`);
           this.pending.delete(requestId);
           // A cancel waits on the script's next await, not on a 3-minute call: say that.
           reject(
-            new Error(
-              requestType === "cancel_job"
-                ? CANCEL_BUSY_MESSAGE
-                : timeoutMessage(requestType, requestId)
+            relayError(
+              new Error(
+                requestType === "cancel_job"
+                  ? CANCEL_BUSY_MESSAGE
+                  : timeoutMessage(requestType, requestId)
+              ),
+              "timeout"
             )
           );
           return;
@@ -1251,7 +1294,9 @@ ${notice}`);
             CANCEL_TIMEOUT_MS
           ).catch(() => {});
           // Never reached the wait limit (cannot happen with these constants): still answer.
-          if (!answered) reject(new Error(timeoutMessage(requestType, requestId)));
+          if (!answered) {
+            reject(relayError(new Error(timeoutMessage(requestType, requestId)), "timeout"));
+          }
         };
         entryPending.ceiling = setTimeout(checkCeiling, HARD_CEILING_MS);
         entryPending.rescheduleCeiling = (ms) => {
@@ -1266,7 +1311,8 @@ ${notice}`);
           clearTimeout(timeout);
           clearTimeout(entryPending.ceiling);
           this.pending.delete(requestId);
-          reject(err);
+          // The socket would not take the request: it is closing or gone.
+          reject(relayError(err, "not-connected"));
         }
       });
     });
@@ -1291,7 +1337,7 @@ ${notice}`);
     for (const [id, { reject, timeout, ceiling }] of this.pending) {
       clearTimeout(timeout);
       clearTimeout(ceiling);
-      reject(new Error("Bridge closed"));
+      reject(relayError(new Error("Bridge closed"), "not-connected"));
     }
     this.pending.clear();
     for (const id of [...this.lostPending.keys()]) this.dropLost(id);

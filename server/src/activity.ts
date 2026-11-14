@@ -1,4 +1,3 @@
-import { classifyError } from "./history.js";
 import type { CallHistory, ErrorKind, HistoryInput } from "./history.js";
 
 /**
@@ -47,7 +46,7 @@ export function readInstance(header: string | string[] | undefined): string | nu
 
 /** How a call ended, beyond its error text, for the call history. */
 export interface FinishHow {
-  /** Overrides the kind read from the error text (an /rpc validation failure, a job ceiling). */
+  /** The kind of an error the relay made itself; without one, an error counts as the plugin's. */
   errorKind?: ErrorKind;
   /** A requestKey repeat answered from its first job. */
   duplicate?: boolean;
@@ -104,7 +103,9 @@ export class ActivityLog {
       const input: HistoryInput = { at: startedAt, tool, ms };
       if (flag) input[flag] = true;
       else if (how.cancelled) input.cancelled = true;
-      else if (error !== undefined) input.errorKind = how.errorKind ?? classifyError(error);
+      // Untagged errors are the plugin's: its text (a user script's, even) is never read for a
+      // kind. The relay tags the errors it makes itself.
+      else if (error !== undefined) input.errorKind = how.errorKind ?? "plugin";
       this.history.append(input);
     };
     const finish = ((error?: string, how: FinishHow = {}) => {

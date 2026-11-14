@@ -26,7 +26,7 @@ import {
 } from "./dashboard-http.js";
 import type { RelayStatus } from "./dashboard-http.js";
 import type { CallHistory } from "./history.js";
-import { validateRpc } from "./schema.js";
+import { rpcToolLabel, validateRpc } from "./schema.js";
 import { executeSaveScreenshots } from "./tools.js";
 import type { ExportFormat } from "./tools.js";
 import { LOOPBACK_HOST } from "./types.js";
@@ -222,9 +222,12 @@ export class Leader {
         const validation = validateRpc(rpcReq.tool, rpcReq.nodeIds, rpcReq.params);
         if (validation.error) {
           // Never reaches the bridge, so it is logged here: an agent's input mistake.
-          this.bridge.getActivity().start(rpcReq.tool, origin, null)(validation.error, {
-            errorKind: "validation",
-          });
+          this.bridge.getActivity().start(rpcToolLabel(rpcReq.tool), origin, null)(
+            validation.error,
+            {
+              errorKind: "validation",
+            }
+          );
           this.sendJSON(res, 400, { error: validation.error });
           return;
         }

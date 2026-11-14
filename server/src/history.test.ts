@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import {
   appendFileSync,
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   readdirSync,
@@ -12,7 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CANCEL_BUSY_MESSAGE, matchFile, timeoutMessage } from "./bridge.js";
 import { CallHistory, classifyError, defaultHistoryPath, WEEK_MS } from "./history.js";
-import { validateRpc } from "./schema.js";
+import { rpcToolLabel, validateRpc } from "./schema.js";
 
 let dir: string;
 beforeEach(() => {
@@ -171,6 +172,49 @@ describe("CallHistory", () => {
     expect(history.summary(0)[0].calls).toBe(2);
   });
 
+  test("the error clears after the next successful write", () => {
+    const blocker = join(dir, "blocker");
+    writeFileSync(blocker, "");
+    const history = new CallHistory(join(blocker, "history.jsonl"));
+    history.append({ at: 1, tool: "get_node", ms: 1 });
+    expect(history.lastError).toBeString();
+    // The folder can be made now: the next write lands and the error is gone.
+    rmSync(blocker);
+    history.append({ at: 2, tool: "get_node", ms: 2 });
+    expect(history.lastError).toBeUndefined();
+    expect(readFileSync(join(blocker, "history.jsonl"), "utf8")).toContain('"at":2');
+  });
+
+  test("a failed trim is retried on the next append", () => {
+    const path = join(dir, "history.jsonl");
+    // A folder where the trim's temp file goes: the rewrite fails, plain appends still work.
+    const temp = `${path}.${process.pid}.tmp`;
+    mkdirSync(temp);
+    const history = new CallHistory(path, { maxBytes: 2_000 });
+    for (let i = 0; i < 40; i++) history.append({ at: i, tool: "get_node", ms: i });
+    expect(history.lastError).toContain("history.jsonl");
+    // Nothing was trimmed on disk: every line is still there.
+    expect(lines(path)).toHaveLength(40);
+    expect(readFileSync(path).byteLength).toBeGreaterThan(2_000);
+
+    rmSync(temp, { recursive: true });
+    history.append({ at: 40, tool: "get_node", ms: 40 });
+    // The size counter still knew the real size, so this append trimmed the file.
+    expect(readFileSync(path).byteLength).toBeLessThanOrEqual(2_000);
+    expect(lines(path).at(-1)).toMatchObject({ at: 40 });
+    expect(history.lastError).toBeUndefined();
+    expect(new CallHistory(path).summary(0)[0].calls).toBe(history.summary(0)[0].calls);
+  });
+
+  test("tool names are capped at 64 characters; a non-string tool is unknown", () => {
+    const path = join(dir, "history.jsonl");
+    const history = new CallHistory(path);
+    history.append({ at: 1, tool: "x".repeat(10_000), ms: 1 });
+    history.append({ at: 2, tool: 42 as unknown as string, ms: 1 });
+    history.append({ at: 3, tool: "", ms: 1 });
+    expect(lines(path).map((e) => e.tool)).toEqual(["x".repeat(64), "unknown", "unknown"]);
+  });
+
   test("the default path is per relay port", () => {
     const home = join(dir, "home");
     expect(defaultHistoryPath(1994, home)).toBe(join(home, ".figma-design-relay", "history.jsonl"));
@@ -252,5 +296,16 @@ describe("classifyError", () => {
         "create_frame requires a Figma Design file, but the plugin is currently in FigJam. Open a design file."
       )
     ).toBe("plugin");
+  });
+});
+
+describe("rpcToolLabel", () => {
+  test("names a known tool, and nothing else", () => {
+    expect(rpcToolLabel("create_frame")).toBe("create_frame");
+    expect(rpcToolLabel("x".repeat(10_000))).toBe("unknown");
+    expect(rpcToolLabel(42)).toBe("unknown");
+    expect(rpcToolLabel(undefined)).toBe("unknown");
+    expect(rpcToolLabel("toString")).toBe("unknown");
+    expect(rpcToolLabel("__proto__")).toBe("unknown");
   });
 });

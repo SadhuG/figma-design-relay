@@ -90,7 +90,7 @@ describe("ActivityLog → call history", () => {
     ok("late");
     const failed = log.start("get_node", { kind: "local" }, null);
     c.advance(3);
-    failed("Plugin disconnected: Brand (relay-1)");
+    failed("Plugin disconnected: Brand (relay-1)", { errorKind: "not-connected" });
     log.start(
       "set_solid_fill",
       { kind: "follower", instance: "1" },
@@ -102,6 +102,23 @@ describe("ActivityLog → call history", () => {
       { at: 1_000, tool: "get_node", ms: 12 },
       { at: 1_012, tool: "get_node", ms: 3, errorKind: "not-connected" },
       { at: 1_015, tool: "set_solid_fill", ms: 0, errorKind: "validation" },
+    ]);
+  });
+
+  test("an error without a kind is the plugin's, whatever its text says", () => {
+    const { appended, log } = setup();
+    // A user script's own words must not pass for the relay's.
+    log.start("run_script", { kind: "local" }, null)("Invalid fill");
+    log.start("run_script", { kind: "local" }, null)("Font load timed out");
+    log.start("run_script", { kind: "local" }, null)("Plugin disconnected, said the script");
+    const slow = log.start("run_script", { kind: "local" }, null);
+    slow(undefined, { running: true });
+    slow.jobEnded("Error: value is required");
+    expect(appended.filter((e) => !e.running).map((e) => e.errorKind)).toEqual([
+      "plugin",
+      "plugin",
+      "plugin",
+      "plugin",
     ]);
   });
 
@@ -133,7 +150,7 @@ describe("ActivityLog → call history", () => {
   test("a job's end is ignored unless the call was answered running", () => {
     const { appended, log } = setup();
     const finish = log.start("run_script", { kind: "local" }, null);
-    finish("Plugin disconnected: Brand (relay-1)");
+    finish("Plugin disconnected: Brand (relay-1)", { errorKind: "not-connected" });
     finish.jobEnded();
     expect(appended).toEqual([
       { at: 1_000, tool: "run_script", ms: 0, errorKind: "not-connected" },

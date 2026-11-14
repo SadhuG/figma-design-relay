@@ -90,7 +90,11 @@ const NOT_CONNECTED =
 const VALIDATION =
   /\b(?:is|are) required\b|^Required$|\brequires\b|\bmust (?:be|not|have|contain)\b|\bInvalid\b|^Expected .+, received\b|\bUnrecognized key|\bwas already used for job\b|\bSpecify a fileKey\b|\btakes at most\b/i;
 
-/** Sort a failed call's error text into one of four kinds; anything unrecognised is the plugin's. */
+/**
+ * Sort relay-made error text into one of four kinds; anything unrecognised is the plugin's.
+ * Only for the relay's own words that weren't tagged where they were made: never run it over a
+ * plugin's answer, which can carry a user script's free text ("Invalid fill", "timed out").
+ */
 export function classifyError(message: string): ErrorKind {
   if (EDITOR_REFUSAL.test(message)) return "plugin";
   if (TIMEOUT.test(message)) return "timeout";
@@ -101,6 +105,13 @@ export function classifyError(message: string): ErrorKind {
 
 function isErrorKind(value: unknown): value is ErrorKind {
   return typeof value === "string" && (ERROR_KINDS as readonly string[]).includes(value);
+}
+
+export const TOOL_NAME_LIMIT = 64;
+
+/** A tool name as stored: at most 64 characters, `unknown` for anything but a non-empty string. */
+function toolLabel(tool: unknown): string {
+  return typeof tool === "string" && tool !== "" ? tool.slice(0, TOOL_NAME_LIMIT) : "unknown";
 }
 
 /** One stored line back to an entry, or null for a torn or foreign line. */
@@ -117,7 +128,7 @@ function parseLine(line: string): HistoryEntry | null {
   if (typeof r.at !== "number" || !Number.isFinite(r.at)) return null;
   if (typeof r.tool !== "string" || r.tool === "") return null;
   if (typeof r.ms !== "number" || !Number.isFinite(r.ms)) return null;
-  const entry: HistoryEntry = { at: r.at, tool: r.tool, ms: r.ms };
+  const entry: HistoryEntry = { at: r.at, tool: toolLabel(r.tool), ms: r.ms };
   if (isErrorKind(r.errorKind)) entry.errorKind = r.errorKind;
   if (r.duplicate === true) entry.duplicate = true;
   if (r.running === true) entry.running = true;
@@ -138,8 +149,8 @@ function median(sorted: number[]): number {
  * `maxBytes` the newest half is kept, rewritten through a temp file and a rename.
  *
  * Writes are best-effort: a failure (read-only home, full disk) never reaches the tool call.
- * The first one is kept in `lastError` for the dashboard; the session's calls stay counted in
- * memory.
+ * It is kept in `lastError` for the dashboard until a write succeeds again; the session's
+ * calls stay counted in memory, which is held to `maxBytes` on its own.
  */
 export class CallHistory {
   private readonly maxBytes: number;
@@ -147,8 +158,10 @@ export class CallHistory {
   private readonly version: string;
   /** Each entry with its stored line length, oldest first; null until loaded. */
   private entries: Array<{ entry: HistoryEntry; bytes: number }> | null = null;
-  /** Bytes in the file (or that would be, when writes fail). */
-  private size = 0;
+  /** Bytes really in the file: a failed write or trim leaves it alone, so the next one retries. */
+  private fileSize = 0;
+  /** Bytes the in-memory entries take as lines. */
+  private memBytes = 0;
   /** The file ends mid-line (a torn write): the next append starts a new line first. */
   private needsNewline = false;
   private dirReady = false;
@@ -163,7 +176,10 @@ export class CallHistory {
     this.version = opts.version ?? VERSION;
   }
 
-  /** The first read or write failure, worded for the dashboard; undefined while all is well. */
+  /**
+   * The first failure since the last successful write, worded for the dashboard; undefined
+   * while all is well.
+   */
   get lastError(): string | undefined {
     return this.firstError;
   }
@@ -171,7 +187,11 @@ export class CallHistory {
   /** Record one call. Never throws. */
   append(input: HistoryInput): void {
     const entries = this.load();
-    const entry: HistoryEntry = { at: input.at, tool: input.tool, ms: Math.max(0, input.ms) };
+    const entry: HistoryEntry = {
+      at: input.at,
+      tool: toolLabel(input.tool),
+      ms: Math.max(0, input.ms),
+    };
     if (input.errorKind) entry.errorKind = input.errorKind;
     if (input.duplicate) entry.duplicate = true;
     if (input.running) entry.running = true;
@@ -180,15 +200,22 @@ export class CallHistory {
     const line = `${JSON.stringify(entry)}\n`;
     const bytes = Buffer.byteLength(line);
 
-    if (this.size + bytes > this.maxBytes) {
-      this.trim(entries, this.maxBytes / 2 - bytes);
+    // A trim that failed before is retried here, for as long as the file stays over the cap.
+    let ok = true;
+    if (this.fileSize + bytes > this.maxBytes || this.memBytes + bytes > this.maxBytes) {
+      ok = this.trim(entries, this.maxBytes / 2 - bytes);
     }
     entries.push({ entry, bytes });
-    this.size += bytes;
-    this.write(() => {
-      appendFileSync(this.path, this.needsNewline ? `\n${line}` : line);
+    this.memBytes += bytes;
+    const text = this.needsNewline ? `\n${line}` : line;
+    if (this.write(() => appendFileSync(this.path, text))) {
+      this.fileSize += Buffer.byteLength(text);
       this.needsNewline = false;
-    });
+    } else {
+      ok = false;
+    }
+    // Every write this call needed landed: a failure reported earlier is over.
+    if (ok) this.firstError = undefined;
   }
 
   /** Per-tool figures for calls that started at or after `sinceMs`, busiest tool first. */
@@ -254,17 +281,23 @@ export class CallHistory {
       if ((err as NodeJS.ErrnoException).code !== "ENOENT") this.remember("read", err);
       return entries;
     }
-    this.size = Buffer.byteLength(text);
+    this.fileSize = Buffer.byteLength(text);
     this.needsNewline = text.length > 0 && !text.endsWith("\n");
     for (const line of text.split("\n")) {
       const entry = parseLine(line);
-      if (entry) entries.push({ entry, bytes: Buffer.byteLength(line) + 1 });
+      if (!entry) continue;
+      const bytes = Buffer.byteLength(line) + 1;
+      entries.push({ entry, bytes });
+      this.memBytes += bytes;
     }
     return entries;
   }
 
-  /** Keep the newest entries that fit in `budget` bytes, and rewrite the file with just those. */
-  private trim(entries: Array<{ entry: HistoryEntry; bytes: number }>, budget: number): void {
+  /**
+   * Keep the newest entries that fit in `budget` bytes, and rewrite the file with just those.
+   * If the rewrite fails, the file and its size are as they were, so the next append retries.
+   */
+  private trim(entries: Array<{ entry: HistoryEntry; bytes: number }>, budget: number): boolean {
     let kept = 0;
     let start = entries.length;
     while (start > 0 && kept + entries[start - 1].bytes <= budget) {
@@ -278,29 +311,40 @@ export class CallHistory {
       item.bytes = Buffer.byteLength(line);
       return line;
     });
-    this.size = entries.reduce((sum, item) => sum + item.bytes, 0);
-    this.needsNewline = false;
-    this.write(() => {
+    this.memBytes = entries.reduce((sum, item) => sum + item.bytes, 0);
+    const rewritten = this.write(() => {
       const temp = `${this.path}.${process.pid}.tmp`;
       try {
         writeFileSync(temp, lines.join(""));
         renameSync(temp, this.path);
       } catch (err) {
-        rmSync(temp, { force: true });
+        try {
+          rmSync(temp, { force: true });
+        } catch {
+          // Whatever blocks the temp file is reported through the original error.
+        }
         throw err;
       }
     });
+    if (rewritten) {
+      this.fileSize = this.memBytes;
+      this.needsNewline = false;
+    }
+    return rewritten;
   }
 
-  private write(action: () => void): void {
+  /** Run one write; true when it landed. A failure is remembered, never thrown. */
+  private write(action: () => void): boolean {
     try {
       if (!this.dirReady) {
         mkdirSync(dirname(this.path), { recursive: true });
         this.dirReady = true;
       }
       action();
+      return true;
     } catch (err) {
       this.remember("write", err);
+      return false;
     }
   }
 

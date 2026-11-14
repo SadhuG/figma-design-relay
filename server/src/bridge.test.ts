@@ -3002,6 +3002,90 @@ describe("call history", () => {
     expect(stored()).toMatchObject([{ tool: "create_frame", errorKind: "validation", ms: 0 }]);
   });
 
+  test("a plugin error stays the plugin's, even when it reads like the relay's", async () => {
+    const target = await plugin("target");
+    for (const error of [
+      "Invalid fill",
+      "Font load timed out",
+      "No plugin connected, says the script",
+    ]) {
+      const received = nextFrame(target);
+      const result = tracked.getBridge().sendWithParams("get_node", ["1:1"], undefined, "target");
+      target.send(JSON.stringify({ ...(await received), error }));
+      expect((await result).error).toBe(error);
+    }
+    // A job answered running whose script throws relay-like words later.
+    const received = nextFrame(target);
+    await withManualTimers(async (fire) => {
+      const result = tracked
+        .getBridge()
+        .sendWithParams("run_script", undefined, { code: "1" }, "target");
+      const request = await received;
+      fire(WAIT_LIMIT_MS);
+      await result;
+      target.send(JSON.stringify({ ...request, error: "Error: image fetch timed out" }));
+      await tracked.getBridge().jobs.waitFor(request.requestId, 2000);
+    });
+    expect(
+      stored()
+        .filter((e) => !e.running)
+        .map((e) => e.errorKind)
+    ).toEqual(["plugin", "plugin", "plugin", "plugin"]);
+  });
+
+  test("the relay's own errors carry their kind", async () => {
+    // Several files and no fileKey: the caller must choose.
+    const a = await plugin("a");
+    await plugin("b");
+    await expect(tracked.getBridge().sendWithParams("get_node", ["1:1"])).rejects.toThrow(
+      "Multiple files connected"
+    );
+    // A relay- key for a document that isn't open.
+    await expect(
+      tracked.getBridge().sendWithParams("get_node", ["1:1"], undefined, "relay-gone")
+    ).rejects.toThrow("That file is not open in Figma");
+    // An untracked call that never hears back.
+    const received = nextFrame(a);
+    await withManualTimers(async (fire) => {
+      const caught = tracked
+        .getBridge()
+        .sendWithParams("get_node", ["1:1"], undefined, "a")
+        .catch((err: Error) => err);
+      await received;
+      fire(REQUEST_TIMEOUT_MS);
+      await caught;
+    });
+    // The relay shuts down under a waiting call.
+    const pending = nextFrame(a);
+    const closing = tracked
+      .getBridge()
+      .sendWithParams("get_node", ["1:1"], undefined, "a")
+      .catch((err: Error) => err);
+    await pending;
+    tracked.getBridge().close();
+    expect(((await closing) as Error).message).toBe("Bridge closed");
+    expect(stored().map((e) => e.errorKind)).toEqual([
+      "validation",
+      "not-connected",
+      "timeout",
+      "not-connected",
+    ]);
+  });
+
+  test("an /rpc call with a huge or non-string tool name is stored bounded", async () => {
+    const url = `http://127.0.0.1:${tracked.address()!.port}/rpc`;
+    for (const tool of ["x".repeat(10_000), 42]) {
+      await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ tool, params: {} }),
+      });
+    }
+    const tools = stored().map((e) => e.tool);
+    expect(tools).toHaveLength(2);
+    expect(tools).toEqual(["x".repeat(64), "unknown"]);
+  });
+
   test("the leader exposes its history; one without a history writes nothing", () => {
     expect(tracked.getHistory()).toBe(history);
     expect(new Leader(0).getHistory()).toBeNull();

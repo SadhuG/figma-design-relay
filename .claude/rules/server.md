@@ -59,11 +59,21 @@ Adding a tool? Use the `add-mcp-tool` skill — it is a checklist across both pa
   JSON line per finished call — `{ at, tool, ms, errorKind?, duplicate?, running?, cancelled?,
 version }`, never params, results or error text — to `~/.figma-design-relay/history.jsonl` on
   1994 and `history-dev-<port>.jsonl` on any other port, capped at 5 MB (the newest half is kept).
-  A failed write never fails a call; the first is kept in `lastError`. A tracked call answered
-  `running` writes a `running: true` line, then one more when its job ends (`CallFinish.jobEnded`),
-  timed from the call's start; a lost job counts as lost even if its late answer arrives. Only
-  `index.ts` passes a real path (through `Node`): a `Leader` built without `history` writes
-  nothing, and tests use `mkdtemp` folders only.
+  A failed write never fails a call; it stays in `lastError` until a write succeeds again, and a
+  failed trim is retried on the next append. A tracked call answered `running` writes a
+  `running: true` line, then one more when its job ends (`CallFinish.jobEnded`), timed from the
+  call's start; a lost job counts as lost even if its late answer arrives. A relay that stops
+  while a job runs leaves its `running` line with no closing line. Local tools (`list_files`,
+  `get_job`, `cancel_job`) never reach `sendWithParams` and aren't recorded.
+  - **Error kinds come from the source, not the text.** The bridge tags each error it makes
+    (`relayError`: timeouts, disconnects, `Bridge closed`, ceilings, no or several files, the
+    requestKey clash) and the leader tags `/rpc` validation failures. A plugin's answer is always
+    `plugin`: a user script's own "Invalid fill" or "timed out" must not count as the relay's.
+    `classifyError` only reads untagged relay-made text.
+  - Tool names are stored as at most 64 characters; `/rpc` logs a validation failure under the
+    tool's name only when it is a schema key (`rpcToolLabel`), else `unknown`.
+  - Only `index.ts` passes a real path (through `Node`): a `Leader` built without `history` writes
+    nothing, and tests use `mkdtemp` folders only.
 - **`/html-to-figma.js` deliberately answers cross-site script loads.** A page the agent drives
   loads the serializer with `<script src>` or Playwright `addScriptTag`, which sends no `Origin`,
   so the route keeps the dashboard's Host and Origin checks but skips the `Sec-Fetch-Site` one.

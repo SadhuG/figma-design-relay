@@ -1979,6 +1979,17 @@ export interface RpcValidation {
 }
 
 /**
+ * A follower's `tool` as it may be logged: the name itself when it is one of the RPC
+ * schemas' own keys, else `unknown`. The field is untrusted, so it can be any JSON value
+ * of any length, or an inherited name such as `toString`.
+ */
+export function rpcToolLabel(tool: unknown): string {
+  return typeof tool === "string" && Object.prototype.hasOwnProperty.call(rpcInputSchemas, tool)
+    ? tool
+    : "unknown";
+}
+
+/**
  * Validate an RPC request against the corresponding tool's input schema.
  *
  * Tools without a schema are passed through unvalidated, matching the previous
