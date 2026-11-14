@@ -939,3 +939,11 @@ describe("find_free_space schema", () => {
     expect(check({ prefer: "above" })).toBe(false);
   });
 });
+
+test("import_html_layers keeps the relay's report across the follower hop", () => {
+  const relayReport = { skipped: { "image-not-loaded": 2 }, notes: ["n"], note: "m" };
+  const layers = { type: "FRAME" };
+  const result = validateRpc("import_html_layers", undefined, { layers, relayReport });
+  expect(result.error).toBeNull();
+  expect((result.params as any).relayReport).toEqual(relayReport);
+});

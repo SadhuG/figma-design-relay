@@ -10,6 +10,17 @@ export const MAX_HTML_IMAGES = 100;
 export const MAX_HTML_IMAGE_BYTES = 48 * 1024 * 1024;
 /** Deepest layer whose images are loaded; deeper image fills are left out. */
 export const MAX_HTML_LAYER_DEPTH = 500;
+/** The deepest level of a layer tree (the root is 0). */
+export function htmlLayerDepth(root: unknown): number {
+  let deepest = 0;
+  for (const { depth } of walk(root)) if (depth > deepest) deepest = depth;
+  return deepest;
+}
+
+/** The refusal for a tree nested past the limit; the plugin words its own the same way. */
+export const htmlDepthRefusal = (depth: number) =>
+  `The layers are nested ${depth} levels deep; the relay imports at most ${MAX_HTML_LAYER_DEPTH}. Nothing was imported. Export a narrower part of the page, e.g. htmlFigma.htmlToFigmaAsync('#main'), and try again.`;
+
 /** The `skipped` feature name for an image fill the relay could not load. */
 export const IMAGE_NOT_LOADED = "image-not-loaded";
 /** Failure reasons kept in `notes`; the count says how many there were in all. */

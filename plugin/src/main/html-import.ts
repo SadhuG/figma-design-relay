@@ -44,9 +44,9 @@ export function takeRelayFields(root: Record<string, unknown>): RelayFields {
 export const IMAGE_NOT_LOADED = "image-not-loaded";
 
 /**
- * Deepest layer tree the plugin renders. Browsers stop nesting elements at 512, so a real page
- * stays inside it, and the renderer's walk is recursive. Keep in step with the server's
- * MAX_HTML_LAYER_DEPTH.
+ * Deepest layer tree the plugin renders. The HTML parser stops nesting at 512 levels; pages built
+ * by script can go deeper but rarely do, and the renderer's walk is recursive. Keep in step
+ * with the server's MAX_HTML_LAYER_DEPTH.
  */
 export const MAX_HTML_LAYER_DEPTH = 500;
 
@@ -103,4 +103,38 @@ export function htmlLayerDepth(root: unknown): number {
     for (const child of childrenOf(layer)) stack.push({ layer: child, depth: depth + 1 });
   }
   return deepest;
+}
+
+/** The refusal for a tree nested past the limit; the server words its own the same way. */
+export const htmlDepthRefusal = (depth: number) =>
+  `The layers are nested ${depth} levels deep; the relay imports at most ${MAX_HTML_LAYER_DEPTH}. Nothing was created. Export a narrower part of the page, e.g. htmlFigma.htmlToFigmaAsync('#main'), and try again.`;
+
+/**
+ * The report fields of an import's result: the serializer's counts, the image fills Figma's half
+ * dropped, and the server's half (`params.relayReport`: images it could not load, their reasons,
+ * the no-serializer note), merged by feature name. Fields with nothing to say are left out.
+ */
+export function buildImportReport(
+  relaySkipped: Record<string, number> | undefined,
+  imagesDropped: number | undefined,
+  relayReport: unknown
+): { skipped?: SkippedFeature[]; notes?: string[]; note?: string } {
+  const server = isRecord(relayReport) ? relayReport : {};
+  const counts: Record<string, number> = { ...relaySkipped };
+  if (isRecord(server.skipped)) {
+    for (const [feature, count] of Object.entries(server.skipped)) {
+      if (typeof count === "number" && Number.isFinite(count) && count > 0) {
+        counts[feature] = (counts[feature] ?? 0) + count;
+      }
+    }
+  }
+  const skipped = skippedList(counts, imagesDropped);
+  const notes = Array.isArray(server.notes)
+    ? server.notes.filter((n): n is string => typeof n === "string")
+    : [];
+  return {
+    ...(skipped.length > 0 ? { skipped } : {}),
+    ...(notes.length > 0 ? { notes } : {}),
+    ...(typeof server.note === "string" ? { note: server.note } : {}),
+  };
 }

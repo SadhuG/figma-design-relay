@@ -1829,6 +1829,14 @@ const importHtmlLayersRpcInput = importHtmlLayersInput
   .omit({ source: true, fileKey: true })
   .extend({
     layers: htmlLayerTree,
+    // Set by the import_html_layers handler, never by the agent: the relay's half of the report.
+    relayReport: z
+      .object({
+        skipped: z.record(z.string(), z.number()).optional(),
+        notes: z.array(z.string()).optional(),
+        note: z.string().optional(),
+      })
+      .optional(),
   });
 
 /**

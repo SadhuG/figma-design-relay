@@ -1,5 +1,11 @@
 import { expect, test } from "bun:test";
-import { countLayers, htmlLayerDepth, skippedList, takeRelayFields } from "./html-import";
+import {
+  buildImportReport,
+  countLayers,
+  htmlLayerDepth,
+  skippedList,
+  takeRelayFields,
+} from "./html-import";
 
 test("takeRelayFields takes the relay's keys off the root and keeps the rest", () => {
   const root: Record<string, unknown> = {
@@ -54,4 +60,28 @@ test("countLayers counts every layer without recursing", () => {
   let deep: Record<string, unknown> = { type: "FRAME" };
   for (let i = 0; i < 5000; i++) deep = { type: "FRAME", children: [deep, { type: "TEXT" }] };
   expect(countLayers(deep)).toBe(10001);
+});
+
+test("buildImportReport merges the server's half with the plugin's, summing a feature once", () => {
+  const report = buildImportReport({ gradient: 5, "image-not-loaded": 1 }, 2, {
+    skipped: { "image-not-loaded": 3, filter: 1 },
+    notes: ["n1"],
+    note: "made elsewhere",
+  });
+  expect(report).toEqual({
+    skipped: [
+      { feature: "image-not-loaded", count: 6 },
+      { feature: "gradient", count: 5 },
+      { feature: "filter", count: 1 },
+    ],
+    notes: ["n1"],
+    note: "made elsewhere",
+  });
+});
+
+test("buildImportReport adds nothing when nothing was skipped, and ignores a malformed report", () => {
+  expect(buildImportReport(undefined, 0, undefined)).toEqual({});
+  expect(buildImportReport({}, undefined, { skipped: "x", notes: [1, "ok"], note: 5 })).toEqual({
+    notes: ["ok"],
+  });
 });

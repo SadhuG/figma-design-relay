@@ -97,8 +97,14 @@ import {
 } from "./image-source.js";
 import { imageRunner, type ImageRunner } from "./image-runner.js";
 import { oversizeRefusal, prepareImage } from "./image-prepare.js";
-import { resolveHtmlImages, type HtmlImageReport } from "./html-images.js";
-import { addHtmlImportReport } from "./html-report.js";
+import {
+  htmlDepthRefusal,
+  htmlLayerDepth,
+  MAX_HTML_LAYER_DEPTH,
+  resolveHtmlImages,
+  type HtmlImageReport,
+} from "./html-images.js";
+import { buildRelayReport } from "./html-report.js";
 import { IMAGE_BYTES_BUDGET, screenshotResult, type ScreenshotData } from "./screenshot-result.js";
 import {
   isPagedReply,
@@ -1101,19 +1107,17 @@ export function registerTools(
           fetchImage,
         });
         const relaySerializer = typeof layers.relaySerializer === "number";
-        return await renderResponse(async () => {
-          const resp = await node.sendWithParams(
+        // The plugin merges the relay's half into its result, so the direct answer and a
+        // tracked job's later answer (get_job) carry the same report.
+        const relayReport = buildRelayReport(images, { relaySerializer, port });
+        return await renderResponse(() =>
+          node.sendWithParams(
             "import_html_layers",
             undefined,
-            { ...params, layers },
+            { ...params, layers, ...(relayReport ? { relayReport } : {}) },
             fileKey
-          );
-          if (resp.error) return resp;
-          return {
-            ...resp,
-            data: addHtmlImportReport(resp.data, images, { relaySerializer, port }),
-          };
-        });
+          )
+        );
       } catch (err) {
         return {
           content: [
@@ -2022,6 +2026,8 @@ export async function loadHtmlImport(
   }
 ): Promise<{ layers: Record<string, unknown>; images: HtmlImageReport }> {
   const layers = await loadLayersJson(source, workspaceRoot);
+  const depth = htmlLayerDepth(layers);
+  if (depth > MAX_HTML_LAYER_DEPTH) throw new Error(htmlDepthRefusal(depth));
   const images = await resolveHtmlImages(layers, { workspaceRoot, ...deps });
   return { layers, images };
 }

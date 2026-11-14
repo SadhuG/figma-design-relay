@@ -26,7 +26,8 @@ import {
   countLayers,
   htmlLayerDepth,
   MAX_HTML_LAYER_DEPTH,
-  skippedList,
+  buildImportReport,
+  htmlDepthRefusal,
   takeRelayFields,
 } from "./html-import";
 import { runScript } from "./script-runner";
@@ -2145,9 +2146,7 @@ const handleRequest = async (
 
         const depth = htmlLayerDepth(root);
         if (depth > MAX_HTML_LAYER_DEPTH) {
-          throw new Error(
-            `The layers are nested ${depth} levels deep; the relay imports at most ${MAX_HTML_LAYER_DEPTH}. Nothing was created. Export a smaller part of the page (a narrower selector) and try again.`
-          );
+          throw new Error(htmlDepthRefusal(depth));
         }
 
         const wrapper = figma.createFrame();
@@ -2184,7 +2183,7 @@ const handleRequest = async (
           tally
         );
 
-        const skipped = skippedList(relaySkipped, tally.imagesDropped);
+        const report = buildImportReport(relaySkipped, tally.imagesDropped, params.relayReport);
         return {
           type: request.type,
           requestId: request.requestId,
@@ -2199,7 +2198,7 @@ const handleRequest = async (
             layerCount,
             expectedLayerCount,
             ...(tally.imageRetries > 0 ? { imageRetries: tally.imageRetries } : {}),
-            ...(skipped.length > 0 ? { skipped } : {}),
+            ...report,
             ...(layerCount < expectedLayerCount
               ? {
                   warning: `Partial import: ${expectedLayerCount - layerCount} of ${expectedLayerCount} layers failed to render (see the plugin console for per-layer errors). Delete node ${wrapper.id} and retry if completeness matters.`,

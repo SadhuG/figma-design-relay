@@ -12,7 +12,7 @@ import {
   type HtmlImageDeps,
 } from "./html-images.js";
 import { readImageSize } from "./image-size.js";
-import { registerTools } from "./tools.js";
+import { loadHtmlImport, registerTools } from "./tools.js";
 
 let root: string;
 let outside: string;
@@ -314,10 +314,10 @@ test("import_html_layers sends loaded image bytes, not urls", async () => {
     );
     const result = await handler!({ source: "layers.json" });
     expect(result.isError).toBeUndefined();
-    // The plugin's result, plus what the relay left out.
-    expect(JSON.parse(result.content[0].text)).toEqual({
-      layerCount: 3,
-      skipped: [{ feature: "image-not-loaded", count: 1 }],
+    // The answer is the plugin's; the relay's half went to the plugin in the request.
+    expect(JSON.parse(result.content[0].text)).toEqual({ layerCount: 3 });
+    expect(sent[0].relayReport).toEqual({
+      skipped: { "image-not-loaded": 1 },
       notes: [expect.stringContaining("Image not loaded (https://unreachable.example/a.png)")],
     });
     const sentLayers = sent[0].layers as any;
@@ -348,6 +348,37 @@ test("an import made without the relay's serializer says where to get it", async
   process.chdir(root);
   try {
     await writeFile(path.join(root, "plain.json"), JSON.stringify({ type: "FRAME", children: [] }));
+    const sent: Array<Record<string, unknown>> = [];
+    let handler: ((args: any) => Promise<any>) | undefined;
+    registerTools(
+      {
+        tool(name: string, ...args: any[]) {
+          if (name === "import_html_layers") handler = args.at(-1);
+        },
+      } as any,
+      {
+        async sendWithParams(_t: string, _i: unknown, params: Record<string, unknown>) {
+          sent.push(params);
+          return { type: "import_html_layers", requestId: "r", data: { layerCount: 1 } };
+        },
+      } as any,
+      1994,
+      { imageRunner: runner }
+    );
+    const result = await handler!({ source: "plain.json" });
+    expect(JSON.parse(result.content[0].text)).toEqual({ layerCount: 1 });
+    expect((sent[0].relayReport as any).note).toContain("http://127.0.0.1:1994/html-to-figma.js");
+  } finally {
+    process.chdir(previousCwd);
+  }
+});
+
+test("a running job's answer is returned unchanged", async () => {
+  const previousCwd = process.cwd();
+  process.chdir(root);
+  try {
+    await writeFile(path.join(root, "plain.json"), JSON.stringify({ type: "FRAME" }));
+    const stub = { state: "running", jobId: "j1", message: "working" };
     let handler: ((args: any) => Promise<any>) | undefined;
     registerTools(
       {
@@ -357,18 +388,32 @@ test("an import made without the relay's serializer says where to get it", async
       } as any,
       {
         async sendWithParams() {
-          return { type: "import_html_layers", requestId: "r", data: { layerCount: 1 } };
+          return { type: "import_html_layers", requestId: "r", data: stub };
         },
       } as any,
       1994,
       { imageRunner: runner }
     );
     const result = await handler!({ source: "plain.json" });
-    const data = JSON.parse(result.content[0].text);
-    expect(data.layerCount).toBe(1);
-    expect(data.skipped).toBeUndefined();
-    expect(data.note).toContain("http://127.0.0.1:1994/html-to-figma.js");
+    expect(JSON.parse(result.content[0].text)).toEqual(stub);
   } finally {
     process.chdir(previousCwd);
   }
+});
+
+test("a tree nested too deeply is refused before any image loads", async () => {
+  let deep: Record<string, unknown> = { type: "FRAME", fills: [imageFill(dataUrl("x"))] };
+  for (let i = 0; i < MAX_HTML_LAYER_DEPTH + 1; i++) deep = { type: "FRAME", children: [deep] };
+  await writeFile(path.join(root, "deep.json"), JSON.stringify(deep));
+  let fetched = 0;
+  await expect(
+    loadHtmlImport("deep.json", root, {
+      runner,
+      fetchImage: async () => {
+        fetched += 1;
+        return new Uint8Array();
+      },
+    })
+  ).rejects.toThrow(/nested 501 levels deep; the relay imports at most 500/);
+  expect(fetched).toBe(0);
 });
