@@ -3,7 +3,10 @@
 // dev server that has stopped, blob: urls) still arrive. Replaces upstream's processImages.
 
 export interface InlineImageDeps {
-  fetch(url: string): Promise<{ ok: boolean; blob(): Promise<Blob> }>;
+  fetch(
+    url: string,
+    init?: { signal?: AbortSignal }
+  ): Promise<{ ok: boolean; blob(): Promise<Blob> }>;
   readAsDataURL(blob: Blob): Promise<string>;
 }
 
@@ -42,46 +45,89 @@ function collectImageFills(root: LayerLike): ImageFill[] {
   return found;
 }
 
+export interface InlineImageOptions {
+  /** Per url, for the request and the body download together (default 10 s). */
+  timeoutMs?: number;
+  /** Urls fetched at once (default 6). */
+  concurrency?: number;
+  /** A larger image keeps its url (default 5 MB). */
+  maxBytes?: number;
+}
+
+export const INLINE_IMAGE_DEFAULTS: Required<InlineImageOptions> = {
+  timeoutMs: 10_000,
+  concurrency: 6,
+  maxBytes: 5 * 1024 * 1024,
+};
+
+/** Fetches one url as a data URL, or null on any failure, timeout or an over-size body. */
+async function loadOne(
+  url: string,
+  deps: InlineImageDeps,
+  { timeoutMs, maxBytes }: Required<InlineImageOptions>
+): Promise<string | null> {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timedOut = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      controller.abort();
+      reject(new Error(`Timed out after ${timeoutMs} ms`));
+    }, timeoutMs);
+  });
+  try {
+    // The race also covers a fake or a body that ignores the abort signal.
+    const blob = await Promise.race([
+      (async () => {
+        const response = await deps.fetch(url, { signal: controller.signal });
+        return response.ok ? await response.blob() : null;
+      })(),
+      timedOut,
+    ]);
+    if (!blob || (typeof blob.size === "number" && blob.size > maxBytes)) return null;
+    return await deps.readAsDataURL(blob);
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /**
- * Replaces each inlinable IMAGE fill url in the tree with a data URL, fetching each url once.
- * A url whose fetch fails (network, CORS, not ok, unreadable) is left as it was.
+ * Replaces each inlinable IMAGE fill url in the tree with a data URL, fetching each url once,
+ * a few at a time. A url whose fetch fails (network, CORS, not ok, timeout, over the size
+ * limit, unreadable) is left as it was.
  */
 export async function inlineImages(
   root: LayerLike,
-  deps: InlineImageDeps
+  deps: InlineImageDeps,
+  options: InlineImageOptions = {}
 ): Promise<{ inlined: number; failed: number }> {
-  const fills = collectImageFills(root).filter((fill) => isInlinableUrl(fill.url as string));
-  const loads = new Map<string, Promise<string | null>>();
-  const load = (url: string) => {
-    let pending = loads.get(url);
-    if (!pending) {
-      pending = (async () => {
-        try {
-          const response = await deps.fetch(url);
-          if (!response.ok) return null;
-          return await deps.readAsDataURL(await response.blob());
-        } catch {
-          return null;
-        }
-      })();
-      loads.set(url, pending);
-    }
-    return pending;
-  };
+  const settings = { ...INLINE_IMAGE_DEFAULTS, ...options };
+  const byUrl = new Map<string, ImageFill[]>();
+  for (const fill of collectImageFills(root)) {
+    const url = fill.url as string;
+    if (!isInlinableUrl(url)) continue;
+    byUrl.set(url, [...(byUrl.get(url) ?? []), fill]);
+  }
 
+  const queue = [...byUrl.keys()];
   let inlined = 0;
   let failed = 0;
-  await Promise.all(
-    fills.map(async (fill) => {
-      const dataUrl = await load(fill.url as string);
-      if (dataUrl) {
-        fill.url = dataUrl;
-        inlined++;
-      } else {
-        failed++;
+  const worker = async () => {
+    for (let url = queue.shift(); url !== undefined; url = queue.shift()) {
+      const dataUrl = await loadOne(url, deps, settings);
+      for (const fill of byUrl.get(url)!) {
+        if (dataUrl) {
+          fill.url = dataUrl;
+          inlined++;
+        } else {
+          failed++;
+        }
       }
-    })
-  );
+    }
+  };
+  const workers = Math.max(1, Math.min(settings.concurrency, queue.length));
+  await Promise.all(Array.from({ length: workers }, worker));
   return { inlined, failed };
 }
 
@@ -108,6 +154,6 @@ export function readAsDataURL(
 
 /** The page's own fetch and FileReader. */
 export const browserImageDeps = (): InlineImageDeps => ({
-  fetch: (url) => fetch(url),
+  fetch: (url, init) => fetch(url, init),
   readAsDataURL: (blob) => readAsDataURL(blob),
 });

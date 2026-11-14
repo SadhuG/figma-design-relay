@@ -16,10 +16,23 @@ export interface SkippableStyle {
 
 const isSet = (value: string | undefined, unset: string) => !!value && value.trim() !== unset;
 
+const IDENTITY_2D = [1, 0, 0, 1, 0, 0];
+const IDENTITY_3D = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+const MATRIX = /^matrix(3d)?\(([^)]*)\)$/;
+
+/** A computed `matrix()`/`matrix3d()` that moves nothing (e.g. left by a finished animation). */
+function isIdentityTransform(value: string): boolean {
+  const match = MATRIX.exec(value.trim());
+  if (!match) return false;
+  const identity = match[1] ? IDENTITY_3D : IDENTITY_2D;
+  const numbers = match[2].split(",").map((n) => parseFloat(n));
+  return numbers.length === identity.length && numbers.every((n, i) => n === identity[i]);
+}
+
 /** Each feature with the test that says a computed style uses it. */
 const FEATURES: [feature: string, uses: (style: SkippableStyle) => boolean][] = [
   ["gradient", (s) => !!s.backgroundImage && s.backgroundImage.includes("gradient(")],
-  ["transform", (s) => isSet(s.transform, "none")],
+  ["transform", (s) => isSet(s.transform, "none") && !isIdentityTransform(s.transform!)],
   ["clip-path", (s) => isSet(s.clipPath, "none")],
   ["filter", (s) => isSet(s.filter, "none")],
   ["backdrop-filter", (s) => isSet(s.backdropFilter, "none")],

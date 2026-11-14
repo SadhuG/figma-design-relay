@@ -58,7 +58,8 @@ export function getBoundingClientRectPseudo(
   style: CSSStyleDeclaration
 ): ClientRect {
   const dest: Record<string, string> = {};
-  const copy = document.createElement("span");
+  // relay: context.document, like the rest of the module (the global ignored setContext)
+  const copy = context.document.createElement("span");
 
   for (let i = 0, l = style.length; i < l; i++) {
     const prop = style[i];

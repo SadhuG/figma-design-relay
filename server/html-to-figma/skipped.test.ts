@@ -50,6 +50,17 @@ describe("countSkipped", () => {
     expect(countSkipped({})).toEqual({});
   });
 
+  test("identity transforms draw nothing different, so they are not skipped", () => {
+    expect(countSkipped({ transform: "matrix(1, 0, 0, 1, 0, 0)" })).toEqual({});
+    expect(
+      countSkipped({ transform: "matrix3d(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1)" })
+    ).toEqual({});
+    expect(countSkipped({ transform: "matrix(1, 0, 0, 1, 10, 0)" })).toEqual({ transform: 1 });
+    expect(
+      countSkipped({ transform: "matrix3d(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 5, 1)" })
+    ).toEqual({ transform: 1 });
+  });
+
   test("accumulates per feature across calls", () => {
     const counts = {};
     countSkipped({ transform: "rotate(45deg)" }, counts);

@@ -90,6 +90,72 @@ describe("inlineImages", () => {
   });
 });
 
+describe("inlineImages bounds", () => {
+  const images = (urls: string[]) => ({ type: "FRAME", fills: urls.map((u) => image(u)) });
+
+  test("a fetch that never settles times out, is aborted, and leaves the url", async () => {
+    let signal: AbortSignal | undefined;
+    const deps: InlineImageDeps = {
+      fetch: (_url, init) => {
+        signal = init?.signal;
+        return new Promise(() => {});
+      },
+      readAsDataURL: async () => "data:never",
+    };
+    const root = images(["https://slow.example/a.png"]);
+    expect(await inlineImages(root, deps, { timeoutMs: 20 })).toEqual({ inlined: 0, failed: 1 });
+    expect(root.fills[0].url).toBe("https://slow.example/a.png");
+    expect(signal?.aborted).toBe(true);
+  });
+
+  test("a body that never finishes downloading also times out", async () => {
+    const deps: InlineImageDeps = {
+      fetch: async () => ({ ok: true, blob: () => new Promise<Blob>(() => {}) }),
+      readAsDataURL: async () => "data:never",
+    };
+    const root = images(["https://slow.example/b.png"]);
+    expect(await inlineImages(root, deps, { timeoutMs: 20 })).toEqual({ inlined: 0, failed: 1 });
+  });
+
+  test("at most six fetches run at once by default", async () => {
+    let inFlight = 0;
+    let most = 0;
+    const deps: InlineImageDeps = {
+      async fetch() {
+        inFlight++;
+        most = Math.max(most, inFlight);
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        inFlight--;
+        return { ok: true, blob: async () => ({ size: 10 }) as Blob };
+      },
+      readAsDataURL: async () => "data:image/png;base64,AAAA",
+    };
+    const urls = Array.from({ length: 15 }, (_, i) => `https://example.com/${i}.png`);
+    expect(await inlineImages(images(urls), deps)).toEqual({ inlined: 15, failed: 0 });
+    expect(most).toBe(6);
+  });
+
+  test("a blob over 5 MB is not read and its url stays", async () => {
+    const read: number[] = [];
+    const sizes: Record<string, number> = {
+      "https://example.com/big.png": 5 * 1024 * 1024 + 1,
+      "https://example.com/limit.png": 5 * 1024 * 1024,
+    };
+    const deps: InlineImageDeps = {
+      fetch: async (url) => ({ ok: true, blob: async () => ({ size: sizes[url] }) as Blob }),
+      async readAsDataURL(blob) {
+        read.push(blob.size);
+        return "data:image/png;base64,AAAA";
+      },
+    };
+    const root = images(Object.keys(sizes));
+    expect(await inlineImages(root, deps)).toEqual({ inlined: 1, failed: 1 });
+    expect(root.fills[0].url).toBe("https://example.com/big.png");
+    expect(root.fills[1].url).toBe("data:image/png;base64,AAAA");
+    expect(read).toEqual([5 * 1024 * 1024]);
+  });
+});
+
 describe("readAsDataURL", () => {
   test("resolves with the reader's result", async () => {
     class FakeReader {

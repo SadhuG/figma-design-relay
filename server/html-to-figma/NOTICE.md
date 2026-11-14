@@ -39,9 +39,26 @@ modules and their tests, `tsconfig.json`) are the relay's own. In summary:
 - `browser/html-to-figma.ts`: children are ordered top-most first by
   `paint-order.ts`; skipped CSS is counted with `skipped.ts`; the root layer gains
   `relaySerializer: 1` and `relaySkipped`.
+- `browser/dom-utils.ts`: `getBoundingClientRectPseudo` creates its measuring span
+  through `context.document`, like the rest of the module, so `setContext` applies.
 - `browser/text-to-figma.ts`: text layers carry `fontWeight` (`font-weight.ts`).
 - `browser/element-to-figma.ts`: SVG markup goes through `svgColours`.
 - All files are reformatted by the repository's Prettier config.
+
+## Known limits
+
+- **Paint order** uses z-index, then the paint sequence within one parent
+  (borders, `::before`, DOM order, `::after`) only. Not modelled: a positioned
+  `z-index: auto` element painting above later non-positioned siblings, inline
+  text painting above block backgrounds, and order across stacking contexts.
+- A child with a **negative z-index** sits under the parent's border pins
+  (`::borders`), where CSS would paint it above the parent's border.
+- **`currentColor`** in SVG markup resolves to the root `<svg>` element's computed
+  `color`, not to each descendant's own.
+- **SVG colours** in `oklch()`, `color()` and other non-`rgb()` functions, and fills
+  set in an inline `style` attribute, are left unchanged.
+- **Inlined images:** each url gets 10 s (request and body together), six urls are
+  fetched at once, and an image over 5 MB keeps its url.
 
 MIT License
 
