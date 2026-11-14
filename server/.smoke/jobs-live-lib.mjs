@@ -11,6 +11,7 @@ export const USAGE = `usage: bun server/.smoke/jobs-live.mjs --port <p> [options
   --follower        join a leader that is already running (hold-leader.mjs or an MCP client's
                     relay) and refuse to start if nothing holds the port
   --baseline <p>    the stable relay's port, for the quick-call overhead comparison
+  --baseline-file <key>  the fileKey on the baseline relay that guard-overhead may write to
   --file <key>      the fileKey to use when several files are connected
   --only <a,b,...>  run only these scenarios
   --slow            also run the slow scenarios (stalled, hung-release, guard-overhead)
@@ -29,6 +30,7 @@ export function parseArgs(argv, defaults = {}) {
     port: defaults.port,
     follower: false,
     baseline: undefined,
+    baselineFile: undefined,
     file: undefined,
     only: [],
     slow: false,
@@ -63,6 +65,10 @@ export function parseArgs(argv, defaults = {}) {
         break;
       case "--baseline":
         out.baseline = port(value(i, flag), flag);
+        i++;
+        break;
+      case "--baseline-file":
+        out.baselineFile = value(i, flag);
         i++;
         break;
       case "--file":
@@ -259,28 +265,18 @@ return { id: f.id, name: f.name };`
   );
 }
 
-/** Lists, in order, the names of top-level layers on every page that start with `prefix`. */
+/** Lists, in order, the names of top-level layers on the current page that start with `prefix`. */
 export function listNamesScript(prefix = PREFIX) {
-  return `const out = [];
-for (const page of figma.root.children) {
-  try {
-    await page.loadAsync();
-    for (const n of page.children) if (n.name.startsWith(${JSON.stringify(prefix)})) out.push(n.name);
-  } catch (e) {}
-}
-return out;`;
+  return `return figma.currentPage.children
+  .filter((n) => n.name.startsWith(${JSON.stringify(prefix)}))
+  .map((n) => n.name);`;
 }
 
-/** Removes every top-level layer whose name starts with the suite prefix; returns the count. */
+/** Removes every top-level layer of the current page whose name starts with the suite prefix. */
 export function cleanupScript() {
   return `let removed = 0;
-for (const page of figma.root.children) {
-  try {
-    await page.loadAsync();
-    for (const n of [...page.children]) {
-      if (n.name.startsWith(${JSON.stringify(PREFIX)})) { n.remove(); removed++; }
-    }
-  } catch (e) {}
+for (const n of [...figma.currentPage.children]) {
+  if (n.name.startsWith(${JSON.stringify(PREFIX)})) { n.remove(); removed++; }
 }
 return { removed };`;
 }
@@ -370,6 +366,7 @@ return { report, editorType: figma.editorType };`;
 /** Guard checks that need no cancel: key listing, mixed identity, viewport round trip. */
 export function guardBasicsScript() {
   return `const keys = Object.keys(figma);
+const ownNames = Object.getOwnPropertyNames(figma).sort();
 const mixedSame = figma.mixed === figma.mixed;
 const c = figma.viewport.center;
 figma.viewport.center = { x: c.x, y: c.y };
@@ -377,6 +374,7 @@ const c2 = figma.viewport.center;
 const plain = Object.getPrototypeOf(c) === Object.prototype;
 return {
   keyCount: keys.length,
+  ownNames,
   hasViewport: keys.includes("viewport"),
   hasCurrentPage: keys.includes("currentPage"),
   mixedType: typeof figma.mixed,
@@ -384,6 +382,15 @@ return {
   center: c, centerAfter: c2, centerIsPlain: plain,
   boundsKeys: Object.keys(figma.viewport.bounds).sort(),
 };`;
+}
+
+/** The real figma object's keys and own property names, from an unguarded script. */
+export function realFigmaScript(tag) {
+  return (
+    tagLine(tag) +
+    `const figma = globalThis.figma;
+return { keyCount: Object.keys(figma).length, ownNames: Object.getOwnPropertyNames(figma).sort() };`
+  );
 }
 
 /** Holds a namespace across a cancel, then reports what the held objects do. */
@@ -417,7 +424,7 @@ export function awaitKindScript(tag, kind, hardMs) {
     tagLine(tag) +
     `const startedAt = Date.now();
 let iterations = 0;
-while (Date.now() - startedAt < ${hardMs}) { ${step} iterations++; }
+while (Date.now() - startedAt < ${hardMs}) { ${step} iterations++; if (iterations % 200 === 0) relay.progress(iterations); }
 return { iterations, ranToLimit: true };`
   );
 }
@@ -451,17 +458,20 @@ export function redeclareScript(form) {
   return source;
 }
 
-/** Times `n` createFrame calls and `m` figma.mixed reads inside one script; removes the frames. */
+/**
+ * Times `n` createFrame calls and `m` figma.mixed reads inside one script. The frames live in one
+ * parent named JOBS-LIVE-overhead, which is removed at the end (and by cleanup if the script dies).
+ */
 export function overheadScript(frames, reads) {
-  return `const t0 = Date.now();
-const made = [];
-for (let i = 0; i < ${frames}; i++) made.push(figma.createFrame());
+  return `const parent = figma.createFrame();
+parent.name = ${JSON.stringify(PREFIX + "overhead")};
+const t0 = Date.now();
+for (let i = 0; i < ${frames}; i++) parent.appendChild(figma.createFrame());
 const t1 = Date.now();
-for (const f of made) { f.name = ${JSON.stringify(PREFIX)} + "overhead"; }
 let x;
 for (let i = 0; i < ${reads}; i++) x = figma.mixed;
 const t2 = Date.now();
-for (const f of made) f.remove();
+parent.remove();
 return { createMs: t1 - t0, mixedMs: t2 - t1 };`;
 }
 

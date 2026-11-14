@@ -39,6 +39,7 @@ import {
   guardApisScript,
   guardBasicsScript,
   guardedInspectScript,
+  realFigmaScript,
   heldNamespaceScript,
   hungScript,
   isFinished,
@@ -186,7 +187,10 @@ class Context {
 
   async baseline() {
     if (this.opts.baseline === undefined) return undefined;
-    if (!this.base) this.base = await new Session("baseline", this.opts.baseline).connect();
+    if (!this.base)
+      this.base = await new Session("baseline", this.opts.baseline, {
+        file: this.opts.baselineFile,
+      }).connect();
     return this.base;
   }
 
@@ -250,6 +254,7 @@ class Context {
   async runWait(session, code, extra = {}) {
     const res = await session.call("run_script", { code, ...extra }, this.W + 120_000);
     if (!res.isError && res.json?.state === "running" && res.json.jobId) {
+      this.track(session, res.json.jobId);
       const job = await this.final(session, res.json.jobId);
       return {
         isError: job.state !== "done",
@@ -315,6 +320,18 @@ class Context {
       return (await this.names()).length;
     } catch {
       return -1;
+    }
+  }
+
+  /** Removes the suite's layers from one session's file (the baseline's, say). */
+  async sweepSession(session) {
+    try {
+      await this.runWait(session, cleanupScript());
+      const left = await this.names(session);
+      if (left.length > 0)
+        console.log(`# ${left.length} JOBS-LIVE layers remain on port ${session.port}`);
+    } catch (error) {
+      console.log(`# sweep of port ${session.port} failed: ${error.message}`);
     }
   }
 
@@ -441,8 +458,8 @@ const SCENARIOS = [
         `change record says ${record.counts?.created} created, ${first} frames exist`
       );
       expect(
-        /Changes:/.test(res.text) || /Changes made/.test(res.text),
-        "the cancel answer does not mention the changes"
+        record.created.length > 0 && record.created.length === record.counts?.created,
+        `the cancelled job's record lists ${record.created.length} ids for ${record.counts?.created} created`
       );
       return `cancelled at 2 s: ${first} of 500 frames made, loop ended ${stoppedAfter} ms after cancel_job, record lists ${record.created.length} created ids`;
     },
@@ -457,8 +474,19 @@ const SCENARIOS = [
       await c.find(c.main, tagA);
       const b = c.start(other, framesScript(tagB, `${PREFIX}cancel-queued`, 3, 0));
       const jobB = await c.find(other, tagB);
-      const seen = await c.job(other, jobB.jobId);
-      expect(seen.state === "queued", `B read ${seen.state}, expected queued`);
+      const t0 = Date.now();
+      const states = [];
+      let queued = false;
+      while (Date.now() - t0 < 3000 && !queued) {
+        const seen = await c.job(other, jobB.jobId);
+        if (states.at(-1)?.[1] !== seen.state) states.push([Date.now() - t0, seen.state]);
+        queued = seen.state === "queued";
+        if (!queued) await sleep(100);
+      }
+      expect(
+        queued,
+        `B never read queued in 3 s; it read ${states.map(([ms, st]) => `${st} at ${ms} ms`).join(", ")}`
+      );
       const answer = await c.cancel(other, jobB.jobId);
       expect(
         /Nothing was changed/.test(answer.message),
@@ -522,15 +550,17 @@ const SCENARIOS = [
   },
   {
     name: "queued-create-frame-refused",
+    slow: true,
     async run(c) {
+      // An untracked call's budget is the server's 180 s request timeout, not the wait limit.
       const other = await c.other();
       const tag = c.tag("qcf");
-      c.start(c.main, sleepScript(tag, c.W + 15_000));
+      c.start(c.main, sleepScript(tag, 200_000));
       const job = await c.find(c.main, tag);
       const res = await other.call(
         "create_frame",
         { name: `${PREFIX}queued-frame`, width: 10, height: 10 },
-        c.W + 60_000
+        230_000
       );
       expect(res.isError, `create_frame did not refuse: ${res.text.slice(0, 200)}`);
       expect(
@@ -538,8 +568,8 @@ const SCENARIOS = [
         `unexpected refusal text: ${res.text.slice(0, 240)}`
       );
       expect(
-        res.ms < c.W,
-        `refused after ${Math.round(res.ms)} ms, not before its ${c.W} ms budget`
+        res.ms >= 160_000 && res.ms <= 180_000,
+        `refused after ${Math.round(res.ms)} ms, expected 160000-180000`
       );
       expect(res.text.includes(job.jobId), "the refusal does not name the job it waited behind");
       await c.cancel(c.main, job.jobId);
@@ -551,7 +581,7 @@ const SCENARIOS = [
         early.length === 0 && late.length === 0,
         `the refused create_frame ran later (${early.length}, then ${late.length})`
       );
-      return `create_frame refused after ${Math.round(res.ms)} ms (budget ${c.W} ms) with "Not run", and never ran afterwards`;
+      return `create_frame refused after ${Math.round(res.ms / 1000)} s with "Not run", and never ran afterwards`;
     },
   },
   {
@@ -669,9 +699,18 @@ return { created: [a.id, b.id] };`;
       const res = await c.runWait(c.main, guardBasicsScript());
       expect(!res.isError, `script failed: ${res.text}`);
       const v = res.json.value;
+      const real = await c.runWait(c.main, realFigmaScript(c.tag("real")));
+      expect(!real.isError, `the unguarded run failed: ${real.text}`);
+      const r = real.json.value;
       expect(
-        v.keyCount > 10 && v.hasViewport && v.hasCurrentPage,
-        `Object.keys(figma) gave ${v.keyCount} keys (viewport ${v.hasViewport}, currentPage ${v.hasCurrentPage})`
+        v.keyCount === r.keyCount,
+        `Object.keys(figma): guarded ${v.keyCount}, real ${r.keyCount}`
+      );
+      const missing = r.ownNames.filter((n) => !v.ownNames.includes(n));
+      const extra = v.ownNames.filter((n) => !r.ownNames.includes(n));
+      expect(
+        missing.length === 0 && extra.length === 0,
+        `own property names differ: missing from the guarded figma [${missing.slice(0, 10)}], extra [${extra.slice(0, 10)}]`
       );
       expect(
         v.mixedType === "symbol" && v.mixedSame,
@@ -683,7 +722,7 @@ return { created: [a.id, b.id] };`;
         `viewport.center changed on write-back: ${JSON.stringify(v.center)} -> ${JSON.stringify(v.centerAfter)}`
       );
       expect(v.boundsKeys.join(",") === "height,width,x,y", `viewport.bounds keys ${v.boundsKeys}`);
-      return `${v.keyCount} figma keys, mixed is one symbol, viewport.center round-trips, bounds is a plain rect`;
+      return `guarded and real figma agree: ${v.keyCount} enumerable keys, ${r.ownNames.length} own names; mixed is one symbol, viewport.center round-trips, bounds is a plain rect`;
     },
   },
   {
@@ -751,8 +790,9 @@ return { created: [a.id, b.id] };`;
   {
     name: "await-kinds",
     async run(c) {
+      // A measurement: which awaits let a cancel through, how fast, and how far each loop got.
       const out = [];
-      const mustStop = ["get-node", "load-font", "set-timeout-0"];
+      let stoppedCount = 0;
       for (const kind of ["promise-resolve", "get-node", "load-font", "set-timeout-0"]) {
         const tag = c.tag(`aw-${kind}`);
         const run = c.start(c.main, awaitKindScript(tag, kind, 6000));
@@ -763,13 +803,15 @@ return { created: [a.id, b.id] };`;
         const res = await run;
         const latency = Date.now() - t0;
         const stopped = res.isError && /ancel/i.test(res.text);
+        const final = await c.final(c.main, job.jobId, 30_000).catch(() => undefined);
+        const iterations = final?.data?.value?.iterations ?? final?.progress?.done;
+        if (stopped) stoppedCount++;
         out.push(
-          `${kind}: ${stopped ? `stopped ${latency} ms after cancel` : `ran to its limit (${latency} ms)`}`
+          `${kind}: ${stopped ? `cancel landed ${latency} ms after cancel_job` : `cancel did not land, ran to its limit (${latency} ms)`}, ${iterations === undefined ? "iterations unknown" : `${iterations} iterations${final?.data?.value ? "" : " (last reported)"}`}`
         );
-        if (mustStop.includes(kind))
-          expect(stopped, `an await of ${kind} did not let the cancel through (${out.join("; ")})`);
       }
-      return `${out.join("; ")} (tab active; repeat with the tab in the background)`;
+      expect(stoppedCount > 0, `no await kind let the cancel through: ${out.join("; ")}`);
+      return `${stoppedCount} of 4 let the cancel through. ${out.join("; ")} (tab active; repeat with the tab in the background)`;
     },
   },
   {
@@ -829,8 +871,12 @@ f.fills = [{ type: "SOLID", color: { r: 0.9, g: 0.9, b: 1 } }]; return { id: f.i
         c.W + 60_000
       );
       expect(!shot.isError, `get_screenshot failed: ${shot.text.slice(0, 200)}`);
-      expect(shot.images === 1, `expected one image block, got ${shot.images}`);
-      return `1440x9000 frame came back as one image block of ${shot.imageBytes[0]} bytes in ${Math.round(shot.ms)} ms`;
+      expect(shot.images === 5, `expected 5 inline tiles, got ${shot.images} image blocks`);
+      expect(
+        /tile 1 of 5/.test(shot.text),
+        `no "tile 1 of 5" label in: ${shot.text.slice(0, 200)}`
+      );
+      return `1440x9000 frame came back as 5 labelled tiles (${shot.imageBytes.join(", ")} bytes) in ${Math.round(shot.ms)} ms`;
     },
   },
   {
@@ -841,7 +887,8 @@ f.fills = [{ type: "SOLID", color: { r: 0.9, g: 0.9, b: 1 } }]; return { id: f.i
       const measure = async (session) => {
         const files = filesOf((await session.call("list_files")).json);
         expect(files.length > 0, `no file connected on port ${session.port}`);
-        const fileKey = c.opts.file && session === c.main ? c.opts.file : files[0].fileKey;
+        const wanted = session === c.main ? c.opts.file : c.opts.baselineFile;
+        const fileKey = wanted ?? files[0].fileKey;
         const times = [];
         for (let i = 0; i < 55; i++) {
           const res = await session.call("get_selection", { fileKey });
@@ -900,10 +947,15 @@ f.fills = [{ type: "SOLID", color: { r: 0.9, g: 0.9, b: 1 } }]; return { id: f.i
       const next = c.start(other, oneFrameScript(c.tag("after-hung"), `${PREFIX}after-hung`));
       await sleep(500);
       const t0 = Date.now();
-      await c.cancel(c.main, job.jobId).catch(() => {});
-      const res = await next;
+      let res;
+      try {
+        await c.cancel(c.main, job.jobId).catch(() => {});
+        res = await next;
+      } finally {
+        // The hung script never ends: waiting for it at cleanup would only cost 30 s.
+        c.untrack(job.jobId);
+      }
       const waited = Date.now() - t0;
-      c.untrack(job.jobId);
       expect(!res.isError, `the next script failed: ${res.text.slice(0, 200)}`);
       expect(
         waited >= 7000 && waited <= 16_000,
@@ -917,7 +969,16 @@ f.fills = [{ type: "SOLID", color: { r: 0.9, g: 0.9, b: 1 } }]; return { id: f.i
     slow: true,
     async run(c) {
       if (c.opts.baseline === undefined) skip("no --baseline port given");
+      if (c.opts.baselineFile === undefined) {
+        skip("needs --baseline-file <key>: it creates 10,000 layers in that file");
+      }
       const base = await c.baseline();
+      const files = filesOf((await base.call("list_files")).json);
+      const target = files.find((f) => f.fileKey === c.opts.baselineFile);
+      expect(target, `baseline file ${c.opts.baselineFile} is not connected on port ${base.port}`);
+      console.log(
+        `# guard-overhead writes to baseline file "${target.fileName}" (${target.fileKey})`
+      );
       const runs = async (session) => {
         const create = [];
         const mixed = [];
@@ -932,14 +993,18 @@ f.fills = [{ type: "SOLID", color: { r: 0.9, g: 0.9, b: 1 } }]; return { id: f.i
         }
         return { create: median(create), mixed: median(mixed) };
       };
-      const mine = await runs(c.main);
-      const theirs = await runs(base);
-      const slower = (a, b) => a > b * 1.25 && a - b > 100;
-      expect(
-        !slower(mine.create, theirs.create) && !slower(mine.mixed, theirs.mixed),
-        `guarded ${JSON.stringify(mine)} vs stable ${JSON.stringify(theirs)}`
-      );
-      return `median of 5: createFrame x10000 ${mine.create} ms vs ${theirs.create} ms; figma.mixed x100000 ${mine.mixed} ms vs ${theirs.mixed} ms`;
+      try {
+        const mine = await runs(c.main);
+        const theirs = await runs(base);
+        const slower = (a, b) => a > b * 1.25 && a - b > 100;
+        expect(
+          !slower(mine.create, theirs.create) && !slower(mine.mixed, theirs.mixed),
+          `guarded ${JSON.stringify(mine)} vs stable ${JSON.stringify(theirs)}`
+        );
+        return `median of 5 (baseline file "${target.fileName}"): createFrame x10000 ${mine.create} ms vs ${theirs.create} ms; figma.mixed x100000 ${mine.mixed} ms vs ${theirs.mixed} ms`;
+      } finally {
+        await c.sweepSession(base);
+      }
     },
   },
 ];

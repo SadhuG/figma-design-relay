@@ -121,16 +121,17 @@ bun .smoke/jobs-live.mjs --port <slot port> --only cancel-awaiting-loop,queue-tw
 bun .smoke/jobs-live.mjs --list                                  # scenario and manual names
 ```
 
-| Flag             | Meaning                                                                                |
-| ---------------- | -------------------------------------------------------------------------------------- |
-| `--port <p>`     | the relay's port (defaults to the harness port from `port.mjs`)                        |
-| `--follower`     | expect a running leader (`hold-leader.mjs`, or the client's relay); refuse if none     |
-| `--baseline <p>` | the stable relay, for the quick-call overhead check (skipped without it)               |
-| `--file <key>`   | the file to use when several are connected                                             |
-| `--only a,b`     | run only these scenarios                                                               |
-| `--slow`         | also run `stalled` (2+ minutes), `hung-release` and `guard-overhead`                   |
-| `--wait-ms <n>`  | the relay's wait limit, 10000-170000                                                   |
-| `--manual a,b`   | prompt for these steps, then check the outcome through the tools (`all` runs the five) |
+| Flag                    | Meaning                                                                                                         |
+| ----------------------- | --------------------------------------------------------------------------------------------------------------- |
+| `--port <p>`            | the relay's port (defaults to the harness port from `port.mjs`)                                                 |
+| `--follower`            | expect a running leader (`hold-leader.mjs`, or the client's relay); refuse if none                              |
+| `--baseline <p>`        | the stable relay, for the quick-call overhead check (skipped without it)                                        |
+| `--baseline-file <key>` | the baseline file `guard-overhead` may write to (it skips without it)                                           |
+| `--file <key>`          | the file to use when several are connected                                                                      |
+| `--only a,b`            | run only these scenarios                                                                                        |
+| `--slow`                | also run `stalled`, `queued-create-frame-refused` (about 3.5 minutes each), `hung-release` and `guard-overhead` |
+| `--wait-ms <n>`         | the relay's wait limit, 10000-170000                                                                            |
+| `--manual a,b`          | prompt for these steps, then check the outcome through the tools (`all` runs the five)                          |
 
 **The wait limit.** Real is 170 s, which would make every "still running" scenario take three
 minutes. In leader mode the suite starts its relay with `FIGMA_DESIGN_RELAY_WAIT_MS=20000` and sizes
@@ -143,14 +144,15 @@ port. The "two agents" scenarios use a second client, always a follower of the f
 
 **Cleanup.** Every layer is named `JOBS-LIVE-*`; each scenario cancels what it left running and
 removes those layers afterwards, and the run sweeps at the start and the end. A leftover layer is a
-FAIL (`<name>/cleanup`). Layers made by hand during a manual step are yours to delete.
+FAIL (`<name>/cleanup`). Layers made by hand during a manual step are yours to delete. Cleanup looks at the current page only.
+After `hung-release`, reload the plugin: its hung script never ends and would hold the queue.
 
 Automated scenarios: `timeout-running`, `request-key-once`, `request-key-second-session`,
-`cancel-awaiting-loop`, `cancel-queued-job`, `queue-two-scripts`, `queued-create-frame-refused`,
+`cancel-awaiting-loop`, `cancel-queued-job`, `queue-two-scripts`,
 `progress-rate`, `change-record`, `unguarded-const-figma`, `guard-namespaces`, `guard-basics`,
 `guard-held-namespace`, `guard-apis`, `redeclarations`, `await-kinds`, `cancel-sync-loop`,
 `cancel-then-rerun`, `screenshot-1440x9000`, `quick-call-overhead`; slow: `stalled`,
-`hung-release`, `guard-overhead`. `guard-apis` adapts to the editor, so run it once per editor
+`queued-create-frame-refused`, `hung-release`, `guard-overhead`. `guard-apis` adapts to the editor, so run it once per editor
 with `--file`.
 
 The run ends with a numbered `MANUAL <name>: <steps>` checklist for what needs a person: closing

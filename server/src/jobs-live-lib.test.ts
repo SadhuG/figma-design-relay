@@ -19,6 +19,7 @@ import {
   namesInOrder,
   normalizeResult,
   oneFrameScript,
+  realFigmaScript,
   overheadScript,
   overheadVerdict,
   parseArgs,
@@ -211,7 +212,11 @@ describe("script sources", () => {
   });
 
   test("scripts that declare their own figma compile only without it as a parameter", () => {
-    for (const s of [unguardedScript("t", 1000), redeclareScript("const-figma")]) {
+    for (const s of [
+      unguardedScript("t", 1000),
+      redeclareScript("const-figma"),
+      realFigmaScript("t"),
+    ]) {
       expect(() => compiles(s, [])).not.toThrow();
       expect(() => compiles(s, ["figma"])).toThrow(SyntaxError);
     }
@@ -229,9 +234,36 @@ describe("script sources", () => {
     }
   });
 
-  test("cleanup only touches the suite's prefix", () => {
-    expect(cleanupScript()).toContain(JSON.stringify(PREFIX));
+  test("cleanup removes prefixed layers and leaves the others alone", async () => {
+    const layer = (name: string) => ({
+      name,
+      removed: false,
+      remove() {
+        this.removed = true;
+      },
+    });
+    const kids = [layer(`${PREFIX}a`), layer("Hero"), layer(`${PREFIX}b`), layer("JOBS-LIVE")];
+    const figma = { currentPage: { children: kids } };
+    const out = await compiles(cleanupScript())(figma, undefined);
+    expect(out).toEqual({ removed: 2 });
+    expect(kids.map((k) => k.removed)).toEqual([true, false, true, false]);
+    const names = await compiles(listNamesScript())(figma, undefined);
+    expect(names).toEqual([`${PREFIX}a`, `${PREFIX}b`]);
+  });
+
+  test("bad script kinds are refused", () => {
     expect(() => awaitKindScript("t", "nope", 1)).toThrow("unknown await kind");
     expect(() => redeclareScript("nope")).toThrow("unknown redeclaration");
+  });
+
+  test("the overhead script keeps its frames in one named parent", () => {
+    const source = overheadScript(5, 5);
+    expect(source).toContain(JSON.stringify(`${PREFIX}overhead`));
+    expect(source).toContain("parent.appendChild");
+    expect(source).toContain("parent.remove()");
+  });
+
+  test("--baseline-file parses", () => {
+    expect(parseArgs(["--port", "1995", "--baseline-file", "k"]).baselineFile).toBe("k");
   });
 });
