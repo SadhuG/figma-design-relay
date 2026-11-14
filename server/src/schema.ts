@@ -886,7 +886,7 @@ function refineImageTarget(
   if (clashes.length > 0) {
     ctx.addIssue({
       code: "custom",
-      message: `targetNodeId fills an existing node, so it can't be combined with ${clashes.join(", ")}`,
+      message: `targetNodeId fills an existing node, so it can't be combined with ${clashes.join(", ")}. Remove ${clashes.join(", ")}, or leave out targetNodeId to create a new rectangle.`,
     });
   }
 }

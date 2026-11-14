@@ -787,10 +787,12 @@ export function registerTools(
   // leader's socket closes; the plugin's `image-missing` answer covers that.
   const imageCache = new ImageCache();
   node.onFileClosed?.((closedKey) => imageCache.forgetFile(closedKey));
+  // Scopes whose plugin or leader predates image hashes: they only ever get bytes.
+  const noHashScopes = new Set<string>();
 
   server.tool(
     "create_image",
-    "Create an image-backed rectangle from a local file path, remote URL, or data URI, or fill an existing node with the image via targetNodeId. The same file, URL or data is uploaded once per file per relay session; repeats reuse the upload and return reused: true. You can set its parent, position, size, corner radius, and fit mode. With targetNodeId the image is appended to that node's fills (replaceFills: true replaces them) and parentId, x, y, width, height, name and cornerRadius are refused. When multiple files are connected, specify fileKey.",
+    "Create an image-backed rectangle from a local file path, remote URL, or data URI, or fill an existing node with the image via targetNodeId — design files only (refused in FigJam, Slides and Dev Mode). The same file, URL or data is uploaded once per file per relay session; repeats reuse the upload and return reused: true. A file rewritten with the same timestamp and size, or a changed image at the same URL, reuses the earlier upload; restart the relay or rename the file to force a fresh one. You can set its parent, position, size, corner radius, and fit mode. With targetNodeId the image is appended to that node's fills (replaceFills: true replaces them) and parentId, x, y, width, height, name and cornerRadius are refused. When multiple files are connected, specify fileKey.",
     createImageShape.shape,
     async (args): Promise<ToolResult> => {
       const parsed = parseToolInput(createImageInput, args);
@@ -799,7 +801,14 @@ export function registerTools(
       try {
         const image = await resolveImageSource(source, process.cwd(), imageCache);
         return await renderResponse(() =>
-          sendImage(node, imageCache, image, fileKey, params as Record<string, unknown>)
+          sendImage(
+            node,
+            imageCache,
+            noHashScopes,
+            image,
+            fileKey,
+            params as Record<string, unknown>
+          )
         );
       } catch (err) {
         return {
@@ -1796,6 +1805,10 @@ async function loadLayersJson(
 
 const IMAGE_MISSING = "image-missing";
 
+/** The plugin lost the image, or is too old to take a hash (it asks for imageBase64). */
+const isHashRefusal = (message: string): boolean =>
+  message.includes(IMAGE_MISSING) || message.includes("imageBase64");
+
 /**
  * Send create_image, uploading the source at most once per file. A cached hash goes without
  * bytes; if the plugin says `image-missing` the bytes follow exactly once and the entry is
@@ -1804,6 +1817,7 @@ const IMAGE_MISSING = "image-missing";
 async function sendImage(
   node: Node,
   cache: ImageCache,
+  noHash: Set<string>,
   image: ResolvedImageSource,
   fileKey: string | undefined,
   params: Record<string, unknown>
@@ -1811,7 +1825,8 @@ async function sendImage(
   const scope = fileKey ?? "";
   const remember = (resp: BridgeResponse, reused?: boolean): BridgeResponse => {
     const hash = (resp.data as { imageHash?: unknown } | undefined)?.imageHash;
-    if (typeof hash === "string" && hash.length > 0) cache.set(scope, image.key, hash);
+    if (typeof hash === "string" && hash.length > 0 && !noHash.has(scope))
+      cache.set(scope, image.key, hash);
     if (reused === undefined || !resp.data || typeof resp.data !== "object") return resp;
     return { ...resp, data: { ...(resp.data as object), reused } };
   };
@@ -1826,7 +1841,7 @@ async function sendImage(
       reused
     );
 
-  const cached = cache.get(scope, image.key);
+  const cached = noHash.has(scope) ? undefined : cache.get(scope, image.key);
   if (cached === undefined) return upload();
 
   // A follower throws the leader's error; a leader returns it. Treat both alike.
@@ -1842,10 +1857,15 @@ async function sendImage(
     failure = resp.error;
   } catch (err) {
     failure = err instanceof Error ? err.message : String(err);
-    if (!failure.includes(IMAGE_MISSING)) throw err;
+    if (!isHashRefusal(failure)) throw err;
   }
   if (resp && !failure) return remember(resp, true);
-  if (!failure?.includes(IMAGE_MISSING)) return resp as BridgeResponse;
+  if (!failure || !isHashRefusal(failure)) return resp as BridgeResponse;
+  // An older plugin or leader doesn't know hashes: send bytes now and never try a hash here again.
+  if (!failure.includes(IMAGE_MISSING)) {
+    noHash.add(scope);
+    cache.forgetFile(scope);
+  }
   return upload(false);
 }
 

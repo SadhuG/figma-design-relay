@@ -126,3 +126,48 @@ test("targetNodeId with x is refused before anything is read or sent", async () 
   expect(result.content[0].text).toContain("x");
   expect(calls).toHaveLength(0);
 });
+
+const oldPlugin = (params: Record<string, unknown>) =>
+  params.imageBase64 === undefined
+    ? { type: "create_image", requestId: "r", error: "imageBase64 is required for create_image" }
+    : { type: "create_image", requestId: "r", data: { nodeId: "1:2", imageHash: "hOld" } };
+
+test("an older plugin that wants bytes gets them once, then never a hash in that scope", async () => {
+  await writeFile(path.join(root, "a.png"), "pixels");
+  answers = [oldPlugin, oldPlugin, oldPlugin, oldPlugin];
+  await handler({ source: "a.png", fileKey: "f" });
+  // Pretend a cache entry exists by uploading to the scope, which the first call did.
+  const second = data(await handler({ source: "a.png", fileKey: "f" }));
+  expect(second.nodeId).toBe("1:2");
+  expect(second.reused).toBe(false);
+  expect(calls[1].params.imageHash).toBe("hOld");
+  expect(typeof calls[2].params.imageBase64).toBe("string");
+  const third = data(await handler({ source: "a.png", fileKey: "f" }));
+  expect(third.nodeId).toBe("1:2");
+  expect(calls[3].params.imageHash).toBeUndefined();
+  expect(typeof calls[3].params.imageBase64).toBe("string");
+  expect(calls).toHaveLength(4);
+});
+
+test("a data uri hit reuses the upload", async () => {
+  answers = [okAnswer("h1"), okAnswer("h1")];
+  const uri = "data:image/png;base64,AAEC";
+  await handler({ source: uri });
+  const again = data(await handler({ source: uri }));
+  expect(again.reused).toBe(true);
+  expect(calls[1].params.imageHash).toBe("h1");
+});
+
+test("a hit with targetNodeId sends the hash and the target", async () => {
+  await writeFile(path.join(root, "a.png"), "pixels");
+  answers = [okAnswer("h1"), okAnswer("h1")];
+  await handler({ source: "a.png" });
+  const result = data(await handler({ source: "a.png", targetNodeId: "1:9", replaceFills: true }));
+  expect(result.reused).toBe(true);
+  expect(calls[1].params).toEqual({ targetNodeId: "1:9", replaceFills: true, imageHash: "h1" });
+});
+
+test("the conflict error says what to do next", async () => {
+  const result = await handler({ source: "a.png", targetNodeId: "1:2", x: 4, name: "n" });
+  expect(result.content[0].text).toContain("Remove x, name, or leave out targetNodeId");
+});

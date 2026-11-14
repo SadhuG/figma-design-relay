@@ -27,7 +27,7 @@ import {
   type ChangeRecord,
   type UnreliableChanges,
 } from "./change-record";
-import { imageFromHash, nextImageFills, type FillTarget } from "./image-fill";
+import { imageFromHash, prepareImageFill, type FillTarget } from "./image-fill";
 import { retryTransient, uploadImage } from "./retry";
 import {
   attachConnector,
@@ -1801,34 +1801,37 @@ const handleRequest = async (
           throw new Error("create_image needs exactly one of imageBase64 and imageHash");
         }
 
-        let image: Image;
+        const scaleMode = params.scaleMode === "FIT" ? "FIT" : "FILL";
         let retries = 0;
         let knownSize: { width: number; height: number } | undefined;
-        if (hasBytes) {
+        // Bytes are uploaded (with retries) and a hash is looked up; either gives the image.
+        const getImage = async (): Promise<Image> => {
+          if (!hasBytes) {
+            return imageFromHash((h) => figma.getImageByHash(h), params.imageHash as string);
+          }
           const imageBytes = decodeBase64ToBytes(params.imageBase64 as string);
           const uploaded = await retryTransient(() =>
             uploadImage((b) => figma.createImage(b), imageBytes)
           );
-          image = uploaded.value.image;
           knownSize = uploaded.value.imageSize;
           retries = uploaded.retries;
-        } else {
-          image = imageFromHash((h) => figma.getImageByHash(h), params.imageHash as string);
-        }
-        const scaleMode = params.scaleMode === "FIT" ? "FIT" : "FILL";
+          return uploaded.value.image;
+        };
 
         if (typeof params.targetNodeId === "string") {
           const target = await figma.getNodeByIdAsync(params.targetNodeId);
           if (!target) {
             throw new Error(`Node ${params.targetNodeId} not found`);
           }
-          const paint: ImagePaint = { type: "IMAGE", imageHash: image.hash, scaleMode };
-          (target as unknown as { fills: Paint[] }).fills = nextImageFills(
+          // A bad target is refused before the upload, so it leaves no orphan image.
+          const { image, fills } = await prepareImageFill(
             target as unknown as FillTarget,
-            paint,
             params.replaceFills === true,
-            figma.mixed
-          ) as Paint[];
+            figma.mixed,
+            scaleMode,
+            getImage
+          );
+          (target as unknown as { fills: Paint[] }).fills = fills as Paint[];
           return {
             type: request.type,
             requestId: request.requestId,
@@ -1842,6 +1845,7 @@ const handleRequest = async (
           };
         }
 
+        const image = await getImage();
         const imageSize = knownSize ?? (await retryTransient(() => image.getSizeAsync())).value;
         const node = figma.createRectangle();
 

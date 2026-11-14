@@ -89,7 +89,9 @@ Every tip carries a mark:
   imported photos in that library frame and reuse them rather than importing the same photo
   again. `create_image` now does the first part for you: the same file, URL or data is uploaded
   once per file per relay session (the result says `reused: true`), and `targetNodeId` fills an
-  existing layer with the image instead of creating a rectangle.
+  existing layer with the image instead of creating a rectangle. A file rewritten with the same
+  timestamp and size, or a changed image at the same URL, reuses the earlier upload for the
+  session; restart the relay or rename the file to force a fresh one.
 - **Resize large photos before upload.** An "Image is too large" error means over about
   4096 px on a side; the error says to resize and call `create_image` again (_fixed in v0.12.0_,
   for the message). Call `process_image` with `maxSidePx: 4096` and `output.path`, then pass that

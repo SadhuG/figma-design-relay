@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { imageFromHash, nextImageFills } from "./image-fill";
+import { imageFromHash, nextImageFills, prepareImageFill } from "./image-fill";
 
 const MIXED = Symbol("mixed");
 const paint = { type: "IMAGE", imageHash: "h2", scaleMode: "FILL" } as const;
@@ -35,5 +35,30 @@ describe("imageFromHash", () => {
   test("returns the image when Figma still has it", () => {
     const image = { hash: "abc" };
     expect(imageFromHash(() => image, "abc")).toBe(image);
+  });
+});
+
+describe("prepareImageFill", () => {
+  test("a bad target is refused before any upload", async () => {
+    let uploads = 0;
+    const getImage = async () => {
+      uploads += 1;
+      return { hash: "h" };
+    };
+    const group = { id: "1:3", type: "GROUP", name: "G" };
+    await expect(prepareImageFill(group, false, MIXED, "FILL", getImage)).rejects.toThrow(
+      "can't take an image fill"
+    );
+    const text = { id: "1:4", type: "TEXT", name: "T", fills: MIXED };
+    await expect(prepareImageFill(text, false, MIXED, "FILL", getImage)).rejects.toThrow(
+      "replaceFills"
+    );
+    expect(uploads).toBe(0);
+  });
+
+  test("a good target uploads once and gets the fills", async () => {
+    const rect = { id: "1:2", type: "RECTANGLE", name: "R", fills: [solid] };
+    const result = await prepareImageFill(rect, false, MIXED, "FIT", async () => ({ hash: "h" }));
+    expect(result.fills).toEqual([solid, { type: "IMAGE", imageHash: "h", scaleMode: "FIT" }]);
   });
 });

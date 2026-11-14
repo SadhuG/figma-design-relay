@@ -41,3 +41,20 @@ export function nextImageFills<P>(
   }
   return [...node.fills, paint];
 }
+
+/**
+ * Fill a target node: refuse a bad target before `getImage` runs, so nothing is uploaded for it,
+ * then return the image and the fills to assign.
+ */
+export async function prepareImageFill<I extends { hash: string }>(
+  target: FillTarget,
+  replaceFills: boolean,
+  mixed: unknown,
+  scaleMode: "FILL" | "FIT",
+  getImage: () => Promise<I>
+): Promise<{ image: I; fills: unknown[] }> {
+  nextImageFills(target, null, replaceFills, mixed);
+  const image = await getImage();
+  const paint = { type: "IMAGE", imageHash: image.hash, scaleMode };
+  return { image, fills: nextImageFills(target, paint, replaceFills, mixed) };
+}
