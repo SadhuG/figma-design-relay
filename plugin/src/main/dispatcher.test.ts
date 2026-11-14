@@ -23,6 +23,7 @@ const api: any = {
   root: { name: "Test", children: [page] },
   currentPage: { selection: [] },
   on() {},
+  off() {},
   showUI() {},
   commitUndo() {
     commits.push("commit");

@@ -37,7 +37,9 @@ export interface DiffOptions {
 
 const BASE_NOTE =
   "Figma doesn't report which existing layers a plugin changed; only created and removed " +
-  "layers are listed. Edits by other people during the job may be included.";
+  "layers are listed. Edits by other people during the job may be included. Only the start " +
+  "page and the pages made current during the job are compared; layers made on any other " +
+  "page are not listed.";
 
 const buildNote = (opts: DiffOptions): string => {
   const parts = [BASE_NOTE];
@@ -142,6 +144,8 @@ export class ChangeTracker {
   private readonly pages = new Map<string, SnapshotPage>();
   private readonly before = new Map<string, Set<string>>();
   private readonly skipped: SkippedPage[] = [];
+  /** First snapshots still being taken: `finish` waits for them. */
+  private readonly visiting = new Set<Promise<void>>();
   private onlyStart = false;
   private elapsed = 0;
   private readonly now: () => number;
@@ -157,7 +161,11 @@ export class ChangeTracker {
 
   /** A page the job switched to: snapshotted the first time it is reached. */
   visit(page: SnapshotPage): Promise<void> {
-    return this.onlyStart ? Promise.resolve() : this.add(page);
+    if (this.onlyStart) return Promise.resolve();
+    const visit = this.add(page);
+    this.visiting.add(visit);
+    void visit.finally(() => this.visiting.delete(visit));
+    return visit;
   }
 
   /** The job is an unguarded script: later pages are not followed. */
@@ -189,6 +197,7 @@ export class ChangeTracker {
 
   /** Snapshots every touched page again and diffs against the first snapshots. */
   async finish(): Promise<ChangeRecord> {
+    await Promise.all(this.visiting);
     const after = new Map<string, Set<string>>();
     for (const [id, page] of this.pages) {
       if (!this.before.has(id)) continue;
@@ -208,6 +217,28 @@ export class ChangeTracker {
     });
   }
 }
+
+/** The part of `figma` that reports page switches. */
+export interface PageSwitchSource {
+  readonly currentPage: SnapshotPage;
+  on(type: "currentpagechange", callback: () => void): void;
+  off(type: "currentpagechange", callback: () => void): void;
+}
+
+/**
+ * Adds every page made current while the job runs, including switches outside the script's
+ * guard (by hand, or the panel's "show nodes"). Returns the function that stops listening.
+ */
+export const followPageSwitches = (
+  source: PageSwitchSource,
+  tracker: ChangeTracker
+): (() => void) => {
+  const onSwitch = (): void => {
+    void tracker.visit(source.currentPage);
+  };
+  source.on("currentpagechange", onSwitch);
+  return () => source.off("currentpagechange", onSwitch);
+};
 
 interface ResponseLike {
   data?: unknown;

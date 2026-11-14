@@ -3,6 +3,7 @@ import {
   ChangeTracker,
   attachChanges,
   diffSnapshots,
+  followPageSwitches,
   snapshotPage,
   type ChangeRecord,
   type SnapshotPage,
@@ -193,6 +194,68 @@ describe("ChangeTracker", () => {
     const record = await tracker.finish();
     expect(record.created).toEqual([]);
     expect(record.note).toContain("p1");
+  });
+});
+
+describe("followPageSwitches", () => {
+  /** A fake `figma` with one currentpagechange listener slot. */
+  const fakeFigma = (start: SnapshotPage) => {
+    const listeners = new Set<() => void>();
+    return {
+      currentPage: start,
+      on: (_type: "currentpagechange", cb: () => void) => void listeners.add(cb),
+      off: (_type: "currentpagechange", cb: () => void) => void listeners.delete(cb),
+      listeners,
+      /** A switch made outside the script's guard: by hand, or the panel's "show nodes". */
+      switchTo(page: SnapshotPage) {
+        this.currentPage = page;
+        for (const cb of listeners) cb();
+      },
+    };
+  };
+
+  test("a page switch that doesn't go through the guard is diffed", async () => {
+    const file = makeFile({ p1: ["a"], p2: ["x"] });
+    const figma = fakeFigma(file.page("p1"));
+    const tracker = new ChangeTracker({ snapshot: file.snapshot });
+    await tracker.begin(figma.currentPage);
+    const stop = followPageSwitches(figma, tracker);
+    figma.switchTo(file.page("p2"));
+    file.live.get("p2")!.add("y");
+    file.live.get("p2")!.delete("x");
+    stop();
+    expect(figma.listeners.size).toBe(0);
+    const record = await tracker.finish();
+    expect(record.created).toEqual(["y"]);
+    expect(record.removed).toEqual(["x"]);
+  });
+
+  test("finish waits for a switched-to page's first snapshot", async () => {
+    const file = makeFile({ p1: ["a"], p2: ["x"] });
+    const figma = fakeFigma(file.page("p1"));
+    let release!: () => void;
+    const slow = new Promise<void>((r) => (release = r));
+    const tracker = new ChangeTracker({
+      snapshot: async (page) => {
+        const ids = await file.snapshot(page);
+        if (page.id === "p2") await slow;
+        return ids;
+      },
+    });
+    await tracker.begin(figma.currentPage);
+    followPageSwitches(figma, tracker);
+    figma.switchTo(file.page("p2"));
+    file.live.get("p2")!.add("y");
+    const record = tracker.finish();
+    release();
+    expect((await record).created).toEqual(["y"]);
+  });
+
+  test("the note says which pages are compared", async () => {
+    const record = diffSnapshots(pageMap({ p1: ["a"] }), pageMap({ p1: ["a", "b"] }));
+    expect(record.note).toContain(
+      "Only the start page and the pages made current during the job are compared"
+    );
   });
 });
 

@@ -17,7 +17,13 @@ import {
 import { assertEditorSupports, type EditorType } from "./capabilities";
 import { EditQueue } from "./edit-queue";
 import { safeCommit, isEditingRequest, withUndoStep } from "./undo";
-import { ChangeTracker, attachChanges, snapshotPage, type ChangeRecord } from "./change-record";
+import {
+  ChangeTracker,
+  attachChanges,
+  followPageSwitches,
+  snapshotPage,
+  type ChangeRecord,
+} from "./change-record";
 import { retryTransient, uploadImage } from "./retry";
 import {
   attachConnector,
@@ -581,10 +587,13 @@ const withChangeRecord = async (
     return run();
   }
   activeTracker = tracker;
+  // Pages made current outside the script's guard (by hand, or "show nodes") are compared too.
+  const stopFollowing = followPageSwitches(figma, tracker);
   let response: PluginResponse;
   try {
     response = await run();
   } finally {
+    stopFollowing();
     activeTracker = undefined;
   }
   try {
