@@ -107,7 +107,7 @@ export interface ReadCursor {
 
 const BASE64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 const BASE64_TEXT = /^[A-Za-z0-9+/]*={0,2}$/;
-const NON_ASCII = /[\u007f-￿]/g;
+const NON_ASCII = /[\u007f-\uffff]/g;
 
 /** Base64 of ASCII text. The plugin sandbox has no btoa, so it is spelled out. */
 const toBase64 = (ascii: string): string => {

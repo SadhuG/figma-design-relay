@@ -396,6 +396,14 @@ describe("paged reads", () => {
     );
   });
 
+  test("the source spells U+FFFF as an escape, never as an invisible character", async () => {
+    const source = await Bun.file(new URL("./paged-read.ts", import.meta.url)).text();
+    expect(source).not.toContain(String.fromCharCode(0xffff));
+    // Characters up to U+FFFF are still escaped in a cursor.
+    const cursor = { rootId: `a${String.fromCharCode(0xffff)}b`, path: [0], version: 1 };
+    expect(decodeCursor(encodeCursor(cursor))).toEqual(cursor);
+  });
+
   test("a cursor round-trips through its encoding", () => {
     const cursor = { rootId: "I1:2;3:4", path: [0, 12, 3], version: 1717, depth: 2 };
     expect(decodeCursor(encodeCursor(cursor))).toEqual(cursor);
