@@ -7,6 +7,7 @@ import {
   IMAGE_NOT_LOADED,
   MAX_HTML_IMAGE_BYTES,
   MAX_HTML_IMAGES,
+  MAX_HTML_LAYER_DEPTH,
   resolveHtmlImages,
   type HtmlImageDeps,
 } from "./html-images.js";
@@ -53,6 +54,7 @@ const deps = (extra: Partial<HtmlImageDeps> = {}): HtmlImageDeps => ({
 
 const dataUrl = (bytes: Uint8Array | string, mime = "image/png") =>
   `data:${mime};base64,${Buffer.from(bytes).toString("base64")}`;
+const b64 = (text: string | Uint8Array) => Buffer.from(text).toString("base64");
 
 const imageFill = (url: string) => ({ type: "IMAGE", url, scaleMode: "FILL", imageHash: null });
 const solid = { type: "SOLID", color: { r: 1, g: 0, b: 0 } };
@@ -63,6 +65,8 @@ const tree = (...fills: unknown[]) => ({
   children: [{ type: "FRAME", fills }],
 });
 const childFills = (root: any) => root.children[0].fills;
+/** The bytes the root's image table holds for a fill. */
+const bytesOf = (root: any, fill: any) => root.relayImages?.[fill.relayImageRef];
 
 // Header-only PNG: just enough bytes for readImageSize.
 const u32 = (n: number) =>
@@ -77,15 +81,14 @@ const pngHeader = (w: number, h: number) =>
     Buffer.alloc(8),
   ]);
 
-test("data URL fill gains bytesBase64", async () => {
+test("data URL fill gains an image reference into the root's table", async () => {
   const layers = tree(solid, imageFill(dataUrl("pixels")));
   const report = await resolveHtmlImages(layers, deps());
   expect(report).toEqual({ skipped: {}, notes: [] });
   const [kept, image] = childFills(layers);
   expect(kept).toEqual(solid);
-  expect(image.bytesBase64).toBe(Buffer.from("pixels").toString("base64"));
-  expect(image.url).toBeUndefined();
-  expect(image).toMatchObject({ type: "IMAGE", scaleMode: "FILL" });
+  expect(image).toEqual({ type: "IMAGE", scaleMode: "FILL", imageHash: null, relayImageRef: "i0" });
+  expect((layers as any).relayImages).toEqual({ i0: b64("pixels") });
 });
 
 test("same url loads once", async () => {
@@ -106,9 +109,25 @@ test("same url loads once", async () => {
     })
   );
   expect(fetches).toBe(1);
-  const expected = Buffer.from("remote").toString("base64");
-  expect((layers.fills[0] as any).bytesBase64).toBe(expected);
-  expect((layers.children[0].fills![0] as any).bytesBase64).toBe(expected);
+  expect(bytesOf(layers, layers.fills[0])).toBe(b64("remote"));
+  expect(bytesOf(layers, layers.children[0].fills![0])).toBe(b64("remote"));
+});
+
+test("one image used by 50 fills is sent once and counts once against the cap", async () => {
+  const url = dataUrl("x".repeat(30));
+  const layers = {
+    type: "FRAME",
+    children: Array.from({ length: 50 }, () => ({ type: "FRAME", fills: [imageFill(url)] })),
+  };
+  // Room for the image once, not twice.
+  const report = await resolveHtmlImages(layers, deps({ maxBytes: 40 }));
+  expect(report.skipped).toEqual({});
+  expect((layers as any).relayImages).toEqual({ i0: b64("x".repeat(30)) });
+  const refs = layers.children.map((child: any) => child.fills[0].relayImageRef);
+  expect(new Set(refs)).toEqual(new Set(["i0"]));
+  // Bytes appear once in what is sent, whatever the number of fills.
+  const sent = JSON.stringify(layers);
+  expect(sent.split(b64("x".repeat(30))).length - 1).toBe(1);
 });
 
 test("file url inside the workspace loads", async () => {
@@ -116,7 +135,7 @@ test("file url inside the workspace loads", async () => {
   const layers = tree(imageFill(pathToFileURL(path.join(root, "photo.png")).href));
   const report = await resolveHtmlImages(layers, deps());
   expect(report.skipped).toEqual({});
-  expect(childFills(layers)[0].bytesBase64).toBe(Buffer.from("local").toString("base64"));
+  expect(bytesOf(layers, childFills(layers)[0])).toBe(b64("local"));
 });
 
 test("path outside the workspace is removed and counted", async () => {
@@ -130,6 +149,7 @@ test("path outside the workspace is removed and counted", async () => {
   expect(childFills(layers)).toEqual([solid]);
   expect(report.skipped).toEqual({ [IMAGE_NOT_LOADED]: 2 });
   expect(report.notes.join(" ")).toContain("outside");
+  expect((layers as any).relayImages).toBeUndefined();
 });
 
 test("unreachable url is removed and counted", async () => {
@@ -169,6 +189,12 @@ test("fills that already carry bytes or a hash are left alone", async () => {
   expect(childFills(layers)).toEqual([intArr, base64, hashed]);
 });
 
+test("a table the JSON brought along is replaced", async () => {
+  const layers: any = { ...tree(imageFill(dataUrl("own"))), relayImages: { i0: "Zm9yZWlnbg==" } };
+  await resolveHtmlImages(layers, deps());
+  expect(layers.relayImages).toEqual({ i0: b64("own") });
+});
+
 test("over 100 images the rest are removed and counted", async () => {
   const urls = ["a", "b", "c"].map((s) => dataUrl(s));
   // The first image twice: one image, two fills.
@@ -181,9 +207,22 @@ test("over 100 images the rest are removed and counted", async () => {
   const report = await resolveHtmlImages(layers, deps({ maxImages: 2 }));
   const fills = childFills(layers);
   expect(fills).toHaveLength(3);
-  expect(fills.every((f: any) => typeof f.bytesBase64 === "string")).toBe(true);
+  expect(fills.every((f: any) => typeof bytesOf(layers, f) === "string")).toBe(true);
   expect(report.skipped).toEqual({ [IMAGE_NOT_LOADED]: 1 });
   expect(report.notes.join(" ")).toContain("2 images");
+});
+
+test("the image cap counts distinct urls, including ones that fail", async () => {
+  const layers = tree(
+    imageFill("https://unreachable.example/a.png"),
+    imageFill(dataUrl("b")),
+    imageFill(dataUrl("c"))
+  );
+  const report = await resolveHtmlImages(layers, deps({ maxImages: 2 }));
+  const fills = childFills(layers);
+  expect(fills).toHaveLength(1);
+  expect(bytesOf(layers, fills[0])).toBe(b64("b"));
+  expect(report.skipped).toEqual({ [IMAGE_NOT_LOADED]: 2 });
 });
 
 test("over 48 MB the rest are removed and counted", async () => {
@@ -195,14 +234,37 @@ test("over 48 MB the rest are removed and counted", async () => {
   const report = await resolveHtmlImages(layers, deps({ maxBytes: 50 }));
   const fills = childFills(layers);
   expect(fills).toHaveLength(1);
-  expect(fills[0].bytesBase64).toBe(Buffer.from("x".repeat(30)).toString("base64"));
+  expect(bytesOf(layers, fills[0])).toBe(b64("x".repeat(30)));
   expect(report.skipped).toEqual({ [IMAGE_NOT_LOADED]: 2 });
   expect(report.notes.join(" ")).toContain("50-byte limit");
 });
 
-test("the default limits are 100 images and 48 MB", () => {
+test("the default limits are 100 images, 48 MB and 2,000 levels", () => {
   expect(MAX_HTML_IMAGES).toBe(100);
   expect(MAX_HTML_IMAGE_BYTES).toBe(48 * 1024 * 1024);
+  expect(MAX_HTML_LAYER_DEPTH).toBe(2000);
+});
+
+test("images below the depth limit are removed and counted", async () => {
+  // root (depth 0) > a (1) > b (2) > c (3)
+  const deep = { type: "FRAME", fills: [solid, imageFill(dataUrl("deep"))] };
+  const layers = {
+    type: "FRAME",
+    fills: [imageFill(dataUrl("top"))],
+    children: [{ type: "FRAME", children: [{ type: "FRAME", children: [deep] }] }],
+  };
+  const report = await resolveHtmlImages(layers, deps({ maxDepth: 2 }));
+  expect(deep.fills).toEqual([solid]);
+  expect(bytesOf(layers, layers.fills[0])).toBe(b64("top"));
+  expect(report.skipped).toEqual({ [IMAGE_NOT_LOADED]: 1 });
+  expect(report.notes.join(" ")).toContain("2 levels");
+});
+
+test("a very deep tree is walked without recursion", async () => {
+  let layer: any = { type: "FRAME", fills: [imageFill(dataUrl("leaf"))] };
+  for (let i = 0; i < 50_000; i++) layer = { type: "FRAME", children: [layer] };
+  const report = await resolveHtmlImages(layer, deps());
+  expect(report.skipped).toEqual({ [IMAGE_NOT_LOADED]: 1 });
 });
 
 test("a 6000 px image is shrunk", async () => {
@@ -211,7 +273,7 @@ test("a 6000 px image is shrunk", async () => {
   expect(report.skipped).toEqual({});
   expect(runnerOps).toHaveLength(1);
   expect(runnerOps[0]).toMatchObject({ kind: "transform", maxSidePx: 4096 });
-  expect(childFills(layers)[0].bytesBase64).toBe(Buffer.from("shrunk").toString("base64"));
+  expect(bytesOf(layers, childFills(layers)[0])).toBe(b64("shrunk"));
 });
 
 test("import_html_layers sends loaded image bytes, not urls", async () => {
@@ -254,9 +316,7 @@ test("import_html_layers sends loaded image bytes, not urls", async () => {
     // The agent-visible result is the plugin's, unchanged.
     expect(JSON.parse(result.content[0].text)).toEqual({ layerCount: 3 });
     const sentLayers = sent[0].layers as any;
-    expect(sentLayers.children[0].fills[0].bytesBase64).toBe(
-      Buffer.from("local").toString("base64")
-    );
+    expect(bytesOf(sentLayers, sentLayers.children[0].fills[0])).toBe(b64("local"));
     expect(sentLayers.children[0].fills[0].url).toBeUndefined();
     expect(sentLayers.children[1].fills).toEqual([solid]);
     // The file on disk is not rewritten.

@@ -4,10 +4,12 @@ import { fetchImageBytes } from "./image-fetch.js";
 import { prepareImage } from "./image-prepare.js";
 import type { ImageRunner } from "./image-runner.js";
 
-/** Most distinct images one import loads; fills past it are left out. */
+/** Most distinct images one import loads (failed ones included); fills past it are left out. */
 export const MAX_HTML_IMAGES = 100;
 /** Most image bytes (after shrinking) one import sends; fills past it are left out. */
 export const MAX_HTML_IMAGE_BYTES = 48 * 1024 * 1024;
+/** Deepest layer whose images are loaded; deeper image fills are left out. */
+export const MAX_HTML_LAYER_DEPTH = 2000;
 /** The `skipped` feature name for an image fill the relay could not load. */
 export const IMAGE_NOT_LOADED = "image-not-loaded";
 /** Failure reasons kept in `notes`; the count says how many there were in all. */
@@ -25,6 +27,7 @@ export interface HtmlImageDeps {
   /** Test seams for the limits. */
   maxImages?: number;
   maxBytes?: number;
+  maxDepth?: number;
 }
 
 /** What the relay left out of an import: counts by feature, and a few short reasons. */
@@ -34,7 +37,7 @@ export interface HtmlImageReport {
 }
 
 type Fill = Record<string, unknown>;
-type Layer = { fills?: unknown; children?: unknown };
+type Layer = Record<string, unknown> & { fills?: unknown; children?: unknown };
 
 /** An IMAGE fill that names a url but carries no bytes the plugin could upload. */
 function needsLoading(fill: unknown): fill is Fill & { url: string } {
@@ -49,12 +52,22 @@ function needsLoading(fill: unknown): fill is Fill & { url: string } {
   );
 }
 
-/** Every layer in the tree, parents first. */
-function* walk(layer: unknown): Generator<Layer> {
-  if (!layer || typeof layer !== "object") return;
-  yield layer as Layer;
-  const children = (layer as Layer).children;
-  if (Array.isArray(children)) for (const child of children) yield* walk(child);
+/** Every layer with its depth (the root is 0), parents first, without recursion. */
+function walk(root: unknown): Array<{ layer: Layer; depth: number }> {
+  const out: Array<{ layer: Layer; depth: number }> = [];
+  const stack: Array<{ layer: unknown; depth: number }> = [{ layer: root, depth: 0 }];
+  while (stack.length > 0) {
+    const { layer, depth } = stack.pop()!;
+    if (!layer || typeof layer !== "object") continue;
+    out.push({ layer: layer as Layer, depth });
+    const children = (layer as Layer).children;
+    if (Array.isArray(children)) {
+      for (let i = children.length - 1; i >= 0; i--) {
+        stack.push({ layer: children[i], depth: depth + 1 });
+      }
+    }
+  }
+  return out;
 }
 
 /** A url short enough for a note: data URLs lose their payload. */
@@ -68,15 +81,21 @@ function toSource(url: string): string {
   return /^file:/i.test(url) ? fileURLToPath(url) : url;
 }
 
+function formatSize(bytes: number): string {
+  const mb = bytes / (1024 * 1024);
+  return mb >= 1 ? `${Math.round(mb)} MB` : `${bytes}-byte`;
+}
+
 type Outcome = { base64: string; bytes: number } | { error: string };
 
 /**
  * Load every image an html-figma layer tree names by url, so the plugin receives bytes. Each
  * IMAGE fill with a `url` and no bytes is resolved like create_image's source (data URL, http(s)
- * through the DNS-pinned fetch, or a path or `file:` url inside the working directory), shrunk to
- * 4096 px when larger, and given `bytesBase64` in place of `url`. Each distinct url loads once.
- * A fill that can't load, or that falls past 100 images or 48 MB, is removed from its layer and
- * counted under `image-not-loaded`. The tree is changed in place.
+ * through the DNS-pinned fetch, or a path or `file:` url inside the working directory) and shrunk
+ * to 4096 px when larger. Each distinct url loads once and is sent once: the root layer gains
+ * `relayImages` (ref → base64) and each fill a `relayImageRef` in place of its `url`. A fill that
+ * can't load, or that falls past 100 images, 48 MB or 2,000 levels deep, is removed from its
+ * layer and counted under `image-not-loaded`. The tree is changed in place.
  */
 export async function resolveHtmlImages(
   root: unknown,
@@ -84,21 +103,38 @@ export async function resolveHtmlImages(
 ): Promise<HtmlImageReport> {
   const maxImages = deps.maxImages ?? MAX_HTML_IMAGES;
   const maxBytes = deps.maxBytes ?? MAX_HTML_IMAGE_BYTES;
+  const maxDepth = deps.maxDepth ?? MAX_HTML_LAYER_DEPTH;
   const fetchImage = deps.fetchImage ?? fetchImageBytes;
   const cache = new ImageCache();
+  if (!root || typeof root !== "object") return { skipped: {}, notes: [] };
+  // Only the table built here is sent; one the JSON brought along is not trusted.
+  delete (root as Layer).relayImages;
 
   // Distinct urls in document order, with the fills that use each.
   const users = new Map<string, Fill[]>();
-  for (const layer of walk(root)) {
+  const withFills: Layer[] = [];
+  const dropped = new Set<Fill>();
+  const notes: string[] = [];
+  const limitNotes: string[] = [];
+  for (const { layer, depth } of walk(root)) {
     if (!Array.isArray(layer.fills)) continue;
+    withFills.push(layer);
     for (const fill of layer.fills) {
       if (!needsLoading(fill)) continue;
+      if (depth > maxDepth) {
+        if (dropped.size === 0) {
+          limitNotes.push(
+            `Images in layers nested more than ${maxDepth} levels deep were left out.`
+          );
+        }
+        dropped.add(fill);
+        continue;
+      }
       const list = users.get(fill.url);
       if (list) list.push(fill);
       else users.set(fill.url, [fill]);
     }
   }
-  if (users.size === 0) return { skipped: {}, notes: [] };
 
   const load = async (url: string): Promise<Outcome> => {
     try {
@@ -110,66 +146,62 @@ export async function resolveHtmlImages(
     }
   };
 
-  const dropped = new Set<Fill>();
-  const reasons: string[] = [];
-  let limitNote: string | undefined;
+  const table: Record<string, string> = {};
+  let nextRef = 0;
   let totalBytes = 0;
   const urls = [...users.keys()];
   const loadable = urls.slice(0, maxImages);
   if (urls.length > maxImages) {
-    limitNote = `Only the first ${maxImages} images were loaded; images after that were left out.`;
+    limitNotes.push(
+      `Only the first ${maxImages} images were loaded; images after that were left out.`
+    );
   }
 
   let stopped = false;
   for (let i = 0; i < loadable.length && !stopped; i += LOAD_CONCURRENCY) {
     const batch = loadable.slice(i, i + LOAD_CONCURRENCY);
     const outcomes = await Promise.all(batch.map(load));
-    for (let j = 0; j < batch.length; j++) {
+    for (let j = 0; j < batch.length && !stopped; j++) {
       const url = batch[j];
       const outcome = outcomes[j];
-      const fills = users.get(url)!;
-      if (stopped) {
-        for (const fill of fills) dropped.add(fill);
-        continue;
-      }
       if ("error" in outcome) {
-        if (reasons.length < MAX_REASONS) {
-          reasons.push(`Image not loaded (${shortUrl(url)}): ${outcome.error.slice(0, 200)}`);
+        if (notes.length < MAX_REASONS) {
+          notes.push(`Image not loaded (${shortUrl(url)}): ${outcome.error.slice(0, 200)}`);
         }
-        for (const fill of fills) dropped.add(fill);
         continue;
       }
       if (totalBytes + outcome.bytes > maxBytes) {
         stopped = true;
-        limitNote = `Images reached the ${formatSize(maxBytes)} limit for one import; images after that were left out.`;
-        for (const fill of fills) dropped.add(fill);
+        limitNotes.push(
+          `Images reached the ${formatSize(maxBytes)} limit for one import; images after that were left out.`
+        );
         continue;
       }
       totalBytes += outcome.bytes;
-      for (const fill of fills) {
-        fill.bytesBase64 = outcome.base64;
+      const ref = `i${nextRef++}`;
+      table[ref] = outcome.base64;
+      for (const fill of users.get(url)!) {
+        fill.relayImageRef = ref;
         delete fill.url;
       }
     }
   }
-  // Everything past the image count or the byte limit is still waiting for bytes.
+  // Failed, past a limit, or never tried: still waiting for bytes.
   for (const fills of users.values()) {
     for (const fill of fills) if (needsLoading(fill)) dropped.add(fill);
   }
 
   let removed = 0;
-  for (const layer of walk(root)) {
-    if (!Array.isArray(layer.fills)) continue;
-    const kept = layer.fills.filter((fill) => !dropped.has(fill as Fill));
-    removed += layer.fills.length - kept.length;
-    if (kept.length !== layer.fills.length) layer.fills = kept;
+  for (const layer of withFills) {
+    const fills = layer.fills as unknown[];
+    const kept = fills.filter((fill) => !dropped.has(fill as Fill));
+    removed += fills.length - kept.length;
+    if (kept.length !== fills.length) layer.fills = kept;
   }
+  if (nextRef > 0) (root as Layer).relayImages = table;
 
-  const notes = limitNote ? [...reasons, limitNote] : reasons;
-  return { skipped: removed > 0 ? { [IMAGE_NOT_LOADED]: removed } : {}, notes };
-}
-
-function formatSize(bytes: number): string {
-  const mb = bytes / (1024 * 1024);
-  return mb >= 1 ? `${Math.round(mb)} MB` : `${bytes}-byte`;
+  return {
+    skipped: removed > 0 ? { [IMAGE_NOT_LOADED]: removed } : {},
+    notes: [...notes, ...limitNotes],
+  };
 }

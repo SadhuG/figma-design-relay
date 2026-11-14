@@ -814,9 +814,10 @@ describe("requestKey on every tracked tool's RPC path", () => {
 });
 
 test("import_html_layers keeps loaded image bytes across the follower hop", () => {
-  const fill = { type: "IMAGE", scaleMode: "FILL", imageHash: null, bytesBase64: "AQID" };
+  const fill = { type: "IMAGE", scaleMode: "FILL", imageHash: null, relayImageRef: "i0" };
   const layers = {
     type: "FRAME",
+    relayImages: { i0: "AQID" },
     fills: [fill],
     children: [{ type: "FRAME", fills: [{ type: "SOLID" }, fill] }],
   };
