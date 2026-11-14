@@ -33,20 +33,20 @@ This file holds only what applies to every task. The rest loads when it is relev
 
 **Bun everywhere — never `npm` or `yarn`.**
 
-| Where     | Command                                   | Notes                                                                                                                                                                                                     |
-| --------- | ----------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| root      | `bun install`                             | installs Husky's pre-commit hook (Prettier via lint-staged)                                                                                                                                               |
-| root      | `bun run format` / `bun run format:check` | Prettier 3.9.6 over everything                                                                                                                                                                            |
-| root      | `bun scripts/check-version.mjs`           | server + plugin versions agree and have a changelog entry                                                                                                                                                 |
-| root      | `bun test ./scripts`                      | 29 tests for the repo scripts (`package-release.mjs`, `node-smoke.mjs` helpers); CI runs them                                                                                                             |
-| root      | `bun run smoke`                           | `node scripts/node-smoke.mjs server`: starts the built relay under Node and calls `process_image` over MCP stdio; CI runs it on Node 20 and 24                                                            |
-| root      | `bun scripts/package-release.mjs <dir>`   | stage the release archive's folder from both builds; refuses a dev-slot build                                                                                                                             |
-| root      | `bun scripts/dev-slot.mjs [name]`         | in a feature worktree: claim its dev plugin name and port (1995–2019)                                                                                                                                     |
-| `server/` | `bun run build`                           | `tsc` → `dist/`; this is the server's type-check                                                                                                                                                          |
-| `server/` | `bun test`                                | 644 tests (2 Windows skips): schemas, transport, file safety, SVG loader, follower round trips, codegen, assets, Code Connect, Mermaid, dashboard, relay-status, image runner, codecs and fetch, `fields` |
-| `plugin/` | `bun run typecheck`                       | `tsc --noEmit`; must stay at zero errors                                                                                                                                                                  |
-| `plugin/` | `bun run build`                           | typecheck, then two Vite passes: UI, then `main`                                                                                                                                                          |
-| `plugin/` | `bun test`                                | 548 tests: scripts, serializer, read progress, capability table, library tools, diagrams, prototypes, layout, batches, dispatch, HTML images, panel and theme                                             |
+| Where     | Command                                   | Notes                                                                                                                                                                                                                  |
+| --------- | ----------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| root      | `bun install`                             | installs Husky's pre-commit hook (Prettier via lint-staged)                                                                                                                                                            |
+| root      | `bun run format` / `bun run format:check` | Prettier 3.9.6 over everything                                                                                                                                                                                         |
+| root      | `bun scripts/check-version.mjs`           | server + plugin versions agree and have a changelog entry                                                                                                                                                              |
+| root      | `bun test ./scripts`                      | 29 tests for the repo scripts (`package-release.mjs`, `node-smoke.mjs` helpers); CI runs them                                                                                                                          |
+| root      | `bun run smoke`                           | `node scripts/node-smoke.mjs server`: starts the built relay under Node and calls `process_image` over MCP stdio; CI runs it on Node 20 and 24                                                                         |
+| root      | `bun scripts/package-release.mjs <dir>`   | stage the release archive's folder from both builds; refuses a dev-slot build                                                                                                                                          |
+| root      | `bun scripts/dev-slot.mjs [name]`         | in a feature worktree: claim its dev plugin name and port (1995–2019)                                                                                                                                                  |
+| `server/` | `bun run build`                           | `tsc` → `dist/`; this is the server's type-check                                                                                                                                                                       |
+| `server/` | `bun test`                                | 984 tests (2 Windows skips): schemas, paged reads, transport, file safety, SVG loader, follower round trips, codegen, assets, Code Connect, Mermaid, dashboard, relay-status, image runner, codecs and fetch, `fields` |
+| `plugin/` | `bun run typecheck`                       | `tsc --noEmit`; must stay at zero errors                                                                                                                                                                               |
+| `plugin/` | `bun run build`                           | typecheck, then two Vite passes: UI, then `main`                                                                                                                                                                       |
+| `plugin/` | `bun test`                                | 934 tests: scripts, serializer, paged reads, free space, notes, plan limits, read progress, capability table, library tools, diagrams, prototypes, layout, batches, dispatch, HTML images, panel and theme             |
 
 Tests live beside the code as `*.test.ts` (excluded from both tsconfigs). CI (`.github/workflows/ci.yml`)
 runs all of the above on every push to every branch.
@@ -71,7 +71,9 @@ server/src/
   assets.ts     writes exported design assets inside the working directory
   workspace-path.ts shared filesystem containment checks for file tools and assets
   svg.ts        create_svg's source loader: inline markup or one bounded, contained file read
+  instructions.ts the rules every agent receives on connect (MCP `instructions`), under 2,500 characters
   image-source.ts process_image's source loader and result checks: one source, byte and pixel limits
+  image-cache.ts create_image's per-file cache of uploaded image hashes, keyed by path, url or bytes
   image-size.ts reads width, height and format from PNG, JPEG, GIF and WebP headers alone
   image-fetch.ts DNS-pinned remote image downloads with redirect and address checks;
                 address refusals are `ImageAddressRefusal`
@@ -92,6 +94,8 @@ plugin/src/
   main/code.ts              request dispatcher, one switch case per tool
   main/layout-tree.ts       bounded absolute geometry for get_layout_tree
   main/serializer.ts        scene graph → JSON (async)
+  main/paged-read.ts        paged get_document / get_design_context: budgeted walk, cursors, page
+                            versions, edits in flight; pages only when the server sets `pageable`
   main/read-progress.ts     long-read progress: node count, reporter, yield-to-Figma pauses
   main/references.ts        variable + style ids → resolved names
   main/component-identity.ts component and instance identity
@@ -107,6 +111,10 @@ plugin/src/
   main/script-runner.ts     run_script; eval-direct.ts + script-result.ts beside it
   main/helpers-store.ts     script_helpers' plugin-data store, helperParams, and run_script's `use`
   main/file-notes.ts        file_notes' plugin-data store (relayNotes) and hasNotes for list_files
+  main/free-space.ts        find_free_space: a bounded search over top-level boxes, then the lookups
+  main/plan-limits.ts       plan limits learned from Figma's refusals, in clientStorage; whoami's limits
+  main/error-hints.ts       plain next steps appended to Figma errors agents keep tripping over
+  main/edit-queue.ts        editing requests one at a time per file; hung-job release
   main/prototype.ts         get_prototype_connections / trace_prototype_flow, via PrototypeContext
   main/svg.ts               create_svg's placement and cleanup
   main/node-properties.ts   set_node_properties' preflight and apply, for batches
