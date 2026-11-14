@@ -44,8 +44,10 @@ const isEntry = (value: unknown): value is NoteEntry => {
 };
 
 /** The stored entries and their stored size; an unreadable value is `entries: []` with `corrupt`. */
-const load = (root: NotesRoot): { entries: NoteEntry[]; totalChars: number; corrupt: boolean } => {
-  const raw = root.getPluginData(NOTES_KEY);
+const load = (
+  root: NotesRoot,
+  raw: string = root.getPluginData(NOTES_KEY)
+): { entries: NoteEntry[]; totalChars: number; corrupt: boolean } => {
   if (raw === "") return { entries: [], totalChars: 0, corrupt: false };
   try {
     const parsed: unknown = JSON.parse(raw);
@@ -58,8 +60,20 @@ const load = (root: NotesRoot): { entries: NoteEntry[]; totalChars: number; corr
   return { entries: [], totalChars: 0, corrupt: true };
 };
 
-/** Whether the file holds at least one note: what `list_files` reports as `hasNotes`. */
-export const hasNotes = (root: NotesRoot): boolean => load(root).entries.length > 0;
+/** The last stored text `hasNotes` parsed, and its answer. The answer depends on the text alone. */
+let lastChecked: { raw: string; has: boolean } | undefined;
+
+/**
+ * Whether the file holds at least one note: what `list_files` reports as `hasNotes`. The status
+ * asks on every selection change, so the stored text is parsed only when it differs from the last
+ * text checked; an undo that reverts an append changes the text, and the answer follows it.
+ */
+export const hasNotes = (root: NotesRoot): boolean => {
+  const raw = root.getPluginData(NOTES_KEY);
+  if (raw === "") return false;
+  if (lastChecked?.raw !== raw) lastChecked = { raw, has: load(root, raw).entries.length > 0 };
+  return lastChecked.has;
+};
 
 /** The notes, oldest first, with their stored size. Never writes. */
 export const readNotes = (root: NotesRoot): NotesRead => {

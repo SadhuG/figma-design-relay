@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import {
   MAX_NOTES_CHARS,
   NOTES_KEY,
@@ -84,6 +84,27 @@ test("corrupt value reads empty with a note", () => {
   appendNote(root, "fresh", "a", at);
   expect(readNotes(root).note).toBeUndefined();
   expect(readNotes(root).entries).toHaveLength(1);
+});
+
+test("hasNotes parses the stored text only when it changes", () => {
+  const root = fakeRoot();
+  appendNote(root, "x".repeat(3000), "a", at);
+  const parse = spyOn(JSON, "parse");
+  try {
+    // A selection change asks again and again: the same stored text is parsed once.
+    for (let i = 0; i < 50; i++) expect(hasNotes(root)).toBe(true);
+    expect(parse.mock.calls.length).toBeLessThanOrEqual(1);
+    // A designer's undo (or any write) changes the text, and the answer follows it.
+    root.data.delete(NOTES_KEY);
+    expect(hasNotes(root)).toBe(false);
+    root.data.set(NOTES_KEY, "{not json");
+    expect(hasNotes(root)).toBe(false);
+    root.data.set(NOTES_KEY, JSON.stringify([{ at: "t", agent: "a", text: "back" }]));
+    expect(hasNotes(root)).toBe(true);
+    expect(parse.mock.calls.length).toBeLessThanOrEqual(3);
+  } finally {
+    parse.mockRestore();
+  }
 });
 
 test("a stored value of the wrong shape reads as unreadable", () => {
