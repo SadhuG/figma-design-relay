@@ -1905,3 +1905,101 @@ test("cancel_job while a helper is running ends the run cancelled, and the scrip
     store.restore();
   }
 });
+
+/** A current page too large for one reply: 400 frames of 20 rectangles. */
+const bigCurrentPage = () => {
+  const handlers = new Set<() => void>();
+  const rect = (id: string) => ({ id, name: `Rectangle ${id}`, type: "RECTANGLE", visible: true });
+  const page: any = {
+    id: "0:9",
+    name: "Big",
+    type: "PAGE",
+    selection: [],
+    parent: null,
+    on: (_type: string, handler: () => void) => handlers.add(handler),
+    off: (_type: string, handler: () => void) => handlers.delete(handler),
+    async loadAsync() {},
+  };
+  page.children = Array.from({ length: 400 }, (_, f) => ({
+    ...rect(`1:${f}`),
+    type: "FRAME",
+    parent: page,
+    children: Array.from({ length: 20 }, (_, r) => rect(`2:${f}:${r}`)),
+  }));
+  return { page, handlers };
+};
+
+test("get_document over the budget answers in parts, and an editing request makes the cursor stale", async () => {
+  const previous = api.currentPage;
+  const { page, handlers } = bigCurrentPage();
+  api.currentPage = page;
+  nodes.set("0:9", page);
+  try {
+    const first = await dispatch("get_document");
+    expect(first.error).toBeUndefined();
+    expect(first.data).toMatchObject({ paged: true, rootId: "0:9" });
+    expect(typeof first.data.cursor).toBe("string");
+    expect(handlers.size).toBe(1);
+    // Nothing changed: the cursor continues.
+    const second = await dispatch("get_document", undefined, { cursor: first.data.cursor });
+    expect(second.error).toBeUndefined();
+    expect(second.data.nodes[0].parentId).toBe("0:9");
+    // An editing request finishes (here it fails): every cursor handed out before it is stale.
+    const edit = await dispatch("set_node_visibility", undefined, {
+      nodeId: "9:99",
+      visible: false,
+    });
+    expect(edit).toBeDefined();
+    const stale = await dispatch("get_document", undefined, { cursor: second.data.cursor });
+    expect(stale.error).toBe(
+      "Cursor refused: the document changed since this cursor; read again from the start."
+    );
+    // A malformed cursor says what to do.
+    const bad = await dispatch("get_document", undefined, { cursor: "nope" });
+    expect(bad.error).toMatch(/^Cursor refused: .*omit it to read from the start/);
+  } finally {
+    api.currentPage = previous;
+  }
+});
+
+test("get_document under the budget is unchanged: the page itself, no cursor", async () => {
+  const previous = api.currentPage;
+  const page: any = {
+    id: "0:8",
+    name: "Small",
+    type: "PAGE",
+    selection: [],
+    parent: null,
+    on() {},
+    off() {},
+    children: [{ id: "1:1", name: "Box", type: "RECTANGLE", visible: true }],
+  };
+  api.currentPage = page;
+  try {
+    const response = await dispatch("get_document");
+    expect(response.data).toMatchObject({ id: "0:8", type: "PAGE", children: [{ id: "1:1" }] });
+    expect(response.data.paged).toBeUndefined();
+  } finally {
+    api.currentPage = previous;
+  }
+});
+
+test("get_design_context over the budget pages the described root with its depth", async () => {
+  const previous = api.currentPage;
+  const { page } = bigCurrentPage();
+  api.currentPage = page;
+  nodes.set("0:9", page);
+  try {
+    const first = await dispatch("get_design_context", ["0:9"], { depth: 3 });
+    expect(first.error).toBeUndefined();
+    expect(first.data).toMatchObject({ paged: true, rootId: "0:9", rootCount: 1 });
+    expect(first.data.context).toBeUndefined();
+    const second = await dispatch("get_design_context", undefined, { cursor: first.data.cursor });
+    expect(second.error).toBeUndefined();
+    expect(second.data.nodes.length).toBeGreaterThan(0);
+    const wrongTool = await dispatch("get_document", undefined, { cursor: first.data.cursor });
+    expect(wrongTool.error).toContain("get_design_context");
+  } finally {
+    api.currentPage = previous;
+  }
+});

@@ -100,7 +100,13 @@ import {
 import { imageRunner, type ImageRunner } from "./image-runner.js";
 import { readImageSize } from "./image-size.js";
 import { IMAGE_BYTES_BUDGET, screenshotResult, type ScreenshotData } from "./screenshot-result.js";
-import { noMatchHint, pickFields } from "./fields.js";
+import {
+  isPagedReply,
+  noMatchHint,
+  pickFields,
+  pickPagedFields,
+  type PagedItem,
+} from "./fields.js";
 import { VERSION } from "./version.js";
 import { versionSummary } from "./versions.js";
 
@@ -175,6 +181,54 @@ interface SaveScreenshotItemResult {
 
 const MAX_CONTEXT_CHARS = 200_000;
 
+/** A part of a paged get_design_context read, as composeDesignContext renders it. */
+export interface DesignContextPart {
+  nodes: PagedItem[];
+  /** The next part's cursor; absent on the last part. */
+  cursor?: string;
+}
+
+/**
+ * What the plugin's get_design_context reply describes. Unpaged, the first root's tree. Paged,
+ * the part's items under one unnamed node, so the token, asset and mapping walks see them all;
+ * a paged reply holding one whole root and no cursor is the unpaged reply in another shape.
+ */
+export function readDesignContext(data: unknown): {
+  tree?: SerializedNode;
+  part?: DesignContextPart;
+  root: { id: string; name: string; type: string };
+  selected: number;
+} {
+  if (isPagedReply(data)) {
+    const selected = (data as { rootCount?: number }).rootCount ?? 1;
+    const top = data.nodes.find((item) => item.parentId === null)?.node;
+    const root = {
+      id: top?.id ?? data.rootId,
+      name: top?.name ?? data.rootId,
+      type: top?.type ?? "",
+    };
+    const [only] = data.nodes;
+    if (data.nodes.length === 1 && only.parentId === null && !only.split && !data.cursor) {
+      return { tree: only.node as SerializedNode, root, selected };
+    }
+    if (data.nodes.length === 0) return { root, selected };
+    const tree = {
+      id: "",
+      name: "",
+      type: "PAGED_PART",
+      children: data.nodes.map((item) => item.node as SerializedNode),
+    } as SerializedNode;
+    return { tree, part: { nodes: data.nodes, cursor: data.cursor }, root, selected };
+  }
+  const context = (data as { context?: SerializedNode[] } | undefined)?.context;
+  const tree = context?.[0];
+  return {
+    tree,
+    root: { id: tree?.id ?? "", name: tree?.name ?? "", type: tree?.type ?? "" },
+    selected: context?.length ?? 0,
+  };
+}
+
 export interface DesignContextInput {
   tree: SerializedNode;
   format: CodeFormat;
@@ -186,6 +240,8 @@ export interface DesignContextInput {
   assetDir?: string;
   /** Design node id → the Code Connect mapping that implements it. */
   mappings?: Record<string, Mapping>;
+  /** A paged read's part: code is built per item, and a cursor closes the text with "More:". */
+  part?: DesignContextPart;
 }
 
 /** Counts instances of library components that no mapping covers. */
@@ -273,9 +329,22 @@ export function composeDesignContext(input: DesignContextInput): ContentBlock[] 
 
   // Exported nodes render as file references, so the code never redraws an icon.
   const assetsById = Object.fromEntries(input.assets.map((asset) => [asset.nodeId, asset.file]));
-  sections.push(
-    `## Reference code (${input.format})\n\nAdapt this to the target project's stack — it is a reference, not final code.\n\n\`\`\`\n${generateCode(input.tree, input.format, { assets: assetsById, mappings: input.mappings })}\n\`\`\``
-  );
+  const codeOptions = { assets: assetsById, mappings: input.mappings };
+  const intro = `## Reference code (${input.format})\n\nAdapt this to the target project's stack — it is a reference, not final code.`;
+  if (input.part) {
+    const blocks = input.part.nodes.map((item) => {
+      const where = item.parentId === null ? "the root" : `child ${item.index} of ${item.parentId}`;
+      const split = item.split ? "; split: its children follow as blocks of their own" : "";
+      return `### ${item.node.name} (${item.node.id}) — ${where}${split}\n\n\`\`\`\n${generateCode(item.node as SerializedNode, input.format, codeOptions)}\n\`\`\``;
+    });
+    sections.push(
+      `${intro}\n\nThis is one part of a design too large for one reply, cut on whole layers. Each block is a whole layer subtree, except a split one, whose children follow as blocks of their own.\n\n${blocks.join("\n\n")}`
+    );
+  } else {
+    sections.push(
+      `${intro}\n\n\`\`\`\n${generateCode(input.tree, input.format, codeOptions)}\n\`\`\``
+    );
+  }
 
   if (tokens.length > 0) {
     sections.push(
@@ -304,6 +373,10 @@ export function composeDesignContext(input: DesignContextInput): ContentBlock[] 
   let text = sections.join("\n\n");
   if (text.length > MAX_CONTEXT_CHARS) {
     text = `${text.slice(0, MAX_CONTEXT_CHARS)}\n\n[truncated at ${MAX_CONTEXT_CHARS} characters — request a smaller node or a lower depth]`;
+  }
+  // After the guard, so a cut part still says how to go on.
+  if (input.part?.cursor) {
+    text += `\n\nMore: call get_design_context again with cursor ${input.part.cursor}`;
   }
 
   const blocks: ContentBlock[] = [textBlock(text)];
@@ -388,10 +461,19 @@ export function registerTools(
 
   server.tool(
     "get_document",
-    "Get the current Figma page document tree. When multiple files are connected, specify fileKey.",
+    "Get the current Figma page's layer tree, in parts once it passes 150,000 characters: such a reply has paged: true, a list of nodes that end on whole layers, and a cursor for the next part. Pass the cursor back unchanged to continue; the last part has none, and a cursor is refused once the document changes (read again from the start). To rebuild the tree, put each item's node at children[index] of the node whose id is parentId; a split node's children come as later items. A page that fits returns the tree as before. When multiple files are connected, specify fileKey.",
     toolInputSchemas.get_document.shape,
-    async ({ fileKey, fields }): Promise<ToolResult> => {
-      return renderResponse(() => node.send("get_document", undefined, fileKey), fields);
+    async ({ fileKey, fields, cursor }): Promise<ToolResult> => {
+      return renderResponse(
+        () =>
+          node.sendWithParams(
+            "get_document",
+            undefined,
+            cursor === undefined ? undefined : { cursor },
+            fileKey
+          ),
+        fields
+      );
     }
   );
 
@@ -474,13 +556,14 @@ export function registerTools(
 
   server.tool(
     "get_design_context",
-    "Get everything needed to implement a Figma node as code: reference code in the requested format, the design tokens it uses, exported icon and image files, and a screenshot. Prefer this over get_document plus get_screenshot — one call returns the whole picture. Describes the given nodeId, else the current selection, else the current page. When multiple files are connected, specify fileKey.",
+    "Get everything needed to implement a Figma node as code (reference code in the requested format, the design tokens it uses, exported icon and image files, and a screenshot), in parts once its layer data passes 150,000 characters. Prefer this over get_document plus get_screenshot — one call returns the whole picture. Describes the given nodeId, else the current selection, else the current page. A part's text ends with the line More: call get_design_context again with cursor <c>. Pass that cursor to read the next part, which carries code for its own whole layers and no screenshot. A cursor is refused once the document changes; read again from the start. When multiple files are connected, specify fileKey.",
     toolInputSchemas.get_design_context.shape,
-    async ({ nodeId, depth, format, assetDir, fileKey }): Promise<ToolResult> => {
+    async ({ nodeId, depth, format, assetDir, cursor, fileKey }): Promise<ToolResult> => {
       try {
         const lookup = noticeCollector();
         const params: Record<string, unknown> = {};
         if (depth !== undefined && depth > 0) params.depth = depth;
+        if (cursor !== undefined) params.cursor = cursor;
 
         // The node id rides on the transport-level nodeIds, not inside params:
         // validateRpc strips `nodeId` from params on the follower → leader hop.
@@ -496,8 +579,8 @@ export function registerTools(
           return { content: [textBlock(response.error)], isError: true };
         }
 
-        const context = response.data as { context?: SerializedNode[] };
-        const tree = context.context?.[0];
+        const read = readDesignContext(response.data);
+        const { tree, part } = read;
         if (!tree) {
           return {
             content: [textBlock("Nothing to describe — select a node in Figma, or pass nodeId.")],
@@ -506,25 +589,30 @@ export function registerTools(
         }
 
         const notes: string[] = [];
-        const selected = context.context?.length ?? 0;
-        if (selected > 1) {
+        if (read.selected > 1) {
           notes.push(
-            `${selected} nodes are selected; only ${tree.name} (${tree.id}) is described. Pass nodeId for the others.`
+            `${read.selected} nodes are selected; only ${read.root.name} (${read.root.id}) is described. Pass nodeId for the others.`
           );
         }
 
-        const assets = assetDir
-          ? await exportAssets(node, findExportableNodes(tree), assetDir, fileKey)
-          : [];
+        // A split node's children arrive as items of their own, so only whole items are searched.
+        const exportable = part
+          ? part.nodes
+              .filter((item) => !item.split)
+              .flatMap((item) => findExportableNodes(item.node as SerializedNode))
+          : findExportableNodes(tree);
+        const assets = assetDir ? await exportAssets(node, exportable, assetDir, fileKey) : [];
 
         // get_screenshot refuses page nodes, so only ask for one when the root is a scene node.
+        // A paged read shows its root once, with the first part.
+        const shotRoot = cursor === undefined ? read.root : undefined;
         const shot =
-          tree.type === "PAGE"
+          !shotRoot || shotRoot.type === "PAGE"
             ? undefined
             : lookup.note(
                 await node.sendWithParams(
                   "get_screenshot",
-                  [tree.id],
+                  [shotRoot.id],
                   { format: "PNG", scale: 2, clip: true, fit: "single" },
                   fileKey
                 )
@@ -562,6 +650,7 @@ export function registerTools(
               notes,
               assetDir,
               mappings,
+              part,
             }),
             lookup.notice
           ),
@@ -1687,9 +1776,12 @@ async function renderResponse(
     if (!fields) {
       return { content: appendNotice([textBlock(JSON.stringify(resp.data))], resp.notice) };
     }
-    const picked = pickFields(resp.data, fields);
+    // A paged reply is filtered node by node, so its cursor and joining keys survive.
+    const paged = isPagedReply(resp.data) ? resp.data : undefined;
+    const picked = paged ? pickPagedFields(paged, fields) : pickFields(resp.data, fields);
     const blocks = [textBlock(JSON.stringify(picked.value))];
-    if (!picked.matched) blocks.push(textBlock(noMatchHint(resp.data)));
+    if (!picked.matched)
+      blocks.push(textBlock(noMatchHint(paged ? paged.nodes[0]?.node : resp.data)));
     return { content: appendNotice(blocks, resp.notice) };
   } catch (err) {
     return {

@@ -40,6 +40,51 @@ export function pickFields(value: unknown, keep: readonly string[]): PickedField
   return { value: result, matched };
 }
 
+/** One item of a paged read: a serialized subtree and where it goes in the full tree. */
+export interface PagedItem {
+  parentId: string | null;
+  index: number;
+  node: { id: string; name: string; type: string; children?: unknown[]; [key: string]: unknown };
+  split?: true;
+}
+
+/** A paged get_document or get_design_context reply (the plugin's `paged-read.ts`). */
+export interface PagedReply {
+  paged: true;
+  rootId: string;
+  nodes: PagedItem[];
+  cursor?: string;
+  note: string;
+}
+
+/** True for a paged reply. A read that fits one reply never has this shape. */
+export function isPagedReply(value: unknown): value is PagedReply {
+  return (
+    value !== null &&
+    typeof value === "object" &&
+    (value as { paged?: unknown }).paged === true &&
+    Array.isArray((value as { nodes?: unknown }).nodes)
+  );
+}
+
+/**
+ * The `fields` filter for a paged reply: each item's node is filtered as a whole read would be,
+ * and the envelope (cursor, note, parentId, index, split) is kept. Each item's node keeps its
+ * `id` too, since later items name it as their parent.
+ * @param reply - The paged reply.
+ * @param keep - Key names to keep.
+ * @returns The filtered reply and whether any listed key was found.
+ */
+export function pickPagedFields(reply: PagedReply, keep: readonly string[]): PickedFields {
+  let matched = false;
+  const nodes = reply.nodes.map((item) => {
+    const picked = pickFields(item.node, keep);
+    if (picked.matched) matched = true;
+    return { ...item, node: { id: item.node.id, ...(picked.value as Record<string, unknown>) } };
+  });
+  return { value: { ...reply, nodes }, matched };
+}
+
 /**
  * Names the keys at the top level of a value, for the no-match hint.
  * An array reports the keys of its first object element.

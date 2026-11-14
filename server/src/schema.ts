@@ -92,6 +92,16 @@ const fileKeyField = z
     "The fileKey of the Figma file to query. Required when multiple files are connected. Use list_files to see connected files."
   );
 
+/** A paged read's cursor (R-VIS-02): opaque to the server, checked by the plugin. */
+const cursorField = z
+  .string()
+  .min(1)
+  .max(4096)
+  .optional()
+  .describe(
+    "The cursor from a paged reply, unchanged, to read its next part. Omit to read from the start. A cursor is refused once the document has changed; then read again without it."
+  );
+
 const requestKeyField = z
   .string()
   .min(1)
@@ -1083,8 +1093,9 @@ export const duplicateWithOffsetInput = z.object({
 export const toolInputSchemas = {
   get_document: z.object({
     fields: fieldsField(
-      "Children are always kept, so list only the per-node keys you want, such as id, name and type."
+      "Children are always kept, so list only the per-node keys you want, such as id, name and type. On a paged reply it trims each part's nodes and keeps their ids."
     ),
+    cursor: cursorField,
     fileKey: fileKeyField,
   }),
 
@@ -1192,6 +1203,9 @@ export const toolInputSchemas = {
       .describe(
         "Directory, relative to the MCP server working directory, to export icons and images into. Omit to skip asset export."
       ),
+    cursor: cursorField.describe(
+      "The cursor named on the last line of a paged reply (More: … with cursor <c>), to read its next part. The cursor sets the node and depth, so nodeId and depth are not read. Omit to read from the start."
+    ),
     fileKey: fileKeyField,
   }),
 

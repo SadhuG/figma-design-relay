@@ -11,13 +11,14 @@ target project's stack, component library and token system.
 
 ## Parameters
 
-| Parameter  | Type                                         | Default                      | Meaning                                                                                                                                |
-| ---------- | -------------------------------------------- | ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| `nodeId`   | string (`123:456`)                           | selection, then current page | The node to describe. When omitted, the current selection is used; with nothing selected, the current page. An unknown id is an error. |
-| `depth`    | number                                       | `2`                          | How many levels of children to serialize. Deeper levels are collapsed to a `childCount`.                                               |
-| `format`   | `"react"` \| `"html"` \| `"css"` \| `"json"` | `"react"`                    | Reference code format. `json` returns the serialized tree itself (see [serialized-nodes.md](../reference/serialized-nodes.md)).        |
-| `assetDir` | string                                       | _none_ — no export           | Directory, relative to the MCP server's working directory, to export icons and images into. Must resolve inside that directory.        |
-| `fileKey`  | string                                       | the only connected file      | Which file to read when several have the plugin open. Use `list_files` to discover keys.                                               |
+| Parameter  | Type                                         | Default                      | Meaning                                                                                                                                          |
+| ---------- | -------------------------------------------- | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `nodeId`   | string (`123:456`)                           | selection, then current page | The node to describe. When omitted, the current selection is used; with nothing selected, the current page. An unknown id is an error.           |
+| `depth`    | number                                       | `2`                          | How many levels of children to serialize. Deeper levels are collapsed to a `childCount`.                                                         |
+| `format`   | `"react"` \| `"html"` \| `"css"` \| `"json"` | `"react"`                    | Reference code format. `json` returns the serialized tree itself (see [serialized-nodes.md](../reference/serialized-nodes.md)).                  |
+| `assetDir` | string                                       | _none_ — no export           | Directory, relative to the MCP server's working directory, to export icons and images into. Must resolve inside that directory.                  |
+| `cursor`   | string                                       | _none_ — read from the start | A paged reply's cursor, to read its next part. It sets the node and depth; `nodeId` and `depth` are not read. Refused once the document changes. |
+| `fileKey`  | string                                       | the only connected file      | Which file to read when several have the plugin open. Use `list_files` to discover keys.                                                         |
 
 Only the first node of a multi-node selection is described, and the response
 opens by saying so and how many were selected. Pass `nodeId` to be explicit.
@@ -155,8 +156,19 @@ and nothing is written.
 
 - **Depth.** `depth` bounds the tree; the default of 2 suits a card or list
   item. Raise it for a whole screen, and expect proportionally larger output.
-- **Characters.** The text block is capped at **200,000 characters**. Beyond
-  that it is cut and ends with
+- **Parts.** When the serialized layers pass **150,000 characters**, the reply
+  is one part of the design, cut on whole layers. The reference code comes as
+  one `###` block per layer subtree, named with its id and its place
+  (`child 3 of 1:2`); a block marked _split_ is a layer too large for a part,
+  whose children follow as blocks of their own. The tokens, assets and mappings
+  cover that part only. The text ends with
+  `More: call get_design_context again with cursor <c>`; the last part has no
+  such line. Only the first part carries the screenshot. A cursor is refused
+  once the document changes (any edit through the relay, or an edit on that
+  page in Figma): read again from the start. A design that fits answers exactly
+  as before.
+- **Characters.** The text block is capped at **200,000 characters**, as a last
+  guard. Beyond that it is cut and ends with
   `[truncated at 200000 characters — request a smaller node or a lower depth]`,
   so a large frame degrades instead of failing. The image block is unaffected.
 - **Time.** The relay gives each plugin request 180 seconds. One call to this

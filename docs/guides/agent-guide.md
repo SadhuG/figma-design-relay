@@ -136,6 +136,11 @@ Every tip carries a mark:
   `["id","name","type"]` cut a `get_document` reply from 7,810 to 575 characters. This replaces
   piping replies through `jq`. _fixed in v0.13.0_
 
+- **A big page comes in parts.** Past 150,000 characters, `get_document` and
+  `get_design_context` answer in parts that end on whole layers, each with a `cursor`: pass it back
+  unchanged for the next part, and read again from the start if it is refused because the document
+  changed. A read that fits comes back exactly as before.
+
 - **A long read in a background tab no longer stalls**, but its progress bar stops moving when
   Figma throttles that tab: the read finishes at full speed without further progress updates.
   `check_layout` never pauses, so it is not slowed. A long `get_document` read can still take
