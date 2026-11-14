@@ -92,9 +92,14 @@ Every tip carries a mark:
   existing layer with the image instead of creating a rectangle. A file rewritten with the same
   timestamp and size, or a changed image at the same URL, reuses the earlier upload for the
   session; restart the relay or rename the file to force a fresh one.
-- **Resize large photos before upload.** An "Image is too large" error means over about
-  4096 px on a side; the error says to resize and call `create_image` again (_fixed in v0.12.0_,
-  for the message). Call `process_image` with `maxSidePx: 4096` and `output.path`, then pass that
+- **`create_image` shrinks large photos for you.** An image over 4096 px on its long side is
+  resized to 4096 px before upload (PNG stays PNG, JPEG stays JPEG, WebP becomes PNG), and the
+  result reports `originalSize` and `finalSize`. Pass `downscale: false` to refuse such an image
+  instead. The relay shrinks images up to 40 million pixels, checked from the file header: a
+  48-megapixel phone photo (8064×6048) is refused with a message to shrink it in another app
+  first. A GIF over 4096 px is refused too. A shrink takes a few seconds and a step can use up to
+  about 2.3 GB of memory. Figma itself refuses an "Image is too large" upload of over about
+  4096 px on a side (_fixed in v0.12.0_ for the message). To control the resize yourself, call `process_image` with `maxSidePx: 4096` and `output.path`, then pass that
   saved path to `create_image`. _fixed in v0.13.0_. It runs on the relay server, so it works with
   Figma closed or no file open, and it never touches a document. It reads PNG, JPEG and WebP; a GIF
   can only be measured (`info: true`), and AVIF, HEIC, TIFF and PSD are not read. The source is a
@@ -108,7 +113,6 @@ Every tip carries a mark:
   keeps its proportions and is never enlarged; `crop` runs first, in source pixels. A 40 MP
   resize takes roughly 15 to 25 s and a step can use up to about 2.3 GB of memory, and each agent
   session runs its own helpers, so avoid several huge resizes at once.
-  Resizing inside `create_image` itself is planned. _still needed_ for auto-resize.
 - **"Unable to establish connection to Figma"** during an upload is transient. The relay now
   retries it. If it still fails, call once more rather than changing the input. _fixed in v0.12.0_
 - **Keep image fills on rectangles,** not on frames, so the artwork can be swapped without

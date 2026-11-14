@@ -864,6 +864,12 @@ export const createImageShape = z.object({
     .describe(
       "With targetNodeId: replace all of the node's fills with the image instead of appending. Required when the node has mixed fills (for example text with several colors)."
     ),
+  downscale: z
+    .boolean()
+    .optional()
+    .describe(
+      "Default true: an image over 4096 px on its long side is shrunk to 4096 px before upload, and the result reports originalSize and finalSize. Pass false to refuse such an image instead. Images over 40 million pixels and GIFs over 4096 px are always refused."
+    ),
   fileKey: fileKeyField,
 });
 
@@ -1714,7 +1720,7 @@ type ToolName = keyof typeof toolInputSchemas;
  * rejected every follower create_image call with a 400 (#35).
  */
 const createImageRpcInput = createImageShape
-  .omit({ source: true, fileKey: true })
+  .omit({ source: true, fileKey: true, downscale: true })
   .extend({
     imageBase64: z
       .string()

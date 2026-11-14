@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { readImageSize } from "./image-size.js";
 import { registerTools } from "./tools.js";
 
 let root: string;
@@ -11,6 +12,8 @@ let calls: Array<{ params: Record<string, unknown>; fileKey?: string }>;
 let closeListeners: Array<(fileKey: string) => void>;
 /** What the fake plugin answers; each call shifts one. */
 let answers: Array<(params: Record<string, unknown>) => any>;
+/** Every transform the fake runner was asked for, and the size/format it answers with. */
+let runnerOps: any[];
 
 const okAnswer = (hash: string) => () => ({
   type: "create_image",
@@ -25,6 +28,7 @@ beforeEach(async () => {
   process.chdir(root);
   calls = [];
   answers = [];
+  runnerOps = [];
   closeListeners = [];
   const node = {
     async sendWithParams(
@@ -49,7 +53,22 @@ beforeEach(async () => {
       },
     } as any,
     node as any,
-    0
+    0,
+    {
+      imageRunner: {
+        async run(bytes: Uint8Array, op: any) {
+          runnerOps.push(op);
+          const size = readImageSize(bytes)!;
+          const scale = op.maxSidePx / Math.max(size.width, size.height);
+          return {
+            bytes: Buffer.from("shrunk"),
+            width: Math.round(size.width * scale),
+            height: Math.round(size.height * scale),
+            format: op.format,
+          };
+        },
+      } as any,
+    }
   );
 });
 afterEach(async () => {
@@ -170,4 +189,149 @@ test("a hit with targetNodeId sends the hash and the target", async () => {
 test("the conflict error says what to do next", async () => {
   const result = await handler({ source: "a.png", targetNodeId: "1:2", x: 4, name: "n" });
   expect(result.content[0].text).toContain("Remove x, name, or leave out targetNodeId");
+});
+
+// Header-only fixtures: just enough bytes for readImageSize.
+const u32 = (n: number) =>
+  Buffer.from([(n >>> 24) & 255, (n >>> 16) & 255, (n >>> 8) & 255, n & 255]);
+const pngHeader = (w: number, h: number) =>
+  Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    u32(13),
+    Buffer.from("IHDR"),
+    u32(w),
+    u32(h),
+    Buffer.alloc(8),
+  ]);
+const jpegHeader = (w: number, h: number) =>
+  Buffer.from([
+    0xff,
+    0xd8,
+    0xff,
+    0xc0,
+    0,
+    17,
+    8,
+    h >> 8,
+    h & 255,
+    w >> 8,
+    w & 255,
+    3,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+  ]);
+const gifHeader = (w: number, h: number) =>
+  Buffer.from([0x47, 0x49, 0x46, 0x38, 0x39, 0x61, w & 255, w >> 8, h & 255, h >> 8, 0, 0]);
+const webpHeader = (w: number, h: number) => {
+  const b = Buffer.alloc(30);
+  b.write("RIFF", 0);
+  b.write("WEBP", 8);
+  b.write("VP8X", 12);
+  b.writeUIntLE(w - 1, 24, 3);
+  b.writeUIntLE(h - 1, 27, 3);
+  return b;
+};
+
+test("6000 px PNG is sent at 4096 px", async () => {
+  await writeFile(path.join(root, "big.png"), pngHeader(6000, 3000));
+  answers = [okAnswer("h1")];
+  const result = data(await handler({ source: "big.png" }));
+  expect(runnerOps).toEqual([{ kind: "transform", maxSidePx: 4096, format: "png" }]);
+  expect(Buffer.from(calls[0].params.imageBase64 as string, "base64").toString()).toBe("shrunk");
+  expect(calls[0].params.downscale).toBeUndefined();
+  expect(result.originalSize).toEqual({ width: 6000, height: 3000 });
+  expect(result.finalSize).toEqual({ width: 4096, height: 2048 });
+});
+
+test("a JPEG stays JPEG", async () => {
+  await writeFile(path.join(root, "big.jpg"), jpegHeader(5000, 4000));
+  answers = [okAnswer("h1")];
+  await handler({ source: "big.jpg" });
+  expect(runnerOps[0].format).toBe("jpeg");
+});
+
+test("webp over 4096 becomes png", async () => {
+  await writeFile(path.join(root, "big.webp"), webpHeader(5000, 4000));
+  answers = [okAnswer("h1")];
+  await handler({ source: "big.webp" });
+  expect(runnerOps[0].format).toBe("png");
+});
+
+test("downscale false refuses with the limit", async () => {
+  await writeFile(path.join(root, "big.png"), pngHeader(6000, 3000));
+  const result = await handler({ source: "big.png", downscale: false });
+  expect(result.isError).toBe(true);
+  expect(result.content[0].text).toContain("6000�3000");
+  expect(result.content[0].text).toContain("4096");
+  expect(runnerOps).toHaveLength(0);
+  expect(calls).toHaveLength(0);
+});
+
+test("a 6000 px GIF is refused", async () => {
+  await writeFile(path.join(root, "big.gif"), gifHeader(6000, 3000));
+  const result = await handler({ source: "big.gif" });
+  expect(result.isError).toBe(true);
+  expect(result.content[0].text).toContain("GIF");
+  expect(result.content[0].text).toContain("6000�3000");
+  expect(runnerOps).toHaveLength(0);
+  expect(calls).toHaveLength(0);
+});
+
+test("an 8064�6048 JPEG header is refused before the runner is called", async () => {
+  await writeFile(path.join(root, "phone.jpg"), jpegHeader(8064, 6048));
+  const result = await handler({ source: "phone.jpg" });
+  expect(result.isError).toBe(true);
+  expect(result.content[0].text).toBe(
+    "This image is 8064�6048 (48.8 million pixels). The relay can shrink images up to 40 million pixels; shrink it in another app first."
+  );
+  expect(runnerOps).toHaveLength(0);
+  expect(calls).toHaveLength(0);
+});
+
+test("an image within 4096 px has no originalSize/finalSize", async () => {
+  await writeFile(path.join(root, "ok.png"), pngHeader(4096, 100));
+  answers = [okAnswer("h1")];
+  const result = data(await handler({ source: "ok.png" }));
+  expect(result.originalSize).toBeUndefined();
+  expect(result.finalSize).toBeUndefined();
+  expect(runnerOps).toHaveLength(0);
+});
+
+test("a hit on a shrunk image reports the stored sizes without running the runner", async () => {
+  await writeFile(path.join(root, "big.png"), pngHeader(6000, 3000));
+  answers = [okAnswer("h1"), okAnswer("h1")];
+  await handler({ source: "big.png" });
+  const again = data(await handler({ source: "big.png" }));
+  expect(again.reused).toBe(true);
+  expect(again.originalSize).toEqual({ width: 6000, height: 3000 });
+  expect(again.finalSize).toEqual({ width: 4096, height: 2048 });
+  expect(runnerOps).toHaveLength(1);
+  expect(calls[1].params.imageHash).toBe("h1");
+});
+
+test("a cached oversized image refused with downscale false", async () => {
+  await writeFile(path.join(root, "big.png"), pngHeader(6000, 3000));
+  answers = [okAnswer("h1")];
+  await handler({ source: "big.png" });
+  const result = await handler({ source: "big.png", downscale: false });
+  expect(result.isError).toBe(true);
+  expect(result.content[0].text).toContain("6000�3000");
+  expect(calls).toHaveLength(1);
+});
+
+test("the image-missing resend sends the shrunk bytes without re-running the runner", async () => {
+  await writeFile(path.join(root, "big.png"), pngHeader(6000, 3000));
+  answers = [okAnswer("h1"), missing, okAnswer("h2")];
+  await handler({ source: "big.png" });
+  const resent = data(await handler({ source: "big.png" }));
+  expect(resent.reused).toBe(false);
+  expect(resent.originalSize).toEqual({ width: 6000, height: 3000 });
+  expect(runnerOps).toHaveLength(2);
+  expect(Buffer.from(calls[2].params.imageBase64 as string, "base64").toString()).toBe("shrunk");
 });

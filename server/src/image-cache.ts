@@ -6,6 +6,23 @@ import { resolveWorkspacePath } from "./workspace-path.js";
 /** Most image hashes remembered per file; the oldest go first. */
 export const MAX_ENTRIES_PER_FILE = 500;
 
+/** Pixel size of an image. */
+export interface ImageDimensions {
+  width: number;
+  height: number;
+}
+
+/** Set when the relay shrank an upload: what the source was and what Figma received. */
+export interface ImageResize {
+  originalSize: ImageDimensions;
+  finalSize: ImageDimensions;
+}
+
+interface CacheEntry {
+  hash: string;
+  resize?: ImageResize;
+}
+
 export interface ImageKeyInput {
   path?: string;
   mtimeMs?: number;
@@ -20,7 +37,7 @@ export interface ImageKeyInput {
  * dropped), so a hit is only a hint: the plugin answers `image-missing` and the caller resends.
  */
 export class ImageCache {
-  private readonly files = new Map<string, Map<string, string>>();
+  private readonly files = new Map<string, Map<string, CacheEntry>>();
 
   /** A cache key for a source, computed without uploading anything. */
   key(source: ImageKeyInput): string {
@@ -35,10 +52,15 @@ export class ImageCache {
   }
 
   get(fileKey: string, key: string): string | undefined {
-    return this.files.get(fileKey)?.get(key);
+    return this.files.get(fileKey)?.get(key)?.hash;
   }
 
-  set(fileKey: string, key: string, hash: string): void {
+  /** The sizes recorded when the upload was shrunk; absent for an image that fit as it was. */
+  resizeOf(fileKey: string, key: string): ImageResize | undefined {
+    return this.files.get(fileKey)?.get(key)?.resize;
+  }
+
+  set(fileKey: string, key: string, hash: string, resize?: ImageResize): void {
     let entries = this.files.get(fileKey);
     if (!entries) {
       entries = new Map();
@@ -46,7 +68,7 @@ export class ImageCache {
     }
     // Delete first so a refreshed entry counts as the newest.
     entries.delete(key);
-    entries.set(key, hash);
+    entries.set(key, resize ? { hash, resize } : { hash });
     while (entries.size > MAX_ENTRIES_PER_FILE) {
       const oldest = entries.keys().next().value as string;
       entries.delete(oldest);

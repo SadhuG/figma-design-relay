@@ -79,7 +79,13 @@ import { writeMapping } from "./code-connect/write.js";
 import { layoutDiagram } from "./mermaid/layout.js";
 import { parseMermaid } from "./mermaid/parse.js";
 import { fetchImageBytes } from "./image-fetch.js";
-import { ImageCache, resolveImageSource, type ResolvedImageSource } from "./image-cache.js";
+import {
+  ImageCache,
+  resolveImageSource,
+  type ImageDimensions,
+  type ImageResize,
+  type ResolvedImageSource,
+} from "./image-cache.js";
 import { isInsideWorkspace, resolveWorkspacePath } from "./workspace-path.js";
 import { loadSvgSource } from "./svg.js";
 import {
@@ -87,9 +93,11 @@ import {
   checkProcessResult,
   isInfoOnly,
   loadImageSource,
+  MAX_SOURCE_PIXELS,
   toTransformOp,
 } from "./image-source.js";
 import { imageRunner, type ImageRunner } from "./image-runner.js";
+import { readImageSize } from "./image-size.js";
 import { IMAGE_BYTES_BUDGET, screenshotResult, type ScreenshotData } from "./screenshot-result.js";
 import { noMatchHint, pickFields } from "./fields.js";
 import { VERSION } from "./version.js";
@@ -796,12 +804,12 @@ export function registerTools(
 
   server.tool(
     "create_image",
-    "Create an image-backed rectangle from a local file path, remote URL, or data URI, or fill an existing node with the image via targetNodeId — design files only (refused in FigJam, Slides and Dev Mode). The same file, URL or data is uploaded once per file per relay session; repeats reuse the upload and return reused: true. A file rewritten with the same timestamp and size, or a changed image at the same URL, reuses the earlier upload; restart the relay or rename the file to force a fresh one. You can set its parent, position, size, corner radius, and fit mode. With targetNodeId the image is appended to that node's fills (replaceFills: true replaces them) and parentId, x, y, width, height, name and cornerRadius are refused. When multiple files are connected, specify fileKey.",
+    "Create an image-backed rectangle from a local file path, remote URL, or data URI, or fill an existing node with the image via targetNodeId — design files only (refused in FigJam, Slides and Dev Mode). The same file, URL or data is uploaded once per file per relay session; repeats reuse the upload and return reused: true. A file rewritten with the same timestamp and size, or a changed image at the same URL, reuses the earlier upload; restart the relay or rename the file to force a fresh one. Images over 4096 px are shrunk to fit unless downscale: false. You can set its parent, position, size, corner radius, and fit mode. With targetNodeId the image is appended to that node's fills (replaceFills: true replaces them) and parentId, x, y, width, height, name and cornerRadius are refused. When multiple files are connected, specify fileKey.",
     createImageShape.shape,
     async (args): Promise<ToolResult> => {
       const parsed = parseToolInput(createImageInput, args);
       if (!parsed.success) return parsed.error;
-      const { source, fileKey, ...params } = parsed.data;
+      const { source, fileKey, downscale, ...params } = parsed.data;
       try {
         const image = await resolveImageSource(source, process.cwd(), imageCache);
         return await renderResponse(() =>
@@ -811,7 +819,8 @@ export function registerTools(
             noHashScopes,
             image,
             fileKey,
-            params as Record<string, unknown>
+            params as Record<string, unknown>,
+            { downscale: downscale !== false, runner }
           )
         );
       } catch (err) {
@@ -1813,10 +1822,66 @@ const IMAGE_MISSING = "image-missing";
 const isHashRefusal = (message: string): boolean =>
   message.includes(IMAGE_MISSING) || message.includes("imageBase64");
 
+/** The longest side Figma accepts for an image; longer ones are shrunk to it. */
+const MAX_FIGMA_IMAGE_SIDE_PX = 4096;
+
+const sizeText = (size: ImageDimensions) => `${size.width}�${size.height}`;
+
+/** The refusal for an oversized image the relay will not shrink (a GIF, or `downscale: false`). */
+function oversizeRefusal(size: ImageDimensions, isGif: boolean): Error {
+  const head = `This ${isGif ? "GIF" : "image"} is ${sizeText(size)} px; Figma accepts images up to ${MAX_FIGMA_IMAGE_SIDE_PX} px on a side.`;
+  return new Error(
+    isGif
+      ? `${head} The relay can't shrink GIFs: convert it to PNG or JPEG at ${MAX_FIGMA_IMAGE_SIDE_PX} px or smaller in another app, then call create_image again.`
+      : `${head} Leave out downscale: false so the relay shrinks it to ${MAX_FIGMA_IMAGE_SIDE_PX} px, or shrink it in another app first.`
+  );
+}
+
+/**
+ * Load a source's bytes and make them fit Figma: read the header, refuse what the relay cannot
+ * shrink, and shrink what is over 4096 px (PNG stays PNG, JPEG stays JPEG, WebP becomes PNG).
+ * Bytes whose header isn't recognised go through untouched; the plugin reports a bad image.
+ */
+async function prepareImage(
+  image: ResolvedImageSource,
+  opts: { downscale: boolean; runner: Pick<ImageRunner, "run"> }
+): Promise<{ base64: string; resize?: ImageResize }> {
+  const base64 = await image.load();
+  const bytes = Buffer.from(base64, "base64");
+  const header = readImageSize(bytes);
+  if (!header) return { base64 };
+  const originalSize = { width: header.width, height: header.height };
+  const pixels = header.width * header.height;
+  if (pixels > MAX_SOURCE_PIXELS) {
+    throw new Error(
+      `This image is ${sizeText(originalSize)} (${(pixels / 1_000_000).toFixed(1)} million pixels). The relay can shrink images up to ${MAX_SOURCE_PIXELS / 1_000_000} million pixels; shrink it in another app first.`
+    );
+  }
+  if (Math.max(header.width, header.height) <= MAX_FIGMA_IMAGE_SIDE_PX) return { base64 };
+  if (header.format === "gif" || !opts.downscale) {
+    throw oversizeRefusal(originalSize, header.format === "gif");
+  }
+  const out = await opts.runner.run<{
+    bytes: Uint8Array;
+    width: number;
+    height: number;
+  }>(bytes, {
+    kind: "transform",
+    maxSidePx: MAX_FIGMA_IMAGE_SIDE_PX,
+    format: header.format === "jpeg" ? "jpeg" : "png",
+  });
+  return {
+    base64: Buffer.from(out.bytes).toString("base64"),
+    resize: { originalSize, finalSize: { width: out.width, height: out.height } },
+  };
+}
+
 /**
  * Send create_image, uploading the source at most once per file. A cached hash goes without
  * bytes; if the plugin says `image-missing` the bytes follow exactly once and the entry is
- * replaced. A plain upload's result is unchanged; a reused one adds `reused`.
+ * replaced. A plain upload's result is unchanged; a reused one adds `reused`, and a shrunk one
+ * adds `originalSize` and `finalSize`. The shrink runs at most once per call, and a cached
+ * entry remembers the sizes, so a hit repeats the oversize rules without any helper work.
  */
 async function sendImage(
   node: Node,
@@ -1824,29 +1889,52 @@ async function sendImage(
   noHash: Set<string>,
   image: ResolvedImageSource,
   fileKey: string | undefined,
-  params: Record<string, unknown>
+  params: Record<string, unknown>,
+  opts: { downscale: boolean; runner: Pick<ImageRunner, "run"> }
 ): Promise<BridgeResponse> {
   const scope = fileKey ?? "";
-  const remember = (resp: BridgeResponse, reused?: boolean): BridgeResponse => {
+  // The shrunk bytes, made once: an image-missing or older-plugin resend reuses them.
+  let prepared: ReturnType<typeof prepareImage> | undefined;
+  const prepare = () => (prepared ??= prepareImage(image, opts));
+  const remember = (
+    resp: BridgeResponse,
+    resize: ImageResize | undefined,
+    reused?: boolean
+  ): BridgeResponse => {
     const hash = (resp.data as { imageHash?: unknown } | undefined)?.imageHash;
     if (typeof hash === "string" && hash.length > 0 && !noHash.has(scope))
-      cache.set(scope, image.key, hash);
-    if (reused === undefined || !resp.data || typeof resp.data !== "object") return resp;
-    return { ...resp, data: { ...(resp.data as object), reused } };
+      cache.set(scope, image.key, hash, resize);
+    if (!resp.data || typeof resp.data !== "object") return resp;
+    if (reused === undefined && !resize) return resp;
+    return {
+      ...resp,
+      data: {
+        ...(resp.data as object),
+        ...(reused === undefined ? {} : { reused }),
+        ...resize,
+      },
+    };
   };
-  const upload = async (reused?: boolean) =>
-    remember(
+  const upload = async (reused?: boolean) => {
+    const { base64, resize } = await prepare();
+    return remember(
       await node.sendWithParams(
         "create_image",
         undefined,
-        { ...params, imageBase64: await image.load() },
+        { ...params, imageBase64: base64 },
         fileKey
       ),
+      resize,
       reused
     );
+  };
 
   const cached = noHash.has(scope) ? undefined : cache.get(scope, image.key);
   if (cached === undefined) return upload();
+
+  // Only a shrunk upload has sizes stored. An image that fit as it was cannot break the rules.
+  const stored = cache.resizeOf(scope, image.key);
+  if (stored && !opts.downscale) throw oversizeRefusal(stored.originalSize, false);
 
   // A follower throws the leader's error; a leader returns it. Treat both alike.
   let resp: BridgeResponse | undefined;
@@ -1863,7 +1951,7 @@ async function sendImage(
     failure = err instanceof Error ? err.message : String(err);
     if (!isHashRefusal(failure)) throw err;
   }
-  if (resp && !failure) return remember(resp, true);
+  if (resp && !failure) return remember(resp, stored, true);
   if (!failure || !isHashRefusal(failure)) return resp as BridgeResponse;
   // An older plugin or leader doesn't know hashes: send bytes now and never try a hash here again.
   if (!failure.includes(IMAGE_MISSING)) {
