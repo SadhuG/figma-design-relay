@@ -53,9 +53,11 @@ export const saveHelper = (root: HelperRoot, name: unknown, code: unknown): { sa
   }
   try {
     root.setPluginData(HELPER_KEY_PREFIX + checked, code);
-  } catch {
+  } catch (error) {
+    // Figma's limit is per entry (100 kB), not per file, and its own message says why it failed.
+    const reason = error instanceof Error ? error.message.trim().replace(/[.\s]+$/, "") : "";
     throw new Error(
-      "The file's helper storage is full (Figma limits plugin data per file). Delete a helper with script_helpers action delete, then save again."
+      `${reason === "" ? "Saving the helper failed" : reason}. Figma stores at most 100 kB per helper; shorten this helper (non-ASCII characters take more room) or split it.`
     );
   }
   return { saved: checked };
@@ -106,6 +108,16 @@ export const loadHelpers = (root: HelperRoot, names: readonly string[]): HelperS
 
 const IDENTIFIER = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
 
+/** Words that cannot be a parameter name: reserved and strict-mode words, plus the runner's own. */
+const RESERVED_WORDS = new Set(
+  (
+    "break case catch class const continue debugger default delete do else enum export extends " +
+    "false finally for function if import in instanceof new null return super switch this throw " +
+    "true try typeof var void while with yield let static implements interface package private " +
+    "protected public await arguments eval figma relay"
+  ).split(" ")
+);
+
 /**
  * The extra parameters a script gets from its helpers' exports.
  * @throws When two helpers export the same name (naming both), or a name cannot be a parameter.
@@ -118,9 +130,9 @@ export const helperParams = (
   const owner = new Map<string, string>();
   for (const helper of helpers) {
     for (const [key, value] of Object.entries(helper.exports)) {
-      if (!IDENTIFIER.test(key) || key === "figma" || key === "relay") {
+      if (!IDENTIFIER.test(key) || RESERVED_WORDS.has(key)) {
         throw new Error(
-          `helper "${helper.name}" exports "${key}", which cannot be a script parameter. Export plain identifiers other than figma and relay.`
+          `helper "${helper.name}" exports "${key}", which cannot be a script parameter. Export plain identifiers that are not JavaScript reserved words, figma or relay.`
         );
       }
       const first = owner.get(key);

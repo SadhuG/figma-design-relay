@@ -75,6 +75,20 @@ export const runScript = async (
     let extraNames: string[] = [];
     let extraValues: unknown[] = [];
     if (scope?.helpers && scope.helpers.length > 0) {
+      // Compile the script alone first (compiling runs nothing): a syntax error, or a script
+      // declaring its own `figma`, fails before any helper has side effects. The helpers'
+      // export names aren't known yet, so a clash with one of those is still caught below.
+      for (const [index, params] of SCOPED_FORMS.slice(0, 2).entries()) {
+        try {
+          evaluate(`(async (${params.join(", ")}) => {\n${code}\n})`);
+          break;
+        } catch (error) {
+          const syntax = (error as { name?: unknown } | null)?.name === "SyntaxError";
+          if (index === 0 && syntax) continue;
+          if (syntax && DECLARES_FIGMA.test(code)) return { ok: false, error: HELPERS_OWN_FIGMA };
+          throw error;
+        }
+      }
       const loaded = await evaluateHelpers(scope.helpers, evaluate, scope.figma, scope.relay);
       if (!loaded.ok) return { ok: false, error: loaded.error };
       extraNames = loaded.names;

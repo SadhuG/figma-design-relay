@@ -105,6 +105,15 @@ describe("helperParams", () => {
     expect(() => helperParams([{ name: "h", exports: { figma: 1 } }])).toThrow(/figma/);
     expect(() => helperParams([{ name: "h", exports: { relay: 1 } }])).toThrow(/relay/);
   });
+
+  test.each(["class", "await", "yield", "let", "static", "new", "default", "arguments", "eval"])(
+    "the reserved word %s is refused as an export name, naming helper and word",
+    (word) => {
+      expect(() => helperParams([{ name: "h", exports: { [word]: 1 } }])).toThrow(
+        new RegExp(`helper "h".*"${word}"`)
+      );
+    }
+  );
 });
 
 describe("helperLine", () => {
@@ -137,13 +146,13 @@ describe("helperLine", () => {
 });
 
 describe("saveHelper storage", () => {
-  test("a full plugin-data store says what to do", () => {
+  test("a failed save keeps Figma's message and gives the per-helper limit", () => {
     const root = fakeRoot();
     root.setPluginData = () => {
       throw new Error("data size exceeded");
     };
     expect(() => saveHelper(root, "a", "return {};")).toThrow(
-      "The file's helper storage is full (Figma limits plugin data per file). Delete a helper with script_helpers action delete, then save again."
+      "data size exceeded. Figma stores at most 100 kB per helper; shorten this helper (non-ASCII characters take more room) or split it."
     );
   });
 });
@@ -271,5 +280,40 @@ describe("run_script with helpers", () => {
       scope([{ name: "bad", code: "throw new Error('x');" }])
     );
     expect(outcome).toEqual({ ok: false, error: 'helper "bad" line 1: Error: x' });
+  });
+});
+
+describe("runScript with helpers", () => {
+  const scope = () => ({ figma: {}, relay });
+
+  test("a syntax error in the script fails before any helper runs", async () => {
+    (globalThis as { __helperRan?: boolean }).__helperRan = false;
+    const outcome = await runScript("return (;", evaluate, {
+      ...scope(),
+      helpers: [{ name: "side", code: "globalThis.__helperRan = true; return {};" }],
+    });
+    expect(outcome).toEqual({ ok: false, error: expect.stringContaining("SyntaxError") });
+    expect((globalThis as { __helperRan?: boolean }).__helperRan).toBe(false);
+  });
+
+  test("a script declaring its own figma fails before any helper runs", async () => {
+    (globalThis as { __helperRan?: boolean }).__helperRan = false;
+    const outcome = await runScript("const figma = 1; return figma;", evaluate, {
+      ...scope(),
+      helpers: [{ name: "side", code: "globalThis.__helperRan = true; return {};" }],
+    });
+    expect(outcome).toEqual({
+      ok: false,
+      error: "A script that uses helpers can't declare its own figma.",
+    });
+    expect((globalThis as { __helperRan?: boolean }).__helperRan).toBe(false);
+  });
+
+  test("a fine script still runs its helpers first", async () => {
+    const outcome = await runScript("return double(4);", evaluate, {
+      ...scope(),
+      helpers: [{ name: "math", code: "return { double: (n) => n * 2 };" }],
+    });
+    expect(outcome).toEqual({ ok: true, value: 8 });
   });
 });
