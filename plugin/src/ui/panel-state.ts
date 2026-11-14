@@ -422,6 +422,18 @@ export function relayFileStateFrame(hasNotes: boolean): string {
   return JSON.stringify({ type: "relay-file-state", hasNotes });
 }
 
+/**
+ * Whether a status update's hasNotes needs a frame: only a known value that differs from the one
+ * last sent on this socket. Status arrives on every selection change, and an older relay logs each
+ * frame it doesn't know, so an unchanged value is never re-sent.
+ */
+export function fileStateChanged(
+  lastSent: boolean | undefined,
+  next: boolean | undefined
+): boolean {
+  return next !== undefined && next !== lastSent;
+}
+
 const UNDELIVERED_LIMIT = 20;
 const UNDELIVERED_MS = 300_000;
 

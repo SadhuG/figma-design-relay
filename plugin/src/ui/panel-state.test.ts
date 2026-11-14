@@ -7,6 +7,7 @@ import {
   SYNC_DELAY_MS,
   relayHelloFrame,
   relayFileStateFrame,
+  fileStateChanged,
   UndeliveredResponses,
   ActivityLog,
   agentDisplayName,
@@ -452,4 +453,12 @@ test("relayFileStateFrame carries hasNotes", () => {
     type: "relay-file-state",
     hasNotes: false,
   });
+});
+
+test("fileStateChanged sends only a known value that differs from the last one sent", () => {
+  expect(fileStateChanged(undefined, undefined)).toBe(false);
+  expect(fileStateChanged(undefined, false)).toBe(true);
+  expect(fileStateChanged(false, false)).toBe(false);
+  expect(fileStateChanged(false, true)).toBe(true);
+  expect(fileStateChanged(true, undefined)).toBe(false);
 });

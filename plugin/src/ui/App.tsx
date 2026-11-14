@@ -24,6 +24,7 @@ import {
   relayAddress,
   relayHelloFrame,
   relayFileStateFrame,
+  fileStateChanged,
   relayProgressFrame,
   UndeliveredResponses,
   type RunningJob,
@@ -210,6 +211,8 @@ export default function App() {
   const runningJobs = useRef<RunningJob[]>([]);
   /** The latest hasNotes the plugin reported, so a fresh socket can announce it. */
   const hasNotesRef = useRef<boolean | undefined>(undefined);
+  /** The hasNotes last sent on the current socket; reset when a socket opens. */
+  const hasNotesSent = useRef<boolean | undefined>(undefined);
   /** Answers that finished while the socket was down; sent after the next hello. */
   const undelivered = useRef(new UndeliveredResponses());
   const reconnectTimer = useRef<number | null>(null);
@@ -338,8 +341,13 @@ export default function App() {
         hasNotesRef.current = notes;
         // A change after the socket opened reaches the relay without a reconnect.
         const open = socketRef.current;
-        if (notes !== undefined && open && open.readyState === WebSocket.OPEN) {
-          open.send(relayFileStateFrame(notes));
+        if (
+          open &&
+          open.readyState === WebSocket.OPEN &&
+          fileStateChanged(hasNotesSent.current, notes)
+        ) {
+          open.send(relayFileStateFrame(notes as boolean));
+          hasNotesSent.current = notes;
         }
         setStatus(msg.payload);
         return;
@@ -492,7 +500,11 @@ export default function App() {
         // First the hello, so the relay re-attaches jobs it marked lost; then the answers that
         // finished meanwhile. The bridge holds these frames while it probes a duplicate key.
         ws.send(relayHelloFrame(runningJobs.current));
-        if (hasNotesRef.current !== undefined) ws.send(relayFileStateFrame(hasNotesRef.current));
+        hasNotesSent.current = undefined;
+        if (hasNotesRef.current !== undefined) {
+          ws.send(relayFileStateFrame(hasNotesRef.current));
+          hasNotesSent.current = hasNotesRef.current;
+        }
         for (const frame of undelivered.current.take(Date.now())) ws.send(frame);
         parent.postMessage({ pluginMessage: { type: "ui-ready" } }, "*");
       };
