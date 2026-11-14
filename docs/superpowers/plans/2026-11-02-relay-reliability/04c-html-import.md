@@ -109,7 +109,7 @@ and `retryTransient` in the Figma half's image upload.
       JavaScript content type; missing file → 404 naming the fix.
 - [ ] **Step 5:** `cd server && bun run build && bun test` → PASS; `dist/html-to-figma.js` exists
       and defines `globalThis.htmlFigma`. Commit `feat(html-import): the relay serves its own
-  html-to-figma serializer`.
+html-to-figma serializer`.
 
 ### Task 2: Images load on the server [R-CAP-02]
 
@@ -119,8 +119,8 @@ their tests.
 
 - [ ] **Step 1: Failing tests** (server, `mkdtemp` workspace): `data URL fill gains bytesBase64`;
       `same url loads once`; `file url inside the workspace loads`; `path outside the workspace is
-  removed and counted`; `unreachable url is removed and counted`; `over 100 images or 48 MB
-  the rest are removed and counted`; `a 6000 px image is shrunk`.
+removed and counted`; `unreachable url is removed and counted`; `over 100 images or 48 MB
+the rest are removed and counted`; `a 6000 px image is shrunk`.
 - [ ] **Step 2: Failing tests** (plugin): `FRAME image fill uploads`; `bytesBase64 decodes`;
       `fill without bytes or hash is dropped and other fills stay`.
 - [ ] **Step 3:** Implement. `resolveHtmlImages(root, deps)` returns
