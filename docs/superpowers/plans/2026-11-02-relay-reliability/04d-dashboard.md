@@ -149,6 +149,34 @@ From the [spec](../../specs/2026-11-02-relay-reliability-requirements.md):
       - a `create_image` hash hit with `targetNodeId`;
       - `script_helpers save`;
       - `run_script` with `use`.
+  - From 4b's final review:
+    - **Paged reads:**
+      - the brand file's biggest page, joined, equals one whole read at 9eb31fe; also through a
+        follower;
+      - `get_document` with `fields` is one whole read, timed against 9eb31fe, and still answers
+        while a person drags a layer on that page;
+      - small-page read time on a library-heavy file, against 9eb31fe;
+      - a cursor goes stale after a person's edit, a collaborator's edit, Ctrl+Z of a relay edit
+        and a relay `set_solid_fill`, but not after an edit on another page or a `file_notes`
+        append;
+      - a read during a running `run_script` hands out no cursor and says an edit is running;
+      - an edit on a non-current, loaded page stales its cursor;
+      - progress reaches 100 in a background tab.
+    - **`get_design_context` in parts:** the screenshot comes with part 1 only, "More:" appears,
+      assets export per part, `depth` is kept, cut blocks are named, and a multi-selection over the
+      budget notes the first root.
+    - **Mixed versions:** an older stable leader on 1994 with the new plugin answers whole reads
+      and logs one unknown frame per notes change.
+    - **`find_free_space`:** on a page, with `nearNodeId`, with `prefer: "below"`, in a section
+      (feed `relativeX`/`relativeY` to `create_frame`), in FigJam and Dev Mode, and its time on a
+      page with thousands of top-level layers.
+    - **`file_notes`:** read, append and replace in design, FigJam and Slides; Dev Mode reads and
+      refuses append; the agent label arrives through leader and follower; `hasNotes` flips in
+      `list_files` without a reconnect and survives a relaunch and a rekey; Ctrl+Z after an
+      append; stable and Dev plugins keep separate notes.
+    - **Plan limits:** a real Starter-plan `addMode` refusal matches and its hint reads well;
+      `whoami` keeps the limit after a relaunch and another file doesn't show it; a tracked
+      `run_script` answered `running` and then refused on modes shows the hint in `get_job`.
 - [ ] **Step 2: Run `finish-task`.** Bump to 0.15.0 and land it as in release 1. Mark 4a–4d done
       in the overview.
 
