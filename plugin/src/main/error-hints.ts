@@ -4,9 +4,14 @@
  * the leader and its followers show the same text.
  */
 
+/** What the relay has learned about this file's plan (see plan-limits.ts). */
+export interface KnownLimits {
+  variableModesPerCollection?: number;
+}
+
 export interface ErrorHint {
   match: RegExp;
-  hint: (m: RegExpMatchArray) => string;
+  hint: (m: RegExpMatchArray, limits?: KnownLimits) => string;
 }
 
 export const ERROR_HINTS: ReadonlyArray<ErrorHint> = [
@@ -17,8 +22,10 @@ export const ERROR_HINTS: ReadonlyArray<ErrorHint> = [
   },
   {
     match: /Limited to (\d+) modes? only/,
-    hint: (m) =>
-      `The file's Figma plan allows ${m[1]} modes per collection. Use a second collection, or upgrade.`,
+    hint: (m, limits) =>
+      limits?.variableModesPerCollection
+        ? `This file's Figma plan allows ${limits.variableModesPerCollection} modes per collection (remembered; whoami reports it). Use a second collection, or upgrade.`
+        : `The file's Figma plan allows ${m[1]} modes per collection. Use a second collection, or upgrade.`,
   },
   {
     match: /Cannot call with documentAccess: dynamic-page/,
@@ -43,11 +50,11 @@ export const ERROR_HINTS: ReadonlyArray<ErrorHint> = [
 const MARKER = "Next step:";
 
 /** Appends the first matching row's hint to the message; unknown or already-hinted text is returned as is. */
-export function withHint(message: string): string {
+export function withHint(message: string, limits?: KnownLimits): string {
   if (message.includes(MARKER)) return message;
   for (const row of ERROR_HINTS) {
     const m = message.match(row.match);
-    if (m) return `${message}\n\n${MARKER} ${row.hint(m)}`;
+    if (m) return `${message}\n\n${MARKER} ${row.hint(m, limits)}`;
   }
   return message;
 }

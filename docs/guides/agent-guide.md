@@ -219,8 +219,9 @@ unsupported CSS. None is fixed in v0.12.0; each item is marked _still needed_ be
 
 - **Some plans allow only one variable mode per collection.** `addMode` fails with
   "Limited to 1 modes". The error now says so and suggests the workaround. _fixed in v0.12.0_
-  for the message. A check in `whoami` or `list_files` before a script starts is planned.
-  _still needed_
+  for the message. Call `whoami` before creating modes: once a refusal has taught the relay the
+  plan's limit, it reports `limits.variableModesPerCollection`. A check before the first refusal
+  is still planned. _fixed in R-CAP-01_
 - **Workaround: a twin collection.** _still needed_ Make a second collection with the same variable names (for
   example `Roles` and `Roles dark`) aliased to the alternate palette, and bind the alternate
   design to the twin. If the plan is upgraded, fold the twin into a mode on the original.

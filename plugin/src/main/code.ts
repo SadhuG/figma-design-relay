@@ -95,6 +95,7 @@ import {
 } from "./layout-actions";
 import { assertTextPropertiesSupported, getTextTargetById, type TextTarget } from "./text-target";
 import { withHint } from "./error-hints";
+import { PlanLimits, withLimits } from "./plan-limits";
 import { DEFAULT_BUDGET, createTotalGuard, exportFitted } from "./screenshot-budget";
 import { FILE_ID_KEY, createFileIdentity, newRelayId } from "./file-identity";
 import { UI_COLLAPSED_HEIGHT, UI_WIDTH, uiExpandedHeight } from "./panel-size";
@@ -218,6 +219,15 @@ const fileIdentity = createFileIdentity({
   readStored: () => figma.root.getPluginData(FILE_ID_KEY),
   writeStored: (id) => figma.root.setPluginData(FILE_ID_KEY, id),
   newId: newRelayId,
+});
+
+/** Plan limits learned from Figma's refusals, kept per file key (R-CAP-01). */
+const planLimits = new PlanLimits({
+  fileKey: () => fileIdentity.current().fileKey,
+  storage: {
+    getAsync: (key) => figma.clientStorage.getAsync(key),
+    setAsync: (key, value) => figma.clientStorage.setAsync(key, value),
+  },
 });
 
 const safeHasNotes = (): boolean => {
@@ -3009,7 +3019,13 @@ const handleRequest = async (
         return {
           type: request.type,
           requestId: request.requestId,
-          data: await whoami(() => figma.currentUser),
+          data: withLimits(
+            await whoami(() => figma.currentUser),
+            await (async () => {
+              await planLimits.load();
+              return planLimits.get();
+            })()
+          ),
         };
       case "get_libraries": {
         const collectionKey = request.params?.collectionKey;
@@ -3058,10 +3074,15 @@ const handleRequest = async (
         throw new Error(`Unknown request type: ${request.type}`);
     }
   } catch (error) {
+    // Every Figma error, a run_script failure included, is thrown into this catch. Learn from it
+    // before the hint, so the hint can name the remembered limit.
+    const message = error instanceof Error ? error.message : String(error);
+    await planLimits.load();
+    planLimits.learn(message);
     return {
       type: request.type,
       requestId: request.requestId,
-      error: withHint(error instanceof Error ? error.message : String(error)),
+      error: withHint(message, planLimits.get()),
     };
   }
 };
@@ -3220,10 +3241,12 @@ figma.ui.onmessage = async (message) => {
       );
     } catch (err) {
       // A task removed from the queue, or an error handleRequest did not answer itself.
+      const message = err instanceof Error ? err.message : String(err);
+      planLimits.learn(message);
       response = {
         type: request.type,
         requestId: request.requestId,
-        error: err instanceof Error ? err.message : String(err),
+        error: message,
       };
     } finally {
       pluginJobs.finish(request.requestId);

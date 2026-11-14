@@ -1454,7 +1454,7 @@ export function registerTools(
 
   server.tool(
     "whoami",
-    "Report the Figma user signed in to the connected plugin as { id, name, photoUrl }. Returns user: null with an explanation when Figma exposes no current user. When multiple files are connected, specify fileKey.",
+    "Report the Figma user signed in to the connected plugin as { id, name, photoUrl }. Returns user: null with an explanation when Figma exposes no current user. Also reports plan limits the relay has learned from Figma's refusals in this file. When multiple files are connected, specify fileKey.",
     toolInputSchemas.whoami.shape,
     async ({ fileKey }): Promise<ToolResult> => {
       return renderResponse(() => node.sendWithParams("whoami", undefined, undefined, fileKey));

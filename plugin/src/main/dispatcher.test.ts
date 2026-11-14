@@ -39,6 +39,7 @@ const api: any = {
     async getAsync() {
       return false;
     },
+    async setAsync() {},
   },
   async getNodeByIdAsync(id: string) {
     return nodes.has(id) ? nodes.get(id) : page;
@@ -2212,4 +2213,28 @@ test("find_free_space runs in Dev Mode, which only reads", async () => {
   } finally {
     api.currentPage = previous;
   }
+});
+
+test("whoami without limits is unchanged: no limits field", async () => {
+  api.currentUser = { id: "u1", name: "Ada", photoUrl: null };
+  restore.push("currentUser");
+  const answer = await dispatch("whoami");
+  expect(answer.error).toBeUndefined();
+  expect(answer.data).toEqual({ user: { id: "u1", name: "Ada", photoUrl: null } });
+  expect("limits" in answer.data).toBe(false);
+});
+
+test("a run_script refused with 'Limited to 1 modes only' teaches whoami the limit", async () => {
+  api.currentUser = { id: "u1", name: "Ada", photoUrl: null };
+  restore.push("currentUser");
+  const failed = await dispatch("run_script", undefined, {
+    code: 'throw new Error("Limited to 1 modes only");',
+  });
+  expect(failed.error).toContain("Limited to 1 modes only");
+  expect(failed.error).toContain("remembered; whoami reports it");
+  const answer = await dispatch("whoami");
+  expect(answer.data.limits).toEqual({
+    variableModesPerCollection: 1,
+    learnedFrom: "a Figma refusal",
+  });
 });
