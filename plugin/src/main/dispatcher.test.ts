@@ -1781,3 +1781,32 @@ test("in Dev Mode script_helpers may list but not save or delete", async () => {
     store.restore();
   }
 });
+
+test("script_helpers list answers while a script holds the queue and takes no undo step", async () => {
+  const store = helperData();
+  let release!: () => void;
+  const g = globalThis as { __holdHelpers?: Promise<void> };
+  g.__holdHelpers = new Promise<void>((r) => (release = r));
+  try {
+    const long = api.ui.onmessage({
+      type: "server-request",
+      payload: {
+        type: "run_script",
+        requestId: "hold-1",
+        params: { code: "await globalThis.__holdHelpers; return 1;" },
+      },
+    });
+    await new Promise((r) => setTimeout(r, 20));
+    const before = commits.length;
+    const listed = await dispatch("script_helpers", undefined, { action: "list" });
+    expect(listed.error).toBeUndefined();
+    expect(commits.length).toBe(before);
+    release();
+    await long;
+    expect(messages.find((m) => m.requestId === "hold-1")?.data?.value).toBe(1);
+  } finally {
+    release();
+    delete g.__holdHelpers;
+    store.restore();
+  }
+});

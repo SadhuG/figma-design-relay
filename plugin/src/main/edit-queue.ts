@@ -55,6 +55,8 @@ export interface RunOptions {
   waitBudgetMs?: number;
   /** The call is a tracked job: tasks behind it name it as one. */
   tracked?: boolean;
+  /** The request's params: a few tools are a read or a write by their `action`. */
+  params?: Record<string, unknown>;
 }
 
 interface Running extends Blocker {
@@ -104,7 +106,7 @@ export class EditQueue {
     task: () => Promise<T>,
     options: RunOptions = {}
   ): Promise<T> {
-    if (!isEditingRequest(type)) return Promise.resolve().then(task);
+    if (!isEditingRequest(type, options.params)) return Promise.resolve().then(task);
     return new Promise<T>((resolve, reject) => {
       const start = (): void => {
         const running: Running = { requestId, type, tracked: options.tracked === true };

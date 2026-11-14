@@ -4,6 +4,7 @@ import {
   MAX_USE,
   deleteHelper,
   evaluateHelpers,
+  helperLine,
   helperParams,
   listHelpers,
   loadHelpers,
@@ -103,6 +104,47 @@ describe("helperParams", () => {
     expect(() => helperParams([{ name: "h", exports: { "not-valid": 1 } }])).toThrow(/h/);
     expect(() => helperParams([{ name: "h", exports: { figma: 1 } }])).toThrow(/figma/);
     expect(() => helperParams([{ name: "h", exports: { relay: 1 } }])).toThrow(/relay/);
+  });
+});
+
+describe("helperLine", () => {
+  const withStack = (error: Error, frames: string[]): Error => {
+    error.stack = [`${error.name}: ${error.message}`, ...frames].join("\n");
+    return error;
+  };
+
+  test("a stack holding only runner frames gives no line", () => {
+    const error = withStack(new Error("x"), [
+      "    at runScript (script-runner.ts:90:5)",
+      "    at eval (eval at <anonymous> (a.js:1:1), <anonymous>:4:9)",
+    ]);
+    expect(helperLine(error, "boom")).toBeUndefined();
+  });
+
+  test("a frame naming the helper's source gives its line, less the wrapper line", () => {
+    const error = withStack(new Error("x"), [
+      "    at eval (relay-helper-boom:5:3)",
+      "    at runScript (script-runner.ts:90:5)",
+    ]);
+    expect(helperLine(error, "boom")).toBe(4);
+    expect(helperLine(error, "other")).toBeUndefined();
+  });
+
+  test("a SyntaxError gets no line", () => {
+    const error = withStack(new SyntaxError("bad"), ["    at eval (relay-helper-boom:5:3)"]);
+    expect(helperLine(error, "boom")).toBeUndefined();
+  });
+});
+
+describe("saveHelper storage", () => {
+  test("a full plugin-data store says what to do", () => {
+    const root = fakeRoot();
+    root.setPluginData = () => {
+      throw new Error("data size exceeded");
+    };
+    expect(() => saveHelper(root, "a", "return {};")).toThrow(
+      "The file's helper storage is full (Figma limits plugin data per file). Delete a helper with script_helpers action delete, then save again."
+    );
   });
 });
 

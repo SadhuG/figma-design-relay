@@ -134,6 +134,7 @@ other symbol → `"mixed"`; circular references → `"[circular]"`; functions �
 - A helper is an async function body with `figma` and `relay` in scope that returns an object: `return { slugify: (s) => s.toLowerCase().replace(/\s+/g, "-") }`. It is the same guarded `figma` the script gets, so a cancel stops helpers too.
 - `run_script` with `use: ["name", ...]` runs those helpers first and hands each returned key to the script as a variable: `return slugify("Hello World")`.
 - Limits: names are `[a-z][a-z0-9-]*`, 40 characters at most; helper code 50,000 characters at most; `use` takes 5 helpers at most; two helpers may not export the same name (the error names both).
+- Helpers are stored per plugin, so the stable plugin and a Dev plugin don't share them.
 - A script that uses helpers can't declare its own `figma` (it would lose the guard). It may still declare its own `relay`, and then runs without it.
 - A helper that throws fails the call with `helper "<name>" line <n>: ...` (the line is omitted when Figma's engine gives none). An unknown name fails with `No helper named "<name>" in this file. Call script_helpers with action list.`
 

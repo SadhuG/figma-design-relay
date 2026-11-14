@@ -601,7 +601,8 @@ const withChangeRecord = async (
   request: ServerRequest,
   run: () => Promise<PluginResponse>
 ): Promise<PluginResponse> => {
-  if (!TRACKED_TOOLS.has(request.type) || !isEditingRequest(request.type)) return run();
+  if (!TRACKED_TOOLS.has(request.type) || !isEditingRequest(request.type, request.params))
+    return run();
   // A tool this editor refuses (a write in Dev Mode) fails in `run` at once: never walk the page.
   try {
     assertEditorSupports(request.type, figma.editorType as EditorType);
@@ -659,7 +660,7 @@ const handleRequest = async (
     // APIs in FigJam or Slides, FigJam-only nodes elsewhere — before any of it
     // fails deep inside the Plugin API with a less useful message.
     // script_helpers' list only reads, so Dev Mode may run it; save and delete write.
-    if (!(request.type === "script_helpers" && request.params?.action === "list")) {
+    if (request.type !== "script_helpers" || isEditingRequest(request.type, request.params)) {
       assertEditorSupports(request.type, figma.editorType as EditorType);
     }
     switch (request.type) {
@@ -2311,6 +2312,9 @@ const handleRequest = async (
         }
         const fontParams = request.params?.fonts;
         const use = request.params?.use;
+        if (Array.isArray(use) && use.length > 0 && !token) {
+          throw new Error("run_script's use needs a tracked job, and this call has none.");
+        }
         // An unknown helper fails before any font loads or the script runs.
         const helpers =
           Array.isArray(use) && use.length > 0
@@ -2957,10 +2961,14 @@ figma.ui.onmessage = async (message) => {
             // A released job's late end must not close the next job's undo step.
             safeCommit(figma.editorType, () => {
               if (!releasedJobs.isReleased(request.requestId)) figma.commitUndo();
-            })
+            }),
+            undefined,
+            request.params
           ),
         // A tracked job outlives the relay's wait, so only an untracked call gives up in line.
-        token ? { tracked: true } : { waitBudgetMs: request.waitBudgetMs }
+        token
+          ? { tracked: true, params: request.params }
+          : { waitBudgetMs: request.waitBudgetMs, params: request.params }
       );
     } catch (err) {
       // A task removed from the queue, or an error handleRequest did not answer itself.

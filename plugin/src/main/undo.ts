@@ -1,7 +1,9 @@
 import { CAPABILITIES } from "./capabilities";
 
 /** An editing request has a capability entry that does not run in Dev Mode. */
-export function isEditingRequest(type: string): boolean {
+export function isEditingRequest(type: string, params?: Record<string, unknown>): boolean {
+  // script_helpers' list only reads: it runs beside edits, in every editor.
+  if (type === "script_helpers" && params?.action === "list") return false;
   const capability = CAPABILITIES[type];
   return capability !== undefined && !capability.editors.includes("dev");
 }
@@ -21,9 +23,10 @@ export async function withUndoStep<T>(
   type: string,
   run: () => Promise<T>,
   commit: () => void,
-  log: (err: unknown) => void = (err) => console.error("commitUndo failed", err)
+  log: (err: unknown) => void = (err) => console.error("commitUndo failed", err),
+  params?: Record<string, unknown>
 ): Promise<T> {
-  if (!isEditingRequest(type)) return run();
+  if (!isEditingRequest(type, params)) return run();
   const tryCommit = () => {
     try {
       commit();

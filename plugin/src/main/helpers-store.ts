@@ -51,7 +51,13 @@ export const saveHelper = (root: HelperRoot, name: unknown, code: unknown): { sa
       `Helper code is ${code.length} characters; the limit is ${MAX_HELPER_CHARS}. Split it into smaller helpers.`
     );
   }
-  root.setPluginData(HELPER_KEY_PREFIX + checked, code);
+  try {
+    root.setPluginData(HELPER_KEY_PREFIX + checked, code);
+  } catch {
+    throw new Error(
+      "The file's helper storage is full (Figma limits plugin data per file). Delete a helper with script_helpers action delete, then save again."
+    );
+  }
   return { saved: checked };
 };
 
@@ -131,13 +137,19 @@ export const helperParams = (
   return { names, values };
 };
 
-/** The helper-source line an error came from, when the engine's stack names one. */
-const helperLine = (error: unknown): number | undefined => {
+/** The sourceURL prefix that marks a helper's compiled source in stack frames. */
+const SOURCE_TAG = "relay-helper-";
+
+/** The helper-source line an error came from, when a frame names this helper's source tag. */
+export const helperLine = (error: unknown, name: string): number | undefined => {
+  // A syntax error's position is the engine's, not the helper's.
+  if ((error as { name?: unknown } | null)?.name === "SyntaxError") return undefined;
   const stack = (error as { stack?: unknown } | null)?.stack;
   if (typeof stack !== "string") return undefined;
-  // Engines word frames differently; the first one in evaluated code ends in `:line:column`.
-  const frame = stack.split("\n").find((l) => /^\s*at /.test(l) && /<anonymous>|eval/.test(l));
-  const match = frame ? /:(\d+):\d+\)?\s*$/.exec(frame) : null;
+  // Only a frame naming this helper's source tag counts; the runner's own frames never do.
+  const tag = `${SOURCE_TAG}${name}`;
+  const frame = stack.split("\n").find((l) => /^\s*at /.test(l) && l.includes(tag));
+  const match = frame ? /:(\d+)(?::\d+)?\)?\s*$/.exec(frame) : null;
   if (!match) return undefined;
   // The wrapper puts the helper's first line on line 2.
   const line = Number(match[1]) - 1;
@@ -168,7 +180,9 @@ export const evaluateHelpers = async (
   const results: Array<{ name: string; exports: Record<string, unknown> }> = [];
   for (const helper of helpers) {
     try {
-      const factory = evaluate(`(async (figma, relay) => {\n${helper.code}\n})`);
+      const factory = evaluate(
+        `(async (figma, relay) => {\n${helper.code}\n})\n//# sourceURL=${SOURCE_TAG}${helper.name}`
+      );
       if (typeof factory !== "function") {
         return { ok: false, error: `helper "${helper.name}" did not compile to a function.` };
       }
@@ -181,7 +195,7 @@ export const evaluateHelpers = async (
       }
       results.push({ name: helper.name, exports: exported as Record<string, unknown> });
     } catch (error) {
-      const line = helperLine(error);
+      const line = helperLine(error, helper.name);
       return {
         ok: false,
         error: `helper "${helper.name}"${line === undefined ? "" : ` line ${line}`}: ${describeError(error)}`,
