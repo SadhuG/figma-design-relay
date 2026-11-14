@@ -47,6 +47,7 @@ import {
   toolInputSchemas,
 } from "./schema.js";
 import { LOOPBACK_HOST } from "./types.js";
+import { matchFile } from "./bridge.js";
 import type { BridgeResponse, ConnectedFile } from "./types.js";
 import { Follower } from "./follower.js";
 import { searchAcrossFiles } from "./search/index.js";
@@ -815,6 +816,7 @@ export function registerTools(
         return await renderResponse(() =>
           sendImage(
             node,
+            async () => (await connectedFiles()).files,
             imageCache,
             noHashScopes,
             image,
@@ -1818,10 +1820,6 @@ async function loadLayersJson(
 
 const IMAGE_MISSING = "image-missing";
 
-/** The plugin lost the image, or is too old to take a hash (it asks for imageBase64). */
-const isHashRefusal = (message: string): boolean =>
-  message.includes(IMAGE_MISSING) || message.includes("imageBase64");
-
 /** The longest side Figma accepts for an image; longer ones are shrunk to it. */
 const MAX_FIGMA_IMAGE_SIDE_PX = 4096;
 
@@ -1878,13 +1876,20 @@ async function prepareImage(
 
 /**
  * Send create_image, uploading the source at most once per file. A cached hash goes without
- * bytes; if the plugin says `image-missing` the bytes follow exactly once and the entry is
- * replaced. A plain upload's result is unchanged; a reused one adds `reused`, and a shrunk one
- * adds `originalSize` and `finalSize`. The shrink runs at most once per call, and a cached
- * entry remembers the sizes, so a hit repeats the oversize rules without any helper work.
+ * bytes; if the hash path fails in any way (the plugin lost the image, an older plugin or leader
+ * doesn't know hashes, or any other error) the bytes follow exactly once. A plain upload's result
+ * is unchanged; a reused one adds `reused`, and a shrunk one adds `originalSize` and `finalSize`.
+ * The shrink runs at most once per call, and a cached entry remembers the sizes, so a hit repeats
+ * the oversize rules without any helper work.
+ *
+ * Entries and no-hash marks are keyed by the connected file the call really reaches. That key is
+ * looked up only when something is cached or marked, or after an upload to learn where it went;
+ * a call that matches no single file sends bytes and stores nothing.
+ * `connectedFiles` lists the connected files (a follower asks the leader).
  */
 async function sendImage(
   node: Node,
+  connectedFiles: () => Promise<ConnectedFile[]>,
   cache: ImageCache,
   noHash: Set<string>,
   image: ResolvedImageSource,
@@ -1892,18 +1897,39 @@ async function sendImage(
   params: Record<string, unknown>,
   opts: { downscale: boolean; runner: Pick<ImageRunner, "run"> }
 ): Promise<BridgeResponse> {
-  const scope = fileKey ?? "";
-  // The shrunk bytes, made once: an image-missing or older-plugin resend reuses them.
+  let scope: string | undefined;
+  let resolved = false;
+  // Which connected file this call reaches, by the bridge's own rule: an exact key, the only
+  // file, or a unique name match. Anything else, or a failed listing, has no scope.
+  const resolveScope = async (): Promise<string | undefined> => {
+    if (resolved) return scope;
+    resolved = true;
+    try {
+      const files = await connectedFiles();
+      if (fileKey) {
+        const { file } = matchFile(files, fileKey);
+        scope = file?.fileKey;
+      } else if (files.length === 1) {
+        scope = files[0].fileKey;
+      }
+    } catch {
+      scope = undefined;
+    }
+    return scope;
+  };
+  // The shrunk bytes, made once: a resend reuses them.
   let prepared: ReturnType<typeof prepareImage> | undefined;
   const prepare = () => (prepared ??= prepareImage(image, opts));
-  const remember = (
+  const remember = async (
     resp: BridgeResponse,
     resize: ImageResize | undefined,
     reused?: boolean
-  ): BridgeResponse => {
+  ): Promise<BridgeResponse> => {
     const hash = (resp.data as { imageHash?: unknown } | undefined)?.imageHash;
-    if (typeof hash === "string" && hash.length > 0 && !noHash.has(scope))
-      cache.set(scope, image.key, hash, resize);
+    if (typeof hash === "string" && hash.length > 0) {
+      const key = await resolveScope();
+      if (key !== undefined && !noHash.has(key)) cache.set(key, image.key, hash, resize);
+    }
     if (!resp.data || typeof resp.data !== "object") return resp;
     if (reused === undefined && !resize) return resp;
     return {
@@ -1929,36 +1955,38 @@ async function sendImage(
     );
   };
 
-  const cached = noHash.has(scope) ? undefined : cache.get(scope, image.key);
-  if (cached === undefined) return upload();
+  if (!cache.hasEntries() && noHash.size === 0) return upload();
+  const key = await resolveScope();
+  const cached = key === undefined || noHash.has(key) ? undefined : cache.get(key, image.key);
+  if (key === undefined || cached === undefined) return upload();
 
   // Only a shrunk upload has sizes stored. An image that fit as it was cannot break the rules.
-  const stored = cache.resizeOf(scope, image.key);
+  const stored = cache.resizeOf(key, image.key);
   if (stored && !opts.downscale) throw oversizeRefusal(stored.originalSize, false);
 
   // A follower throws the leader's error; a leader returns it. Treat both alike.
-  let resp: BridgeResponse | undefined;
   let failure: string | undefined;
   try {
-    resp = await node.sendWithParams(
+    const resp = await node.sendWithParams(
       "create_image",
       undefined,
       { ...params, imageHash: cached },
       fileKey
     );
+    if (!resp.error) return await remember(resp, stored, true);
     failure = resp.error;
   } catch (err) {
     failure = err instanceof Error ? err.message : String(err);
-    if (!isHashRefusal(failure)) throw err;
   }
-  if (resp && !failure) return remember(resp, stored, true);
-  if (!failure || !isHashRefusal(failure)) return resp as BridgeResponse;
-  // An older plugin or leader doesn't know hashes: send bytes now and never try a hash here again.
-  if (!failure.includes(IMAGE_MISSING)) {
-    noHash.add(scope);
-    cache.forgetFile(scope);
+  // Whatever went wrong, the bytes get one try. If they work and the hash was refused for some
+  // reason other than a lost image, this plugin or leader doesn't take hashes: stop offering them
+  // here. If the bytes fail too, that error is the real one and the scope stays as it was.
+  const resent = await upload(false);
+  if (!resent.error && !failure.includes(IMAGE_MISSING)) {
+    noHash.add(key);
+    cache.forgetFile(key);
   }
-  return upload(false);
+  return resent;
 }
 
 /**

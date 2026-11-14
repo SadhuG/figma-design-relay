@@ -75,6 +75,11 @@ export class ImageCache {
     }
   }
 
+  /** Whether any file has an entry. */
+  hasEntries(): boolean {
+    return this.files.size > 0;
+  }
+
   /** Drop everything remembered for a file, for example when its plugin socket closes. */
   forgetFile(fileKey: string): void {
     this.files.delete(fileKey);

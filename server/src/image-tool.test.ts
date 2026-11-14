@@ -14,6 +14,8 @@ let closeListeners: Array<(fileKey: string) => void>;
 let answers: Array<(params: Record<string, unknown>) => any>;
 /** Every transform the fake runner was asked for, and the size/format it answers with. */
 let runnerOps: any[];
+/** The files the fake relay says are connected. */
+let files: Array<{ fileKey: string; fileName: string }>;
 
 const okAnswer = (hash: string) => () => ({
   type: "create_image",
@@ -30,7 +32,9 @@ beforeEach(async () => {
   answers = [];
   runnerOps = [];
   closeListeners = [];
+  files = [{ fileKey: "relay-a", fileName: "A" }];
   const node = {
+    listConnectedFiles: () => files,
     async sendWithParams(
       _type: string,
       _ids: unknown,
@@ -114,6 +118,10 @@ test("a resend that fails again is reported, not retried", async () => {
 });
 
 test("entries are per file and a closed file is forgotten", async () => {
+  files = [
+    { fileKey: "f1", fileName: "One" },
+    { fileKey: "f2", fileName: "Two" },
+  ];
   await writeFile(path.join(root, "a.png"), "pixels");
   answers = [okAnswer("h1"), okAnswer("h9"), okAnswer("h1"), okAnswer("h1")];
   await handler({ source: "a.png", fileKey: "f1" });
@@ -325,7 +333,7 @@ test("a cached oversized image refused with downscale false", async () => {
   expect(calls).toHaveLength(1);
 });
 
-test("the image-missing resend sends the shrunk bytes without re-running the runner", async () => {
+test("the image-missing resend shrinks once more and sends the shrunk bytes", async () => {
   await writeFile(path.join(root, "big.png"), pngHeader(6000, 3000));
   answers = [okAnswer("h1"), missing, okAnswer("h2")];
   await handler({ source: "big.png" });
@@ -334,4 +342,77 @@ test("the image-missing resend sends the shrunk bytes without re-running the run
   expect(resent.originalSize).toEqual({ width: 6000, height: 3000 });
   expect(runnerOps).toHaveLength(2);
   expect(Buffer.from(calls[2].params.imageBase64 as string, "base64").toString()).toBe("shrunk");
+});
+
+const failing = (message: string) => () => ({
+  type: "create_image",
+  requestId: "r",
+  error: message,
+});
+const throwing = (message: string) => () => {
+  throw new Error(message);
+};
+
+test("an older leader's 400 on a hash resends bytes, then the scope sends bytes", async () => {
+  await writeFile(path.join(root, "a.png"), "pixels");
+  answers = [okAnswer("h1"), throwing("Required"), okAnswer("h1"), okAnswer("h1")];
+  await handler({ source: "a.png" });
+  const second = data(await handler({ source: "a.png" }));
+  expect(second.nodeId).toBe("1:2");
+  expect(typeof calls[2].params.imageBase64).toBe("string");
+  await handler({ source: "a.png" });
+  expect(calls[3].params.imageHash).toBeUndefined();
+  expect(typeof calls[3].params.imageBase64).toBe("string");
+});
+
+test("a real error fails on both attempts, returns the bytes error and marks nothing", async () => {
+  await writeFile(path.join(root, "a.png"), "pixels");
+  answers = [
+    okAnswer("h1"),
+    failing("targetNodeId 1:9 not found"),
+    failing("targetNodeId 1:9 not found (bytes)"),
+    okAnswer("h1"),
+  ];
+  await handler({ source: "a.png" });
+  const result = await handler({ source: "a.png", targetNodeId: "1:9" });
+  expect(result.isError).toBe(true);
+  expect(result.content[0].text).toContain("(bytes)");
+  expect(calls).toHaveLength(3);
+  await handler({ source: "a.png" });
+  expect(calls[3].params.imageHash).toBe("h1");
+});
+
+test("a hash cached for a closed file is not sent to the file that replaced it", async () => {
+  await writeFile(path.join(root, "a.png"), "pixels");
+  answers = [okAnswer("h1"), okAnswer("h2")];
+  await handler({ source: "a.png" });
+  files = [{ fileKey: "relay-b", fileName: "B" }];
+  await handler({ source: "a.png" });
+  expect(calls[1].params.imageHash).toBeUndefined();
+  expect(typeof calls[1].params.imageBase64).toBe("string");
+});
+
+test("a name lookup reaches the entry the exact key made", async () => {
+  files = [
+    { fileKey: "relay-a", fileName: "Alpha" },
+    { fileKey: "relay-b", fileName: "Beta" },
+  ];
+  await writeFile(path.join(root, "a.png"), "pixels");
+  answers = [okAnswer("h1"), okAnswer("h1")];
+  await handler({ source: "a.png", fileKey: "relay-a" });
+  const again = data(await handler({ source: "a.png", fileKey: "alpha" }));
+  expect(again.reused).toBe(true);
+  expect(calls[1].params.imageHash).toBe("h1");
+});
+
+test("with several files and no fileKey nothing is cached", async () => {
+  files = [
+    { fileKey: "relay-a", fileName: "Alpha" },
+    { fileKey: "relay-b", fileName: "Beta" },
+  ];
+  await writeFile(path.join(root, "a.png"), "pixels");
+  answers = [okAnswer("h1"), okAnswer("h1")];
+  await handler({ source: "a.png" });
+  await handler({ source: "a.png" });
+  expect(typeof calls[1].params.imageBase64).toBe("string");
 });
