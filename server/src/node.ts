@@ -2,6 +2,7 @@ import { cleanAgentName } from "./agent.js";
 import { LOCAL_TOOLS } from "./bridge.js";
 import { Leader } from "./leader.js";
 import { Follower } from "./follower.js";
+import type { CallHistory } from "./history.js";
 import { LOOPBACK_HOST, Role } from "./types.js";
 import type { BridgeResponse, ConnectedFile } from "./types.js";
 
@@ -16,7 +17,11 @@ export class Node {
   private agentName: string | undefined;
   private fileClosedListeners: Array<(fileKey: string) => void> = [];
 
-  constructor(private port: number) {
+  /** `history` goes to each leader this node becomes; a follower never writes it. */
+  constructor(
+    private port: number,
+    private options: { history?: CallHistory } = {}
+  ) {
     this.follower = new Follower(`http://${LOOPBACK_HOST}:${port}`);
   }
 
@@ -80,7 +85,7 @@ export class Node {
   async becomeLeader(): Promise<void> {
     if (this._role === Role.Leader) return;
 
-    const leader = new Leader(this.port);
+    const leader = new Leader(this.port, { history: this.options.history });
     try {
       await leader.start();
     } catch (err) {

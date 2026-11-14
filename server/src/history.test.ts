@@ -1,0 +1,256 @@
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import {
+  appendFileSync,
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { CANCEL_BUSY_MESSAGE, matchFile, timeoutMessage } from "./bridge.js";
+import { CallHistory, classifyError, defaultHistoryPath, WEEK_MS } from "./history.js";
+import { validateRpc } from "./schema.js";
+
+let dir: string;
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "relay-history-"));
+});
+afterEach(() => {
+  rmSync(dir, { recursive: true, force: true });
+});
+
+function lines(path: string): Array<Record<string, unknown>> {
+  return readFileSync(path, "utf8")
+    .split("\n")
+    .filter((line) => line !== "")
+    .map((line) => JSON.parse(line));
+}
+
+describe("CallHistory", () => {
+  test("appends and summarises per tool", () => {
+    const path = join(dir, "nested", "history.jsonl");
+    const history = new CallHistory(path, { version: "9.9.9" });
+    history.append({ at: 1_000, tool: "get_node", ms: 10 });
+    history.append({ at: 1_001, tool: "get_node", ms: 30 });
+    history.append({ at: 1_002, tool: "get_node", ms: 20, errorKind: "plugin" });
+    history.append({ at: 1_003, tool: "get_node", ms: 5, errorKind: "not-connected" });
+    history.append({ at: 1_004, tool: "get_node", ms: 0, duplicate: true });
+    history.append({ at: 1_005, tool: "run_script", ms: 170_000, running: true });
+    history.append({ at: 1_005, tool: "run_script", ms: 400_000 });
+    history.append({ at: 1_006, tool: "run_script", ms: 900, cancelled: true });
+
+    // The folder is created on the first write; every line carries the relay version.
+    expect(lines(path)[0]).toEqual({ at: 1_000, tool: "get_node", ms: 10, version: "9.9.9" });
+    expect(lines(path)).toHaveLength(8);
+
+    const stats = history.summary(0);
+    const node = stats.find((s) => s.tool === "get_node")!;
+    expect(node).toEqual({
+      tool: "get_node",
+      calls: 4,
+      errors: { timeout: 0, "not-connected": 1, plugin: 1, validation: 0 },
+      medianMs: 15,
+      slowestMs: 30,
+      duplicates: 1,
+      answeredRunning: 0,
+      cancelled: 0,
+    });
+    const script = stats.find((s) => s.tool === "run_script")!;
+    expect(script).toEqual({
+      tool: "run_script",
+      calls: 2,
+      errors: { timeout: 0, "not-connected": 0, plugin: 0, validation: 0 },
+      medianMs: 200_450,
+      slowestMs: 400_000,
+      duplicates: 0,
+      answeredRunning: 1,
+      cancelled: 1,
+    });
+    expect(history.lastError).toBeUndefined();
+  });
+
+  test("a new instance reads the history back, skipping a torn line", () => {
+    const path = join(dir, "history.jsonl");
+    const first = new CallHistory(path);
+    first.append({ at: 1, tool: "get_node", ms: 10 });
+    first.append({ at: 2, tool: "get_node", ms: 20 });
+    // A crash mid-write leaves half a line without its newline.
+    appendFileSync(path, '{"at":3,"tool":"get_no');
+
+    const second = new CallHistory(path);
+    expect(second.summary(0)).toMatchObject([{ tool: "get_node", calls: 2, slowestMs: 20 }]);
+    second.append({ at: 4, tool: "get_node", ms: 40 });
+    // The next entry starts on its own line, so the torn one can't swallow it.
+    expect(new CallHistory(path).summary(0)).toMatchObject([
+      { tool: "get_node", calls: 3, slowestMs: 40 },
+    ]);
+  });
+
+  test("skips lines that are not entries", () => {
+    const path = join(dir, "history.jsonl");
+    writeFileSync(
+      path,
+      [
+        "not json",
+        "[]",
+        '{"tool":"get_node"}',
+        '{"at":"x","tool":"get_node","ms":1}',
+        '{"at":1,"tool":"get_node","ms":7}',
+        "",
+      ].join("\n")
+    );
+    expect(new CallHistory(path).summary(0)).toMatchObject([
+      { tool: "get_node", calls: 1, medianMs: 7 },
+    ]);
+  });
+
+  test("trims past maxBytes", () => {
+    const path = join(dir, "history.jsonl");
+    const history = new CallHistory(path, { maxBytes: 2_000, version: "1.0.0" });
+    for (let i = 0; i < 100; i++) history.append({ at: i, tool: "get_node", ms: i });
+    const size = readFileSync(path).byteLength;
+    expect(size).toBeLessThanOrEqual(2_000);
+    const kept = lines(path);
+    // The newest entries survive, in order; the oldest went.
+    expect(kept.at(-1)).toMatchObject({ at: 99 });
+    expect(kept[0].at as number).toBeGreaterThan(0);
+    expect(kept.map((e) => e.at)).toEqual(kept.map((_, i) => (kept[0].at as number) + i));
+    // The memory copy matches the file.
+    expect(history.summary(0)[0].calls).toBe(kept.length);
+    expect(new CallHistory(path).summary(0)[0].calls).toBe(kept.length);
+    // The rewrite went through a temp file that is gone now.
+    expect(readdirSync(dir)).toEqual(["history.jsonl"]);
+  });
+
+  test("7-day window excludes older", () => {
+    const now = 100 * 24 * 3_600_000;
+    const history = new CallHistory(join(dir, "history.jsonl"), { now: () => now });
+    history.append({ at: now - WEEK_MS - 1, tool: "get_node", ms: 999 });
+    history.append({ at: now - WEEK_MS + 1, tool: "get_node", ms: 10 });
+    history.append({ at: now - 1_000, tool: "get_selection", ms: 3 });
+    expect(history.summary(now - WEEK_MS)).toMatchObject([
+      { tool: "get_node", calls: 1, slowestMs: 10 },
+      { tool: "get_selection", calls: 1 },
+    ]);
+    const windows = history.windows(now - 2_000);
+    expect(windows.week.map((s) => s.tool)).toEqual(["get_node", "get_selection"]);
+    expect(windows.session).toMatchObject([{ tool: "get_selection", calls: 1 }]);
+  });
+
+  test("a tool with no finished calls reads zero durations", () => {
+    const history = new CallHistory(join(dir, "history.jsonl"));
+    history.append({ at: 1, tool: "run_script", ms: 0, duplicate: true });
+    expect(history.summary(0)).toEqual([
+      {
+        tool: "run_script",
+        calls: 0,
+        errors: { timeout: 0, "not-connected": 0, plugin: 0, validation: 0 },
+        medianMs: 0,
+        slowestMs: 0,
+        duplicates: 1,
+        answeredRunning: 0,
+        cancelled: 0,
+      },
+    ]);
+  });
+
+  test("a failing write never throws and keeps its first error", () => {
+    // A regular file where the folder should be: every write fails.
+    const blocker = join(dir, "blocker");
+    writeFileSync(blocker, "");
+    const history = new CallHistory(join(blocker, "history.jsonl"));
+    expect(() => history.append({ at: 1, tool: "get_node", ms: 1 })).not.toThrow();
+    const first = history.lastError;
+    expect(first).toContain(join(blocker, "history.jsonl"));
+    expect(() => history.append({ at: 2, tool: "get_node", ms: 2 })).not.toThrow();
+    expect(history.lastError).toBe(first);
+    // The session still counts what it could not save.
+    expect(history.summary(0)[0].calls).toBe(2);
+  });
+
+  test("the default path is per relay port", () => {
+    const home = join(dir, "home");
+    expect(defaultHistoryPath(1994, home)).toBe(join(home, ".figma-design-relay", "history.jsonl"));
+    expect(defaultHistoryPath(1999, home)).toBe(
+      join(home, ".figma-design-relay", "history-dev-1999.jsonl")
+    );
+    // Nothing is created until the first write.
+    expect(existsSync(home)).toBe(false);
+  });
+});
+
+describe("classifyError", () => {
+  test("classifies each kind", () => {
+    // timeout: the bridge's own words, and the job ceilings.
+    expect(classifyError(timeoutMessage("get_node", "req-1"))).toBe("timeout");
+    expect(classifyError(timeoutMessage("run_script", "req-1"))).toBe("timeout");
+    expect(classifyError(CANCEL_BUSY_MESSAGE)).toBe("timeout");
+    expect(
+      classifyError(
+        "exceeded 15 minutes. Figma may still be running it; inspect the file before re-running."
+      )
+    ).toBe("timeout");
+    expect(
+      classifyError("Waited in the queue for 60 minutes and never started. Nothing was changed.")
+    ).toBe("timeout");
+
+    // not-connected: no plugin, a closed socket, a file that isn't open.
+    expect(classifyError("No plugin connected. Open a Figma file and run the relay plugin.")).toBe(
+      "not-connected"
+    );
+    expect(
+      classifyError('No plugin connected for fileKey "abc". No files are currently connected.')
+    ).toBe("not-connected");
+    expect(classifyError("Plugin not connected")).toBe("not-connected");
+    expect(classifyError("Plugin disconnected: Brand (relay-1)")).toBe("not-connected");
+    expect(
+      classifyError(
+        "Plugin disconnected: Brand (relay-1) (job req-1; call get_job: it may still finish if the plugin reconnects)"
+      )
+    ).toBe("not-connected");
+    expect(classifyError("Plugin connection error (Brand): read ECONNRESET")).toBe("not-connected");
+    expect(classifyError(matchFile([], "relay-gone").error!)).toBe("not-connected");
+    expect(classifyError("Bridge closed")).toBe("not-connected");
+
+    // validation: /rpc schema refusals and refusals that name a missing or invalid input.
+    for (const [tool, nodeIds, params] of [
+      ["set_solid_fill", ["1:2"], { color: 5 }],
+      ["set_solid_fill", [], {}],
+      ["run_script", undefined, { code: "" }],
+      ["create_frame", undefined, { width: "x" }],
+      ["get_screenshot", ["1:2"], { format: "BMP" }],
+    ] as const) {
+      const { error } = validateRpc(tool, nodeIds as string[] | undefined, params);
+      expect(error).toBeString();
+      expect(classifyError(error!)).toBe("validation");
+    }
+    expect(classifyError("set_node_properties requires nodeId or nodeIds.")).toBe("validation");
+    expect(classifyError("run_script requires a `code` string parameter.")).toBe("validation");
+    expect(classifyError("effects[0].radius must be a number")).toBe("validation");
+    expect(classifyError("Invalid hex color: #zz")).toBe("validation");
+    expect(classifyError("delete_nodes requires confirm: true")).toBe("validation");
+    expect(
+      classifyError(
+        'requestKey "k" was already used for job req-1 with different parameters. Use a new requestKey for a different call, or call get_job with jobId req-1.'
+      )
+    ).toBe("validation");
+    expect(
+      classifyError(
+        'Multiple files connected. Specify a fileKey to choose which file to query. Connected files: "A" (fileKey: a), "B" (fileKey: b). Use the list_files tool to see all connected files.'
+      )
+    ).toBe("validation");
+
+    // plugin: everything else, including an editor that can't run the tool.
+    expect(classifyError("Node not found: 1:2")).toBe("plugin");
+    expect(classifyError("font not found")).toBe("plugin");
+    expect(classifyError("TypeError: x is not a function")).toBe("plugin");
+    expect(
+      classifyError(
+        "create_frame requires a Figma Design file, but the plugin is currently in FigJam. Open a design file."
+      )
+    ).toBe("plugin");
+  });
+});

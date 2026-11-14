@@ -6,6 +6,7 @@ import { WebSocket } from "ws";
 import { REQUEST_TIMEOUT_MS, timeoutMessage } from "./bridge.js";
 import { WAIT_LIMIT_MS } from "./jobs.js";
 import { FOLLOWER_RPC_TIMEOUT_MS, Follower } from "./follower.js";
+import { CallHistory } from "./history.js";
 import { Leader } from "./leader.js";
 import { Node } from "./node.js";
 import { registerTools } from "./tools.js";
@@ -704,5 +705,21 @@ test("file_notes params reach the plugin through a follower; hasNotes shows in l
   } finally {
     plugin.terminate();
     leader.stop();
+  }
+});
+
+test("a node that becomes leader records calls in the history it was given", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "relay-node-history-"));
+  const history = new CallHistory(path.join(dir, "history.jsonl"));
+  const node = new Node(0, { history });
+  try {
+    await node.becomeLeader();
+    await expect(node.sendWithParams("get_node", ["1:1"])).rejects.toThrow("No plugin connected");
+    expect(history.summary(0)).toMatchObject([
+      { tool: "get_node", calls: 1, errors: { "not-connected": 1 } },
+    ]);
+  } finally {
+    node.stop();
+    await rm(dir, { recursive: true, force: true });
   }
 });

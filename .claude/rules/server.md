@@ -55,6 +55,15 @@ Adding a tool? Use the `add-mcp-tool` skill — it is a checklist across both pa
   foreign `Origin` and cross-site `Sec-Fetch-Site`, and every reply carries a strict CSP. Never add
   a route that calls a tool, and never log a call's params or results in `ActivityLog`. The page's
   files live in `server/dashboard/` and are copied into the release by `release.yml`.
+- **The call history (`src/history.ts`) is a local file and best-effort.** The leader appends one
+  JSON line per finished call — `{ at, tool, ms, errorKind?, duplicate?, running?, cancelled?,
+version }`, never params, results or error text — to `~/.figma-design-relay/history.jsonl` on
+  1994 and `history-dev-<port>.jsonl` on any other port, capped at 5 MB (the newest half is kept).
+  A failed write never fails a call; the first is kept in `lastError`. A tracked call answered
+  `running` writes a `running: true` line, then one more when its job ends (`CallFinish.jobEnded`),
+  timed from the call's start; a lost job counts as lost even if its late answer arrives. Only
+  `index.ts` passes a real path (through `Node`): a `Leader` built without `history` writes
+  nothing, and tests use `mkdtemp` folders only.
 - **`/html-to-figma.js` deliberately answers cross-site script loads.** A page the agent drives
   loads the serializer with `<script src>` or Playwright `addScriptTag`, which sends no `Origin`,
   so the route keeps the dashboard's Host and Origin checks but skips the `Sec-Fetch-Site` one.

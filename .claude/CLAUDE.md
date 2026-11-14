@@ -62,6 +62,7 @@ server/src/
   jobs.ts       job store for tracked tools (run_script and friends): states, wait limit, eviction
   bridge.ts     socket registry keyed by fileKey; 180 s per-request timeout; logs every call
   activity.ts   call log + follower registry the dashboard reads
+  history.ts    the call history file (~/.figma-design-relay/history.jsonl, per port) + classifyError
   dashboard-http.ts guard, headers and file table for the status page
   election.ts   leader election
   schema.ts     Zod input schemas + the RPC validation layer

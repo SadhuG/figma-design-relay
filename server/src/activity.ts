@@ -1,7 +1,11 @@
+import { classifyError } from "./history.js";
+import type { CallHistory, ErrorKind, HistoryInput } from "./history.js";
+
 /**
  * What the leader remembers for the dashboard: the tool calls it sent to Figma
- * and the follower processes that talk to it. Memory only, never params or
- * results — a call's arguments can hold a whole run_script source.
+ * and the follower processes that talk to it. Never params or results — a
+ * call's arguments can hold a whole run_script source. The recent calls live in
+ * memory; the call history file (history.ts) gets only tool, duration and error kind.
  */
 
 /** Where a tool call entered the leader. */
@@ -41,15 +45,41 @@ export function readInstance(header: string | string[] | undefined): string | nu
   return typeof header === "string" && INSTANCE_PATTERN.test(header) ? header : null;
 }
 
+/** How a call ended, beyond its error text, for the call history. */
+export interface FinishHow {
+  /** Overrides the kind read from the error text (an /rpc validation failure, a job ceiling). */
+  errorKind?: ErrorKind;
+  /** A requestKey repeat answered from its first job. */
+  duplicate?: boolean;
+  /** Answered `running`/`queued` at the wait limit: the job's end is recorded by `jobEnded`. */
+  running?: boolean;
+  /** The job was cancelled on request. */
+  cancelled?: boolean;
+}
+
+/** A call's completion callback. Only its first use counts. */
+export interface CallFinish {
+  (error?: string, how?: FinishHow): void;
+  /**
+   * The job of a call answered `running` ended: record its outcome, timed from the call's
+   * start, in the call history. Once; ignored for a call that was not answered `running`.
+   */
+  jobEnded(error?: string, how?: Pick<FinishHow, "errorKind" | "cancelled">): void;
+}
+
 /** Bounded history of settled calls, excluding arguments and results. */
 export class ActivityLog {
   private entries: ActivityEntry[] = [];
   private nextId = 1;
 
-  /** Configure retained entry count and the clock used for start times and durations. */
+  /**
+   * Configure retained entry count and the clock used for start times and durations.
+   * `history`, when given, also gets every finished call (the leader's CallHistory).
+   */
   constructor(
     private limit: number = ACTIVITY_LIMIT,
-    private now: () => number = Date.now
+    private now: () => number = Date.now,
+    private history: Pick<CallHistory, "append"> | null = null
   ) {}
 
   /**
@@ -60,12 +90,32 @@ export class ActivityLog {
     tool: string,
     origin: CallOrigin,
     file: { fileKey: string; fileName: string } | null
-  ): (error?: string) => void {
+  ): CallFinish {
     const startedAt = this.now();
     let done = false;
-    return (error) => {
+    let awaitingJob = false;
+    const record = (
+      ms: number,
+      error: string | undefined,
+      how: FinishHow,
+      flag?: "duplicate" | "running"
+    ): void => {
+      if (!this.history) return;
+      const input: HistoryInput = { at: startedAt, tool, ms };
+      if (flag) input[flag] = true;
+      else if (how.cancelled) input.cancelled = true;
+      else if (error !== undefined) input.errorKind = how.errorKind ?? classifyError(error);
+      this.history.append(input);
+    };
+    const finish = ((error?: string, how: FinishHow = {}) => {
       if (done) return;
       done = true;
+      const durationMs = this.now() - startedAt;
+      // A duplicate never reached Figma, and a `running` answer is not the call's outcome:
+      // both are kept apart, so per-tool errors and durations stay true.
+      const flag = how.duplicate ? "duplicate" : how.running ? "running" : undefined;
+      awaitingJob = flag === "running";
+      record(durationMs, error, how, flag);
       const entry: ActivityEntry = {
         id: this.nextId++,
         tool,
@@ -73,7 +123,7 @@ export class ActivityLog {
         fileName: file?.fileName ?? null,
         origin,
         startedAt,
-        durationMs: this.now() - startedAt,
+        durationMs,
         ok: error === undefined,
       };
       if (error !== undefined) {
@@ -82,7 +132,13 @@ export class ActivityLog {
       }
       this.entries.push(entry);
       if (this.entries.length > this.limit) this.entries.shift();
+    }) as CallFinish;
+    finish.jobEnded = (error, how = {}) => {
+      if (!awaitingJob) return;
+      awaitingJob = false;
+      record(this.now() - startedAt, error, how);
     };
+    return finish;
   }
 
   /** Return a new array of retained entries, most recently completed first. */

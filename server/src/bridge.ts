@@ -3,7 +3,7 @@ import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
 import { EDITOR_TYPES } from "./types.js";
 import { ActivityLog } from "./activity.js";
-import type { CallOrigin } from "./activity.js";
+import type { CallOrigin, FinishHow } from "./activity.js";
 import {
   ABSOLUTE_CEILING_MS,
   HARD_CEILING_MS,
@@ -976,8 +976,8 @@ export class Bridge {
         fileKey: entry.fileKey,
         fileName: entry.fileName,
       });
-      const resolveLogged = (resp: BridgeResponse): void => {
-        finish(resp.error);
+      const resolveLogged = (resp: BridgeResponse, how?: FinishHow): void => {
+        finish(resp.error, how);
         if (!notice) return resolveCall(resp);
         // The error text survives the follower hop, so the notice rides in it too.
         resolveCall({
@@ -1026,13 +1026,17 @@ ${notice}`);
         const existing = this.jobs.findByKey(entry.fileKey, requestKey);
         if (existing && existing.state !== "expired") {
           if (existing.paramsHash !== paramsHash) {
-            resolveLogged({
-              type: requestType,
-              requestId: existing.jobId,
-              error: `requestKey "${requestKey}" was already used for job ${existing.jobId} with different parameters. Use a new requestKey for a different call, or call get_job with jobId ${existing.jobId}.`,
-            });
+            resolveLogged(
+              {
+                type: requestType,
+                requestId: existing.jobId,
+                error: `requestKey "${requestKey}" was already used for job ${existing.jobId} with different parameters. Use a new requestKey for a different call, or call get_job with jobId ${existing.jobId}.`,
+              },
+              { errorKind: "validation" }
+            );
           } else {
-            resolveLogged(duplicateAnswer(requestType, existing));
+            // Nothing reaches Figma: the history counts it as a duplicate prevented, not a call.
+            resolveLogged(duplicateAnswer(requestType, existing), { duplicate: true });
           }
           return;
         }
@@ -1069,8 +1073,10 @@ ${notice}`);
         });
       }
       // A tracked job also records how the call ended; a call already answered `running`
-      // keeps only the job record, because the caller has its answer.
+      // keeps only the job record, because the caller has its answer. The call history gets
+      // that job's end (`jobEnded`), once, timed from the call's start.
       const resolve = (resp: BridgeResponse): void => {
+        let cancelled = false;
         if (tracked) {
           // A cancel was confirmed (or sent and still unconfirmed): the script's "Cancelled by
           // request" ends the job as cancelled, in the relay's words; any other answer means
@@ -1078,6 +1084,7 @@ ${notice}`);
           const sent = this.cancelsSent.delete(requestId);
           const cancelling = sent || this.jobs.get(requestId)?.cancelRequested === true;
           if (cancelling && resp.error !== undefined && CANCELLED_BEFORE_START.test(resp.error)) {
+            cancelled = true;
             this.jobs.settle(requestId, resp, { cancelled: resp.error });
           } else if (
             cancelling &&
@@ -1087,6 +1094,7 @@ ${notice}`);
             // The relay's words, then the plugin's line of what the script changed before it stopped.
             const changesLine = /\nChanges: [^\n]*/.exec(resp.error)?.[0] ?? "";
             resp = { ...resp, error: `${CANCELLED_MESSAGE}${changesLine}` };
+            cancelled = true;
             this.jobs.settle(requestId, resp, { cancelled: CANCELLED_MESSAGE });
           } else {
             this.jobs.settle(requestId, resp, cancelling ? { note: CANCEL_TOO_LATE_NOTE } : {});
@@ -1101,9 +1109,12 @@ ${notice}`);
             }
           }
         }
-        if (answered) return;
+        if (answered) {
+          finish.jobEnded(resp.error, { cancelled });
+          return;
+        }
         answered = true;
-        resolveLogged(resp);
+        resolveLogged(resp, { cancelled });
       };
       const reject = (err: Error, state?: "failed" | "lost"): void => {
         if (tracked) {
@@ -1116,7 +1127,11 @@ ${notice}`);
             );
           }
         }
-        if (answered) return;
+        if (answered) {
+          // A lost job is recorded as lost; its late answer, if any, is not recorded again.
+          finish.jobEnded(err.message);
+          return;
+        }
         answered = true;
         rejectLogged(err);
       };
@@ -1153,22 +1168,26 @@ ${notice}`);
         // The pending entry stays: the plugin's late answer settles the job.
         if (answered) return;
         answered = true;
-        resolveLogged({
-          type: requestType,
-          requestId,
-          data: {
-            ...(() => {
-              const now = this.jobs.get(requestId);
-              return now?.state === "queued"
-                ? { state: "queued", queuePosition: now.progress?.queuePosition }
-                : { state: "running" };
-            })(),
-            jobId: requestId,
-            elapsedMs: Date.now() - startedAt,
-            message: stillInFigma(requestId, this.jobs.get(requestId)),
-            ...(this.jobs.get(requestId)?.cancelRequested ? { cancelRequested: true } : {}),
+        resolveLogged(
+          {
+            type: requestType,
+            requestId,
+            data: {
+              ...(() => {
+                const now = this.jobs.get(requestId);
+                return now?.state === "queued"
+                  ? { state: "queued", queuePosition: now.progress?.queuePosition }
+                  : { state: "running" };
+              })(),
+              jobId: requestId,
+              elapsedMs: Date.now() - startedAt,
+              message: stillInFigma(requestId, this.jobs.get(requestId)),
+              ...(this.jobs.get(requestId)?.cancelRequested ? { cancelRequested: true } : {}),
+            },
           },
-        });
+          // Not the call's outcome: the history records the job's end when it comes.
+          { running: true }
+        );
       }, waitMs);
 
       const entryPending: PendingRequest = {
@@ -1215,13 +1234,12 @@ ${notice}`);
           this.pending.delete(requestId);
           this.dropLost(requestId);
           this.cancelsSent.delete(requestId);
-          this.jobs.fail(
-            requestId,
-            "failed",
+          const reason =
             job?.state === "queued"
               ? QUEUED_CAP_REASON
-              : ceilingReason(job?.ranFrom ?? startedAt, lastProgressAt)
-          );
+              : ceilingReason(job?.ranFrom ?? startedAt, lastProgressAt);
+          this.jobs.fail(requestId, "failed", reason);
+          if (answered) finish.jobEnded(reason, { errorKind: "timeout" });
           // Best effort: stop a script that is still going. Nobody waits on the answer.
           this.sendWithParams(
             "cancel_job",

@@ -3,7 +3,13 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import type { Duplex } from "node:stream";
 import { fileURLToPath } from "node:url";
-import { FollowerRegistry, INSTANCE_HEADER, readInstance } from "./activity.js";
+import {
+  ACTIVITY_LIMIT,
+  ActivityLog,
+  FollowerRegistry,
+  INSTANCE_HEADER,
+  readInstance,
+} from "./activity.js";
 import type { CallOrigin } from "./activity.js";
 import { cleanAgentName } from "./agent.js";
 import { Bridge, LOCAL_TOOLS } from "./bridge.js";
@@ -19,6 +25,7 @@ import {
   serializerRefusal,
 } from "./dashboard-http.js";
 import type { RelayStatus } from "./dashboard-http.js";
+import type { CallHistory } from "./history.js";
 import { validateRpc } from "./schema.js";
 import { executeSaveScreenshots } from "./tools.js";
 import type { ExportFormat } from "./tools.js";
@@ -47,14 +54,27 @@ export class Leader {
   private followerTimer: ReturnType<typeof setInterval> | null = null;
   private startedAt = 0;
   private serializerFile: URL;
+  private history: CallHistory | null;
 
-  /** `serializerFile` overrides dist/html-to-figma.js, for tests. */
+  /**
+   * `serializerFile` overrides dist/html-to-figma.js, for tests. `history` records every
+   * finished call for the dashboard's reliability table; without one (tests), nothing is written.
+   */
   constructor(
     private port: number,
-    options: { serializerFile?: URL } = {}
+    options: { serializerFile?: URL; history?: CallHistory } = {}
   ) {
-    this.bridge = new Bridge();
+    this.history = options.history ?? null;
+    this.bridge = new Bridge(new ActivityLog(ACTIVITY_LIMIT, Date.now, this.history));
     this.serializerFile = options.serializerFile ?? SERIALIZER_FILE;
+  }
+
+  /**
+   * The call history, or null when this leader keeps none. The dashboard reads
+   * `windows(startedAt)`: this session and the last 7 days.
+   */
+  getHistory(): CallHistory | null {
+    return this.history;
   }
 
   /** Return the socket bridge used by local tool calls and dashboard activity reads. */
@@ -201,6 +221,10 @@ export class Leader {
 
         const validation = validateRpc(rpcReq.tool, rpcReq.nodeIds, rpcReq.params);
         if (validation.error) {
+          // Never reaches the bridge, so it is logged here: an agent's input mistake.
+          this.bridge.getActivity().start(rpcReq.tool, origin, null)(validation.error, {
+            errorKind: "validation",
+          });
           this.sendJSON(res, 400, { error: validation.error });
           return;
         }

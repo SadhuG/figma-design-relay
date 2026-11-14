@@ -21,6 +21,10 @@ import {
   WAIT_LIMIT_MS,
 } from "./jobs.js";
 import { Follower } from "./follower.js";
+import { CallHistory } from "./history.js";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import net from "node:net";
 import { WebSocket } from "ws";
 import type { BridgeRequest, BridgeResponse } from "./types.js";
@@ -2788,5 +2792,218 @@ describe("lost and re-attached jobs", () => {
       },
       [LOST_PENDING_RETENTION_MS]
     );
+  });
+});
+
+describe("call history", () => {
+  let dir: string;
+  let path: string;
+  let history: CallHistory;
+  let tracked: Leader;
+  let files: WebSocket[];
+
+  beforeEach(async () => {
+    dir = mkdtempSync(join(tmpdir(), "relay-bridge-history-"));
+    path = join(dir, "history.jsonl");
+    history = new CallHistory(path, { version: "0.0.0-test" });
+    tracked = new Leader(0, { history });
+    files = [];
+    await tracked.start();
+  });
+  afterEach(() => {
+    files.forEach((socket) => socket.terminate());
+    tracked.stop();
+    setSystemTime();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  async function plugin(fileKey: string): Promise<WebSocket> {
+    const socket = new WebSocket(`ws://127.0.0.1:${tracked.address()!.port}/ws?fileKey=${fileKey}`);
+    files.push(socket);
+    await new Promise<void>((resolve, reject) => {
+      socket.once("open", resolve);
+      socket.once("error", reject);
+    });
+    return socket;
+  }
+  function nextFrame(socket: WebSocket): Promise<BridgeRequest> {
+    return new Promise((resolve) =>
+      socket.once("message", (data) => resolve(JSON.parse(data.toString())))
+    );
+  }
+  function stored(): Array<Record<string, unknown>> {
+    return readFileSync(path, "utf8")
+      .split("\n")
+      .filter((line) => line !== "")
+      .map((line) => JSON.parse(line));
+  }
+
+  test("a quick call is logged once, with its error kind", async () => {
+    const target = await plugin("target");
+    const received = nextFrame(target);
+    const result = tracked.getBridge().sendWithParams("get_node", ["1:1"], undefined, "target");
+    const request = await received;
+    target.send(
+      JSON.stringify({
+        type: "get_node",
+        requestId: request.requestId,
+        error: "Node not found: 1:1",
+      })
+    );
+    expect((await result).error).toBe("Node not found: 1:1");
+    const again = nextFrame(target);
+    const ok = tracked.getBridge().sendWithParams("get_node", ["1:1"], undefined, "target");
+    target.send(JSON.stringify({ ...(await again), data: { id: "1:1" } }));
+    await ok;
+    expect(stored()).toMatchObject([
+      { tool: "get_node", errorKind: "plugin", version: "0.0.0-test" },
+      { tool: "get_node" },
+    ]);
+    expect(stored()[1].errorKind).toBeUndefined();
+    expect(history.summary(0)).toMatchObject([
+      { tool: "get_node", calls: 2, errors: { plugin: 1 }, duplicates: 0, answeredRunning: 0 },
+    ]);
+  });
+
+  test("a call with no plugin is logged as not connected", async () => {
+    await expect(
+      tracked.getBridge().sendWithParams("get_node", ["1:1"], undefined, "target")
+    ).rejects.toThrow("No plugin connected");
+    expect(stored()).toMatchObject([{ tool: "get_node", errorKind: "not-connected" }]);
+  });
+
+  test("a job answered running is logged once, when it settles", async () => {
+    const target = await plugin("target");
+    const received = nextFrame(target);
+    const t0 = 1_800_000_000_000;
+    setSystemTime(new Date(t0));
+    await withManualTimers(async (fire) => {
+      const result = tracked
+        .getBridge()
+        .sendWithParams("run_script", undefined, { code: "1" }, "target");
+      const request = await received;
+      setSystemTime(new Date(t0 + WAIT_LIMIT_MS));
+      fire(WAIT_LIMIT_MS);
+      expect((await result).data).toMatchObject({ state: "running" });
+      // Answered `running`: counted apart, not as a 170 s success.
+      expect(stored()).toEqual([
+        { at: t0, tool: "run_script", ms: WAIT_LIMIT_MS, running: true, version: "0.0.0-test" },
+      ]);
+      expect(history.summary(0)[0]).toMatchObject({ calls: 0, answeredRunning: 1 });
+
+      setSystemTime(new Date(t0 + 400_000));
+      target.send(
+        JSON.stringify({
+          type: "run_script",
+          requestId: request.requestId,
+          error: "TypeError: x is not a function",
+        })
+      );
+      expect((await tracked.getBridge().jobs.waitFor(request.requestId, 2000)).state).toBe(
+        "failed"
+      );
+      // The job's real outcome and duration, from the call's start.
+      expect(stored()).toEqual([
+        { at: t0, tool: "run_script", ms: WAIT_LIMIT_MS, running: true, version: "0.0.0-test" },
+        { at: t0, tool: "run_script", ms: 400_000, errorKind: "plugin", version: "0.0.0-test" },
+      ]);
+      expect(history.summary(0)[0]).toMatchObject({
+        calls: 1,
+        errors: { plugin: 1 },
+        medianMs: 400_000,
+        slowestMs: 400_000,
+        answeredRunning: 1,
+      });
+    });
+  });
+
+  test("a job answered running and then lost is logged once, as not connected", async () => {
+    const target = await plugin("target");
+    const received = nextFrame(target);
+    await withManualTimers(async (fire) => {
+      const result = tracked
+        .getBridge()
+        .sendWithParams("run_script", undefined, { code: "1" }, "target");
+      const request = await received;
+      fire(WAIT_LIMIT_MS);
+      await result;
+      const closed = new Promise<void>((resolve) => target.once("close", () => resolve()));
+      target.close();
+      await closed;
+      for (let i = 0; i < 50 && stored().length < 2; i++) {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      expect(tracked.getBridge().jobs.get(request.requestId)!.state).toBe("lost");
+      expect(stored().map((e) => e.errorKind ?? (e.running ? "running" : "ok"))).toEqual([
+        "running",
+        "not-connected",
+      ]);
+    });
+  });
+
+  test("a job answered running that hits the ceiling is logged once, as a timeout", async () => {
+    const target = await plugin("target");
+    const received = nextFrame(target);
+    await withManualTimers(async (fire) => {
+      const result = tracked
+        .getBridge()
+        .sendWithParams("run_script", undefined, { code: "1" }, "target");
+      const request = await received;
+      fire(WAIT_LIMIT_MS);
+      await result;
+      fire(HARD_CEILING_MS);
+      expect(tracked.getBridge().jobs.get(request.requestId)!.state).toBe("failed");
+      const script = stored().filter((e) => e.tool === "run_script");
+      expect(script.map((e) => e.errorKind ?? (e.running ? "running" : "ok"))).toEqual([
+        "running",
+        "timeout",
+      ]);
+      // The plugin's late answer after the ceiling adds nothing.
+      target.send(JSON.stringify({ type: "run_script", requestId: request.requestId, data: 1 }));
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      expect(stored().filter((e) => e.tool === "run_script")).toHaveLength(2);
+    });
+  });
+
+  test("a requestKey duplicate is counted as a duplicate, not a call", async () => {
+    const target = await plugin("target");
+    const first = nextFrame(target);
+    const p1 = tracked
+      .getBridge()
+      .sendWithParams("run_script", undefined, { code: "1", requestKey: "k" }, "target");
+    const request = await first;
+    target.send(JSON.stringify({ type: "run_script", requestId: request.requestId, data: 1 }));
+    await p1;
+    const dup = await tracked
+      .getBridge()
+      .sendWithParams("run_script", undefined, { code: "1", requestKey: "k" }, "target");
+    expect(dup.data).toMatchObject({ duplicate: true });
+    const clash = await tracked
+      .getBridge()
+      .sendWithParams("run_script", undefined, { code: "2", requestKey: "k" }, "target");
+    expect(clash.error).toContain("with different parameters");
+    expect(stored()).toMatchObject([
+      { tool: "run_script" },
+      { tool: "run_script", duplicate: true },
+      { tool: "run_script", errorKind: "validation" },
+    ]);
+    expect(history.summary(0)).toMatchObject([
+      { tool: "run_script", calls: 2, duplicates: 1, errors: { validation: 1 } },
+    ]);
+  });
+
+  test("an /rpc validation failure is logged as validation", async () => {
+    const res = await fetch(`http://127.0.0.1:${tracked.address()!.port}/rpc`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ tool: "create_frame", params: { width: "x" } }),
+    });
+    expect(res.status).toBe(400);
+    expect(stored()).toMatchObject([{ tool: "create_frame", errorKind: "validation", ms: 0 }]);
+  });
+
+  test("the leader exposes its history; one without a history writes nothing", () => {
+    expect(tracked.getHistory()).toBe(history);
+    expect(new Leader(0).getHistory()).toBeNull();
   });
 });
