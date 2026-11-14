@@ -129,6 +129,6 @@ test in the task that owns it.
 | 3c  | [Queue, changes, restarts](03c-queue-changes-restarts.md) | One editing call at a time per file, a change record, lost and re-attached jobs, jobs on panel and status.        | 3       | in progress             |
 | 3d  | [Live suite and ship](03d-live-suite.md)                  | Smoke scenarios for every job path, leader and follower, then release 0.14.0.                                     | 3       | in progress             |
 | 4a  | [Scripts and images](04a-scripts-images.md)               | Saved helpers, upload once, fill an existing layer, size check and downscale.                                     | 4       | built, live check in 4d |
-| 4b  | [Reads and canvas](04b-reads-canvas.md)                   | Paged reads, `find_free_space`, `file_notes`, learned plan limits.                                                | 4       | built, in final review  |
+| 4b  | [Reads and canvas](04b-reads-canvas.md)                   | Paged reads, `find_free_space`, `file_notes`, learned plan limits.                                                | 4       | built, live check in 4d |
 | 4c  | [HTML import](04c-html-import.md)                         | The relay serves its own html-to-figma serializer; images load, stacking and weights fixed, skipped CSS reported. | 4       | in progress             |
 | 4d  | [Reliability dashboard and ship](04d-dashboard.md)        | Per-tool errors, durations, job states and duplicates prevented; release 0.15.0.                                  | 4       | not started             |
