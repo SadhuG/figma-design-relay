@@ -1825,7 +1825,7 @@ const isHashRefusal = (message: string): boolean =>
 /** The longest side Figma accepts for an image; longer ones are shrunk to it. */
 const MAX_FIGMA_IMAGE_SIDE_PX = 4096;
 
-const sizeText = (size: ImageDimensions) => `${size.width}�${size.height}`;
+const sizeText = (size: ImageDimensions) => `${size.width}×${size.height}`;
 
 /** The refusal for an oversized image the relay will not shrink (a GIF, or `downscale: false`). */
 function oversizeRefusal(size: ImageDimensions, isGif: boolean): Error {

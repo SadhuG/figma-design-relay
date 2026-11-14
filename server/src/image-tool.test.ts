@@ -267,7 +267,7 @@ test("downscale false refuses with the limit", async () => {
   await writeFile(path.join(root, "big.png"), pngHeader(6000, 3000));
   const result = await handler({ source: "big.png", downscale: false });
   expect(result.isError).toBe(true);
-  expect(result.content[0].text).toContain("6000�3000");
+  expect(result.content[0].text).toContain("6000×3000");
   expect(result.content[0].text).toContain("4096");
   expect(runnerOps).toHaveLength(0);
   expect(calls).toHaveLength(0);
@@ -278,17 +278,17 @@ test("a 6000 px GIF is refused", async () => {
   const result = await handler({ source: "big.gif" });
   expect(result.isError).toBe(true);
   expect(result.content[0].text).toContain("GIF");
-  expect(result.content[0].text).toContain("6000�3000");
+  expect(result.content[0].text).toContain("6000×3000");
   expect(runnerOps).toHaveLength(0);
   expect(calls).toHaveLength(0);
 });
 
-test("an 8064�6048 JPEG header is refused before the runner is called", async () => {
+test("an 8064×6048 JPEG header is refused before the runner is called", async () => {
   await writeFile(path.join(root, "phone.jpg"), jpegHeader(8064, 6048));
   const result = await handler({ source: "phone.jpg" });
   expect(result.isError).toBe(true);
   expect(result.content[0].text).toBe(
-    "This image is 8064�6048 (48.8 million pixels). The relay can shrink images up to 40 million pixels; shrink it in another app first."
+    "This image is 8064×6048 (48.8 million pixels). The relay can shrink images up to 40 million pixels; shrink it in another app first."
   );
   expect(runnerOps).toHaveLength(0);
   expect(calls).toHaveLength(0);
@@ -321,7 +321,7 @@ test("a cached oversized image refused with downscale false", async () => {
   await handler({ source: "big.png" });
   const result = await handler({ source: "big.png", downscale: false });
   expect(result.isError).toBe(true);
-  expect(result.content[0].text).toContain("6000�3000");
+  expect(result.content[0].text).toContain("6000×3000");
   expect(calls).toHaveLength(1);
 });
 
