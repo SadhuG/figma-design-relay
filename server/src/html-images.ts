@@ -9,7 +9,7 @@ export const MAX_HTML_IMAGES = 100;
 /** Most image bytes (after shrinking) one import sends; fills past it are left out. */
 export const MAX_HTML_IMAGE_BYTES = 48 * 1024 * 1024;
 /** Deepest layer whose images are loaded; deeper image fills are left out. */
-export const MAX_HTML_LAYER_DEPTH = 2000;
+export const MAX_HTML_LAYER_DEPTH = 500;
 /** The `skipped` feature name for an image fill the relay could not load. */
 export const IMAGE_NOT_LOADED = "image-not-loaded";
 /** Failure reasons kept in `notes`; the count says how many there were in all. */
@@ -94,7 +94,7 @@ type Outcome = { base64: string; bytes: number } | { error: string };
  * through the DNS-pinned fetch, or a path or `file:` url inside the working directory) and shrunk
  * to 4096 px when larger. Each distinct url loads once and is sent once: the root layer gains
  * `relayImages` (ref → base64) and each fill a `relayImageRef` in place of its `url`. A fill that
- * can't load, or that falls past 100 images, 48 MB or 2,000 levels deep, is removed from its
+ * can't load, or that falls past 100 images, 48 MB or 500 levels deep, is removed from its
  * layer and counted under `image-not-loaded`. The tree is changed in place.
  */
 export async function resolveHtmlImages(
@@ -139,7 +139,11 @@ export async function resolveHtmlImages(
   const load = async (url: string): Promise<Outcome> => {
     try {
       const source = await resolveImageSource(toSource(url), deps.workspaceRoot, cache, fetchImage);
-      const { base64 } = await prepareImage(source, { downscale: true, runner: deps.runner });
+      const { base64 } = await prepareImage(source, {
+        downscale: true,
+        runner: deps.runner,
+        retry: "point the page at the converted file and export again",
+      });
       return { base64, bytes: Buffer.byteLength(base64, "base64") };
     } catch (err) {
       return { error: err instanceof Error ? err.message : String(err) };

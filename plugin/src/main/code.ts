@@ -22,7 +22,13 @@ import {
 import { countNodes, progressReporter, scriptProgress, type Countable } from "./read-progress";
 import { addLayersToFrame } from "../html-figma/figma";
 import type { RetryTally } from "../html-figma/figma/images";
-import { takeRelayFields } from "./html-import";
+import {
+  countLayers,
+  htmlLayerDepth,
+  MAX_HTML_LAYER_DEPTH,
+  skippedList,
+  takeRelayFields,
+} from "./html-import";
 import { runScript } from "./script-runner";
 import { cancelJob, PluginJobs, readProgressMessages, TRACKED_TOOLS } from "./jobs";
 import { guardFigma, type CancelToken } from "./script-guard";
@@ -2134,10 +2140,15 @@ const handleRequest = async (
           );
         }
         // The relay's keys on the root are data, not node properties: take them off before
-        // the renderer assigns the root. relaySerializer and relaySkipped are kept for the
-        // result's skipped-CSS report, which does not exist yet.
-        const { relayImages, ...relayReport } = takeRelayFields(root as Record<string, unknown>);
-        void relayReport;
+        // the renderer assigns the root. relaySkipped feeds the result's `skipped`.
+        const { relayImages, relaySkipped } = takeRelayFields(root as Record<string, unknown>);
+
+        const depth = htmlLayerDepth(root);
+        if (depth > MAX_HTML_LAYER_DEPTH) {
+          throw new Error(
+            `The layers are nested ${depth} levels deep; the relay imports at most ${MAX_HTML_LAYER_DEPTH}. Nothing was created. Export a smaller part of the page (a narrower selector) and try again.`
+          );
+        }
 
         const wrapper = figma.createFrame();
         wrapper.name =
@@ -2157,15 +2168,6 @@ const handleRequest = async (
         // html-figma catches per-layer render errors internally and keeps
         // going, so a failed layer would otherwise be silent. Count the tree
         // up front and compare with how many layers actually rendered.
-        const countLayers = (layer: unknown): number => {
-          if (!layer || typeof layer !== "object") return 0;
-          const children = (layer as { children?: unknown }).children;
-          let total = 1;
-          if (Array.isArray(children)) {
-            for (const child of children) total += countLayers(child);
-          }
-          return total;
-        };
         const expectedLayerCount = countLayers(root);
 
         let layerCount = 0;
@@ -2182,6 +2184,7 @@ const handleRequest = async (
           tally
         );
 
+        const skipped = skippedList(relaySkipped, tally.imagesDropped);
         return {
           type: request.type,
           requestId: request.requestId,
@@ -2196,6 +2199,7 @@ const handleRequest = async (
             layerCount,
             expectedLayerCount,
             ...(tally.imageRetries > 0 ? { imageRetries: tally.imageRetries } : {}),
+            ...(skipped.length > 0 ? { skipped } : {}),
             ...(layerCount < expectedLayerCount
               ? {
                   warning: `Partial import: ${expectedLayerCount - layerCount} of ${expectedLayerCount} layers failed to render (see the plugin console for per-layer errors). Delete node ${wrapper.id} and retry if completeness matters.`,

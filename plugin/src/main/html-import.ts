@@ -39,3 +39,68 @@ export function takeRelayFields(root: Record<string, unknown>): RelayFields {
   }
   return fields;
 }
+
+/** The `skipped` feature for an image fill that could not load; the relay's and Figma's drops share it. */
+export const IMAGE_NOT_LOADED = "image-not-loaded";
+
+/**
+ * Deepest layer tree the plugin renders. Browsers stop nesting elements at 512, so a real page
+ * stays inside it, and the renderer's walk is recursive. Keep in step with the server's
+ * MAX_HTML_LAYER_DEPTH.
+ */
+export const MAX_HTML_LAYER_DEPTH = 500;
+
+export interface SkippedFeature {
+  feature: string;
+  count: number;
+}
+
+/**
+ * The plugin's half of `skipped`: the serializer's counts plus the image fills Figma's half
+ * dropped, biggest first, then by name. The server adds the images it could not load.
+ */
+export function skippedList(
+  relaySkipped: Record<string, number> | undefined,
+  imagesDropped: number | undefined
+): SkippedFeature[] {
+  const counts: Record<string, number> = { ...relaySkipped };
+  if (imagesDropped && imagesDropped > 0) {
+    counts[IMAGE_NOT_LOADED] = (counts[IMAGE_NOT_LOADED] ?? 0) + imagesDropped;
+  }
+  return Object.entries(counts)
+    .map(([feature, count]) => ({ feature, count }))
+    .sort((a, b) => b.count - a.count || a.feature.localeCompare(b.feature));
+}
+
+function childrenOf(layer: unknown): unknown[] {
+  const children =
+    layer && typeof layer === "object" ? (layer as { children?: unknown }).children : undefined;
+  return Array.isArray(children) ? children : [];
+}
+
+/** How many layers the tree holds, without recursion. */
+export function countLayers(root: unknown): number {
+  if (!root || typeof root !== "object") return 0;
+  let total = 0;
+  const stack: unknown[] = [root];
+  while (stack.length > 0) {
+    const layer = stack.pop();
+    if (!layer || typeof layer !== "object") continue;
+    total += 1;
+    for (const child of childrenOf(layer)) stack.push(child);
+  }
+  return total;
+}
+
+/** The deepest level of the tree (the root is 0), without recursion. */
+export function htmlLayerDepth(root: unknown): number {
+  let deepest = 0;
+  const stack: Array<{ layer: unknown; depth: number }> = [{ layer: root, depth: 0 }];
+  while (stack.length > 0) {
+    const { layer, depth } = stack.pop()!;
+    if (!layer || typeof layer !== "object") continue;
+    if (depth > deepest) deepest = depth;
+    for (const child of childrenOf(layer)) stack.push({ layer: child, depth: depth + 1 });
+  }
+  return deepest;
+}

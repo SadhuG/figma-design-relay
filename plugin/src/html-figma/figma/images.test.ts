@@ -120,3 +120,24 @@ test("a fill whose relay image ref is missing from the table is dropped and coun
   expect(layer.fills).toEqual([solid]);
   expect((tally as any).imagesDropped).toBe(1);
 });
+
+test("a relay image's bytes are freed from the table once its upload settles", async () => {
+  let uploads = 0;
+  globalThis.figma = {
+    base64Decode: () => new Uint8Array([1]),
+    createImage: () => {
+      uploads += 1;
+      return { hash: "h" };
+    },
+  } as any;
+  const fill = () => ({ type: "IMAGE", imageHash: null, relayImageRef: "i0" });
+  const tally = { imageRetries: 0, relayImages: { i0: "AQ==" } as Record<string, string> };
+  const first = { fills: [fill()] } as any;
+  await processImages(first, tally);
+  expect(tally.relayImages.i0).toBeUndefined();
+  // A later fill with the same ref still gets the hash.
+  const second = { fills: [fill()] } as any;
+  await processImages(second, tally);
+  expect(uploads).toBe(1);
+  expect(second.fills[0].imageHash).toBe("h");
+});

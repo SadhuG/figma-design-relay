@@ -239,10 +239,10 @@ test("over 48 MB the rest are removed and counted", async () => {
   expect(report.notes.join(" ")).toContain("50-byte limit");
 });
 
-test("the default limits are 100 images, 48 MB and 2,000 levels", () => {
+test("the default limits are 100 images, 48 MB and 500 levels", () => {
   expect(MAX_HTML_IMAGES).toBe(100);
   expect(MAX_HTML_IMAGE_BYTES).toBe(48 * 1024 * 1024);
-  expect(MAX_HTML_LAYER_DEPTH).toBe(2000);
+  expect(MAX_HTML_LAYER_DEPTH).toBe(500);
 });
 
 test("images below the depth limit are removed and counted", async () => {
@@ -283,6 +283,7 @@ test("import_html_layers sends loaded image bytes, not urls", async () => {
     await writeFile(path.join(root, "pic.png"), "local");
     const layers = {
       type: "FRAME",
+      relaySerializer: 1,
       children: [
         { type: "FRAME", fills: [imageFill(pathToFileURL(path.join(root, "pic.png")).href)] },
         { type: "FRAME", fills: [solid, imageFill("https://unreachable.example/a.png")] },
@@ -313,14 +314,60 @@ test("import_html_layers sends loaded image bytes, not urls", async () => {
     );
     const result = await handler!({ source: "layers.json" });
     expect(result.isError).toBeUndefined();
-    // The agent-visible result is the plugin's, unchanged.
-    expect(JSON.parse(result.content[0].text)).toEqual({ layerCount: 3 });
+    // The plugin's result, plus what the relay left out.
+    expect(JSON.parse(result.content[0].text)).toEqual({
+      layerCount: 3,
+      skipped: [{ feature: "image-not-loaded", count: 1 }],
+      notes: [expect.stringContaining("Image not loaded (https://unreachable.example/a.png)")],
+    });
     const sentLayers = sent[0].layers as any;
     expect(bytesOf(sentLayers, sentLayers.children[0].fills[0])).toBe(b64("local"));
     expect(sentLayers.children[0].fills[0].url).toBeUndefined();
     expect(sentLayers.children[1].fills).toEqual([solid]);
     // The file on disk is not rewritten.
     expect(JSON.parse(await readFile(path.join(root, "layers.json"), "utf8"))).toEqual(layers);
+  } finally {
+    process.chdir(previousCwd);
+  }
+});
+
+test("an oversized GIF's note does not tell the agent to call create_image", async () => {
+  const gif = Buffer.concat([
+    Buffer.from("GIF89a"),
+    Buffer.from([0x70, 0x17, 0x70, 0x17, 0, 0, 0]),
+  ]);
+  const layers = tree(imageFill(dataUrl(gif, "image/gif")));
+  const report = await resolveHtmlImages(layers, deps());
+  expect(report.skipped).toEqual({ [IMAGE_NOT_LOADED]: 1 });
+  expect(report.notes.join(" ")).toContain("GIF");
+  expect(report.notes.join(" ")).not.toContain("create_image");
+});
+
+test("an import made without the relay's serializer says where to get it", async () => {
+  const previousCwd = process.cwd();
+  process.chdir(root);
+  try {
+    await writeFile(path.join(root, "plain.json"), JSON.stringify({ type: "FRAME", children: [] }));
+    let handler: ((args: any) => Promise<any>) | undefined;
+    registerTools(
+      {
+        tool(name: string, ...args: any[]) {
+          if (name === "import_html_layers") handler = args.at(-1);
+        },
+      } as any,
+      {
+        async sendWithParams() {
+          return { type: "import_html_layers", requestId: "r", data: { layerCount: 1 } };
+        },
+      } as any,
+      1994,
+      { imageRunner: runner }
+    );
+    const result = await handler!({ source: "plain.json" });
+    const data = JSON.parse(result.content[0].text);
+    expect(data.layerCount).toBe(1);
+    expect(data.skipped).toBeUndefined();
+    expect(data.note).toContain("http://127.0.0.1:1994/html-to-figma.js");
   } finally {
     process.chdir(previousCwd);
   }

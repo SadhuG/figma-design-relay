@@ -42,21 +42,26 @@ async function upload(
   }
 }
 
-/** A table entry's hash, uploading it the first time any fill asks for it. */
+/**
+ * A table entry's hash, uploading it the first time any fill asks for it. Once the upload
+ * settles the entry's bytes are freed: the cached hash serves every later fill.
+ */
 function relayImageHash(
   ref: string,
   tally: RetryTally | undefined,
   retryOpts: RetryOpts
 ): Promise<string | undefined> {
-  const table = tally?.relayImages;
+  if (!tally) return Promise.resolve(undefined);
+  const cached = tally.relayImageHashes?.get(ref);
+  if (cached) return cached;
+  const table = tally.relayImages;
   const base64 = table && Object.prototype.hasOwnProperty.call(table, ref) ? table[ref] : undefined;
-  if (!tally || typeof base64 !== "string") return Promise.resolve(undefined);
+  if (typeof base64 !== "string") return Promise.resolve(undefined);
   tally.relayImageHashes ??= new Map();
-  let hash = tally.relayImageHashes.get(ref);
-  if (!hash) {
-    hash = upload(inlineBytes({ bytesBase64: base64 }), tally, retryOpts);
-    tally.relayImageHashes.set(ref, hash);
-  }
+  const hash = upload(inlineBytes({ bytesBase64: base64 }), tally, retryOpts).finally(() => {
+    if (table) delete table[ref];
+  });
+  tally.relayImageHashes.set(ref, hash);
   return hash;
 }
 

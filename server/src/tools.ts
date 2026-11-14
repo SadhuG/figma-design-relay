@@ -98,6 +98,7 @@ import {
 import { imageRunner, type ImageRunner } from "./image-runner.js";
 import { oversizeRefusal, prepareImage } from "./image-prepare.js";
 import { resolveHtmlImages, type HtmlImageReport } from "./html-images.js";
+import { addHtmlImportReport } from "./html-report.js";
 import { IMAGE_BYTES_BUDGET, screenshotResult, type ScreenshotData } from "./screenshot-result.js";
 import {
   isPagedReply,
@@ -1091,15 +1092,28 @@ export function registerTools(
 
   server.tool(
     "import_html_layers",
-    "Import a DOM serialization (JSON produced by html-figma's browser htmlToFigma()) as editable Figma layers inside a new wrapper frame — frames, text, rectangles, and SVG vectors in one call. Source must be a JSON file path inside the MCP server working directory. Optionally append the wrapper into an existing frame/section via parentId. Requires the plugin to be open in the design editor. Runs as a job: if it answers `running` or `queued`, call get_job; its result carries `changes`. When multiple files are connected, specify fileKey.",
+    "Import a DOM serialization (JSON from the relay's serializer) as editable Figma layers inside a new wrapper frame: frames, text, rectangles and SVG vectors in one call. Narrower than a browser: gradients, transforms, clip-path, filters, blend modes and pseudo-element text are not imported, and come back in `skipped` as { feature, count } (images the relay could not load count as `image-not-loaded`, with reasons in `notes`). Export with the relay's serializer: load `/html-to-figma.js` from the relay (the leader's port, see `list_files`) into the page with a script tag or Playwright `addScriptTag`, not fetch (cross-origin fetch is refused), then save `await htmlFigma.htmlToFigmaAsync('body')` as JSON. The relay loads the images (paths, data URLs, web addresses). Source must be a JSON file path inside the MCP server working directory. Optionally append the wrapper into an existing frame/section via parentId. Trees nested more than 500 levels are refused. Requires the plugin to be open in the design editor. Runs as a job: if it answers `running` or `queued`, call get_job; its result carries `changes`. When multiple files are connected, specify fileKey.",
     importHtmlLayersInput.shape,
     async ({ source, fileKey, ...params }): Promise<ToolResult> => {
       try {
-        // `images` (fills the relay could not load) is not reported to the agent yet.
-        const { layers } = await loadHtmlImport(source, process.cwd(), { runner, fetchImage });
-        return await renderResponse(() =>
-          node.sendWithParams("import_html_layers", undefined, { ...params, layers }, fileKey)
-        );
+        const { layers, images } = await loadHtmlImport(source, process.cwd(), {
+          runner,
+          fetchImage,
+        });
+        const relaySerializer = typeof layers.relaySerializer === "number";
+        return await renderResponse(async () => {
+          const resp = await node.sendWithParams(
+            "import_html_layers",
+            undefined,
+            { ...params, layers },
+            fileKey
+          );
+          if (resp.error) return resp;
+          return {
+            ...resp,
+            data: addHtmlImportReport(resp.data, images, { relaySerializer, port }),
+          };
+        });
       } catch (err) {
         return {
           content: [

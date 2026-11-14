@@ -9,11 +9,15 @@ export const MAX_FIGMA_IMAGE_SIDE_PX = 4096;
 const sizeText = (size: ImageDimensions) => `${size.width}×${size.height}`;
 
 /** The refusal for an oversized image the relay will not shrink (a GIF, or `downscale: false`). */
-export function oversizeRefusal(size: ImageDimensions, isGif: boolean): Error {
+export function oversizeRefusal(
+  size: ImageDimensions,
+  isGif: boolean,
+  retry = "call create_image again"
+): Error {
   const head = `This ${isGif ? "GIF" : "image"} is ${sizeText(size)} px; Figma accepts images up to ${MAX_FIGMA_IMAGE_SIDE_PX} px on a side.`;
   return new Error(
     isGif
-      ? `${head} The relay can't shrink GIFs: convert it to PNG or JPEG at ${MAX_FIGMA_IMAGE_SIDE_PX} px or smaller in another app, then call create_image again.`
+      ? `${head} The relay can't shrink GIFs: convert it to PNG or JPEG at ${MAX_FIGMA_IMAGE_SIDE_PX} px or smaller in another app, then ${retry}.`
       : `${head} Leave out downscale: false so the relay shrinks it to ${MAX_FIGMA_IMAGE_SIDE_PX} px, or shrink it in another app first.`
   );
 }
@@ -36,7 +40,12 @@ function shrinkAdvice(err: unknown): unknown {
  */
 export async function prepareImage(
   image: ResolvedImageSource,
-  opts: { downscale: boolean; runner: Pick<ImageRunner, "run"> }
+  opts: {
+    downscale: boolean;
+    runner: Pick<ImageRunner, "run">;
+    /** What the refusal tells the caller to do after converting, when not create_image's. */
+    retry?: string;
+  }
 ): Promise<{ base64: string; resize?: ImageResize }> {
   const base64 = await image.load();
   const bytes = Buffer.from(base64, "base64");
@@ -51,7 +60,7 @@ export async function prepareImage(
   }
   if (Math.max(header.width, header.height) <= MAX_FIGMA_IMAGE_SIDE_PX) return { base64 };
   if (header.format === "gif" || !opts.downscale) {
-    throw oversizeRefusal(originalSize, header.format === "gif");
+    throw oversizeRefusal(originalSize, header.format === "gif", opts.retry);
   }
   const out = await opts.runner
     .run<{
