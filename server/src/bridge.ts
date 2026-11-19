@@ -60,14 +60,16 @@ function cleanLabel(value: string | undefined): string | undefined {
 
 /**
  * What to do with a plugin dialling a key. `replace`: a reconnect of the same session, or the old
- * socket is dead. `rekey`: a different live copy of the file already holds the key.
+ * socket is no longer open. `rekey`: a different session holds the key on an open socket, so it
+ * is probed before anything changes. The heartbeat's `isAlive` flag is not consulted: it is
+ * false between a ping and its pong, and a newcomer arriving then must not evict a live original.
  */
 export function connectionDecision(
-  existing: { session: string; isAlive: boolean } | undefined,
+  existing: { session: string; open: boolean } | undefined,
   session: string
 ): "accept" | "replace" | "rekey" {
   if (!existing) return "accept";
-  if (existing.session === session || !existing.isAlive) return "replace";
+  if (existing.session === session || !existing.open) return "replace";
   return "rekey";
 }
 
@@ -113,18 +115,21 @@ export class Bridge {
       console.error("WebSocketServer error:", err);
     });
 
-    this.pingTimer = setInterval(() => {
-      for (const [fileKey, entry] of this.connections) {
-        if (!entry.isAlive) {
-          entry.ws.terminate();
-          this.connections.delete(fileKey);
-          console.error(`Plugin dead (no pong): ${entry.fileName} (${fileKey})`);
-          continue;
-        }
-        entry.isAlive = false;
-        entry.ws.ping();
+    this.pingTimer = setInterval(() => this.heartbeat(), 30_000);
+  }
+
+  /** One heartbeat tick: drop sockets that missed the last ping, then ping the rest. */
+  heartbeat(): void {
+    for (const [fileKey, entry] of this.connections) {
+      if (!entry.isAlive) {
+        entry.ws.terminate();
+        this.connections.delete(fileKey);
+        console.error(`Plugin dead (no pong): ${entry.fileName} (${fileKey})`);
+        continue;
       }
-    }, 30_000);
+      entry.isAlive = false;
+      entry.ws.ping();
+    }
   }
 
   handleUpgrade(request: IncomingMessage, socket: Duplex, head: Buffer): void {
@@ -184,7 +189,10 @@ export class Bridge {
     // An older plugin sends no session: keep replacing, as before.
     const decision =
       existing && session !== undefined && existing.session !== undefined
-        ? connectionDecision({ session: existing.session, isAlive: existing.isAlive }, session)
+        ? connectionDecision(
+            { session: existing.session, open: existing.ws.readyState === WebSocket.OPEN },
+            session
+          )
         : existing
           ? "replace"
           : "accept";

@@ -628,13 +628,13 @@ describe("connectionDecision", () => {
     expect(connectionDecision(undefined, "s1")).toBe("accept");
   });
   test("replaces the same session", () => {
-    expect(connectionDecision({ session: "s1", isAlive: true }, "s1")).toBe("replace");
+    expect(connectionDecision({ session: "s1", open: true }, "s1")).toBe("replace");
   });
-  test("rekeys a live duplicate", () => {
-    expect(connectionDecision({ session: "s1", isAlive: true }, "s2")).toBe("rekey");
+  test("probes another session on an open socket", () => {
+    expect(connectionDecision({ session: "s1", open: true }, "s2")).toBe("rekey");
   });
-  test("replaces a dead duplicate", () => {
-    expect(connectionDecision({ session: "s1", isAlive: false }, "s2")).toBe("replace");
+  test("replaces another session whose socket is no longer open", () => {
+    expect(connectionDecision({ session: "s1", open: false }, "s2")).toBe("replace");
   });
 });
 
@@ -775,6 +775,34 @@ describe("the rekey probe", () => {
         .map((f) => f.fileName)
     ).toEqual(["A"]);
   });
+
+  test("a duplicate that arrives while the heartbeat's pong is pending still probes the original", async () => {
+    const original = await connectSilent("fileKey=dup&fileName=A&session=s1&durable=1");
+    // The heartbeat marks the original unanswered and pings it; its pong is held back.
+    leader.getBridge().heartbeat();
+    const received: string[] = [];
+    const fresh = new WebSocket(
+      `ws://127.0.0.1:${leader.address()!.port}/ws?fileKey=dup&fileName=B&session=s2&durable=1`
+    );
+    sockets.push(fresh);
+    fresh.on("message", (data) => received.push(data.toString()));
+    await open(fresh);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    // The original answers now: an unsolicited, masked, empty pong.
+    original.write(Buffer.from([0x8a, 0x80, 0, 0, 0, 0]));
+    await new Promise<void>((resolve) => {
+      const timer = setTimeout(resolve, 3000);
+      fresh.once("close", () => {
+        clearTimeout(timer);
+        resolve();
+      });
+    });
+    expect(received.map((text) => JSON.parse(text))).toEqual([{ type: "relay-rekey" }]);
+    expect(original.destroyed).toBe(false);
+    expect(leader.getBridge().listConnectedFiles()).toEqual([
+      { fileKey: "dup", fileName: "A", durable: true },
+    ]);
+  }, 10_000);
 
   test("a newcomer that closes during the probe is dropped quietly", async () => {
     const old = await connectSilent("fileKey=dup&fileName=A&session=s1");
