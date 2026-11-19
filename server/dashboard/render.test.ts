@@ -62,6 +62,9 @@ describe("formatting", () => {
 
   test("durations, clock times and relative times", () => {
     expect(formatDuration(42)).toBe("42 ms");
+    // A median of an even count can land on a half millisecond.
+    expect(formatDuration(761.5)).toBe("762 ms");
+    expect(formatDuration(999.6)).toBe("1.0 s");
     expect(formatDuration(1_260)).toBe("1.3 s");
     expect(formatClock(NOW)).toBe("09:05:03");
     expect(relativeTime(NOW - 2_000, NOW)).toBe("just now");

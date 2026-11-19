@@ -19,7 +19,8 @@ export function editorLabel(editorType) {
 
 /** Format elapsed milliseconds as milliseconds or one-decimal seconds. @param {number} ms */
 export function formatDuration(ms) {
-  return ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`;
+  const whole = Math.round(ms);
+  return whole < 1000 ? `${whole} ms` : `${(ms / 1000).toFixed(1)} s`;
 }
 
 /** Pad a clock component to at least two digits. @param {number} n */
