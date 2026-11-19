@@ -1119,6 +1119,8 @@ ${notice}`);
       }
       const waitMs = tracked ? this.waitLimitMs : (timeoutMs ?? REQUEST_TIMEOUT_MS);
       request.waitBudgetMs = waitMs;
+      // Same machine, same clock: the plugin compares this to its own Date.now().
+      if (!tracked) request.deadlineAt = Date.now() + waitMs;
 
       const timeout = setTimeout(() => {
         if (!tracked) {

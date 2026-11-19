@@ -481,6 +481,36 @@ describe("timeout message", () => {
     expect((await tracked).waitBudgetMs).toBe(WAIT_LIMIT_MS);
   });
 
+  test("an untracked request carries the absolute time the relay stops waiting; a tracked one none", async () => {
+    const target = await connect("target");
+    const bridge = leader.getBridge();
+    const plain = nextRequest(target);
+    const before = Date.now();
+    await bridge.sendWithParams("create_frame", undefined, { name: "a" }, "target");
+    const after = Date.now();
+    const deadlineAt = (await plain).deadlineAt as number;
+    expect(deadlineAt).toBeGreaterThanOrEqual(before + REQUEST_TIMEOUT_MS);
+    expect(deadlineAt).toBeLessThanOrEqual(after + REQUEST_TIMEOUT_MS);
+    const short = nextRequest(target);
+    const shortStart = Date.now();
+    await bridge.sendWithParams(
+      "get_node",
+      ["1:1"],
+      undefined,
+      "target",
+      undefined,
+      { kind: "local" },
+      10_000
+    );
+    const shortDeadline = (await short).deadlineAt as number;
+    expect(shortDeadline - shortStart).toBeGreaterThanOrEqual(10_000);
+    expect(shortDeadline - shortStart).toBeLessThan(11_000);
+    // A tracked job outlives the wait: it has no deadline to give up at.
+    const tracked = nextRequest(target);
+    await bridge.sendWithParams("run_script", undefined, { code: "1" }, "target");
+    expect((await tracked).deadlineAt).toBeUndefined();
+  });
+
   test("a timed-out call rejects with timeoutMessage", async () => {
     const target = await connect("target");
     const received = new Promise<BridgeRequest>((resolve) =>

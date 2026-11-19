@@ -1,5 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { EditQueue, ReleasedJobs } from "./edit-queue";
+import {
+  EditQueue,
+  LEGACY_WAIT_MS,
+  QUEUE_GIVE_UP_MARGIN_MS,
+  ReleasedJobs,
+  dispatchDeadline,
+} from "./edit-queue";
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
@@ -248,6 +254,64 @@ describe("EditQueue", () => {
         await queue.run("b", "create_frame", async () => "ok", { waitBudgetMs: 180_000 })
       ).toBe("ok");
       expect(fake.count).toBe(0);
+    });
+
+    test("a call that reaches the queue past its deadline never starts, even with nothing ahead", async () => {
+      const fake = fakeTimers();
+      const queue = new EditQueue(() => {}, fake.timers);
+      fake.advance(500_000);
+      let ran = false;
+      const late = await queue
+        .run("req-late", "create_frame", async () => void (ran = true), {
+          deadlineAt: 500_000 + QUEUE_GIVE_UP_MARGIN_MS - 1,
+        })
+        .catch((e: Error) => e.message);
+      expect(late).toBe(
+        "Not run: it reached Figma after the relay had stopped waiting for it (the plugin was busy). Nothing was changed. Check the file, then retry."
+      );
+      expect(ran).toBe(false);
+      // The queue is free for the next call.
+      expect(await queue.run("next", "create_frame", async () => "next")).toBe("next");
+    });
+
+    test("an absolute deadline counts from when the relay sent the call, not from queue admission", async () => {
+      const fake = fakeTimers();
+      const queue = new EditQueue(() => {}, fake.timers);
+      const g = gate();
+      const job = queue.run("req-job", "run_script", () => g.promise, { tracked: true });
+      // Sent at 0 with 180 s to wait, but it reached the queue only at 100 s (Figma was busy).
+      fake.advance(100_000);
+      let ran = false;
+      const edit = queue
+        .run("req-edit", "create_frame", async () => void (ran = true), { deadlineAt: 180_000 })
+        .catch((e: Error) => e.message);
+      fake.advance(69_999);
+      expect(queue.length).toBe(1);
+      fake.advance(1);
+      expect(await edit).toContain("Not run: it waited behind job req-job (run_script) for 70 s");
+      g.open();
+      await job;
+      expect(ran).toBe(false);
+    });
+
+    test("a deadline still in reach lets the call start at once", async () => {
+      const fake = fakeTimers();
+      const queue = new EditQueue(() => {}, fake.timers);
+      expect(await queue.run("b", "create_frame", async () => "ok", { deadlineAt: 180_000 })).toBe(
+        "ok"
+      );
+      expect(fake.count).toBe(0);
+    });
+
+    test("the dispatch deadline: the relay's, else its budget from receipt, else 180 s from receipt", () => {
+      expect(dispatchDeadline({ deadlineAt: 5_000, waitBudgetMs: 1 }, 1_000)).toBe(5_000);
+      expect(dispatchDeadline({ waitBudgetMs: 30_000 }, 1_000)).toBe(31_000);
+      // A 0.13 relay sends neither; it waits 180 s, so the call gives up 170 s after receipt.
+      expect(dispatchDeadline({}, 1_000)).toBe(1_000 + LEGACY_WAIT_MS);
+      expect(LEGACY_WAIT_MS).toBe(180_000);
+      expect(dispatchDeadline({ deadlineAt: "soon", waitBudgetMs: Number.NaN }, 1_000)).toBe(
+        1_000 + LEGACY_WAIT_MS
+      );
     });
 
     test("a read is never affected, even behind a long job", async () => {

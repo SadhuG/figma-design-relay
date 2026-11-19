@@ -25,6 +25,32 @@ export const notRunMessage = (blocker: Blocker, waitedMs: number): string => {
     : `Not run: it waited behind another editing call (${blocker.type}) ${waited} Retry once that call finishes.`;
 };
 
+/** What an untracked call that reached the queue with its deadline (nearly) spent rejects with. */
+export const ARRIVED_LATE_MESSAGE =
+  "Not run: it reached Figma after the relay had stopped waiting for it (the plugin was busy). Nothing was changed. Check the file, then retry.";
+
+/**
+ * How long a relay that sends neither `deadlineAt` nor `waitBudgetMs` (0.13 and older) waits:
+ * its 180 s request timeout. Counted from receipt, so such a call gives up 170 s after it
+ * reached the plugin.
+ */
+export const LEGACY_WAIT_MS = 180_000;
+
+/**
+ * When the relay stops waiting for a call, on this machine's clock: its `deadlineAt` (epoch
+ * ms, stamped when it sent the call), else its `waitBudgetMs` from receipt, else
+ * LEGACY_WAIT_MS from receipt. Receipt can be late when Figma was busy, which is why the
+ * relay's own stamp wins.
+ */
+export const dispatchDeadline = (
+  request: { deadlineAt?: unknown; waitBudgetMs?: unknown },
+  receivedAt: number
+): number => {
+  const finite = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
+  if (finite(request.deadlineAt)) return request.deadlineAt;
+  return receivedAt + (finite(request.waitBudgetMs) ? request.waitBudgetMs : LEGACY_WAIT_MS);
+};
+
 /** Stands in for a blocker the queue no longer knows (it never should). */
 const UNKNOWN_BLOCKER: Blocker = { requestId: "unknown", type: "unknown" };
 
@@ -53,6 +79,12 @@ export interface RunOptions {
    * QUEUE_GIVE_UP_MARGIN_MS before then is dropped and rejects with `notRunMessage`.
    */
   waitBudgetMs?: number;
+  /**
+   * When the relay stops waiting, on the queue's clock (see dispatchDeadline). Replaces
+   * `waitBudgetMs`. A call not started QUEUE_GIVE_UP_MARGIN_MS before it never starts, even
+   * with nothing ahead of it.
+   */
+  deadlineAt?: number;
   /** The call is a tracked job: tasks behind it name it as one. */
   tracked?: boolean;
 }
@@ -123,16 +155,28 @@ export class EditQueue {
             this.next(running);
           });
       };
+      const joinedAt = this.timers.now();
+      const budget = options.waitBudgetMs;
+      const deadline =
+        typeof options.deadlineAt === "number" && Number.isFinite(options.deadlineAt)
+          ? options.deadlineAt
+          : typeof budget === "number" && Number.isFinite(budget)
+            ? joinedAt + budget
+            : undefined;
+      const giveUpAt = deadline === undefined ? undefined : deadline - QUEUE_GIVE_UP_MARGIN_MS;
+      // Arrived with its deadline (nearly) spent: the relay has given up, or is about to.
+      if (giveUpAt !== undefined && joinedAt >= giveUpAt) {
+        reject(new Error(ARRIVED_LATE_MESSAGE));
+        return;
+      }
       if (!this.current && this.waiting.length === 0) {
         start();
         return;
       }
-      const waiting: Waiting = { requestId, type, start, reject, joinedAt: this.timers.now() };
-      const budget = options.waitBudgetMs;
-      if (typeof budget === "number" && Number.isFinite(budget)) {
-        const wait = Math.max(0, budget - QUEUE_GIVE_UP_MARGIN_MS);
-        waiting.giveUpAt = waiting.joinedAt + wait;
-        waiting.giveUp = this.timers.set(() => this.giveUp(waiting), wait);
+      const waiting: Waiting = { requestId, type, start, reject, joinedAt };
+      if (giveUpAt !== undefined) {
+        waiting.giveUpAt = giveUpAt;
+        waiting.giveUp = this.timers.set(() => this.giveUp(waiting), giveUpAt - joinedAt);
       }
       this.waiting.push(waiting);
       this.onQueued(requestId, this.waiting.length, this.blocker());

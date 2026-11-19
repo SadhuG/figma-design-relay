@@ -240,8 +240,9 @@ A call that can outlive one MCP call (`run_script`, `import_html_layers`, `gener
   them. Record: [`2026-11-14-release-3-live-check.md`](../reference/2026-11-14-release-3-live-check.md).
 - **Queueing.** Editing calls to one file run one at a time. A call can answer `queued` with a
   `queuePosition` (1 is next) and the job it waits behind. A quick editing call stuck behind a
-  job is refused after about 170 s with "Not run ... Nothing was changed"; retry once that job
-  finishes. Cancelling a queued job removes it ("Nothing was changed"). A cancelled hung script
+  job is refused about 170 s after the relay sent it with "Not run ... Nothing was changed";
+  retry once that job finishes. A call that reaches Figma only after the relay stopped waiting
+  (Figma was busy) is refused the same way and never runs. Cancelling a queued job removes it ("Nothing was changed"). A cancelled hung script
   releases the queue 10 s after the plugin receives the cancel; a synchronous loop never
   receives it, and an unguarded script is never released. A released script can still write to
   layers it already holds.

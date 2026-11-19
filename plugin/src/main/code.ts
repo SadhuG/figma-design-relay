@@ -15,7 +15,7 @@ import {
   type SourceNode,
 } from "./layout-check";
 import { assertEditorSupports, type EditorType } from "./capabilities";
-import { EditQueue, ReleasedJobs } from "./edit-queue";
+import { EditQueue, ReleasedJobs, dispatchDeadline } from "./edit-queue";
 import { safeCommit, isEditingRequest, withUndoStep } from "./undo";
 import {
   ChangeTracker,
@@ -174,6 +174,8 @@ type ServerRequest = {
   params?: ServerRequestParams;
   /** How long the relay waits for the answer; an untracked edit gives up in the queue before. */
   waitBudgetMs?: number;
+  /** When the relay stops waiting (epoch ms, stamped at send); wins over waitBudgetMs. */
+  deadlineAt?: number;
 };
 
 type PluginResponse = {
@@ -2912,6 +2914,8 @@ figma.ui.onmessage = async (message) => {
 
   if (message.type === "server-request") {
     const request = message.payload as ServerRequest;
+    // Read first: the relay's deadline can already be near if Figma was busy when it arrived.
+    const deadlineAt = dispatchDeadline(request, Date.now());
     const token = TRACKED_TOOLS.has(request.type)
       ? pluginJobs.start(request.requestId, request.type)
       : undefined;
@@ -2930,8 +2934,9 @@ figma.ui.onmessage = async (message) => {
               if (!releasedJobs.isReleased(request.requestId)) figma.commitUndo();
             })
           ),
-        // A tracked job outlives the relay's wait, so only an untracked call gives up in line.
-        token ? { tracked: true } : { waitBudgetMs: request.waitBudgetMs }
+        // A tracked job outlives the relay's wait, so only an untracked call gives up: before it
+        // starts, whether it waited in line or arrived late.
+        token ? { tracked: true } : { deadlineAt }
       );
     } catch (err) {
       // A task removed from the queue, or an error handleRequest did not answer itself.

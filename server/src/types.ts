@@ -19,6 +19,12 @@ export interface BridgeRequest {
    * plugin 10 s before it runs out is refused there, so it never runs after the relay gave up.
    */
   waitBudgetMs?: number;
+  /**
+   * When the relay stops waiting for an untracked call, in epoch ms, stamped as it is sent. The
+   * plugin refuses to start an editing call 10 s before then, whether it waited in its queue or
+   * reached Figma late because Figma was busy; a budget counted from arrival can't see that.
+   */
+  deadlineAt?: number;
 }
 
 export interface BridgeResponse {

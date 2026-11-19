@@ -361,6 +361,44 @@ test("set_node_properties keeps the singleton result for one node", async () => 
   });
 });
 
+test("an untracked edit that reaches the plugin past the relay's deadline never runs", async () => {
+  const node = box("4:9");
+  messages.length = 0;
+  await api.ui.onmessage({
+    type: "server-request",
+    payload: {
+      type: "set_node_properties",
+      requestId: "late-edit",
+      nodeIds: ["4:9"],
+      params: { visible: false },
+      // Sent long ago: the relay gave up on it before Figma got to it.
+      deadlineAt: Date.now() - 1_000,
+      waitBudgetMs: 180_000,
+    },
+  });
+  const response = messages.find((m) => m.requestId === "late-edit");
+  expect(response.error).toContain("Not run: it reached Figma after the relay had stopped waiting");
+  expect(node.visible).toBe(true);
+});
+
+test("an edit with its deadline in reach runs", async () => {
+  const node = box("4:8");
+  messages.length = 0;
+  await api.ui.onmessage({
+    type: "server-request",
+    payload: {
+      type: "set_node_properties",
+      requestId: "on-time-edit",
+      nodeIds: ["4:8"],
+      params: { visible: false },
+      deadlineAt: Date.now() + 180_000,
+    },
+  });
+  const response = messages.find((m) => m.requestId === "on-time-edit");
+  expect(response.error).toBeUndefined();
+  expect(node.visible).toBe(false);
+});
+
 test("set_node_properties updates every node in a batch", async () => {
   const a = box("4:1");
   const b = box("4:2");
