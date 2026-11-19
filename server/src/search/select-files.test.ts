@@ -85,31 +85,10 @@ describe("selectSearchFiles with files", () => {
   });
 });
 
-describe("selectSearchFiles with fileKey", () => {
-  test("selects exactly that file, whatever its editor", () => {
-    expect(keys(selectSearchFiles([system, board], { fileKey: "k-fj" }).selected)).toEqual([
-      "k-fj",
-    ]);
-  });
-
-  test("an unknown fileKey with one file open searches it, with a notice", () => {
-    const out = selectSearchFiles([system], { fileKey: "nope" });
-    expect(keys(out.selected)).toEqual(["k-sys"]);
-    expect(out.notice).toContain("nope");
-  });
-
-  test("reports an unknown fileKey with the open files", () => {
-    const { selected, skipped } = selectSearchFiles([system, checkout], { fileKey: "nope" });
-    expect(selected).toEqual([]);
-    expect(skipped[0].reason).toContain('No plugin connected for fileKey "nope"');
-    expect(skipped[0].reason).toContain('"Acme Design System"');
-  });
-});
-
 // Final review fixes.
 describe("selectSearchFiles after review", () => {
-  test("lists each open file's fileKey, as the old bridge error did", () => {
-    const { skipped } = selectSearchFiles([system, checkout], { fileKey: "nope" });
+  test("lists each open file's fileKey when a named file is not open", () => {
+    const { skipped } = selectSearchFiles([system, checkout], { files: ["nope"] });
     expect(skipped[0].reason).toContain('"Acme Design System" (fileKey: k-sys)');
   });
 
