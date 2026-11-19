@@ -2673,6 +2673,73 @@ describe("lost and re-attached jobs", () => {
     expect(bridge.jobs.get(id)!.reason).toContain("Plugin disconnected");
   });
 
+  /**
+   * A job pending on an older socket of the file whose close isn't seen yet; `queued` puts it
+   * at position 2 first. The returned socket is the file's replacement.
+   */
+  async function pendingOnOldSocket(queued: boolean) {
+    const fresh = await connect("target");
+    const received = frameOf(fresh);
+    const bridge = leader.getBridge();
+    bridge.sendWithParams("run_script", undefined, { code: "1" }, "target").catch(() => {});
+    const { requestId: id } = await received;
+    if (queued) {
+      fresh.send(
+        JSON.stringify({ type: "relay-progress", jobId: id, progress: { queuePosition: 2 } })
+      );
+      await until(() => bridge.jobs.get(id)!.state === "queued");
+    }
+    (bridge as any).pending.get(id).ws = { readyState: WebSocket.CLOSING };
+    return { fresh, id, bridge };
+  }
+
+  const helloAt = (id: string, queuePosition: number) =>
+    JSON.stringify({
+      type: "relay-hello",
+      running: [{ requestId: id, type: "run_script", startedAt: Date.now(), queuePosition }],
+    });
+
+  test("a replacement socket's hello starts a job still pending on the old one, and restarts its ceiling", async () => {
+    const { fresh, id, bridge } = await pendingOnOldSocket(true);
+    const realSetTimeout = globalThis.setTimeout;
+    const ceilings: number[] = [];
+    const spy = spyOn(globalThis, "setTimeout").mockImplementation(((
+      handler: () => void,
+      ms?: number,
+      ...rest: unknown[]
+    ) => {
+      if (ms !== undefined && ms > 60_000) {
+        ceilings.push(ms);
+        return 7 as unknown as ReturnType<typeof setTimeout>;
+      }
+      return (realSetTimeout as any)(handler, ms, ...rest);
+    }) as typeof setTimeout);
+    try {
+      fresh.send(helloAt(id, 0));
+      await until(() => bridge.jobs.get(id)!.state !== "queued");
+      const job = bridge.jobs.get(id)!;
+      expect(job.state).toBe("running");
+      expect(job.ranFrom).toBeDefined();
+      expect(job.progress?.queuePosition).toBeUndefined();
+      // Moved off the closing socket, onto the replacement's server side.
+      expect((bridge as any).pending.get(id).ws.readyState).toBe(WebSocket.OPEN);
+      // Its 15 minutes now count from the start the hello reported.
+      expect(ceilings.some((ms) => ms > HARD_CEILING_MS - 60_000 && ms <= HARD_CEILING_MS)).toBe(
+        true
+      );
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  test("a replacement socket's hello puts a running job still pending on the old one back in line", async () => {
+    const { fresh, id, bridge } = await pendingOnOldSocket(false);
+    fresh.send(helloAt(id, 3));
+    await until(() => bridge.jobs.get(id)!.state === "queued");
+    expect(bridge.jobs.get(id)!.progress?.queuePosition).toBe(3);
+    expect((bridge as any).pending.get(id).ws.readyState).toBe(WebSocket.OPEN);
+  });
+
   test("a flushed answer from the file's new socket settles a job still pending on the old one", async () => {
     const fresh = await connect("target");
     const received = frameOf(fresh);

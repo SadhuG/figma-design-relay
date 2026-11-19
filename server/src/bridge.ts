@@ -587,7 +587,14 @@ export class Bridge {
           : undefined;
       const live = this.pending.get(id);
       if (live) {
-        if (live.fileKey === fileKey) live.ws = ws;
+        if (live.fileKey !== fileKey) continue;
+        // Still pending on the file's previous socket: the hello's word on its place in line
+        // replaces what the old socket last said, and its ceiling follows.
+        live.ws = ws;
+        if (live.rescheduleCeiling && queuePosition !== undefined) {
+          this.jobs.progress(id, { queuePosition });
+          this.restartCeiling(id, live);
+        }
         continue;
       }
       const kept = this.lostPending.get(id);
@@ -599,20 +606,23 @@ export class Bridge {
       this.lostPending.delete(id);
       kept.pending.ws = ws;
       this.pending.set(id, kept.pending);
-      const job = this.jobs.get(id);
-      // The ceiling follows the usual rules, from when the job began to run; a queued job only
-      // has the 60-minute cap until it starts.
-      if (job) {
-        const limit =
-          job.state === "queued"
-            ? job.createdAt + ABSOLUTE_CEILING_MS
-            : Math.min(
-                (job.ranFrom ?? job.startedAt ?? job.createdAt) + HARD_CEILING_MS,
-                job.createdAt + ABSOLUTE_CEILING_MS
-              );
-        kept.pending.rescheduleCeiling?.(limit - Date.now());
-      }
+      this.restartCeiling(id, kept.pending);
     }
+  }
+
+  /**
+   * Set a tracked job's ceiling check by the usual rules for its state now: 15 minutes from when
+   * it began to run, and never past the 60-minute cap; a queued job only has the cap.
+   */
+  private restartCeiling(id: string, pending: PendingRequest): void {
+    const job = this.jobs.get(id);
+    if (!job) return;
+    const cap = job.createdAt + ABSOLUTE_CEILING_MS;
+    const limit =
+      job.state === "queued"
+        ? cap
+        : Math.min((job.ranFrom ?? job.startedAt ?? job.createdAt) + HARD_CEILING_MS, cap);
+    pending.rescheduleCeiling?.(limit - Date.now());
   }
 
   /**
