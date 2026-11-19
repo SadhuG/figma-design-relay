@@ -18,7 +18,32 @@ with its tag.
 
 ## [Unreleased]
 
-## [0.13.0] - 2026-11-20
+## [0.14.0] - 2026-11-20
+
+Release 3 of the [relay reliability plan](docs/superpowers/plans/2026-11-02-relay-reliability/00-overview.md):
+script jobs.
+
+### Added
+
+- Long calls (`run_script`, `import_html_layers`, `generate_diagram`, `search_design_system`)
+  run as jobs. Past about 170 s the relay answers `running` with a `jobId` instead of timing out,
+  keeps the late result, and `get_job` reads, waits for or lists jobs.
+- `requestKey` on those tools: repeating a call with the same key returns the first job instead
+  of running it twice.
+- `cancel_job` stops a script at its next call into Figma (a script that pauses about 20 ms
+  between batches); a queued job is removed before it starts.
+- Scripts receive `relay.progress(done, total, note)`; progress keeps a healthy job alive past
+  the wait limit and shows on the plugin panel and the status page.
+- Editing calls to one file run one at a time; a later one answers `queued` with its position.
+- Editing jobs report `changes`: the layers they created and removed.
+- `server/.smoke/jobs-live.mjs`: a live suite for every job path, as leader or follower.
+
+### Changed
+
+- A plugin that disconnects mid-job marks its jobs `lost` at once; a reconnect re-attaches a job
+  that is still running, and its late answer still lands.
+- A job with no progress fails at 15 minutes (a cancel is sent); progress extends it, to
+  60 minutes at most.
 
 Release 2 of the [relay reliability plan](docs/superpowers/plans/2026-11-02-relay-reliability/00-overview.md):
 daily friction.

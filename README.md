@@ -399,6 +399,7 @@ Figma-Design-Relay/
         ├── index.ts      # Entry point
         ├── port.ts       # Startup port: env, else the worktree's dev slot, else 1994
         ├── bridge.ts     # WebSocket bridge to Figma plugin
+        ├── jobs.ts       # Job store: running answers, get_job, requestKey, cancel and ceilings
         ├── leader.ts     # Leader: HTTP server + bridge + dashboard
         ├── activity.ts   # Bounded call history and follower registry
         ├── dashboard-http.ts # Dashboard Host/Origin guard, response headers and file table
