@@ -297,7 +297,10 @@ export class Leader {
           validatedParams,
           fileKey,
           agent,
-          origin
+          origin,
+          undefined,
+          // A tool name nobody validated is stored as `unknown`, never as free text.
+          { label: rpcToolLabel(rpcReq.tool) }
         );
 
         this.sendJSON(

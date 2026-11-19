@@ -2996,6 +2996,39 @@ describe("call history", () => {
     });
   });
 
+  test("the ceiling's own cancel_job is recorded nowhere; only the original tool is", async () => {
+    const target = await plugin("target");
+    const received = nextFrame(target);
+    await withManualTimers(async (fire) => {
+      const result = tracked
+        .getBridge()
+        .sendWithParams("run_script", undefined, { code: "1" }, "target");
+      await received;
+      fire(WAIT_LIMIT_MS);
+      await result;
+      const cancel = nextFrame(target);
+      fire(HARD_CEILING_MS);
+      const cancelRequest = await cancel;
+      expect(cancelRequest.type).toBe("cancel_job");
+      target.send(
+        JSON.stringify({
+          type: "cancel_job",
+          requestId: cancelRequest.requestId,
+          data: { outcome: "cancelled" },
+        })
+      );
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(stored().map((e) => e.tool)).toEqual(["run_script", "run_script"]);
+      expect(
+        tracked
+          .getBridge()
+          .getActivity()
+          .recent()
+          .map((e) => e.tool)
+      ).not.toContain("cancel_job");
+    });
+  });
+
   test("a requestKey duplicate is counted as a duplicate, not a call", async () => {
     const target = await plugin("target");
     const first = nextFrame(target);
@@ -3114,7 +3147,14 @@ describe("call history", () => {
     }
     const tools = stored().map((e) => e.tool);
     expect(tools).toHaveLength(2);
-    expect(tools).toEqual(["x".repeat(64), "unknown"]);
+    expect(tools).toEqual(["unknown", "unknown"]);
+    // A real tool name keeps its own name.
+    await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ tool: "get_selection", params: {} }),
+    });
+    expect(stored().map((e) => e.tool)).toEqual(["unknown", "unknown", "get_selection"]);
   });
 
   test("the leader exposes its history; one without a history writes nothing", () => {

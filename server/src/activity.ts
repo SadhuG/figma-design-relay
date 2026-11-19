@@ -90,8 +90,15 @@ export class ActivityLog {
   start(
     tool: string,
     origin: CallOrigin,
-    file: { fileKey: string; fileName: string } | null
+    file: { fileKey: string; fileName: string } | null,
+    /** `record: false` is for the relay's own housekeeping calls: nothing is logged for them. */
+    opts: { record?: boolean } = {}
   ): CallFinish {
+    if (opts.record === false) {
+      const silent = (() => {}) as CallFinish;
+      silent.jobEnded = () => {};
+      return silent;
+    }
     const startedAt = this.now();
     let done = false;
     let awaitingJob = false;

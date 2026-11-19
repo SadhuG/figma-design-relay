@@ -999,8 +999,16 @@ export class Bridge {
     agent?: string,
     origin: CallOrigin = { kind: "local" },
     /** Replaces the default timeout of an untracked call. */
-    timeoutMs?: number
+    timeoutMs?: number,
+    /**
+     * `record: false` keeps a housekeeping call (the ceiling's cancel_job) out of the activity
+     * log and call history; `label` is the name recorded in place of the tool's (a follower's
+     * unvalidated tool name is bounded before it is stored).
+     */
+    opts: { record?: boolean; label?: string } = {}
   ): Promise<BridgeResponse> {
+    const logged = { record: opts.record };
+    const label = opts.label ?? requestType;
     return new Promise((resolveCall, rejectCall) => {
       let entry: ConnectionEntry;
       let notice: string | undefined;
@@ -1008,9 +1016,10 @@ export class Bridge {
         ({ entry, notice } = this.resolveConnection(fileKey));
       } catch (err) {
         this.activity.start(
-          requestType,
+          label,
           origin,
-          null
+          null,
+          logged
         )((err as Error).message, {
           errorKind: relayKind(err as Error),
         });
@@ -1020,10 +1029,15 @@ export class Bridge {
 
       // Every way this promise settles goes through these two, so each call is
       // logged exactly once, timeouts and disconnects included.
-      const finish = this.activity.start(requestType, origin, {
-        fileKey: entry.fileKey,
-        fileName: entry.fileName,
-      });
+      const finish = this.activity.start(
+        label,
+        origin,
+        {
+          fileKey: entry.fileKey,
+          fileName: entry.fileName,
+        },
+        logged
+      );
       const resolveLogged = (resp: BridgeResponse, how?: FinishHow): void => {
         finish(resp.error, how);
         if (!notice) return resolveCall(resp);
@@ -1305,7 +1319,8 @@ ${notice}`);
             entry.fileKey,
             undefined,
             { kind: "local" },
-            CANCEL_TIMEOUT_MS
+            CANCEL_TIMEOUT_MS,
+            { record: false }
           ).catch(() => {});
           // Never reached the wait limit (cannot happen with these constants): still answer.
           if (!answered) {
