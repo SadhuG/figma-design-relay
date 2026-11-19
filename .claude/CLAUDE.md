@@ -42,10 +42,10 @@ This file holds only what applies to every task. The rest loads when it is relev
 | root      | `bun scripts/package-release.mjs <dir>`   | stage the release archive's folder from both builds; refuses a dev-slot build                                                                                                                   |
 | root      | `bun scripts/dev-slot.mjs [name]`         | in a feature worktree: claim its dev plugin name and port (1995–2019)                                                                                                                           |
 | `server/` | `bun run build`                           | `tsc` → `dist/`; this is the server's type-check                                                                                                                                                |
-| `server/` | `bun test`                                | 503 tests (2 Windows skips): schemas, instructions, versions, transport, file safety, SVG loader, follower round trips, codegen, assets, Code Connect, Mermaid, dashboard, relay-status         |
+| `server/` | `bun test`                                | 521 tests (2 Windows skips): schemas, instructions, versions, transport, file safety, SVG loader, follower round trips, codegen, assets, Code Connect, Mermaid, dashboard, relay-status         |
 | `plugin/` | `bun run typecheck`                       | `tsc --noEmit`; must stay at zero errors                                                                                                                                                        |
 | `plugin/` | `bun run build`                           | typecheck, then two Vite passes: UI, then `main`                                                                                                                                                |
-| `plugin/` | `bun test`                                | 548 tests: scripts, error hints, retries, undo steps, serializer, read progress, capability table, library tools, diagrams, prototypes, layout, batches, dispatch, HTML images, panel and theme |
+| `plugin/` | `bun test`                                | 556 tests: scripts, error hints, retries, undo steps, serializer, read progress, capability table, library tools, diagrams, prototypes, layout, batches, dispatch, HTML images, panel and theme |
 
 Tests live beside the code as `*.test.ts` (excluded from both tsconfigs). CI (`.github/workflows/ci.yml`)
 runs all of the above on every push to every branch.
@@ -58,7 +58,8 @@ server/src/
   port.ts       startup port: FIGMA_DESIGN_RELAY_PORT, else the worktree's dev slot, else 1994
   node.ts       leader/follower router — every tool call goes through node.send / sendWithParams
   leader.ts     HTTP + WebSocket host, and the dashboard     follower.ts  proxies to leader over /rpc
-  bridge.ts     socket registry keyed by fileKey; 180 s per-request timeout; logs every call
+  bridge.ts     socket registry keyed by fileKey; 180 s per-request timeout; logs every call;
+                remembers disconnected files so their keys are never answered by another file
   activity.ts   call log + follower registry the dashboard reads
   dashboard-http.ts guard, headers and file table for the status page
   election.ts   leader election
