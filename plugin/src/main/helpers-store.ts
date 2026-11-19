@@ -152,21 +152,35 @@ export const helperParams = (
 /** The sourceURL prefix that marks a helper's compiled source in stack frames. */
 const SOURCE_TAG = "relay-helper-";
 
-/** The helper-source line an error came from, when a frame names this helper's source tag. */
-export const helperLine = (error: unknown, name: string): number | undefined => {
+/**
+ * The helper and helper-source line an error was thrown in: the topmost stack frame that names
+ * one of `names`' source tags. A runner or script frame never names one.
+ */
+export const helperAt = (
+  error: unknown,
+  names: readonly string[]
+): { name: string; line: number } | undefined => {
   // A syntax error's position is the engine's, not the helper's.
   if ((error as { name?: unknown } | null)?.name === "SyntaxError") return undefined;
   const stack = (error as { stack?: unknown } | null)?.stack;
   if (typeof stack !== "string") return undefined;
-  // Only a frame naming this helper's source tag counts; the runner's own frames never do.
-  const tag = `${SOURCE_TAG}${name}`;
-  const frame = stack.split("\n").find((l) => /^\s*at /.test(l) && l.includes(tag));
-  const match = frame ? /:(\d+)(?::\d+)?\)?\s*$/.exec(frame) : null;
-  if (!match) return undefined;
-  // The wrapper puts the helper's first line on line 2.
-  const line = Number(match[1]) - 1;
-  return line >= 1 ? line : undefined;
+  for (const frame of stack.split("\n")) {
+    if (!/^\s*at /.test(frame)) continue;
+    for (const name of names) {
+      // The tag is followed by the line, so "guard" never matches a "guard-two" frame.
+      const match = new RegExp(String.raw`${SOURCE_TAG}${name}:(\d+)(?::\d+)?\)?\s*$`).exec(frame);
+      if (!match) continue;
+      // The wrapper puts the helper's first line on line 2.
+      const line = Number(match[1]) - 1;
+      return line >= 1 ? { name, line } : undefined;
+    }
+  }
+  return undefined;
 };
+
+/** The helper-source line an error came from, when a frame names this helper's source tag. */
+export const helperLine = (error: unknown, name: string): number | undefined =>
+  helperAt(error, [name])?.line;
 
 const describeError = (error: unknown): string =>
   error instanceof Error

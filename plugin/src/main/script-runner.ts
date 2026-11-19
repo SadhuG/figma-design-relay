@@ -1,5 +1,5 @@
 import { evalDirect } from "./eval-direct";
-import { evaluateHelpers, type HelperSource } from "./helpers-store";
+import { evaluateHelpers, helperAt, type HelperSource } from "./helpers-store";
 import type { RelayScriptApi } from "./script-guard";
 import { toJsonSafe } from "./script-result";
 
@@ -135,9 +135,17 @@ export const runScript = async (
     }
     value = await (factory as (...a: unknown[]) => Promise<unknown>)(...args);
   } catch (error) {
+    const message = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
+    // Thrown inside a helper's exported function: name the helper and its line, as a load does.
+    const at = scope?.helpers?.length
+      ? helperAt(
+          error,
+          scope.helpers.map((helper) => helper.name)
+        )
+      : undefined;
     return {
       ok: false,
-      error: error instanceof Error ? `${error.name}: ${error.message}` : String(error),
+      error: at ? `${message} (thrown in helper "${at.name}" line ${at.line})` : message,
     };
   }
 

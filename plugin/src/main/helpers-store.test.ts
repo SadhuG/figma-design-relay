@@ -4,6 +4,7 @@ import {
   MAX_USE,
   deleteHelper,
   evaluateHelpers,
+  helperAt,
   helperLine,
   helperParams,
   listHelpers,
@@ -315,5 +316,39 @@ describe("runScript with helpers", () => {
       helpers: [{ name: "math", code: "return { double: (n) => n * 2 };" }],
     });
     expect(outcome).toEqual({ ok: true, value: 8 });
+  });
+
+  test("an error thrown inside a helper's function while the script runs names the helper and line", async () => {
+    const outcome = await runScript("const a = 1;\nreturn check(a);", evaluate, {
+      ...scope(),
+      helpers: [
+        { name: "guard", code: "return { ok: () => true };" },
+        {
+          name: "guard-two",
+          code: "const limit = 0;\nconst check = (n) => {\n  if (n > limit) throw new Error('too big');\n  return n;\n};\nreturn { check };",
+        },
+      ],
+    });
+    expect(outcome).toEqual({
+      ok: false,
+      error: 'Error: too big (thrown in helper "guard-two" line 3)',
+    });
+  });
+
+  test("an error from the script's own code names no helper", async () => {
+    const outcome = await runScript("throw new Error('mine');", evaluate, {
+      ...scope(),
+      helpers: [{ name: "math", code: "return { double: (n) => n * 2 };" }],
+    });
+    expect(outcome).toEqual({ ok: false, error: "Error: mine" });
+  });
+});
+
+describe("helperAt", () => {
+  test("a frame of a longer helper name is not taken for its prefix", () => {
+    const error = new Error("x");
+    error.stack = ["Error: x", "    at check (relay-helper-guard-two:4:11)"].join("\n");
+    expect(helperAt(error, ["guard", "guard-two"])).toEqual({ name: "guard-two", line: 3 });
+    expect(helperAt(error, ["guard"])).toBeUndefined();
   });
 });
