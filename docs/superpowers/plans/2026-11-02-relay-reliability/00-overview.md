@@ -121,9 +121,9 @@ test in the task that owns it.
 | --- | --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- | ------- | ------------- |
 | 1a  | [Guidance and errors](01a-guidance-errors.md)             | Faster-script guidance, rules sent on connect, plain error hints, an honest timeout, one undo per call.       | 1       | done (0.12.0) |
 | 1b  | [Files, versions, guide](01b-files-versions-guide.md)     | Find the file from a stale key or its name, retry uploads, versions in `list_files`, the agent guide.         | 1       | done (0.12.0) |
-| 1c  | [Built-in image and data tools](01c-native-image-data.md) | The server image toolkit (jSquash), `process_image` (resize, crop, convert, info) and `fields` on JSON reads. | 2       | done          |
-| 2a  | [Screenshots that fit](02a-screenshots.md)                | Screenshots sized to a budget, tall frames as tiles, returned as real images.                                 | 2       | not started   |
-| 2b  | [File key, fonts, layout check](02b-file-fonts-layout.md) | A file key that survives restarts, font preload and `list_fonts`, `check_layout`.                             | 2       | not started   |
+| 1c  | [Built-in image and data tools](01c-native-image-data.md) | The server image toolkit (jSquash), `process_image` (resize, crop, convert, info) and `fields` on JSON reads. | 2       | done (0.13.0) |
+| 2a  | [Screenshots that fit](02a-screenshots.md)                | Screenshots sized to a budget, tall frames as tiles, returned as real images.                                 | 2       | done (0.13.0) |
+| 2b  | [File key, fonts, layout check](02b-file-fonts-layout.md) | A file key that survives restarts, font preload and `list_fonts`, `check_layout`.                             | 2       | done (0.13.0) |
 | 3a  | [Job store](03a-job-store.md)                             | Server `JobStore`, a `running` answer instead of a timeout, `get_job`, `requestKey` against double runs.      | 3       | not started   |
 | 3b  | [Cancel and progress](03b-cancel-progress.md)             | A guarded `figma`, `relay.progress`, `cancel_job`, progress that keeps a healthy job alive.                   | 3       | not started   |
 | 3c  | [Queue, changes, restarts](03c-queue-changes-restarts.md) | One editing call at a time per file, a change record, lost and re-attached jobs, jobs on panel and status.    | 3       | not started   |

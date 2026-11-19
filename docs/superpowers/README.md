@@ -153,5 +153,6 @@ Drive it with `superpowers:subagent-driven-development` or `superpowers:executin
   (35 requirements), built from
   [`specs/2026-11-02-relay-reliability-backlog.md`](specs/2026-11-02-relay-reliability-backlog.md).
   The first folder plan with linked HTML pages (`00-overview.html` to start); rebuild them with
-  `build-folder-plan.mjs`. Release 1 (0.12.0) delivered; its live check is
-  `docs/reference/2026-11-13-relay-quick-wins-live-check.md`.
+  `build-folder-plan.mjs`. Releases 1 (0.12.0) and 2 (0.13.0) delivered; live checks in
+  `docs/reference/2026-11-13-relay-quick-wins-live-check.md` and
+  `docs/reference/2026-11-13-release-2-live-check.md`.
