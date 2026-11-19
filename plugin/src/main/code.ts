@@ -2,6 +2,7 @@ import { getLayoutTree } from "./layout-tree";
 import { CHECKPOINTS_PER_NODE, serializeNode, type SerializeOptions } from "./serializer";
 import { countNodes, progressReporter, type Countable } from "./read-progress";
 import { addLayersToFrame } from "../html-figma/figma";
+import { partialImportWarning, type RetryTally } from "../html-figma/figma/images";
 import { runScript } from "./script-runner";
 import { assertEditorSupports, type EditorType } from "./capabilities";
 import { safeCommit, withUndoStep } from "./undo";
@@ -1745,7 +1746,7 @@ const handleRequest = async (request: ServerRequest): Promise<PluginResponse> =>
         // html-figma renderer: walks the tree, creates frames/text/rects/SVG
         // vectors, matches installed fonts (including weights carried by the
         // serialization), and resolves image fills.
-        const tally = { imageRetries: 0 };
+        const tally: RetryTally = { imageRetries: 0 };
         await addLayersToFrame(
           [root as never],
           wrapper,
@@ -1771,7 +1772,12 @@ const handleRequest = async (request: ServerRequest): Promise<PluginResponse> =>
             ...(tally.imageRetries > 0 ? { imageRetries: tally.imageRetries } : {}),
             ...(layerCount < expectedLayerCount
               ? {
-                  warning: `Partial import: ${expectedLayerCount - layerCount} of ${expectedLayerCount} layers failed to render (see the plugin console for per-layer errors). Delete node ${wrapper.id} and retry if completeness matters.`,
+                  warning: partialImportWarning(
+                    expectedLayerCount - layerCount,
+                    expectedLayerCount,
+                    wrapper.id,
+                    tally
+                  ),
                 }
               : {}),
           },

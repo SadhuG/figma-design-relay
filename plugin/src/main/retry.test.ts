@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { retryTransient, uploadImage } from "./retry";
+import { retryTransient, spentRetries, uploadImage } from "./retry";
 
 const BLIP = "Unable to establish connection to Figma after 10 seconds";
 
@@ -32,6 +32,20 @@ describe("retryTransient", () => {
       `${BLIP} (after 3 attempts)`
     );
     expect(f.calls()).toBe(3);
+  });
+
+  test("an exhausted error still says how many retries it spent", async () => {
+    const error = await retryTransient(flaky(10).run, { sleep: async () => {} }).catch(
+      (err: unknown) => err
+    );
+    expect(spentRetries(error)).toEqual({ retries: 2, attempts: 3 });
+  });
+
+  test("an error that was never retried spent none", async () => {
+    const error = await retryTransient(flaky(10, "Image is too large").run, {
+      sleep: async () => {},
+    }).catch((err: unknown) => err);
+    expect(spentRetries(error)).toBeUndefined();
   });
 
   test("does not retry other errors", async () => {

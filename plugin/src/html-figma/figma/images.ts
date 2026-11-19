@@ -1,8 +1,13 @@
 import { getImageFills } from "../utils";
-import { retryTransient } from "../../main/retry";
+import { retryTransient, spentRetries } from "../../main/retry";
 
 export interface RetryTally {
+  /** Retries spent on every upload, including uploads that never succeeded. */
   imageRetries: number;
+  /** Uploads that still failed after every attempt. */
+  failedImages?: number;
+  /** Attempts each failed upload made. */
+  attempts?: number;
 }
 
 export async function processImages(
@@ -17,15 +22,45 @@ export async function processImages(
       images.map(async (image: any) => {
         if (image && image.intArr) {
           const bytes = new Uint8Array(image.intArr);
-          const { value, retries } = await retryTransient(
-            () => figma.createImage(bytes),
-            retryOpts
-          );
-          if (tally) tally.imageRetries += retries;
-          image.imageHash = value.hash;
+          let outcome: Awaited<ReturnType<typeof retryTransient<Image>>>;
+          try {
+            outcome = await retryTransient(() => figma.createImage(bytes), retryOpts);
+          } catch (error) {
+            const spent = spentRetries(error);
+            if (tally && spent) {
+              tally.imageRetries += spent.retries;
+              tally.failedImages = (tally.failedImages ?? 0) + 1;
+              tally.attempts = spent.attempts;
+            }
+            throw error;
+          }
+          if (tally) tally.imageRetries += outcome.retries;
+          image.imageHash = outcome.value.hash;
           delete image.intArr;
         }
       })
     )
+  );
+}
+
+/**
+ * The warning `import_html_layers` returns when some layers did not render: how many, and how
+ * many image uploads gave up after Figma's connection blips, with the attempts each made.
+ */
+export function partialImportWarning(
+  failed: number,
+  expected: number,
+  nodeId: string,
+  tally: RetryTally
+): string {
+  const images =
+    tally.failedImages && tally.failedImages > 0
+      ? ` ${tally.failedImages} image upload${tally.failedImages === 1 ? "" : "s"} failed after ` +
+        `${tally.attempts ?? "several"} attempts each on Figma's connection error, so ` +
+        `${tally.failedImages === 1 ? "its layer is" : "their layers are"} missing.`
+      : "";
+  return (
+    `Partial import: ${failed} of ${expected} layers failed to render (see the plugin console ` +
+    `for per-layer errors).${images} Delete node ${nodeId} and retry if completeness matters.`
   );
 }
