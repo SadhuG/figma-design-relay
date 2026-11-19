@@ -1,6 +1,6 @@
 ---
 name: finish-task
-description: Use before the last commit of any task in figma-design-relay — refresh facts, bump the version, verify, get a GPT-6.1-Sol review, land the change in dev through a reviewed GitHub PR and open the dev → main PR for the user.
+description: Use before the last commit of any task in figma-design-relay — refresh facts, bump the version, verify, get a GPT-6.2-Sol review, land the change in dev through a reviewed GitHub PR and open the dev → main PR for the user.
 ---
 
 # Finishing a task
@@ -58,7 +58,7 @@ Unless the task is docs-only: a finished phase bumps the minor, anything else th
 `server/package.json` and `plugin/package.json` together and add the `CHANGELOG.md` entry in the
 same commit (`.claude/rules/release.md`).
 
-## 4. Review by an independent GPT-6.1-Sol agent
+## 4. Review by an independent GPT-6.2-Sol agent
 
 **No merge into `dev` or `main` happens before this step passes.** The review must cover exactly
 what step 5 will merge, so commit everything, then bring the branch up to date on the feature branch
@@ -75,7 +75,7 @@ If that brought something in, re-run steps 1–3 (a release that landed on `main
 task's bump). Then start the review with T3's `delegate_task` (never review your own work, and a
 Claude subagent does not count):
 
-- `target: { providerInstanceId: "codex", model: "gpt-6.1-sol" }`, `role: "review"`,
+- `target: { providerInstanceId: "codex", model: "gpt-6.2-sol" }`, `role: "review"`,
   `mode: "async"`, a `clientRequestId` unique to the round (stable across retries of it).
 - The task prompt carries everything, since the reviewer sees no conversation: the worktree path,
   the branch, the base SHA, `git diff origin/dev...<branch>`, what the task set out to do (link
@@ -110,7 +110,7 @@ admin/bypass options. Use GitHub merge commits, not squash or rebase, to preserv
    repeat affected verification, including live checks when applicable. Merge the PR through
    GitHub only when CLAUDE.md's PR gate passes.
 4. Open (or update) the `dev` → `main` GitHub PR. Apply the PR gate to its actual latest diff:
-   an independent GPT-6.1-Sol review round of that diff, CodeRabbit's review when configured, and
+   an independent GPT-6.2-Sol review round of that diff, CodeRabbit's review when configured, and
    the required checks. Put that review record and the live-check results in its description, then
    **stop: the user merges it.**
 5. Update local checkouts with `git pull --ff-only` after a remote PR merges. The branches may
