@@ -147,3 +147,24 @@ selected`, Relay `ws://localhost:1996`, Theme `Dark · Figma`, chip `Live on por
   "Next step: That property does not exist on this layer type; check node.type (text has no
   padding)." The probe's layer was removed. PASS.
 - Dev Mode stays under the user's exception (no Dev Mode seat).
+
+## Recheck after the review fixes at f6b463f, 2026-11-20
+
+- **Candidate:** `feat/relay-quick-wins` at `f6b463f` (review round 1 fixes). Plugin build
+  `code.js` SHA-256 `e9464dd5…`, `index.html` `62f782a3…`. Leader on 127.0.0.1:1996 held by
+  `hold-leader.mjs`; calls through `call.mjs` as followers. "Figma Design Relay (Dev: quick-wins,
+  port 1996)" launched and relaunched in the scratch Slides file "Untitled" by a GPT-6.2-Sol
+  computer-use agent.
+- **A disconnected file's key is refused, not rerouted:** the plugin connected as
+  `unsaved-mwo6hvd1-4dyiu3id` (`run_script` read `Untitled / slides`), then closed itself from a
+  script. `get_selection` with that key answered `isError: true`: "\"Untitled\" (fileKey:
+  unsaved-mwo6hvd1-4dyiu3id) disconnected, so this call was not sent to another file. Relaunch the
+  relay plugin in \"Untitled\", then retry. No files are currently connected." PASS.
+- **The relaunched file is found under its old key:** after the relaunch the plugin connected as
+  `unsaved-mwo6jx8f-567us3sv`. `get_selection` with the old key returned the slide's selection with
+  the notice "\"Untitled\" (fileKey: unsaved-mwo6hvd1-4dyiu3id) disconnected and reconnected as
+  fileKey unsaved-mwo6jx8f-567us3sv, so this call used it. Pass fileKey
+  \"unsaved-mwo6jx8f-567us3sv\" next time." `list_files` showed `pluginVersion: "0.12.0"`. PASS.
+- **Versions across builds:** the stable plugin (0.11.1) dials only 1994, which belongs to the
+  user's own running relay, so the mixed-version case is shown with this 0.12.0 plugin against
+  the 0.13.0 relay (release 0.13.0's live check, case 20).
