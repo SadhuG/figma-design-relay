@@ -82,19 +82,19 @@ import { loadSvgSource } from "./svg.js";
 import { VERSION } from "./version.js";
 import { versionSummary } from "./versions.js";
 
-export const RUN_SCRIPT_DESCRIPTION = `Execute JavaScript against the Figma Plugin API inside the connected file. This is the escape hatch: anything the Plugin API can do — components, variants, instances, variables and modes, styles, boolean operations, vector edits, prototyping, per-segment text styling, arbitrary reads — is reachable here, and nowhere else in this server.
+export const RUN_SCRIPT_DESCRIPTION = `Execute JavaScript in the connected file within this plugin's restricted Plugin API scope: dynamic-page document access (synchronous lookups throw), no network (fetch and figma.createImageAsync are blocked), team libraries only on an Organization or Enterprise plan, and no rollback. Within it, this is the escape hatch for what no dedicated tool covers: components, variants, variables, styles, boolean ops, vector edits, prototyping, per-segment text styles.
 
 Prefer a dedicated tool when one exists (create_frame, set_auto_layout, get_screenshot, ...); reach for run_script when none does.
 
 RULES — violating these is the usual cause of confusing failures:
 - \`return\` is your only output channel. console.log is discarded. Always return the ids of every node you create or mutate, e.g. \`return { createdNodeIds: [...], mutatedNodeIds: [...] }\`.
 - Top-level \`await\` and \`return\` are supported. Do NOT wrap your code in an async IIFE, and do NOT call figma.closePlugin().
-- The plugin runs with \`documentAccess: "dynamic-page"\`, so the SYNCHRONOUS lookups throw. Use \`await figma.getNodeByIdAsync(id)\`, \`await instance.getMainComponentAsync()\`, \`await figma.getStyleByIdAsync(id)\`, \`await figma.variables.getVariableByIdAsync(id)\`, and \`await page.loadAsync()\` before reading a page other than the current one.
+- Lookups are async: use \`await figma.getNodeByIdAsync(id)\`, \`await instance.getMainComponentAsync()\`, \`await figma.getStyleByIdAsync(id)\`, \`await figma.variables.getVariableByIdAsync(id)\`, and \`await page.loadAsync()\` before reading a page other than the current one.
 - Colors are 0-1, not 0-255: \`{ r: 1, g: 0, b: 0 }\` is red.
 - \`fills\`/\`strokes\` are read-only arrays — clone, modify, then reassign the whole array.
 - FONTS: before editing any text (characters, appendChild, setBoundVariable), collect every font the script needs (\`getStyledTextSegments(['fontName'])\`), dedupe by \`family|style\`, and load fonts once, before any edit: \`await Promise.all(fonts.map((f) => figma.loadFontAsync(f)))\`. Skipping this throws "Cannot write to node with unloaded font".
 - SPEED: do not await inside a loop over many nodes. Batch the lookups first (\`await Promise.all(ids.map((id) => figma.getNodeByIdAsync(id)))\`), then edit synchronously.
-- IMAGES: figma.createImageAsync(url) is blocked. Use the create_image tool for web images.
+- IMAGES: use the create_image tool for web images.
 - Switch pages with \`await figma.setCurrentPageAsync(page)\`. The sync setter throws. The switch PERSISTS: the plugin is one long-lived session, so the page you leave current stays current for every later call — including get_document, get_selection and get_screenshot — and it moves the user's viewport. Switch back when you are done, or read other pages with \`await page.loadAsync()\` and leave the current page alone.
 - \`await\` every promise. An unawaited \`loadFontAsync\` or \`setCurrentPageAsync\` fails silently.
 - Work incrementally: several small scripts that you validate between beat one large one.
