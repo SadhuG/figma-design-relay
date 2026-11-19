@@ -244,7 +244,12 @@ export class Leader {
           200,
           resp.error
             ? { error: resp.error }
-            : { data: resp.data, ...(resp.notice ? { notice: resp.notice } : {}) }
+            : {
+                data: resp.data,
+                ...(resp.notice ? { notice: resp.notice } : {}),
+                ...(resp.fileKey ? { fileKey: resp.fileKey } : {}),
+                ...(resp.fileName !== undefined ? { fileName: resp.fileName } : {}),
+              }
         );
       } catch (err) {
         this.sendJSON(res, 200, {

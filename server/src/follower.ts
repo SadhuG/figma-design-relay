@@ -54,6 +54,8 @@ export class Follower {
       requestId: "",
       data: rpcResp.data,
       ...(rpcResp.notice ? { notice: rpcResp.notice } : {}),
+      ...(rpcResp.fileKey ? { fileKey: rpcResp.fileKey } : {}),
+      ...(rpcResp.fileName !== undefined ? { fileName: rpcResp.fileName } : {}),
     };
   }
 

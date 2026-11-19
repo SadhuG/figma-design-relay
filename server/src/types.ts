@@ -23,6 +23,12 @@ export interface BridgeResponse {
   error?: string;
   /** Set when the relay chose a different file than the fileKey named. */
   notice?: string;
+  /**
+   * The connected file that answered, set by the bridge: what a caller labels the result with,
+   * and the key to pin its later requests to. Absent on a response that never reached a file.
+   */
+  fileKey?: string;
+  fileName?: string;
 }
 
 export interface RPCRequest {
@@ -38,6 +44,9 @@ export interface RPCResponse {
   data?: unknown;
   error?: string;
   notice?: string;
+  /** The file that answered (see `BridgeResponse.fileKey`). */
+  fileKey?: string;
+  fileName?: string;
   /** `list_files` only: the leader's version, since plugins are connected to the leader. */
   serverVersion?: string;
 }
