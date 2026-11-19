@@ -4,7 +4,9 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import type { SerializedNode } from "../codegen/tokens.js";
 import {
+  answeringCodeConnectKey,
   buildCodeConnectIndex,
+  localCodeConnectKey,
   mappingsForFile,
   mappingsForTree,
   pickCodeConnectKey,
@@ -231,5 +233,42 @@ describe("a node mapped in two files, with the plugin on an unsaved key", () => 
       mappings: [expect.objectContaining({ component: "NativeButton" })],
       unmapped: [],
     });
+  });
+
+  // get_code_connect_map reads only the local index: no file answered, so nothing may replace
+  // the real key the caller supplied, even when another real file is the only one open.
+  test("a local lookup honours the caller's real key over the only connected file's", async () => {
+    const index = await buildCodeConnectIndex(twoFiles);
+    const connected = [{ fileKey: key("Web"), fileName: "Web" }];
+    const fileKey = localCodeConnectKey(key("App"), connected);
+    expect(fileKey).toBe(key("App"));
+    expect(selectMappings(index, ["1:2"], fileKey).mappings).toEqual([
+      expect.objectContaining({ component: "NativeButton" }),
+    ]);
+  });
+
+  test("a local lookup still resolves a name or stale key through the connected files", () => {
+    const connected = [{ fileKey: key("Web"), fileName: "Web" }];
+    expect(localCodeConnectKey("Web", connected)).toBe(key("Web"));
+    expect(localCodeConnectKey("stale", connected)).toBe(key("Web"));
+  });
+});
+
+describe("answeringCodeConnectKey", () => {
+  const real = "AbCdEfGhIjKlMnOpQrStUv";
+  const caller = "ZyXwVuTsRqPoNmLkJiHgFe";
+
+  test("the file that answered wins when it reports a real key", () => {
+    expect(answeringCodeConnectKey(real, caller)).toBe(real);
+    expect(answeringCodeConnectKey(real, "Website")).toBe(real);
+  });
+
+  test("an unsaved answer falls back to the caller's real key", () => {
+    expect(answeringCodeConnectKey("unsaved-1-2", caller)).toBe(caller);
+  });
+
+  test("an unsaved answer and no real key from the caller is unknown", () => {
+    expect(answeringCodeConnectKey("unsaved-1-2", "Website")).toBeUndefined();
+    expect(answeringCodeConnectKey("unsaved-1-2", undefined)).toBeUndefined();
   });
 });

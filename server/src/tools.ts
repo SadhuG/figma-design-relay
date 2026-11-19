@@ -68,7 +68,8 @@ import {
   buildCodeConnectIndex,
   mappingsForFile,
   mappingsForTree,
-  pickCodeConnectKey,
+  answeringCodeConnectKey,
+  localCodeConnectKey,
   selectMappings,
 } from "./code-connect/index.js";
 import type { Mapping } from "./code-connect/parse.js";
@@ -530,7 +531,8 @@ export function registerTools(server: McpServer, node: Node, port: number): void
         let mappings: Record<string, Mapping> = {};
         try {
           const index = await buildCodeConnectIndex(process.cwd());
-          mappings = mappingsForTree(tree, index, await resolveFileKey(node, port, fileKey));
+          // Keyed by the file that gave the tree, not a connection list read separately.
+          mappings = mappingsForTree(tree, index, answeringCodeConnectKey(answered, fileKey));
           if (index.errors.length > 0) {
             notes.push(
               `Some Code Connect mappings could not be read, so a component below may be mapped without saying so:\n${index.errors.join("\n")}`
@@ -1285,10 +1287,9 @@ export function registerTools(server: McpServer, node: Node, port: number): void
     async ({ nodeIds, fileKey }): Promise<ToolResult> => {
       try {
         const root = process.cwd();
-        const [index, exported, key] = await Promise.all([
+        const [index, exported] = await Promise.all([
           buildCodeConnectIndex(root),
           findExportedComponents(root),
-          resolveFileKey(node, port, fileKey),
         ]);
 
         // Every node after the first goes exactly to the file that answered the first.
@@ -1312,7 +1313,10 @@ export function registerTools(server: McpServer, node: Node, port: number): void
           }
           const component = response.data as { id: string; name?: string };
           const name = component.name ?? "";
-          const existing = index.lookup(component.id, key);
+          const existing = index.lookup(
+            component.id,
+            answeringCodeConnectKey(response.fileKey, fileKey)
+          );
           results.push(
             existing
               ? { nodeId: id, target: component.id, name, mappedTo: existing }
@@ -1362,14 +1366,6 @@ export function registerTools(server: McpServer, node: Node, port: number): void
       fileKey,
     }): Promise<ToolResult> => {
       try {
-        const key = figmaFileKey ?? (await resolveFileKey(node, port, fileKey));
-        if (!key) {
-          throw new Error(
-            "The mapping URL needs the Figma file key, and the plugin cannot read it (Figma only exposes it to private plugins). " +
-              "Pass figmaFileKey — the part after /design/ in the file's URL (Share → Copy link)."
-          );
-        }
-
         // Map the component the plugin confirms — the set, for a variant.
         const response = await node.sendWithParams(
           "get_context_for_code_connect",
@@ -1380,6 +1376,15 @@ export function registerTools(server: McpServer, node: Node, port: number): void
         if (response.error) throw new Error(response.error);
         const lookupNotice = response.notice;
         const target = response.data as { id: string; name?: string };
+
+        // Picked after the plugin confirmed the component, from the file that answered.
+        const key = figmaFileKey ?? answeringCodeConnectKey(response.fileKey, fileKey);
+        if (!key) {
+          throw new Error(
+            "The mapping URL needs the Figma file key, and the plugin cannot read it (Figma only exposes it to private plugins). " +
+              "Pass figmaFileKey — the part after /design/ in the file's URL (Share → Copy link)."
+          );
+        }
 
         const slug = encodeURIComponent((target.name ?? "").replace(/\s+/g, "-"));
         const url = `https://www.figma.com/design/${key}/${slug}?node-id=${target.id.replace(":", "-")}`;
@@ -1416,10 +1421,11 @@ export function registerTools(server: McpServer, node: Node, port: number): void
 }
 
 /**
- * The Figma file key a Code Connect lookup should match against: the caller's,
- * or the only connected file's, and never a session `unsaved-` key (see
- * `pickFigmaFileKey`). Undefined when none is known, in which case a lookup
- * falls back to node ids that are unique across every mapping.
+ * The Figma file key `get_code_connect_map` matches against, reading only the local index: a
+ * real key the caller passed as-is, else the one a name or stale key resolves to among the
+ * connected files, and never a session `unsaved-` key (see `localCodeConnectKey`). Undefined
+ * when none is known, in which case a lookup falls back to node ids unique across mappings.
+ * Plugin-backed tools use the answering file's key instead (`answeringCodeConnectKey`).
  * @param node - The node coordinator, for the connected-file list.
  * @param port - The port used for follower-to-leader HTTP calls.
  * @param fileKey - The key the caller passed, if any.
@@ -1433,9 +1439,9 @@ async function resolveFileKey(
     const files =
       node.listConnectedFiles() ??
       (await new Follower(`http://${LOOPBACK_HOST}:${port}`).listConnectedFiles());
-    return pickCodeConnectKey(fileKey, files);
+    return localCodeConnectKey(fileKey, files);
   } catch {
-    return pickCodeConnectKey(fileKey, []);
+    return localCodeConnectKey(fileKey, []);
   }
 }
 
