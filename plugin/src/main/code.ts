@@ -2641,6 +2641,7 @@ figma.ui.onmessage = async (message) => {
     const request = message.payload as ServerRequest;
     const response = await withUndoStep(
       request.type,
+      figma.editorType as EditorType,
       () => handleRequest(request),
       safeCommit(figma.editorType, () => figma.commitUndo())
     );

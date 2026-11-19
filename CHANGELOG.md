@@ -36,7 +36,11 @@ quick wins.
 
 ### Changed
 
-- Each editing call is one undo step in Figma, so one Ctrl+Z removes one call's changes.
+- Each editing call is one undo step in Figma, so one Ctrl+Z removes one call's changes. This
+  holds when calls run one after another. Two editing calls that overlap in the same file (two
+  agents, or a call sent while a long script is still running) can still share one undo step or
+  split one in two; release 0.14.0 makes such calls take turns. A call the editor refuses never
+  touches the undo history.
 - A stale `fileKey`, or a file's name, still finds the file when only one matches; the answer
   says which file was used.
 - Image uploads retry twice on Figma's "Unable to establish connection" blips, and report the

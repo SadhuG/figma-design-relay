@@ -18,6 +18,7 @@ describe("withUndoStep", () => {
     const log: string[] = [];
     const result = await withUndoStep(
       "run_script",
+      "figma",
       async () => {
         log.push("run");
         return 42;
@@ -33,6 +34,7 @@ describe("withUndoStep", () => {
     await expect(
       withUndoStep(
         "create_frame",
+        "figma",
         async () => {
           log.push("run");
           throw new Error("boom");
@@ -47,11 +49,48 @@ describe("withUndoStep", () => {
     let commits = 0;
     const result = await withUndoStep(
       "get_node",
+      "figma",
       async () => "ok",
       () => commits++
     );
     expect(result).toBe("ok");
     expect(commits).toBe(0);
+  });
+
+  // A refused call has nothing to record, and a commit from it would split
+  // another call's undo step if one were running.
+  test("a call the editor refuses never commits", async () => {
+    let commits = 0;
+    const result = await withUndoStep(
+      "create_sticky",
+      "figma",
+      async () => "refused",
+      () => commits++
+    );
+    expect(result).toBe("refused");
+    expect(commits).toBe(0);
+  });
+
+  test("an editing call in Dev Mode never commits", async () => {
+    let commits = 0;
+    await withUndoStep(
+      "create_frame",
+      "dev",
+      async () => "refused",
+      () => commits++
+    );
+    expect(commits).toBe(0);
+  });
+
+  test("the same call commits in the editor that runs it", async () => {
+    let commits = 0;
+    await withUndoStep(
+      "create_sticky",
+      "figjam",
+      async () => "ok",
+      () => commits++
+    );
+    expect(commits).toBe(2);
   });
 });
 
@@ -62,7 +101,7 @@ describe("withUndoStep when commit throws", () => {
   const quiet = () => {};
 
   test("commits that throw do not replace the result", async () => {
-    const result = await withUndoStep("run_script", async () => 42, boom, quiet);
+    const result = await withUndoStep("run_script", "figma", async () => 42, boom, quiet);
     expect(result).toBe(42);
   });
 
@@ -70,6 +109,7 @@ describe("withUndoStep when commit throws", () => {
     await expect(
       withUndoStep(
         "run_script",
+        "figma",
         async () => {
           throw new Error("own");
         },
