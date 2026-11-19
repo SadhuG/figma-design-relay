@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { executeSaveScreenshots, registerTools } from "./tools.js";
+import { executeSaveScreenshots, registerTools, sameFileSender } from "./tools.js";
 import { exportAssets } from "./assets.js";
 
 let root: string;
@@ -194,4 +194,19 @@ test("get_design_context and save_screenshots carry the file-lookup notice", asy
   });
   expect(shots.content.at(-1)).toEqual({ type: "text", text: notice });
   expect(shots.content.filter((block: any) => block.text === notice)).toHaveLength(1);
+});
+
+// A batch must not mix files: once the first export has resolved the key, every later one
+// names that file, so the bridge refuses them if it disconnects instead of asking another.
+test("save_screenshots sends every export after the first to the file that answered it", async () => {
+  const notice = 'Note: "stale" is not a connected fileKey, so this call used "Brand Kit".';
+  const keys: Array<string | undefined> = [];
+  const pinned = sameFileSender(async (type, _ids, _params, fileKey) => {
+    keys.push(fileKey);
+    return { type, requestId: "r", data: {}, fileKey: "k-brand", fileName: "Brand Kit", notice };
+  }, "stale");
+  await pinned.sendWithParams("get_screenshot", ["1:1"]);
+  await pinned.sendWithParams("get_screenshot", ["1:2"]);
+  expect(keys).toEqual(["stale", "k-brand"]);
+  expect(pinned.notice).toBe(notice);
 });
