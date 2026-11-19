@@ -32,6 +32,21 @@ describe("findFreeSpace", () => {
     expect(placed).toMatchObject({ x: 1200, y: 700, fitsInBounds: true });
   });
 
+  test("an empty section too small for the gap still fits the box at its origin", () => {
+    // Nothing to keep clear of, so the 200 px gap must not push a 400 px box out of 500 px.
+    const placed = findFreeSpace(
+      [],
+      { width: 400, height: 400 },
+      { bounds: rect(1000, 500, 500, 500) }
+    );
+    expect(placed).toMatchObject({ x: 1000, y: 500, fitsInBounds: true });
+  });
+
+  test("an empty section the box can't fit at all says so", () => {
+    const placed = findFreeSpace([], { width: 600, height: 100 }, { bounds: rect(0, 0, 500, 500) });
+    expect(placed.fitsInBounds).toBe(false);
+  });
+
   test("never overlaps with the gap", () => {
     let seed = 12345;
     const random = () => {

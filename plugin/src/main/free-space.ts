@@ -71,9 +71,15 @@ export function findFreeSpace(
       y + height <= bounds.y + bounds.height + EPSILON);
 
   if (occupied.length === 0) {
-    const x = bounds ? bounds.x + gap : 0;
-    const y = bounds ? bounds.y + gap : 0;
-    return bounds ? { x, y, width, height, fitsInBounds: fitsIn(x, y) } : { x, y, width, height };
+    if (!bounds) return { x: 0, y: 0, width, height };
+    const x = bounds.x + gap;
+    const y = bounds.y + gap;
+    if (fitsIn(x, y)) return { x, y, width, height, fitsInBounds: true };
+    // Nothing to keep clear of: the gap is only a margin, so drop it before giving up.
+    if (fitsIn(bounds.x, bounds.y)) {
+      return { x: bounds.x, y: bounds.y, width, height, fitsInBounds: true };
+    }
+    return { x, y, width, height, fitsInBounds: false };
   }
 
   let minX = Infinity;
