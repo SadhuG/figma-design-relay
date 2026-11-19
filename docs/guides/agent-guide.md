@@ -20,7 +20,11 @@ Every tip carries a mark:
   does not match it. A view-only file, or a second window or duplicate of a file that is already
   open, gets a session-only key (the open file's key plus `-w…`); `list_files` marks it and says
   which. The second window never writes the document, and a key that is session-only stops
-  working when its plugin closes. Only copies open at the same time are told apart. Call `list_files` again whenever a key stops working. _fixed in this release_ for keys surviving
+  working when its plugin closes. The plugin also stores the file's name beside the id: Figma
+  copies that data into a duplicate, so a file whose name no longer matches the stored one is
+  treated as a possible copy and gets a new key, even when the original is closed. The trade-off:
+  **renaming a file gives it a new key once**, at the next plugin launch, and a key saved before
+  the rename stops working. Call `list_files` again whenever a key stops working. _fixed in this release_ for keys surviving
   a restart. _fixed in v0.12.0_ for the common slip: an unknown or stale `fileKey` is routed to the only
   open file, or to the one whose name matches, and the reply carries a notice saying so.
 - **Use whichever Figma server is connected this session.** The upstream bridge and this relay

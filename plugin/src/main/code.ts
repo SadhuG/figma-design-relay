@@ -61,7 +61,7 @@ import {
 import { assertTextPropertiesSupported, getTextTargetById, type TextTarget } from "./text-target";
 import { withHint } from "./error-hints";
 import { DEFAULT_BUDGET, createTotalGuard, exportFitted } from "./screenshot-budget";
-import { FILE_ID_KEY, createFileIdentity, newRelayId } from "./file-identity";
+import { FILE_ID_KEY, FILE_NAME_KEY, createFileIdentity, newRelayId } from "./file-identity";
 import { UI_COLLAPSED_HEIGHT, UI_WIDTH, uiExpandedHeight } from "./panel-size";
 import { createThemeOverrideSaver, loadThemeOverride, type ThemeOverride } from "../theme-override";
 
@@ -170,8 +170,13 @@ type PluginResponse = {
 
 const fileIdentity = createFileIdentity({
   figmaFileKey: () => figma.fileKey,
+  fileName: () => figma.root.name,
   readStored: () => figma.root.getPluginData(FILE_ID_KEY),
-  writeStored: (id) => figma.root.setPluginData(FILE_ID_KEY, id),
+  readStoredName: () => figma.root.getPluginData(FILE_NAME_KEY),
+  writeStored: (id, name) => {
+    figma.root.setPluginData(FILE_ID_KEY, id);
+    figma.root.setPluginData(FILE_NAME_KEY, name);
+  },
   newId: newRelayId,
 });
 

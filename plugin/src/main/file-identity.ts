@@ -2,10 +2,18 @@
  * The key the relay files this document under. It lasts across plugin and Figma restarts by
  * living in the document itself. A second window or duplicate open at once gets a session key
  * (`<key>-w<suffix>`); only the first window ever writes the document.
+ *
+ * Figma copies plugin data into a duplicate, so the id alone cannot tell a copy from the
+ * original. The file's name is stored beside it: a launch that finds a stored id under another
+ * name treats the file as a possible copy and mints a new id. A file the user renames therefore
+ * gets a new key once.
  */
 
 /** Plugin-data name the document's own id is stored under. */
 export const FILE_ID_KEY = "relayFileId";
+
+/** Plugin-data name of the file name the id was stored under, written with the id. */
+export const FILE_NAME_KEY = "relayFileName";
 
 export type KeyReason = "duplicate" | "readonly";
 
@@ -22,8 +30,13 @@ export interface FileKey {
 
 export interface FileIdentityDeps {
   figmaFileKey: () => string | undefined;
+  /** The document's current name (`figma.root.name`). */
+  fileName: () => string;
   readStored: () => string;
-  writeStored: (id: string) => void;
+  /** The name stored beside the id; empty for a store written before names were kept. */
+  readStoredName: () => string;
+  /** Writes the id and the name together. */
+  writeStored: (id: string, name: string) => void;
   /** `relay-<base36 time>-<8 random>`. */
   newId: () => string;
   /** Four random base36 characters, for a second window's key. Defaults to a random draw. */
@@ -47,32 +60,50 @@ const readFigmaKey = (deps: FileIdentityDeps): string | undefined => {
   }
 };
 
-const readStoredId = (deps: FileIdentityDeps): string => {
+const readString = (read: () => string): string => {
   try {
-    return deps.readStored() || "";
+    const value = read();
+    return typeof value === "string" ? value : "";
   } catch {
     return "";
   }
 };
 
 /** Writes a fresh id into the document; a view-only file gives a session key instead. */
-const storeNewId = (deps: FileIdentityDeps): FileKey => {
+const storeNewId = (deps: FileIdentityDeps, name: string): FileKey => {
   const id = deps.newId();
   try {
-    deps.writeStored(id);
+    deps.writeStored(id, name);
     return { fileKey: id, durable: true, keySource: "stored" };
   } catch {
     return { fileKey: id, durable: false, keySource: "session", keyReason: "readonly" };
   }
 };
 
-/** Order: `figma.fileKey`, then the stored id, then a new id that is written. */
+/**
+ * Order: `figma.fileKey`, then the stored id when it was stored under this file's name, then a
+ * new id that is written with the name. A stored id under another name may be a duplicate's
+ * copied plugin data, so it is never reused. A store without a name (written by an older
+ * plugin) keeps its id and adopts the current name.
+ */
 export function resolveFileKey(deps: FileIdentityDeps): FileKey {
   const figmaKey = readFigmaKey(deps);
   if (figmaKey) return { fileKey: figmaKey, durable: true, keySource: "figma" };
-  const stored = readStoredId(deps);
-  if (stored) return { fileKey: stored, durable: true, keySource: "stored" };
-  return storeNewId(deps);
+  const name = readString(deps.fileName);
+  const stored = readString(deps.readStored);
+  if (stored) {
+    const storedName = readString(deps.readStoredName);
+    if (storedName === name) return { fileKey: stored, durable: true, keySource: "stored" };
+    if (!storedName) {
+      try {
+        deps.writeStored(stored, name);
+      } catch {
+        // A view-only file keeps the old id; the name is adopted on a later, writable launch.
+      }
+      return { fileKey: stored, durable: true, keySource: "stored" };
+    }
+  }
+  return storeNewId(deps, name);
 }
 
 export interface FileIdentity {

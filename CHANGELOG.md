@@ -42,8 +42,10 @@ daily friction.
   boards as grid tiles; anything over the call budget is saved as files with one preview.
   `raw: true` keeps the old JSON.
 - A file keeps one key across plugin relaunches, Figma restarts and reconnects: the relay stores
-  an id in the document. A duplicated file gets a new key; a second window of the same file takes
-  a session key and writes nothing. An unknown `relay-…` key is refused with the connected files
+  an id in the document, with the file's name beside it. A duplicated file gets a new key, even
+  when the original is closed; a second window of the same file takes a session key and writes
+  nothing. Because the name is how a copy is told apart, **renaming a file gives it a new key
+  once**, at the next plugin launch. An unknown `relay-…` key is refused with the connected files
   listed.
 - Long reads and `check_layout` no longer slow down when Figma's tab is in the background.
 
