@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { RELAY_INSTRUCTIONS } from "./instructions";
-import { RUN_SCRIPT_DESCRIPTION } from "./tools";
+import { RUN_SCRIPT_DESCRIPTION, registerTools } from "./tools";
 
 /** Length of the run_script description before R-GUIDE-01, measured on main. */
 const OLD_LENGTH = 3169;
@@ -33,6 +33,33 @@ describe("agent rules on connect", () => {
     expect(RUN_SCRIPT_DESCRIPTION).toMatch(/create_image/);
     expect(RUN_SCRIPT_DESCRIPTION.length).toBeGreaterThanOrEqual(OLD_LENGTH * 0.85);
     expect(RUN_SCRIPT_DESCRIPTION.length).toBeLessThanOrEqual(OLD_LENGTH * 1.15);
+  });
+
+  describe("first sentences say where the relay is narrower", () => {
+    const descriptions = new Map<string, string>();
+    registerTools(
+      {
+        tool: (name: string, description: string) => descriptions.set(name, description),
+      } as never,
+      { listConnectedFiles: () => undefined } as never,
+      0
+    );
+    /** Up to the first ". " that ends a sentence (a capital or a backtick follows). */
+    const firstSentence = (name: string): string =>
+      (descriptions.get(name) ?? "").split(/\.\s+(?=[A-Z`])/)[0];
+
+    test("import_html_layers: design editor and a JSON file in the working directory", () => {
+      const first = firstSentence("import_html_layers");
+      expect(first).toMatch(/design editor/);
+      expect(first).toMatch(/JSON file/);
+      expect(first).toMatch(/working directory/);
+    });
+
+    test("generate_diagram: FigJam only and a Mermaid subset", () => {
+      const first = firstSentence("generate_diagram");
+      expect(first).toMatch(/FigJam (boards )?only/);
+      expect(first).toMatch(/subset of Mermaid|Mermaid subset/);
+    });
   });
 
   test("run_script description asks for requestKey", () => {
