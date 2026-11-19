@@ -195,8 +195,8 @@ export class Leader {
         // Display-only and untrusted: a bad value is dropped, never a reason to refuse the call.
         const agent = cleanAgentName(rpcReq.agent);
 
-        // Currently the only tool that is not forwarded to the plugin is save_screenshots
-        // If more are added we need to refactor to a better abstraction.
+        // save_screenshots is the only tool the leader runs itself instead of forwarding it.
+        // Server-only tools such as process_image were refused by validateRpc above.
         if (rpcReq.tool === "save_screenshots") {
           const params = validatedParams ?? {};
           // Create a sender bound to the specific fileKey

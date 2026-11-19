@@ -17,6 +17,12 @@ describe("validateRpc get_layout_tree", () => {
 });
 
 describe("validateRpc", () => {
+  test("refuses process_image, which runs on the server, even with valid params", () => {
+    const result = validateRpc("process_image", undefined, { source: { path: "a.png" } });
+    expect(result.error).toContain("runs in the MCP server process");
+    expect(result.params).toBeUndefined();
+  });
+
   test("accepts a well-formed get_node request", () => {
     const result = validateRpc("get_node", ["4029:12345"]);
     expect(result.error).toBeNull();

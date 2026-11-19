@@ -1758,6 +1758,15 @@ export interface RpcValidation {
 }
 
 /**
+ * Tools that run in the MCP server process and never reach Figma, so the leader's `/rpc` must
+ * not forward them to a plugin. A follower runs them itself; `/rpc` answers with what to do.
+ */
+export const SERVER_ONLY_RPC_REFUSALS: Readonly<Record<string, string>> = {
+  process_image:
+    "process_image runs in the MCP server process, not in Figma, so the relay's /rpc does not forward it to the plugin. Call process_image over MCP stdio, through the figma-design-relay server your client started.",
+};
+
+/**
  * Validate an RPC request against the corresponding tool's input schema.
  *
  * Tools without a schema are passed through unvalidated, matching the previous
@@ -1768,6 +1777,8 @@ export function validateRpc(
   nodeIds?: string[],
   params?: Record<string, unknown>
 ): RpcValidation {
+  const serverOnly = SERVER_ONLY_RPC_REFUSALS[tool];
+  if (serverOnly) return { error: serverOnly };
   if (!(tool in rpcInputSchemas)) return { error: null };
 
   const name = tool as ToolName;
