@@ -136,13 +136,16 @@ Every tip carries a mark:
 ## Screenshots
 
 - **`get_screenshot` returns images that fit.** PNG and JPG come back as image blocks of about
-  2,000 px and 1.5 MB each, with a text line giving the size and scale. A tall frame (over three
-  times its width) comes back as full-width tiles, and a very wide board as a grid of tiles, up to
-  5 images or 6 MB per reply, labelled "tile 2 of 5" in reading order. Tiles are made at scale 1
-  at most. Past that, or past 40 million pixels at half size, it saves the tiles as files and
-  asks for a child frame. An image that still comes out over 1.5 MB or 2,000 px (the export's
-  one retry overshot, or an older plugin sent it) is never inlined: it is saved as a file, and
-  the reply carries a preview shrunk to fit. _fixed in v0.13.0_
+  2,000 px and 1.5 MB each, with a text line giving the size and scale. Tiling applies to PNG
+  only: a tall PNG frame (over three times its width) comes back as full-width tiles, and a very
+  wide board as a grid of tiles, labelled "tile 2 of 5" in reading order and made at scale 1 at
+  most. **A tall JPG comes back as one image, fitted to 2,000 px on its long side**, so ask for
+  PNG when you need to read the detail. Up to 5 images or 6 MB fit in one reply; past that the
+  images are saved as files with one preview. A frame that would be over 40 million pixels even
+  at half scale is **refused before anything is exported or saved**: screenshot a child frame
+  or section instead. An image that still comes out over 1.5 MB or 2,000 px (the export's one
+  retry overshot, or an older plugin sent it) is never inlined: it is saved as a file, and the
+  reply carries a preview shrunk to fit. _fixed in v0.13.0_
 - **Confirm edits with `check_layout`, then take a screenshot.** `check_layout` reads the layout
   directly and reports clipped or overflowing text, overlaps, missing fonts and hard-coded
   colours, which is faster than judging a picture. Screenshot only for how it looks.
