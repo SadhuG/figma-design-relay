@@ -617,7 +617,7 @@
         ><a class="" href="04b-reads-canvas.html"
           ><span>4b · Reads and canvas</span><small>0/20</small></a
         ><a class="cur" href="04c-html-import.html"
-          ><span>4c · HTML import</span><small>0/13</small></a
+          ><span>4c · HTML import</span><small>0/17</small></a
         ><a class="" href="04d-dashboard.html"
           ><span>4d · Reliability dashboard and ship</span><small>0/12</small></a
         ><b>Spec</b
@@ -629,12 +629,17 @@
           <div class="eyebrow">Relay reliability and speed · Phase 4c · Release 4 · 0.15.0</div>
           <h1>HTML import</h1>
           <p>
-            Re-test each HTML-import problem from the memories on the current build, fix what the
-            importer can, and report skipped CSS. Same branch as 4a.
+            Fix the HTML-import problems the importer can fix, report the rest, and re-test the
+            list. Same branch as 4a. (<a
+              class="rq p-could"
+              href="../../specs/2026-11-02-relay-reliability-requirements.html#R-CAP-02"
+              title="HTML import fidelity (could)"
+              >R-CAP-02</a
+            >)
           </p>
           <div class="meta">
-            <span class="chip s-todo">not started</span><span class="chip">3 tasks</span
-            ><span class="chip">0 of 13 steps done</span
+            <span class="chip s-todo">built, live check in 4d</span><span class="chip">4 tasks</span
+            ><span class="chip">0 of 17 steps done</span
             ><a
               class="rq p-could"
               href="../../specs/2026-11-02-relay-reliability-requirements.html#R-CAP-02"
@@ -653,27 +658,37 @@
           <div class="lanes">
             <div
               class="lane"
-              title="plugin/src/html-figma/
-plugin/src/html-figma/fixtures/fidelity.html
+              title="plugin/src/html-figma/NOTICE.md
+plugin/src/html-figma/figma/images.ts
 plugin/src/main/code.ts
-plugin/src/html-figma/fixtures/fidelity.json"
+plugin/src/html-figma/fixtures/fidelity.html"
             >
               <span class="n">4</span><b>Plugin in Figma</b><small>4 files</small>
             </div>
             <div class="lane off" title="">
               <span class="n">0</span><b>Plugin panel</b><small>untouched</small>
             </div>
-            <div class="lane" title="server/src/tools.ts">
-              <span class="n">1</span><b>Relay server</b><small>1 file</small>
+            <div
+              class="lane"
+              title="server/src/leader.ts
+server/src/leader.test.ts
+server/src/html-images.ts
+server/src/tools.ts"
+            >
+              <span class="n">4</span><b>Relay server</b><small>4 files</small>
             </div>
-            <div class="lane off" title="">
-              <span class="n">0</span><b>Status page</b><small>untouched</small>
+            <div class="lane" title="server/dashboard/">
+              <span class="n">1</span><b>Status page</b><small>1 file</small>
             </div>
             <div class="lane off" title="">
               <span class="n">0</span><b>Live tests</b><small>untouched</small>
             </div>
-            <div class="lane" title="docs/guides/agent-guide.md">
-              <span class="n">1</span><b>Docs and rules</b><small>1 file</small>
+            <div
+              class="lane"
+              title="docs/guides/agent-guide.md
+docs/guides/"
+            >
+              <span class="n">2</span><b>Docs and rules</b><small>2 files</small>
             </div>
           </div>
         </section>
@@ -687,21 +702,27 @@ plugin/src/html-figma/fixtures/fidelity.json"
             <a
               class="seg"
               href="#task-1"
-              style="flex: 3"
-              title="Task 1: Fixture and re-test · 0/3 steps"
+              style="flex: 5"
+              title="Task 1: Vendored serializer, built and served · 0/5 steps"
               ><i style="width: 0%"></i><span>T1</span></a
             ><a
               class="seg"
               href="#task-2"
-              style="flex: 5"
-              title="Task 2: Fix what the importer owns · 0/5 steps"
+              style="flex: 4"
+              title="Task 2: Images load on the server · 0/4 steps"
               ><i style="width: 0%"></i><span>T2</span></a
             ><a
               class="seg"
               href="#task-3"
-              style="flex: 5"
-              title="Task 3: Report skipped CSS · 0/5 steps"
+              style="flex: 3"
+              title="Task 3: Report skipped CSS · 0/3 steps"
               ><i style="width: 0%"></i><span>T3</span></a
+            ><a
+              class="seg"
+              href="#task-4"
+              style="flex: 5"
+              title="Task 4: Fidelity fixture and re-test · 0/5 steps"
+              ><i style="width: 0%"></i><span>T4</span></a
             >
           </div>
         </section>
@@ -709,45 +730,88 @@ plugin/src/html-figma/fixtures/fidelity.json"
           <h2 id="what-changes-for-you">What changes for you</h2>
           <ul>
             <li>
-              The list of HTML-import workarounds gets checked against today's build. Fixed ones are
-              crossed off in the agent guide; the rest stay, marked as still needed.
+              Agents no longer bundle html-figma themselves: the relay serves its own copy of the
+              browser half at <code>http://127.0.0.1:&lt;port&gt;/html-to-figma.js</code>, with the
+              import problems it can fix fixed.
             </li>
             <li>
-              Grey image fills and wrong stacking order are fixed where the importer can fix them.
+              Images arrive as images, not grey boxes: the relay loads each one (data URL, a file in
+              the project, or a web address) and shrinks it when it is too big for Figma.
             </li>
             <li>
-              After an import, the agent is told what it couldn't bring across (&quot;3 gradients, 2
-              ::before elements skipped&quot;), so missing pieces are no surprise.
+              Layers keep the page's stacking order, and text keeps its weight (Medium, Semibold,
+              Bold).
             </li>
+            <li>
+              After an import, the agent is told what couldn't come across (&quot;3 gradients, 1
+              rotation skipped&quot;), so missing pieces are no surprise.
+            </li>
+            <li>The agent guide marks each old workaround as fixed or still needed.</li>
           </ul>
         </section>
         <section>
           <h2 id="goal-and-scope">Goal and scope</h2>
           <p>
-            Re-test each HTML-import problem from the memories on the current build, fix what the
-            importer can, and report skipped CSS. Same branch as 4a.
+            Fix the HTML-import problems the importer can fix, report the rest, and re-test the
+            list. Same branch as 4a. (<a
+              class="rq p-could"
+              href="../../specs/2026-11-02-relay-reliability-requirements.html#R-CAP-02"
+              title="HTML import fidelity (could)"
+              >R-CAP-02</a
+            >)
           </p>
           <ul>
             <li>
-              <strong>In:</strong>
-              <a
-                class="rq p-could"
-                href="../../specs/2026-11-02-relay-reliability-requirements.html#R-CAP-02"
-                title="HTML import fidelity (could)"
-                >R-CAP-02</a
-              >.
+              <strong>In:</strong> a patched, vendored copy of html-figma's browser serializer
+              (<code>htmlToFigma()</code>), served by the leader; image fills from <code>url</code>;
+              stacking order; font weight; SVG colours; the <code>skipped</code> report; the
+              fidelity fixture and re-test.
             </li>
             <li>
-              <strong>Out:</strong> a new importer; CSS features the vendored importer has no model
-              for.
+              <strong>Out:</strong> a new importer; importing gradients, transforms, clip-path or
+              filters (they are reported, not drawn); wrapped mixed inline text (re-tested and
+              recorded only).
             </li>
           </ul>
         </section>
         <section>
-          <h2 id="requirements">Requirements</h2>
+          <h2 id="why-the-browser-half-ruling-r1-2026-11-14">
+            Why the browser half (ruling R1, 2026-11-14)
+          </h2>
           <p>
-            From the <a href="../../specs/2026-11-02-relay-reliability-requirements.html">spec</a>:
+            The plan first put every fix in the Figma half. Reading upstream
+            <code>html-figma@0.3.1</code> showed that the problems start in the browser half, which
+            this repo does not ship:
           </p>
+          <ul>
+            <li>
+              <code>&lt;img&gt;</code> and <code>background-image</code> become
+              <code>{ type: &quot;IMAGE&quot;, url, imageHash: null }</code> on a FRAME. The Figma
+              half only handles <code>intArr</code>, only on RECTANGLE layers, so the fill
+              assignment fails and the layer keeps Figma's default fill: the grey box.
+            </li>
+            <li>
+              Children are sorted by z-index, highest first, keeping DOM order within a tie. The
+              Figma half reverses the list before appending, so siblings with equal z-index paint in
+              the wrong order.
+            </li>
+            <li>
+              <code>textToFigma</code> never emits <code>fontWeight</code>, so every weight falls
+              back to Regular.
+            </li>
+            <li>
+              Gradients, transforms and clip-path are dropped without a trace, so the Figma half
+              cannot count what was skipped.
+            </li>
+          </ul>
+          <p>
+            Cost if wrong: about 1,300 lines of MIT browser code to maintain beside the Figma half.
+            JSON made with upstream's serializer still imports as before, with images now loaded and
+            a note that it can't report skipped CSS.
+          </p>
+        </section>
+        <section>
+          <h2 id="requirements">Requirements</h2>
           <ul>
             <li>
               <strong
@@ -758,35 +822,72 @@ plugin/src/html-figma/fixtures/fidelity.json"
                   >R-CAP-02</a
                 ></strong
               >
-              Re-test image fills, stacking order, font weights, polygon fills, gradients,
-              pseudo-elements, transforms and text width, and record each in the agent guide; fix
-              image formats beyond <code>intArr</code> and stacking order if still open;
-              <code>import_html_layers</code> returns the skipped CSS features with counts.
+              from the
+              <a href="../../specs/2026-11-02-relay-reliability-requirements.html">spec</a>: re-test
+              image fills, stacking order, font weights, polygon fills, gradients, pseudo-elements,
+              transforms and text width, and record each in the agent guide; fix image formats
+              beyond <code>intArr</code> and stacking order; <code>import_html_layers</code> returns
+              skipped CSS features with counts.
+            </li>
+            <li>
+              R-X-01: today's result fields keep their shape; <code>skipped</code> and
+              <code>note</code> are additions.
             </li>
           </ul>
         </section>
         <section>
           <h2 id="dependencies">Dependencies</h2>
           <p>
-            4a on the branch (<code>retryTransient</code> already wraps the importer's image uploads
-            from release 1).
+            4a on the branch: <code>resolveImageSource</code>, <code>prepareImage</code> and
+            <code>imageRunner</code> (server, <code>tools.ts</code>), and
+            <code>retryTransient</code> in the Figma half's image upload.
           </p>
         </section>
         <section>
           <h2 id="implementation-notes">Implementation notes</h2>
           <ul>
             <li>
-              <strong>Plugin:</strong> <code>plugin/src/html-figma/</code> (the vendored importer),
-              <code>plugin/src/html-figma/fixtures/fidelity.html</code> and its exported JSON (new),
-              <code>plugin/src/main/code.ts</code>.
+              <strong>Serializer source:</strong> <code>server/html-to-figma/</code> (beside
+              <code>server/dashboard/</code>, outside <code>src/</code>), vendored from the upstream
+              TypeScript source (<code>src/browser/</code> plus the helpers it imports), with its
+              own <code>tsconfig.json</code> (DOM lib, <code>noEmit</code>) and a NOTICE like
+              <code>plugin/src/html-figma/NOTICE.md</code>. No <code>file-type</code> or other new
+              dependency.
             </li>
             <li>
-              <strong>Server:</strong> <code>server/src/tools.ts</code> (the
-              <code>import_html_layers</code> description).
+              <strong>Build:</strong> <code>server/package.json</code> <code>build</code> also
+              type-checks that folder and runs
+              <code
+                >bun build html-to-figma/index.ts --format=iife
+                --outfile=dist/html-to-figma.js</code
+              >. The entry sets
+              <code>globalThis.htmlFigma = { htmlToFigma, htmlToFigmaAsync }</code>. The release
+              packager already copies <code>server/dist</code>.
             </li>
-            <li><strong>Docs:</strong> <code>docs/guides/agent-guide.md</code>.</li>
             <li>
-              Fixes run against the fixture's exported JSON, so they are tested without a browser.
+              <strong>Serving:</strong> the leader answers <code>GET /html-to-figma.js</code> from
+              <code>dist/html-to-figma.js</code> (<code>text/javascript</code>,
+              <code>nosniff</code>, <code>no-store</code>), loopback only like the rest. A missing
+              file answers 404 with &quot;rebuild the server&quot;.
+            </li>
+            <li>
+              <strong>Server images:</strong> <code>import_html_layers</code> walks the loaded tree
+              before sending. Each IMAGE fill with a <code>url</code> and no bytes goes through
+              <code>resolveImageSource</code> + <code>prepareImage</code> (once per unique url per
+              call), then carries <code>bytesBase64</code>; a <code>file://</code> url becomes a
+              workspace path. A fill that can't load is removed and counted. Limits: 100 unique
+              images and 48 MB of image bytes per call; past that, fills are removed and counted.
+            </li>
+            <li>
+              <strong>Figma half:</strong> <code>processImages</code> runs for FRAME and RECTANGLE
+              layers, accepts <code>intArr</code> or
+              <code>bytesBase64</code> (<code>figma.base64Decode</code>), and drops any IMAGE fill
+              left without bytes or a hash, so the layer's other fills survive.
+            </li>
+            <li>
+              <strong>Tests:</strong> serializer logic is split into pure functions (ordering,
+              skipped counting, SVG colour rewrite, weight parsing) tested with plain objects; bun
+              has no DOM. The browser run happens once, in Task 4, through a real browser.
             </li>
           </ul>
         </section>
@@ -795,61 +896,7 @@ plugin/src/html-figma/fixtures/fidelity.json"
           <article class="task" id="task-1">
             <header>
               <span class="tn">TASK 1</span>
-              <h3>Fixture and re-test</h3>
-              <a
-                class="rq p-could"
-                href="../../specs/2026-11-02-relay-reliability-requirements.html#R-CAP-02"
-                title="HTML import fidelity (could)"
-                >R-CAP-02</a
-              ><span class="count">0/3 steps</span>
-            </header>
-            <h4 class="lab">Files</h4>
-            <ul>
-              <li>
-                Create: <code>plugin/src/html-figma/fixtures/fidelity.html</code>,
-                <code>plugin/src/html-figma/fixtures/fidelity.json</code>
-              </li>
-              <li>Modify: <code>docs/guides/agent-guide.md</code></li>
-            </ul>
-            <ul>
-              <li class="step">
-                <span class="box" aria-hidden="true"></span>
-                <div>
-                  <strong>Step 1: Build the fixture page.</strong> One page with: image fills (data
-                  URL and file), stacking with <code>z-index</code>, font weights 400, 500, 600 and
-                  700, SVG polygon fills, a linear gradient, <code>::before</code>, a rotated
-                  square, and wrapped mixed inline text. Export its layer JSON next to it.
-                </div>
-              </li>
-              <li class="step">
-                <span class="box" aria-hidden="true"></span>
-                <div>
-                  <strong>Step 2: Import it live</strong> through the Dev plugin and screenshot the
-                  result.
-                  <ul>
-                    <li class="expected">
-                      <span class="k">Expected</span
-                      ><span
-                        >each feature recorded in the agent guide as
-                        <code>fixed in v0.15.0</code> or <code>still needed</code>.</span
-                      >
-                    </li>
-                  </ul>
-                </div>
-              </li>
-              <li class="step">
-                <span class="box" aria-hidden="true"></span>
-                <div>
-                  <strong>Step 3: Commit</strong>
-                  <code>test(html-import): fidelity fixture and re-test results</code>.
-                </div>
-              </li>
-            </ul>
-          </article>
-          <article class="task" id="task-2">
-            <header>
-              <span class="tn">TASK 2</span>
-              <h3>Fix what the importer owns</h3>
+              <h3>Vendored serializer, built and served</h3>
               <a
                 class="rq p-could"
                 href="../../specs/2026-11-02-relay-reliability-requirements.html#R-CAP-02"
@@ -857,65 +904,147 @@ plugin/src/html-figma/fixtures/fidelity.json"
                 >R-CAP-02</a
               ><span class="count">0/5 steps</span>
             </header>
-            <h4 class="lab">Files</h4>
+            <p>
+              <strong>Files:</strong> create <code>server/html-to-figma/</code> (vendored source,
+              <code>index.ts</code>, <code>tsconfig.json</code>, <code>NOTICE.md</code>, tests);
+              modify <code>server/package.json</code>, <code>server/src/leader.ts</code>,
+              <code>server/src/leader.test.ts</code> (or the dashboard-http test),
+              <code>.gitignore</code> if needed.
+            </p>
             <ul>
-              <li>
-                Modify: <code>plugin/src/html-figma/</code> (image formats beyond
-                <code>intArr</code>, stacking order), with tests beside the files changed
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  <strong>Step 1:</strong> Vendor upstream <code>src/browser/*.ts</code> and the
+                  shared helpers at the 0.3.1 tag, unchanged, in its own commit
+                  <code>chore(html-import): vendor html-figma's browser serializer</code>. Remove
+                  the <code>file-type</code> import and the image-fetch helper that needs it.
+                </div>
+              </li>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  <strong>Step 2: Failing tests</strong> for the patches, as pure functions:
+                  <ul>
+                    <li>
+                      <code>paintOrder puts the top-most sibling first</code>: equal z-index → later
+                      DOM sibling first; higher z-index first; borders below <code>::before</code>,
+                      below children, below <code>::after</code> within a tie.
+                    </li>
+                    <li>
+                      <code>text layers carry fontWeight</code> (<code>&quot;600&quot;</code> → 600;
+                      <code>&quot;bold&quot;</code> → 700; <code>&quot;normal&quot;</code> → 400).
+                    </li>
+                    <li>
+                      <code>svgColours rewrites rgb() fill and stroke attributes to hex</code>
+                      (alpha → <code>fill-opacity</code>), <code>currentColor</code> → the computed
+                      colour; markup without them is unchanged.
+                    </li>
+                    <li>
+                      <code>countSkipped</code> counts <code>gradient</code>,
+                      <code>transform</code>, <code>clip-path</code>, <code>filter</code>,
+                      <code>backdrop-filter</code>, <code>mix-blend-mode</code>,
+                      <code>text-shadow</code> and <code>pseudo-element</code> (a
+                      <code>::before</code>/<code>::after</code> with text content, or one with no
+                      box) from computed-style-like objects; <code>none</code>/<code>normal</code>
+                      count nothing.
+                    </li>
+                  </ul>
+                </div>
+              </li>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  <strong>Step 3:</strong> Implement the patches; the root layer gains
+                  <code>relaySerializer: 1</code> and
+                  <code>relaySkipped: { [feature]: count }</code>.
+                  <code>htmlToFigmaAsync(selector, { inlineImages: true })</code> fetches each image
+                  <code>url</code> in the page and swaps it for a data URL when it can (same-origin
+                  or CORS), leaving the url otherwise.
+                </div>
+              </li>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  <strong>Step 4: Failing test, then route:</strong>
+                  <code>GET /html-to-figma.js</code> serves the built file with a JavaScript content
+                  type; missing file → 404 naming the fix.
+                </div>
+              </li>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  <strong>Step 5:</strong>
+                  <code>cd server &amp;&amp; bun run build &amp;&amp; bun test</code> → PASS;
+                  <code>dist/html-to-figma.js</code> exists and defines
+                  <code>globalThis.htmlFigma</code>. Commit `feat(html-import): the relay serves its
+                  own
+                </div>
               </li>
             </ul>
+            <p>html-to-figma serializer`.</p>
+          </article>
+          <article class="task" id="task-2">
+            <header>
+              <span class="tn">TASK 2</span>
+              <h3>Images load on the server</h3>
+              <a
+                class="rq p-could"
+                href="../../specs/2026-11-02-relay-reliability-requirements.html#R-CAP-02"
+                title="HTML import fidelity (could)"
+                >R-CAP-02</a
+              ><span class="count">0/4 steps</span>
+            </header>
+            <p>
+              <strong>Files:</strong> create <code>server/src/html-images.ts</code>,
+              <code>.test.ts</code>; modify <code>server/src/tools.ts</code> (<code
+                >import_html_layers</code
+              >
+              handler), <code>plugin/src/html-figma/figma/images.ts</code>,
+              <code>processLayer.ts</code> and their tests.
+            </p>
             <ul>
               <li class="step">
                 <span class="box" aria-hidden="true"></span>
                 <div>
-                  <strong>Step 1: Write a failing test</strong> on the fixture JSON for one open
-                  item (for example <code>JPEG data URL becomes an image fill</code>,
-                  <code>z-index 2 sits above z-index 1</code>).
+                  <strong>Step 1: Failing tests</strong> (server, <code>mkdtemp</code> workspace):
+                  <code>data URL fill gains bytesBase64</code>; <code>same url loads once</code>;
+                  <code>file url inside the workspace loads</code>; `path outside the workspace is
+                </div>
+              </li>
+            </ul>
+            <p>
+              removed and counted<code>; </code>unreachable url is removed and counted<code>; </code
+              >over 100 images or 48 MB the rest are removed and counted<code>; </code>a 6000 px
+              image is shrunk`.
+            </p>
+            <ul>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  <strong>Step 2: Failing tests</strong> (plugin):
+                  <code>FRAME image fill uploads</code>; <code>bytesBase64 decodes</code>;
+                  <code>fill without bytes or hash is dropped and other fills stay</code>.
                 </div>
               </li>
               <li class="step">
                 <span class="box" aria-hidden="true"></span>
                 <div>
-                  <strong>Step 2: Run it and see it fail.</strong>
-                  <ul>
-                    <li class="run">
-                      <span class="k">Run</span
-                      ><span><code>cd plugin &amp;&amp; bun test src/html-figma</code></span>
-                    </li>
-                    <li class="expected">
-                      <span class="k">Expected</span><span>FAIL on the new case.</span>
-                    </li>
-                  </ul>
-                </div>
-              </li>
-              <li class="step">
-                <span class="box" aria-hidden="true"></span>
-                <div><strong>Step 3: Fix the importer</strong> for that item.</div>
-              </li>
-              <li class="step">
-                <span class="box" aria-hidden="true"></span>
-                <div>
-                  <strong>Step 4: Run it and see it pass.</strong>
-                  <ul>
-                    <li class="run">
-                      <span class="k">Run</span
-                      ><span
-                        ><code
-                          >cd plugin &amp;&amp; bun test &amp;&amp; bun run typecheck</code
-                        ></span
-                      >
-                    </li>
-                    <li class="expected">
-                      <span class="k">Expected</span><span>PASS; zero type errors.</span>
-                    </li>
-                  </ul>
+                  <strong>Step 3:</strong> Implement.
+                  <code>resolveHtmlImages(root, deps)</code> returns
+                  <code>{ skipped: Record&lt;string, number&gt;, notes: string[] }</code>, counting
+                  <code>image-not-loaded</code>.
                 </div>
               </li>
               <li class="step">
                 <span class="box" aria-hidden="true"></span>
                 <div>
-                  <strong>Step 5: Commit</strong> <code>fix(html-import): &lt;item&gt;</code>.
-                  Repeat Steps 1–5 for each open item the importer can fix.
+                  <strong>Step 4:</strong> <code>bun test</code> and <code>bun run build</code> in
+                  both packages → PASS; plugin typecheck zero. Commit
+                  <code
+                    >fix(html-import): image fills load from data URLs, files and web
+                    addresses</code
+                  >.
                 </div>
               </li>
             </ul>
@@ -929,72 +1058,101 @@ plugin/src/html-figma/fixtures/fidelity.json"
                 href="../../specs/2026-11-02-relay-reliability-requirements.html#R-CAP-02"
                 title="HTML import fidelity (could)"
                 >R-CAP-02</a
-              ><span class="count">0/5 steps</span>
+              ><span class="count">0/3 steps</span>
             </header>
-            <h4 class="lab">Files</h4>
+            <p>
+              <strong>Files:</strong> modify <code>plugin/src/main/code.ts</code> (<code
+                >import_html_layers</code
+              >
+              result), <code>server/src/tools.ts</code> (merge server counts, description), README
+              row and <code>import_html_layers</code> note; tests beside.
+            </p>
             <ul>
-              <li>
-                Modify: <code>plugin/src/main/code.ts</code> (the
-                <code>import_html_layers</code> result gains
-                <code>skipped: Array&lt;{ feature: string; count: number }&gt;</code>),
-                <code>server/src/tools.ts</code> (description)
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  <strong>Step 1: Failing tests:</strong> result gains
+                  <code>skipped: [{ feature, count }]</code> (sorted by count, then name) merging
+                  <code>relaySkipped</code>, the server's image counts and the Figma half's dropped
+                  fills; no <code>skipped</code> field when nothing was skipped; JSON without
+                  <code>relaySerializer</code> adds <code>note</code> naming
+                  <code>/html-to-figma.js</code>; the result is otherwise unchanged.
+                </div>
               </li>
-              <li>
-                Test: <code>plugin/src/html-figma/</code> (the importer's test beside the counting
-                code)
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  <strong>Step 2–4:</strong> FAIL → implement → PASS (<code>bun test</code>,
+                  typecheck, both builds).
+                </div>
+              </li>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  <strong>Step 5:</strong> Commit
+                  <code>feat: import_html_layers reports skipped CSS</code>.
+                </div>
               </li>
             </ul>
+          </article>
+          <article class="task" id="task-4">
+            <header>
+              <span class="tn">TASK 4</span>
+              <h3>Fidelity fixture and re-test</h3>
+              <a
+                class="rq p-could"
+                href="../../specs/2026-11-02-relay-reliability-requirements.html#R-CAP-02"
+                title="HTML import fidelity (could)"
+                >R-CAP-02</a
+              ><span class="count">0/5 steps</span>
+            </header>
+            <p>
+              <strong>Files:</strong> create
+              <code>plugin/src/html-figma/fixtures/fidelity.html</code>, <code>fidelity.png</code>,
+              <code>fidelity.json</code>, and a test that imports the JSON through the Figma half's
+              fakes; modify <code>docs/guides/agent-guide.md</code>,
+              <code>docs/guides/</code> HTML-import notes.
+            </p>
             <ul>
               <li class="step">
                 <span class="box" aria-hidden="true"></span>
                 <div>
-                  <strong>Step 1: Write the failing test:</strong> the fixture import reports
-                  <code>gradient</code>, <code>pseudo-element</code> and <code>transform</code> with
-                  their counts.
+                  <strong>Step 1:</strong> Build the page: image fills (data URL and file), z-index
+                  stacking and equal-z siblings that overlap, weights 400/500/600/700, SVG polygons
+                  with <code>rgb()</code> fills, a linear gradient, <code>::before</code> with text,
+                  a rotated square, wrapped mixed inline text.
                 </div>
               </li>
               <li class="step">
                 <span class="box" aria-hidden="true"></span>
                 <div>
-                  <strong>Step 2: Run it and see it fail.</strong>
-                  <ul>
-                    <li class="run">
-                      <span class="k">Run</span
-                      ><span><code>cd plugin &amp;&amp; bun test src/html-figma</code></span>
-                    </li>
-                    <li class="expected">
-                      <span class="k">Expected</span
-                      ><span>FAIL, <code>skipped</code> is missing.</span>
-                    </li>
-                  </ul>
-                </div>
-              </li>
-              <li class="step">
-                <span class="box" aria-hidden="true"></span>
-                <div><strong>Step 3: Implement</strong> the counting and the result field.</div>
-              </li>
-              <li class="step">
-                <span class="box" aria-hidden="true"></span>
-                <div>
-                  <strong>Step 4: Run it and see it pass.</strong>
-                  <ul>
-                    <li class="run">
-                      <span class="k">Run</span
-                      ><span
-                        ><code>cd plugin &amp;&amp; bun test &amp;&amp; bun run build</code></span
-                      >
-                    </li>
-                    <li class="expected">
-                      <span class="k">Expected</span><span>PASS; the build succeeds.</span>
-                    </li>
-                  </ul>
+                  <strong>Step 2:</strong> Controller exports <code>fidelity.json</code> in a real
+                  browser with the built serializer (<code
+                    >htmlToFigmaAsync('body', { inlineImages: true })</code
+                  >).
                 </div>
               </li>
               <li class="step">
                 <span class="box" aria-hidden="true"></span>
                 <div>
-                  <strong>Step 5: Commit</strong>
-                  <code>feat: import_html_layers reports skipped CSS</code>.
+                  <strong>Step 3: Test</strong> on the JSON: weights present, paint order as Step 2
+                  of Task 1 expects, <code>relaySkipped</code> has <code>gradient</code>,
+                  <code>transform</code>, <code>pseudo-element</code>. PASS.
+                </div>
+              </li>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  <strong>Step 4:</strong> Rewrite the guide's HTML section: use the relay's
+                  serializer; each old item marked <code>fixed in v0.15.0</code> or
+                  <code>still needed</code>, pending the live import in 4d.
+                </div>
+              </li>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  <strong>Step 5:</strong> Commit
+                  <code>test(html-import): fidelity fixture and guide re-test</code>.
                 </div>
               </li>
             </ul>
@@ -1003,12 +1161,17 @@ plugin/src/html-figma/fixtures/fidelity.json"
         <section>
           <h2 id="acceptance-checks">Acceptance checks</h2>
           <ul>
+            <li><code>dist/html-to-figma.js</code> builds and the leader serves it.</li>
             <li>
-              The fixture imports with every listed problem fixed or reported in
-              <code>skipped</code>.
+              The fixture JSON has weights, top-first order and <code>relaySkipped</code>; every
+              fixed item has a test.
             </li>
-            <li>The agent guide marks each problem fixed or still needed.</li>
-            <li>Plugin tests green; typecheck zero errors.</li>
+            <li>
+              <code>import_html_layers</code> reports <code>skipped</code>; images are loaded or
+              counted, never grey.
+            </li>
+            <li>Server and plugin tests green; typecheck zero; both builds succeed.</li>
+            <li>Live import of the fixture in Figma: in 4d's live check.</li>
           </ul>
         </section>
         <div class="pager">

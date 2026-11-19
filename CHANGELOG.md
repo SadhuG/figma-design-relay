@@ -18,6 +18,95 @@ with its tag.
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-11-20
+
+Release 3 of the [relay reliability plan](docs/superpowers/plans/2026-11-02-relay-reliability/00-overview.md):
+script jobs.
+
+### Added
+
+- Long calls (`run_script`, `import_html_layers`, `generate_diagram`, `search_design_system`)
+  run as jobs. Past about 170 s the relay answers `running` with a `jobId` instead of timing out,
+  keeps the late result, and `get_job` reads, waits for or lists jobs.
+- `requestKey` on those tools: repeating a call with the same key returns the first job instead
+  of running it twice.
+- `cancel_job` stops a script at its next call into Figma (a script that pauses about 20 ms
+  between batches); a queued job is removed before it starts.
+- Scripts receive `relay.progress(done, total, note)`; progress keeps a healthy job alive past
+  the wait limit and shows on the plugin panel and the status page.
+- Editing calls to one file run one at a time; a later one answers `queued` with its position.
+- Editing jobs report `changes`: the layers they created and removed.
+- `server/.smoke/jobs-live.mjs`: a live suite for every job path, as leader or follower.
+
+### Changed
+
+- A plugin that disconnects mid-job marks its jobs `lost` at once; a reconnect re-attaches a job
+  that is still running, and its late answer still lands.
+- A job with no progress fails at 15 minutes (a cancel is sent); progress extends it, to
+  60 minutes at most.
+
+Release 2 of the [relay reliability plan](docs/superpowers/plans/2026-11-02-relay-reliability/00-overview.md):
+daily friction.
+
+### Added
+
+- `process_image` resizes, crops, converts (PNG, JPEG, WebP) and inspects images on the relay
+  server with jSquash, so it works with Figma closed; each step runs in a short-lived helper
+  process, up to 40 million pixels.
+- `fields` on the JSON read tools keeps only the keys an agent asks for.
+- `list_fonts` lists installed font families and styles; `run_script` takes `fonts` to preload
+  them once before the script runs (`fontsOptional` to carry on without a missing one).
+- `check_layout` finds text overflow, overlaps, content outside a clipping frame, missing and
+  mixed fonts, empty or zero-size frames, and (with `deep`) hard-coded colours, on up to 5,000
+  layers, without a screenshot.
+
+### Changed
+
+- `get_screenshot` returns real images sized to fit an agent (2,000 px on the long side,
+  1.5 MB each, 5 images or 6 MB per call); tall frames come as labelled tiles and wide FigJam
+  boards as grid tiles; anything over the call budget is saved as files with one preview.
+  `raw: true` keeps the old JSON.
+- A file keeps one key across plugin relaunches, Figma restarts and reconnects: the relay stores
+  an id in the document. A duplicated file gets a new key; a second window of the same file takes
+  a session key and writes nothing. An unknown `relay-…` key is refused with the connected files
+  listed.
+- Long reads and `check_layout` no longer slow down when Figma's tab is in the background.
+
+### Fixed
+
+- A font family in the wrong case finds its real spelling instead of failing to load.
+- Code Connect refuses a relay-made file key and asks for the real one.
+
+Release 1 of the [relay reliability plan](docs/superpowers/plans/2026-11-02-relay-reliability/00-overview.md):
+quick wins.
+
+### Added
+
+- Agents receive the relay's working rules when they connect (MCP `instructions`): check
+  `list_files`, upload images with `create_image`, load fonts once, and treat a timeout as work
+  that may still be running.
+- Common Figma errors end with a plain "Next step:" (frozen layers, plan mode limits, dynamic
+  pages, blocked domains, oversized images, unloaded fonts).
+- `list_files` shows the relay's version and each plugin's, and warns when they differ.
+- [Agent guide](docs/guides/agent-guide.md): every tip for working through the relay, each marked
+  still needed or fixed.
+
+### Changed
+
+- Each editing call is one undo step in Figma, so one Ctrl+Z removes one call's changes.
+- A stale `fileKey`, or a file's name, still finds the file when only one matches; the answer
+  says which file was used.
+- Image uploads retry twice on Figma's "Unable to establish connection" blips, and report the
+  retries.
+- A timed-out call says the script may still be running in Figma and to inspect before retrying.
+- `run_script`'s description carries the speed rules: preload fonts once, don't await inside
+  loops, use `create_image` for pictures, keep Figma restored during long scripts.
+
+### Fixed
+
+- Code Connect never writes a file name into a Figma URL.
+- `search_design_system` forgives a stale `fileKey`.
+
 ## [0.11.1] - 2026-10-24
 
 ### Changed
