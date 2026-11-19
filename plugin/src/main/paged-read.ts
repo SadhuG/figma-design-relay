@@ -16,6 +16,9 @@ const MAX_CURSOR_PATH = 256;
 
 export const CURSOR_STALE =
   "Cursor refused: the document changed since this cursor; read again from the start.";
+/** A first part whose page changed while it was read: refused with no cursor. */
+export const PAGE_CHANGED_DURING_READ = (tool: "get_document" | "get_design_context"): string =>
+  `The page changed while this read ran, so no cursor was handed out (the next part could repeat a layer and miss another). Call ${tool} again without a cursor to read from the start.`;
 export const CURSOR_MALFORMED =
   "Cursor refused: it is not a cursor this relay handed out. Pass the cursor from the last reply unchanged, or omit it to read from the start.";
 
@@ -186,7 +189,8 @@ export interface WatchablePage {
 /**
  * A version per page, for cursors. It goes up on the page's nodechange (edits by people and
  * other plugins) and after every finished editing request (Figma sends no nodechange for this
- * plugin's own edits). Only pages a cursor was handed out on are watched, at most `max` of them:
+ * plugin's own edits). Only pages a cursor was handed out on, or a first read is walking now, are
+ * watched, at most `max` of them:
  * a page that stops being watched loses its version, so its cursors are refused. Versions come
  * from one counter seeded with the clock, so a cursor from before a plugin restart never matches.
  */
@@ -238,6 +242,39 @@ export class ReadVersions {
       this.watched.delete(oldest);
     }
     return entry.version;
+  }
+
+  /** First reads walking each page now, and pages watched only for them (no cursor yet). */
+  private readonly readers = new Map<string, number>();
+  private readonly provisional = new Set<string>();
+
+  /**
+   * Watches a page before a first read walks it, so a change during the walk is heard; returns
+   * its version. `endRead` lets the watch go again unless a cursor was handed out on the page.
+   */
+  beginRead(page: WatchablePage): number {
+    const fresh = !this.watched.has(page.id);
+    const version = this.watch(page);
+    if (fresh) this.provisional.add(page.id);
+    this.readers.set(page.id, (this.readers.get(page.id) ?? 0) + 1);
+    return version;
+  }
+
+  /** A first read ends; `cursor` says whether it handed one out (the page then stays watched). */
+  endRead(pageId: string, cursor: boolean): void {
+    const left = (this.readers.get(pageId) ?? 1) - 1;
+    if (left > 0) this.readers.set(pageId, left);
+    else this.readers.delete(pageId);
+    if (cursor) this.provisional.delete(pageId);
+    if (left > 0 || !this.provisional.delete(pageId)) return;
+    const entry = this.watched.get(pageId);
+    if (!entry) return;
+    try {
+      entry.stop();
+    } catch {
+      // Already gone with its page.
+    }
+    this.watched.delete(pageId);
   }
 
   /** A change on one page. */
@@ -486,27 +523,33 @@ export async function readFromStart<N extends PageableNode>(
   budget: number = READ_PAGE_CHARS
 ): Promise<{ whole: SerializedNode } | PagedRead> {
   const page = cursors.pageOf(root);
-  const before = page ? cursors.versions.current(page.id) : undefined;
-  const editsBefore = cursors.versions.edits;
-  const { items, next } = await walkPages(root, undefined, { budget, maxDepth }, read);
-  if (!next && items.length === 1 && !items[0].split) return { whole: items[0].node };
-  // An edit still running could change the page between this part and the next (R12).
-  if (next && cursors.versions.running > 0) return editRunningPart(tool, root.id, items);
+  // Watched before the walk, so a change made while the first part is read is heard.
+  const before = page ? cursors.versions.beginRead(page) : undefined;
   let cursor: string | undefined;
-  if (next) {
-    // A page edited during this walk hands out a cursor that is already stale: a watched page's
-    // version moved, or a relay edit finished (an unwatched page has no version to move).
-    const version = page ? cursors.versions.watch(page) : 0;
-    const changed =
-      (before !== undefined && before !== version) || cursors.versions.edits !== editsBefore;
-    cursor = encodeCursor({
-      rootId: root.id,
-      path: next,
-      version: changed ? 0 : version,
-      ...(maxDepth !== undefined ? { depth: maxDepth } : {}),
-    });
+  try {
+    const editsBefore = cursors.versions.edits;
+    const { items, next } = await walkPages(root, undefined, { budget, maxDepth }, read);
+    if (!next && items.length === 1 && !items[0].split) return { whole: items[0].node };
+    // An edit still running could change the page between this part and the next (R12).
+    if (next && cursors.versions.running > 0) return editRunningPart(tool, root.id, items);
+    if (next) {
+      // A page changed during this walk (its version moved, or a relay edit finished) would join
+      // this part to the next with a layer twice and one missing: no cursor, read again.
+      const version = page ? cursors.versions.current(page.id) : undefined;
+      if (version !== before || cursors.versions.edits !== editsBefore) {
+        throw new Error(PAGE_CHANGED_DURING_READ(tool));
+      }
+      cursor = encodeCursor({
+        rootId: root.id,
+        path: next,
+        version: version ?? 0,
+        ...(maxDepth !== undefined ? { depth: maxDepth } : {}),
+      });
+    }
+    return paged(tool, root.id, items, cursor);
+  } finally {
+    if (page) cursors.versions.endRead(page.id, cursor !== undefined);
   }
-  return paged(tool, root.id, items, cursor);
 }
 
 /** A cursor checked against the document, ready to continue. */

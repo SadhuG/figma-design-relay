@@ -16,6 +16,7 @@ beforeAll(() => {
 const { serializeNode, serializeShell } = await import("./serializer");
 const {
   CURSOR_STALE,
+  PAGE_CHANGED_DURING_READ,
   ReadVersions,
   READ_PAGE_CHARS,
   continueRead,
@@ -447,7 +448,7 @@ describe("paged reads: edges", () => {
     expect((paged as PagedRead).nodes[0]).toMatchObject({ parentId: null, split: true });
   });
 
-  test("an edit during the first walk of an unwatched page hands out a stale cursor", async () => {
+  test("a relay edit during the first walk hands out no cursor and says to restart", async () => {
     const root = bigPage();
     const env = setup(root);
     let edited = false;
@@ -456,23 +457,55 @@ describe("paged reads: edges", () => {
       serialize: async (node: FakeNode, at: { depth: number; maxDepth?: number; budget?: any }) => {
         if (!edited) {
           edited = true;
-          // A relay edit finishes while the page is still unwatched: no version moves.
           env.versions.editFinished();
         }
         return env.read.serialize(node, at);
       },
     };
-    const first = (await readFromStart(
-      "get_document",
+    await expect(
+      readFromStart("get_document", root, undefined, editing, env.cursors)
+    ).rejects.toThrow(PAGE_CHANGED_DURING_READ("get_document"));
+  });
+
+  test("a reorder during the first walk of an unwatched page hands out no cursor", async () => {
+    // The page is watched before the walk starts, so a change made by a person while the first
+    // part is serialized (nodechange) is heard, and no cursor that would join a layer twice and
+    // drop another goes out.
+    const root = bigPage();
+    const env = setup(root);
+    expect(env.versions.current(root.id)).toBeUndefined();
+    let changed = false;
+    const reordering = {
+      ...env.read,
+      serialize: async (node: FakeNode, at: { depth: number; maxDepth?: number; budget?: any }) => {
+        if (!changed) {
+          changed = true;
+          const kids = root.children!;
+          kids.push(kids.shift()!);
+          env.page.change();
+        }
+        return env.read.serialize(node, at);
+      },
+    };
+    const error = await readFromStart(
+      "get_design_context",
       root,
       undefined,
-      editing,
+      reordering,
+      env.cursors
+    ).catch((err: Error) => err);
+    expect(error).toBeInstanceOf(Error);
+    expect((error as Error).message).toBe(PAGE_CHANGED_DURING_READ("get_design_context"));
+    expect((error as Error).message).toMatch(/without a cursor/);
+    // The next read from the start, with no change under it, pages normally.
+    const again = (await readFromStart(
+      "get_design_context",
+      root,
+      undefined,
+      env.read,
       env.cursors
     )) as PagedRead;
-    expect(first.cursor).toBeDefined();
-    await expect(openCursor("get_document", first.cursor!, env.cursors)).rejects.toThrow(
-      CURSOR_STALE
-    );
+    expect(again.cursor).toBeDefined();
   });
 
   test("a page whose on() throws is still versioned: relay edits retire its cursors", async () => {
