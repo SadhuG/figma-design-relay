@@ -752,13 +752,14 @@ export class Bridge {
     }));
   }
 
-  /** Jobs now, by state, summed over the connected files: running, queued, stalled and lost. */
+  /**
+   * Jobs now, by state: running, queued, stalled and lost. Every job the relay still holds
+   * counts, connected file or not: a job lost with its file's socket is exactly one to show.
+   */
   jobCounts(): Record<"running" | "queued" | "stalled" | "lost", number> {
     const counts = { running: 0, queued: 0, stalled: 0, lost: 0 };
-    for (const entry of this.connections.values()) {
-      for (const summary of this.jobs.list(entry.fileKey)) {
-        if (summary.state in counts) counts[summary.state as keyof typeof counts] += 1;
-      }
+    for (const summary of this.jobs.list()) {
+      if (summary.state in counts) counts[summary.state as keyof typeof counts] += 1;
     }
     return counts;
   }
@@ -1041,8 +1042,8 @@ ${notice}`,
       };
       // A rejection is always the relay's own error (a plugin's answer resolves), so its tag
       // gives the kind.
-      const rejectLogged = (err: Error, kind: ErrorKind = relayKind(err)): void => {
-        finish(err.message, { errorKind: kind });
+      const rejectLogged = (err: Error, kind: ErrorKind = relayKind(err), lost?: boolean): void => {
+        finish(err.message, { errorKind: kind, ...(lost ? { lost } : {}) });
         if (!notice) return rejectCall(err);
         const withNotice = new Error(`${err.message}
 
@@ -1168,10 +1169,12 @@ ${notice}`);
       const reject = (err: Error, state?: "failed" | "lost"): void => {
         // Read before a lost job's error is reworded below.
         const kind = relayKind(err);
+        const endState = state ?? (answered ? "lost" : "failed");
+        const lost = tracked && endState === "lost";
         if (tracked) {
           // A job lost with its socket may still be cancelled by its late answer.
           if (state !== "lost") this.cancelsSent.delete(requestId);
-          this.jobs.fail(requestId, state ?? (answered ? "lost" : "failed"), err.message);
+          this.jobs.fail(requestId, endState, err.message);
           if (state === "lost") {
             err = new Error(
               `${err.message} (job ${requestId}; call get_job: it may still finish if the plugin reconnects)`
@@ -1180,11 +1183,11 @@ ${notice}`);
         }
         if (answered) {
           // A lost job is recorded as lost; its late answer, if any, is not recorded again.
-          finish.jobEnded(err.message, { errorKind: kind });
+          finish.jobEnded(err.message, { errorKind: kind, ...(lost ? { lost } : {}) });
           return;
         }
         answered = true;
-        rejectLogged(err, kind);
+        rejectLogged(err, kind, lost);
       };
 
       const request: BridgeRequest = {

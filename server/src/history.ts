@@ -41,6 +41,8 @@ export interface HistoryEntry {
   running?: boolean;
   /** The job was cancelled on request: neither a success nor a failure of the tool. */
   cancelled?: boolean;
+  /** The job ended lost: its plugin went away and the outcome is unknown. */
+  lost?: boolean;
   /** The relay version that recorded it, so a regression after an update can be traced. */
   version?: string;
 }
@@ -52,7 +54,7 @@ export interface ToolStats {
   /** Finished calls: neither duplicates nor `running` answers. */
   calls: number;
   errors: Record<ErrorKind, number>;
-  /** Over finished calls. */
+  /** Over finished calls, leaving out cancelled ones (a cancel's time says nothing about the tool). */
   medianMs: number;
   slowestMs: number;
   /** requestKey repeats answered from their first job. */
@@ -61,6 +63,8 @@ export interface ToolStats {
   answeredRunning: number;
   /** Finished calls whose job was cancelled on request. */
   cancelled: number;
+  /** Finished calls whose job ended lost (its plugin went away). */
+  lost: number;
 }
 
 export const HISTORY_MAX_BYTES = 5_000_000;
@@ -133,6 +137,7 @@ function parseLine(line: string): HistoryEntry | null {
   if (r.duplicate === true) entry.duplicate = true;
   if (r.running === true) entry.running = true;
   if (r.cancelled === true) entry.cancelled = true;
+  if (r.lost === true) entry.lost = true;
   if (typeof r.version === "string") entry.version = r.version;
   return entry;
 }
@@ -196,6 +201,7 @@ export class CallHistory {
     if (input.duplicate) entry.duplicate = true;
     if (input.running) entry.running = true;
     if (input.cancelled) entry.cancelled = true;
+    if (input.lost) entry.lost = true;
     entry.version = this.version;
     const line = `${JSON.stringify(entry)}\n`;
     const bytes = Buffer.byteLength(line);
@@ -235,6 +241,7 @@ export class CallHistory {
             duplicates: 0,
             answeredRunning: 0,
             cancelled: 0,
+            lost: 0,
           },
           durations: [],
         };
@@ -250,9 +257,10 @@ export class CallHistory {
         continue;
       }
       stats.calls += 1;
-      durations.push(entry.ms);
-      if (entry.errorKind) stats.errors[entry.errorKind] += 1;
       if (entry.cancelled) stats.cancelled += 1;
+      else durations.push(entry.ms);
+      if (entry.errorKind) stats.errors[entry.errorKind] += 1;
+      if (entry.lost) stats.lost += 1;
     }
     const out: ToolStats[] = [];
     for (const { stats, durations } of byTool.values()) {

@@ -54,6 +54,8 @@ export interface FinishHow {
   running?: boolean;
   /** The job was cancelled on request. */
   cancelled?: boolean;
+  /** The job ended lost: its plugin went away with the outcome unknown. */
+  lost?: boolean;
 }
 
 /** A call's completion callback. Only its first use counts. */
@@ -63,7 +65,7 @@ export interface CallFinish {
    * The job of a call answered `running` ended: record its outcome, timed from the call's
    * start, in the call history. Once; ignored for a call that was not answered `running`.
    */
-  jobEnded(error?: string, how?: Pick<FinishHow, "errorKind" | "cancelled">): void;
+  jobEnded(error?: string, how?: Pick<FinishHow, "errorKind" | "cancelled" | "lost">): void;
 }
 
 /** Bounded history of settled calls, excluding arguments and results. */
@@ -106,6 +108,7 @@ export class ActivityLog {
       // Untagged errors are the plugin's: its text (a user script's, even) is never read for a
       // kind. The relay tags the errors it makes itself.
       else if (error !== undefined) input.errorKind = how.errorKind ?? "plugin";
+      if (how.lost && !flag) input.lost = true;
       this.history.append(input);
     };
     const finish = ((error?: string, how: FinishHow = {}) => {

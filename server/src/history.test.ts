@@ -58,17 +58,19 @@ describe("CallHistory", () => {
       duplicates: 1,
       answeredRunning: 0,
       cancelled: 0,
+      lost: 0,
     });
     const script = stats.find((s) => s.tool === "run_script")!;
     expect(script).toEqual({
       tool: "run_script",
       calls: 2,
       errors: { timeout: 0, "not-connected": 0, plugin: 0, validation: 0 },
-      medianMs: 200_450,
+      medianMs: 400_000,
       slowestMs: 400_000,
       duplicates: 0,
       answeredRunning: 1,
       cancelled: 1,
+      lost: 0,
     });
     expect(history.lastError).toBeUndefined();
   });
@@ -154,8 +156,34 @@ describe("CallHistory", () => {
         duplicates: 1,
         answeredRunning: 0,
         cancelled: 0,
+        lost: 0,
       },
     ]);
+  });
+
+  test("lost jobs are counted per tool and stored as lost", () => {
+    const path = join(dir, "history.jsonl");
+    const history = new CallHistory(path);
+    history.append({ at: 1, tool: "run_script", ms: 50, errorKind: "not-connected", lost: true });
+    history.append({ at: 2, tool: "run_script", ms: 60, errorKind: "not-connected" });
+    expect(lines(path)[0].lost).toBe(true);
+    expect(lines(path)[1].lost).toBeUndefined();
+    expect(history.summary(0)[0]).toMatchObject({ calls: 2, lost: 1 });
+    // Read back from disk too.
+    expect(new CallHistory(path).summary(0)[0]).toMatchObject({ calls: 2, lost: 1 });
+  });
+
+  test("cancelled calls count as calls but stay out of median and slowest", () => {
+    const history = new CallHistory(join(dir, "history.jsonl"));
+    history.append({ at: 1, tool: "run_script", ms: 100 });
+    history.append({ at: 2, tool: "run_script", ms: 300 });
+    history.append({ at: 3, tool: "run_script", ms: 90_000, cancelled: true });
+    expect(history.summary(0)[0]).toMatchObject({
+      calls: 3,
+      cancelled: 1,
+      medianMs: 200,
+      slowestMs: 300,
+    });
   });
 
   test("a failing write never throws and keeps its first error", () => {

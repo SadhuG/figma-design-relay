@@ -2938,6 +2938,37 @@ describe("call history", () => {
         "running",
         "not-connected",
       ]);
+      // The closing line says the job was lost, and the file is gone: the dashboard still counts it.
+      expect(stored()[1].lost).toBe(true);
+      expect(stored()[0].lost).toBeUndefined();
+      expect(history.summary(0)[0]).toMatchObject({ calls: 1, lost: 1 });
+      expect(tracked.status().reliability.jobs.lost).toBe(1);
+    });
+  });
+
+  test("a job lost before the wait limit is recorded as lost, and status counts it", async () => {
+    const target = await plugin("target");
+    const received = nextFrame(target);
+    const result = tracked
+      .getBridge()
+      .sendWithParams("run_script", undefined, { code: "1" }, "target")
+      .catch((err: Error) => err);
+    await received;
+    const closed = new Promise<void>((resolve) => target.once("close", () => resolve()));
+    target.close();
+    await closed;
+    expect(((await result) as Error).message).toContain("Plugin disconnected");
+    expect(stored()).toMatchObject([
+      { tool: "run_script", errorKind: "not-connected", lost: true },
+    ]);
+    expect(history.summary(0)[0]).toMatchObject({ calls: 1, lost: 1 });
+    // No file is connected any more; the job is still held and still lost.
+    expect(tracked.status().files).toHaveLength(0);
+    expect(tracked.status().reliability.jobs).toEqual({
+      running: 0,
+      queued: 0,
+      stalled: 0,
+      lost: 1,
     });
   });
 
