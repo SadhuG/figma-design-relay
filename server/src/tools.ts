@@ -93,19 +93,19 @@ import { noMatchHint, pickFields } from "./fields.js";
 import { VERSION } from "./version.js";
 import { versionSummary } from "./versions.js";
 
-export const RUN_SCRIPT_DESCRIPTION = `Execute JavaScript against the Figma Plugin API inside the connected file. This is the escape hatch: anything the Plugin API can do — components, variants, instances, variables and modes, styles, boolean operations, vector edits, prototyping, per-segment text styling, arbitrary reads — is reachable here, and nowhere else in this server.
+export const RUN_SCRIPT_DESCRIPTION = `Execute JavaScript in the connected file within this plugin's restricted Plugin API scope: dynamic-page document access (synchronous lookups throw), no network (fetch and figma.createImageAsync are blocked), team libraries only on an Organization or Enterprise plan, and no rollback. Within it, this is the escape hatch for what no dedicated tool covers: components, variants, variables, styles, boolean ops, vector edits, prototyping, per-segment text styles.
 
 Prefer a dedicated tool when one exists (create_frame, set_auto_layout, get_screenshot, ...); reach for run_script when none does.
 
 RULES — violating these is the usual cause of confusing failures:
 - \`return\` is your only output channel. console.log is discarded. Always return the ids of every node you create or mutate, e.g. \`return { createdNodeIds: [...], mutatedNodeIds: [...] }\`.
 - Top-level \`await\` and \`return\` are supported. Do NOT wrap your code in an async IIFE, and do NOT call figma.closePlugin().
-- The plugin runs with \`documentAccess: "dynamic-page"\`, so the SYNCHRONOUS lookups throw. Use \`await figma.getNodeByIdAsync(id)\`, \`await instance.getMainComponentAsync()\`, \`await figma.getStyleByIdAsync(id)\`, \`await figma.variables.getVariableByIdAsync(id)\`, and \`await page.loadAsync()\` before reading a page other than the current one.
+- Lookups are async: use \`await figma.getNodeByIdAsync(id)\`, \`await instance.getMainComponentAsync()\`, \`await figma.getStyleByIdAsync(id)\`, \`await figma.variables.getVariableByIdAsync(id)\`, and \`await page.loadAsync()\` before reading a page other than the current one.
 - Colors are 0-1, not 0-255: \`{ r: 1, g: 0, b: 0 }\` is red.
 - \`fills\`/\`strokes\` are read-only arrays — clone, modify, then reassign the whole array.
 - FONTS: before editing any text (characters, appendChild, setBoundVariable), collect every font the script needs (\`getStyledTextSegments(['fontName'])\`), dedupe by \`family|style\`, and load fonts once, before any edit: \`await Promise.all(fonts.map((f) => figma.loadFontAsync(f)))\`. Or pass the \`fonts\` parameter: they load in parallel first, and a missing one stops the script with that family's styles (call list_fonts to see them). Skipping this throws "Cannot write to node with unloaded font".
 - SPEED: do not await inside a loop over many nodes. Batch the lookups first (\`await Promise.all(ids.map((id) => figma.getNodeByIdAsync(id)))\`), then edit synchronously.
-- IMAGES: figma.createImageAsync(url) is blocked. Use the create_image tool for web images.
+- IMAGES: use the create_image tool for web images.
 - Switch pages with \`await figma.setCurrentPageAsync(page)\`. The sync setter throws. The switch PERSISTS across calls and moves the user's viewport. Switch back when you are done, or read other pages with \`await page.loadAsync()\` and leave the current page alone.
 - \`await\` every promise. An unawaited \`loadFontAsync\` or \`setCurrentPageAsync\` fails silently.
 - SCRIPTS ARE NOT ATOMIC. The Plugin API has no rollback, so a script that throws halfway leaves its earlier mutations in the file. On an error, read the message, inspect the current state, and clean up before retrying — do not blindly re-run.
@@ -128,6 +128,37 @@ export interface ScreenshotSender {
     params?: Record<string, unknown>,
     fileKey?: string
   ): Promise<BridgeResponse>;
+}
+
+/**
+ * A sender for a tool that makes several requests to one file (save_screenshots). The first
+ * answer names the file that gave it, and every later request names that file, so the bridge
+ * refuses them rather than ask another file if that one disconnects. Keeps the first notice.
+ * @param send - Sends one request to the bridge, or through a follower.
+ * @param fileKey - The key the caller passed, if any.
+ */
+export function sameFileSender(
+  send: (
+    requestType: string,
+    nodeIds?: string[],
+    params?: Record<string, unknown>,
+    fileKey?: string
+  ) => Promise<BridgeResponse>,
+  fileKey?: string
+): ScreenshotSender & { readonly notice: string | undefined } {
+  let pinned = fileKey;
+  let notice: string | undefined;
+  return {
+    sendWithParams: async (requestType, nodeIds, params) => {
+      const resp = await send(requestType, nodeIds, params, pinned);
+      if (resp.fileKey) pinned = resp.fileKey;
+      notice ??= resp.notice;
+      return resp;
+    },
+    get notice() {
+      return notice;
+    },
+  };
 }
 
 interface ScreenshotExport {
@@ -464,10 +495,17 @@ export function registerTools(
         const tree = context.context?.[0];
         if (!tree) {
           return {
-            content: [textBlock("Nothing to describe — select a node in Figma, or pass nodeId.")],
+            content: appendNotice(
+              [textBlock("Nothing to describe — select a node in Figma, or pass nodeId.")],
+              lookup.notice
+            ),
             isError: true,
           };
         }
+
+        // The assets and the screenshot must come from the file that gave the tree. Naming it
+        // makes the bridge refuse them, rather than ask another file, if it disconnects.
+        const sameFile = response.fileKey ?? fileKey;
 
         const notes: string[] = [];
         const selected = context.context?.length ?? 0;
@@ -478,7 +516,7 @@ export function registerTools(
         }
 
         const assets = assetDir
-          ? await exportAssets(node, findExportableNodes(tree), assetDir, fileKey)
+          ? await exportAssets(node, findExportableNodes(tree), assetDir, sameFile)
           : [];
 
         // get_screenshot refuses page nodes, so only ask for one when the root is a scene node.
@@ -490,7 +528,7 @@ export function registerTools(
                   "get_screenshot",
                   [tree.id],
                   { format: "PNG", scale: 2, clip: true, fit: "single" },
-                  fileKey
+                  sameFile
                 )
               );
         const first = (shot?.data as { exports?: Array<{ base64: string }> } | undefined)
@@ -1153,15 +1191,14 @@ export function registerTools(
     toolInputSchemas.save_screenshots.shape,
     async ({ items, format, scale, clip, fileKey }): Promise<ToolResult> => {
       try {
-        // Create a sender bound to the specific fileKey
-        const lookup = noticeCollector();
-        const sender: ScreenshotSender = {
-          sendWithParams: async (requestType, nodeIds, params) =>
-            lookup.note(await node.sendWithParams(requestType, nodeIds, params, fileKey)),
-        };
+        const sender = sameFileSender(
+          (requestType, nodeIds, params, key) =>
+            node.sendWithParams(requestType, nodeIds, params, key),
+          fileKey
+        );
         const result = await executeSaveScreenshots(sender, items, format, scale, clip);
         return {
-          content: appendNotice([textBlock(JSON.stringify(result))], lookup.notice),
+          content: appendNotice([textBlock(JSON.stringify(result))], sender.notice),
         };
       } catch (err) {
         return {

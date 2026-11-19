@@ -14,7 +14,8 @@ Every tip carries a mark:
 ## Start of every session
 
 - **Call `list_files` first.** It shows each open file, its editor type (design, FigJam, Slides)
-  and its saved versions. _fixed in v0.12.0_
+  and the relay's version and each file's plugin version, with a warning when they differ.
+  _fixed in v0.12.0_
 - **File keys last across restarts, with limits.** The plugin saves a `relay-…` id inside the
   document, so the key survives a plugin or Figma restart, and a key copied from a figma.com link
   does not match it. A view-only file, or a second window or duplicate of a file that is already
@@ -24,9 +25,19 @@ Every tip carries a mark:
   copies that data into a duplicate, so a file whose name no longer matches the stored one is
   treated as a possible copy and gets a new key, even when the original is closed. The trade-off:
   **renaming a file gives it a new key once**, at the next plugin launch, and a key saved before
-  the rename stops working. Call `list_files` again whenever a key stops working. _fixed in this release_ for keys surviving
-  a restart. _fixed in v0.12.0_ for the common slip: an unknown or stale `fileKey` is routed to the only
-  open file, or to the one whose name matches, and the reply carries a notice saying so.
+  the rename stops working. Call `list_files` again whenever a key stops working. _fixed in this
+  release_ for keys surviving a restart.
+- **A wrong key is routed only when that is safe.** _fixed in v0.12.0_ for the common slip: an
+  unknown `fileKey`, a file name, or a figma.com key goes to the only open file, or to the one
+  whose name matches, and the reply carries a notice saying so. Two kinds of key are never
+  guessed at. A `relay-…` key the relay has never seen names a document that is not open, so the
+  call is refused and lists the connected files. The key of a file that disconnected in the last
+  hour reaches only the same document under another key, with a notice: a closed window's key
+  (the document's own, or a second window's `-w…` one) reaches another window of that document
+  still open, and a view-only file's key reaches the same file reopened (same name). A document's own `relay-…` key comes back unchanged when you relaunch
+  the plugin, so it just works again. Otherwise the call is refused and names the file to relaunch
+  the plugin in, so a call never mixes one file's answers with another's. _fixed in this release_
+  for the `relay-…` rules.
 - **Use whichever Figma server is connected this session.** The upstream bridge and this relay
   expose most of the same tool names, but not all of them: the relay adds tools and options the
   upstream server lacks (for example `process_image`, which runs on the server without Figma, and

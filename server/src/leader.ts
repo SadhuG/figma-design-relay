@@ -16,7 +16,7 @@ import {
 } from "./dashboard-http.js";
 import type { RelayStatus } from "./dashboard-http.js";
 import { validateRpc } from "./schema.js";
-import { executeSaveScreenshots } from "./tools.js";
+import { executeSaveScreenshots, sameFileSender } from "./tools.js";
 import type { ExportFormat } from "./tools.js";
 import { LOOPBACK_HOST } from "./types.js";
 import type { RPCRequest, RPCResponse } from "./types.js";
@@ -199,26 +199,12 @@ export class Leader {
         // Server-only tools such as process_image were refused by validateRpc above.
         if (rpcReq.tool === "save_screenshots") {
           const params = validatedParams ?? {};
-          // Create a sender bound to the specific fileKey
-          let notice: string | undefined;
-          const sender = {
-            sendWithParams: async (
-              requestType: string,
-              nodeIds?: string[],
-              sendParams?: Record<string, unknown>
-            ) => {
-              const resp = await this.bridge.sendWithParams(
-                requestType,
-                nodeIds,
-                sendParams,
-                fileKey,
-                agent,
-                origin
-              );
-              notice ??= resp.notice;
-              return resp;
-            },
-          };
+          // Every export after the first goes to the file that answered it (sameFileSender).
+          const sender = sameFileSender(
+            (requestType, nodeIds, sendParams, key) =>
+              this.bridge.sendWithParams(requestType, nodeIds, sendParams, key, agent, origin),
+            fileKey
+          );
           const result = await executeSaveScreenshots(
             sender,
             params.items as Parameters<typeof executeSaveScreenshots>[1],
@@ -226,6 +212,7 @@ export class Leader {
             params.scale as number | undefined,
             params.clip as boolean | undefined
           );
+          const notice = sender.notice;
           this.sendJSON(res, 200, { data: result, ...(notice ? { notice } : {}) });
           return;
         }
@@ -244,7 +231,12 @@ export class Leader {
           200,
           resp.error
             ? { error: resp.error }
-            : { data: resp.data, ...(resp.notice ? { notice: resp.notice } : {}) }
+            : {
+                data: resp.data,
+                ...(resp.notice ? { notice: resp.notice } : {}),
+                ...(resp.fileKey ? { fileKey: resp.fileKey } : {}),
+                ...(resp.fileName !== undefined ? { fileName: resp.fileName } : {}),
+              }
         );
       } catch (err) {
         this.sendJSON(res, 200, {

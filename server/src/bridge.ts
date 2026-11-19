@@ -101,6 +101,108 @@ function probeAlive(ws: WebSocket, timeoutMs: number): Promise<boolean> {
   });
 }
 
+/** How many disconnected files the bridge remembers, and for how long. */
+export const MAX_DEPARTED = 64;
+export const DEPARTED_TTL_MS = 60 * 60 * 1000;
+
+/**
+ * Files that disconnected recently, by key, with their names. A tool that makes several
+ * requests (a tree, then its assets, then a screenshot) must not have its later requests
+ * answered by another file after the first one closes; this is how the bridge tells such a
+ * key from one it has never seen.
+ */
+export interface DepartedFile {
+  fileName: string;
+  /** When its connection was opened. */
+  connectedAt: number;
+  /** When it disconnected. */
+  at: number;
+  /** As the plugin reported it; absent on older plugins. */
+  durable?: boolean;
+  keyReason?: ConnectedFile["keyReason"];
+}
+
+/** How the key a file connected under was made, as the plugin reported it. */
+export interface KeyIdentity {
+  durable?: boolean;
+  keyReason?: ConnectedFile["keyReason"];
+}
+
+export class DepartedFiles {
+  private files = new Map<string, DepartedFile>();
+
+  constructor(private now: () => number = Date.now) {}
+
+  remember(fileKey: string, fileName: string, connectedAt = 0, identity: KeyIdentity = {}): void {
+    this.files.delete(fileKey);
+    this.files.set(fileKey, {
+      fileName,
+      connectedAt,
+      at: this.now(),
+      ...(identity.durable === undefined ? {} : { durable: identity.durable }),
+      ...(identity.keyReason ? { keyReason: identity.keyReason } : {}),
+    });
+    // A Map iterates in insertion order, so the first key is the oldest.
+    while (this.files.size > MAX_DEPARTED) {
+      this.files.delete(this.files.keys().next().value!);
+    }
+  }
+
+  forget(fileKey: string): void {
+    this.files.delete(fileKey);
+  }
+
+  get(fileKey: string): DepartedFile | undefined {
+    const file = this.files.get(fileKey);
+    if (file && this.now() - file.at > DEPARTED_TTL_MS) {
+      this.files.delete(fileKey);
+      return undefined;
+    }
+    return file;
+  }
+
+  get size(): number {
+    return this.files.size;
+  }
+}
+
+/** The session suffix a second window of a document adds to its key (`<key>-w<suffix>`). */
+const WINDOW_SUFFIX = /-w[0-9a-z]+$/;
+const WINDOW_ONLY = /^-w[0-9a-z]+$/;
+
+/**
+ * The connected files that may answer for a disconnected file's key: the same document, back
+ * under another key. Always the same name, and then:
+ * - A durable key comes back unchanged when its document relaunches (an exact match, so it never
+ *   reaches here). Another key is another document, except a second window of the same document
+ *   (`<key>-w…`), which is still open.
+ * - A second window's session key (`<key>-w…`) is answered by its document: `<key>`, or another
+ *   window `<key>-w…`. These keyed cases return at most one file, `<key>` when it is connected.
+ * - Any other key (a view-only file's session key, or an older plugin that reports neither) is
+ *   answered by a same-named file that connected after it did. A same-named file that was
+ *   already open then (two "Untitled" files) is a different file.
+ */
+export function relaunchCandidates<
+  T extends { fileKey: string; fileName: string; connectedAt: number },
+>(departedKey: string, departed: DepartedFile, connected: T[]): T[] {
+  const named = connected.filter((file) => file.fileName === departed.fileName);
+  const keyed = departed.durable === true || departed.keyReason === "duplicate";
+  if (!keyed) return named.filter((file) => file.connectedAt >= departed.connectedAt);
+  const base =
+    departed.keyReason === "duplicate" ? departedKey.replace(WINDOW_SUFFIX, "") : departedKey;
+  const sameDocument = (key: string): boolean =>
+    key === base || (key.startsWith(base) && WINDOW_ONLY.test(key.slice(base.length)));
+  const windows = named.filter(
+    (file) => file.fileKey !== departedKey && sameDocument(file.fileKey)
+  );
+  // Every window shows the same document, so one answer is as good as another: the document's
+  // own key first, else the first window.
+  return windows
+    .filter((file) => file.fileKey === base)
+    .concat(windows)
+    .slice(0, 1);
+}
+
 export class Bridge {
   private wss: WebSocketServer;
   private connections = new Map<string, ConnectionEntry>();
@@ -108,6 +210,7 @@ export class Bridge {
   private counter = 0;
   private pingTimer: ReturnType<typeof setInterval> | null = null;
   private followerCount = 0;
+  private departed = new DepartedFiles();
 
   constructor(private activity: ActivityLog = new ActivityLog()) {
     this.wss = new WebSocketServer({ noServer: true });
@@ -123,7 +226,7 @@ export class Bridge {
     for (const [fileKey, entry] of this.connections) {
       if (!entry.isAlive) {
         entry.ws.terminate();
-        this.connections.delete(fileKey);
+        this.dropConnection(fileKey, entry.ws);
         console.error(`Plugin dead (no pong): ${entry.fileName} (${fileKey})`);
         continue;
       }
@@ -204,7 +307,7 @@ export class Bridge {
       void probeAlive(old.ws, REKEY_PROBE_MS).then((alive) => {
         if (!alive) {
           // The old socket is dead, whether or not the newcomer is still here to take its key.
-          if (this.connections.get(fileKey) === old) this.connections.delete(fileKey);
+          this.dropConnection(fileKey, old.ws);
           old.ws.terminate();
         }
         if (ws.readyState !== WebSocket.OPEN) return; // The newcomer gave up meanwhile.
@@ -226,6 +329,7 @@ export class Bridge {
     if (existing) {
       existing.ws.close();
     }
+    this.departed.forget(fileKey);
     this.connections.set(fileKey, {
       ws,
       fileKey,
@@ -274,9 +378,7 @@ export class Bridge {
     });
 
     ws.on("close", () => {
-      const current = this.connections.get(fileKey);
-      if (current?.ws === ws) {
-        this.connections.delete(fileKey);
+      if (this.dropConnection(fileKey, ws)) {
         console.error(`Plugin disconnected: ${fileName} (${fileKey})`);
       }
       this.rejectPendingForSocket(ws, `Plugin disconnected: ${fileName} (${fileKey})`);
@@ -284,12 +386,25 @@ export class Bridge {
 
     ws.on("error", (err) => {
       console.error("WebSocket error:", err.message);
-      const current = this.connections.get(fileKey);
-      if (current?.ws === ws) {
-        this.connections.delete(fileKey);
-      }
+      this.dropConnection(fileKey, ws);
       this.rejectPendingForSocket(ws, `Plugin connection error (${fileName}): ${err.message}`);
     });
+  }
+
+  /**
+   * Removes a file's connection when `ws` is still the one serving it, and remembers the file
+   * as disconnected. A socket that a newer connection already replaced changes nothing.
+   * @returns Whether the connection was removed.
+   */
+  private dropConnection(fileKey: string, ws: WebSocket): boolean {
+    const current = this.connections.get(fileKey);
+    if (current?.ws !== ws) return false;
+    this.connections.delete(fileKey);
+    this.departed.remember(fileKey, current.fileName, current.connectedAt, {
+      durable: current.durable,
+      keyReason: current.keyReason,
+    });
+    return true;
   }
 
   private rejectPendingForSocket(ws: WebSocket, reason: string): void {
@@ -305,8 +420,11 @@ export class Bridge {
   /**
    * Resolve which connection to use.
    * - A known fileKey selects that connection.
-   * - An unknown fileKey falls back to the only connected file, or to the one file whose
-   *   name matches (see matchFile); the notice says which file was used.
+   * - The key of a file that disconnected selects only the same document back under another
+   *   key (exactly one of relaunchCandidates); otherwise the call is refused, so a tool's later
+   *   requests are never answered by a different file than its first.
+   * - Any other unknown fileKey: a `relay-` key is refused; any other falls back to the only
+   *   connected file, or to the one file whose name matches (see matchFile), with a notice.
    * - With no fileKey, one connected file is used; several throw with a helpful message.
    */
   private resolveConnection(fileKey?: string): { entry: ConnectionEntry; notice?: string } {
@@ -314,14 +432,38 @@ export class Bridge {
       const exact = this.connections.get(fileKey);
       if (exact) return { entry: exact };
       const available = this.listConnectedFiles();
+      const listing = available.map((f) => `"${f.fileName}" (fileKey: ${f.fileKey})`).join(", ");
+      const departed = this.departed.get(fileKey);
+      if (departed) {
+        const relaunched = relaunchCandidates(fileKey, departed, [...this.connections.values()]);
+        if (relaunched.length === 1) {
+          const [entry] = relaunched;
+          return {
+            entry,
+            notice: `Note: ${JSON.stringify(departed.fileName)} (fileKey: ${fileKey}) disconnected and reconnected as fileKey ${entry.fileKey}, so this call used it. Pass fileKey "${entry.fileKey}" next time.`,
+          };
+        }
+        const which =
+          relaunched.length > 1
+            ? ` Several connected files are named ${JSON.stringify(departed.fileName)}, so the relay cannot tell which one it is; call list_files and pass the right fileKey.`
+            : "";
+        throw new Error(
+          `${JSON.stringify(departed.fileName)} (fileKey: ${fileKey}) disconnected, so this call was not sent to another file. Relaunch the relay plugin in ${JSON.stringify(departed.fileName)}, then retry.${which} ${
+            available.length > 0
+              ? `Connected files: ${listing}.`
+              : "No files are currently connected."
+          }`
+        );
+      }
+      // Never seen (or forgotten): an unknown relay- key is refused, others may fall back.
       const { file, notice, error } = matchFile(available, fileKey);
       if (error) throw new Error(error);
       const matched = file && this.connections.get(file.fileKey);
       if (matched) return { entry: matched, notice };
       const hint =
         available.length > 0
-          ? ` Connected files: ${available.map((f) => `"${f.fileName}" (fileKey: ${f.fileKey})`).join(", ")}. Call list_files and pass one of these fileKeys.`
-          : " No files are currently connected.";
+          ? ` Connected files: ${listing}. Call list_files and pass one of these fileKeys.`
+          : " No files are currently connected. Open the relay plugin in the target file and retry.";
       throw new Error(`No plugin connected for fileKey "${fileKey}".${hint}`);
     }
 
@@ -416,8 +558,10 @@ export class Bridge {
         fileKey: entry.fileKey,
         fileName: entry.fileName,
       });
-      const resolve = (resp: BridgeResponse): void => {
-        finish(resp.error);
+      const resolve = (plugin: BridgeResponse): void => {
+        finish(plugin.error);
+        // Named by the bridge, not the plugin: the file this request was actually sent to.
+        const resp = { ...plugin, fileKey: entry.fileKey, fileName: entry.fileName };
         if (!notice) return resolveCall(resp);
         // The error text survives the follower hop, so the notice rides in it too.
         resolveCall({

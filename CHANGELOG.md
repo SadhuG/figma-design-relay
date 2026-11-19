@@ -51,7 +51,9 @@ daily friction.
   when the original is closed; a second window of the same file takes a session key and writes
   nothing. Because the name is how a copy is told apart, **renaming a file gives it a new key
   once**, at the next plugin launch. An unknown `relay-…` key is refused with the connected files
-  listed.
+  listed. A file that disconnected is still never answered by another document: its own key
+  works again when it relaunches, and while it is closed only another open window of the same
+  document stands in for it.
 - Long reads and `check_layout` no longer slow down when Figma's tab is in the background.
 
 ### Fixed
@@ -77,9 +79,15 @@ quick wins.
 
 ### Changed
 
-- Each editing call is one undo step in Figma, so one Ctrl+Z removes one call's changes.
+- Each editing call is one undo step in Figma, so one Ctrl+Z removes one call's changes. This
+  holds when calls run one after another. Two editing calls that overlap in the same file (two
+  agents, or a call sent while a long script is still running) can still share one undo step or
+  split one in two; release 0.14.0 makes such calls take turns. A call the editor refuses never
+  touches the undo history.
 - A stale `fileKey`, or a file's name, still finds the file when only one matches; the answer
-  says which file was used.
+  says which file was used. The key of a file that just disconnected is the exception: it
+  reaches only that file reopened under a new key, and is otherwise refused with the file to
+  relaunch the plugin in, so a call that makes several requests never mixes two files.
 - Image uploads retry twice on Figma's "Unable to establish connection" blips, and report the
   retries.
 - A timed-out call says the script may still be running in Figma and to inspect before retrying.

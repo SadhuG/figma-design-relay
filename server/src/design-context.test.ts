@@ -1,6 +1,66 @@
 import { describe, expect, test } from "bun:test";
-import { composeDesignContext } from "./tools.js";
+import { composeDesignContext, registerTools } from "./tools.js";
 import type { SerializedNode } from "./codegen/tokens.js";
+import type { BridgeResponse } from "./types.js";
+
+type Send = (
+  type: string,
+  nodeIds?: string[],
+  params?: Record<string, unknown>,
+  fileKey?: string
+) => Promise<BridgeResponse>;
+
+/** The registered get_design_context handler, over a fake node that answers with `send`. */
+function designContextTool(send: Send) {
+  const handlers = new Map<string, (...args: any[]) => Promise<any>>();
+  registerTools(
+    { tool: (name: string, ...args: any[]) => handlers.set(name, args.at(-1)) } as any,
+    { sendWithParams: send, listConnectedFiles: () => [] } as any,
+    0
+  );
+  return handlers.get("get_design_context")!;
+}
+
+describe("get_design_context's file lookup", () => {
+  const notice = 'Note: "stale" is not a connected fileKey, so this call used "Brand Kit".';
+
+  test("'Nothing to describe' still says which file the relay used", async () => {
+    const tool = designContextTool(async (type) => ({
+      type,
+      requestId: "r",
+      data: { context: [] },
+      fileKey: "k-brand",
+      fileName: "Brand Kit",
+      notice,
+    }));
+    const result = await tool({ fileKey: "stale" });
+    expect(result.isError).toBe(true);
+    const text = result.content.map((block: { text?: string }) => block.text ?? "").join("\n");
+    expect(text).toContain("Nothing to describe");
+    expect(text).toContain(notice);
+  });
+
+  // The tree, assets and screenshot must come from one file: once the first request has
+  // resolved the key, the later ones name that file, so the bridge refuses them if it closes.
+  test("later requests go to the file that answered the first", async () => {
+    const keys: Array<[string, string | undefined]> = [];
+    const tool = designContextTool(async (type, _ids, _params, fileKey) => {
+      keys.push([type, fileKey]);
+      return {
+        type,
+        requestId: "r",
+        data: type === "get_design_context" ? { context: [{ ...tree }] } : { exports: [] },
+        fileKey: "k-brand",
+        fileName: "Brand Kit",
+      };
+    });
+    await tool({ fileKey: "stale" });
+    expect(keys).toEqual([
+      ["get_design_context", "stale"],
+      ["get_screenshot", "k-brand"],
+    ]);
+  });
+});
 
 const tree = {
   id: "1:1",

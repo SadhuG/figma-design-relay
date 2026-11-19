@@ -129,3 +129,42 @@ Slides creations explicitly appended each new frame to current slide 1:42. Scree
 Conclusion: Slides provides one undo step per tested run_script call when Undo is invoked through the menu. The earlier ignored/delayed keyboard shortcuts do not reproduce through this route; these results support the prior focus/test-artifact explanation without proving where the shortcuts were consumed.
 
 Finish: restored stable Figma Design Relay via Quick actions in Slides and Screen. Stable list_files on 1994 confirmed all four scratch files connected (Screen and DS: figma, first Untitled: slides, second Untitled: figjam). Stopped held leader PID 9324. No source/config edits, no Figma restart or close, no other tabs touched, no accidental document content, and no detected user-input interference. Only this record is committed; no push.
+
+## Ship recheck at 2bcd058 (0.12.0), 2026-11-20
+
+- **Candidate:** `feat/relay-quick-wins` at `2bcd058` (version bump, docs, and `ec2972e`'s panel
+  change since the last recheck). Plugin build `code.js` SHA-256 `694e00bd…` (identical to the
+  checked `13eed11` build), `index.html` `62f782a3…` (the panel without the long-script tip).
+- **Setup:** leader on 127.0.0.1:1996 held by `hold-leader.mjs`; "Figma Design Relay (Dev:
+  quick-wins, port 1996)" launched in the scratch file Screen by a GPT-6.2-Sol computer-use agent;
+  calls through `call.mjs` / `probe.mjs` as followers.
+- **Panel:** opened first time, no environment error. It reads File `Screen`, Selection `Nothing
+selected`, Relay `ws://localhost:1996`, Theme `Dark · Figma`, chip `Live on port 1996`, badge
+  `Dev: quick-wins`, and no long-script tip. PASS.
+- **`list_files`:** `pluginVersion: "0.12.0"`, `build: "dev:quick-wins:1996"`, and a second block
+  `Relay server v0.12.0` with no warnings. PASS.
+- **Error hint through a follower:** `text.paddingTop = 1` answered `object is not extensible` plus
+  "Next step: That property does not exist on this layer type; check node.type (text has no
+  padding)." The probe's layer was removed. PASS.
+- Dev Mode stays under the user's exception (no Dev Mode seat).
+
+## Recheck after the review fixes at f6b463f, 2026-11-20
+
+- **Candidate:** `feat/relay-quick-wins` at `f6b463f` (review round 1 fixes). Plugin build
+  `code.js` SHA-256 `e9464dd5…`, `index.html` `62f782a3…`. Leader on 127.0.0.1:1996 held by
+  `hold-leader.mjs`; calls through `call.mjs` as followers. "Figma Design Relay (Dev: quick-wins,
+  port 1996)" launched and relaunched in the scratch Slides file "Untitled" by a GPT-6.2-Sol
+  computer-use agent.
+- **A disconnected file's key is refused, not rerouted:** the plugin connected as
+  `unsaved-mwo6hvd1-4dyiu3id` (`run_script` read `Untitled / slides`), then closed itself from a
+  script. `get_selection` with that key answered `isError: true`: "\"Untitled\" (fileKey:
+  unsaved-mwo6hvd1-4dyiu3id) disconnected, so this call was not sent to another file. Relaunch the
+  relay plugin in \"Untitled\", then retry. No files are currently connected." PASS.
+- **The relaunched file is found under its old key:** after the relaunch the plugin connected as
+  `unsaved-mwo6jx8f-567us3sv`. `get_selection` with the old key returned the slide's selection with
+  the notice "\"Untitled\" (fileKey: unsaved-mwo6hvd1-4dyiu3id) disconnected and reconnected as
+  fileKey unsaved-mwo6jx8f-567us3sv, so this call used it. Pass fileKey
+  \"unsaved-mwo6jx8f-567us3sv\" next time." `list_files` showed `pluginVersion: "0.12.0"`. PASS.
+- **Versions across builds:** the stable plugin (0.11.1) dials only 1994, which belongs to the
+  user's own running relay, so the mixed-version case is shown with this 0.12.0 plugin against
+  the 0.13.0 relay (release 0.13.0's live check, case 20).

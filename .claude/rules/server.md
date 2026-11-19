@@ -52,6 +52,18 @@ Adding a tool? Use the `add-mcp-tool` skill — it is a checklist across both pa
   (`pickFigmaFileKey`) and lets the caller pass the key from the file's URL, as
   `add_code_connect_map`'s `figmaFileKey` does.
 - The bridge times out a request after **180 seconds** (`src/bridge.ts`).
+- **The bridge's file lookup forgives unknown keys, not departed or `relay-` ones.** An unknown
+  `fileKey` goes to the only connected file or the one whose name matches (`matchFile`), with a
+  notice, except an unknown `relay-…` key, which is refused with the connected files listed. The
+  key of a file that disconnected (`DepartedFiles`: last 64, one hour) goes only to the same
+  document back under another key (`relaunchCandidates`, same name): a durable key only to its
+  document's second window (`<key>-w…`), since a relaunch keeps the key itself; a second window's
+  key to `<key>` or another `<key>-w…`; any other key (view-only, older plugin) to the one file
+  with its name connected since. Otherwise it is refused, naming the file. Every bridge response carries the
+  `fileKey`/`fileName` that answered, across `/rpc` too. A tool that makes several requests pins
+  the later ones to that key (`sameFileSender`, `get_design_context`), and labels results with it
+  (search). Never re-resolve a key client-side with `matchFile` before sending: only the bridge
+  knows which keys departed.
 - **The dashboard is read-only and same-origin.** `GET /` and `/api/status` (`src/dashboard-http.ts`)
   refuse any `Host` but `127.0.0.1:<port>`/`localhost:<port>` (DNS rebinding), the API refuses
   foreign `Origin` and cross-site `Sec-Fetch-Site`, and every reply carries a strict CSP. Never add

@@ -1,5 +1,5 @@
 import type { BridgeResponse, ConnectedFile } from "../types.js";
-import { mergeSearchResults, type MergedSearchResult } from "./merge.js";
+import { mergeSearchResults, type FileOutcome, type MergedSearchResult } from "./merge.js";
 import { selectSearchFiles } from "./select-files.js";
 
 /** The two pieces of I/O a search needs, so the fan-out is testable without a relay. */
@@ -26,26 +26,48 @@ export const searchAcrossFiles = async (
     );
   }
 
-  const { selected, skipped, notice } = selectSearchFiles(await io.listFiles(), args);
+  // fileKey searches exactly the file the relay resolves it to, whatever its editor. The key
+  // goes to the bridge as given: only the bridge knows a disconnected file's key from one it has
+  // never seen, and it refuses the first rather than answer from another file.
+  const { selected, skipped } =
+    args.fileKey !== undefined
+      ? { selected: [{ fileKey: args.fileKey, fileName: args.fileKey }], skipped: [] }
+      : selectSearchFiles(await io.listFiles(), { files: args.files });
   // Exactly what a single-file search sends today, so the plugin needs no change.
   const params = { query: args.query, limit: args.limit, allPages: args.allPages };
   const settled = await Promise.allSettled(selected.map((file) => io.send(params, file.fileKey)));
 
-  const outcomes = selected.map((file, index) => {
+  const notices: string[] = [];
+  const outcomes: FileOutcome[] = selected.map((file, index) => {
     const outcome = settled[index];
     if (outcome.status === "rejected") {
       const reason: unknown = outcome.reason;
       return { file, error: reason instanceof Error ? reason.message : String(reason) };
     }
-    if (outcome.value.error) return { file, error: outcome.value.error };
-    return { file, result: outcome.value.data };
+    const response = outcome.value;
+    if (response.notice && !notices.includes(response.notice)) notices.push(response.notice);
+    // Labelled with the file that answered: the bridge may have used another key for this one.
+    const answered = response.fileKey
+      ? { fileKey: response.fileKey, fileName: response.fileName ?? file.fileName }
+      : file;
+    if (response.error) return { file: answered, error: response.error };
+    return { file: answered, result: response.data };
   });
+  const notice = notices.length > 0 ? notices.join("\n") : undefined;
 
-  const merged = mergeSearchResults({
-    outcomes,
-    skipped,
-    limit: args.limit,
-    allPages: args.allPages,
-  });
+  let merged: MergedSearchResult;
+  try {
+    merged = mergeSearchResults({
+      outcomes,
+      skipped,
+      limit: args.limit,
+      allPages: args.allPages,
+    });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    // A failed search still says which file the relay used for a key that was not connected.
+    if (!notice || message.includes(notice)) throw err;
+    throw new Error(`${message}\n\n${notice}`, { cause: err });
+  }
   return notice ? { ...merged, notice } : merged;
 };

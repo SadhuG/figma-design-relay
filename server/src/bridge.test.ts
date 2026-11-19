@@ -1,7 +1,16 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { Leader } from "./leader.js";
 import { Node } from "./node.js";
-import { REQUEST_TIMEOUT_MS, connectionDecision, matchFile, timeoutMessage } from "./bridge.js";
+import {
+  DEPARTED_TTL_MS,
+  DepartedFiles,
+  MAX_DEPARTED,
+  REQUEST_TIMEOUT_MS,
+  connectionDecision,
+  matchFile,
+  relaunchCandidates,
+  timeoutMessage,
+} from "./bridge.js";
 import { Follower } from "./follower.js";
 import net from "node:net";
 import { WebSocket } from "ws";
@@ -219,7 +228,8 @@ describe("the calling agent's name", () => {
     const plugin = await connect("target");
     const received = nextRequest(plugin);
     const res = await rpc({ tool: "get_selection", fileKey: "target", agent: "cursor-vscode" });
-    expect(await res.json()).toEqual({ data: "ok" });
+    // The leader names the file that answered, so a follower can label and pin by it.
+    expect(await res.json()).toEqual({ data: "ok", fileKey: "target", fileName: "Unknown" });
     expect((await received).agent).toBe("cursor-vscode");
     expect(leader.getBridge().getActivity().recent()[0]).toMatchObject({
       origin: { kind: "follower", instance: null },
@@ -231,7 +241,7 @@ describe("the calling agent's name", () => {
     const plugin = await connect("target");
     const received = nextRequest(plugin);
     const res = await rpc({ tool: "get_selection", fileKey: "target", agent: { evil: true } });
-    expect(await res.json()).toEqual({ data: "ok" });
+    expect((await res.json()).data).toBe("ok");
     expect("agent" in (await received)).toBe(false);
   });
 
@@ -264,7 +274,7 @@ describe("the calling agent's name", () => {
     const plugin = await connect("target");
     const received = nextRequest(plugin);
     const res = await rpc({ tool: "get_selection", fileKey: "target" });
-    expect(await res.json()).toEqual({ data: "ok" });
+    expect((await res.json()).data).toBe("ok");
     expect("agent" in (await received)).toBe(false);
   });
 
@@ -551,6 +561,109 @@ describe("forgiving file lookup", () => {
     expect((err as Error).message).toContain("Solo File");
   });
 
+  /** Close a plugin socket and wait until the bridge has dropped its file. */
+  async function disconnect(socket: WebSocket, fileKey: string): Promise<void> {
+    socket.close();
+    const bridge = leader.getBridge();
+    for (let i = 0; i < 200; i++) {
+      if (!bridge.listConnectedFiles().some((file) => file.fileKey === fileKey)) return;
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    throw new Error(`${fileKey} never disconnected`);
+  }
+
+  test("a disconnected file's key is refused, never sent to another file", async () => {
+    const brand = await connectNamed("k-brand", "Brand Kit");
+    await disconnect(brand, "k-brand");
+    const website = await connectNamed("k-web", "Website");
+    let received = false;
+    website.on("message", () => {
+      received = true;
+    });
+    const err = await leader
+      .getBridge()
+      .send("get_node", ["1:1"], "k-brand")
+      .catch((e: Error) => e);
+    expect(err).toBeInstanceOf(Error);
+    const message = (err as Error).message;
+    expect(message).toContain('"Brand Kit" (fileKey: k-brand) disconnected');
+    expect(message).toContain("Relaunch the relay plugin in");
+    expect(message).toContain('"Website" (fileKey: k-web)');
+    expect(received).toBe(false);
+  });
+
+  test("the same file relaunched under a new key gets the call, with a notice", async () => {
+    const before = await connectNamed("k-brand", "Brand Kit");
+    await disconnect(before, "k-brand");
+    const after = await connectNamed("k-brand-2", "Brand Kit");
+    await connectNamed("k-web", "Website");
+    answerOnce(after, { ok: true });
+    const resp = await leader.getBridge().send("get_node", ["1:1"], "k-brand");
+    expect(resp.data).toEqual({ ok: true });
+    expect(resp.fileKey).toBe("k-brand-2");
+    expect(resp.fileName).toBe("Brand Kit");
+    expect(resp.notice).toContain("k-brand-2");
+    expect(resp.notice).toContain("reconnected");
+  });
+
+  test("every answer names the file that gave it", async () => {
+    const only = await connectNamed("only", "Solo File");
+    answerOnce(only, 1);
+    const resp = await leader.getBridge().send("get_node", ["1:1"], "stale-key");
+    expect(resp.fileKey).toBe("only");
+    expect(resp.fileName).toBe("Solo File");
+  });
+
+  test("through a follower: a disconnected file is refused and a relaunch is named", async () => {
+    const before = await connectNamed("k-brand", "Brand Kit");
+    await disconnect(before, "k-brand");
+    const other = await connectNamed("k-web", "Website");
+    const follower = new Follower(`http://127.0.0.1:${leader.address()!.port}`);
+    const refused = await follower.send("get_node", ["1:1"], "k-brand").catch((e: Error) => e);
+    expect((refused as Error).message).toContain('"Brand Kit" (fileKey: k-brand) disconnected');
+
+    await disconnect(other, "k-web");
+    const after = await connectNamed("k-brand-2", "Brand Kit");
+    answerOnce(after, { ok: true });
+    const resp = await follower.send("get_node", ["1:1"], "k-brand");
+    expect(resp.data).toEqual({ ok: true });
+    expect(resp.fileKey).toBe("k-brand-2");
+    expect(resp.fileName).toBe("Brand Kit");
+    expect(resp.notice).toContain("k-brand-2");
+  });
+
+  test("a same-named file that was already open is a different file, so it is refused", async () => {
+    const other = await connectNamed("k-other", "Untitled");
+    answerOnce(other, "wrong file");
+    // Connected strictly later, so the two connection times differ.
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    const first = await connectNamed("k-first", "Untitled");
+    await disconnect(first, "k-first");
+    const err = await leader
+      .getBridge()
+      .send("get_node", ["1:1"], "k-first")
+      .catch((e: Error) => e);
+    expect((err as Error).message).toContain('"Untitled" (fileKey: k-first) disconnected');
+  });
+
+  test("a reconnect under the same key forgets the disconnect", async () => {
+    const first = await connectNamed("k-brand", "Brand Kit");
+    await disconnect(first, "k-brand");
+    const again = await connectNamed("k-brand", "Brand Kit");
+    answerOnce(again, 1);
+    const resp = await leader.getBridge().send("get_node", ["1:1"], "k-brand");
+    expect(resp.notice).toBeUndefined();
+  });
+
+  test("an explicit key with no file connected says what to do", async () => {
+    const err = await leader
+      .getBridge()
+      .send("get_node", ["1:1"], "k-any")
+      .catch((e: Error) => e);
+    expect((err as Error).message).toContain("No files are currently connected");
+    expect((err as Error).message).toContain("Open the relay plugin in the target file and retry");
+  });
+
   test("the bridge keeps the listing error for two files and names a next step", async () => {
     await connectNamed("k1", "Brand Kit");
     await connectNamed("k2", "Website");
@@ -561,6 +674,174 @@ describe("forgiving file lookup", () => {
     expect((err as Error).message).toContain('No plugin connected for fileKey "nope"');
     expect((err as Error).message).toContain('"Brand Kit" (fileKey: k1)');
     expect((err as Error).message).toContain("list_files");
+  });
+});
+
+describe("DepartedFiles", () => {
+  test("remembers a disconnected file's name until it reconnects", () => {
+    const departed = new DepartedFiles(() => 0);
+    departed.remember("k1", "Brand Kit", 0);
+    expect(departed.get("k1")).toEqual({ fileName: "Brand Kit", connectedAt: 0, at: 0 });
+    departed.forget("k1");
+    expect(departed.get("k1")).toBeUndefined();
+  });
+
+  test("forgets a file after an hour", () => {
+    let now = 0;
+    const departed = new DepartedFiles(() => now);
+    departed.remember("k1", "Brand Kit");
+    now = DEPARTED_TTL_MS;
+    expect(departed.get("k1")).toBeDefined();
+    now = DEPARTED_TTL_MS + 1;
+    expect(departed.get("k1")).toBeUndefined();
+  });
+
+  test(`keeps only the last ${MAX_DEPARTED} files`, () => {
+    const departed = new DepartedFiles(() => 0);
+    for (let i = 0; i <= MAX_DEPARTED; i++) departed.remember(`k${i}`, `File ${i}`);
+    expect(departed.size).toBe(MAX_DEPARTED);
+    expect(departed.get("k0")).toBeUndefined();
+    expect(departed.get(`k${MAX_DEPARTED}`)).toBeDefined();
+  });
+
+  test("keeps how the key was made", () => {
+    const departed = new DepartedFiles(() => 0);
+    departed.remember("relay-a-w1x2y", "Brand Kit", 5, { durable: false, keyReason: "duplicate" });
+    expect(departed.get("relay-a-w1x2y")).toEqual({
+      fileName: "Brand Kit",
+      connectedAt: 5,
+      at: 0,
+      durable: false,
+      keyReason: "duplicate",
+    });
+  });
+});
+
+describe("relaunchCandidates", () => {
+  const gone = (fields: Partial<Parameters<typeof relaunchCandidates>[1]> = {}) => ({
+    fileName: "Brand Kit",
+    connectedAt: 10,
+    at: 20,
+    ...fields,
+  });
+  const file = (fileKey: string, connectedAt = 30, fileName = "Brand Kit") => ({
+    fileKey,
+    fileName,
+    connectedAt,
+  });
+
+  test("a key of unknown make: one same-named file connected after it", () => {
+    const later = file("k-2", 30);
+    const earlier = file("k-0", 5);
+    expect(relaunchCandidates("k-1", gone(), [earlier, later, file("x", 30, "Website")])).toEqual([
+      later,
+    ]);
+  });
+
+  test("a view-only file's session key keeps the same-name rule", () => {
+    const later = file("relay-new-key", 30);
+    expect(
+      relaunchCandidates("relay-old-key", gone({ durable: false, keyReason: "readonly" }), [later])
+    ).toEqual([later]);
+  });
+
+  test("a durable key is never answered by another document of the same name", () => {
+    expect(
+      relaunchCandidates("relay-a-1", gone({ durable: true }), [file("relay-b-2", 30)])
+    ).toEqual([]);
+  });
+
+  test("a durable key is answered by its document's second window, whenever that opened", () => {
+    const window = file("relay-a-1-wq7z0", 5);
+    expect(
+      relaunchCandidates("relay-a-1", gone({ durable: true }), [file("relay-b-2"), window])
+    ).toEqual([window]);
+  });
+
+  test("a second window's key is answered by its document, the document's own key first", () => {
+    const original = file("relay-a-1", 1);
+    const other = file("relay-a-1-wbbbb");
+    const departed = gone({ durable: false, keyReason: "duplicate" });
+    expect(relaunchCandidates("relay-a-1-waaaa", departed, [other, original])).toEqual([original]);
+    expect(relaunchCandidates("relay-a-1-waaaa", departed, [other])).toEqual([other]);
+    expect(relaunchCandidates("relay-a-1-waaaa", departed, [file("relay-a-12")])).toEqual([]);
+  });
+
+  test("a renamed document is never a candidate", () => {
+    expect(
+      relaunchCandidates("relay-a-1", gone({ durable: true }), [
+        file("relay-a-1-wq7z0", 30, "Renamed"),
+      ])
+    ).toEqual([]);
+  });
+});
+
+describe("departed files with relay keys", () => {
+  async function drop(socket: WebSocket, fileKey: string): Promise<void> {
+    socket.close();
+    const bridge = leader.getBridge();
+    for (let i = 0; i < 200; i++) {
+      if (!bridge.listConnectedFiles().some((file) => file.fileKey === fileKey)) return;
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    throw new Error(`${fileKey} never disconnected`);
+  }
+  function answerOnce(socket: WebSocket, data: unknown): void {
+    socket.once("message", (raw) => {
+      const request = JSON.parse(raw.toString());
+      socket.send(JSON.stringify({ ...request, data }));
+    });
+  }
+
+  test("a departed durable key is refused by name, not sent to a same-named document", async () => {
+    const first = await connectWith("fileKey=relay-a-1&fileName=Kit&session=s1&durable=1");
+    await drop(first, "relay-a-1");
+    const copy = await connectWith("fileKey=relay-b-2&fileName=Kit&session=s2&durable=1");
+    let received = false;
+    copy.on("message", () => {
+      received = true;
+    });
+    const err = await leader
+      .getBridge()
+      .send("get_node", ["1:1"], "relay-a-1")
+      .catch((e: Error) => e);
+    expect((err as Error).message).toContain('"Kit" (fileKey: relay-a-1) disconnected');
+    expect((err as Error).message).toContain("Relaunch the relay plugin in");
+    expect(received).toBe(false);
+  });
+
+  test("a departed durable key coming back under the same key just works", async () => {
+    const first = await connectWith("fileKey=relay-a-1&fileName=Kit&session=s1&durable=1");
+    await drop(first, "relay-a-1");
+    const again = await connectWith("fileKey=relay-a-1&fileName=Kit&session=s2&durable=1");
+    answerOnce(again, 1);
+    const resp = await leader.getBridge().send("get_node", ["1:1"], "relay-a-1");
+    expect(resp.data).toBe(1);
+    expect(resp.notice).toBeUndefined();
+  });
+
+  test("a closed second window's key goes to the document's first window, with a notice", async () => {
+    const original = await connectWith("fileKey=relay-a-1&fileName=Kit&session=s1&durable=1");
+    const second = await connectWith(
+      "fileKey=relay-a-1-wq7z0&fileName=Kit&session=s2&durable=0&keyReason=duplicate"
+    );
+    await drop(second, "relay-a-1-wq7z0");
+    answerOnce(original, "first window");
+    const resp = await leader.getBridge().send("get_node", ["1:1"], "relay-a-1-wq7z0");
+    expect(resp.data).toBe("first window");
+    expect(resp.fileKey).toBe("relay-a-1");
+    expect(resp.notice).toContain("reconnected");
+  });
+
+  test("a relay- key the bridge never saw stays refused", async () => {
+    const first = await connectWith("fileKey=relay-a-1&fileName=Kit&session=s1&durable=1");
+    await drop(first, "relay-a-1");
+    await connectWith("fileKey=relay-b-2&fileName=Website&session=s2&durable=1");
+    const err = await leader
+      .getBridge()
+      .send("get_node", ["1:1"], "relay-never-seen")
+      .catch((e: Error) => e);
+    expect((err as Error).message).toContain("That file is not open in Figma");
   });
 });
 

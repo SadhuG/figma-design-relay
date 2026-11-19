@@ -98,7 +98,10 @@ const failureReason = (error: string): string => {
       `files naming fewer files, if the search was heavy.`
     );
   }
-  if (RECONNECT.test(error)) return `${error} Run the plugin in that file again, then retry.`;
+  // The bridge's refusals already name the next step; don't add a second one.
+  if (RECONNECT.test(error) && !/then retry/i.test(error)) {
+    return `${error} Run the plugin in that file again, then retry.`;
+  }
   return error;
 };
 

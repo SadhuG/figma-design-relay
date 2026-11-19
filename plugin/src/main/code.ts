@@ -2,6 +2,7 @@ import { getLayoutTree } from "./layout-tree";
 import { CHECKPOINTS_PER_NODE, serializeNode, type SerializeOptions } from "./serializer";
 import { countNodes, progressReporter, type Countable } from "./read-progress";
 import { addLayersToFrame } from "../html-figma/figma";
+import { partialImportWarning, type RetryTally } from "../html-figma/figma/images";
 import { runScript } from "./script-runner";
 import { FontCatalogue, listFonts, runScriptWithFonts } from "./fonts";
 import {
@@ -1792,7 +1793,7 @@ const handleRequest = async (request: ServerRequest): Promise<PluginResponse> =>
         // html-figma renderer: walks the tree, creates frames/text/rects/SVG
         // vectors, matches installed fonts (including weights carried by the
         // serialization), and resolves image fills.
-        const tally = { imageRetries: 0 };
+        const tally: RetryTally = { imageRetries: 0 };
         await addLayersToFrame(
           [root as never],
           wrapper,
@@ -1818,7 +1819,12 @@ const handleRequest = async (request: ServerRequest): Promise<PluginResponse> =>
             ...(tally.imageRetries > 0 ? { imageRetries: tally.imageRetries } : {}),
             ...(layerCount < expectedLayerCount
               ? {
-                  warning: `Partial import: ${expectedLayerCount - layerCount} of ${expectedLayerCount} layers failed to render (see the plugin console for per-layer errors). Delete node ${wrapper.id} and retry if completeness matters.`,
+                  warning: partialImportWarning(
+                    expectedLayerCount - layerCount,
+                    expectedLayerCount,
+                    wrapper.id,
+                    tally
+                  ),
                 }
               : {}),
           },
@@ -2757,6 +2763,7 @@ figma.ui.onmessage = async (message) => {
     const request = message.payload as ServerRequest;
     const response = await withUndoStep(
       request.type,
+      figma.editorType as EditorType,
       () => handleRequest(request),
       safeCommit(figma.editorType, () => figma.commitUndo())
     );
