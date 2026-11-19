@@ -33,19 +33,19 @@ This file holds only what applies to every task. The rest loads when it is relev
 
 **Bun everywhere — never `npm` or `yarn`.**
 
-| Where     | Command                                   | Notes                                                                                                                                                           |
-| --------- | ----------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| root      | `bun install`                             | installs Husky's pre-commit hook (Prettier via lint-staged)                                                                                                     |
-| root      | `bun run format` / `bun run format:check` | Prettier 3.9.6 over everything                                                                                                                                  |
-| root      | `bun scripts/check-version.mjs`           | server + plugin versions agree and have a changelog entry                                                                                                       |
-| root      | `bun test ./scripts`                      | tests for the repo scripts (`package-release.mjs`); CI runs them                                                                                                |
-| root      | `bun scripts/package-release.mjs <dir>`   | stage the release archive's folder from both builds; refuses a dev-slot build                                                                                   |
-| root      | `bun scripts/dev-slot.mjs [name]`         | in a feature worktree: claim its dev plugin name and port (1995–2019)                                                                                           |
-| `server/` | `bun run build`                           | `tsc` → `dist/`; this is the server's type-check                                                                                                                |
-| `server/` | `bun test`                                | 459 tests (2 Windows skips): schemas, transport, file safety, SVG loader, follower round trips, codegen, assets, Code Connect, Mermaid, dashboard, relay-status |
-| `plugin/` | `bun run typecheck`                       | `tsc --noEmit`; must stay at zero errors                                                                                                                        |
-| `plugin/` | `bun run build`                           | typecheck, then two Vite passes: UI, then `main`                                                                                                                |
-| `plugin/` | `bun test`                                | 514 tests: scripts, serializer, read progress, capability table, library tools, diagrams, prototypes, layout, batches, dispatch, HTML images, panel and theme   |
+| Where     | Command                                   | Notes                                                                                                                                                                                           |
+| --------- | ----------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| root      | `bun install`                             | installs Husky's pre-commit hook (Prettier via lint-staged)                                                                                                                                     |
+| root      | `bun run format` / `bun run format:check` | Prettier 3.9.6 over everything                                                                                                                                                                  |
+| root      | `bun scripts/check-version.mjs`           | server + plugin versions agree and have a changelog entry                                                                                                                                       |
+| root      | `bun test ./scripts`                      | tests for the repo scripts (`package-release.mjs`); CI runs them                                                                                                                                |
+| root      | `bun scripts/package-release.mjs <dir>`   | stage the release archive's folder from both builds; refuses a dev-slot build                                                                                                                   |
+| root      | `bun scripts/dev-slot.mjs [name]`         | in a feature worktree: claim its dev plugin name and port (1995–2019)                                                                                                                           |
+| `server/` | `bun run build`                           | `tsc` → `dist/`; this is the server's type-check                                                                                                                                                |
+| `server/` | `bun test`                                | 503 tests (2 Windows skips): schemas, instructions, versions, transport, file safety, SVG loader, follower round trips, codegen, assets, Code Connect, Mermaid, dashboard, relay-status         |
+| `plugin/` | `bun run typecheck`                       | `tsc --noEmit`; must stay at zero errors                                                                                                                                                        |
+| `plugin/` | `bun run build`                           | typecheck, then two Vite passes: UI, then `main`                                                                                                                                                |
+| `plugin/` | `bun test`                                | 548 tests: scripts, error hints, retries, undo steps, serializer, read progress, capability table, library tools, diagrams, prototypes, layout, batches, dispatch, HTML images, panel and theme |
 
 Tests live beside the code as `*.test.ts` (excluded from both tsconfigs). CI (`.github/workflows/ci.yml`)
 runs all of the above on every push to every branch.
@@ -65,6 +65,8 @@ server/src/
   schema.ts     Zod input schemas + the RPC validation layer
   tools.ts      all 64 MCP tool registrations
   content.ts    typed MCP content blocks (text + image) for tool results
+  instructions.ts RELAY_INSTRUCTIONS, the rules sent to every agent on connect
+  versions.ts   list_files' relay and plugin version warnings
   assets.ts     writes exported design assets inside the working directory
   workspace-path.ts shared filesystem containment checks for file tools and assets
   svg.ts        create_svg's source loader: inline markup or one bounded, contained file read
@@ -98,6 +100,9 @@ plugin/src/
   main/text-target.ts       TEXT or FigJam label target for the text tools
   main/library.ts           whoami, get_libraries, import_library_asset, search_design_system
   main/permissions.ts       permission and plan refusals → actionable errors
+  main/error-hints.ts       "Next step:" hints appended to common Figma errors
+  main/undo.ts              isEditingRequest; one undo step per editing call
+  main/retry.ts             retries image uploads on Figma's connection blips
   main/search.ts            search_design_system's matcher and ranker
   main/panel-size.ts        the window's width and heights: 121 open (145 in a dev build), 36 collapsed
   theme-override.ts         a dev build's stored theme override, shared by main and ui
