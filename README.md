@@ -400,6 +400,7 @@ Figma-Design-Relay/
 │                 # dev-slot.ts: the slot rules the build uses
 └── server/       # MCP server (TypeScript/Node.js)
     ├── dashboard/ # Read-only status page: HTML, CSS, polling and tested render functions
+    ├── html-to-figma/ # The relay's patched copy of html-figma's browser serializer
     └── src/
         ├── index.ts      # Entry point
         ├── port.ts       # Startup port: env, else the worktree's dev slot, else 1994
@@ -417,7 +418,9 @@ Figma-Design-Relay/
         ├── svg.ts        # create_svg's bounded, workspace-contained source loader
         ├── workspace-path.ts # Shared filesystem containment checks
         ├── image-fetch.ts # DNS-pinned remote image downloads and address checks
-        ├── image-*.ts    # Image tools on the server: sizes, maths, jSquash codecs, helper processes
+        ├── image-*.ts    # Image tools on the server: sizes, maths, jSquash codecs, helper processes,
+        │                 # create_image's upload-once cache and shrinking
+        ├── html-*.ts     # HTML import: loads its images, builds the skipped-CSS report
         ├── fields.ts     # The opt-in `fields` filter for JSON reads
         ├── screenshot-result.ts # Screenshots as fitted image blocks and tiles
         ├── content.ts    # Text and image blocks for tool results
