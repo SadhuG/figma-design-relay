@@ -550,7 +550,7 @@ export function registerTools(
 
   server.tool(
     "get_screenshot",
-    "Returns images of the selected nodes or specific nodes by ID, sized to fit (about 2,000 px and 1.5 MB each); tall frames come back as tiles, and raw: true returns the old base64 JSON. When multiple files are connected, specify fileKey.",
+    "Returns images of the selected nodes or specific nodes by ID, sized to fit (about 2,000 px and 1.5 MB each), instead of the base64 JSON text it returned before 0.13.0: a client that parses that JSON must pass raw: true to keep getting it. Tall frames come back as tiles, and an image still over the limit is saved as a file with a shrunk preview. When multiple files are connected, specify fileKey.",
     toolInputSchemas.get_screenshot.shape,
     async ({ nodeIds, format, scale, clip, raw, fileKey }): Promise<ToolResult> => {
       const params: Record<string, unknown> = {};
@@ -1454,7 +1454,7 @@ export function registerTools(
 
   server.tool(
     "add_code_connect_map",
-    "Write a Code Connect mapping between a Figma component and a component in this workspace. This writes a local *.figma.tsx FILE — it publishes nothing to Figma, unlike Figma's own server; commit the file to share the mapping. Creates the file or extends an existing one, and refuses a node that is already mapped anywhere in the workspace. Props are stubbed as figma.string(...) for you to refine. The file must live inside the MCP server working directory. Needs the plugin open in the file, to confirm the node is a component, and the Figma file key — pass figmaFileKey when list_files shows an relay-… key. When multiple files are connected, specify fileKey.",
+    "Writes a local *.figma.tsx file in this workspace that maps a Figma component to a code component — unlike Figma's own server it publishes nothing to Figma, so commit the file to share the mapping. Creates the file or extends an existing one, and refuses a node that is already mapped anywhere in the workspace. Props are stubbed as figma.string(...) for you to refine. The file must live inside the MCP server working directory. Needs the plugin open in the file, to confirm the node is a component, and the Figma file key — pass figmaFileKey when list_files shows a relay-… key. When multiple files are connected, specify fileKey.",
     toolInputSchemas.add_code_connect_map.shape,
     async ({
       nodeId,

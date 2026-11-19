@@ -50,3 +50,28 @@ for (const fileKey of ["relay-mhx2k3-ab12cd34", "relay-mhx2k3-ab12cd34-w1a2b"]) 
     expect(sent).toEqual([]);
   });
 }
+
+/** Every registered tool's description, by name. */
+function descriptions(): Map<string, string> {
+  const found = new Map<string, string>();
+  registerTools(
+    { tool: (name: string, description: unknown) => found.set(name, String(description)) } as any,
+    { listConnectedFiles: () => [], sendWithParams: async () => ({}) } as any,
+    0
+  );
+  return found;
+}
+
+const firstSentence = (text: string) => text.slice(0, text.indexOf(". ") + 1);
+
+test("add_code_connect_map's first sentence says it writes a local *.figma.tsx file", () => {
+  const lead = firstSentence(descriptions().get("add_code_connect_map")!);
+  expect(lead).toContain("local *.figma.tsx file");
+  expect(lead).toContain("publishes nothing to Figma");
+});
+
+test("get_screenshot tells a client that parses the old JSON to pass raw: true", () => {
+  const text = descriptions().get("get_screenshot")!;
+  expect(text).toContain("before 0.13.0");
+  expect(text).toContain("must pass raw: true");
+});
