@@ -175,7 +175,10 @@ const FIGMA_KEY = /^[A-Za-z0-9]{20,}$/;
  * The Figma file key a Code Connect call should use, given the `fileKey` argument and the
  * connected files. A name or stale key is resolved the way the relay resolves it (the call
  * ran in that file), so its URL carries the connected file's key, never the caller's text.
- * Undefined when no real key is known, e.g. the file only has an `unsaved-` session key.
+ * When that file reports only an `unsaved-` session key, a real key the caller passed (the
+ * part after /design/ in the file's URL) is used instead: relay routing is resolved
+ * separately, and a node id mapped in two files needs the real key to pick one.
+ * Undefined when no real key is known.
  */
 export const pickCodeConnectKey = (
   explicit: string | undefined,
@@ -187,8 +190,9 @@ export const pickCodeConnectKey = (
       files.map((file) => file.fileKey)
     );
   }
+  const callerKey = FIGMA_KEY.test(explicit) ? pickFigmaFileKey(explicit, []) : undefined;
   if (files.some((file) => file.fileKey === explicit)) return pickFigmaFileKey(explicit, []);
   const { file } = matchFile([...files], explicit);
-  if (file) return pickFigmaFileKey(file.fileKey, []);
-  return FIGMA_KEY.test(explicit) ? pickFigmaFileKey(explicit, []) : undefined;
+  if (file) return pickFigmaFileKey(file.fileKey, []) ?? callerKey;
+  return callerKey;
 };

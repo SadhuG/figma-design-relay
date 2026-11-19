@@ -198,4 +198,38 @@ describe("pickCodeConnectKey", () => {
   test("no explicit key uses the only connected file", () => {
     expect(pickCodeConnectKey(undefined, files)).toBe("AbCdEfGhIjKlMnOpQrStUv");
   });
+
+  // The plugin reports a session key, so the caller's key from the file URL is the only real
+  // one: routing goes to the unsaved file, but mapping lookups must use the caller's key.
+  test("a real key the caller passed is used when the connected file is unsaved", () => {
+    expect(pickCodeConnectKey("ZyXwVuTsRqPoNmLkJiHgFe", unsaved)).toBe("ZyXwVuTsRqPoNmLkJiHgFe");
+  });
+});
+
+describe("a node mapped in two files, with the plugin on an unsaved key", () => {
+  const key = (name: string) => name.padEnd(22, "x");
+  let twoFiles: string;
+
+  beforeAll(async () => {
+    twoFiles = await mkdtemp(path.join(tmpdir(), "cc-two-files-"));
+    await writeFile(
+      path.join(twoFiles, "Button.figma.tsx"),
+      `figma.connect(Button, "https://figma.com/design/${key("Web")}/DS?node-id=1-2");\n` +
+        `figma.connect(NativeButton, "https://figma.com/design/${key("App")}/DS?node-id=1-2");`
+    );
+  });
+
+  afterAll(async () => {
+    await rm(twoFiles, { recursive: true, force: true });
+  });
+
+  test("the caller's real key picks that file's mapping, not an ambiguous pair", async () => {
+    const index = await buildCodeConnectIndex(twoFiles);
+    const connected = [{ fileKey: "unsaved-9-9", fileName: "App" }];
+    const fileKey = pickCodeConnectKey(key("App"), connected);
+    expect(selectMappings(index, ["1:2"], fileKey)).toEqual({
+      mappings: [expect.objectContaining({ component: "NativeButton" })],
+      unmapped: [],
+    });
+  });
 });
