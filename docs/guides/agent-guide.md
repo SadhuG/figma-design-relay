@@ -214,7 +214,9 @@ A call that can outlive one MCP call (`run_script`, `import_html_layers`, `gener
 - **After about 170 s the relay answers `running` with a jobId.** The script still runs in
   Figma. Call `get_job` (with `waitMs` to wait); do not re-run. `queued` means the same: call
   `get_job`. A job ends as `done`, `failed`, `cancelled` or `lost`; `expired` is only the
-  30-minute tombstone of a finished job, not an ending.
+  30-minute tombstone of a finished job, not an ending. `search_design_system` answers a normal
+  result instead: each file still searching is listed under `jobs` with its jobId (even when it
+  is the only file), and `get_job` with that jobId has its hits.
 - **Ceilings.** A job that never reports progress fails at 15 minutes and the relay sends a
   cancel. Progress extends that, up to 60 minutes. `stalled` means no progress for 2 minutes.
 - **If your client timed out before the relay answered,** call `get_job` without a jobId to list

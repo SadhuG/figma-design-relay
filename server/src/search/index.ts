@@ -1,5 +1,5 @@
 import type { BridgeResponse, ConnectedFile } from "../types.js";
-import { mergeSearchResults, type MergedSearchResult } from "./merge.js";
+import { mergeSearchResults, type FileOutcome, type MergedSearchResult } from "./merge.js";
 import { selectSearchFiles } from "./select-files.js";
 
 /** The two pieces of I/O a search needs, so the fan-out is testable without a relay. */
@@ -43,19 +43,31 @@ export const searchAcrossFiles = async (
   };
   const settled = await Promise.allSettled(selected.map((file) => io.send(params, file.fileKey)));
 
-  const outcomes = selected.map((file, index) => {
+  const outcomes = selected.map((file, index): FileOutcome => {
     const outcome = settled[index];
     if (outcome.status === "rejected") {
       const reason: unknown = outcome.reason;
       return { file, error: reason instanceof Error ? reason.message : String(reason) };
     }
     if (outcome.value.error) return { file, error: outcome.value.error };
-    // A slow file answers `running` with a job id instead of a result; its late hits are not merged.
-    const running = outcome.value.data as { state?: unknown; jobId?: unknown } | null;
-    if (running?.state === "running" && typeof running.jobId === "string") {
+    // A slow file answers `running` (or `queued`) with a job id instead of a result; its late
+    // hits are not merged, and the result names the job so get_job can fetch them.
+    const working = outcome.value.data as {
+      state?: unknown;
+      jobId?: unknown;
+      duplicate?: unknown;
+    } | null;
+    if (
+      (working?.state === "running" || working?.state === "queued") &&
+      typeof working.jobId === "string"
+    ) {
       return {
         file,
-        error: `Search is still running as job ${running.jobId}. Call get_job with this jobId, or search fewer files.`,
+        job: {
+          jobId: working.jobId,
+          state: working.state,
+          duplicate: working.duplicate === true,
+        },
       };
     }
     return { file, result: outcome.value.data };

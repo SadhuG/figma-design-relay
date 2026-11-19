@@ -21,11 +21,22 @@ interface FileSearchResult {
   instanceError?: string;
 }
 
-/** What one file's request came back with: a plugin result, or why there is none. */
+/** A file's search that outlived the relay's wait: it goes on in Figma as this job. */
+export interface SearchJob {
+  fileKey: string;
+  fileName: string;
+  jobId: string;
+  state: "running" | "queued";
+  /** The answer came from an earlier call with the same requestKey. */
+  duplicate?: true;
+}
+
+/** What one file's request came back with: a plugin result, a job still working, or why neither. */
 export interface FileOutcome {
   file: ConnectedFile;
   result?: unknown;
   error?: string;
+  job?: { jobId: string; state: "running" | "queued"; duplicate?: boolean };
 }
 
 export interface Appearance {
@@ -44,7 +55,15 @@ export interface MergedHit extends FileHit {
 export interface MergedSearchResult {
   results: MergedHit[];
   searched: string[];
-  files: { searched: Array<{ fileKey: string; fileName: string }>; skipped: SkippedFile[] };
+  files: {
+    /** `duplicate` marks a file whose hits are an earlier call's, repeated by requestKey. */
+    searched: Array<{ fileKey: string; fileName: string; duplicate?: true }>;
+    skipped: SkippedFile[];
+  };
+  /** Files whose search is still working in Figma: get_job with each jobId has their hits. */
+  jobs?: SearchJob[];
+  /** Every file's answer came from an earlier call with the same requestKey. */
+  duplicate?: true;
   total?: number;
   libraryError?: string;
   /** A one-file search keeps the single-file field. */
@@ -120,11 +139,23 @@ export const mergeSearchResults = (input: {
   allPages?: boolean;
 }): MergedSearchResult => {
   const skipped: SkippedFile[] = [...input.skipped];
-  const answered: Array<{ file: ConnectedFile; result: FileSearchResult }> = [];
+  const answered: Array<{ file: ConnectedFile; result: FileSearchResult; duplicate: boolean }> = [];
+  const jobs: SearchJob[] = [];
 
   for (const outcome of input.outcomes) {
+    if (outcome.job) {
+      jobs.push({
+        fileKey: outcome.file.fileKey,
+        fileName: outcome.file.fileName,
+        jobId: outcome.job.jobId,
+        state: outcome.job.state,
+        ...(outcome.job.duplicate ? { duplicate: true as const } : {}),
+      });
+      continue;
+    }
     if (outcome.error === undefined && isFileSearchResult(outcome.result)) {
-      answered.push({ file: outcome.file, result: outcome.result });
+      const duplicate = (outcome.result as { duplicate?: unknown }).duplicate === true;
+      answered.push({ file: outcome.file, result: outcome.result, duplicate });
       continue;
     }
     skipped.push({
@@ -134,6 +165,38 @@ export const mergeSearchResults = (input: {
         outcome.error ?? `The plugin returned a result this server cannot read. ${REBUILD}`
       ),
     });
+  }
+
+  // Every answer was a repeat of an earlier call with the same requestKey.
+  const allDuplicates =
+    answered.length + jobs.length > 0 &&
+    answered.every((each) => each.duplicate) &&
+    jobs.every((job) => job.duplicate);
+  const jobsNote =
+    jobs.length === 0
+      ? ""
+      : `${jobs
+          .map((job) =>
+            job.state === "queued"
+              ? `${job.fileName} is waiting in Figma to be searched as job ${job.jobId}.`
+              : `${job.fileName} is still being searched as job ${job.jobId}.`
+          )
+          .join(
+            " "
+          )} Call get_job with each jobId (waitMs to wait) for that file's hits; do not re-run the search, which would start another job.`;
+
+  // Nothing answered yet, but the search goes on in Figma: a normal result naming the jobs.
+  if (answered.length === 0 && jobs.length > 0) {
+    return {
+      results: [],
+      searched: [],
+      files: { searched: [], skipped },
+      jobs,
+      note:
+        `No hits yet: ${jobsNote}` +
+        (skipped.length > 0 ? " Some files were not searched; see files.skipped." : ""),
+      ...(allDuplicates ? { duplicate: true as const } : {}),
+    };
   }
 
   if (answered.length === 0) {
@@ -217,16 +280,23 @@ export const mergeSearchResults = (input: {
       `hits are returned; narrow the query or raise limit to see more.`;
   }
   if (skipped.length > 0) note += " Some files were not searched; see files.skipped.";
+  if (jobsNote) note += ` ${jobsNote}`;
 
   const result: MergedSearchResult = {
     results: merged.slice(0, cap),
     searched,
     files: {
-      searched: answered.map(({ file }) => ({ fileKey: file.fileKey, fileName: file.fileName })),
+      searched: answered.map(({ file, duplicate }) => ({
+        fileKey: file.fileKey,
+        fileName: file.fileName,
+        ...(duplicate ? { duplicate: true as const } : {}),
+      })),
       skipped,
     },
     note,
   };
+  if (jobs.length > 0) result.jobs = jobs;
+  if (allDuplicates) result.duplicate = true;
   if (cut) result.total = total;
 
   // Library access belongs to the account, not the file, so one report is enough.
@@ -234,7 +304,7 @@ export const mergeSearchResults = (input: {
   if (libraryError) result.libraryError = libraryError;
 
   if (input.outcomes.length === 1) {
-    const only = answered[0].result.instanceError;
+    const only = answered[0]?.result.instanceError;
     if (only) result.instanceError = only;
   } else {
     const instanceErrors = answered

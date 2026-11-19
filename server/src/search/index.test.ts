@@ -73,21 +73,97 @@ describe("searchAcrossFiles", () => {
     ]);
   });
 
-  test("reports a file still running as a job instead of reading it as a result", async () => {
+  const runningAnswer = (jobId: string, extra: Record<string, unknown> = {}) =>
+    ok({ state: "running", jobId, elapsedMs: 170000, message: "m", ...extra });
+
+  test("lists a file still running as a job instead of reading it as a result", async () => {
     const { io } = stub([system, checkout], async (fileKey) =>
-      fileKey === "k-co"
-        ? ok({ state: "running", jobId: "req-101010-4-ab12", elapsedMs: 170000, message: "m" })
-        : ok(empty)
+      fileKey === "k-co" ? runningAnswer("req-101010-4-ab12") : ok(empty)
     );
     const result = await searchAcrossFiles(io, { query: "button" });
     expect(result.files.searched.map((file) => file.fileName)).toEqual(["Acme Design System"]);
-    expect(result.files.skipped).toEqual([
+    expect(result.files.skipped).toEqual([]);
+    expect(result.jobs).toEqual([
       {
         fileKey: "k-co",
         fileName: "Checkout Screens",
-        reason: expect.stringContaining("still running as job req-101010-4-ab12"),
+        jobId: "req-101010-4-ab12",
+        state: "running",
       },
     ]);
+    expect(result.note).toContain(
+      "Checkout Screens is still being searched as job req-101010-4-ab12"
+    );
+    expect(result.note).toContain("get_job");
+  });
+
+  test("a one-file search past the wait limit is a normal result naming its job", async () => {
+    const { io } = stub([system], async () => runningAnswer("req-101010-5-ab12"));
+    const result = await searchAcrossFiles(io, { query: "button", allPages: true });
+    expect(result.results).toEqual([]);
+    expect(result.files).toEqual({ searched: [], skipped: [] });
+    expect(result.jobs).toEqual([
+      {
+        fileKey: "k-sys",
+        fileName: "Acme Design System",
+        jobId: "req-101010-5-ab12",
+        state: "running",
+      },
+    ]);
+    expect(result.note).toContain("get_job");
+    expect(result.note).toContain("req-101010-5-ab12");
+    expect(result.note).toContain("do not re-run");
+  });
+
+  test("when every file is still working, each job is named", async () => {
+    const { io } = stub([system, checkout], async (fileKey) =>
+      fileKey === "k-co"
+        ? ok({ state: "queued", queuePosition: 1, jobId: "j-co", elapsedMs: 1, message: "m" })
+        : runningAnswer("j-sys")
+    );
+    const result = await searchAcrossFiles(io, { query: "button" });
+    expect(result.jobs?.map((job) => [job.jobId, job.state])).toEqual([
+      ["j-sys", "running"],
+      ["j-co", "queued"],
+    ]);
+    expect(result.note).toContain("j-sys");
+    expect(result.note).toContain("j-co");
+  });
+
+  test("a repeated requestKey keeps duplicate: true on the result and on its file", async () => {
+    const hit = { id: "1:2", name: "Button", kind: "component", key: "abc", score: 10 };
+    const { io } = stub([system], async () =>
+      ok({ results: [hit], searched: empty.searched, duplicate: true })
+    );
+    const result = await searchAcrossFiles(io, { query: "button", requestKey: "k" });
+    expect(result.duplicate).toBe(true);
+    expect(result.files.searched).toEqual([
+      { fileKey: "k-sys", fileName: "Acme Design System", duplicate: true },
+    ]);
+    expect(result.results.map((each) => each.name)).toEqual(["Button"]);
+    expect(result.results[0]).not.toHaveProperty("duplicate");
+  });
+
+  test("a fresh search carries no duplicate flag", async () => {
+    const { io } = stub([system], async () => ok(empty));
+    const result = await searchAcrossFiles(io, { query: "button" });
+    expect(result).not.toHaveProperty("duplicate");
+    expect(result.files.searched).toEqual([{ fileKey: "k-sys", fileName: "Acme Design System" }]);
+  });
+
+  test("a repeated requestKey for a search still running names the job as a duplicate", async () => {
+    const { io } = stub([system], async () => runningAnswer("j-dup", { duplicate: true }));
+    const result = await searchAcrossFiles(io, { query: "button", requestKey: "k" });
+    expect(result.jobs).toEqual([
+      {
+        fileKey: "k-sys",
+        fileName: "Acme Design System",
+        jobId: "j-dup",
+        state: "running",
+        duplicate: true,
+      },
+    ]);
+    expect(result.duplicate).toBe(true);
   });
 
   test("with only a FigJam board open, says it was skipped as one", async () => {
