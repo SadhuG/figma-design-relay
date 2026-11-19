@@ -10,7 +10,11 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
+import { noticeBanner } from "./notice-banner.mjs";
 import { checkStaged, stageRelease } from "./package-release.mjs";
+
+const FAKE_NOTICE =
+  "# Vendored\n\nCopyright (c) Sergei Savelev\n\nMIT License\n\nPermission is hereby granted.\n";
 
 let root;
 let outDir;
@@ -42,7 +46,8 @@ beforeEach(() => {
   write("plugin/dist/code.js", "figma.showUI(__html__);");
   write("plugin/dist/index.html", '<script>new WebSocket("ws://localhost:1994/ws")</script>');
   write("server/dist/index.js", "#!/usr/bin/env node\nimport './leader.js';\n");
-  write("server/dist/html-to-figma.js", "globalThis.htmlFigma = {};");
+  write("server/html-to-figma/NOTICE.md", FAKE_NOTICE);
+  write("server/dist/html-to-figma.js", `${noticeBanner(FAKE_NOTICE)}globalThis.htmlFigma = {};`);
   write(
     "server/package.json",
     JSON.stringify({
@@ -75,6 +80,7 @@ describe("stageRelease", () => {
       "plugin/dist/code.js",
       "server/dist/index.js",
       "server/dist/html-to-figma.js",
+      "server/html-to-figma-NOTICE.md",
       "server/dashboard/index.html",
       "server/node_modules/ws/package.json",
       "README.md",
@@ -165,6 +171,16 @@ describe("checkStaged", () => {
   test("refuses a server build without the html-to-figma serializer", () => {
     rmSync(join(root, "server/dist/html-to-figma.js"));
     expect(checkStaged(stage()).join("\n")).toMatch(/html-to-figma\.js/);
+  });
+
+  test("refuses a serializer without the vendored MIT notice banner", () => {
+    write("server/dist/html-to-figma.js", "globalThis.htmlFigma = {};");
+    expect(checkStaged(stage()).join("\n")).toMatch(/html-to-figma\.js.*notice/i);
+  });
+
+  test("refuses an archive without the vendored notice file", () => {
+    rmSync(join(root, "server/html-to-figma/NOTICE.md"));
+    expect(checkStaged(stage()).join("\n")).toMatch(/html-to-figma-NOTICE\.md/);
   });
 
   test("refuses a relay URL with another authority", () => {

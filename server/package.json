@@ -13,7 +13,7 @@
     "dashboard"
   ],
   "scripts": {
-    "build": "tsc && tsc -p html-to-figma && bun build html-to-figma/index.ts --format=iife --outfile=dist/html-to-figma.js",
+    "build": "tsc && tsc -p html-to-figma && bun build html-to-figma/index.ts --format=iife --outfile=dist/html-to-figma.js && bun ../scripts/notice-banner.mjs dist/html-to-figma.js html-to-figma/NOTICE.md",
     "test": "bun test"
   },
   "keywords": [
