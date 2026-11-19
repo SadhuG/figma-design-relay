@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import {
   editorLabel,
   escapeHtml,
@@ -242,7 +243,70 @@ describe("renderReliability", () => {
     expect(html).toContain("2 timeout");
     expect(html).toContain("1 not connected");
     expect(html).not.toContain("0 plugin");
-    expect(html).toContain("Summary");
+    // The summary is a plain paragraph, not a labelled group.
+    expect(html).toContain('<p class="summary">');
+    expect(html).not.toContain('role="group"');
+    // The heading and the switch live in the page's static HTML, not in what polling replaces.
+    expect(html).not.toContain("<h2");
+    expect(html).not.toContain("<button");
+  });
+
+  test("a Lost column shows the jobs each tool lost", () => {
+    const html = renderReliability(
+      status({
+        reliability: reliability({
+          session: [
+            stats({ tool: "run_script", calls: 4, lost: 3 }),
+            stats({ tool: "get_node", calls: 2 }),
+            // An older server's stats have no lost count at all.
+            { ...stats({ tool: "get_selection", calls: 1 }), lost: undefined },
+          ],
+        }),
+      }),
+      "session"
+    );
+    expect(html).toMatch(/<th class="num"[^>]*>Lost<\/th>/);
+    expect(html).toMatch(/run_script<\/code><\/td>.*?<td class="num">3<\/td><\/tr>/);
+    expect(html).toMatch(/get_selection<\/code><\/td>.*?<td class="num dim">0<\/td><\/tr>/);
+  });
+
+  test("the wide table scrolls inside its own wrapper", () => {
+    const html = renderReliability(
+      status({ reliability: reliability({ session: [stats()] }) }),
+      "session"
+    );
+    expect(html).toContain('<div class="table-scroll"><table class="reliability">');
+  });
+
+  test("the week view says where a short history starts", () => {
+    const since = new Date(2026, 9, 12, 8, 0, 0).getTime();
+    const full = renderReliability(
+      status({ reliability: reliability({ week: [stats()], weekSince: since }) }),
+      "week"
+    );
+    expect(full).toContain("Since ");
+    expect(full).toContain("history is shorter than 7 days");
+    // The session view, and a full week, say nothing of the kind.
+    expect(
+      renderReliability(
+        status({ reliability: reliability({ session: [stats()], weekSince: since }) }),
+        "session"
+      )
+    ).not.toContain("Since ");
+    expect(
+      renderReliability(status({ reliability: reliability({ week: [stats()] }) }), "week")
+    ).not.toContain("Since ");
+  });
+
+  test("the page's static HTML holds the heading and a radio switch", () => {
+    const page = readFileSync(new URL("./index.html", import.meta.url), "utf8");
+    expect(page).toContain('<h2 id="reliability-title">Reliability</h2>');
+    expect(page).toContain('<section aria-labelledby="reliability-title">');
+    expect(page).toContain("<fieldset");
+    expect(page.match(/<input type="radio" name="reliability-window"/g)).toHaveLength(2);
+    expect(page).toContain('value="session" checked');
+    expect(page).toContain('<div id="reliability"></div>');
+    expect(page).not.toMatch(/\sstyle=/);
   });
 
   test("job states and duplicates prevented shown", () => {
@@ -265,7 +329,7 @@ describe("renderReliability", () => {
     expect(html).toContain("1 running");
     expect(html).toContain("2 queued");
     expect(html).toContain("3 stalled");
-    expect(html).toContain("4 lost");
+    expect(html).toContain("4 lost (last 30 min)");
     expect(html).toContain("25% errors");
   });
 
@@ -279,14 +343,11 @@ describe("renderReliability", () => {
     expect(week).toContain("No calls in the last 7 days");
   });
 
-  test("switch marks the chosen window and the history error shows once", () => {
+  test("the history error shows once", () => {
     const st = status({
       reliability: reliability({ historyError: "Could not write the history file: EACCES" }),
     });
     const html = renderReliability(st, "week");
-    expect(html).toContain('data-window="session"');
-    expect(html).toMatch(/data-window="week"[^>]*aria-pressed="true"/);
-    expect(html).toMatch(/data-window="session"[^>]*aria-pressed="false"/);
     expect(html).toContain("aren't being saved");
     expect(html.split("aren't being saved").length).toBe(2);
   });

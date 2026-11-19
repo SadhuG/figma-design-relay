@@ -28,7 +28,25 @@
         </div>
         <div id="activity"></div>
       </section>
-      <section id="reliability" aria-labelledby="reliability-title"></section>
+      <section aria-labelledby="reliability-title">
+        <div class="section-head">
+          <h2 id="reliability-title">Reliability</h2>
+          <fieldset class="switch">
+            <legend class="visually-hidden">Time window</legend>
+            <label
+              ><input type="radio" name="reliability-window" value="session" checked /><span
+                >Session</span
+              ></label
+            >
+            <label
+              ><input type="radio" name="reliability-window" value="week" /><span
+                >Last 7 days</span
+              ></label
+            >
+          </fieldset>
+        </div>
+        <div id="reliability"></div>
+      </section>
       <section aria-labelledby="followers-title">
         <h2 id="followers-title">Other relay processes</h2>
         <div id="followers"></div>
