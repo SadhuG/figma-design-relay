@@ -45,6 +45,8 @@ script jobs.
 - A job with no progress fails at 15 minutes (a cancel is sent); progress extends it, to
   60 minutes at most.
 
+## [0.13.0] - 2026-11-20
+
 Release 2 of the [relay reliability plan](docs/superpowers/plans/2026-11-02-relay-reliability/00-overview.md):
 daily friction.
 
@@ -76,6 +78,8 @@ daily friction.
 
 - A font family in the wrong case finds its real spelling instead of failing to load.
 - Code Connect refuses a relay-made file key and asks for the real one.
+
+## [0.12.0] - 2026-11-20
 
 Release 1 of the [relay reliability plan](docs/superpowers/plans/2026-11-02-relay-reliability/00-overview.md):
 quick wins.
