@@ -1,10 +1,10 @@
-import { stat } from "node:fs/promises";
 import path from "node:path";
 import { ImageAddressRefusal } from "./image-fetch.js";
 import type { ImageOp } from "./image-runner.js";
 import { checkInlineSide } from "./image-math.js";
 import { readImageSize } from "./image-size.js";
-import { resolveWorkspacePath } from "./workspace-path.js";
+import { isSameFile, nodeFs, readAtMost, type SvgFileHandle, type SvgFs } from "./svg.js";
+import { isInsideWorkspace, resolveWorkspacePath } from "./workspace-path.js";
 
 /**
  * Largest source file process_image reads, from any source kind.
@@ -30,7 +30,8 @@ export interface ImageSourceInput {
 export interface ImageSourceDeps {
   cwd: string;
   fetchImage: (url: string) => Promise<Uint8Array>;
-  readFile: (p: string) => Promise<Uint8Array>;
+  /** Filesystem calls for `source.path`; tests replace them. Defaults to node:fs/promises. */
+  fs?: SvgFs;
 }
 
 export interface LoadedImage {
@@ -61,19 +62,7 @@ export async function loadImageSource(
 
   let bytes: Uint8Array;
   if (src.path !== undefined) {
-    const resolved = await resolveWorkspacePath(deps.cwd, src.path, "source.path");
-    const info = await stat(resolved).catch(() => {
-      throw new Error(
-        `Image file not found: ${src.path}. Check the path, relative to ${deps.cwd}.`
-      );
-    });
-    if (!info.isFile()) {
-      throw new Error(
-        `source.path is not a regular file: ${src.path}. Pass an image file, not a folder.`
-      );
-    }
-    tooBigCheck(info.size);
-    bytes = await deps.readFile(resolved);
+    bytes = await readImageFile(src.path, deps.cwd, deps.fs ?? nodeFs);
   } else if (src.url !== undefined) {
     if (!/^https?:\/\//i.test(src.url)) {
       throw new Error("source.url must start with http:// or https://. Use source.path for files.");
@@ -114,6 +103,68 @@ export async function loadImageSource(
     );
   }
   return { bytes, ...size };
+}
+
+/**
+ * Reads a workspace image through one descriptor, as create_svg's loader does: links are resolved
+ * and checked before the open, the opened file's identity is checked against the path after it,
+ * and the read is bounded by the size the descriptor reported (itself under the 64 MiB cap), so
+ * a file swapped or grown in between is refused rather than read.
+ */
+async function readImageFile(input: string, cwd: string, fs: SvgFs): Promise<Uint8Array> {
+  const notFound = () =>
+    new Error(`Image file not found: ${input}. Check the path, relative to ${cwd}.`);
+  const notFile = () =>
+    new Error(`source.path is not a regular file: ${input}. Pass an image file, not a folder.`);
+  const changed = (when: "opened" | "read") =>
+    new Error(
+      `The image file changed while it was being ${when}: ${input}. Wait until nothing is writing it, then retry.`
+    );
+
+  const lexical = await resolveWorkspacePath(cwd, input, "source.path");
+  const root = await fs.realpath(path.resolve(cwd));
+  const outside = () =>
+    new Error(
+      `source.path resolves outside the MCP server working directory (${root}). Choose a path inside the workspace.`
+    );
+  let real: string;
+  try {
+    real = await fs.realpath(lexical);
+  } catch {
+    throw notFound();
+  }
+  if (!isInsideWorkspace(root, real)) throw outside();
+  const info = await fs.stat(real).catch(() => {
+    throw notFound();
+  });
+  if (!info.isFile()) throw notFile();
+  tooBigCheck(info.size);
+
+  let file: SvgFileHandle;
+  try {
+    file = await fs.open(real);
+  } catch {
+    throw notFile();
+  }
+  try {
+    const opened = await file.stat();
+    if (!opened.isFile()) throw notFile();
+    tooBigCheck(opened.size);
+    let current: string;
+    try {
+      current = await fs.realpath(lexical);
+    } catch {
+      throw changed("opened");
+    }
+    if (!isInsideWorkspace(root, current)) throw outside();
+    if (!isSameFile(opened, await fs.stat(current))) throw changed("opened");
+    // One byte past the reported size tells a file that grew during the read.
+    const bytes = await readAtMost(file, opened.size + 1);
+    if (bytes.length > opened.size) throw changed("read");
+    return bytes;
+  } finally {
+    await file.close();
+  }
 }
 
 /** Millions of pixels to one decimal; rounded up when over the limit so it never reads as 40.0. */

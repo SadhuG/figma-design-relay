@@ -827,7 +827,6 @@ export function registerTools(
         const image = await loadImageSource(source, {
           cwd: workspaceRoot,
           fetchImage: fetchImageBytes,
-          readFile,
         });
         const original = {
           width: image.width,

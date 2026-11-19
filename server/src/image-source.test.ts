@@ -1,8 +1,9 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, open, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, open, realpath, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { ImageAddressRefusal } from "./image-fetch.js";
+import type { SvgFileHandle, SvgFs } from "./svg.js";
 import {
   MAX_IMAGE_INPUT_BYTES,
   buildProcessOp,
@@ -51,8 +52,31 @@ afterAll(async () => {
 const deps = () => ({
   cwd: root,
   fetchImage: async () => png(10, 10),
-  readFile: (p: string) => readFile(p),
 });
+
+/** The real filesystem, counting opens and reads, and the largest buffer a read was given. */
+const countingFs = (over: Partial<SvgFs> = {}) => {
+  const seen = { opens: [] as string[], buffer: 0, reads: 0 };
+  const fs: SvgFs = {
+    realpath: (p) => realpath(p),
+    stat: (p) => stat(p),
+    open: async (p) => {
+      seen.opens.push(p);
+      const handle = await open(p, "r");
+      return {
+        stat: () => handle.stat(),
+        read: async (buffer, offset, length, position) => {
+          seen.reads += 1;
+          seen.buffer = Math.max(seen.buffer, buffer.length);
+          return handle.read(buffer, offset, length, position);
+        },
+        close: () => handle.close(),
+      } satisfies SvgFileHandle;
+    },
+    ...over,
+  };
+  return { fs, seen };
+};
 
 describe("loadImageSource", () => {
   test("exactly one source is required", async () => {
@@ -65,6 +89,56 @@ describe("loadImageSource", () => {
   test("reads a file inside the workspace", async () => {
     const image = await loadImageSource({ path: "a.png" }, deps());
     expect(image).toMatchObject({ width: 40, height: 30, format: "png" });
+  });
+
+  test("opens the file once and reads only through that descriptor, never past its size + 1", async () => {
+    const { fs, seen } = countingFs();
+    const image = await loadImageSource({ path: "a.png" }, { ...deps(), fs });
+    expect(image.bytes).toEqual(png(40, 30));
+    expect(seen.opens).toHaveLength(1);
+    // The read buffer is the bound: the size the descriptor reported, plus one byte.
+    expect(seen.buffer).toBe(png(40, 30).length + 1);
+  });
+
+  test("a file swapped for another after it was opened is refused before any read", async () => {
+    const other = await stat(path.join(outside, "b.png"));
+    let opened = false;
+    const { fs, seen } = countingFs({
+      open: async (p) => {
+        opened = true;
+        return countingFs().fs.open(p);
+      },
+    });
+    // After the open, the path names a different file (another inode).
+    fs.stat = async (p) => (opened ? other : stat(p));
+    await expect(loadImageSource({ path: "a.png" }, { ...deps(), fs })).rejects.toThrow(
+      /changed while it was being opened/
+    );
+    expect(seen.reads).toBe(0);
+  });
+
+  test("a file that grows while it is read is refused, and the read stays bounded", async () => {
+    const size = png(40, 30).length;
+    let asked = 0;
+    const fs: SvgFs = {
+      ...countingFs().fs,
+      open: async (p) => {
+        const real = await countingFs().fs.open(p);
+        return {
+          stat: () => real.stat(),
+          // Every read returns all it was asked for: the file keeps growing.
+          read: async (_buffer, _offset, length) => {
+            asked += length;
+            return { bytesRead: length };
+          },
+          close: () => real.close(),
+        };
+      },
+    };
+    await expect(loadImageSource({ path: "a.png" }, { ...deps(), fs })).rejects.toThrow(
+      /changed while it was being read/
+    );
+    expect(asked).toBe(size + 1);
   });
 
   test("path outside the workspace is refused", async () => {
@@ -188,19 +262,39 @@ describe("loadImageSource", () => {
     } finally {
       await handle.close();
     }
-    let read = false;
-    const error = await loadImageSource(
-      { path: "big.bin" },
-      {
-        ...deps(),
-        readFile: async () => {
-          read = true;
-          return new Uint8Array();
-        },
-      }
-    ).catch((e: Error) => e);
+    const { fs, seen } = countingFs();
+    const error = await loadImageSource({ path: "big.bin" }, { ...deps(), fs }).catch(
+      (e: Error) => e
+    );
     expect((error as Error).message).toContain("64 MB");
-    expect(read).toBe(false);
+    expect(seen.reads).toBe(0);
+  });
+
+  test("an opened file over 64 MB is refused from the descriptor's size, before it is read", async () => {
+    const real = await stat(path.join(root, "a.png"));
+    const huge = Object.assign(Object.create(Object.getPrototypeOf(real)), real, {
+      size: MAX_IMAGE_INPUT_BYTES + 1,
+    });
+    let reads = 0;
+    const fs: SvgFs = {
+      ...countingFs().fs,
+      open: async (p) => {
+        const handle = await countingFs().fs.open(p);
+        return {
+          stat: async () => huge,
+          read: async (...args) => {
+            reads += 1;
+            return handle.read(...args);
+          },
+          close: () => handle.close(),
+        };
+      },
+    };
+    const error = await loadImageSource({ path: "a.png" }, { ...deps(), fs }).catch(
+      (e: Error) => e
+    );
+    expect((error as Error).message).toContain("over the 64 MB limit");
+    expect(reads).toBe(0);
   });
 
   test("a base64 string over the cap is refused from its length, without decoding", async () => {

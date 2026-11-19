@@ -30,7 +30,7 @@ export interface SvgFs {
   open(target: string): Promise<SvgFileHandle>;
 }
 
-const nodeFs: SvgFs = {
+export const nodeFs: SvgFs = {
   realpath: (target) => fsPromises.realpath(target),
   stat: (target) => fsPromises.stat(target),
   open: (target) => fsPromises.open(target, "r"),
@@ -122,7 +122,7 @@ function hasSvgRoot(source: string): boolean {
  * Compares filesystem identities rather than path strings. Node exposes the
  * device and inode/file-index values through Stats on both POSIX and Windows.
  */
-function isSameFile(opened: Stats, current: Stats): boolean {
+export function isSameFile(opened: Stats, current: Stats): boolean {
   return opened.dev === current.dev && opened.ino === current.ino;
 }
 
