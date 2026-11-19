@@ -448,6 +448,51 @@ test("requestKey survives the follower hop and a repeat sends nothing to the plu
   }
 });
 
+test("a keyed call is refused before it reaches a leader that predates jobs", async () => {
+  // A 0.13 leader: its /ping has a version but no jobs flag, and its validation would strip
+  // requestKey, so a retry could run the script twice.
+  const rpcCalls: unknown[] = [];
+  const old = Bun.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    fetch: async (req) => {
+      const { pathname } = new URL(req.url);
+      if (pathname === "/ping") return Response.json({ status: "ok", version: "0.13.0" });
+      rpcCalls.push(await req.json());
+      return Response.json({ data: { ran: true } });
+    },
+  });
+  try {
+    const node = new Node(old.port); // a follower
+    const err = (await node
+      .sendWithParams("run_script", undefined, { code: "1", requestKey: "k" }, "f")
+      .catch((e: Error) => e)) as Error;
+    expect(err).toBeInstanceOf(Error);
+    expect(err.message).toContain("requestKey");
+    expect(err.message).toContain("v0.13.0");
+    expect(err.message).toContain("Restart");
+    expect(err.message).toContain("Nothing was sent to Figma");
+    expect(rpcCalls).toHaveLength(0);
+    // An unkeyed call still goes through: the old leader handles it as before.
+    const plain = await node.sendWithParams("run_script", undefined, { code: "1" }, "f");
+    expect(plain.data).toEqual({ ran: true });
+    expect(rpcCalls).toHaveLength(1);
+  } finally {
+    old.stop(true);
+  }
+});
+
+test("a real leader's ping advertises jobs", async () => {
+  const leader = new Leader(0);
+  await leader.start();
+  try {
+    const response = await fetch(`http://127.0.0.1:${leader.address()!.port}/ping`);
+    expect(await response.json()).toMatchObject({ status: "ok", version: VERSION, jobs: true });
+  } finally {
+    leader.stop();
+  }
+});
+
 test("a repeated generate_diagram key is a duplicate through a follower", async () => {
   const leader = new Leader(0);
   await leader.start();

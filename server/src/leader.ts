@@ -70,7 +70,9 @@ export class Leader {
           this.followers.touch(readInstance(req.headers[INSTANCE_HEADER]), false);
           this.publishFollowerCount();
           res.writeHead(200, { "Content-Type": "application/json" });
-          res.end(JSON.stringify({ status: "ok", version: VERSION }));
+          // `jobs`: this leader keeps job records and honours requestKey. A follower checks it
+          // before sending a keyed call, because an older leader's validation strips the key.
+          res.end(JSON.stringify({ status: "ok", version: VERSION, jobs: true }));
           return;
         }
 
