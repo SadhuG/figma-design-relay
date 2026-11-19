@@ -42,7 +42,9 @@ quick wins.
   split one in two; release 0.14.0 makes such calls take turns. A call the editor refuses never
   touches the undo history.
 - A stale `fileKey`, or a file's name, still finds the file when only one matches; the answer
-  says which file was used.
+  says which file was used. The key of a file that just disconnected is the exception: it
+  reaches only that file reopened under a new key, and is otherwise refused with the file to
+  relaunch the plugin in, so a call that makes several requests never mixes two files.
 - Image uploads retry twice on Figma's "Unable to establish connection" blips, and report the
   retries.
 - A timed-out call says the script may still be running in Figma and to inspect before retrying.

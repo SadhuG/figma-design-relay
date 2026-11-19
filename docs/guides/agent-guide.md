@@ -14,12 +14,16 @@ Every tip carries a mark:
 ## Start of every session
 
 - **Call `list_files` first.** It shows each open file, its editor type (design, FigJam, Slides)
-  and its saved versions. _fixed in v0.12.0_
+  and the relay's version and each file's plugin version, with a warning when they differ.
+  _fixed in v0.12.0_
 - **File keys are not stable.** An unsaved file is known by a random `unsaved-…` key that changes
   when the plugin reconnects, and a key copied from a figma.com link does not match it. Call
   `list_files` again whenever a key stops working. _still needed_ for keys surviving a restart.
-  _fixed in v0.12.0_ for the common slip: an unknown or stale `fileKey` is routed to the only
-  open file, or to the one whose name matches, and the reply carries a notice saying so.
+  _fixed in v0.12.0_ for the common slip: an unknown `fileKey` is routed to the only open file,
+  or to the one whose name matches, and the reply carries a notice saying so. The key of a file
+  that disconnected in the last hour is different: it reaches only that same file reopened under
+  a new key (same name), with a notice; otherwise the call is refused and names the file to
+  relaunch the plugin in, so a call never mixes one file's answers with another's.
 - **Use whichever Figma server is connected this session.** The upstream bridge and this relay
   expose most of the same tool names, but not all of them: the relay adds tools the upstream
   server lacks (for example `create_svg`, `import_html_layers` and `search_design_system`
