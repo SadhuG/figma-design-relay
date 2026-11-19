@@ -130,7 +130,9 @@ To work across multiple files, just open the plugin in each Figma file. The rela
 
 The panel shows the file, the selection and the relay address it dials (`ws://localhost:1994`), with a status chip underneath: **Live** (**Leader · N followers** when other AI tools' relay processes share the connection), **`<Agent>` is working** while an AI tool calls it (named after the app, e.g. "Claude Code is working"), or **Relay lost** with a countdown and a **Retry now** button. The chevron in its top-right corner collapses it to a 36 px bar that keeps the status chip visible; the choice is remembered across sessions.
 
-While your AI tool is running you can also open <http://127.0.0.1:1994/> in a browser. The relay's dashboard shows which Figma files the plugin is open in (and whether each is a design file, FigJam board or Slides deck), every request your AI tool sends to Figma with how long it took and any error, and the other relay processes sharing the connection. It is read-only, and it answers only on this machine.
+While your AI tool is running you can also open <http://127.0.0.1:1994/> in a browser. The relay's dashboard shows which Figma files the plugin is open in (and whether each is a design file, FigJam board or Slides deck), every request your AI tool sends to Figma with how long it took and any error, a **Reliability** table (per tool: calls, errors by kind, median and slowest time, repeats prevented, cancelled and lost jobs, for this session or the last 7 days), and the other relay processes sharing the connection. It is read-only, and it answers only on this machine.
+
+The Reliability table is built from a small history file on your computer: `~/.figma-design-relay/history.jsonl` (a dev build uses `history-dev-<port>.jsonl` beside it). It holds tool names, durations and error kinds only, never what you asked for or what came back, is capped at 5 MB, and is never sent anywhere. Delete it any time to start the table over.
 
 If you want to know more about how it works, read the [How it works](#how-it-works) section.
 
@@ -403,7 +405,8 @@ Figma-Design-Relay/
         ├── port.ts       # Startup port: env, else the worktree's dev slot, else 1994
         ├── bridge.ts     # WebSocket bridge to Figma plugin
         ├── leader.ts     # Leader: HTTP server + bridge + dashboard
-        ├── activity.ts   # Bounded call history and follower registry
+        ├── activity.ts   # Bounded recent-call log and follower registry
+        ├── history.ts    # Local call-history file behind the dashboard's Reliability table
         ├── dashboard-http.ts # Dashboard Host/Origin guard, response headers and file table
         ├── follower.ts   # Follower: proxies to leader via HTTP
         ├── node.ts       # Dynamic leader/follower role switching

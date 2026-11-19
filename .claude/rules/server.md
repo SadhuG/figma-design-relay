@@ -57,14 +57,24 @@ Adding a tool? Use the `add-mcp-tool` skill — it is a checklist across both pa
   files live in `server/dashboard/` and are copied into the release by `release.yml`.
 - **The call history (`src/history.ts`) is a local file and best-effort.** The leader appends one
   JSON line per finished call — `{ at, tool, ms, errorKind?, duplicate?, running?, cancelled?,
-version }`, never params, results or error text — to `~/.figma-design-relay/history.jsonl` on
-  1994 and `history-dev-<port>.jsonl` on any other port, capped at 5 MB (the newest half is kept).
-  A failed write never fails a call; it stays in `lastError` until a write succeeds again, and a
-  failed trim is retried on the next append. A tracked call answered `running` writes a
+lost?, version }`, never params, results or error text — to `~/.figma-design-relay/history.jsonl`
+  on 1994 and `history-dev-<port>.jsonl` on any other port, capped at 5 MB (the newest half is
+  kept). A failed write never fails a call; it stays in `lastError` until a write succeeds again,
+  and a failed trim is retried at most once a minute (appends keep landing meanwhile). A failed
+  read is its own warning: it stays until a read succeeds (retried at most once a minute) and no
+  rewrite happens while the file is unread. A tracked call answered `running` writes a
   `running: true` line, then one more when its job ends (`CallFinish.jobEnded`), timed from the
-  call's start; a lost job counts as lost even if its late answer arrives. A relay that stops
-  while a job runs leaves its `running` line with no closing line. Local tools (`list_files`,
-  `get_job`, `cancel_job`) never reach `sendWithParams` and aren't recorded.
+  call's start; a job that ends lost carries `lost: true`, even if its late answer arrives. A
+  relay that stops while a job runs leaves its `running` line with no closing line. Cancelled
+  calls count as calls but are left out of the median and slowest.
+  - **What is and isn't recorded.** `list_files` and `get_job` never reach `sendWithParams` and
+    aren't recorded. A user's `cancel_job` is recorded under `cancel_job` (it is a real call to
+    the plugin); the relay's own `cancel_job` when a job hits its ceiling is not (`record: false`).
+    `save_screenshots` appears as one `get_screenshot` call per item, not under its own name. `windows()` caches its answer until a call is recorded or the minute turns.
+  - **"Lost (last 30 min)" on the dashboard** is the number of jobs the relay still holds in the
+    `lost` state, connected file or not: a job whose plugin went away with the outcome unknown.
+    The relay forgets finished jobs after about 30 minutes, so older ones drop off; the per-tool
+    Lost column and the history keep the count.
   - **Error kinds come from the source, not the text.** The bridge tags each error it makes
     (`relayError`: timeouts, disconnects, `Bridge closed`, ceilings, no or several files, the
     requestKey clash) and the leader tags `/rpc` validation failures. A plugin's answer is always
