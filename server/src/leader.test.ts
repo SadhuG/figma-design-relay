@@ -288,6 +288,8 @@ describe("Leader status reliability", () => {
         const { reliability } = tracked.status();
         expect(reliability.session.map((s) => s.tool)).toEqual(["get_node"]);
         expect(reliability.week[0].calls).toBe(1);
+        // The only call is minutes old, so the week view says where it really starts.
+        expect(typeof reliability.weekSince).toBe("number");
         expect(reliability.jobs).toEqual({ running: 1, queued: 0, stalled: 0, lost: 1 });
         expect(typeof reliability.historyError).toBe("string");
       } finally {

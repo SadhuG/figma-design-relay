@@ -19,7 +19,9 @@ export interface RelayStatus {
     session: ToolStats[];
     /** Per tool over the last 7 days. */
     week: ToolStats[];
-    /** Jobs now, by state, over the connected files. */
+    /** Set when the history holds less than 7 days: when its oldest kept call started. */
+    weekSince?: number;
+    /** Jobs now, by state: every job the relay still holds, connected file or not. */
     jobs: Record<"running" | "queued" | "stalled" | "lost", number>;
     /** Why calls are not being saved, when the history file can't be written. */
     historyError?: string;

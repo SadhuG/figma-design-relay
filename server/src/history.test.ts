@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import {
   appendFileSync,
   existsSync,
@@ -213,25 +213,100 @@ describe("CallHistory", () => {
     expect(readFileSync(join(blocker, "history.jsonl"), "utf8")).toContain('"at":2');
   });
 
-  test("a failed trim is retried on the next append", () => {
+  test("a failed trim is retried at most once a minute", () => {
     const path = join(dir, "history.jsonl");
     // A folder where the trim's temp file goes: the rewrite fails, plain appends still work.
     const temp = `${path}.${process.pid}.tmp`;
     mkdirSync(temp);
-    const history = new CallHistory(path, { maxBytes: 2_000 });
+    let clock = 1_000_000;
+    const history = new CallHistory(path, { maxBytes: 2_000, now: () => clock });
     for (let i = 0; i < 40; i++) history.append({ at: i, tool: "get_node", ms: i });
     expect(history.lastError).toContain("history.jsonl");
     // Nothing was trimmed on disk: every line is still there.
     expect(lines(path)).toHaveLength(40);
     expect(readFileSync(path).byteLength).toBeGreaterThan(2_000);
 
+    // The block is gone, but a minute has not passed: appends keep landing, no rewrite yet.
     rmSync(temp, { recursive: true });
+    clock += 30_000;
     history.append({ at: 40, tool: "get_node", ms: 40 });
+    expect(lines(path)).toHaveLength(41);
+    expect(readFileSync(path).byteLength).toBeGreaterThan(2_000);
+
+    clock += 31_000;
+    history.append({ at: 41, tool: "get_node", ms: 41 });
     // The size counter still knew the real size, so this append trimmed the file.
     expect(readFileSync(path).byteLength).toBeLessThanOrEqual(2_000);
-    expect(lines(path).at(-1)).toMatchObject({ at: 40 });
+    expect(lines(path).at(-1)).toMatchObject({ at: 41 });
     expect(history.lastError).toBeUndefined();
     expect(new CallHistory(path).summary(0)[0].calls).toBe(history.summary(0)[0].calls);
+  });
+
+  test("a read error stays until a load succeeds; a write success doesn't clear it", () => {
+    const path = join(dir, "history.jsonl");
+    writeFileSync(path, `${JSON.stringify({ at: 5, tool: "old_tool", ms: 9 })}\n`);
+    let clock = 1_000_000;
+    let failing = true;
+    const history = new CallHistory(path, {
+      now: () => clock,
+      readFile: (p) => {
+        if (failing) throw Object.assign(new Error("EACCES: denied"), { code: "EACCES" });
+        return readFileSync(p, "utf8");
+      },
+    });
+    history.append({ at: 100, tool: "new_tool", ms: 1 });
+    // The write landed, but the history behind it was never read: the warning stays.
+    expect(history.lastError).toContain("read the call history");
+    history.append({ at: 101, tool: "new_tool", ms: 2 });
+    expect(history.lastError).toContain("read the call history");
+    expect(history.summary(0).map((s) => s.tool)).toEqual(["new_tool"]);
+
+    // Fixed, but a minute has not passed: not retried yet.
+    failing = false;
+    clock += 30_000;
+    expect(history.summary(0).map((s) => s.tool)).toEqual(["new_tool"]);
+    expect(history.lastError).toContain("read the call history");
+
+    // A minute on, the next read loads the file: old calls appear, none doubled.
+    clock += 31_000;
+    expect(history.lastError).toBeDefined();
+    const stats = history.summary(0);
+    expect(stats.map((s) => [s.tool, s.calls])).toEqual([
+      ["new_tool", 2],
+      ["old_tool", 1],
+    ]);
+    expect(history.lastError).toBeUndefined();
+  });
+
+  test("windows are cached until something changes or the minute turns", () => {
+    let clock = 10 * 60_000;
+    const history = new CallHistory(join(dir, "history.jsonl"), { now: () => clock });
+    history.append({ at: clock, tool: "get_node", ms: 1 });
+    const spy = spyOn(history, "summary");
+    const first = history.windows(0);
+    expect(spy).toHaveBeenCalledTimes(2);
+    expect(history.windows(0)).toEqual(first);
+    expect(spy).toHaveBeenCalledTimes(2);
+    // A new call changes the answer.
+    history.append({ at: clock, tool: "get_node", ms: 2 });
+    expect(history.windows(0).session[0].calls).toBe(2);
+    expect(spy).toHaveBeenCalledTimes(4);
+    // So does the minute turning: the 7-day edge moved.
+    clock += 60_000;
+    history.windows(0);
+    expect(spy).toHaveBeenCalledTimes(6);
+  });
+
+  test("windows says where a short week starts", () => {
+    const now = 100 * 24 * 3_600_000;
+    const history = new CallHistory(join(dir, "history.jsonl"), { now: () => now });
+    expect(history.windows(0).weekSince).toBeUndefined();
+    history.append({ at: now - 2 * 3_600_000, tool: "get_node", ms: 1 });
+    history.append({ at: now - 3_600_000, tool: "get_node", ms: 1 });
+    // The oldest kept call is two hours old: the week view is really "since then".
+    expect(history.windows(0).weekSince).toBe(now - 2 * 3_600_000);
+    history.append({ at: now - WEEK_MS - 5, tool: "get_node", ms: 1 });
+    expect(history.windows(0).weekSince).toBeUndefined();
   });
 
   test("tool names are capped at 64 characters; a non-string tool is unknown", () => {

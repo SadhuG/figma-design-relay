@@ -4,6 +4,7 @@ import {
   readFileSync,
   renameSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
@@ -48,6 +49,23 @@ export interface HistoryEntry {
 }
 
 export type HistoryInput = Omit<HistoryEntry, "version">;
+
+/** An entry with its stored line length; `written` once it is in the file. */
+interface Item {
+  entry: HistoryEntry;
+  bytes: number;
+  written: boolean;
+}
+
+export interface HistoryWindows {
+  session: ToolStats[];
+  week: ToolStats[];
+  /** Set when the oldest call kept is newer than 7 days: the week view really starts here. */
+  weekSince?: number;
+}
+
+/** A failed trim or read is tried again after this long, not on every call. */
+export const RETRY_MS = 60_000;
 
 export interface ToolStats {
   tool: string;
@@ -155,14 +173,25 @@ function median(sorted: number[]): number {
  *
  * Writes are best-effort: a failure (read-only home, full disk) never reaches the tool call.
  * It is kept in `lastError` for the dashboard until a write succeeds again; the session's
- * calls stay counted in memory, which is held to `maxBytes` on its own.
+ * calls stay counted in memory, which is held to `maxBytes` on its own. A failed read is a
+ * separate warning: it stays until a read succeeds, retried at most once a minute, and no
+ * rewrite happens meanwhile (it would replace history that was never read).
  */
 export class CallHistory {
   private readonly maxBytes: number;
   private readonly now: () => number;
   private readonly version: string;
+  private readonly readFile: (path: string) => string;
   /** Each entry with its stored line length, oldest first; null until loaded. */
-  private entries: Array<{ entry: HistoryEntry; bytes: number }> | null = null;
+  private entries: Item[] | null = null;
+  /** Why the file couldn't be read; cleared by a read that works, never by a write. */
+  private readError: string | undefined;
+  private nextLoadAt = 0;
+  /** A failed trim is not retried before this. */
+  private nextTrimAt = 0;
+  /** Bumped on every change to the entries, for the windows cache. */
+  private revision = 0;
+  private windowCache: { key: string; value: HistoryWindows } | null = null;
   /** Bytes really in the file: a failed write or trim leaves it alone, so the next one retries. */
   private fileSize = 0;
   /** Bytes the in-memory entries take as lines. */
@@ -174,19 +203,26 @@ export class CallHistory {
 
   constructor(
     readonly path: string,
-    opts: { maxBytes?: number; now?: () => number; version?: string } = {}
+    opts: {
+      maxBytes?: number;
+      now?: () => number;
+      version?: string;
+      /** For tests: replaces reading the file. */
+      readFile?: (path: string) => string;
+    } = {}
   ) {
+    this.readFile = opts.readFile ?? ((p) => readFileSync(p, "utf8"));
     this.maxBytes = opts.maxBytes ?? HISTORY_MAX_BYTES;
     this.now = opts.now ?? Date.now;
     this.version = opts.version ?? VERSION;
   }
 
   /**
-   * The first failure since the last successful write, worded for the dashboard; undefined
-   * while all is well.
+   * What to tell the dashboard, undefined while all is well: a failed read (until a read
+   * works), else the first write failure since the last successful write.
    */
   get lastError(): string | undefined {
-    return this.firstError;
+    return this.readError ?? this.firstError;
   }
 
   /** Record one call. Never throws. */
@@ -206,15 +242,21 @@ export class CallHistory {
     const line = `${JSON.stringify(entry)}\n`;
     const bytes = Buffer.byteLength(line);
 
-    // A trim that failed before is retried here, for as long as the file stays over the cap.
+    // A trim that failed is retried once a minute, for as long as the file stays over the cap;
+    // in between (and while the file was never read) only the in-memory copy is held down.
     let ok = true;
     if (this.fileSize + bytes > this.maxBytes || this.memBytes + bytes > this.maxBytes) {
-      ok = this.trim(entries, this.maxBytes / 2 - bytes);
+      const rewrite = this.readError === undefined && this.now() >= this.nextTrimAt;
+      ok = this.trim(entries, this.maxBytes / 2 - bytes, rewrite);
+      if (rewrite && !ok) this.nextTrimAt = this.now() + RETRY_MS;
     }
-    entries.push({ entry, bytes });
+    const item: Item = { entry, bytes, written: false };
+    entries.push(item);
     this.memBytes += bytes;
+    this.revision += 1;
     const text = this.needsNewline ? `\n${line}` : line;
     if (this.write(() => appendFileSync(this.path, text))) {
+      item.written = true;
       this.fileSize += Buffer.byteLength(text);
       this.needsNewline = false;
     } else {
@@ -272,45 +314,95 @@ export class CallHistory {
     return out.sort((a, b) => b.calls - a.calls || a.tool.localeCompare(b.tool));
   }
 
-  /** The dashboard's two windows: since `sessionStart`, and the last 7 days. */
-  windows(sessionStart: number): { session: ToolStats[]; week: ToolStats[] } {
-    return { session: this.summary(sessionStart), week: this.summary(this.now() - WEEK_MS) };
-  }
-
-  /** Read the file once; a missing file is an empty history, and unreadable lines are skipped. */
-  private load(): Array<{ entry: HistoryEntry; bytes: number }> {
-    if (this.entries) return this.entries;
-    const entries: Array<{ entry: HistoryEntry; bytes: number }> = [];
-    this.entries = entries;
-    let text: string;
-    try {
-      text = readFileSync(this.path, "utf8");
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== "ENOENT") this.remember("read", err);
-      return entries;
-    }
-    this.fileSize = Buffer.byteLength(text);
-    this.needsNewline = text.length > 0 && !text.endsWith("\n");
-    for (const line of text.split("\n")) {
-      const entry = parseLine(line);
-      if (!entry) continue;
-      const bytes = Buffer.byteLength(line) + 1;
-      entries.push({ entry, bytes });
-      this.memBytes += bytes;
-    }
-    return entries;
+  /**
+   * The dashboard's two windows: since `sessionStart`, and the last 7 days. The answer is kept
+   * until a call is recorded, the minute turns or `sessionStart` changes, so the page's
+   * polling doesn't rescan the history every two seconds.
+   */
+  windows(sessionStart: number): HistoryWindows {
+    const entries = this.load();
+    const now = this.now();
+    const key = `${this.revision}|${Math.floor(now / 60_000)}|${sessionStart}`;
+    if (this.windowCache?.key === key) return this.windowCache.value;
+    const weekStart = now - WEEK_MS;
+    let oldest = Infinity;
+    for (const { entry } of entries) if (entry.at < oldest) oldest = entry.at;
+    const value: HistoryWindows = {
+      session: this.summary(sessionStart),
+      week: this.summary(weekStart),
+      ...(entries.length > 0 && oldest > weekStart ? { weekSince: oldest } : {}),
+    };
+    this.windowCache = { key, value };
+    return value;
   }
 
   /**
-   * Keep the newest entries that fit in `budget` bytes, and rewrite the file with just those.
-   * If the rewrite fails, the file and its size are as they were, so the next append retries.
+   * Read the file on first use; a missing file is an empty history, and unreadable lines are
+   * skipped. After a failed read, try again at most once a minute.
    */
-  private trim(entries: Array<{ entry: HistoryEntry; bytes: number }>, budget: number): boolean {
+  private load(): Item[] {
+    if (!this.entries) {
+      this.entries = [];
+      this.readInto(this.entries);
+    } else if (this.readError !== undefined && this.now() >= this.nextLoadAt) {
+      this.readInto(this.entries);
+    }
+    return this.entries;
+  }
+
+  private readInto(entries: Item[]): void {
+    let text: string;
+    try {
+      text = this.readFile(this.path);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
+        this.readError = `Could not read the call history at ${this.path}: ${
+          err instanceof Error ? err.message : String(err)
+        }`;
+        this.nextLoadAt = this.now() + RETRY_MS;
+        // The file is there but unreadable: its real size still decides when it needs a trim.
+        try {
+          this.fileSize = statSync(this.path).size;
+        } catch {
+          // No size to go on: appends still work.
+        }
+        return;
+      }
+      text = "";
+    }
+    this.readError = undefined;
+    this.fileSize = Buffer.byteLength(text);
+    this.needsNewline = text.length > 0 && !text.endsWith("\n");
+    const loaded: Item[] = [];
+    for (const line of text.split("\n")) {
+      const entry = parseLine(line);
+      if (!entry) continue;
+      loaded.push({ entry, bytes: Buffer.byteLength(line) + 1, written: true });
+    }
+    // Calls written while the file couldn't be read are in it now; ones that failed to write
+    // are still only here.
+    const unwritten = entries.filter((item) => !item.written);
+    entries.splice(0, entries.length, ...loaded, ...unwritten);
+    this.memBytes = entries.reduce((sum, item) => sum + item.bytes, 0);
+    this.revision += 1;
+  }
+
+  /**
+   * Keep the newest entries that fit in `budget` bytes; with `rewrite`, also replace the file
+   * with just those. If the rewrite fails, the file and its size are as they were.
+   */
+  private trim(entries: Item[], budget: number, rewrite: boolean): boolean {
     let kept = 0;
     let start = entries.length;
     while (start > 0 && kept + entries[start - 1].bytes <= budget) {
       start -= 1;
       kept += entries[start].bytes;
+    }
+    this.revision += 1;
+    if (!rewrite) {
+      const dropped = entries.splice(0, start);
+      this.memBytes -= dropped.reduce((sum, item) => sum + item.bytes, 0);
+      return false;
     }
     entries.splice(0, start);
     // Lines read from disk are rewritten as this relay writes them: recount their bytes.
@@ -337,6 +429,7 @@ export class CallHistory {
     if (rewritten) {
       this.fileSize = this.memBytes;
       this.needsNewline = false;
+      for (const item of entries) item.written = true;
     }
     return rewritten;
   }
@@ -351,14 +444,11 @@ export class CallHistory {
       action();
       return true;
     } catch (err) {
-      this.remember("write", err);
+      if (this.firstError === undefined) {
+        const reason = err instanceof Error ? err.message : String(err);
+        this.firstError = `Could not write the call history at ${this.path}: ${reason}`;
+      }
       return false;
     }
-  }
-
-  private remember(what: "read" | "write", err: unknown): void {
-    if (this.firstError !== undefined) return;
-    const reason = err instanceof Error ? err.message : String(err);
-    this.firstError = `Could not ${what} the call history at ${this.path}: ${reason}`;
   }
 }
