@@ -1155,30 +1155,35 @@ ${notice}`);
           // the job lives only while progress is fresh, and never beyond the absolute cap.
           const job = this.jobs.get(requestId);
           const lastProgressAt = job?.lastProgressAt;
-          // A job waiting in the queue is not running: only the 60-minute cap ends it.
-          if (job?.state === "queued") {
-            const left = startedAt + ABSOLUTE_CEILING_MS - Date.now();
-            if (left > 0) {
-              entryPending.ceiling = setTimeout(checkCeiling, left);
+          // The 60-minute cap counts from when the call was sent and comes first: neither a late
+          // start nor fresh progress moves it.
+          const untilAbsolute = startedAt + ABSOLUTE_CEILING_MS - Date.now();
+          const pastAbsolute = untilAbsolute <= 0;
+          if (!pastAbsolute) {
+            // A job waiting in the queue is not running: only the 60-minute cap ends it.
+            if (job?.state === "queued") {
+              entryPending.ceiling = setTimeout(checkCeiling, untilAbsolute);
               return;
             }
-          } else if (job?.ranFrom !== undefined) {
-            // The 15 minutes count from when it began to run, not from when it joined the queue.
-            const untilLimit = job.ranFrom + HARD_CEILING_MS - Date.now();
-            if (untilLimit > 0) {
-              entryPending.ceiling = setTimeout(checkCeiling, untilLimit);
-              return;
+            if (job?.ranFrom !== undefined) {
+              // The 15 minutes count from when it began to run, not from when it joined the queue.
+              const untilLimit = job.ranFrom + HARD_CEILING_MS - Date.now();
+              if (untilLimit > 0) {
+                entryPending.ceiling = setTimeout(
+                  checkCeiling,
+                  Math.min(untilLimit, untilAbsolute)
+                );
+                return;
+              }
             }
-          }
-          const remaining =
-            job?.state === "queued"
-              ? 0
-              : lastProgressAt === undefined
+            const remaining =
+              lastProgressAt === undefined
                 ? 0
-                : Math.min(lastProgressAt + STALL_MS, startedAt + ABSOLUTE_CEILING_MS) - Date.now();
-          if (remaining > 0) {
-            entryPending.ceiling = setTimeout(checkCeiling, remaining);
-            return;
+                : Math.min(lastProgressAt + STALL_MS - Date.now(), untilAbsolute);
+            if (remaining > 0) {
+              entryPending.ceiling = setTimeout(checkCeiling, remaining);
+              return;
+            }
           }
           this.pending.delete(requestId);
           this.dropLost(requestId);
@@ -1188,7 +1193,9 @@ ${notice}`);
             "failed",
             job?.state === "queued"
               ? QUEUED_CAP_REASON
-              : ceilingReason(job?.ranFrom ?? startedAt, lastProgressAt)
+              : pastAbsolute
+                ? absoluteCapReason(startedAt, job?.ranFrom)
+                : ceilingReason(job?.ranFrom ?? startedAt, lastProgressAt)
           );
           // Best effort: stop a script that is still going. Nobody waits on the answer.
           this.sendWithParams(
@@ -1273,6 +1280,16 @@ function ceilingReason(startedAt: number, lastProgressAt: number | undefined): s
     return `${ran} reached the 60-minute limit, which progress cannot extend. ${inspect}`;
   }
   return `${ran} stopped reporting progress (none for 2 minutes after the 15-minute limit). ${inspect}`;
+}
+
+/** Why the absolute cap ended a job that began to run (a job that never ran has its own words). */
+function absoluteCapReason(sentAt: number, ranFrom: number | undefined): string {
+  const minutes = (ms: number): number => Math.round(ms / 60_000);
+  const inspect = "Figma may still be running it; inspect the file before re-running.";
+  if (ranFrom !== undefined && ranFrom > sentAt) {
+    return `ran for ${minutes(Date.now() - ranFrom)} minutes after waiting ${minutes(ranFrom - sentAt)} in the queue, and reached the 60-minute limit, counted from when the call was sent, which neither the queue nor progress can extend. ${inspect}`;
+  }
+  return `ran for ${minutes(Date.now() - sentAt)} minutes and reached the 60-minute limit, counted from when the call was sent, which progress cannot extend. ${inspect}`;
 }
 
 /** A progress frame's `waitingBehind`, kept only as two short strings. */

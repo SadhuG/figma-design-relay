@@ -1413,6 +1413,29 @@ describe("job progress", () => {
     });
   });
 
+  test("a job that starts at minute 55 still ends at the 60-minute cap, with that reason", async () => {
+    await withClock(async ({ fire, advance, timers }) => {
+      const { target, id, call } = await started();
+      fire(WAIT_LIMIT_MS);
+      await call;
+      target.send(frame(id, { queuePosition: 1 }));
+      await settled(target);
+      advance(55 * 60_000);
+      target.send(frame(id, { queuePosition: 0 }));
+      await settled(target);
+      // The start moves the check to the absolute cap, 5 minutes on. The job then reports
+      // nothing: past the cap it ends, rather than waiting for 15 minutes after its start.
+      advance(5 * 60_000 + 1000);
+      fire(5 * 60_000);
+      const job = leader.getBridge().jobs.get(id)!;
+      expect(timers().filter((ms) => ms > 60_000)).toEqual([]);
+      expect(job.state).toBe("failed");
+      expect(job.reason).toContain("60-minute limit");
+      expect(job.reason).toContain("counted from when the call was sent");
+      expect(pendingOf().has(id)).toBe(false);
+    });
+  });
+
   test("a job still queued at 60 minutes fails with the queued reason", async () => {
     await withClock(async ({ fire, advance }) => {
       const { target, id, call } = await started();
