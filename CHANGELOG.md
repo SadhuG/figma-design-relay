@@ -18,6 +18,38 @@ with its tag.
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-11-20
+
+Release 1 of the [relay reliability plan](docs/superpowers/plans/2026-11-02-relay-reliability/00-overview.md):
+quick wins.
+
+### Added
+
+- Agents receive the relay's working rules when they connect (MCP `instructions`): check
+  `list_files`, upload images with `create_image`, load fonts once, and treat a timeout as work
+  that may still be running.
+- Common Figma errors end with a plain "Next step:" (frozen layers, plan mode limits, dynamic
+  pages, blocked domains, oversized images, unloaded fonts).
+- `list_files` shows the relay's version and each plugin's, and warns when they differ.
+- [Agent guide](docs/guides/agent-guide.md): every tip for working through the relay, each marked
+  still needed or fixed.
+
+### Changed
+
+- Each editing call is one undo step in Figma, so one Ctrl+Z removes one call's changes.
+- A stale `fileKey`, or a file's name, still finds the file when only one matches; the answer
+  says which file was used.
+- Image uploads retry twice on Figma's "Unable to establish connection" blips, and report the
+  retries.
+- A timed-out call says the script may still be running in Figma and to inspect before retrying.
+- `run_script`'s description carries the speed rules: preload fonts once, don't await inside
+  loops, use `create_image` for pictures, keep Figma restored during long scripts.
+
+### Fixed
+
+- Code Connect never writes a file name into a Figma URL.
+- `search_design_system` forgives a stale `fileKey`.
+
 ## [0.11.1] - 2026-10-24
 
 ### Changed
