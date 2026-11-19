@@ -154,6 +154,43 @@ describe("checkLayout rules", () => {
     expect(kinds(frame(root.children, { clipsContent: false }))).toEqual([]);
   });
 
+  test("outside-clip: content in a non-clipping inner frame is cut by the outer clipping frame", () => {
+    const spill = node({ id: "spill", type: "RECTANGLE", box: box(60, 10, 80, 20) });
+    const inner = node({ id: "inner", box: box(10, 10, 80, 80), children: [spill] });
+    const root = frame([inner], { clipsContent: true });
+    const { findings } = checkLayout(root);
+    expect(findings.map((f) => [f.nodeId, f.kind])).toEqual([["spill", "outside-clip"]]);
+    expect(findings[0].message).toContain("40 px");
+    expect(findings[0].message).toContain('"root"');
+    // Nothing clips anywhere: nothing is reported.
+    expect(kinds(frame([inner], { clipsContent: false }))).toEqual([]);
+  });
+
+  test("outside-clip: content wholly outside the outer clip, two frames down, is invisible", () => {
+    const lost = node({ id: "lost", type: "RECTANGLE", box: box(300, 0, 20, 20) });
+    const middle = node({ id: "middle", box: box(0, 0, 100, 100), layoutMode: "VERTICAL" });
+    middle.children = [node({ id: "deep", box: box(0, 0, 100, 100), children: [lost] })];
+    const root = frame([middle], { clipsContent: true });
+    const { findings } = checkLayout(root);
+    expect(findings.map((f) => [f.nodeId, f.kind])).toEqual([["lost", "outside-clip"]]);
+    expect(findings[0].message).toContain("entirely outside");
+  });
+
+  test("outside-clip: an inner clipping frame names itself; a child already reported is not repeated", () => {
+    // The inner frame spills out of the outer one and is reported; its own child, cut by the
+    // same outer edge, is not reported again.
+    const child = node({ id: "child", type: "RECTANGLE", box: box(90, 0, 40, 40) });
+    const inner = node({ id: "inner", box: box(50, 0, 100, 100), children: [child] });
+    const root = frame([inner], { clipsContent: true });
+    expect(checkLayout(root).findings.map((f) => f.nodeId)).toEqual(["inner"]);
+    // An inner clipping frame inside the outer one reports by its own name.
+    const kid = node({ id: "kid", type: "RECTANGLE", box: box(40, 0, 40, 40) });
+    const clip = node({ id: "clip", box: box(0, 0, 60, 60), clipsContent: true, children: [kid] });
+    const { findings } = checkLayout(frame([clip], { clipsContent: true }));
+    expect(findings.map((f) => f.nodeId)).toEqual(["kid"]);
+    expect(findings[0].message).toContain('"clip"');
+  });
+
   test("missing-font: a font the catalogue does not have", () => {
     const root = frame([
       node({ id: "t", type: "TEXT", fontNames: ["Gone Sans|Bold"], box: box(0, 0, 10, 10) }),
