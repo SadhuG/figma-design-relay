@@ -1189,12 +1189,15 @@ export const toolInputSchemas = {
       .describe(
         "Node to describe. When omitted, uses the current selection, falling back to the current page."
       ),
+    // A decimal was accepted before 0.15.0, so it is rounded down rather than refused.
     depth: z
       .number()
-      .int()
       .min(0)
+      .transform((value) => Math.floor(value))
       .optional()
-      .describe("How many levels deep to traverse the node tree, a whole number (default 2)"),
+      .describe(
+        "How many levels deep to traverse the node tree, a whole number (default 2; a decimal is rounded down)"
+      ),
     format: z
       .enum(["react", "html", "css", "json"])
       .optional()

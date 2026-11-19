@@ -58,13 +58,17 @@ describe("validateRpc get_design_context", () => {
     expect(result.error).not.toBeNull();
   });
 
-  test("depth is a whole number of 0 or more", () => {
+  test("depth is a whole number of 0 or more; a legacy decimal is rounded down", () => {
     const schema = toolInputSchemas.get_design_context;
     expect(schema.safeParse({ depth: 0 }).success).toBe(true);
-    expect(schema.safeParse({ depth: 3 }).success).toBe(true);
-    expect(schema.safeParse({ depth: 2.5 }).success).toBe(false);
+    expect(schema.parse({ depth: 3 }).depth).toBe(3);
+    // Accepted before 0.15.0, so it is floored rather than refused.
+    expect(schema.parse({ depth: 2.5 }).depth).toBe(2);
+    expect(schema.parse({ depth: 0.5 }).depth).toBe(0);
     expect(schema.safeParse({ depth: -1 }).success).toBe(false);
-    expect(validateRpc("get_design_context", undefined, { depth: 1.5 }).error).not.toBeNull();
+    const hop = validateRpc("get_design_context", undefined, { depth: 1.5 });
+    expect(hop.error).toBeNull();
+    expect(hop.params).toEqual({ depth: 1 });
   });
 });
 
