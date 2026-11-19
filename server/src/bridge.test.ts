@@ -2209,6 +2209,25 @@ describe("requestKey", () => {
     expect(dup.error).toContain(request.requestId);
   });
 
+  test("a duplicate of a lost job says to check get_job and the file before a new key", async () => {
+    const target = await connect("target");
+    const first = nextFrame(target);
+    const p1 = run("1", "k").catch((e: Error) => e);
+    const request = await first;
+    target.close();
+    await p1;
+    expect(leader.getBridge().jobs.get(request.requestId)!.state).toBe("lost");
+    await connect("target");
+    const dup = await run("1", "k");
+    expect(dup.error).toContain("duplicate");
+    expect(dup.error).toContain(`get_job with jobId ${request.requestId}`);
+    expect(dup.error).toContain("inspect the file");
+    expect(dup.error).toContain("may still finish");
+    // The new key comes only after the checks.
+    const error = dup.error!;
+    expect(error.indexOf("new requestKey")).toBeGreaterThan(error.indexOf("inspect the file"));
+  });
+
   test("same key with different code is refused", async () => {
     const target = await connect("target");
     const first = nextFrame(target);

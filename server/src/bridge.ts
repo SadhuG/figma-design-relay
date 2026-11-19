@@ -230,12 +230,17 @@ function duplicateAnswer(tool: string, job: JobRecord): BridgeResponse {
   }
   if (job.state === "failed" || job.state === "cancelled" || job.state === "lost") {
     const why = job.response?.error ?? job.reason ?? `the job ${job.state}`;
+    // A lost job's outcome is unknown: its script may have finished, or may still finish.
+    const next =
+      job.state === "lost"
+        ? `Its outcome is unknown: it may have finished, or may still finish if the plugin reconnects. Call get_job with jobId ${job.jobId}, then inspect the file (get_node, get_screenshot) before re-running; only if its work is missing, use a new requestKey.`
+        : "Use a new requestKey to run it again.";
     return {
       type: tool,
       requestId,
       error: `${why}
 
-This was a duplicate call: requestKey "${job.requestKey}" matched job ${job.jobId}, which ${job.state}. Nothing was sent to Figma. Use a new requestKey to run it again.`,
+This was a duplicate call: requestKey "${job.requestKey}" matched job ${job.jobId}, which ${job.state === "lost" ? "was lost" : job.state}. Nothing was sent to Figma. ${next}`,
     };
   }
   return {
