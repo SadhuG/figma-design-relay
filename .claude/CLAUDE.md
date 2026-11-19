@@ -23,7 +23,7 @@ This file holds only what applies to every task. The rest loads when it is relev
 | `.claude/rules/docs.md`           | automatically, on `docs/**`                                   | the HTML generator, checkbox state, moving docs                                  |
 | `.claude/rules/release.md`        | on `CHANGELOG.md`, `package.json`, `.github/**`, `scripts/**` | versions, tags, release workflow, CI                                             |
 | `.claude/skills/start-feature`    | **before every code task's first edit**                       | worktree, dev slot (plugin name + port), build, import, teardown                 |
-| `.claude/skills/finish-task`      | **before every task's last commit**                           | verify, refresh facts, bump, GPT-6.1-Sol review, PR → `dev`, open `dev` → `main` |
+| `.claude/skills/finish-task`      | **before every task's last commit**                           | verify, refresh facts, bump, GPT-6.2-Sol review, PR → `dev`, open `dev` → `main` |
 | `.claude/skills/add-mcp-tool`     | when adding or removing a tool                                | every place a tool must be wired, tested and documented                          |
 | `.claude/skills/live-figma-check` | when testing against real Figma                               | smoke harness, the machine's relay setup, symptoms that cost time                |
 | `.claude/skills/sync-upstream`    | when merging `upstream/main`                                  | merge procedure, rename conflicts, old-name hunt                                 |
@@ -185,10 +185,10 @@ the stable one, which dials 1994. Never drop the port from the name.
   A local agent review, passing tests, or a release tag does not replace the PR review gate.
   New commits require review of the changes and fresh checks before merging. If review or checks
   are unavailable, leave the PR open and report the blocker; never bypass the gate to finish.
-- **Nothing is merged into `dev` or `main` until an independent GPT-6.1-Sol agent has reviewed
+- **Nothing is merged into `dev` or `main` until an independent GPT-6.2-Sol agent has reviewed
   it** — no feature branch, no upstream sync, no catch-up from the other branch. After
   implementation, start the review through T3's `delegate_task` with
-  `target: { providerInstanceId: "codex", model: "gpt-6.1-sol" }` (a Claude subagent does not
+  `target: { providerInstanceId: "codex", model: "gpt-6.2-sol" }` (a Claude subagent does not
   count; neither does the agent that wrote the code). It reviews exactly the diff that will land.
   Fix or answer every finding, re-verify, and send a fresh review round (a new `delegate_task`
   carrying the brief, prior findings and responses) until the reviewer is satisfied; fix commits
