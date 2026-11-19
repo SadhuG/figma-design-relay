@@ -1798,3 +1798,134 @@ test("a cancel confirmed while fonts preload stops the script before its body ru
     api.currentPage = currentPage;
   }
 });
+
+/**
+ * A current page whose `loadAsync` (the first step of every snapshot) parks on the calls
+ * listed in `gated` (1-based) until the test opens them; the rest resolve at once. The edit
+ * queue's 10 s release timers are captured so the test fires them.
+ */
+const holdSnapshots = (gated: number[]) => {
+  const realSetTimeout = globalThis.setTimeout;
+  const releases: Array<() => void> = [];
+  const spy = spyOn(globalThis, "setTimeout").mockImplementation(((
+    handler: () => void,
+    ms?: number,
+    ...rest: unknown[]
+  ) => {
+    if (ms === 10_000) {
+      releases.push(handler);
+      return 0 as unknown as ReturnType<typeof setTimeout>;
+    }
+    return (realSetTimeout as any)(handler, ms, ...rest);
+  }) as typeof setTimeout);
+  const opens = new Map<number, () => void>();
+  let loads = 0;
+  const page: any = {
+    id: "1:0",
+    type: "PAGE",
+    selection: [],
+    children: [] as Array<{ id: string }>,
+    loadAsync() {
+      loads += 1;
+      if (!gated.includes(loads)) return Promise.resolve();
+      const n = loads;
+      return new Promise<void>((r) => opens.set(n, r));
+    },
+  };
+  const { currentPage, on, off } = api;
+  api.currentPage = page;
+  api.on = () => {};
+  api.off = () => {};
+  return {
+    page,
+    releases,
+    loads: () => loads,
+    open: (n: number) => opens.get(n)!(),
+    restore: () => {
+      spy.mockRestore();
+      Object.assign(api, { currentPage, on, off });
+    },
+  };
+};
+
+test("a job released while taking its first snapshot never takes over the next job's tracking", async () => {
+  const held = holdSnapshots([1]);
+  const page2: any = {
+    id: "2:5",
+    type: "PAGE",
+    selection: [],
+    children: [],
+    loadAsync: async () => {},
+  };
+  const g = globalThis as { __relB?: () => void; __page2?: unknown };
+  g.__page2 = page2;
+  stub("setCurrentPageAsync", async (p: unknown) => {
+    api.currentPage = p;
+  });
+  try {
+    messages.length = 0;
+    // A's first snapshot waits; a cancel then releases the queue to B.
+    const a = sendRequest("run_script", "own-a", { code: "return 'a';" });
+    await waitUntil(() => held.loads() === 1);
+    await sendRequest("cancel_job", "own-cancel", { jobId: "own-a" });
+    expect(held.releases).toHaveLength(1);
+    const b = sendRequest("run_script", "own-b", {
+      code:
+        "await new Promise((r) => { globalThis.__relB = r; });" +
+        "await figma.setCurrentPageAsync(globalThis.__page2);" +
+        "globalThis.__page2.children.push({ id: '77:1' });" +
+        "return 'b';",
+    });
+    held.releases[0]();
+    await waitUntil(() => typeof g.__relB === "function");
+    // A's snapshot completes while B runs: A must not take B's place as the active tracker.
+    held.open(1);
+    await a;
+    g.__relB!();
+    await b;
+    const second = messages.find((m) => m.requestId === "own-b" && m.type === "run_script");
+    expect(second.data.value).toBe("b");
+    expect(second.data.changes.created).toEqual(["77:1"]);
+    const first = messages.find((m) => m.requestId === "own-a" && m.type === "run_script");
+    expect(first.changes?.unreliable ?? first.data?.changes?.unreliable).toBe(true);
+  } finally {
+    held.restore();
+    delete g.__relB;
+    delete g.__page2;
+  }
+});
+
+test("a job released while taking its last snapshot reports unreliable changes", async () => {
+  // Load 1: A's first snapshot; load 2: A's last, held; load 3 and 4: B's.
+  const held = holdSnapshots([2]);
+  const g = globalThis as { __relA?: () => void; __lastPage?: unknown };
+  g.__lastPage = held.page;
+  try {
+    messages.length = 0;
+    const a = sendRequest("run_script", "last-a", {
+      code: "await new Promise((r) => { globalThis.__relA = r; }); return 'a';",
+    });
+    await waitUntil(() => typeof g.__relA === "function");
+    await sendRequest("cancel_job", "last-cancel", { jobId: "last-a" });
+    // The script ends without another figma call, so the cancel never stops it.
+    g.__relA!();
+    await waitUntil(() => held.loads() === 2);
+    // Released while its last snapshot is taken: B runs and creates a layer meanwhile.
+    held.releases[0]();
+    await sendRequest("run_script", "last-b", {
+      code: "globalThis.__lastPage.children.push({ id: '88:1' }); return 'b';",
+    });
+    held.open(2);
+    await a;
+    const first = messages.find((m) => m.requestId === "last-a" && m.type === "run_script");
+    expect(first.data.value).toBe("a");
+    expect(first.data.changes).toEqual({
+      unreliable: true,
+      note: "This job was released from the queue while still running; its changes can't be told apart from the next job's.",
+    });
+  } finally {
+    held.restore();
+    delete g.__relA;
+    delete g.__lastPage;
+  }
+});

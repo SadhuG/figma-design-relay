@@ -617,6 +617,9 @@ const withChangeRecord = async (
   } catch {
     return run();
   }
+  // Released from the queue while the first snapshot was taken: the next job owns the file and
+  // its tracker now. Run without one; nothing this job could list can be told from the next's.
+  if (releasedJobs.isReleased(request.requestId)) return attachUnreliable(await run());
   activeTracker = tracker;
   let stopFollowing = (): void => {};
   let keepOnRelease = (): void => {};
@@ -643,11 +646,15 @@ const withChangeRecord = async (
   }
   // Its after-snapshot would hold the next job's edits too: say so instead of listing ids.
   if (releasedJobs.isReleased(request.requestId)) return attachUnreliable(response);
+  let record: Awaited<ReturnType<ChangeTracker["finish"]>>;
   try {
-    return attachChanges(response, await tracker.finish());
+    record = await tracker.finish();
   } catch {
     return response;
   }
+  // Released while the last snapshot was taken: it may hold the next job's layers.
+  if (releasedJobs.isReleased(request.requestId)) return attachUnreliable(response);
+  return attachChanges(response, record);
 };
 
 const handleRequest = async (
