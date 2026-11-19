@@ -526,7 +526,7 @@ describe("forgiving file lookup", () => {
     });
     const resp = await leader.getBridge().send("check_layout", [], "old");
     expect(resp.error).toBe(
-      "Unknown request type: check_layout This file's relay plugin is older than the relay server. Relaunch it in Figma; list_files shows its version."
+      "Unknown request type: check_layout. This file's relay plugin is older than the relay server. Relaunch it in Figma; list_files shows its version."
     );
   });
 

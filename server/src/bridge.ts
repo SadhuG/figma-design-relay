@@ -368,7 +368,9 @@ export class Bridge {
           clearTimeout(pending.timeout);
           this.pending.delete(resp.requestId);
           if (resp.error?.includes(UNKNOWN_REQUEST) && !resp.error.includes(OLD_PLUGIN_ADVICE)) {
-            resp.error = `${resp.error} ${OLD_PLUGIN_ADVICE}`;
+            // "Unknown request type: list_fonts" has no full stop of its own.
+            const sentence = /[.!?]$/.test(resp.error.trimEnd()) ? "" : ".";
+            resp.error = `${resp.error.trimEnd()}${sentence} ${OLD_PLUGIN_ADVICE}`;
           }
           pending.resolve(resp);
         }
