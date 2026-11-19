@@ -1,5 +1,11 @@
 import { INSTANCE_HEADER, INSTANCE_ID } from "./activity.js";
-import type { BridgeResponse, ConnectedFile, RPCRequest, RPCResponse } from "./types.js";
+import type {
+  BridgeResponse,
+  ConnectedFile,
+  RPCRequest,
+  RPCResponse,
+  SendOptions,
+} from "./types.js";
 
 /**
  * Follower proxies MCP tool calls to the leader via HTTP /rpc.
@@ -21,13 +27,15 @@ export class Follower {
     nodeIds?: string[],
     params?: Record<string, unknown>,
     fileKey?: string,
-    agent?: string
+    agent?: string,
+    options: SendOptions = {}
   ): Promise<BridgeResponse> {
     const rpcReq: RPCRequest = { tool: requestType };
     if (nodeIds && nodeIds.length > 0) rpcReq.nodeIds = nodeIds;
     if (params && Object.keys(params).length > 0) rpcReq.params = params;
     if (fileKey) rpcReq.fileKey = fileKey;
     if (agent) rpcReq.agent = agent;
+    if (options.exact) rpcReq.exact = true;
 
     const response = await fetch(`${this.leaderUrl}/rpc`, {
       method: "POST",

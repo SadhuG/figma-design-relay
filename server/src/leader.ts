@@ -201,8 +201,16 @@ export class Leader {
           const params = validatedParams ?? {};
           // Every export after the first goes to the file that answered it (sameFileSender).
           const sender = sameFileSender(
-            (requestType, nodeIds, sendParams, key) =>
-              this.bridge.sendWithParams(requestType, nodeIds, sendParams, key, agent, origin),
+            (requestType, nodeIds, sendParams, key, options) =>
+              this.bridge.sendWithParams(
+                requestType,
+                nodeIds,
+                sendParams,
+                key,
+                agent,
+                origin,
+                options
+              ),
             fileKey
           );
           const result = await executeSaveScreenshots(
@@ -223,7 +231,9 @@ export class Leader {
           validatedParams,
           fileKey,
           agent,
-          origin
+          origin,
+          // Read beside the params, never inside them, so the plugin never sees it.
+          { exact: rpcReq.exact === true }
         );
 
         this.sendJSON(

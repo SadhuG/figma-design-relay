@@ -4,7 +4,13 @@ import type { Duplex } from "node:stream";
 import { EDITOR_TYPES } from "./types.js";
 import { ActivityLog } from "./activity.js";
 import type { CallOrigin } from "./activity.js";
-import type { BridgeRequest, BridgeResponse, ConnectedFile, EditorType } from "./types.js";
+import type {
+  BridgeRequest,
+  BridgeResponse,
+  ConnectedFile,
+  EditorType,
+  SendOptions,
+} from "./types.js";
 
 /** How long a request may wait for the plugin before the relay stops waiting. */
 export const REQUEST_TIMEOUT_MS = 180_000;
@@ -259,6 +265,8 @@ export class Bridge {
   /**
    * Resolve which connection to use.
    * - A known fileKey selects that connection.
+   * - With `exact`, any other key is refused: a tool's follow-up requests name the file that
+   *   answered its first one, and must never reach a different file.
    * - The key of a file that disconnected selects only the same file relaunched under a new
    *   key (one connected file with its name); otherwise the call is refused, so a tool's later
    *   requests are never answered by a different file than its first.
@@ -266,13 +274,28 @@ export class Bridge {
    *   name matches (see matchFile); the notice says which file was used.
    * - With no fileKey, one connected file is used; several throw with a helpful message.
    */
-  private resolveConnection(fileKey?: string): { entry: ConnectionEntry; notice?: string } {
+  private resolveConnection(
+    fileKey?: string,
+    options: SendOptions = {}
+  ): { entry: ConnectionEntry; notice?: string } {
     if (fileKey) {
       const exact = this.connections.get(fileKey);
       if (exact) return { entry: exact };
       const available = this.listConnectedFiles();
       const listing = available.map((f) => `"${f.fileName}" (fileKey: ${f.fileKey})`).join(", ");
       const departed = this.departed.get(fileKey);
+      if (options.exact) {
+        const file = departed
+          ? `${JSON.stringify(departed.fileName)} (fileKey: ${fileKey})`
+          : `The file with fileKey "${fileKey}"`;
+        throw new Error(
+          `${file} is no longer connected, so this request was not sent to another file. Relaunch the relay plugin in that file, then call the tool again. ${
+            available.length > 0
+              ? `Connected files: ${listing}.`
+              : "No files are currently connected."
+          }`
+        );
+      }
       if (departed) {
         // A relaunch connects after the file it replaces did; a same-named file that was
         // already open then (two "Untitled" files) is a different file.
@@ -379,13 +402,14 @@ export class Bridge {
     params?: Record<string, unknown>,
     fileKey?: string,
     agent?: string,
-    origin: CallOrigin = { kind: "local" }
+    origin: CallOrigin = { kind: "local" },
+    options: SendOptions = {}
   ): Promise<BridgeResponse> {
     return new Promise((resolveCall, rejectCall) => {
       let entry: ConnectionEntry;
       let notice: string | undefined;
       try {
-        ({ entry, notice } = this.resolveConnection(fileKey));
+        ({ entry, notice } = this.resolveConnection(fileKey, options));
       } catch (err) {
         this.activity.start(requestType, origin, null)((err as Error).message);
         rejectCall(err);

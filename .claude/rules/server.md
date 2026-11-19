@@ -54,10 +54,12 @@ Adding a tool? Use the `add-mcp-tool` skill — it is a checklist across both pa
   goes to the only connected file or the one whose name matches (`matchFile`), with a notice. The
   key of a file that disconnected (`DepartedFiles`: last 64, one hour) goes only to one file with
   the same name connected since; otherwise it is refused. Every bridge response carries the
-  `fileKey`/`fileName` that answered, across `/rpc` too. A tool that makes several requests pins
-  the later ones to that key (`sameFileSender`, `get_design_context`), and labels results with it
-  (search). Never re-resolve a key client-side with `matchFile` before sending: only the bridge
-  knows which keys departed.
+  `fileKey`/`fileName` that answered, across `/rpc` too. **Only a tool's first request may be
+  forgiven.** Every later one goes to the answering key with `{ exact: true }` (`SendOptions`;
+  `exact` rides beside the params on `/rpc`, never to the plugin), which refuses rather than
+  forgive: `sameFileSender` (save_screenshots, Code Connect suggestions), `get_design_context`'s
+  assets and screenshot, and search's fan-out over the keys it listed. Never re-resolve a key
+  client-side with `matchFile` before sending: only the bridge knows which keys departed.
 - **The dashboard is read-only and same-origin.** `GET /` and `/api/status` (`src/dashboard-http.ts`)
   refuse any `Host` but `127.0.0.1:<port>`/`localhost:<port>` (DNS rebinding), the API refuses
   foreign `Origin` and cross-site `Sec-Fetch-Site`, and every reply carries a strict CSP. Never add

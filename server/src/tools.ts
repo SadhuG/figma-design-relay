@@ -45,7 +45,7 @@ import {
   toolInputSchemas,
 } from "./schema.js";
 import { LOOPBACK_HOST } from "./types.js";
-import type { BridgeResponse, ConnectedFile } from "./types.js";
+import type { BridgeResponse, ConnectedFile, SendOptions } from "./types.js";
 import { Follower } from "./follower.js";
 import { searchAcrossFiles } from "./search/index.js";
 import {
@@ -120,9 +120,11 @@ export interface ScreenshotSender {
 }
 
 /**
- * A sender for a tool that makes several requests to one file (save_screenshots). The first
- * answer names the file that gave it, and every later request names that file, so the bridge
- * refuses them rather than ask another file if that one disconnects. Keeps the first notice.
+ * A sender for a tool that makes several requests to one file (save_screenshots, the Code
+ * Connect suggestions loop). Only the first request may use the forgiving file lookup. Its
+ * answer names the file that gave it, and every later request goes exactly to that file
+ * (`exact`), so the bridge refuses them rather than ask another file if that one disconnects.
+ * Keeps the first notice.
  * @param send - Sends one request to the bridge, or through a follower.
  * @param fileKey - The key the caller passed, if any.
  */
@@ -131,16 +133,21 @@ export function sameFileSender(
     requestType: string,
     nodeIds?: string[],
     params?: Record<string, unknown>,
-    fileKey?: string
+    fileKey?: string,
+    options?: SendOptions
   ) => Promise<BridgeResponse>,
   fileKey?: string
 ): ScreenshotSender & { readonly notice: string | undefined } {
   let pinned = fileKey;
+  let exact = false;
   let notice: string | undefined;
   return {
     sendWithParams: async (requestType, nodeIds, params) => {
-      const resp = await send(requestType, nodeIds, params, pinned);
-      if (resp.fileKey) pinned = resp.fileKey;
+      const resp = await send(requestType, nodeIds, params, pinned, exact ? { exact } : {});
+      if (resp.fileKey) {
+        pinned = resp.fileKey;
+        exact = true;
+      }
       notice ??= resp.notice;
       return resp;
     },
@@ -479,9 +486,15 @@ export function registerTools(server: McpServer, node: Node, port: number): void
           };
         }
 
-        // The assets and the screenshot must come from the file that gave the tree. Naming it
-        // makes the bridge refuse them, rather than ask another file, if it disconnects.
-        const sameFile = response.fileKey ?? fileKey;
+        // The assets and the screenshot must come from the file that gave the tree. They go
+        // exactly to it, so the bridge refuses them, rather than ask another file, if it closes.
+        const answered = response.fileKey;
+        const sameFile: ScreenshotSender = {
+          sendWithParams: (requestType, nodeIds, sendParams) =>
+            answered
+              ? node.sendWithParams(requestType, nodeIds, sendParams, answered, { exact: true })
+              : node.sendWithParams(requestType, nodeIds, sendParams, fileKey),
+        };
 
         const notes: string[] = [];
         const selected = context.context?.length ?? 0;
@@ -492,7 +505,7 @@ export function registerTools(server: McpServer, node: Node, port: number): void
         }
 
         const assets = assetDir
-          ? await exportAssets(node, findExportableNodes(tree), assetDir, sameFile)
+          ? await exportAssets(sameFile, findExportableNodes(tree), assetDir)
           : [];
 
         // get_screenshot refuses page nodes, so only ask for one when the root is a scene node.
@@ -500,12 +513,11 @@ export function registerTools(server: McpServer, node: Node, port: number): void
           tree.type === "PAGE"
             ? undefined
             : lookup.note(
-                await node.sendWithParams(
-                  "get_screenshot",
-                  [tree.id],
-                  { format: "PNG", scale: 2, clip: true },
-                  sameFile
-                )
+                await sameFile.sendWithParams("get_screenshot", [tree.id], {
+                  format: "PNG",
+                  scale: 2,
+                  clip: true,
+                })
               );
         const first = (shot?.data as { exports?: Array<{ base64: string }> } | undefined)
           ?.exports?.[0];
@@ -1059,8 +1071,8 @@ export function registerTools(server: McpServer, node: Node, port: number): void
     async ({ items, format, scale, clip, fileKey }): Promise<ToolResult> => {
       try {
         const sender = sameFileSender(
-          (requestType, nodeIds, params, key) =>
-            node.sendWithParams(requestType, nodeIds, params, key),
+          (requestType, nodeIds, params, key, options) =>
+            node.sendWithParams(requestType, nodeIds, params, key, options),
           fileKey
         );
         const result = await executeSaveScreenshots(sender, items, format, scale, clip);
@@ -1141,8 +1153,8 @@ export function registerTools(server: McpServer, node: Node, port: number): void
         const result = await searchAcrossFiles(
           {
             listFiles: async () => (await connectedFiles()).files,
-            send: (params, key) =>
-              node.sendWithParams("search_design_system", undefined, params, key),
+            send: (params, key, options) =>
+              node.sendWithParams("search_design_system", undefined, params, key, options),
           },
           { query, limit, allPages, fileKey, files }
         );
@@ -1279,12 +1291,21 @@ export function registerTools(server: McpServer, node: Node, port: number): void
           resolveFileKey(node, port, fileKey),
         ]);
 
-        const lookup = noticeCollector();
+        // Every node after the first goes exactly to the file that answered the first.
+        const sender = sameFileSender(
+          (requestType, ids, params, key, options) =>
+            node.sendWithParams(requestType, ids, params, key, options),
+          fileKey
+        );
         const results: Array<Record<string, unknown>> = [];
         for (const id of nodeIds) {
-          const response = lookup.note(
-            await node.sendWithParams("get_context_for_code_connect", [id], undefined, fileKey)
-          );
+          let response: BridgeResponse;
+          try {
+            response = await sender.sendWithParams("get_context_for_code_connect", [id]);
+          } catch (err) {
+            results.push({ nodeId: id, error: err instanceof Error ? err.message : String(err) });
+            continue;
+          }
           if (response.error) {
             results.push({ nodeId: id, error: response.error });
             continue;
@@ -1315,7 +1336,7 @@ export function registerTools(server: McpServer, node: Node, port: number): void
                 )
               ),
             ],
-            lookup.notice
+            sender.notice
           ),
         };
       } catch (err) {

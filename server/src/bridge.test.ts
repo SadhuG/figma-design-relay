@@ -624,6 +624,94 @@ describe("forgiving file lookup", () => {
     expect(resp.notice).toBeUndefined();
   });
 
+  // A tool's follow-up requests name the file that answered its first one, exactly: a
+  // forgiving lookup there could hand them to another file and mix two files in one answer.
+  describe("exact routing", () => {
+    test("an unknown key is refused, not sent to the only open file", async () => {
+      const only = await connectNamed("only", "Solo File");
+      let received = false;
+      only.on("message", () => {
+        received = true;
+      });
+      const err = await leader
+        .getBridge()
+        .sendWithParams("get_screenshot", ["1:1"], undefined, "gone", undefined, undefined, {
+          exact: true,
+        })
+        .catch((e: Error) => e);
+      expect((err as Error).message).toContain('fileKey "gone" is no longer connected');
+      expect((err as Error).message).toContain('"Solo File" (fileKey: only)');
+      expect(received).toBe(false);
+    });
+
+    test("a disconnected key is refused even when the same file relaunched", async () => {
+      const before = await connectNamed("k-brand", "Brand Kit");
+      await disconnect(before, "k-brand");
+      await connectNamed("k-brand-2", "Brand Kit");
+      const err = await leader
+        .getBridge()
+        .sendWithParams("get_screenshot", ["1:1"], undefined, "k-brand", undefined, undefined, {
+          exact: true,
+        })
+        .catch((e: Error) => e);
+      expect((err as Error).message).toContain('"Brand Kit" (fileKey: k-brand)');
+      expect((err as Error).message).toContain("no longer connected");
+    });
+
+    test("a connected key is answered as usual", async () => {
+      const only = await connectNamed("only", "Solo File");
+      answerOnce(only, 1);
+      const resp = await leader
+        .getBridge()
+        .sendWithParams("get_node", ["1:1"], undefined, "only", undefined, undefined, {
+          exact: true,
+        });
+      expect(resp.data).toBe(1);
+    });
+
+    test("over /rpc, a follower's exact request is refused the same way", async () => {
+      const only = await connectNamed("only", "Solo File");
+      let received = false;
+      only.on("message", () => {
+        received = true;
+      });
+      const follower = new Follower(`http://127.0.0.1:${leader.address()!.port}`);
+      const err = await follower
+        .sendWithParams("get_node", ["1:1"], undefined, "gone", undefined, { exact: true })
+        .catch((e: Error) => e);
+      expect((err as Error).message).toContain('fileKey "gone" is no longer connected');
+      expect(received).toBe(false);
+    });
+
+    // The path search's fan-out, save_screenshots and the Code Connect loop take in a follower.
+    test("a follower Node carries exact to the leader", async () => {
+      const only = await connectNamed("only", "Solo File");
+      let received = false;
+      only.on("message", () => {
+        received = true;
+      });
+      const node = new Node(leader.address()!.port);
+      const err = await node
+        .sendWithParams("search_design_system", undefined, { query: "b" }, "gone", {
+          exact: true,
+        })
+        .catch((e: Error) => e);
+      expect((err as Error).message).toContain('fileKey "gone" is no longer connected');
+      expect(received).toBe(false);
+    });
+
+    test("over /rpc, the exact flag never reaches the plugin", async () => {
+      const only = await connectNamed("only", "Solo File");
+      const received = nextRequest(only);
+      const follower = new Follower(`http://127.0.0.1:${leader.address()!.port}`);
+      await follower.sendWithParams("get_node", ["1:1"], undefined, "only", undefined, {
+        exact: true,
+      });
+      const request = await received;
+      expect(JSON.stringify(request)).not.toContain("exact");
+    });
+  });
+
   test("an explicit key with no file connected says what to do", async () => {
     const err = await leader
       .getBridge()

@@ -23,15 +23,51 @@ const empty = { results: [], searched: ["components and component instances on t
 
 const stub = (files: ConnectedFile[], reply: (fileKey: string) => Promise<BridgeResponse>) => {
   const sent: Array<{ fileKey: string; params: Record<string, unknown> }> = [];
+  /** Whether each request asked for exact routing, in send order. */
+  const exact: boolean[] = [];
   const io: SearchIo = {
     listFiles: async () => files,
-    send: (params, fileKey) => {
+    send: (params, fileKey, options) => {
       sent.push({ fileKey, params });
+      exact.push(options?.exact === true);
       return reply(fileKey);
     },
   };
-  return { io, sent };
+  return { io, sent, exact };
 };
+
+describe("searchAcrossFiles routing", () => {
+  // The fan-out searches the files it listed, by their keys: the bridge must never forgive one
+  // of them onto another file, or that file is searched twice and listed in its own alsoIn.
+  test("each listed file is searched exactly by its own key", async () => {
+    const { io, exact } = stub([system, checkout], async () => ok(empty));
+    await searchAcrossFiles(io, { query: "button" });
+    expect(exact).toEqual([true, true]);
+  });
+
+  test("the caller's own fileKey is the one request the bridge may forgive", async () => {
+    const { io, exact } = stub([system], async () => ({ ...ok(empty), fileKey: "k-sys" }));
+    await searchAcrossFiles(io, { query: "button", fileKey: "stale" });
+    expect(exact).toEqual([false]);
+  });
+
+  test("a listed file that closed before its search is skipped, never substituted", async () => {
+    const { io } = stub([system, checkout], async (fileKey) => {
+      if (fileKey === "k-co") {
+        throw new Error(
+          'The file with fileKey "k-co" is no longer connected, so this request was not sent ' +
+            "to another file. Relaunch the relay plugin in that file, then call the tool again."
+        );
+      }
+      return { ...ok(empty), fileKey, fileName: "Acme Design System" };
+    });
+    const result = await searchAcrossFiles(io, { query: "button" });
+    expect(result.files.searched.map((file) => file.fileKey)).toEqual(["k-sys"]);
+    expect(result.files.skipped).toEqual([
+      { fileKey: "k-co", fileName: "Checkout Screens", reason: expect.stringContaining("k-co") },
+    ]);
+  });
+});
 
 describe("searchAcrossFiles", () => {
   test("sends today's single-file request to every selected file", async () => {

@@ -31,11 +31,22 @@ export interface BridgeResponse {
   fileName?: string;
 }
 
+/** How the relay picks the file for one request. */
+export interface SendOptions {
+  /**
+   * Send only to the connected file with exactly this `fileKey`, else refuse: no forgiving
+   * lookup. For a tool's requests after its first answer, which name the file that gave it.
+   */
+  exact?: boolean;
+}
+
 export interface RPCRequest {
   tool: string;
   nodeIds?: string[];
   params?: Record<string, unknown>;
   fileKey?: string;
+  /** `SendOptions.exact`, beside the params so it never reaches the plugin. */
+  exact?: boolean;
   /** The follower's MCP client name. Untrusted: the leader cleans it with cleanAgentName. */
   agent?: unknown;
 }

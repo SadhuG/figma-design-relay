@@ -1,11 +1,15 @@
-import type { BridgeResponse, ConnectedFile } from "../types.js";
+import type { BridgeResponse, ConnectedFile, SendOptions } from "../types.js";
 import { mergeSearchResults, type FileOutcome, type MergedSearchResult } from "./merge.js";
 import { selectSearchFiles } from "./select-files.js";
 
 /** The two pieces of I/O a search needs, so the fan-out is testable without a relay. */
 export interface SearchIo {
   listFiles: () => Promise<ConnectedFile[]>;
-  send: (params: Record<string, unknown>, fileKey: string) => Promise<BridgeResponse>;
+  send: (
+    params: Record<string, unknown>,
+    fileKey: string,
+    options?: SendOptions
+  ) => Promise<BridgeResponse>;
 }
 
 /**
@@ -35,7 +39,13 @@ export const searchAcrossFiles = async (
       : selectSearchFiles(await io.listFiles(), { files: args.files });
   // Exactly what a single-file search sends today, so the plugin needs no change.
   const params = { query: args.query, limit: args.limit, allPages: args.allPages };
-  const settled = await Promise.allSettled(selected.map((file) => io.send(params, file.fileKey)));
+  // The caller's fileKey is the one request the bridge may forgive. The fan-out's keys come from
+  // the listing, so each goes exactly to its own file: one that closed since is skipped, never
+  // replaced by another open file.
+  const exact = args.fileKey === undefined;
+  const settled = await Promise.allSettled(
+    selected.map((file) => io.send(params, file.fileKey, exact ? { exact } : {}))
+  );
 
   const notices: string[] = [];
   const outcomes: FileOutcome[] = selected.map((file, index) => {

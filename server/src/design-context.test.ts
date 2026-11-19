@@ -1,25 +1,50 @@
 import { describe, expect, test } from "bun:test";
 import { composeDesignContext, registerTools } from "./tools.js";
 import type { SerializedNode } from "./codegen/tokens.js";
-import type { BridgeResponse } from "./types.js";
+import type { BridgeResponse, SendOptions } from "./types.js";
 
 type Send = (
   type: string,
   nodeIds?: string[],
   params?: Record<string, unknown>,
-  fileKey?: string
+  fileKey?: string,
+  options?: SendOptions
 ) => Promise<BridgeResponse>;
 
-/** The registered get_design_context handler, over a fake node that answers with `send`. */
-function designContextTool(send: Send) {
+/** A registered tool handler, over a fake node that answers with `send`. */
+function toolOver(name: string, send: Send) {
   const handlers = new Map<string, (...args: any[]) => Promise<any>>();
   registerTools(
-    { tool: (name: string, ...args: any[]) => handlers.set(name, args.at(-1)) } as any,
+    { tool: (tool: string, ...args: any[]) => handlers.set(tool, args.at(-1)) } as any,
     { sendWithParams: send, listConnectedFiles: () => [] } as any,
     0
   );
-  return handlers.get("get_design_context")!;
+  return handlers.get(name)!;
 }
+
+const designContextTool = (send: Send) => toolOver("get_design_context", send);
+
+describe("get_code_connect_suggestions' file lookup", () => {
+  test("each node after the first goes exactly to the file that answered the first", async () => {
+    const routed: Array<[string | undefined, boolean]> = [];
+    const tool = toolOver("get_code_connect_suggestions", async (type, ids, _params, key, opts) => {
+      routed.push([key, opts?.exact === true]);
+      return {
+        type,
+        requestId: "r",
+        data: { id: ids![0], name: "Button" },
+        fileKey: "k-brand",
+        fileName: "Brand Kit",
+      };
+    });
+    await tool({ nodeIds: ["1:1", "1:2", "1:3"], fileKey: "stale" });
+    expect(routed).toEqual([
+      ["stale", false],
+      ["k-brand", true],
+      ["k-brand", true],
+    ]);
+  });
+});
 
 describe("get_design_context's file lookup", () => {
   const notice = 'Note: "stale" is not a connected fileKey, so this call used "Brand Kit".';
@@ -43,9 +68,9 @@ describe("get_design_context's file lookup", () => {
   // The tree, assets and screenshot must come from one file: once the first request has
   // resolved the key, the later ones name that file, so the bridge refuses them if it closes.
   test("later requests go to the file that answered the first", async () => {
-    const keys: Array<[string, string | undefined]> = [];
-    const tool = designContextTool(async (type, _ids, _params, fileKey) => {
-      keys.push([type, fileKey]);
+    const keys: Array<[string, string | undefined, boolean]> = [];
+    const tool = designContextTool(async (type, _ids, _params, fileKey, options) => {
+      keys.push([type, fileKey, options?.exact === true]);
       return {
         type,
         requestId: "r",
@@ -55,9 +80,10 @@ describe("get_design_context's file lookup", () => {
       };
     });
     await tool({ fileKey: "stale" });
+    // Exact: refused if that file disconnects, never forgiven onto another file.
     expect(keys).toEqual([
-      ["get_design_context", "stale"],
-      ["get_screenshot", "k-brand"],
+      ["get_design_context", "stale", false],
+      ["get_screenshot", "k-brand", true],
     ]);
   });
 });

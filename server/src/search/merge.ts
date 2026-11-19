@@ -127,6 +127,8 @@ export const mergeSearchResults = (input: {
 
   for (const outcome of input.outcomes) {
     if (outcome.error === undefined && isFileSearchResult(outcome.result)) {
+      // One file answering twice is one file: a second answer would list it in its own alsoIn.
+      if (answered.some(({ file }) => file.fileKey === outcome.file.fileKey)) continue;
       answered.push({ file: outcome.file, result: outcome.result });
       continue;
     }
@@ -168,7 +170,7 @@ export const mergeSearchResults = (input: {
       fileKey: primary.file.fileKey,
       fileName: primary.file.fileName,
     };
-    const others = members.filter((member) => member !== primary);
+    const others = members.filter((member) => member.file.fileKey !== primary.file.fileKey);
     if (others.length > 0) {
       hit.alsoIn = others.map((member) => ({
         fileKey: member.file.fileKey,
