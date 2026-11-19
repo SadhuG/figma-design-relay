@@ -410,7 +410,12 @@ Figma-Design-Relay/
         ├── svg.ts        # create_svg's bounded, workspace-contained source loader
         ├── workspace-path.ts # Shared filesystem containment checks
         ├── image-fetch.ts # DNS-pinned remote image downloads and address checks
+        ├── image-*.ts    # Image tools on the server: sizes, maths, jSquash codecs, helper processes
+        ├── fields.ts     # The opt-in `fields` filter for JSON reads
+        ├── screenshot-result.ts # Screenshots as fitted image blocks and tiles
         ├── content.ts    # Text and image blocks for tool results
+        ├── instructions.ts # The rules every agent receives when it connects
+        ├── versions.ts   # Relay and plugin version warnings for list_files
         ├── assets.ts     # Exports design assets into the workspace
         ├── codegen/      # Tokens and React / HTML / CSS reference code
         ├── code-connect/ # Reads, suggests and writes local Code Connect mappings
