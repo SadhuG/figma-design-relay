@@ -19,7 +19,8 @@ export interface RelayScriptApi {
   cancelled(): boolean;
 }
 
-const CANCEL_MESSAGE = "Cancelled by request";
+/** What a cancelled script throws; the relay recognises a cancelled job by these words. */
+export const CANCEL_MESSAGE = "Cancelled by request";
 
 /**
  * True for an API namespace worth guarding: a plain object (not a node) with at least one

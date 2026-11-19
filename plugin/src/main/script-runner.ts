@@ -1,5 +1,5 @@
 import { evalDirect } from "./eval-direct";
-import type { RelayScriptApi } from "./script-guard";
+import { CANCEL_MESSAGE, type RelayScriptApi } from "./script-guard";
 import { toJsonSafe } from "./script-result";
 
 /** Largest script accepted, in characters. Mirrored by the server's Zod schema. */
@@ -87,6 +87,9 @@ export const runScript = async (
     if (typeof factory !== "function") {
       return { ok: false, error: "Script did not compile to a callable function." };
     }
+    // A cancel that landed before the body starts (while its fonts loaded, say) stops it here:
+    // the guard alone would let the body run until its first call into figma.
+    if (scope?.relay.cancelled()) throw new Error(CANCEL_MESSAGE);
     value = await (factory as (...a: unknown[]) => Promise<unknown>)(...args);
   } catch (error) {
     return {

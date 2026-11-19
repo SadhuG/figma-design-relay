@@ -1754,3 +1754,47 @@ test("a job runs without page following when Figma refuses the listener, and say
     Object.assign(api, { on, currentPage });
   }
 });
+
+/** Polls on the real clock until `done`; for tests that hold a job mid-way. */
+const waitUntil = async (done: () => boolean) => {
+  while (!done()) await new Promise((r) => setTimeout(r, 1));
+};
+
+const sendRequest = (
+  type: string,
+  requestId: string,
+  params: Record<string, unknown>
+): Promise<void> =>
+  api.ui.onmessage({ type: "server-request", payload: { type, requestId, params } });
+
+test("a cancel confirmed while fonts preload stops the script before its body runs", async () => {
+  const g = globalThis as { __bodyRan?: boolean };
+  let openFonts!: () => void;
+  let loads = 0;
+  stub("listAvailableFontsAsync", async () => [{ fontName: { family: "Inter", style: "Bold" } }]);
+  stub("loadFontAsync", () => {
+    loads += 1;
+    return new Promise<void>((r) => (openFonts = r));
+  });
+  const { currentPage } = api;
+  api.currentPage = { id: "1:0", selection: [], async loadAsync() {}, children: [] };
+  try {
+    messages.length = 0;
+    const job = sendRequest("run_script", "preload-a", {
+      code: "globalThis.__bodyRan = true; return 1;",
+      fonts: [{ family: "Inter", style: "Bold" }],
+    });
+    await waitUntil(() => loads === 1);
+    await sendRequest("cancel_job", "preload-cancel", { jobId: "preload-a" });
+    const cancel = messages.find((m) => m.requestId === "preload-cancel");
+    expect(cancel.data.outcome).toBe("cancelled");
+    openFonts();
+    await job;
+    const answer = messages.find((m) => m.requestId === "preload-a" && m.type === "run_script");
+    expect(g.__bodyRan).toBeUndefined();
+    expect(answer.error).toContain("Cancelled by request");
+  } finally {
+    delete g.__bodyRan;
+    api.currentPage = currentPage;
+  }
+});

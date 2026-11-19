@@ -89,6 +89,27 @@ describe("runScript", () => {
       expect(calls).toEqual([[2, 5, "half"]]);
     });
 
+    test("a scope cancelled before the body starts never runs it", async () => {
+      const ran: string[] = [];
+      for (const code of [
+        "globalThis.__ranGuarded = 1; return 1",
+        // Falls back to the unguarded form: still checked before the body.
+        "const figma = 1; const relay = 2; globalThis.__ranUnguarded = 1; return 1",
+      ]) {
+        const outcome = await runScript(code, evaluate, {
+          figma: {},
+          relay: { progress: () => {}, cancelled: () => true },
+        });
+        expect(outcome).toEqual({ ok: false, error: "Error: Cancelled by request" });
+      }
+      const g = globalThis as { __ranGuarded?: number; __ranUnguarded?: number };
+      if (g.__ranGuarded) ran.push("guarded");
+      if (g.__ranUnguarded) ran.push("unguarded");
+      delete g.__ranGuarded;
+      delete g.__ranUnguarded;
+      expect(ran).toEqual([]);
+    });
+
     test("script declaring const relay still runs", async () => {
       const { relay } = makeRelay();
       const outcome = await runScript("const relay = 41; return relay + 1", evaluate, {
