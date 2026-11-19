@@ -112,6 +112,19 @@ From the [spec](../../specs/2026-11-02-relay-reliability-requirements.md):
   - The fidelity fixture imports as recorded in 4c.
   - The dashboard matches a scripted run of known calls.
   - One follower call for each new tool.
+  - From 4d's final review:
+    - **Scripted run:** quick reads, one plugin error, one call with no plugin, one with several
+      files and no fileKey, one bad `/rpc` input from a follower, one `requestKey` repeat, and
+      one `run_script` past the wait limit that settles later: the Session row's counts, error
+      kinds, median and slowest, answered running, duplicates prevented and error rate.
+    - **Jobs now:** close the plugin while a job runs (running, then lost), and a job silent
+      for 2 minutes (stalled).
+    - **History:** a relay restart keeps the 7-day view and empties Session; a leader handover
+      appends to the same file; `history.jsonl` on 1994 and `history-dev-<port>.jsonl` on a dev
+      slot hold only tool names, durations, kinds and the version; a blocked history folder
+      leaves tool calls working, shows the warning, and clears it once writable.
+    - **Browser:** the Session / Last 7 days switch by keyboard and mouse across several polls,
+      table scroll at phone width, light and dark, no CSP errors.
   - From 4a's final review:
     - **Hash reuse:**
       - The same path placed twice answers `reused: true`.
