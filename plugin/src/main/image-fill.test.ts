@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { imageFromHash, nextImageFills, prepareImageFill } from "./image-fill";
+import { imageFromHash, nextImageFills, prepareImageFill, targetNotFound } from "./image-fill";
 
 const MIXED = Symbol("mixed");
 const paint = { type: "IMAGE", imageHash: "h2", scaleMode: "FILL" } as const;
@@ -15,9 +15,15 @@ describe("nextImageFills", () => {
   test("node without fills is refused", () => {
     const node = { id: "1:3", type: "GROUP", name: "G" };
     expect(() => nextImageFills(node, paint, false, MIXED)).toThrow(
-      "Node 1:3 (GROUP) can't take an image fill."
+      "Node 1:3 (GROUP) can't take an image fill. Pass a layer that has fills (a frame, rectangle, ellipse, vector or text), or leave out targetNodeId to create a new image rectangle."
     );
     expect(() => nextImageFills(node, paint, true, MIXED)).toThrow("can't take an image fill");
+  });
+
+  test("a missing target says how to find a real one", () => {
+    expect(targetNotFound("9:9")).toBe(
+      "targetNodeId 9:9 not found in this file. Check the id with get_selection or get_metadata, or leave out targetNodeId to create a new image rectangle."
+    );
   });
 
   test("mixed fills need replaceFills", () => {

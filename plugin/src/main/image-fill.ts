@@ -12,6 +12,10 @@ export function imageFromHash<I>(getImageByHash: (hash: string) => I | null, has
   return image;
 }
 
+/** create_image's refusal of a targetNodeId the file doesn't have. */
+export const targetNotFound = (id: string): string =>
+  `targetNodeId ${id} not found in this file. Check the id with get_selection or get_metadata, or leave out targetNodeId to create a new image rectangle.`;
+
 export interface FillTarget {
   id: string;
   type: string;
@@ -31,7 +35,9 @@ export function nextImageFills<P>(
   mixed: unknown
 ): unknown[] {
   if (!("fills" in node)) {
-    throw new Error(`Node ${node.id} (${node.type}) can't take an image fill.`);
+    throw new Error(
+      `Node ${node.id} (${node.type}) can't take an image fill. Pass a layer that has fills (a frame, rectangle, ellipse, vector or text), or leave out targetNodeId to create a new image rectangle.`
+    );
   }
   if (replaceFills) return [paint];
   if (node.fills === mixed || !Array.isArray(node.fills)) {

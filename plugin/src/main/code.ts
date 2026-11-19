@@ -57,7 +57,7 @@ import {
   type ChangeRecord,
   type UnreliableChanges,
 } from "./change-record";
-import { imageFromHash, prepareImageFill, type FillTarget } from "./image-fill";
+import { imageFromHash, prepareImageFill, targetNotFound, type FillTarget } from "./image-fill";
 import { retryTransient, uploadImage } from "./retry";
 import {
   attachConnector,
@@ -2038,9 +2038,7 @@ const handleRequest = async (
 
         if (typeof params.targetNodeId === "string") {
           const target = await figma.getNodeByIdAsync(params.targetNodeId);
-          if (!target) {
-            throw new Error(`Node ${params.targetNodeId} not found`);
-          }
+          if (!target) throw new Error(targetNotFound(params.targetNodeId));
           // A bad target is refused before the upload, so it leaves no orphan image.
           const { image, fills } = await prepareImageFill(
             target as unknown as FillTarget,
