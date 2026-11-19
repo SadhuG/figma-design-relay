@@ -3,6 +3,9 @@ import { inlineImages, isInlinableUrl, readAsDataURL, type InlineImageDeps } fro
 
 const image = (url?: string) => ({ type: "IMAGE", scaleMode: "FILL", imageHash: null, url });
 const solid = { type: "SOLID", color: { r: 0, g: 0, b: 0 } };
+/** The data URL the root's table holds for a fill, if it was inlined. */
+const inlinedOf = (root: any, fill: any): string | undefined =>
+  root.relayInlineImages?.[fill.relayInlineRef];
 
 function fakeDeps(responses: Record<string, "ok" | "404" | "throw" | "unreadable">) {
   const fetched: string[] = [];
@@ -37,8 +40,8 @@ describe("isInlinableUrl", () => {
 });
 
 describe("inlineImages", () => {
-  test("swaps a fetched image url for a data URL, leaving other fills alone", async () => {
-    const root = {
+  test("puts a fetched image in the root's table; the fill names it and keeps its url", async () => {
+    const root: any = {
       type: "FRAME",
       fills: [solid, image("https://example.com/a.png")],
       children: [{ type: "FRAME", fills: [image("data:image/png;base64,AAAA")], children: [] }],
@@ -46,14 +49,18 @@ describe("inlineImages", () => {
     const { deps, fetched } = fakeDeps({ "https://example.com/a.png": "ok" });
     expect(await inlineImages(root, deps)).toEqual({ inlined: 1, failed: 0 });
     expect(root.fills[0]).toBe(solid);
-    expect(root.fills[1].url).toBe(`data:image/png;base64,${btoa("https://example.com/a.png")}`);
+    expect(root.fills[1].url).toBe("https://example.com/a.png");
+    expect(inlinedOf(root, root.fills[1])).toBe(
+      `data:image/png;base64,${btoa("https://example.com/a.png")}`
+    );
     expect(root.children[0].fills[0].url).toBe("data:image/png;base64,AAAA");
+    expect(root.children[0].fills[0].relayInlineRef).toBeUndefined();
     expect(fetched).toEqual(["https://example.com/a.png"]);
   });
 
-  test("fetches each url once, however many fills use it", async () => {
+  test("fetches each url once and stores it once, however many fills use it", async () => {
     const url = "https://example.com/logo.png";
-    const root = {
+    const root: any = {
       type: "FRAME",
       fills: [image(url)],
       children: [
@@ -64,7 +71,24 @@ describe("inlineImages", () => {
     const { deps, fetched } = fakeDeps({ [url]: "ok" });
     expect(await inlineImages(root, deps)).toEqual({ inlined: 3, failed: 0 });
     expect(fetched).toEqual([url]);
-    expect(root.children[1].fills[0].url).toStartWith("data:");
+    const refs = [root.fills[0], root.children[0].fills[0], root.children[1].fills[0]].map(
+      (fill) => fill.relayInlineRef
+    );
+    expect(new Set(refs).size).toBe(1);
+    expect(Object.keys(root.relayInlineImages)).toEqual([refs[0]]);
+    expect(inlinedOf(root, root.children[1].fills[0])).toStartWith("data:");
+  });
+
+  test("one 1 MiB image used by 70 fills adds about 1 MiB to the JSON, not 70", async () => {
+    const big = `data:image/png;base64,${"A".repeat(1024 * 1024)}`;
+    const url = "https://example.com/hero.png";
+    const root = { type: "FRAME", fills: Array.from({ length: 70 }, () => image(url)) };
+    const deps: InlineImageDeps = {
+      fetch: async () => ({ ok: true, blob: async () => ({ size: 768 * 1024 }) as Blob }),
+      readAsDataURL: async () => big,
+    };
+    expect(await inlineImages(root, deps)).toEqual({ inlined: 70, failed: 0 });
+    expect(JSON.stringify(root).length).toBeLessThan(big.length + 70 * 200);
   });
 
   test("leaves the url when the fetch throws, is not ok, or cannot be read", async () => {
@@ -148,10 +172,11 @@ describe("inlineImages bounds", () => {
         return "data:image/png;base64,AAAA";
       },
     };
-    const root = images(Object.keys(sizes));
+    const root: any = images(Object.keys(sizes));
     expect(await inlineImages(root, deps)).toEqual({ inlined: 1, failed: 1 });
     expect(root.fills[0].url).toBe("https://example.com/big.png");
-    expect(root.fills[1].url).toBe("data:image/png;base64,AAAA");
+    expect(root.fills[0].relayInlineRef).toBeUndefined();
+    expect(inlinedOf(root, root.fills[1])).toBe("data:image/png;base64,AAAA");
     expect(read).toEqual([5 * 1024 * 1024]);
   });
 });
@@ -174,11 +199,18 @@ describe("inlineImages total budget", () => {
       },
     };
     const urls = Array.from({ length: 12 }, (_, i) => `https://example.com/${i}.png`);
-    const root = images(urls);
+    const root: any = images(urls);
     // Nine 5 MB images make 45 MB; the tenth would pass 48 MB.
     expect(await inlineImages(root, deps, { concurrency: 1 })).toEqual({ inlined: 9, failed: 3 });
-    expect(root.fills.slice(0, 9).every((f) => f.url === "data:image/png;base64,AAAA")).toBe(true);
-    expect(root.fills.slice(9).map((f) => f.url)).toEqual(urls.slice(9));
+    expect(
+      root.fills.slice(0, 9).every((f: any) => inlinedOf(root, f) === "data:image/png;base64,AAAA")
+    ).toBe(true);
+    expect(root.fills.slice(9).map((f: any) => f.relayInlineRef)).toEqual([
+      undefined,
+      undefined,
+      undefined,
+    ]);
+    expect(root.fills.slice(9).map((f: any) => f.url)).toEqual(urls.slice(9));
     expect(read).toHaveLength(9);
     // Once the budget is spent nothing more is downloaded.
     expect(fetched).toHaveLength(10);

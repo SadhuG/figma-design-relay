@@ -13,6 +13,8 @@ export interface InlineImageDeps {
 interface ImageFill {
   type: string;
   url?: unknown;
+  /** The key of this fill's image in the root's `relayInlineImages` table. */
+  relayInlineRef?: string;
 }
 
 interface LayerLike {
@@ -119,10 +121,13 @@ async function loadOne(
 }
 
 /**
- * Replaces each inlinable IMAGE fill url in the tree with a data URL, fetching each url once,
- * a few at a time. A url whose fetch fails (network, CORS, not ok, timeout, over the size
- * limit, unreadable) is left as it was, and so is every url once the images inlined would pass
- * `maxTotalBytes` (counted in `failed`): the relay loads those itself.
+ * Embeds each inlinable IMAGE fill's image in the export, fetching each url once, a few at a
+ * time. Each image is stored once, as a data URL in the root's `relayInlineImages` table
+ * (ref → data URL), and every fill that uses it gains `relayInlineRef` beside its `url`, so an
+ * image shared by many fills adds its bytes to the JSON once. A url whose fetch fails (network,
+ * CORS, not ok, timeout, over the size limit, unreadable) gets no ref, and neither does any url
+ * once the images inlined would pass `maxTotalBytes` (counted in `failed`): the relay loads those
+ * itself.
  */
 export async function inlineImages(
   root: LayerLike,
@@ -141,12 +146,16 @@ export async function inlineImages(
   let inlined = 0;
   let failed = 0;
   const budget: Budget = { used: 0, full: false };
+  const table: Record<string, string> = {};
+  let nextRef = 0;
   const worker = async () => {
     for (let url = queue.shift(); url !== undefined; url = queue.shift()) {
       const dataUrl = budget.full ? null : await loadOne(url, deps, settings, budget);
+      const ref = dataUrl ? `r${nextRef++}` : undefined;
+      if (ref) table[ref] = dataUrl!;
       for (const fill of byUrl.get(url)!) {
-        if (dataUrl) {
-          fill.url = dataUrl;
+        if (ref) {
+          fill.relayInlineRef = ref;
           inlined++;
         } else {
           failed++;
@@ -156,6 +165,7 @@ export async function inlineImages(
   };
   const workers = Math.max(1, Math.min(settings.concurrency, queue.length));
   await Promise.all(Array.from({ length: workers }, worker));
+  if (nextRef > 0) (root as LayerLike & { relayInlineImages?: unknown }).relayInlineImages = table;
   return { inlined, failed };
 }
 

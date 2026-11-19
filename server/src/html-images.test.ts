@@ -6,6 +6,7 @@ import { pathToFileURL } from "node:url";
 import {
   HTML_IMAGE_CONCURRENCY,
   HTML_IMAGE_DEADLINE_MS,
+  HTML_IMAGE_PENDING,
   IMAGE_NOT_LOADED,
   MAX_HTML_IMAGE_BYTES,
   MAX_HTML_IMAGES,
@@ -130,6 +131,122 @@ test("one image used by 50 fills is sent once and counts once against the cap", 
   // Bytes appear once in what is sent, whatever the number of fills.
   const sent = JSON.stringify(layers);
   expect(sent.split(b64("x".repeat(30))).length - 1).toBe(1);
+});
+
+describe("the export's inline image table", () => {
+  /** A fill the relay's browser export made: its url, plus a ref into the root's table. */
+  const inlineFill = (url: string, ref: string) => ({ ...imageFill(url), relayInlineRef: ref });
+
+  test("each image loads once from the table and every fill that names it gets its bytes", async () => {
+    let fetches = 0;
+    const url = "https://images.example/hero.png";
+    const layers: any = {
+      type: "FRAME",
+      relayInlineImages: { r0: dataUrl("hero") },
+      fills: [inlineFill(url, "r0")],
+      children: [{ type: "RECTANGLE", fills: [inlineFill(url, "r0")] }],
+    };
+    const report = await resolveHtmlImages(
+      layers,
+      deps({
+        fetchImage: async () => {
+          fetches += 1;
+          return Buffer.from("network");
+        },
+      })
+    );
+    expect(report).toEqual({ skipped: {}, notes: [] });
+    expect(fetches).toBe(0);
+    expect(layers.relayInlineImages).toBeUndefined();
+    expect(layers.relayImages).toEqual({ i0: b64("hero") });
+    for (const fill of [layers.fills[0], layers.children[0].fills[0]]) {
+      expect(fill).toEqual({
+        type: "IMAGE",
+        scaleMode: "FILL",
+        imageHash: null,
+        relayImageRef: "i0",
+      });
+    }
+  });
+
+  test("a ref the table doesn't hold falls back to the fill's url", async () => {
+    const layers: any = {
+      type: "FRAME",
+      relayInlineImages: { r0: "not a data url" },
+      fills: [inlineFill(dataUrl("own"), "r0"), inlineFill(dataUrl("other"), "r7")],
+    };
+    const report = await resolveHtmlImages(layers, deps());
+    expect(report.skipped).toEqual({});
+    expect(bytesOf(layers, layers.fills[0])).toBe(b64("own"));
+    expect(bytesOf(layers, layers.fills[1])).toBe(b64("other"));
+  });
+
+  test("an older export's per-fill data URLs still load", async () => {
+    const layers = tree(imageFill(dataUrl("old")), imageFill(dataUrl("old")));
+    await resolveHtmlImages(layers, deps());
+    expect((layers as any).relayImages).toEqual({ i0: b64("old") });
+  });
+
+  test("a 20 MB file whose images sit in the table counts them as image data", async () => {
+    const MB = 1024 * 1024;
+    const payload = Buffer.alloc(Math.floor((19 * MB * 3) / 4), 7).toString("base64");
+    const layers: any = tree(inlineFill("https://images.example/a.png", "r0"));
+    layers.relayInlineImages = { r0: `data:image/png;base64,${payload}` };
+    await writeFile(path.join(root, "table.json"), JSON.stringify(layers));
+    const { layers: loaded, images } = await loadHtmlImport("table.json", root, deps());
+    expect(images.skipped).toEqual({});
+    expect(Object.keys(loaded.relayImages as object)).toHaveLength(1);
+  });
+});
+
+describe("loading stays inside the byte budget", () => {
+  test("once an image can't fit, no more are fetched", async () => {
+    const urls = Array.from({ length: 20 }, (_, i) => `https://images.example/${i}.png`);
+    const fetched: string[] = [];
+    const layers = tree(...urls.map(imageFill));
+    const report = await resolveHtmlImages(
+      layers,
+      deps({
+        maxBytes: 250,
+        fetchImage: async (url) => {
+          fetched.push(url);
+          await new Promise((resolve) => setTimeout(resolve, 1));
+          return Buffer.alloc(100, 1);
+        },
+      })
+    );
+    expect(Object.keys((layers as any).relayImages)).toEqual(["i0", "i1"]);
+    expect(report.skipped).toEqual({ [IMAGE_NOT_LOADED]: 18 });
+    // The third image is where the budget ran out; only loads already started go on.
+    expect(fetched.length).toBeLessThanOrEqual(HTML_IMAGE_PENDING);
+  });
+
+  test("loaded images wait at most a few places ahead of the next one in document order", async () => {
+    const urls = Array.from({ length: 20 }, (_, i) => `https://images.example/${i}.png`);
+    let started = 0;
+    let releaseFirst!: () => void;
+    const first = new Promise<void>((resolve) => (releaseFirst = resolve));
+    const layers = tree(...urls.map(imageFill));
+    const done = resolveHtmlImages(
+      layers,
+      deps({
+        deadlineMs: 2_000,
+        fetchImage: async (url) => {
+          started += 1;
+          if (url === urls[0]) await first;
+          return Buffer.from(url);
+        },
+      })
+    );
+    for (let i = 0; i < 50; i++) await new Promise((resolve) => setTimeout(resolve, 0));
+    // Image 0 holds up the commit, so only the window behind it has been loaded.
+    expect(started).toBe(HTML_IMAGE_PENDING);
+    releaseFirst();
+    const report = await done;
+    expect(report).toEqual({ skipped: {}, notes: [] });
+    expect(started).toBe(urls.length);
+    expect(Object.keys((layers as any).relayImages)).toHaveLength(urls.length);
+  });
 });
 
 test("file url inside the workspace loads", async () => {
@@ -261,13 +378,13 @@ test("four images load at a time, and a slow one does not hold up the rest", asy
     layers,
     deps({
       // Lockstep batches would wait for the slow first image before starting the fifth, and
-      // the slow one waits for all ten to start: only a pool finishes.
+      // the slow one waits for the fifth to start: only a pool finishes.
       deadlineMs: 2_000,
       fetchImage: async (url) => {
         inFlight += 1;
         most = Math.max(most, inFlight);
         started += 1;
-        if (started === urls.length) releaseSlow();
+        if (started === HTML_IMAGE_CONCURRENCY + 1) releaseSlow();
         if (url === urls[0]) await slowDone;
         else await new Promise((resolve) => setTimeout(resolve, 2));
         inFlight -= 1;

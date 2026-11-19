@@ -23,9 +23,18 @@ export const MAX_LAYERS_FILE_BYTES = 80 * 1024 * 1024;
 /** Largest part of a layers file that is not image data URLs: the layers themselves. */
 export const MAX_LAYERS_DATA_BYTES = 16 * 1024 * 1024;
 
-/** How many characters of a layer tree are `data:` urls in IMAGE fills (embedded images). */
+/**
+ * How many characters of a layer tree are embedded images: `data:` urls in IMAGE fills (older
+ * exports) and in the root's `relayInlineImages` table (the relay's browser export).
+ */
 export function imageDataUrlChars(root: unknown): number {
   let total = 0;
+  const table = (root as Layer | null)?.relayInlineImages;
+  if (table && typeof table === "object" && !Array.isArray(table)) {
+    for (const value of Object.values(table)) {
+      if (typeof value === "string" && /^data:/i.test(value)) total += value.length;
+    }
+  }
   for (const { layer } of walk(root)) {
     if (!Array.isArray(layer.fills)) continue;
     for (const fill of layer.fills) {
@@ -62,6 +71,11 @@ const MAX_REASONS = 3;
 /** Images loaded at the same time, by a pool of workers. Results are committed in document order. */
 export const HTML_IMAGE_CONCURRENCY = 4;
 /**
+ * Images loaded but not yet committed (waiting on an earlier one, in document order), at most:
+ * a worker starts no image this many places past the next one to commit.
+ */
+export const HTML_IMAGE_PENDING = 2 * HTML_IMAGE_CONCURRENCY;
+/**
  * How long one import's images may take to load, all together. Loading happens before the call
  * is sent (and before its job exists), so it must leave room within the relay's wait for an answer.
  */
@@ -90,17 +104,33 @@ export interface HtmlImageReport {
 type Fill = Record<string, unknown>;
 type Layer = Record<string, unknown> & { fills?: unknown; children?: unknown };
 
-/** An IMAGE fill that names a url but carries no bytes the plugin could upload. */
-function needsLoading(fill: unknown): fill is Fill & { url: string } {
+/**
+ * An IMAGE fill that names a url, or an image in the export's inline table, but carries no bytes
+ * the plugin could upload.
+ */
+function needsLoading(fill: unknown): fill is Fill {
   if (!fill || typeof fill !== "object") return false;
   const f = fill as Fill;
   return (
     f.type === "IMAGE" &&
-    typeof f.url === "string" &&
+    (typeof f.url === "string" || typeof f.relayInlineRef === "string") &&
     f.intArr === undefined &&
     f.bytesBase64 === undefined &&
     (typeof f.imageHash !== "string" || f.imageHash.length === 0)
   );
+}
+
+/**
+ * The browser export's `relayInlineImages` table: ref → data URL. Anything but a data URL is
+ * ignored, so those fills fall back to their own url.
+ */
+function inlineTable(value: unknown): Map<string, string> {
+  const table = new Map<string, string>();
+  if (!value || typeof value !== "object" || Array.isArray(value)) return table;
+  for (const [ref, dataUrl] of Object.entries(value)) {
+    if (typeof dataUrl === "string" && /^data:/i.test(dataUrl)) table.set(ref, dataUrl);
+  }
+  return table;
 }
 
 /** Every layer with its depth (the root is 0), parents first, without recursion. */
@@ -162,14 +192,17 @@ async function figmaReady(base64: string, runner: Pick<ImageRunner, "run">): Pro
 }
 
 /**
- * Load every image an html-figma layer tree names by url, so the plugin receives bytes. Each
- * IMAGE fill with a `url` and no bytes is resolved like create_image's source (data URL, http(s)
- * through the DNS-pinned fetch, or a path or `file:` url inside the working directory) and shrunk
- * to 4096 px when larger. Each distinct url loads once and is sent once: the root layer gains
- * `relayImages` (ref → base64) and each fill a `relayImageRef` in place of its `url`. A fill that
- * can't load, that is still loading after 60 s, or that falls past 100 images, 48 MB or 500
- * levels deep, is removed from its layer and counted under `image-not-loaded`. Four load at a
- * time. The tree is changed in place.
+ * Load every image an html-figma layer tree names, so the plugin receives bytes. A fill whose
+ * `relayInlineRef` names a data URL in the root's `relayInlineImages` table (the relay's browser
+ * export stores each image once there) loads from it; any other IMAGE fill with a `url` and no
+ * bytes is resolved like create_image's source (data URL, http(s) through the DNS-pinned fetch,
+ * or a path or `file:` url inside the working directory). Images are shrunk to 4096 px when
+ * larger. Each distinct image loads once and is sent once: the root layer gains `relayImages`
+ * (ref → base64) and each fill a `relayImageRef` in place of its `url`. A fill that can't load,
+ * that is still loading after 60 s, or that falls past 100 images, 48 MB or 500 levels deep, is
+ * removed from its layer and counted under `image-not-loaded`. Four load at a time, committed in
+ * document order; loading stops at the first image the 48 MB can't fit. The tree is changed in
+ * place.
  */
 export async function resolveHtmlImages(
   root: unknown,
@@ -184,9 +217,12 @@ export async function resolveHtmlImages(
   if (!root || typeof root !== "object") return { skipped: {}, notes: [] };
   // Only the table built here is sent; one the JSON brought along is not trusted.
   delete (root as Layer).relayImages;
+  // The browser export's images, each once (ref → data URL); read here, never sent on.
+  const inline = inlineTable((root as Layer).relayInlineImages);
+  delete (root as Layer).relayInlineImages;
 
-  // Distinct urls in document order, with the fills that use each.
-  const users = new Map<string, Fill[]>();
+  // Distinct images in document order (by inline ref, else url), with the fills that use each.
+  const users = new Map<string, { source: string; label: string; fills: Fill[] }>();
   const withFills: Layer[] = [];
   const dropped = new Set<Fill>();
   const notes: string[] = [];
@@ -205,9 +241,19 @@ export async function resolveHtmlImages(
         dropped.add(fill);
         continue;
       }
-      const list = users.get(fill.url);
-      if (list) list.push(fill);
-      else users.set(fill.url, [fill]);
+      const ref = typeof fill.relayInlineRef === "string" ? fill.relayInlineRef : undefined;
+      const embedded = ref === undefined ? undefined : inline.get(ref);
+      const url = typeof fill.url === "string" ? fill.url : undefined;
+      // A ref the table doesn't hold falls back to the fill's own url.
+      const source = embedded ?? url;
+      if (source === undefined) {
+        dropped.add(fill);
+        continue;
+      }
+      const key = embedded !== undefined ? `inline:${ref}` : `url:${url}`;
+      const entry = users.get(key);
+      if (entry) entry.fills.push(fill);
+      else users.set(key, { source, label: url ?? source, fills: [fill] });
     }
   }
 
@@ -229,29 +275,81 @@ export async function resolveHtmlImages(
   const table: Record<string, string> = {};
   let nextRef = 0;
   let totalBytes = 0;
-  const urls = [...users.keys()];
-  const loadable = urls.slice(0, maxImages);
-  if (urls.length > maxImages) {
+  const keys = [...users.keys()];
+  const loadable = keys.slice(0, maxImages);
+  if (keys.length > maxImages) {
     limitNotes.push(
       `Only the first ${maxImages} images were loaded; images after that were left out.`
     );
   }
 
-  // A pool of workers, each taking the next url as soon as it is free, until the deadline.
-  const outcomes: Array<Outcome | undefined> = new Array(loadable.length);
+  // Commits one loaded image, in document order: into the table while the budget holds. The
+  // first that doesn't fit stops the import's images (loading included).
+  let stopped = false;
+  const commit = (key: string, outcome: Outcome): void => {
+    const { label, fills } = users.get(key)!;
+    if ("error" in outcome) {
+      if (notes.length < MAX_REASONS) {
+        notes.push(`Image not loaded (${shortUrl(label)}): ${outcome.error.slice(0, 200)}`);
+      }
+      return;
+    }
+    if (totalBytes + outcome.bytes > maxBytes) {
+      stopped = true;
+      limitNotes.push(
+        `Images reached the ${formatSize(maxBytes)} limit for one import; images after that were left out.`
+      );
+      return;
+    }
+    totalBytes += outcome.bytes;
+    const ref = `i${nextRef++}`;
+    table[ref] = outcome.base64;
+    for (const fill of fills) {
+      fill.relayImageRef = ref;
+      delete fill.url;
+      delete fill.relayInlineRef;
+    }
+  };
+
+  // A pool of workers, each taking the next image as soon as it is free, until the deadline or
+  // the budget runs out. Results are committed in document order as soon as the ones before
+  // them are, and no worker starts an image more than HTML_IMAGE_PENDING places past the next
+  // to commit, so at most that many loaded payloads are held at once. `null` marks committed.
+  const outcomes: Array<Outcome | null | undefined> = new Array(loadable.length);
   let next = 0;
+  let committed = 0;
   let timedOut = false;
+  let waiters: Array<() => void> = [];
+  const wake = () => {
+    const woken = waiters;
+    waiters = [];
+    for (const resolve of woken) resolve();
+  };
+  const commitReady = () => {
+    while (!stopped && committed < loadable.length && outcomes[committed]) {
+      commit(loadable[committed], outcomes[committed]!);
+      outcomes[committed++] = null;
+    }
+    wake();
+  };
   const worker = async () => {
-    while (!timedOut && next < loadable.length) {
+    while (!timedOut && !stopped && next < loadable.length) {
+      if (next - committed >= HTML_IMAGE_PENDING) {
+        await new Promise<void>((resolve) => waiters.push(resolve));
+        continue;
+      }
       const index = next++;
-      const outcome = await load(loadable[index]);
-      if (!timedOut) outcomes[index] = outcome;
+      const outcome = await load(users.get(loadable[index])!.source);
+      if (timedOut || stopped) return;
+      outcomes[index] = outcome;
+      commitReady();
     }
   };
   let timer: ReturnType<typeof setTimeout> | undefined;
   const deadline = new Promise<void>((resolve) => {
     timer = setTimeout(() => {
       timedOut = true;
+      wake();
       resolve();
     }, deadlineMs);
   });
@@ -262,43 +360,22 @@ export async function resolveHtmlImages(
     clearTimeout(timer);
   }
   // Loads still running at the deadline carry on in the background, but their results are not
-  // used: those fills are removed and counted below with the rest.
+  // used: those fills are removed and counted below with the rest. What loaded behind one of
+  // them is committed now, in order.
   let unloaded = 0;
-  for (let i = 0; i < loadable.length; i++) if (outcomes[i] === undefined) unloaded += 1;
+  for (let j = committed; j < loadable.length && !stopped; j++) {
+    const outcome = outcomes[j];
+    if (outcome) commit(loadable[j], outcome);
+    else if (outcome === undefined) unloaded += 1;
+    outcomes[j] = null;
+  }
   if (unloaded > 0) {
     limitNotes.push(
       `${unloaded} image${unloaded === 1 ? "" : "s"} had not loaded after ${deadlineMs / 1000} s, the relay's limit for one import, and ${unloaded === 1 ? "was" : "were"} left out.`
     );
   }
-
-  let stopped = false;
-  for (let j = 0; j < loadable.length && !stopped; j++) {
-    const url = loadable[j];
-    const outcome = outcomes[j];
-    if (outcome === undefined) continue;
-    if ("error" in outcome) {
-      if (notes.length < MAX_REASONS) {
-        notes.push(`Image not loaded (${shortUrl(url)}): ${outcome.error.slice(0, 200)}`);
-      }
-      continue;
-    }
-    if (totalBytes + outcome.bytes > maxBytes) {
-      stopped = true;
-      limitNotes.push(
-        `Images reached the ${formatSize(maxBytes)} limit for one import; images after that were left out.`
-      );
-      continue;
-    }
-    totalBytes += outcome.bytes;
-    const ref = `i${nextRef++}`;
-    table[ref] = outcome.base64;
-    for (const fill of users.get(url)!) {
-      fill.relayImageRef = ref;
-      delete fill.url;
-    }
-  }
   // Failed, past a limit, or never tried: still waiting for bytes.
-  for (const fills of users.values()) {
+  for (const { fills } of users.values()) {
     for (const fill of fills) if (needsLoading(fill)) dropped.add(fill);
   }
 
