@@ -39,8 +39,8 @@ daily friction.
 
 - `get_screenshot` returns real images sized to fit an agent (2,000 px on the long side,
   1.5 MB each, 5 images or 6 MB per call); tall frames come as labelled tiles and wide FigJam
-  boards as grid tiles; anything over the call budget is saved as files with one preview.
-  `raw: true` keeps the old JSON.
+  boards as grid tiles; anything over the call budget, and any single image still over 1.5 MB
+  or 2,000 px, is saved as files with one preview shrunk to fit. `raw: true` keeps the old JSON.
 - A file keeps one key across plugin relaunches, Figma restarts and reconnects: the relay stores
   an id in the document, with the file's name beside it. A duplicated file gets a new key, even
   when the original is closed; a second window of the same file takes a session key and writes

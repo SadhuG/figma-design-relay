@@ -140,7 +140,9 @@ Every tip carries a mark:
   times its width) comes back as full-width tiles, and a very wide board as a grid of tiles, up to
   5 images or 6 MB per reply, labelled "tile 2 of 5" in reading order. Tiles are made at scale 1
   at most. Past that, or past 40 million pixels at half size, it saves the tiles as files and
-  asks for a child frame. _fixed in v0.13.0_
+  asks for a child frame. An image that still comes out over 1.5 MB or 2,000 px (the export's
+  one retry overshot, or an older plugin sent it) is never inlined: it is saved as a file, and
+  the reply carries a preview shrunk to fit. _fixed in v0.13.0_
 - **Confirm edits with `check_layout`, then take a screenshot.** `check_layout` reads the layout
   directly and reports clipped or overflowing text, overlaps, missing fonts and hard-coded
   colours, which is faster than judging a picture. Screenshot only for how it looks.

@@ -580,6 +580,11 @@ export function registerTools(
                 { kind: "tiles", tiles, maxBytes: IMAGE_BYTES_BUDGET }
               )
             ).tiles,
+          shrink: (bytes, format, maxSidePx) =>
+            runner.run<{ bytes: Uint8Array; width: number; height: number }>(
+              new Uint8Array(bytes),
+              { kind: "transform", maxSidePx, format: format === "JPG" ? "jpeg" : "png" }
+            ),
         });
         return { ...result, content: appendNotice(result.content, resp.notice) };
       } catch (err) {
