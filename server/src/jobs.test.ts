@@ -479,6 +479,31 @@ describe("JobStore", () => {
   test("get returns undefined for unknown ids", () => {
     expect(new JobStore().get("nope")).toBeUndefined();
   });
+
+  test("a queue update without waitingBehind clears the job it last waited behind", () => {
+    const store = new JobStore({ now: clock().now });
+    store.create(input({ jobId: "q1" }));
+    store.progress("q1", {
+      queuePosition: 2,
+      waitingBehind: { jobId: "req-a", tool: "run_script" },
+    });
+    expect(store.get("q1")!.progress?.note).toBe("Waiting behind job req-a (run_script).");
+    // Now behind an untracked call: the plugin names no job.
+    store.progress("q1", { queuePosition: 1 });
+    const job = store.get("q1")!;
+    expect(job.state).toBe("queued");
+    expect(job.progress?.queuePosition).toBe(1);
+    expect(job.progress?.waitingBehind).toBeUndefined();
+    expect(job.progress?.note).toBeUndefined();
+  });
+
+  test("a queue update keeps a note the job's own script set", () => {
+    const store = new JobStore({ now: clock().now });
+    store.create(input({ jobId: "q2" }));
+    store.progress("q2", { queuePosition: 1, note: "mine" });
+    store.progress("q2", { queuePosition: 1 });
+    expect(store.get("q2")!.progress?.note).toBe("mine");
+  });
 });
 
 describe("jobPreview", () => {

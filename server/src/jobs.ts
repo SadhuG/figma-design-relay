@@ -208,7 +208,17 @@ export class JobStore {
   progress(jobId: string, p: JobProgress): void {
     const record = this.jobs.get(jobId);
     if (!record || FINISHED.has(record.state)) return;
-    record.progress = { ...record.progress, ...p };
+    const before = record.progress;
+    record.progress = { ...before, ...p };
+    // A place in line names its blocker each time, or none (an untracked call has no job to
+    // name): an update without one clears the old blocker and the note it wrote.
+    if (typeof p.queuePosition === "number" && p.queuePosition > 0 && !p.waitingBehind) {
+      const old = before?.waitingBehind;
+      delete record.progress.waitingBehind;
+      if (old && record.progress.note === queueNote(old) && p.note === undefined) {
+        delete record.progress.note;
+      }
+    }
     record.lastProgressAt = this.now();
     const progress = record.progress;
     // Waiting behind another editing call reads `queued` (never stalled); position 0 means it
