@@ -802,7 +802,8 @@ server/src/tools.ts"
               >
               <code>get_design_context</code>, <code>get_document</code> and
               <code>get_metadata</code> stop at 150,000 characters on a whole node and return a
-              <code>cursor</code>; a stale cursor says the document changed.
+              <code>cursor</code>; a stale cursor says the document changed. As shipped (ruling R1),
+              <code>get_metadata</code> has no cursor: it returns a page list, which stays small.
             </li>
             <li>
               <strong

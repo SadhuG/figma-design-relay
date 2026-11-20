@@ -26,7 +26,8 @@ are known before editing. Same branch as 4a.
 From the [spec](../../specs/2026-11-02-relay-reliability-requirements.md):
 
 - **R-VIS-02** `get_design_context`, `get_document` and `get_metadata` stop at 150,000 characters
-  on a whole node and return a `cursor`; a stale cursor says the document changed.
+  on a whole node and return a `cursor`; a stale cursor says the document changed. As shipped
+  (ruling R1), `get_metadata` has no cursor: it returns a page list, which stays small.
 - **R-CANVAS-01** `find_free_space` returns a non-overlapping position with a 200 px gap, near a
   node if asked; changes nothing.
 - **R-CANVAS-02** Notes in document plugin data, at most 20,000 characters, each entry with time

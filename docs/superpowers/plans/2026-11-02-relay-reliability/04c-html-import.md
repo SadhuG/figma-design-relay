@@ -70,12 +70,16 @@ and `retryTransient` in the Figma half's image upload.
   (`text/javascript`, `nosniff`, `no-store`), loopback only like the rest. A missing file
   answers 404 with "rebuild the server".
 - **Server images:** `import_html_layers` walks the loaded tree before sending. Each IMAGE fill
-  with a `url` and no bytes goes through `resolveImageSource` + `prepareImage` (once per unique
-  url per call), then carries `bytesBase64`; a `file://` url becomes a workspace path. A fill
-  that can't load is removed and counted. Limits: 100 unique images and 48 MB of image bytes per
-  call; past that, fills are removed and counted.
-- **Figma half:** `processImages` runs for FRAME and RECTANGLE layers, accepts `intArr` or
-  `bytesBase64` (`figma.base64Decode`), and drops any IMAGE fill left without bytes or a hash,
+  with a `url` (or a `relayInlineRef` into the browser export's `relayInlineImages` table) and no
+  bytes goes through `resolveImageSource` + `prepareImage`, once per unique image per call; a
+  `file://` url becomes a workspace path. As shipped, the bytes are not written into each fill:
+  the root gains one `relayImages` table (ref → base64) and each fill a `relayImageRef`, so an
+  image shared by many fills is sent once. A fill that can't load is removed and counted.
+  Limits: 100 unique images and 48 MB of image bytes per call, committed in document order;
+  loading stops at the first image that doesn't fit, and later fills are removed and counted.
+- **Figma half:** `processImages` runs for FRAME and RECTANGLE layers, accepts a `relayImageRef`
+  into the root's `relayImages` (each ref uploaded once per import), `intArr` or `bytesBase64`
+  (`figma.base64Decode`), and drops any IMAGE fill left without bytes or a hash,
   so the layer's other fills survive.
 - **Tests:** serializer logic is split into pure functions (ordering, skipped counting, SVG
   colour rewrite, weight parsing) tested with plain objects; bun has no DOM. The browser run

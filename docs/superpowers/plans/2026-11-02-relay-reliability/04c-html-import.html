@@ -872,15 +872,21 @@ docs/guides/"
             </li>
             <li>
               <strong>Server images:</strong> <code>import_html_layers</code> walks the loaded tree
-              before sending. Each IMAGE fill with a <code>url</code> and no bytes goes through
-              <code>resolveImageSource</code> + <code>prepareImage</code> (once per unique url per
-              call), then carries <code>bytesBase64</code>; a <code>file://</code> url becomes a
-              workspace path. A fill that can't load is removed and counted. Limits: 100 unique
-              images and 48 MB of image bytes per call; past that, fills are removed and counted.
+              before sending. Each IMAGE fill with a <code>url</code> (or a
+              <code>relayInlineRef</code> into the browser export's
+              <code>relayInlineImages</code> table) and no bytes goes through
+              <code>resolveImageSource</code> + <code>prepareImage</code>, once per unique image per
+              call; a <code>file://</code> url becomes a workspace path. As shipped, the bytes are
+              not written into each fill: the root gains one <code>relayImages</code> table (ref →
+              base64) and each fill a <code>relayImageRef</code>, so an image shared by many fills
+              is sent once. A fill that can't load is removed and counted. Limits: 100 unique images
+              and 48 MB of image bytes per call, committed in document order; loading stops at the
+              first image that doesn't fit, and later fills are removed and counted.
             </li>
             <li>
               <strong>Figma half:</strong> <code>processImages</code> runs for FRAME and RECTANGLE
-              layers, accepts <code>intArr</code> or
+              layers, accepts a <code>relayImageRef</code> into the root's
+              <code>relayImages</code> (each ref uploaded once per import), <code>intArr</code> or
               <code>bytesBase64</code> (<code>figma.base64Decode</code>), and drops any IMAGE fill
               left without bytes or a hash, so the layer's other fills survive.
             </li>
