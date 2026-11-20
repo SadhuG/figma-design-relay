@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { retryTransient, spentRetries, uploadImage } from "./retry";
+import { newRetrySpend, retryTransient, uploadImage, withSpentRetries } from "./retry";
 
 const BLIP = "Unable to establish connection to Figma after 10 seconds";
 
@@ -35,10 +35,9 @@ describe("retryTransient", () => {
   });
 
   test("an exhausted error still says how many retries it spent", async () => {
-    const error = await retryTransient(flaky(10).run, { sleep: async () => {} }).catch(
-      (err: unknown) => err
-    );
-    expect(spentRetries(error)).toEqual({ retries: 2, attempts: 3, exhausted: true });
+    const spend = newRetrySpend();
+    await retryTransient(flaky(10).run, { sleep: async () => {}, spend }).catch(() => {});
+    expect(spend).toEqual({ retries: 2, attempts: 3, exhausted: true });
   });
 
   test("a later attempt that fails differently still reports the retries before it", async () => {
@@ -47,16 +46,56 @@ describe("retryTransient", () => {
       calls += 1;
       throw new Error(calls === 1 ? BLIP : "Image is too large");
     };
-    const error = await retryTransient(run, { sleep: async () => {} }).catch((err: unknown) => err);
+    const spend = newRetrySpend();
+    const error = await retryTransient(run, { sleep: async () => {}, spend }).catch(
+      (err: unknown) => err
+    );
     expect((error as Error).message).toBe("Image is too large");
-    expect(spentRetries(error)).toEqual({ retries: 1, attempts: 2, exhausted: false });
+    expect(spend).toEqual({ retries: 1, attempts: 2, exhausted: false });
+  });
+
+  // The count lives beside the thrown value, so even a rejection that is not an object counts.
+  test("a primitive rejection after a transient failure still counts its retry", async () => {
+    let calls = 0;
+    const run = () => {
+      calls += 1;
+      if (calls === 1) throw new Error(BLIP);
+      throw "plugin gave up";
+    };
+    const spend = newRetrySpend();
+    const error = await retryTransient(run, { sleep: async () => {}, spend }).catch(
+      (err: unknown) => err
+    );
+    expect(error).toBe("plugin gave up");
+    expect(spend).toEqual({ retries: 1, attempts: 2, exhausted: false });
   });
 
   test("an error that was never retried spent none", async () => {
-    const error = await retryTransient(flaky(10, "Image is too large").run, {
+    const spend = newRetrySpend();
+    await retryTransient(flaky(10, "Image is too large").run, {
       sleep: async () => {},
-    }).catch((err: unknown) => err);
-    expect(spentRetries(error)).toBeUndefined();
+      spend,
+    }).catch(() => {});
+    expect(spend.retries).toBe(0);
+  });
+
+  test("a failed upload's message names the retries it spent", () => {
+    const spend = { retries: 1, attempts: 2, exhausted: false };
+    expect(withSpentRetries(new Error("Image is too large"), spend).message).toBe(
+      "Image is too large (after 1 retry on Figma's connection error)"
+    );
+    expect(withSpentRetries("gave up", { ...spend, retries: 2 }).message).toBe(
+      "gave up (after 2 retries on Figma's connection error)"
+    );
+  });
+
+  test("a failed upload with no retries, or already exhausted, keeps its message", () => {
+    const plain = new Error("Image is too large");
+    expect(withSpentRetries(plain, newRetrySpend())).toBe(plain);
+    const exhausted = new Error(`${BLIP} (after 3 attempts)`);
+    expect(withSpentRetries(exhausted, { retries: 2, attempts: 3, exhausted: true })).toBe(
+      exhausted
+    );
   });
 
   test("does not retry other errors", async () => {

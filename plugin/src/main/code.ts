@@ -6,7 +6,7 @@ import { partialImportWarning, type RetryTally } from "../html-figma/figma/image
 import { runScript } from "./script-runner";
 import { assertEditorSupports, type EditorType } from "./capabilities";
 import { safeCommit, withUndoStep } from "./undo";
-import { retryTransient, uploadImage } from "./retry";
+import { newRetrySpend, retryTransient, uploadImage, withSpentRetries } from "./retry";
 import {
   attachConnector,
   capFor,
@@ -1636,10 +1636,16 @@ const handleRequest = async (request: ServerRequest): Promise<PluginResponse> =>
         }
 
         const imageBytes = decodeBase64ToBytes(params.imageBase64);
+        // A failed upload still says what its retries cost (withSpentRetries).
+        const spend = newRetrySpend();
         const {
           value: { image, imageSize },
           retries,
-        } = await retryTransient(() => uploadImage((b) => figma.createImage(b), imageBytes));
+        } = await retryTransient(() => uploadImage((b) => figma.createImage(b), imageBytes), {
+          spend,
+        }).catch((error: unknown) => {
+          throw withSpentRetries(error, spend);
+        });
         const node = figma.createRectangle();
 
         if (typeof params.name === "string") {
