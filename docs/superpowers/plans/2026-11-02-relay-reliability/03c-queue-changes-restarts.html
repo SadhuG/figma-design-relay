@@ -873,15 +873,22 @@ server/dashboard/render.test.ts"
               <code>server/src/leader.ts</code>, <code>server/dashboard/render.js</code>.
             </li>
             <li>
-              Spec choice for
+              As shipped for
               <a
                 class="rq p-should"
                 href="../../specs/2026-11-02-relay-reliability-requirements.html#R-JOB-06"
                 title="What a job changed (should)"
                 >R-JOB-06</a
-              >: page-level <code>nodechange</code> on the pages a job touches, not a one-off
-              <code>loadAllPagesAsync</code>. It works under <code>dynamic-page</code> without
-              loading every page; Task 2's spike measures it on the brand file.
+              >: snapshots, not <code>nodechange</code> subscriptions. Figma delivers no
+              <code>nodechange</code> or <code>documentchange</code> events for a plugin's own
+              edits, so Task 2's spike ruled the spec's choice out. A tracked editing job takes a
+              snapshot of the node ids on each page it touches (the start page, and every page made
+              current during the job) before and after it runs, and diffs them:
+              <code>created</code> and <code>removed</code> ids, capped at 2,000. Property changes
+              can't be seen from ids, so <code>changed</code> is always empty and
+              <code>counts.changed</code> is <code>null</code>; the note says so. It works under
+              <code>dynamic-page</code> without loading every page. Quick untracked edits take no
+              snapshot (R-X-06).
             </li>
             <li>
               The queue wraps <code>withUndoStep</code>, so a queued job's undo step starts when it
@@ -1047,6 +1054,15 @@ server/dashboard/render.test.ts"
                 edits by other people during the job may be included. Every editing response's
                 <code>data</code> gains <code>changes</code>; on failure or cancel the error text
                 appends the counts and ids.
+              </li>
+              <li>
+                As shipped, the spike's fallback:
+                <code>ChangeTracker</code> (<code>change-record.ts</code>) snapshots page ids before
+                and after, follows <code>currentpagechange</code> and the guard's
+                <code>setCurrentPageAsync</code>, and <code>diffSnapshots</code> reports created and
+                removed ids only (<code>changed: []</code>, <code>counts.changed: null</code>). A
+                job released from the queue while still running reports
+                <code>{ unreliable: true }</code> instead.
               </li>
             </ul>
             <ul>
