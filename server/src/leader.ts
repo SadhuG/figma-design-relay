@@ -18,7 +18,7 @@ import type { RelayStatus } from "./dashboard-http.js";
 import { validateRpc } from "./schema.js";
 import { executeSaveScreenshots } from "./tools.js";
 import type { ExportFormat } from "./tools.js";
-import { LOOPBACK_HOST } from "./types.js";
+import { LOOPBACK_HOST, RPC_JOBS_PATH } from "./types.js";
 import type { RPCRequest, RPCResponse } from "./types.js";
 import { VERSION } from "./version.js";
 
@@ -70,13 +70,14 @@ export class Leader {
           this.followers.touch(readInstance(req.headers[INSTANCE_HEADER]), false);
           this.publishFollowerCount();
           res.writeHead(200, { "Content-Type": "application/json" });
-          // `jobs`: this leader keeps job records and honours requestKey. A follower checks it
-          // before sending a keyed call, because an older leader's validation strips the key.
-          res.end(JSON.stringify({ status: "ok", version: VERSION, jobs: true }));
+          res.end(JSON.stringify({ status: "ok", version: VERSION }));
           return;
         }
 
-        if (req.url === "/rpc" && req.method === "POST") {
+        // `/rpc/jobs` is `/rpc` for calls carrying a requestKey. A leader from before jobs has no
+        // such route and answers 404 before dispatching anything, where its `/rpc` would strip
+        // the key and run a retry twice.
+        if ((req.url === "/rpc" || req.url === RPC_JOBS_PATH) && req.method === "POST") {
           // Only another relay process on this machine may call /rpc. A browser
           // cannot forge either of these: it always attaches Origin to a
           // cross-site POST, and a request that sets application/well-known

@@ -7,6 +7,13 @@
  */
 export const LOOPBACK_HOST = "127.0.0.1";
 
+/**
+ * The leader's RPC route for calls carrying a requestKey: `/rpc` under another name. A leader
+ * from before jobs answers it 404 before dispatching anything, where its `/rpc` would strip the
+ * key and let a retry run twice.
+ */
+export const RPC_JOBS_PATH = "/rpc/jobs";
+
 export interface BridgeRequest {
   type: string;
   requestId: string;

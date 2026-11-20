@@ -40,6 +40,10 @@ Adding a tool? Use the `add-mcp-tool` skill — it is a checklist across both pa
   `request.nodeIds`. Ids of other roles (`parentId`, `relativeToId`, connector endpoints) stay in
   params. `src/upstream-tools.test.ts` runs every new handler through `validateRpc` to simulate the
   hop, but a new node-addressed tool still needs one live probe through a follower.
+- **A call carrying `requestKey` goes to `/rpc/jobs`, not `/rpc`** (`RPC_JOBS_PATH`, same
+  handler and guards). A leader from before jobs has no such route and answers 404 before
+  dispatching, where its `/rpc` would strip the key and let a retry run twice; the follower
+  turns that 404 into a restart instruction. Keep any new job-only param on that route.
 - **Handlers that rewrite their payload validate a wire schema.** `create_image`, `import_html_layers`
   and `create_svg` resolve `source` on the server and send `imageBase64` / `layers` / `svgText`;
   `rpcInputSchemas` checks that shape. `create_svg` goes through `src/svg.ts`: workspace-contained,

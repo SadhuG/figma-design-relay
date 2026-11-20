@@ -451,13 +451,19 @@ test("requestKey survives the follower hop and a repeat sends nothing to the plu
 test("a keyed call is refused before it reaches a leader that predates jobs", async () => {
   // A 0.13 leader: its /ping has a version but no jobs flag, and its validation would strip
   // requestKey, so a retry could run the script twice.
+  // Its /ping even claims jobs, as a newer leader's did a moment before an old one took the
+  // port: only the route the keyed call travels on can tell.
   const rpcCalls: unknown[] = [];
   const old = Bun.serve({
     port: 0,
     hostname: "127.0.0.1",
     fetch: async (req) => {
       const { pathname } = new URL(req.url);
-      if (pathname === "/ping") return Response.json({ status: "ok", version: "0.13.0" });
+      if (pathname === "/ping") {
+        return Response.json({ status: "ok", version: "0.13.0", jobs: true });
+      }
+      // A 0.13 leader's router: anything but its own routes is a 404, before any dispatch.
+      if (pathname !== "/rpc") return new Response("Not found", { status: 404 });
       rpcCalls.push(await req.json());
       return Response.json({ data: { ran: true } });
     },
@@ -469,7 +475,7 @@ test("a keyed call is refused before it reaches a leader that predates jobs", as
       .catch((e: Error) => e)) as Error;
     expect(err).toBeInstanceOf(Error);
     expect(err.message).toContain("requestKey");
-    expect(err.message).toContain("v0.13.0");
+    expect(err.message).toContain("older");
     expect(err.message).toContain("Restart");
     expect(err.message).toContain("Nothing was sent to Figma");
     expect(rpcCalls).toHaveLength(0);
@@ -482,12 +488,24 @@ test("a keyed call is refused before it reaches a leader that predates jobs", as
   }
 });
 
-test("a real leader's ping advertises jobs", async () => {
+test("a real leader takes keyed calls on /rpc/jobs, with /rpc's browser guards", async () => {
   const leader = new Leader(0);
   await leader.start();
+  const url = `http://127.0.0.1:${leader.address()!.port}/rpc/jobs`;
   try {
-    const response = await fetch(`http://127.0.0.1:${leader.address()!.port}/ping`);
-    expect(await response.json()).toMatchObject({ status: "ok", version: VERSION, jobs: true });
+    const ok = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ tool: "get_job", params: { jobId: "nope" } }),
+    });
+    expect(ok.status).toBe(200);
+    expect((await ok.json()).data).toMatchObject({ state: "lost" });
+    const browser = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: "http://evil.example" },
+      body: "{}",
+    });
+    expect(browser.status).toBe(403);
   } finally {
     leader.stop();
   }

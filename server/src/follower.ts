@@ -1,5 +1,6 @@
 import { LOCAL_TOOLS } from "./bridge.js";
 import { INSTANCE_HEADER, INSTANCE_ID } from "./activity.js";
+import { RPC_JOBS_PATH } from "./types.js";
 import type { BridgeResponse, ConnectedFile, RPCRequest, RPCResponse } from "./types.js";
 
 /**
@@ -42,15 +43,20 @@ export class Follower {
     if (fileKey) rpcReq.fileKey = fileKey;
     if (agent) rpcReq.agent = agent;
 
+    // A keyed call travels on the jobs route, which a leader without jobs refuses (404) before
+    // dispatching: checked by the request itself, so a leader change in between can't slip by.
     const jobOnly = JOB_ONLY_PARAMS.find((name) => params?.[name] !== undefined);
-    if (jobOnly !== undefined) await this.requireJobs(requestType, jobOnly);
-
-    const response = await fetch(`${this.leaderUrl}/rpc`, {
+    const response = await fetch(`${this.leaderUrl}${jobOnly ? RPC_JOBS_PATH : "/rpc"}`, {
       method: "POST",
       headers: { "Content-Type": "application/json", [INSTANCE_HEADER]: INSTANCE_ID },
       body: JSON.stringify(rpcReq),
       signal: AbortSignal.timeout(FOLLOWER_RPC_TIMEOUT_MS),
     });
+    if (jobOnly !== undefined && response.status === 404) {
+      throw new Error(
+        `The leader relay session is older than this one and would drop ${jobOnly}, so a retry could run this ${requestType} call twice. Nothing was sent to Figma. Restart the other relay session (or its MCP client) so both run the same relay version, then retry; or send the call without ${jobOnly}.`
+      );
+    }
 
     // A leader from before the job tools forwards them to the plugin, which does not know them.
     const olderLeader = (message: string): string =>
@@ -77,33 +83,6 @@ export class Follower {
       data: rpcResp.data,
       ...(rpcResp.notice ? { notice: rpcResp.notice } : {}),
     };
-  }
-
-  /**
-   * Refuse, before anything is sent, a call carrying `param` unless the leader's /ping says it
-   * keeps jobs. Asked on every such call: the process holding the leader's port can change.
-   */
-  private async requireJobs(requestType: string, param: string): Promise<void> {
-    let ping: { version?: unknown; jobs?: unknown } | null = null;
-    try {
-      const response = await fetch(`${this.leaderUrl}/ping`, {
-        headers: { [INSTANCE_HEADER]: INSTANCE_ID },
-        signal: AbortSignal.timeout(2_000),
-      });
-      if (response.ok) ping = (await response.json()) as { version?: unknown; jobs?: unknown };
-    } catch {
-      ping = null;
-    }
-    if (ping?.jobs === true) return;
-    if (ping === null) {
-      throw new Error(
-        `Couldn't reach the leader relay session to confirm it supports ${param}, so this ${requestType} call was not sent. Nothing was sent to Figma; retry with the same ${param}.`
-      );
-    }
-    const version = typeof ping.version === "string" ? ` (v${ping.version})` : "";
-    throw new Error(
-      `The leader relay session${version} is older than this one and would drop ${param}, so a retry could run this ${requestType} call twice. Nothing was sent to Figma. Restart the other relay session (or its MCP client) so both run the same relay version, then retry; or send the call without ${param}.`
-    );
   }
 
   /** Fetch public connected-file identities via RPC, counting this process as a follower caller. */
