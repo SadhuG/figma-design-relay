@@ -163,6 +163,31 @@ function clipHit(
 }
 
 /**
+ * True when every part of `box` outside `clip` lies inside `holder`: the holder's own spill past
+ * that clip already covers it. The parts are the strips beyond each edge of the clip.
+ */
+function spillInside(box: Box, clip: Box, holder: Box): boolean {
+  const right = box.x + box.w;
+  const bottom = box.y + box.h;
+  const strips: Box[] = [];
+  if (box.x < clip.x - TOLERANCE) {
+    strips.push({ x: box.x, y: box.y, w: Math.min(right, clip.x) - box.x, h: box.h });
+  }
+  if (right > clip.x + clip.w + TOLERANCE) {
+    const from = Math.max(box.x, clip.x + clip.w);
+    strips.push({ x: from, y: box.y, w: right - from, h: box.h });
+  }
+  if (box.y < clip.y - TOLERANCE) {
+    strips.push({ x: box.x, y: box.y, w: box.w, h: Math.min(bottom, clip.y) - box.y });
+  }
+  if (bottom > clip.y + clip.h + TOLERANCE) {
+    const from = Math.max(box.y, clip.y + clip.h);
+    strips.push({ x: box.x, y: from, w: box.w, h: bottom - from });
+  }
+  return strips.every((strip) => contains(holder, strip));
+}
+
+/**
  * Overlapping sibling pairs. Only the first `room` are kept (the findings cap leaves no use for
  * more); `extra` counts the rest so `total` stays honest.
  */
@@ -217,12 +242,14 @@ export function checkLayout(root: CheckNode, opts: CheckOptions = {}): CheckResu
    * `inInstance`: below an instance, where only text and font rules run (the rest is fixed in
    * the main component). `parentLayout`: the parent's layout mode, to tell a spacer. `clips`:
    * the clipping frames above `node`, nearest first, that its children must stay inside.
+   * `cutBy`: the clips that cut `node` itself, whose spill may already explain a child's.
    */
   const visit = (
     node: CheckNode,
     inInstance = false,
     parentLayout?: string,
-    clips: ClipFrame[] = []
+    clips: ClipFrame[] = [],
+    cutBy: ReadonlySet<ClipFrame> = new Set()
   ) => {
     if (!node.visible) {
       if (node.exportSettings && !inInstance) {
@@ -325,13 +352,20 @@ export function checkLayout(root: CheckNode, opts: CheckOptions = {}): CheckResu
         : node.clipsContent && !structural && !node.boxless
           ? [{ box: node.box, name: node.name }, ...clips]
           : clips;
-    const reported = new Set<CheckNode>();
+    const childCutBy = new Map<CheckNode, Set<ClipFrame>>();
     for (const child of node.children) {
       if (childClips.length === 0) break;
       if (!child.visible || child.boxless || area(child.box) === 0) continue;
-      const hit = clipHit(childClips, child.box);
+      const cutting = childClips.filter((clip) => overflowOf(clip.box, child.box) > TOLERANCE);
+      if (cutting.length === 0) continue;
+      childCutBy.set(child, new Set(cutting));
+      // A spill that lies wholly inside this frame's own spill past the same clip is the frame's
+      // finding, already reported (or explained) above: report only what it does not cover.
+      const unexplained = cutting.filter(
+        (clip) => !(cutBy.has(clip) && spillInside(child.box, clip.box, node.box))
+      );
+      const hit = clipHit(unexplained, child.box);
       if (!hit) continue;
-      reported.add(child);
       add(
         child,
         "outside-clip",
@@ -355,14 +389,9 @@ export function checkLayout(root: CheckNode, opts: CheckOptions = {}): CheckResu
     }
 
     for (const child of node.children) {
-      // A layer already reported as cut stands for its contents: they are checked only against
-      // clips it introduces itself, so one spill is not reported once per descendant.
-      visit(
-        child,
-        inInstance || isInstance,
-        node.layoutMode,
-        reported.has(child) ? [] : childClips
-      );
+      // Ancestor clips always reach the children; the clips that cut this child let its own
+      // children's findings be dropped only where its spill already covers them.
+      visit(child, inInstance || isInstance, node.layoutMode, childClips, childCutBy.get(child));
     }
   };
 

@@ -176,6 +176,25 @@ describe("checkLayout rules", () => {
     expect(findings[0].message).toContain("entirely outside");
   });
 
+  test("outside-clip: a reported frame does not hide its child's independent spill", () => {
+    // Outer clip 0..100; the frame spills 10 px on the left; its child spills 30 px on the right.
+    const grandchild = node({ id: "grand", type: "RECTANGLE", box: box(70, 10, 60, 20) });
+    const child = node({ id: "child", box: box(-10, 0, 100, 100), children: [grandchild] });
+    const root = frame([child], { clipsContent: true });
+    const { findings } = checkLayout(root);
+    expect(findings.map((f) => f.nodeId)).toEqual(["child", "grand"]);
+    expect(findings[0].message).toContain("10 px");
+    expect(findings[1].message).toContain("30 px");
+  });
+
+  test("outside-clip: a spill inside an already-cut part is not repeated further down", () => {
+    const deepest = node({ id: "deepest", type: "RECTANGLE", box: box(105, 10, 10, 10) });
+    const kid = node({ id: "kid", box: box(90, 0, 40, 40), children: [deepest] });
+    const inner = node({ id: "inner", box: box(50, 0, 100, 100), children: [kid] });
+    const root = frame([inner], { clipsContent: true });
+    expect(checkLayout(root).findings.map((f) => f.nodeId)).toEqual(["inner"]);
+  });
+
   test("outside-clip: an inner clipping frame names itself; a child already reported is not repeated", () => {
     // The inner frame spills out of the outer one and is reported; its own child, cut by the
     // same outer edge, is not reported again.
