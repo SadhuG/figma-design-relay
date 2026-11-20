@@ -183,6 +183,8 @@ export interface SearchSources {
   allPages?: boolean;
   /** Reads `figma.teamLibrary`; the read itself throws without the permission. */
   readTeamLibrary: () => TeamLibraryLike;
+  /** Hears how many instances have been resolved, after each batch: a long search's progress. */
+  onProgress?: (done: number, total: number) => void;
 }
 
 export interface SearchResult {
@@ -286,6 +288,7 @@ export const searchDesignSystem = async (
       batch.map((node) => node.getMainComponentAsync!().catch(() => null))
     );
     for (const main of mains) if (main) add(toCandidate(main));
+    sources.onProgress?.(start + batch.length, instances.length);
 
     // A whole batch failing is not one broken instance but a sandbox that cannot
     // load main components — after a hot reload each lookup takes seconds and

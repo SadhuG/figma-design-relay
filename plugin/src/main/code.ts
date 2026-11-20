@@ -235,6 +235,21 @@ const readOptions = (
   ),
 });
 
+/**
+ * A tracked built-in tool's progress (search batches, imported layers, diagram steps): the same
+ * throttled `job-progress` frames a script's relay.progress posts, so a long one is seen working
+ * and its ceiling extends. Untracked requests get a no-op.
+ */
+const toolProgress = (request: {
+  type: string;
+  requestId: string;
+}): ((done: number, total?: number, note?: string) => void) =>
+  TRACKED_TOOLS.has(request.type)
+    ? scriptProgress((progress) =>
+        figma.ui.postMessage({ type: "job-progress", jobId: request.requestId, progress })
+      )
+    : () => {};
+
 /** Tells the panel what an agent just read or drew. Posted before the response it belongs to. */
 const postPanelEvent = (
   type: "selection-sent" | "diagram-drawn",
@@ -1909,6 +1924,7 @@ const handleRequest = async (
         const expectedLayerCount = countLayers(root);
 
         let layerCount = 0;
+        const progress = toolProgress(request);
         // html-figma renderer: walks the tree, creates frames/text/rects/SVG
         // vectors, matches installed fonts (including weights carried by the
         // serialization), and resolves image fills.
@@ -1918,6 +1934,7 @@ const handleRequest = async (
           wrapper,
           () => {
             layerCount += 1;
+            progress(layerCount, expectedLayerCount, "layers imported");
           },
           tally
         );
@@ -2590,6 +2607,9 @@ const handleRequest = async (
         const shapes = new Map<string, ShapeWithTextNode>();
         // Every new shape and connector starts in the same default font.
         const loadFont = fontLoader((font) => figma.loadFontAsync(font));
+        const progress = toolProgress(request);
+        const steps = diagram.nodes.length + diagram.edges.length + diagram.segments.length;
+        const drawn = (): void => progress(created.length, steps, "shapes and connectors drawn");
         try {
           // Scripts are not atomic, but this tool can be: take back everything
           // it drew so a failure never leaves half a diagram on the board.
@@ -2607,6 +2627,7 @@ const handleRequest = async (
                 shape.fills = [{ type: "SOLID", color: { r: 0.12, g: 0.12, b: 0.12 } }];
               }
               shapes.set(item.id, shape);
+              drawn();
             }
 
             for (const edge of diagram.edges) {
@@ -2616,6 +2637,7 @@ const handleRequest = async (
               const end = (shapes.get(edge.to) as ShapeWithTextNode).id;
               attachConnector(connector, start, end);
               await styleConnector(connector, edge, loadFont);
+              drawn();
             }
 
             for (const segment of diagram.segments) {
@@ -2629,6 +2651,7 @@ const handleRequest = async (
                 position: { x: origin.x + segment.end.x, y: origin.y + segment.end.y },
               };
               await styleConnector(connector, segment, loadFont);
+              drawn();
             }
           });
         } catch (err) {
@@ -2765,23 +2788,27 @@ const handleRequest = async (
             request.params?.key
           ),
         };
-      case "search_design_system":
+      case "search_design_system": {
+        const allPages = request.params?.allPages === true;
+        const progress = toolProgress(request);
+        // Loading every page can take minutes on a large file: say it has begun.
+        if (allPages) progress(0, undefined, "loading every page");
+        const nodes = await findSearchableNodes(figma as unknown as SearchRoots, allPages);
         return {
           type: request.type,
           requestId: request.requestId,
           data: await searchDesignSystem(
             request.params?.query,
             {
-              nodes: await findSearchableNodes(
-                figma as unknown as SearchRoots,
-                request.params?.allPages === true
-              ),
-              allPages: request.params?.allPages === true,
+              nodes,
+              allPages,
               readTeamLibrary: () => figma.teamLibrary,
+              onProgress: (done, total) => progress(done, total, "instances resolved"),
             },
             request.params?.limit
           ),
         };
+      }
       default:
         throw new Error(`Unknown request type: ${request.type}`);
     }

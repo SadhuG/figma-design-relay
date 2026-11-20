@@ -1,4 +1,5 @@
-import { afterAll, afterEach, beforeAll, expect, spyOn, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from "bun:test";
+import { PROGRESS_INTERVAL_MS } from "./read-progress";
 
 const previousFigma = globalThis.figma;
 const previousHtml = (globalThis as any).__html__;
@@ -1928,4 +1929,99 @@ test("a job released while taking its last snapshot reports unreliable changes",
     delete g.__relA;
     delete g.__lastPage;
   }
+});
+
+/** The job-progress frames posted for one request. */
+const progressOf = (requestId: string): any[] =>
+  messages.filter((m) => m.type === "job-progress" && m.jobId === requestId).map((m) => m.progress);
+
+describe("tracked built-in tools report job progress", () => {
+  // The reporter holds the latest value and posts it when its 200 ms interval ends: wait that
+  // out, so no timer outlives the test and fires into a later one.
+  afterEach(() => new Promise<void>((resolve) => setTimeout(resolve, PROGRESS_INTERVAL_MS + 50)));
+
+  test("search_design_system reports instance batches", async () => {
+    const main = { id: "20:1", name: "Ghost Button", type: "COMPONENT", key: "k", remote: true };
+    const instances = Array.from({ length: 3 }, (_, i) => ({
+      id: `30:${i}`,
+      name: "Ghost Button",
+      type: "INSTANCE",
+      getMainComponentAsync: async () => main,
+    }));
+    const { currentPage } = api;
+    api.currentPage = { id: "1:0", selection: [], findAllWithCriteria: () => instances };
+    try {
+      const response = await dispatch("search_design_system", undefined, { query: "ghost" });
+      expect(response.error).toBeUndefined();
+      const progress = progressOf(response.requestId);
+      expect(progress.at(0)).toMatchObject({ done: 3, total: 3 });
+    } finally {
+      api.currentPage = currentPage;
+    }
+  });
+
+  test("import_html_layers reports imported layers", async () => {
+    const frame = (): any => {
+      const node: any = {
+        id: `f${Math.random()}`,
+        type: "FRAME",
+        name: "",
+        x: 0,
+        y: 0,
+        width: 1,
+        height: 1,
+        children: [] as any[],
+        resize(w: number, h: number) {
+          node.width = w;
+          node.height = h;
+        },
+        appendChild(child: any) {
+          node.children.push(child);
+          child.parent = node;
+        },
+      };
+      return node;
+    };
+    stub("createFrame", frame);
+    const { currentPage } = api;
+    api.currentPage = { id: "1:0", selection: [], async loadAsync() {}, children: [] };
+    try {
+      const layer = (children: unknown[] = []) => ({
+        type: "FRAME",
+        x: 0,
+        y: 0,
+        width: 10,
+        height: 10,
+        children,
+      });
+      const response = await dispatch("import_html_layers", undefined, {
+        layers: layer([layer(), layer()]),
+      });
+      expect(response.error).toBeUndefined();
+      expect(response.data.layerCount).toBe(3);
+      expect(progressOf(response.requestId).at(0)).toMatchObject({ done: 1, total: 3 });
+    } finally {
+      api.currentPage = currentPage;
+    }
+  });
+
+  test("render_diagram reports shapes and connectors drawn", async () => {
+    const { page } = board();
+    page.selection = [];
+    for (const child of page.children) child.absoluteBoundingBox = null;
+    stub("viewport", { scrollAndZoomIntoView() {} });
+    const node = { id: "A", label: "Start", shape: "rect", x: 0, y: 0, width: 160, height: 80 };
+    const response = await dispatch("render_diagram", undefined, {
+      diagram: {
+        kind: "flowchart",
+        nodes: [node, { ...node, id: "B", y: 180 }],
+        edges: [{ from: "A", to: "B", style: "solid" }],
+        segments: [],
+        width: 160,
+        height: 260,
+      },
+    });
+    expect(response.error).toBeUndefined();
+    expect(progressOf(response.requestId).at(0)).toMatchObject({ done: 1, total: 3 });
+  });
 });
