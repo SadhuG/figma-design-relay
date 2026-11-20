@@ -1,6 +1,6 @@
 # Release 0.13.0 live check — 2026-11-13
 
-Overall: **IN PROGRESS.**
+Overall: **IN PROGRESS** — see "Shipping pass, 2026-11-20" at the end for the remaining cases.
 
 - **Passing:** 14 of 21 cases pass or pass with notes.
 - **Bugs found and fixed:** the check found four bugs. All were fixed (25d9060, f910cd8, c5f781c, 09f744b, 7203c1d), and B1–B4 were re-verified live at 09f744b.
@@ -244,3 +244,69 @@ Two Codex attempts at these stopped early:
 
 - **The budget:** each run's budget ran out after a single plugin launch.
 - **A Figma error:** Figma showed "An error occurred while loading the plugin environment" on relaunch, although the plugin still connected (`list_files` showed it).
+
+## Shipping pass, 2026-11-20
+
+Run by the controller from the shell (every call through `call.mjs` as a follower); a GPT-6.2-Sol
+computer-use agent did the Figma clicks. Scratch files only.
+
+### Setup
+
+- **Candidates:** `e6a6e29` (0.13.0 bump; plugin `code.js` identical to `7203c1d`'s build) for the
+  first cases, then `6c53334` (review round 1 fixes, merged with 0.12.0's fixes; `code.js`
+  `07cd4325…`, `index.html` `bca867bb…`). `3e2bb7d` (sentence fix) is covered by its unit test.
+  `3d122ee` (0.12.0's round 2 routing fixes) is rechecked below once 0.12.0's review settles.
+- **Relay:** leader on 127.0.0.1:1997 (`hold-leader.mjs`); for case 20 the same build on 1996.
+
+### Results
+
+| #   | Case                                                                                       | Result                            |
+| --- | ------------------------------------------------------------------------------------------ | --------------------------------- |
+| 5   | Key survives a Figma restart                                                               | PASS                              |
+| 5   | Duplicate (simulated: Starter plan blocks duplicates)                                      | PASS                              |
+| 8   | First id write and Ctrl+Z                                                                  | PASS, with a documented limit     |
+| 9   | Quick relaunch                                                                             | PASS                              |
+| 10  | Two windows of one file                                                                    | NOT REPRODUCIBLE in Figma desktop |
+| 11  | Duplicate during a long call                                                               | PASS (simulated)                  |
+| 18  | `7203c1d` in a background tab                                                              | PASS                              |
+| 20  | Older plugin against the new relay                                                         | PASS                              |
+| —   | Review fixes: copy opened alone, nested clip, tall screenshot, `process_image` over `/rpc` | PASS                              |
+
+- **Case 5, restart:** Screen's key `relay-mwf1ytev-b42yncbe`, first written on 2026-11-13,
+  was still its key on 2026-11-20, after a Windows reboot (2026-11-17) and a Figma restart
+  (2026-11-19 12:45). Figma was not restarted for the test, so the user's open files were left
+  alone.
+- **Case 5 and 11, duplicate:** Figma refused "Duplicate" (the Starter plan's three-file limit).
+  A duplicate is a file carrying the original's stored id, so DS was given Screen's stored id by
+  script and relaunched while a 120 s script ran in Screen. DS connected as
+  `relay-mwf1ytev-b42yncbe-wx767` (`durable: false`, `keyReason: "duplicate"`), wrote nothing to
+  its own id, and the script finished in Screen (120,092 ms; its frame landed in Screen).
+- **Copy opened alone (review fix C-1, at `6c53334`):** DS given Screen's id and stored name
+  "Screen", as a real copy would carry; both plugins closed; DS launched alone → a new durable key
+  `relay-mwo6zw6j-hsvoq6bz`; Screen relaunched afterwards → `relay-mwf1ytev-b42yncbe`.
+- **Case 8:** the Slides file's stored id and name were cleared by script and the plugin closed.
+  On relaunch the plugin wrote `relay-mwojey6r-0fb51dtu`; Ctrl+Z on the empty canvas right away
+  changed nothing visible, but it undid that write: the next launch minted
+  `relay-mwojffay-slvg0s2y`, and the old key was refused with the connected files listed. The id
+  write is its own undo step and does not touch the design. The agent guide now says this.
+  Dev Mode and a view-only file stay untested (no seat, no shared file).
+- **Case 9:** the panel closed with its X and was reopened with Ctrl+Alt+P 0.09 s later; it showed
+  "Connecting…" at 0.31 s and "Leader · 3 followers" at 0.75 s, under the same key
+  `relay-mwojffay-slvg0s2y`.
+- **Case 10:** Figma desktop offers "Move to New Window", not a second window of the same file;
+  opening Screen from a new window's Recents focuses the existing one. Development plugins don't
+  run in the browser. The second-window path is covered by unit tests only.
+- **Case 18:** DS in a background tab, its 20,200-node `R2-big` page made current by script:
+  `check_layout` stopped at 5,000 nodes in 4.9 s (33 s before `7203c1d`, a 180 s timeout before
+  `09f744b`).
+- **Case 20:** this build on port 1996 with the 0.12.0 Dev plugin (quick-wins) in Slides:
+  `list_files` warned "plugin v0.12.0 but relay server v0.13.0. Rebuild and re-import the plugin
+  (or restart the relay)…"; `list_fonts` and `check_layout` answered "Unknown request type: …"
+  plus "This file's relay plugin is older than the relay server. Relaunch it in Figma; list_files
+  shows its version." (`3e2bb7d` then put a full stop between the two.)
+- **Nested clip (review fix I-4):** a 200 px clipping frame holding a 100 px non-clipping frame
+  whose rectangle spills out: one `outside-clip` finding, "30 px of the layer is cut off by
+  \"SHIP-R2-clip-outer\"". Fixture removed.
+- **Tall screenshot:** the 1440×9000 frame → 5 tiles of 82–159 KB, each labelled "tile n of 5".
+- **`process_image` over `/rpc`:** HTTP 400, "process_image runs in the MCP server process, not in
+  Figma… Call process_image over MCP stdio".
