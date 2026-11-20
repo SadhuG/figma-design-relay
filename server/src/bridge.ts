@@ -1,7 +1,7 @@
 import { WebSocketServer, WebSocket } from "ws";
 import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
-import { EDITOR_TYPES } from "./types.js";
+import { EDITOR_TYPES, withFile } from "./types.js";
 import { ActivityLog } from "./activity.js";
 import { isEditingRequestType } from "./editing.js";
 import type { CallOrigin } from "./activity.js";
@@ -451,14 +451,15 @@ ${notice}`,
             : {}),
         });
       };
+      // A failure after the file was chosen still names it, so a tool can stay on that file.
       const reject = (err: Error): void => {
         finish(err.message);
-        if (!notice) return rejectCall(err);
+        if (!notice) return rejectCall(withFile(err, entry));
         const withNotice = new Error(`${err.message}
 
 ${notice}`);
         withNotice.cause = err;
-        rejectCall(withNotice);
+        rejectCall(withFile(withNotice, entry));
       };
       const conn = entry.ws;
 

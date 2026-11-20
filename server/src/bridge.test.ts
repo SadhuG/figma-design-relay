@@ -121,6 +121,52 @@ test("records a call whose plugin disconnected mid-request", async () => {
   await closed;
 });
 
+// A failed request still says which file it reached, so a tool can pin its next one there.
+describe("a failure names the file it reached", () => {
+  test("a disconnect mid-request carries the file on the error", async () => {
+    const target = await connect("target");
+    target.once("message", () => setTimeout(() => target.close(), 0));
+    const closed = new Promise<void>((resolve) => target.once("close", () => resolve()));
+    const err = await leader
+      .getBridge()
+      .send("get_node", ["1:1"], "target")
+      .catch((e: Error) => e);
+    expect(err).toMatchObject({ fileKey: "target", fileName: "Unknown" });
+    await closed;
+  });
+
+  test("a plugin error through a follower carries the file", async () => {
+    const target = await connect("target");
+    target.once("message", (raw) => {
+      const request = JSON.parse(raw.toString());
+      target.send(JSON.stringify({ ...request, error: "Component not found" }));
+    });
+    const follower = new Follower(`http://127.0.0.1:${leader.address()!.port}`);
+    const err = await follower.send("get_node", ["1:1"], "target").catch((e: Error) => e);
+    expect((err as Error).message).toBe("Component not found");
+    expect(err).toMatchObject({ fileKey: "target", fileName: "Unknown" });
+  });
+
+  test("a disconnect through a follower carries the file", async () => {
+    const target = await connect("target");
+    target.once("message", () => setTimeout(() => target.close(), 0));
+    const closed = new Promise<void>((resolve) => target.once("close", () => resolve()));
+    const follower = new Follower(`http://127.0.0.1:${leader.address()!.port}`);
+    const err = await follower.send("get_node", ["1:1"], "target").catch((e: Error) => e);
+    expect((err as Error).message).toContain("Plugin disconnected");
+    expect(err).toMatchObject({ fileKey: "target" });
+    await closed;
+  });
+
+  test("a request that never found a file names none", async () => {
+    const err = await leader
+      .getBridge()
+      .send("get_node", ["1:1"], "missing")
+      .catch((e: Error) => e);
+    expect((err as { fileKey?: string }).fileKey).toBeUndefined();
+  });
+});
+
 test("describes each connection with when it connected, list_files unchanged", async () => {
   const before = Date.now();
   await connect("target");

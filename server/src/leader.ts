@@ -18,7 +18,7 @@ import type { RelayStatus } from "./dashboard-http.js";
 import { validateRpc } from "./schema.js";
 import { executeSaveScreenshots, sameFileSender } from "./tools.js";
 import type { ExportFormat } from "./tools.js";
-import { LOOPBACK_HOST } from "./types.js";
+import { fileOfError, LOOPBACK_HOST } from "./types.js";
 import type { RPCRequest, RPCResponse } from "./types.js";
 import { VERSION } from "./version.js";
 
@@ -236,21 +236,26 @@ export class Leader {
           { exact: rpcReq.exact === true }
         );
 
+        // The answering file rides on errors too, so a follower's tool can stay on that file.
+        const file = {
+          ...(resp.fileKey ? { fileKey: resp.fileKey } : {}),
+          ...(resp.fileName !== undefined ? { fileName: resp.fileName } : {}),
+        };
         this.sendJSON(
           res,
           200,
           resp.error
-            ? { error: resp.error }
+            ? { error: resp.error, ...file }
             : {
                 data: resp.data,
                 ...(resp.notice ? { notice: resp.notice } : {}),
-                ...(resp.fileKey ? { fileKey: resp.fileKey } : {}),
-                ...(resp.fileName !== undefined ? { fileName: resp.fileName } : {}),
+                ...file,
               }
         );
       } catch (err) {
         this.sendJSON(res, 200, {
           error: err instanceof Error ? err.message : String(err),
+          ...fileOfError(err),
         });
       }
     });
