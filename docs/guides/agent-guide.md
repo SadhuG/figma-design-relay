@@ -179,8 +179,9 @@ Every tip carries a mark:
   JSON, take `exports[0].base64`, decode to bytes and write a PNG (PowerShell:
   `ConvertFrom-Json`, then `[Convert]::FromBase64String`, then `[IO.File]::WriteAllBytes`). Delete
   the file afterwards. _still needed_
-- **Long frames:** no cloning needed. `get_screenshot` tiles them itself; for a frame over about
-  10,000 px, screenshot a child frame or section. _fixed in v0.13.0_
+- **Long frames:** no cloning needed. `get_screenshot` tiles them itself, in PNG only (a JPG
+  comes back as one fitted image). Screenshot a child frame or section when the frame would be
+  over 40 million pixels even at half scale: that call is refused. _fixed in v0.13.0_
 - **Resizing, cropping and converting** an image no longer needs ImageMagick: use
   `process_image` (`maxSidePx`, `crop`, `format`, or `info: true` to just measure). See the
   resize tip under Images for its limits. _fixed in v0.13.0_. **Contact sheets** (combining
