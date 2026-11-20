@@ -42,10 +42,10 @@ This file holds only what applies to every task. The rest loads when it is relev
 | root      | `bun scripts/package-release.mjs <dir>`   | stage the release archive's folder from both builds; refuses a dev-slot build                                                                                                                   |
 | root      | `bun scripts/dev-slot.mjs [name]`         | in a feature worktree: claim its dev plugin name and port (1995–2019)                                                                                                                           |
 | `server/` | `bun run build`                           | `tsc` → `dist/`; this is the server's type-check                                                                                                                                                |
-| `server/` | `bun test`                                | 547 tests (2 Windows skips): schemas, instructions, versions, transport, file safety, SVG loader, follower round trips, codegen, assets, Code Connect, Mermaid, dashboard, relay-status         |
+| `server/` | `bun test`                                | 566 tests (2 Windows skips): schemas, instructions, versions, transport, file safety, SVG loader, follower round trips, codegen, assets, Code Connect, Mermaid, dashboard, relay-status         |
 | `plugin/` | `bun run typecheck`                       | `tsc --noEmit`; must stay at zero errors                                                                                                                                                        |
 | `plugin/` | `bun run build`                           | typecheck, then two Vite passes: UI, then `main`                                                                                                                                                |
-| `plugin/` | `bun test`                                | 559 tests: scripts, error hints, retries, undo steps, serializer, read progress, capability table, library tools, diagrams, prototypes, layout, batches, dispatch, HTML images, panel and theme |
+| `plugin/` | `bun test`                                | 562 tests: scripts, error hints, retries, undo steps, serializer, read progress, capability table, library tools, diagrams, prototypes, layout, batches, dispatch, HTML images, panel and theme |
 
 Tests live beside the code as `*.test.ts` (excluded from both tsconfigs). CI (`.github/workflows/ci.yml`)
 runs all of the above on every push to every branch.
@@ -77,6 +77,7 @@ server/src/
   mermaid/      parse.ts (the strict Mermaid subset) + layout.ts (positions) for generate_diagram
   search/       search_design_system across open files: select-files.ts, merge.ts, index.ts (fan-out)
   types.ts      shared types; LOOPBACK_HOST lives here
+  editing.ts    the request types that edit a file, kept equal to the plugin's capability table
 server/dashboard/ the leader's status page: index.html, render.js (tested), dashboard.js/.css
   agent.ts      cleans the MCP client name that rides on each request to the panel
 server/.smoke/  live harness: probe.mjs (run_script), call.mjs (any tool) — see its README
