@@ -72,6 +72,9 @@ lost?, version }`, never params, results or error text — to `~/.figma-design-r
     the plugin); the relay's own `cancel_job` when a job hits its ceiling is not (`record: false`).
     `save_screenshots` appears as one `get_screenshot` call per item, not under its own name. `windows()` caches its answer until a call is recorded or the minute turns.
   - **One outcome per user call, failures before dispatch included** (`src/call-record.ts`).
+    The SDK's own schema refusal (`create_image {}`) happens before any handler, so
+    `recordSchemaRefusals` wraps the SDK server's `validateToolInput` and records it as
+    `validation`; `call-record.test.ts` drives a real SDK server and fails if that method moves.
     `registerTools` wraps every handler: a call that ends in an error with no recorded send
     (bad arguments, a missing image source, a version refusal, a failed `save_screenshots`
     before its first item) is recorded once under the tool's name, with `localErrorKind`

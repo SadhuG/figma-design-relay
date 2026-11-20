@@ -68,10 +68,37 @@ const resultText = (result: ToolResultLike): string =>
     .join("\n");
 
 /**
+ * The SDK checks a call's arguments against the tool's schema before any handler runs, so a
+ * refusal there (create_image {}) never reaches the wrapped handler. Its `validateToolInput`
+ * step is wrapped on this server instance so that refusal is recorded once too. (The SDK's
+ * own method: call-record.test.ts drives a real SDK server, so an SDK update that renames it
+ * fails there.)
+ */
+function recordSchemaRefusals(server: McpServer, node: Pick<Node, "startCall">): void {
+  const sdk = server as unknown as {
+    validateToolInput?: (tool: unknown, args: unknown, toolName: string) => Promise<unknown>;
+  };
+  const validate = sdk.validateToolInput;
+  if (typeof validate !== "function") return;
+  sdk.validateToolInput = async (tool, args, toolName) => {
+    try {
+      return await validate.call(server, tool, args, toolName);
+    } catch (err) {
+      if (!UNRECORDED_TOOLS.has(toolName) && typeof node.startCall === "function") {
+        const finish = node.startCall(toolName);
+        finish?.(err instanceof Error ? err.message : String(err), { errorKind: "validation" });
+      }
+      throw err;
+    }
+  };
+}
+
+/**
  * The server as the tools register on it: each handler runs in its own call scope, and a call
  * that ends in an error without any recorded send is recorded once, with a local error kind.
  */
 export function recordingServer(server: McpServer, node: Pick<Node, "startCall">): McpServer {
+  recordSchemaRefusals(server, node);
   const wrapped = Object.create(server) as McpServer;
   const register = server.tool.bind(server) as (...args: unknown[]) => unknown;
   (wrapped as { tool: unknown }).tool = (name: string, ...rest: unknown[]) => {
