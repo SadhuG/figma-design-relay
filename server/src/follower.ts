@@ -1,4 +1,5 @@
 import { INSTANCE_HEADER, INSTANCE_ID } from "./activity.js";
+import { withFile } from "./types.js";
 import type {
   BridgeResponse,
   ConnectedFile,
@@ -54,7 +55,8 @@ export class Follower {
     const rpcResp = (await response.json()) as RPCResponse;
 
     if (rpcResp.error) {
-      throw new Error(rpcResp.error);
+      // Names the file the request reached, when the leader said, as the bridge does locally.
+      throw withFile(new Error(rpcResp.error), rpcResp);
     }
 
     return {

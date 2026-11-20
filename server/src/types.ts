@@ -31,6 +31,31 @@ export interface BridgeResponse {
   fileName?: string;
 }
 
+/** The connected file a request reached. */
+export interface FileIdentity {
+  fileKey: string;
+  fileName: string;
+}
+
+/**
+ * Marks an error with the file its request reached, as the bridge does for a plugin error, a
+ * disconnect or a timeout, so a tool can keep its next requests on that file.
+ */
+export function withFile<E extends Error>(error: E, file?: Partial<FileIdentity>): E {
+  if (file?.fileKey) {
+    Object.assign(error, { fileKey: file.fileKey, fileName: file.fileName ?? "" });
+  }
+  return error;
+}
+
+/** The file an error's request reached, when the bridge said; undefined when none was reached. */
+export function fileOfError(error: unknown): FileIdentity | undefined {
+  const file = error as Partial<FileIdentity> | null;
+  return typeof file === "object" && file !== null && typeof file.fileKey === "string"
+    ? { fileKey: file.fileKey, fileName: typeof file.fileName === "string" ? file.fileName : "" }
+    : undefined;
+}
+
 /** How the relay picks the file for one request. */
 export interface SendOptions {
   /**

@@ -5,55 +5,65 @@ const DEFAULT_DELAYS_MS = [2000, 5000];
 
 const realSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
-/** What an error from `retryTransient` spent on retries before it was rethrown. */
-export interface SpentRetries {
+/**
+ * What one `retryTransient` call spent, kept beside the thrown value rather than on it, so a
+ * rejection of any kind (a string included) still reports its retries.
+ */
+export interface RetrySpend {
   retries: number;
   attempts: number;
-  /** True when every attempt hit the transient error; false when a retry failed otherwise. */
+  /** True when every attempt hit the transient error; false when the last failed otherwise. */
   exhausted: boolean;
 }
 
-const SPENT = new WeakMap<object, SpentRetries>();
-
-/** The retries an error from `retryTransient` spent; undefined when it was never retried. */
-export function spentRetries(error: unknown): SpentRetries | undefined {
-  return typeof error === "object" && error !== null ? SPENT.get(error) : undefined;
-}
+export const newRetrySpend = (): RetrySpend => ({ retries: 0, attempts: 0, exhausted: false });
 
 /**
  * Runs `run`, retrying only Figma's transient connection error: once after each delay
  * (2 s, then 5 s by default). Other errors rethrow immediately and unchanged. When every
- * attempt fails, the last error is rethrown with " (after N attempts)" appended. Either way,
- * an error thrown after at least one retry carries what it spent, read by `spentRetries`.
+ * attempt fails, the last error is rethrown with " (after N attempts)" appended. `spend`,
+ * when given, records the retries and attempts however the call ends.
  */
 export async function retryTransient<T>(
   run: () => T | Promise<T>,
-  opts: { delaysMs?: number[]; sleep?: (ms: number) => Promise<void> } = {}
+  opts: { delaysMs?: number[]; sleep?: (ms: number) => Promise<void>; spend?: RetrySpend } = {}
 ): Promise<{ value: T; retries: number }> {
   const delays = opts.delaysMs ?? DEFAULT_DELAYS_MS;
   const sleep = opts.sleep ?? realSleep;
   const attempts = delays.length + 1;
+  const spend = opts.spend ?? newRetrySpend();
 
   for (let retries = 0; ; retries += 1) {
+    spend.retries = retries;
+    spend.attempts = retries + 1;
     try {
       return { value: await run(), retries };
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      if (!TRANSIENT_PATTERN.test(message)) {
-        if (retries > 0 && typeof error === "object" && error !== null) {
-          SPENT.set(error, { retries, attempts: retries + 1, exhausted: false });
-        }
-        throw error;
-      }
+      if (!TRANSIENT_PATTERN.test(message)) throw error;
       if (retries >= delays.length) {
+        spend.exhausted = true;
         const last = error instanceof Error ? error : new Error(message);
         last.message = `${message} (after ${attempts} attempts)`;
-        SPENT.set(last, { retries, attempts, exhausted: true });
         throw last;
       }
       await sleep(delays[retries]);
     }
   }
+}
+
+/**
+ * A failed upload's error, saying how many retries it spent on Figma's connection error before
+ * failing some other way. Unchanged when it spent none, or when every attempt hit that error
+ * (its message already names the attempts).
+ */
+export function withSpentRetries(error: unknown, spend: RetrySpend): unknown {
+  if (spend.retries === 0 || spend.exhausted) return error;
+  const message = error instanceof Error ? error.message : String(error);
+  const retries = `${spend.retries} ${spend.retries === 1 ? "retry" : "retries"}`;
+  const out = new Error(`${message} (after ${retries} on Figma's connection error)`);
+  if (error instanceof Error) out.name = error.name;
+  return out;
 }
 
 /**

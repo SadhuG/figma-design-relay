@@ -29,8 +29,8 @@ Every tip carries a mark:
   survives a copy (`figma.fileKey` is only for private plugins), so a copy renamed to exactly
   the original's name and opened while the original is closed takes the original's key. Before
   editing by a key you saved a long time ago, confirm the file: check its name in `list_files`
-  and read a node you expect to find. _still needed_ (a platform limit). The plugin's first save of a file's id is its own undo step, so
-  pressing Ctrl+Z right after the very first launch in a file erases it: the file gets a new key
+  and read a node you expect to find. _still needed_ (a platform limit). The plugin's first save
+  of a file's id is its own undo step, so pressing Ctrl+Z right after the very first launch in a file erases it: the file gets a new key
   at the next launch, and the old key is then refused with the connected files listed. Nothing
   else is affected. Call `list_files` again whenever a key stops working. _fixed in this release_
   for keys surviving a restart.
@@ -41,14 +41,18 @@ Every tip carries a mark:
   call is refused and lists the connected files. The key of a file that disconnected in the last
   hour is answered only by that same key coming back: a document's own `relay-…` key, or a
   second window's `-w…` key, never stands in for the other, because a `-w…` key may belong to a
-  copy of the file rather than another window of it. A view-only file's key reaches the same
-  file reopened (same name), with a notice. A document's own `relay-…` key comes back unchanged
-  when you relaunch the plugin, so it just works again. Otherwise the call is refused, names the
-  file to relaunch the plugin in and lists the connected files. Only a call's first
-  request is ever routed this way: a tool that asks several times (assets and a screenshot after
-  a tree, a batch of screenshots, a multi-file search) sends the rest only to the file that
-  answered first, and refuses them if it closed, so a call never mixes one file's answers with
-  another's. _fixed in this release_ for the `relay-…` rules.
+  copy of the file rather than another window of it; such a key is never rerouted, not even for
+  a read. Any other key (a view-only file's session key, or an older plugin's `unsaved-…` key) is
+  treated more loosely: a read may go to the one file with the same name and editor that opened
+  since, assumed to be the same file relaunched, and the notice says so. An edit is never sent
+  on that assumption: it is refused with the connected keys, so pass the one you mean. A
+  document's own `relay-…` key comes back unchanged when you relaunch the plugin, so it just
+  works again. Otherwise the call is refused, names the file to relaunch the plugin in and lists
+  the connected files. Only a call's first request is ever routed this way: a tool that asks
+  several times (assets and a screenshot after a tree, a batch of screenshots, a multi-file
+  search) sends the rest only to the file that answered first, and does not send them if it
+  closed or the first request never reached a file, so a call never mixes one file's answers
+  with another's. _fixed in this release_ for the `relay-…` rules.
 - **Use whichever Figma server is connected this session.** The upstream bridge and this relay
   expose most of the same tool names, but not all of them: the relay adds tools and options the
   upstream server lacks (for example `process_image`, which runs on the server without Figma, and

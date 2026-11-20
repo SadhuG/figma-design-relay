@@ -133,15 +133,15 @@ export const selectMappings = (
 /**
  * The mappings for one Figma file, as `get_code_connect_map` lists them.
  * @param index - The workspace's Code Connect index.
- * @param fileKey - The key the caller passed. A session key names a relay
- * connection rather than a Figma file, so it filters nothing out — filtering on
- * it would return no mappings at all.
+ * @param fileKey - The resolved key. A relay-made key names a relay connection
+ * rather than a Figma file, so it filters nothing out — filtering on it would
+ * return no mappings at all. A short key the mappings themselves use filters.
  */
 export const mappingsForFile = (
   index: Pick<CodeConnectIndex, "mappings">,
   fileKey?: string
 ): Mapping[] => {
-  const figmaKey = pickFigmaFileKey(fileKey, []);
+  const figmaKey = realKey(fileKey, index);
   return figmaKey
     ? index.mappings.filter((mapping) => mapping.fileKey === figmaKey)
     : index.mappings;
@@ -188,36 +188,49 @@ const FIGMA_KEY = /^[A-Za-z0-9]{20,}$/;
  */
 export const pickCodeConnectKey = (
   explicit: string | undefined,
-  files: readonly ConnectedFile[]
+  files: readonly ConnectedFile[],
+  index?: Pick<CodeConnectIndex, "mappings">
 ): string | undefined => {
-  if (!explicit) {
-    return pickFigmaFileKey(
-      undefined,
-      files.map((file) => file.fileKey)
-    );
-  }
-  const callerKey = realCallerKey(explicit);
-  if (files.some((file) => file.fileKey === explicit)) return pickFigmaFileKey(explicit, []);
+  if (!explicit) return files.length === 1 ? realKey(files[0].fileKey, index) : undefined;
+  const callerKey = realKey(explicit, index);
+  if (files.some((file) => file.fileKey === explicit)) return callerKey;
   const { file } = matchFile([...files], explicit);
-  if (file) return pickFigmaFileKey(file.fileKey, []) ?? callerKey;
+  if (file) return realKey(file.fileKey, index) ?? callerKey;
   return callerKey;
 };
 
-/** The caller's key when it is shaped like a real Figma file key, else undefined. */
-const realCallerKey = (explicit: string | undefined): string | undefined =>
-  explicit && FIGMA_KEY.test(explicit) ? explicit : undefined;
+/** Letters and digits only: a name, `unsaved-…`, `relay-…` and `…-w…` keys all fail. */
+const PLAIN_KEY = /^[A-Za-z0-9]+$/;
+
+/**
+ * The key when it is a real Figma file key: one shaped like a Figma key, or one the workspace's
+ * own mappings use (however short). A relay-made key (`relay-…`, `…-w…`, `unsaved-…`) never
+ * is, even if a mapping were written with it. Else undefined.
+ */
+const realKey = (
+  key: string | undefined,
+  index?: Pick<CodeConnectIndex, "mappings">
+): string | undefined =>
+  key &&
+  PLAIN_KEY.test(key) &&
+  (FIGMA_KEY.test(key) || index?.mappings.some((mapping) => mapping.fileKey === key))
+    ? key
+    : undefined;
 
 /**
  * The key for a lookup that reads only the local index (`get_code_connect_map`): no file
- * answered, so a real key the caller supplied is used as-is, never swapped for a connected
- * file's. A name or stale key still resolves through the connected files.
+ * answered, so a real key the caller supplied (one the index uses comes first) is used as-is,
+ * never swapped for a connected file's. A name or stale key still resolves through the
+ * connected files.
  * @param explicit - The key the caller passed, if any.
  * @param files - The connected files.
+ * @param index - The workspace's mappings, whose keys are known to be real.
  */
 export const localCodeConnectKey = (
   explicit: string | undefined,
-  files: readonly ConnectedFile[]
-): string | undefined => realCallerKey(explicit) ?? pickCodeConnectKey(explicit, files);
+  files: readonly ConnectedFile[],
+  index?: Pick<CodeConnectIndex, "mappings">
+): string | undefined => realKey(explicit, index) ?? pickCodeConnectKey(explicit, files, index);
 
 /**
  * The key for a lookup about nodes a plugin just returned: the key of the file that answered
@@ -227,8 +240,10 @@ export const localCodeConnectKey = (
  * the one that answered.
  * @param answered - The answering file's key.
  * @param explicit - The key the caller passed, if any.
+ * @param index - The workspace's mappings, whose keys are known to be real.
  */
 export const answeringCodeConnectKey = (
   answered: string | undefined,
-  explicit: string | undefined
-): string | undefined => pickFigmaFileKey(answered, []) ?? realCallerKey(explicit);
+  explicit: string | undefined,
+  index?: Pick<CodeConnectIndex, "mappings">
+): string | undefined => realKey(answered, index) ?? realKey(explicit, index);

@@ -60,18 +60,25 @@ Adding a tool? Use the `add-mcp-tool` skill — it is a checklist across both pa
 - **The bridge's file lookup forgives unknown keys, not departed or `relay-` ones.** An unknown
   `fileKey` goes to the only connected file or the one whose name matches (`matchFile`), with a
   notice, except an unknown `relay-…` key, which is refused with the connected files listed. The
-  key of a file that disconnected (`DepartedFiles`: last 64, one hour) goes only to the same
-  document back under another key (`relaunchCandidates`, same name). A durable key or a
-  `<key>-w…` key is answered only by that exact key reconnecting, never by each other: the `-w`
+  key of a file that disconnected (`DepartedFiles`: last 64, one hour) depends on how it was
+  made (`relaunchCandidates`). A durable key or a `<key>-w…` key is answered only by that exact
+  key reconnecting, never by each other and never rerouted, not even for a read: the `-w`
   suffix goes to any second session holding the same stored id, a second window **or a copy**,
-  so it proves nothing about the document. Any other key (view-only, older plugin) goes to the
-  one file with its name connected since. Otherwise it is refused, naming the file. Every bridge response
-  carries the `fileKey`/`fileName` that answered, across `/rpc` too. **Only a tool's first
-  request may be forgiven.** Every later one goes to the answering key with `{ exact: true }`
-  (`SendOptions`; `exact` rides beside the params on `/rpc`, never to the plugin), which refuses
-  rather than forgive, `relaunchCandidates` included: `sameFileSender` (save_screenshots, Code
-  Connect suggestions), `get_design_context`'s assets and screenshot, and search's fan-out over
-  the keys it listed. Never re-resolve a key client-side with `matchFile` before sending: only
+  so it proves nothing about the document. Any other key (`unsaved-…`, view-only, an older
+  plugin without durability) sends a **read** only to the one file with the same name and
+  editor connected since, with an "assumed to be the same file relaunched" notice; an **edit**
+  (`src/editing.ts`, kept equal to the plugin's capability table by `editing.test.ts`) or no
+  single match is refused, naming the file. Every bridge response carries the
+  `fileKey`/`fileName` that answered, across `/rpc` too. **Only a tool's first request may be
+  forgiven.** Every later one goes to the answering key with `{ exact: true }` (`SendOptions`;
+  `exact` rides beside the params on `/rpc`, never to the plugin), which refuses before any
+  reroute, `relaunchCandidates` included: `sameFileSender` (save_screenshots, Code Connect
+  suggestions), `get_design_context`'s assets and screenshot, and search's fan-out over the keys
+  it listed. Errors name the file they reached too (`withFile`/`fileOfError`, carried on `/rpc`
+  error replies), so a failed first request still pins. If the first request leaves the file
+  unknown (it failed before reaching one, or an older leader answered without `fileKey`), the
+  rest are not sent ("Not sent: …"), and `get_design_context` returns the tree without its
+  screenshot or assets. Never re-resolve a key client-side with `matchFile` before sending: only
   the bridge knows which keys departed.
 - **The dashboard is read-only and same-origin.** `GET /` and `/api/status` (`src/dashboard-http.ts`)
   refuse any `Host` but `127.0.0.1:<port>`/`localhost:<port>` (DNS rebinding), the API refuses

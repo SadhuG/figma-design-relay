@@ -1,8 +1,9 @@
 import { WebSocketServer, WebSocket } from "ws";
 import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
-import { EDITOR_TYPES } from "./types.js";
+import { EDITOR_TYPES, withFile } from "./types.js";
 import { ActivityLog } from "./activity.js";
+import { isEditingRequestType } from "./editing.js";
 import type { CallOrigin } from "./activity.js";
 import type {
   BridgeRequest,
@@ -126,12 +127,15 @@ export interface DepartedFile {
   /** As the plugin reported it; absent on older plugins. */
   durable?: boolean;
   keyReason?: ConnectedFile["keyReason"];
+  /** Its editor, when the plugin said; a relaunch must be in the same one. */
+  editorType?: EditorType;
 }
 
-/** How the key a file connected under was made, as the plugin reported it. */
+/** How the file connected, as the plugin reported it: its key's make and its editor. */
 export interface KeyIdentity {
   durable?: boolean;
   keyReason?: ConnectedFile["keyReason"];
+  editorType?: EditorType;
 }
 
 export class DepartedFiles {
@@ -147,6 +151,7 @@ export class DepartedFiles {
       at: this.now(),
       ...(identity.durable === undefined ? {} : { durable: identity.durable }),
       ...(identity.keyReason ? { keyReason: identity.keyReason } : {}),
+      ...(identity.editorType ? { editorType: identity.editorType } : {}),
     });
     // A Map iterates in insertion order, so the first key is the oldest.
     while (this.files.size > MAX_DEPARTED) {
@@ -179,17 +184,21 @@ export class DepartedFiles {
  *   (an exact match, so it never reaches here): nothing else qualifies. The `-w` suffix is given
  *   to any second plugin session holding the same stored id, which may be a second window of the
  *   document or a copy of it, so `<key>` and `<key>-w…` never stand in for each other.
- * - Any other key (a view-only file's session key, or an older plugin that reports neither) is
- *   answered by a same-named file that connected after it did. A same-named file that was
- *   already open then (two "Untitled" files) is a different file.
+ * - Any other key (an `unsaved-…` key, a view-only file's session key, or an older plugin that
+ *   reports neither) may be answered by a same-named file in the same editor that connected
+ *   after it did. A same-named file that was already open then (two "Untitled" files), or one in
+ *   another editor, is a different file. The bridge sends such a candidate reads only.
  */
 export function relaunchCandidates<
-  T extends { fileKey: string; fileName: string; connectedAt: number },
+  T extends { fileKey: string; fileName: string; connectedAt: number; editorType?: EditorType },
 >(_departedKey: string, departed: DepartedFile, connected: T[]): T[] {
   const keyed = departed.durable === true || departed.keyReason === "duplicate";
   if (keyed) return [];
   return connected.filter(
-    (file) => file.fileName === departed.fileName && file.connectedAt >= departed.connectedAt
+    (file) =>
+      file.fileName === departed.fileName &&
+      file.editorType === departed.editorType &&
+      file.connectedAt >= departed.connectedAt
   );
 }
 
@@ -395,6 +404,7 @@ export class Bridge {
     this.departed.remember(fileKey, current.fileName, current.connectedAt, {
       durable: current.durable,
       keyReason: current.keyReason,
+      editorType: current.editorType,
     });
     return true;
   }
@@ -414,14 +424,17 @@ export class Bridge {
    * - A known fileKey selects that connection.
    * - With `exact`, any other key is refused, relaunchCandidates included: a tool's follow-up
    *   requests name the file that answered its first one, and must never reach a different file.
-   * - The key of a file that disconnected selects only the same document back under another
-   *   key (exactly one of relaunchCandidates); otherwise the call is refused, so a tool's later
-   *   requests are never answered by a different file than its first.
+   * - The key of a file that disconnected: a durable or `-w` key is answered only by itself
+   *   reconnecting (relaunchCandidates is empty for it), so it is refused. Any other key
+   *   selects, for a read only, the one file with its name and editor that connected since
+   *   (assumed to be it, relaunched); an edit, or no single such file, is refused, so a call
+   *   never lands on a different file than the one it named.
    * - Any other unknown fileKey: a `relay-` key is refused; any other falls back to the only
    *   connected file, or to the one file whose name matches (see matchFile), with a notice.
    * - With no fileKey, one connected file is used; several throw with a helpful message.
    */
   private resolveConnection(
+    requestType: string,
     fileKey?: string,
     options: SendOptions = {}
   ): { entry: ConnectionEntry; notice?: string } {
@@ -444,18 +457,23 @@ export class Bridge {
         );
       }
       if (departed) {
+        // Even a candidate is only assumed to be the same file, so it gets reads alone: an
+        // edit sent there on a guess could change the wrong file.
         const relaunched = relaunchCandidates(fileKey, departed, [...this.connections.values()]);
-        if (relaunched.length === 1) {
+        const name = JSON.stringify(departed.fileName);
+        if (relaunched.length === 1 && !isEditingRequestType(requestType)) {
           const [entry] = relaunched;
           return {
             entry,
-            notice: `Note: ${JSON.stringify(departed.fileName)} (fileKey: ${fileKey}) disconnected and reconnected as fileKey ${entry.fileKey}, so this call used it. Pass fileKey "${entry.fileKey}" next time.`,
+            notice: `Note: ${name} (fileKey: ${fileKey}) disconnected. ${name} (fileKey: ${entry.fileKey}) connected since, in the same editor, and is assumed to be the same file relaunched, so this read used it. Pass fileKey "${entry.fileKey}" next time if it is.`,
           };
         }
         const which =
           relaunched.length > 1
-            ? ` Several connected files are named ${JSON.stringify(departed.fileName)}, so the relay cannot tell which one it is; call list_files and pass the right fileKey.`
-            : "";
+            ? ` Several connected files are named ${name}, so the relay cannot tell which one it is; call list_files and pass the right fileKey.`
+            : relaunched.length === 1
+              ? ` ${name} (fileKey: ${relaunched[0].fileKey}) may be the same file relaunched, but the relay does not send an edit on that assumption: if it is that file, pass its fileKey.`
+              : "";
         throw new Error(
           `${JSON.stringify(departed.fileName)} (fileKey: ${fileKey}) disconnected, so this call was not sent to another file. Relaunch the relay plugin in ${JSON.stringify(departed.fileName)}, then retry.${which} ${
             available.length > 0
@@ -555,7 +573,7 @@ export class Bridge {
       let entry: ConnectionEntry;
       let notice: string | undefined;
       try {
-        ({ entry, notice } = this.resolveConnection(fileKey, options));
+        ({ entry, notice } = this.resolveConnection(requestType, fileKey, options));
       } catch (err) {
         this.activity.start(requestType, origin, null)((err as Error).message);
         rejectCall(err);
@@ -586,14 +604,15 @@ ${notice}`,
             : {}),
         });
       };
+      // A failure after the file was chosen still names it, so a tool can stay on that file.
       const reject = (err: Error): void => {
         finish(err.message);
-        if (!notice) return rejectCall(err);
+        if (!notice) return rejectCall(withFile(err, entry));
         const withNotice = new Error(`${err.message}
 
 ${notice}`);
         withNotice.cause = err;
-        rejectCall(withNotice);
+        rejectCall(withFile(withNotice, entry));
       };
       const conn = entry.ws;
 

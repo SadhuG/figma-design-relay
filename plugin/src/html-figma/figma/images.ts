@@ -1,5 +1,5 @@
 import { getImageFills } from "../utils";
-import { retryTransient, spentRetries } from "../../main/retry";
+import { newRetrySpend, retryTransient } from "../../main/retry";
 
 export interface RetryTally {
   /** Retries spent on every upload, including uploads that never succeeded. */
@@ -25,16 +25,16 @@ export async function processImages(
     images.map(async (image: any) => {
       if (image && image.intArr) {
         const bytes = new Uint8Array(image.intArr);
+        const spend = newRetrySpend();
         let outcome: Awaited<ReturnType<typeof retryTransient<Image>>>;
         try {
-          outcome = await retryTransient(() => figma.createImage(bytes), retryOpts);
+          outcome = await retryTransient(() => figma.createImage(bytes), { ...retryOpts, spend });
         } catch (error) {
-          const spent = spentRetries(error);
-          if (tally && spent) {
-            tally.imageRetries += spent.retries;
-            if (spent.exhausted) {
+          if (tally) {
+            tally.imageRetries += spend.retries;
+            if (spend.exhausted) {
               tally.failedImages = (tally.failedImages ?? 0) + 1;
-              tally.attempts = spent.attempts;
+              tally.attempts = spend.attempts;
             }
           }
           throw error;

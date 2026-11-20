@@ -126,6 +126,52 @@ test("records a call whose plugin disconnected mid-request", async () => {
   await closed;
 });
 
+// A failed request still says which file it reached, so a tool can pin its next one there.
+describe("a failure names the file it reached", () => {
+  test("a disconnect mid-request carries the file on the error", async () => {
+    const target = await connect("target");
+    target.once("message", () => setTimeout(() => target.close(), 0));
+    const closed = new Promise<void>((resolve) => target.once("close", () => resolve()));
+    const err = await leader
+      .getBridge()
+      .send("get_node", ["1:1"], "target")
+      .catch((e: Error) => e);
+    expect(err).toMatchObject({ fileKey: "target", fileName: "Unknown" });
+    await closed;
+  });
+
+  test("a plugin error through a follower carries the file", async () => {
+    const target = await connect("target");
+    target.once("message", (raw) => {
+      const request = JSON.parse(raw.toString());
+      target.send(JSON.stringify({ ...request, error: "Component not found" }));
+    });
+    const follower = new Follower(`http://127.0.0.1:${leader.address()!.port}`);
+    const err = await follower.send("get_node", ["1:1"], "target").catch((e: Error) => e);
+    expect((err as Error).message).toBe("Component not found");
+    expect(err).toMatchObject({ fileKey: "target", fileName: "Unknown" });
+  });
+
+  test("a disconnect through a follower carries the file", async () => {
+    const target = await connect("target");
+    target.once("message", () => setTimeout(() => target.close(), 0));
+    const closed = new Promise<void>((resolve) => target.once("close", () => resolve()));
+    const follower = new Follower(`http://127.0.0.1:${leader.address()!.port}`);
+    const err = await follower.send("get_node", ["1:1"], "target").catch((e: Error) => e);
+    expect((err as Error).message).toContain("Plugin disconnected");
+    expect(err).toMatchObject({ fileKey: "target" });
+    await closed;
+  });
+
+  test("a request that never found a file names none", async () => {
+    const err = await leader
+      .getBridge()
+      .send("get_node", ["1:1"], "missing")
+      .catch((e: Error) => e);
+    expect((err as { fileKey?: string }).fileKey).toBeUndefined();
+  });
+});
+
 test("describes each connection with when it connected, list_files unchanged", async () => {
   const before = Date.now();
   await connect("target");
@@ -439,9 +485,14 @@ describe("timeout message", () => {
 });
 
 describe("forgiving file lookup", () => {
-  async function connectNamed(fileKey: string, fileName: string): Promise<WebSocket> {
+  async function connectNamed(
+    fileKey: string,
+    fileName: string,
+    editorType?: string
+  ): Promise<WebSocket> {
+    const editor = editorType ? `&editorType=${editorType}` : "";
     const socket = new WebSocket(
-      `ws://127.0.0.1:${leader.address()!.port}/ws?fileKey=${fileKey}&fileName=${encodeURIComponent(fileName)}`
+      `ws://127.0.0.1:${leader.address()!.port}/ws?fileKey=${fileKey}&fileName=${encodeURIComponent(fileName)}${editor}`
     );
     sockets.push(socket);
     await new Promise<void>((resolve, reject) => {
@@ -592,18 +643,57 @@ describe("forgiving file lookup", () => {
     expect(received).toBe(false);
   });
 
-  test("the same file relaunched under a new key gets the call, with a notice", async () => {
-    const before = await connectNamed("k-brand", "Brand Kit");
+  // A later file with the same name and editor is probably the same file relaunched, but not
+  // provably: a read may go there with a notice that says so; an edit never does.
+  test("a read for a departed key goes to the likely relaunch, with a notice saying so", async () => {
+    const before = await connectNamed("k-brand", "Brand Kit", "figma");
     await disconnect(before, "k-brand");
-    const after = await connectNamed("k-brand-2", "Brand Kit");
-    await connectNamed("k-web", "Website");
+    const after = await connectNamed("k-brand-2", "Brand Kit", "figma");
+    await connectNamed("k-web", "Website", "figma");
     answerOnce(after, { ok: true });
     const resp = await leader.getBridge().send("get_node", ["1:1"], "k-brand");
     expect(resp.data).toEqual({ ok: true });
     expect(resp.fileKey).toBe("k-brand-2");
     expect(resp.fileName).toBe("Brand Kit");
     expect(resp.notice).toContain("k-brand-2");
-    expect(resp.notice).toContain("reconnected");
+    expect(resp.notice).toContain("assumed to be the same file relaunched");
+    expect(resp.notice).not.toContain("reconnected");
+  });
+
+  test("an edit for a departed key is refused, listing the connected keys", async () => {
+    const before = await connectNamed("k-brand", "Brand Kit", "figma");
+    await disconnect(before, "k-brand");
+    const after = await connectNamed("k-brand-2", "Brand Kit", "figma");
+    let received = false;
+    after.on("message", () => {
+      received = true;
+    });
+    const err = await leader
+      .getBridge()
+      .sendWithParams("create_text", undefined, { text: "hi" }, "k-brand")
+      .catch((e: Error) => e);
+    expect(err).toBeInstanceOf(Error);
+    const message = (err as Error).message;
+    expect(message).toContain('"Brand Kit" (fileKey: k-brand) disconnected');
+    expect(message).toContain('"Brand Kit" (fileKey: k-brand-2)');
+    expect(message).toContain("pass its fileKey");
+    expect(received).toBe(false);
+  });
+
+  test("a read for a departed key never goes to a same-named file in another editor", async () => {
+    const design = await connectNamed("k-untitled", "Untitled", "figma");
+    await disconnect(design, "k-untitled");
+    const deck = await connectNamed("k-deck", "Untitled", "slides");
+    let received = false;
+    deck.on("message", () => {
+      received = true;
+    });
+    const err = await leader
+      .getBridge()
+      .send("get_node", ["1:1"], "k-untitled")
+      .catch((e: Error) => e);
+    expect((err as Error).message).toContain('"Untitled" (fileKey: k-untitled) disconnected');
+    expect(received).toBe(false);
   });
 
   test("every answer names the file that gave it", async () => {
@@ -855,6 +945,14 @@ describe("relaunchCandidates", () => {
     expect(relaunchCandidates("relay-a-1-waaaa", departed, [original])).toEqual([]);
   });
 
+  test("a key of unknown make needs the same editor", () => {
+    const design = { ...file("k-2", 30), editorType: "figma" as const };
+    const board = { ...file("k-3", 30), editorType: "figjam" as const };
+    expect(relaunchCandidates("k-1", gone({ editorType: "figma" }), [board, design])).toEqual([
+      design,
+    ]);
+  });
+
   test("a renamed document is never a candidate", () => {
     expect(
       relaunchCandidates("relay-a-1", gone({ durable: true }), [
@@ -896,6 +994,47 @@ describe("departed files with relay keys", () => {
     expect((err as Error).message).toContain('"Kit" (fileKey: relay-a-1) disconnected');
     expect((err as Error).message).toContain("Relaunch the relay plugin in");
     expect(received).toBe(false);
+  });
+
+  test("a departed durable key gets no read reroute, even to a same-named file in its editor", async () => {
+    const first = await connectWith(
+      "fileKey=relay-a-1&fileName=Kit&editorType=figma&session=s1&durable=1"
+    );
+    await drop(first, "relay-a-1");
+    const later = await connectWith(
+      "fileKey=relay-c-3&fileName=Kit&editorType=figma&session=s2&durable=1"
+    );
+    let received = false;
+    later.on("message", () => {
+      received = true;
+    });
+    const err = await leader
+      .getBridge()
+      .send("get_node", ["1:1"], "relay-a-1")
+      .catch((e: Error) => e);
+    expect((err as Error).message).toContain('"Kit" (fileKey: relay-a-1) disconnected');
+    expect((err as Error).message).not.toContain("may be the same file relaunched");
+    expect(received).toBe(false);
+  });
+
+  test("a view-only key sends a read to its likely relaunch, but never an edit", async () => {
+    const first = await connectWith(
+      "fileKey=relay-v-1&fileName=Kit&editorType=figma&session=s1&durable=0&keyReason=readonly"
+    );
+    await drop(first, "relay-v-1");
+    const later = await connectWith(
+      "fileKey=relay-v-2&fileName=Kit&editorType=figma&session=s2&durable=0&keyReason=readonly"
+    );
+    answerOnce(later, "read");
+    const resp = await leader.getBridge().send("get_node", ["1:1"], "relay-v-1");
+    expect(resp.data).toBe("read");
+    expect(resp.fileKey).toBe("relay-v-2");
+    expect(resp.notice).toContain("assumed to be the same file relaunched");
+    const err = await leader
+      .getBridge()
+      .sendWithParams("set_text_content", ["1:1"], { text: "x" }, "relay-v-1")
+      .catch((e: Error) => e);
+    expect((err as Error).message).toContain("does not send an edit on that assumption");
   });
 
   test("a departed durable key coming back under the same key just works", async () => {

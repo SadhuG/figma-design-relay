@@ -31,7 +31,8 @@ const node = {
     if (validation.error) return { type, requestId: "r", error: validation.error };
     sent.push({ type, nodeIds, params: validation.params ?? params });
     if (nextError) return { type, requestId: "r", error: nextError };
-    return { type, requestId: "r", data: nextData };
+    // Names the answering file, as the bridge does: a tool's follow-up requests go only there.
+    return { type, requestId: "r", data: nextData, fileKey: "k1", fileName: "F" };
   },
 };
 

@@ -288,6 +288,48 @@ describe("a node mapped in two files, with the plugin on an unsaved key", () => 
   });
 });
 
+// A key the workspace's own mappings use is a real file key, however short: it wins before a
+// name or stale-key match could swap in a connected file's key.
+describe("a key the local mappings use", () => {
+  let shortRoot: string;
+
+  beforeAll(async () => {
+    shortRoot = await mkdtemp(path.join(tmpdir(), "cc-short-"));
+    await writeFile(
+      path.join(shortRoot, "Short.figma.tsx"),
+      'figma.connect(Button, "https://figma.com/design/AbC/DS?node-id=1-2");\n' +
+        'figma.connect(Card, "https://figma.com/design/Zed/Other?node-id=1-2");'
+    );
+  });
+
+  afterAll(async () => {
+    await rm(shortRoot, { recursive: true, force: true });
+  });
+
+  test("is used as-is, not matched to the only connected file", async () => {
+    const index = await buildCodeConnectIndex(shortRoot);
+    const connected = [{ fileKey: "Zed", fileName: "Other" }];
+    expect(localCodeConnectKey("AbC", connected, index)).toBe("AbC");
+    expect(selectMappings(index, ["1:2"], localCodeConnectKey("AbC", connected, index))).toEqual({
+      mappings: [expect.objectContaining({ component: "Button" })],
+      unmapped: [],
+    });
+  });
+
+  test("is the caller's key when the answering file is unsaved or relay-keyed", async () => {
+    const index = await buildCodeConnectIndex(shortRoot);
+    expect(answeringCodeConnectKey("unsaved-1-1", "AbC", index)).toBe("AbC");
+    expect(answeringCodeConnectKey("relay-mhx2k3-ab12cd34", "AbC", index)).toBe("AbC");
+    expect(answeringCodeConnectKey("relay-mhx2k3-ab12cd34-w1a2b", "AbC", index)).toBe("AbC");
+  });
+
+  test("a relay-made key is never real, even if a mapping used it", () => {
+    const index = { mappings: [{ fileKey: "relay-mhx2k3-ab12cd34" }] } as never;
+    expect(localCodeConnectKey("relay-mhx2k3-ab12cd34", [], index)).toBeUndefined();
+    expect(answeringCodeConnectKey("relay-mhx2k3-ab12cd34", undefined, index)).toBeUndefined();
+  });
+});
+
 describe("answeringCodeConnectKey", () => {
   const real = "AbCdEfGhIjKlMnOpQrStUv";
   const caller = "ZyXwVuTsRqPoNmLkJiHgFe";

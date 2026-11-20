@@ -1,9 +1,10 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { executeSaveScreenshots, registerTools, sameFileSender } from "./tools.js";
 import { exportAssets } from "./assets.js";
+import type { BridgeResponse } from "./types.js";
 
 let root: string;
 let workspace: string;
@@ -262,6 +263,124 @@ test("save_screenshots over /rpc: only the first export may be forgiven", async 
     ]);
   } finally {
     only.terminate();
+    leader.stop();
+  }
+});
+
+describe("sameFileSender when the first answer does not name its file", () => {
+  const reply = (fileKey?: string): BridgeResponse => ({
+    type: "get_screenshot",
+    requestId: "r",
+    data: {},
+    ...(fileKey ? { fileKey, fileName: "Brand Kit" } : {}),
+  });
+
+  test("a first request that failed in a known file pins that file", async () => {
+    const routed: Array<[string | undefined, boolean]> = [];
+    let calls = 0;
+    const pinned = sameFileSender(async (_type, _ids, _params, fileKey, options) => {
+      routed.push([fileKey, options?.exact === true]);
+      if (++calls === 1) {
+        throw Object.assign(new Error("Plugin disconnected"), {
+          fileKey: "k-brand",
+          fileName: "Brand Kit",
+        });
+      }
+      return reply("k-brand");
+    }, "stale");
+    await pinned.sendWithParams("get_screenshot", ["1:1"]).catch(() => {});
+    await pinned.sendWithParams("get_screenshot", ["1:2"]);
+    expect(routed).toEqual([
+      ["stale", false],
+      ["k-brand", true],
+    ]);
+  });
+
+  test("a first request that failed before reaching a file stops the rest", async () => {
+    let calls = 0;
+    const pinned = sameFileSender(async () => {
+      calls += 1;
+      throw new Error('No plugin connected for fileKey "stale".');
+    }, "stale");
+    await pinned.sendWithParams("get_screenshot", ["1:1"]).catch(() => {});
+    const err = await pinned.sendWithParams("get_screenshot", ["1:2"]).catch((e: Error) => e);
+    expect(calls).toBe(1);
+    expect((err as Error).message).toMatch(/^Not sent: /);
+    expect((err as Error).message).toContain('No plugin connected for fileKey "stale".');
+  });
+
+  // An older leader answers without naming the file, so nothing proves where a second request
+  // would land; the rest are not sent.
+  test("an answer from an older relay, without a file key, stops the rest", async () => {
+    let calls = 0;
+    const pinned = sameFileSender(async () => {
+      calls += 1;
+      return reply();
+    }, "stale");
+    await pinned.sendWithParams("get_screenshot", ["1:1"]);
+    const err = await pinned.sendWithParams("get_screenshot", ["1:2"]).catch((e: Error) => e);
+    expect(calls).toBe(1);
+    expect((err as Error).message).toMatch(/^Not sent: /);
+    expect((err as Error).message).toContain("older relay");
+  });
+
+  test("save_screenshots reports each item after such a first answer as not sent", async () => {
+    const pinned = sameFileSender(async () => reply(), undefined);
+    const result = await executeSaveScreenshots(pinned, [
+      { nodeId: "1:1", outputPath: "one.png" },
+      { nodeId: "1:2", outputPath: "two.png" },
+    ]);
+    expect(result.results[1]).toMatchObject({ success: false });
+    expect(JSON.stringify(result.results[1])).toContain("Not sent");
+  });
+});
+
+test("Code Connect suggestions over /rpc stay on the file whose plugin reported an error", async () => {
+  const { Leader } = await import("./leader.js");
+  const { Node } = await import("./node.js");
+  const { WebSocket } = await import("ws");
+  const leader = new Leader(0);
+  await leader.start();
+  const port = leader.address()!.port;
+  const plugin = await new Promise<InstanceType<typeof WebSocket>>((resolve, reject) => {
+    const socket = new WebSocket(`ws://127.0.0.1:${port}/ws?fileKey=k-a&fileName=App`);
+    socket.once("open", () => resolve(socket));
+    socket.once("error", reject);
+  });
+  let calls = 0;
+  plugin.on("message", (raw) => {
+    const request = JSON.parse(raw.toString());
+    plugin.send(
+      JSON.stringify(
+        ++calls === 1
+          ? { ...request, error: "Component not found" }
+          : { ...request, data: { id: "1:2", name: "Button" } }
+      )
+    );
+  });
+  const bridge = leader.getBridge();
+  const routed: Array<[string | undefined, boolean]> = [];
+  const send = bridge.sendWithParams.bind(bridge);
+  bridge.sendWithParams = (type, ids, params, fileKey, agent, origin, options) => {
+    routed.push([fileKey, options?.exact === true]);
+    return send(type, ids, params, fileKey, agent, origin, options);
+  };
+  try {
+    const follower = new Node(port); // never became leader, so it proxies over /rpc
+    const tools = new Map<string, (...args: any[]) => Promise<any>>();
+    registerTools(
+      { tool: (name: string, ...args: any[]) => tools.set(name, args.at(-1)) } as any,
+      follower,
+      port
+    );
+    await tools.get("get_code_connect_suggestions")!({ nodeIds: ["1:1", "1:2"], fileKey: "stale" });
+    // The plugin error kept its file across the hop, so the second node is pinned to it.
+    expect(routed).toEqual([
+      ["stale", false],
+      ["k-a", true],
+    ]);
+  } finally {
+    plugin.terminate();
     leader.stop();
   }
 });
