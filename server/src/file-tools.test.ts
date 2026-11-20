@@ -200,13 +200,68 @@ test("get_design_context and save_screenshots carry the file-lookup notice", asy
 // names that file, so the bridge refuses them if it disconnects instead of asking another.
 test("save_screenshots sends every export after the first to the file that answered it", async () => {
   const notice = 'Note: "stale" is not a connected fileKey, so this call used "Brand Kit".';
-  const keys: Array<string | undefined> = [];
-  const pinned = sameFileSender(async (type, _ids, _params, fileKey) => {
-    keys.push(fileKey);
+  const keys: Array<[string | undefined, boolean]> = [];
+  const pinned = sameFileSender(async (type, _ids, _params, fileKey, options) => {
+    keys.push([fileKey, options?.exact === true]);
     return { type, requestId: "r", data: {}, fileKey: "k-brand", fileName: "Brand Kit", notice };
   }, "stale");
   await pinned.sendWithParams("get_screenshot", ["1:1"]);
   await pinned.sendWithParams("get_screenshot", ["1:2"]);
-  expect(keys).toEqual(["stale", "k-brand"]);
+  // Only the first request may be forgiven; the rest are exact, so they are refused rather
+  // than sent to another file if this one disconnects.
+  expect(keys).toEqual([
+    ["stale", false],
+    ["k-brand", true],
+  ]);
   expect(pinned.notice).toBe(notice);
+});
+
+test("save_screenshots over /rpc: only the first export may be forgiven", async () => {
+  const { Leader } = await import("./leader.js");
+  const { WebSocket } = await import("ws");
+  const { Follower } = await import("./follower.js");
+  const leader = new Leader(0);
+  await leader.start();
+  const port = leader.address()!.port;
+  const open = (fileKey: string, fileName: string) =>
+    new Promise<InstanceType<typeof WebSocket>>((resolve, reject) => {
+      const socket = new WebSocket(
+        `ws://127.0.0.1:${port}/ws?fileKey=${fileKey}&fileName=${encodeURIComponent(fileName)}`
+      );
+      socket.once("open", () => resolve(socket));
+      socket.once("error", reject);
+    });
+  const only = await open("k-b", "Brand Kit");
+  only.on("message", (raw) => {
+    const request = JSON.parse(raw.toString());
+    only.send(JSON.stringify({ ...request, error: "Export refused" }));
+  });
+  const bridge = leader.getBridge();
+  const routed: Array<[string | undefined, boolean]> = [];
+  const send = bridge.sendWithParams.bind(bridge);
+  bridge.sendWithParams = (type, ids, params, fileKey, agent, origin, options) => {
+    routed.push([fileKey, options?.exact === true]);
+    return send(type, ids, params, fileKey, agent, origin, options);
+  };
+  try {
+    await new Follower(`http://127.0.0.1:${port}`).sendWithParams(
+      "save_screenshots",
+      undefined,
+      {
+        items: [
+          { nodeId: "1:1", outputPath: "first.png" },
+          { nodeId: "1:2", outputPath: "second.png" },
+        ],
+      },
+      "stale"
+    );
+    // The caller's key is forgiven once; the second export names the file that answered.
+    expect(routed).toEqual([
+      ["stale", false],
+      ["k-b", true],
+    ]);
+  } finally {
+    only.terminate();
+    leader.stop();
+  }
 });

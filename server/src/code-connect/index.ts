@@ -196,9 +196,39 @@ export const pickCodeConnectKey = (
       files.map((file) => file.fileKey)
     );
   }
-  const callerKey = FIGMA_KEY.test(explicit) ? pickFigmaFileKey(explicit, []) : undefined;
+  const callerKey = realCallerKey(explicit);
   if (files.some((file) => file.fileKey === explicit)) return pickFigmaFileKey(explicit, []);
   const { file } = matchFile([...files], explicit);
   if (file) return pickFigmaFileKey(file.fileKey, []) ?? callerKey;
   return callerKey;
 };
+
+/** The caller's key when it is shaped like a real Figma file key, else undefined. */
+const realCallerKey = (explicit: string | undefined): string | undefined =>
+  explicit && FIGMA_KEY.test(explicit) ? explicit : undefined;
+
+/**
+ * The key for a lookup that reads only the local index (`get_code_connect_map`): no file
+ * answered, so a real key the caller supplied is used as-is, never swapped for a connected
+ * file's. A name or stale key still resolves through the connected files.
+ * @param explicit - The key the caller passed, if any.
+ * @param files - The connected files.
+ */
+export const localCodeConnectKey = (
+  explicit: string | undefined,
+  files: readonly ConnectedFile[]
+): string | undefined => realCallerKey(explicit) ?? pickCodeConnectKey(explicit, files);
+
+/**
+ * The key for a lookup about nodes a plugin just returned: the key of the file that answered
+ * (`BridgeResponse.fileKey`), or, when that file reports only a relay-made key (`relay-…`, a
+ * second window's `…-w…`, or `unsaved-…`), the real key the caller passed. A relay-made key is
+ * never returned. Never a connection list read separately, which can name another file than
+ * the one that answered.
+ * @param answered - The answering file's key.
+ * @param explicit - The key the caller passed, if any.
+ */
+export const answeringCodeConnectKey = (
+  answered: string | undefined,
+  explicit: string | undefined
+): string | undefined => pickFigmaFileKey(answered, []) ?? realCallerKey(explicit);

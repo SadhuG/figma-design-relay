@@ -158,6 +158,49 @@ test("a follower reports and compares against the leader's version, not its own"
   }
 });
 
+// A blank fileKey names no file; it must not fall through to "the only open file".
+for (const role of ["leader", "follower"] as const) {
+  test(`search_design_system refuses a blank fileKey on a ${role}`, async () => {
+    const probe = new Leader(0);
+    await probe.start();
+    const port = probe.address()!.port;
+    let leader: Leader | undefined = probe;
+    const node = new Node(port);
+    if (role === "leader") {
+      probe.stop();
+      leader = undefined;
+      await node.becomeLeader();
+    }
+    const plugin = new WebSocket(`ws://127.0.0.1:${port}/ws?fileKey=only&fileName=Only`);
+    await new Promise<void>((resolve, reject) => {
+      plugin.once("open", resolve);
+      plugin.once("error", reject);
+    });
+    let received = false;
+    plugin.on("message", () => {
+      received = true;
+    });
+    try {
+      const handlers = new Map<string, (...args: any[]) => Promise<any>>();
+      registerTools(
+        { tool: (name: string, ...args: any[]) => handlers.set(name, args.at(-1)) } as any,
+        node,
+        port
+      );
+      for (const fileKey of ["", "   "]) {
+        const result = await handlers.get("search_design_system")!({ query: "button", fileKey });
+        expect(result.isError).toBe(true);
+        expect(result.content[0].text).toContain("fileKey is empty");
+      }
+      expect(received).toBe(false);
+    } finally {
+      plugin.terminate();
+      node.stop();
+      leader?.stop();
+    }
+  });
+}
+
 test("a real leader answers list_files with its own version", async () => {
   const leader = new Leader(0);
   await leader.start();

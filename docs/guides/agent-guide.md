@@ -25,8 +25,11 @@ Every tip carries a mark:
   copies that data into a duplicate, so a file whose name no longer matches the stored one is
   treated as a possible copy and gets a new key, even when the original is closed. The trade-off:
   **renaming a file gives it a new key once**, at the next plugin launch, and a key saved before
-  the rename stops working. Call `list_files` again whenever a key stops working. _fixed in this
-  release_ for keys surviving a restart.
+  the rename stops working. The plugin's first save of a file's id is its own undo step, so
+  pressing Ctrl+Z right after the very first launch in a file erases it: the file gets a new key
+  at the next launch, and the old key is then refused with the connected files listed. Nothing
+  else is affected. Call `list_files` again whenever a key stops working. _fixed in this release_
+  for keys surviving a restart.
 - **A wrong key is routed only when that is safe.** _fixed in v0.12.0_ for the common slip: an
   unknown `fileKey`, a file name, or a figma.com key goes to the only open file, or to the one
   whose name matches, and the reply carries a notice saying so. Two kinds of key are never
@@ -34,10 +37,13 @@ Every tip carries a mark:
   call is refused and lists the connected files. The key of a file that disconnected in the last
   hour reaches only the same document under another key, with a notice: a closed window's key
   (the document's own, or a second window's `-w…` one) reaches another window of that document
-  still open, and a view-only file's key reaches the same file reopened (same name). A document's own `relay-…` key comes back unchanged when you relaunch
-  the plugin, so it just works again. Otherwise the call is refused and names the file to relaunch
-  the plugin in, so a call never mixes one file's answers with another's. _fixed in this release_
-  for the `relay-…` rules.
+  still open, and a view-only file's key reaches the same file reopened (same name). A document's
+  own `relay-…` key comes back unchanged when you relaunch the plugin, so it just works again.
+  Otherwise the call is refused and names the file to relaunch the plugin in. Only a call's first
+  request is ever routed this way: a tool that asks several times (assets and a screenshot after
+  a tree, a batch of screenshots, a multi-file search) sends the rest only to the file that
+  answered first, and refuses them if it closed, so a call never mixes one file's answers with
+  another's. _fixed in this release_ for the `relay-…` rules.
 - **Use whichever Figma server is connected this session.** The upstream bridge and this relay
   expose most of the same tool names, but not all of them: the relay adds tools and options the
   upstream server lacks (for example `process_image`, which runs on the server without Figma, and

@@ -629,8 +629,10 @@
           <h1>Files, versions, guide</h1>
           <p>The rest of release 0.12.0, on the same branch as 1a, then the live check and ship.</p>
           <div class="meta">
-            <span class="chip s-done">done (0.12.0)</span><span class="chip">5 tasks</span
-            ><span class="chip">18 of 21 steps done</span
+            <span class="chip s-done"
+              >done (0.12.0) except R-ENV-01, deferred: installing ImageMagick and jq needs the
+              user's approval</span
+            ><span class="chip">5 tasks</span><span class="chip">18 of 21 steps done</span
             ><a
               class="rq p-must"
               href="../../specs/2026-11-02-relay-reliability-requirements.html#R-FILE-01"
@@ -1327,6 +1329,20 @@ docs/README.md"
                         >both print a version in both shells. Add both to the global CLAUDE.md
                         machine list.</span
                       >
+                    </li>
+                    <li>
+                      <strong
+                        >Deferred (<a
+                          class="rq p-should"
+                          href="../../specs/2026-11-02-relay-reliability-requirements.html#R-ENV-01"
+                          title="Image tools on this PC (should)"
+                          >R-ENV-01</a
+                        >).</strong
+                      >
+                      Installing software needs the user's approval, which has not been given, so
+                      this step was not run and stays unchecked. ImageMagick and jq are still not
+                      installed. Phase 1c moves image work into the server, which reduces the need;
+                      ask the user before running it.
                     </li>
                   </ul>
                 </div>

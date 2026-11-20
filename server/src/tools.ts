@@ -46,7 +46,7 @@ import {
   toolInputSchemas,
 } from "./schema.js";
 import { LOOPBACK_HOST } from "./types.js";
-import type { BridgeResponse, ConnectedFile } from "./types.js";
+import type { BridgeResponse, ConnectedFile, SendOptions } from "./types.js";
 import { Follower } from "./follower.js";
 import { searchAcrossFiles } from "./search/index.js";
 import {
@@ -69,7 +69,8 @@ import {
   buildCodeConnectIndex,
   mappingsForFile,
   mappingsForTree,
-  pickCodeConnectKey,
+  answeringCodeConnectKey,
+  localCodeConnectKey,
   selectMappings,
 } from "./code-connect/index.js";
 import type { Mapping } from "./code-connect/parse.js";
@@ -131,9 +132,11 @@ export interface ScreenshotSender {
 }
 
 /**
- * A sender for a tool that makes several requests to one file (save_screenshots). The first
- * answer names the file that gave it, and every later request names that file, so the bridge
- * refuses them rather than ask another file if that one disconnects. Keeps the first notice.
+ * A sender for a tool that makes several requests to one file (save_screenshots, the Code
+ * Connect suggestions loop). Only the first request may use the forgiving file lookup. Its
+ * answer names the file that gave it, and every later request goes exactly to that file
+ * (`exact`), so the bridge refuses them rather than ask another file if that one disconnects.
+ * Keeps the first notice.
  * @param send - Sends one request to the bridge, or through a follower.
  * @param fileKey - The key the caller passed, if any.
  */
@@ -142,16 +145,21 @@ export function sameFileSender(
     requestType: string,
     nodeIds?: string[],
     params?: Record<string, unknown>,
-    fileKey?: string
+    fileKey?: string,
+    options?: SendOptions
   ) => Promise<BridgeResponse>,
   fileKey?: string
 ): ScreenshotSender & { readonly notice: string | undefined } {
   let pinned = fileKey;
+  let exact = false;
   let notice: string | undefined;
   return {
     sendWithParams: async (requestType, nodeIds, params) => {
-      const resp = await send(requestType, nodeIds, params, pinned);
-      if (resp.fileKey) pinned = resp.fileKey;
+      const resp = await send(requestType, nodeIds, params, pinned, exact ? { exact } : {});
+      if (resp.fileKey) {
+        pinned = resp.fileKey;
+        exact = true;
+      }
       notice ??= resp.notice;
       return resp;
     },
@@ -503,9 +511,15 @@ export function registerTools(
           };
         }
 
-        // The assets and the screenshot must come from the file that gave the tree. Naming it
-        // makes the bridge refuse them, rather than ask another file, if it disconnects.
-        const sameFile = response.fileKey ?? fileKey;
+        // The assets and the screenshot must come from the file that gave the tree. They go
+        // exactly to it, so the bridge refuses them, rather than ask another file, if it closes.
+        const answered = response.fileKey;
+        const sameFile: ScreenshotSender = {
+          sendWithParams: (requestType, nodeIds, sendParams) =>
+            answered
+              ? node.sendWithParams(requestType, nodeIds, sendParams, answered, { exact: true })
+              : node.sendWithParams(requestType, nodeIds, sendParams, fileKey),
+        };
 
         const notes: string[] = [];
         const selected = context.context?.length ?? 0;
@@ -516,7 +530,7 @@ export function registerTools(
         }
 
         const assets = assetDir
-          ? await exportAssets(node, findExportableNodes(tree), assetDir, sameFile)
+          ? await exportAssets(sameFile, findExportableNodes(tree), assetDir)
           : [];
 
         // get_screenshot refuses page nodes, so only ask for one when the root is a scene node.
@@ -524,12 +538,12 @@ export function registerTools(
           tree.type === "PAGE"
             ? undefined
             : lookup.note(
-                await node.sendWithParams(
-                  "get_screenshot",
-                  [tree.id],
-                  { format: "PNG", scale: 2, clip: true, fit: "single" },
-                  sameFile
-                )
+                await sameFile.sendWithParams("get_screenshot", [tree.id], {
+                  format: "PNG",
+                  scale: 2,
+                  clip: true,
+                  fit: "single",
+                })
               );
         const first = (shot?.data as { exports?: Array<{ base64: string }> } | undefined)
           ?.exports?.[0];
@@ -542,7 +556,8 @@ export function registerTools(
         let mappings: Record<string, Mapping> = {};
         try {
           const index = await buildCodeConnectIndex(process.cwd());
-          mappings = mappingsForTree(tree, index, await resolveFileKey(node, port, fileKey));
+          // Keyed by the file that gave the tree, not a connection list read separately.
+          mappings = mappingsForTree(tree, index, answeringCodeConnectKey(answered, fileKey));
           if (index.errors.length > 0) {
             notes.push(
               `Some Code Connect mappings could not be read, so a component below may be mapped without saying so:\n${index.errors.join("\n")}`
@@ -1192,8 +1207,8 @@ export function registerTools(
     async ({ items, format, scale, clip, fileKey }): Promise<ToolResult> => {
       try {
         const sender = sameFileSender(
-          (requestType, nodeIds, params, key) =>
-            node.sendWithParams(requestType, nodeIds, params, key),
+          (requestType, nodeIds, params, key, options) =>
+            node.sendWithParams(requestType, nodeIds, params, key, options),
           fileKey
         );
         const result = await executeSaveScreenshots(sender, items, format, scale, clip);
@@ -1303,8 +1318,8 @@ export function registerTools(
         const result = await searchAcrossFiles(
           {
             listFiles: async () => (await connectedFiles()).files,
-            send: (params, key) =>
-              node.sendWithParams("search_design_system", undefined, params, key),
+            send: (params, key, options) =>
+              node.sendWithParams("search_design_system", undefined, params, key, options),
           },
           { query, limit, allPages, fileKey, files }
         );
@@ -1435,25 +1450,36 @@ export function registerTools(
     async ({ nodeIds, fileKey }): Promise<ToolResult> => {
       try {
         const root = process.cwd();
-        const [index, exported, key] = await Promise.all([
+        const [index, exported] = await Promise.all([
           buildCodeConnectIndex(root),
           findExportedComponents(root),
-          resolveFileKey(node, port, fileKey),
         ]);
 
-        const lookup = noticeCollector();
+        // Every node after the first goes exactly to the file that answered the first.
+        const sender = sameFileSender(
+          (requestType, ids, params, key, options) =>
+            node.sendWithParams(requestType, ids, params, key, options),
+          fileKey
+        );
         const results: Array<Record<string, unknown>> = [];
         for (const id of nodeIds) {
-          const response = lookup.note(
-            await node.sendWithParams("get_context_for_code_connect", [id], undefined, fileKey)
-          );
+          let response: BridgeResponse;
+          try {
+            response = await sender.sendWithParams("get_context_for_code_connect", [id]);
+          } catch (err) {
+            results.push({ nodeId: id, error: err instanceof Error ? err.message : String(err) });
+            continue;
+          }
           if (response.error) {
             results.push({ nodeId: id, error: response.error });
             continue;
           }
           const component = response.data as { id: string; name?: string };
           const name = component.name ?? "";
-          const existing = index.lookup(component.id, key);
+          const existing = index.lookup(
+            component.id,
+            answeringCodeConnectKey(response.fileKey, fileKey)
+          );
           results.push(
             existing
               ? { nodeId: id, target: component.id, name, mappedTo: existing }
@@ -1477,7 +1503,7 @@ export function registerTools(
                 )
               ),
             ],
-            lookup.notice
+            sender.notice
           ),
         };
       } catch (err) {
@@ -1503,14 +1529,6 @@ export function registerTools(
       fileKey,
     }): Promise<ToolResult> => {
       try {
-        const key = figmaFileKey ?? (await resolveFileKey(node, port, fileKey));
-        if (!key) {
-          throw new Error(
-            "The mapping URL needs the Figma file key, and the plugin cannot read it (Figma only exposes it to private plugins). " +
-              "Pass figmaFileKey — the part after /design/ in the file's URL (Share → Copy link)."
-          );
-        }
-
         // Map the component the plugin confirms — the set, for a variant.
         const response = await node.sendWithParams(
           "get_context_for_code_connect",
@@ -1521,6 +1539,15 @@ export function registerTools(
         if (response.error) throw new Error(response.error);
         const lookupNotice = response.notice;
         const target = response.data as { id: string; name?: string };
+
+        // Picked after the plugin confirmed the component, from the file that answered.
+        const key = figmaFileKey ?? answeringCodeConnectKey(response.fileKey, fileKey);
+        if (!key) {
+          throw new Error(
+            "The mapping URL needs the Figma file key, and the plugin cannot read it (Figma only exposes it to private plugins). " +
+              "Pass figmaFileKey — the part after /design/ in the file's URL (Share → Copy link)."
+          );
+        }
 
         const slug = encodeURIComponent((target.name ?? "").replace(/\s+/g, "-"));
         const url = `https://www.figma.com/design/${key}/${slug}?node-id=${target.id.replace(":", "-")}`;
@@ -1557,10 +1584,12 @@ export function registerTools(
 }
 
 /**
- * The Figma file key a Code Connect lookup should match against: the caller's,
- * or the only connected file's, and never a `relay-` key (a stored document id, or a second window's session-only variant) (see
- * `pickFigmaFileKey`). Undefined when none is known, in which case a lookup
- * falls back to node ids that are unique across every mapping.
+ * The Figma file key `get_code_connect_map` matches against, reading only the local index: a
+ * real key the caller passed as-is, else the one a name or stale key resolves to among the
+ * connected files, and never a relay-made key (`relay-…`, a second window's `…-w…`, or an
+ * older plugin's `unsaved-…`; see `localCodeConnectKey`). Undefined when none is known, in
+ * which case a lookup falls back to node ids unique across mappings. Plugin-backed tools use
+ * the answering file's key instead (`answeringCodeConnectKey`).
  * @param node - The node coordinator, for the connected-file list.
  * @param port - The port used for follower-to-leader HTTP calls.
  * @param fileKey - The key the caller passed, if any.
@@ -1574,9 +1603,9 @@ async function resolveFileKey(
     const files =
       node.listConnectedFiles() ??
       (await new Follower(`http://${LOOPBACK_HOST}:${port}`).listConnectedFiles());
-    return pickCodeConnectKey(fileKey, files);
+    return localCodeConnectKey(fileKey, files);
   } catch {
-    return pickCodeConnectKey(fileKey, []);
+    return localCodeConnectKey(fileKey, []);
   }
 }
 

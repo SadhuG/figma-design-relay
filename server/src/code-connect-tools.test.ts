@@ -1,0 +1,167 @@
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { registerTools } from "./tools.js";
+import type { BridgeResponse, ConnectedFile } from "./types.js";
+
+// One node id, 1:2, is mapped in two Figma files. Which mapping a tool reports depends only on
+// which file key it uses, so each test pins down where that key comes from.
+const KEY_A = "AaaaaaaaaaaaaaaaaaaaaA";
+const KEY_B = "BbbbbbbbbbbbbbbbbbbbbB";
+
+let workspace: string;
+let previousCwd: string;
+
+beforeEach(async () => {
+  previousCwd = process.cwd();
+  workspace = await mkdtemp(path.join(tmpdir(), "cc-tools-"));
+  await writeFile(
+    path.join(workspace, "Button.figma.tsx"),
+    `figma.connect(WebButton, "https://figma.com/design/${KEY_A}/DS?node-id=1-2");\n` +
+      `figma.connect(AppButton, "https://figma.com/design/${KEY_B}/DS?node-id=1-2");`
+  );
+  process.chdir(workspace);
+});
+
+afterEach(async () => {
+  process.chdir(previousCwd);
+  await rm(workspace, { recursive: true, force: true });
+});
+
+type Answer = (type: string, nodeIds?: string[]) => Omit<BridgeResponse, "requestId" | "type">;
+
+/** A registered tool handler, over a fake node whose plugin answers from file `answeredBy`. */
+function tool(name: string, connected: ConnectedFile[], answer: Answer = () => ({})) {
+  const handlers = new Map<string, (...args: any[]) => Promise<any>>();
+  registerTools(
+    { tool: (tool: string, ...args: any[]) => handlers.set(tool, args.at(-1)) } as any,
+    {
+      listConnectedFiles: () => connected,
+      sendWithParams: async (type: string, nodeIds?: string[]) => ({
+        type,
+        requestId: "r",
+        ...answer(type, nodeIds),
+      }),
+    } as any,
+    0
+  );
+  return handlers.get(name)!;
+}
+
+const text = (result: { content: Array<{ text?: string }> }) =>
+  result.content.map((block) => block.text ?? "").join("\n");
+
+describe("get_code_connect_map (local index only)", () => {
+  test("A's real key with only B connected reports A's mapping", async () => {
+    const result = await tool("get_code_connect_map", [{ fileKey: KEY_B, fileName: "App" }])({
+      nodeIds: ["1:2"],
+      fileKey: KEY_A,
+    });
+    expect(text(result)).toContain("WebButton");
+    expect(text(result)).not.toContain("AppButton");
+  });
+});
+
+describe("plugin-backed Code Connect keys come from the file that answered", () => {
+  const component =
+    (fileKey: string): Answer =>
+    (type, nodeIds) => ({
+      data:
+        type === "get_design_context"
+          ? { context: [{ id: "1:2", name: "Button", type: "COMPONENT" }] }
+          : type === "get_screenshot"
+            ? { exports: [] }
+            : { id: nodeIds?.[0] ?? "1:2", name: "Button" },
+      fileKey,
+      fileName: "App",
+    });
+
+  test("get_design_context maps by the key of the file that gave the tree", async () => {
+    // No connection list says which file this is; the tree read's own answer does.
+    const result = await tool("get_design_context", [], component(KEY_B))({ nodeId: "1:2" });
+    expect(text(result)).toContain("AppButton");
+    expect(text(result)).not.toContain("WebButton");
+  });
+
+  test("get_design_context on an unsaved file uses the caller's real key", async () => {
+    const result = await tool(
+      "get_design_context",
+      [],
+      component("unsaved-1-1")
+    )({ nodeId: "1:2", fileKey: KEY_A });
+    expect(text(result)).toContain("WebButton");
+  });
+
+  test("get_code_connect_suggestions reports the answering file's mapping", async () => {
+    const result = await tool(
+      "get_code_connect_suggestions",
+      [{ fileKey: KEY_A, fileName: "Web" }],
+      component(KEY_B)
+    )({ nodeIds: ["1:2"], fileKey: "App" });
+    expect(text(result)).toContain("AppButton");
+    expect(text(result)).not.toContain("WebButton");
+  });
+
+  test("add_code_connect_map writes the answering file's key into the URL", async () => {
+    const result = await tool(
+      "add_code_connect_map",
+      [{ fileKey: KEY_A, fileName: "Web" }],
+      component(KEY_B)
+    )({
+      nodeId: "9:9",
+      component: "Card",
+      importPath: "./Card",
+      file: "Card.figma.tsx",
+      fileKey: "App",
+    });
+    expect(result.isError).toBeUndefined();
+    const written = await readFile(path.join(workspace, "Card.figma.tsx"), "utf8");
+    expect(written).toContain(`/design/${KEY_B}/`);
+  });
+
+  test("add_code_connect_map on an unsaved file uses the caller's real key", async () => {
+    const result = await tool(
+      "add_code_connect_map",
+      [],
+      component("unsaved-1-1")
+    )({
+      nodeId: "9:9",
+      component: "Card",
+      importPath: "./Card",
+      file: "Card.figma.tsx",
+      fileKey: KEY_A,
+    });
+    expect(result.isError).toBeUndefined();
+    const written = await readFile(path.join(workspace, "Card.figma.tsx"), "utf8");
+    expect(written).toContain(`/design/${KEY_A}/`);
+  });
+
+  test("get_design_context on a relay-keyed file uses the caller's real key", async () => {
+    for (const answered of ["relay-mhx2k3-ab12cd34", "relay-mhx2k3-ab12cd34-w1a2b"]) {
+      const result = await tool(
+        "get_design_context",
+        [],
+        component(answered)
+      )({ nodeId: "1:2", fileKey: KEY_B });
+      expect(text(result)).toContain("AppButton");
+      expect(text(result)).not.toContain("WebButton");
+    }
+  });
+
+  test("add_code_connect_map never writes a relay key into the URL", async () => {
+    const result = await tool(
+      "add_code_connect_map",
+      [],
+      component("relay-mhx2k3-ab12cd34-w1a2b")
+    )({
+      nodeId: "9:9",
+      component: "Card",
+      importPath: "./Card",
+      file: "Card.figma.tsx",
+      fileKey: "relay-mhx2k3-ab12cd34-w1a2b",
+    });
+    expect(result.isError).toBe(true);
+    expect(text(result)).toContain("Pass figmaFileKey");
+  });
+});

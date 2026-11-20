@@ -59,11 +59,14 @@ Adding a tool? Use the `add-mcp-tool` skill — it is a checklist across both pa
   document back under another key (`relaunchCandidates`, same name): a durable key only to its
   document's second window (`<key>-w…`), since a relaunch keeps the key itself; a second window's
   key to `<key>` or another `<key>-w…`; any other key (view-only, older plugin) to the one file
-  with its name connected since. Otherwise it is refused, naming the file. Every bridge response carries the
-  `fileKey`/`fileName` that answered, across `/rpc` too. A tool that makes several requests pins
-  the later ones to that key (`sameFileSender`, `get_design_context`), and labels results with it
-  (search). Never re-resolve a key client-side with `matchFile` before sending: only the bridge
-  knows which keys departed.
+  with its name connected since. Otherwise it is refused, naming the file. Every bridge response
+  carries the `fileKey`/`fileName` that answered, across `/rpc` too. **Only a tool's first
+  request may be forgiven.** Every later one goes to the answering key with `{ exact: true }`
+  (`SendOptions`; `exact` rides beside the params on `/rpc`, never to the plugin), which refuses
+  rather than forgive, `relaunchCandidates` included: `sameFileSender` (save_screenshots, Code
+  Connect suggestions), `get_design_context`'s assets and screenshot, and search's fan-out over
+  the keys it listed. Never re-resolve a key client-side with `matchFile` before sending: only
+  the bridge knows which keys departed.
 - **The dashboard is read-only and same-origin.** `GET /` and `/api/status` (`src/dashboard-http.ts`)
   refuse any `Host` but `127.0.0.1:<port>`/`localhost:<port>` (DNS rebinding), the API refuses
   foreign `Origin` and cross-site `Sec-Fetch-Site`, and every reply carries a strict CSP. Never add

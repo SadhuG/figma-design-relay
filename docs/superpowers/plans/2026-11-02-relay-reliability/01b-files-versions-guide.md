@@ -153,6 +153,10 @@ From the [spec](../../specs/2026-11-02-relay-reliability-requirements.md):
       `winget install ImageMagick.ImageMagick jqlang.jq`.
   - Run: `magick -version` and `jq --version`, in Git Bash and in PowerShell.
   - Expected: both print a version in both shells. Add both to the global CLAUDE.md machine list.
+  - **Deferred (R-ENV-01).** Installing software needs the user's approval, which has not been
+    given, so this step was not run and stays unchecked. ImageMagick and jq are still not
+    installed. Phase 1c moves image work into the server, which reduces the need; ask the user
+    before running it.
 - [x] **Step 3: Time a 60-second script** with Figma focused, behind another window, and
       minimised. Record the three times in the guide. If minimised is more than 25% slower, add
       one line to `RELAY_INSTRUCTIONS` (the length test must stay green), so agents get the

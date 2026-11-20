@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
+import { existsSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -46,8 +47,10 @@ for (const fileKey of ["relay-mhx2k3-ab12cd34", "relay-mhx2k3-ab12cd34-w1a2b"]) 
     const explicit = await handler({ ...args, fileKey });
     expect(explicit.isError).toBe(true);
     expect(explicit.content[0].text).toContain("Pass figmaFileKey");
-    // Refused before anything reached the plugin or the disk.
-    expect(sent).toEqual([]);
+    // The key comes from the file that answered, so the plugin is asked (a read) first; the
+    // refusal comes before anything reaches the disk.
+    expect(sent.every((type) => type === "get_context_for_code_connect")).toBe(true);
+    expect(existsSync(path.join(dir, args.file))).toBe(false);
   });
 }
 

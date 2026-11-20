@@ -38,7 +38,18 @@ describe("retryTransient", () => {
     const error = await retryTransient(flaky(10).run, { sleep: async () => {} }).catch(
       (err: unknown) => err
     );
-    expect(spentRetries(error)).toEqual({ retries: 2, attempts: 3 });
+    expect(spentRetries(error)).toEqual({ retries: 2, attempts: 3, exhausted: true });
+  });
+
+  test("a later attempt that fails differently still reports the retries before it", async () => {
+    let calls = 0;
+    const run = () => {
+      calls += 1;
+      throw new Error(calls === 1 ? BLIP : "Image is too large");
+    };
+    const error = await retryTransient(run, { sleep: async () => {} }).catch((err: unknown) => err);
+    expect((error as Error).message).toBe("Image is too large");
+    expect(spentRetries(error)).toEqual({ retries: 1, attempts: 2, exhausted: false });
   });
 
   test("an error that was never retried spent none", async () => {

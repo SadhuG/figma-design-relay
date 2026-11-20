@@ -4,43 +4,50 @@ import { retryTransient, spentRetries } from "../../main/retry";
 export interface RetryTally {
   /** Retries spent on every upload, including uploads that never succeeded. */
   imageRetries: number;
-  /** Uploads that still failed after every attempt. */
+  /** Uploads that still failed on Figma's connection error after every attempt. */
   failedImages?: number;
-  /** Attempts each failed upload made. */
+  /** Attempts each of those uploads made. */
   attempts?: number;
 }
 
+/**
+ * Uploads a layer's image fills. Every fill finishes, retries included, before this settles,
+ * so `tally` is final when the caller reports the layer; the first failure is then rethrown.
+ */
 export async function processImages(
   layer: RectangleNode | TextNode,
   tally?: RetryTally,
   retryOpts?: Parameters<typeof retryTransient>[1]
 ) {
   const images = getImageFills(layer);
-  return (
-    images &&
-    Promise.all(
-      images.map(async (image: any) => {
-        if (image && image.intArr) {
-          const bytes = new Uint8Array(image.intArr);
-          let outcome: Awaited<ReturnType<typeof retryTransient<Image>>>;
-          try {
-            outcome = await retryTransient(() => figma.createImage(bytes), retryOpts);
-          } catch (error) {
-            const spent = spentRetries(error);
-            if (tally && spent) {
-              tally.imageRetries += spent.retries;
+  if (!images) return images;
+  const settled = await Promise.allSettled(
+    images.map(async (image: any) => {
+      if (image && image.intArr) {
+        const bytes = new Uint8Array(image.intArr);
+        let outcome: Awaited<ReturnType<typeof retryTransient<Image>>>;
+        try {
+          outcome = await retryTransient(() => figma.createImage(bytes), retryOpts);
+        } catch (error) {
+          const spent = spentRetries(error);
+          if (tally && spent) {
+            tally.imageRetries += spent.retries;
+            if (spent.exhausted) {
               tally.failedImages = (tally.failedImages ?? 0) + 1;
               tally.attempts = spent.attempts;
             }
-            throw error;
           }
-          if (tally) tally.imageRetries += outcome.retries;
-          image.imageHash = outcome.value.hash;
-          delete image.intArr;
+          throw error;
         }
-      })
-    )
+        if (tally) tally.imageRetries += outcome.retries;
+        image.imageHash = outcome.value.hash;
+        delete image.intArr;
+      }
+    })
   );
+  const failed = settled.find((result) => result.status === "rejected");
+  if (failed) throw failed.reason;
+  return settled;
 }
 
 /**

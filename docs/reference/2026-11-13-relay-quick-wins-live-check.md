@@ -168,3 +168,32 @@ selected`, Relay `ws://localhost:1996`, Theme `Dark · Figma`, chip `Live on por
 - **Versions across builds:** the stable plugin (0.11.1) dials only 1994, which belongs to the
   user's own running relay, so the mixed-version case is shown with this 0.12.0 plugin against
   the 0.13.0 relay (release 0.13.0's live check, case 20).
+
+## An older plugin against this relay (0.11.1-style connection), 2026-11-20
+
+- **Why a probe:** the 0.11.1 stable plugin dials only port 1994, which belongs to the user's own
+  running relay with their working files, so it can't be pointed at this candidate without
+  disturbing that work. `server/.smoke/old-plugin-probe.mjs` opens the plugin's WebSocket exactly
+  as the 0.11.1 panel does (`fileKey`, `fileName`, `editorType`, `relayStatus`, no
+  `pluginVersion` or `build`) and holds it open.
+- **Run:** against this relay on 127.0.0.1:1996 (at `f6b463f`), beside the real 0.12.0 Dev plugin
+  in Slides. `list_files` returned both files — the probe with no `pluginVersion` — and the
+  second block read "Relay server v0.12.0" and "\"Old plugin probe\"
+  (\"unsaved-oldplugin-probe\"): the plugin is older than 0.12.0 and does not report its version.
+  Update the plugin: re-import it from the current build in Figma, then reopen it." PASS.
+
+## Recheck after review round 2 at 0f44d4e, 2026-11-20
+
+- **Candidate:** `feat/relay-quick-wins` at `f493699` (code as of `0f44d4e`: exact routing after a
+  tool's first answer, Code Connect keys from the answering file, settled image retries, blank
+  search key refused). Plugin `code.js` SHA-256 `01716c33…`. Leader on 127.0.0.1:1996
+  (`hold-leader.mjs`); "Figma Design Relay (Dev: quick-wins, port 1996)" launched in the scratch
+  file DS by a GPT-6.2-Sol computer-use agent (key `unsaved-mwojipk7-s1b8yxic`); every call
+  through `call.mjs` as a follower.
+- **`save_screenshots`** of two nodes (`1:10` Button, `1:11`): `succeeded: 2`, both PNGs written
+  (3,789 and 3,370 bytes) in a temporary folder. PASS.
+- **`search_design_system`** with DS's key, query "button": the component set `1:10` labelled
+  with DS's key and name. PASS.
+- **`get_design_context`** on `1:10` (CSS): `isError: false`, 2,468 characters. PASS.
+- A file closing between a tool's first and later requests can't be timed by hand; the exact
+  refusal is covered by the bridge and `/rpc` tests.
