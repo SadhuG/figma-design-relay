@@ -434,9 +434,14 @@ describe("timeout message", () => {
 });
 
 describe("forgiving file lookup", () => {
-  async function connectNamed(fileKey: string, fileName: string): Promise<WebSocket> {
+  async function connectNamed(
+    fileKey: string,
+    fileName: string,
+    editorType?: string
+  ): Promise<WebSocket> {
+    const editor = editorType ? `&editorType=${editorType}` : "";
     const socket = new WebSocket(
-      `ws://127.0.0.1:${leader.address()!.port}/ws?fileKey=${fileKey}&fileName=${encodeURIComponent(fileName)}`
+      `ws://127.0.0.1:${leader.address()!.port}/ws?fileKey=${fileKey}&fileName=${encodeURIComponent(fileName)}${editor}`
     );
     sockets.push(socket);
     await new Promise<void>((resolve, reject) => {
@@ -561,18 +566,57 @@ describe("forgiving file lookup", () => {
     expect(received).toBe(false);
   });
 
-  test("the same file relaunched under a new key gets the call, with a notice", async () => {
-    const before = await connectNamed("k-brand", "Brand Kit");
+  // A later file with the same name and editor is probably the same file relaunched, but not
+  // provably: a read may go there with a notice that says so; an edit never does.
+  test("a read for a departed key goes to the likely relaunch, with a notice saying so", async () => {
+    const before = await connectNamed("k-brand", "Brand Kit", "figma");
     await disconnect(before, "k-brand");
-    const after = await connectNamed("k-brand-2", "Brand Kit");
-    await connectNamed("k-web", "Website");
+    const after = await connectNamed("k-brand-2", "Brand Kit", "figma");
+    await connectNamed("k-web", "Website", "figma");
     answerOnce(after, { ok: true });
     const resp = await leader.getBridge().send("get_node", ["1:1"], "k-brand");
     expect(resp.data).toEqual({ ok: true });
     expect(resp.fileKey).toBe("k-brand-2");
     expect(resp.fileName).toBe("Brand Kit");
     expect(resp.notice).toContain("k-brand-2");
-    expect(resp.notice).toContain("reconnected");
+    expect(resp.notice).toContain("assumed to be the same file relaunched");
+    expect(resp.notice).not.toContain("reconnected");
+  });
+
+  test("an edit for a departed key is refused, listing the connected keys", async () => {
+    const before = await connectNamed("k-brand", "Brand Kit", "figma");
+    await disconnect(before, "k-brand");
+    const after = await connectNamed("k-brand-2", "Brand Kit", "figma");
+    let received = false;
+    after.on("message", () => {
+      received = true;
+    });
+    const err = await leader
+      .getBridge()
+      .sendWithParams("create_text", undefined, { text: "hi" }, "k-brand")
+      .catch((e: Error) => e);
+    expect(err).toBeInstanceOf(Error);
+    const message = (err as Error).message;
+    expect(message).toContain('"Brand Kit" (fileKey: k-brand) disconnected');
+    expect(message).toContain('"Brand Kit" (fileKey: k-brand-2)');
+    expect(message).toContain("pass its fileKey");
+    expect(received).toBe(false);
+  });
+
+  test("a read for a departed key never goes to a same-named file in another editor", async () => {
+    const design = await connectNamed("k-untitled", "Untitled", "figma");
+    await disconnect(design, "k-untitled");
+    const deck = await connectNamed("k-deck", "Untitled", "slides");
+    let received = false;
+    deck.on("message", () => {
+      received = true;
+    });
+    const err = await leader
+      .getBridge()
+      .send("get_node", ["1:1"], "k-untitled")
+      .catch((e: Error) => e);
+    expect((err as Error).message).toContain('"Untitled" (fileKey: k-untitled) disconnected');
+    expect(received).toBe(false);
   });
 
   test("every answer names the file that gave it", async () => {

@@ -52,8 +52,10 @@ Adding a tool? Use the `add-mcp-tool` skill — it is a checklist across both pa
 - The bridge times out a request after **180 seconds** (`src/bridge.ts`).
 - **The bridge's file lookup forgives unknown keys, not departed ones.** An unknown `fileKey`
   goes to the only connected file or the one whose name matches (`matchFile`), with a notice. The
-  key of a file that disconnected (`DepartedFiles`: last 64, one hour) goes only to one file with
-  the same name connected since; otherwise it is refused. Every bridge response carries the
+  key of a file that disconnected (`DepartedFiles`: last 64, one hour) sends a **read** only to
+  the one file with the same name and editor connected since, with an "assumed to be the same
+  file relaunched" notice; an **edit** (`src/editing.ts`, kept equal to the plugin's capability
+  table by `editing.test.ts`) or no single match is refused. Every bridge response carries the
   `fileKey`/`fileName` that answered, across `/rpc` too. **Only a tool's first request may be
   forgiven.** Every later one goes to the answering key with `{ exact: true }` (`SendOptions`;
   `exact` rides beside the params on `/rpc`, never to the plugin), which refuses rather than

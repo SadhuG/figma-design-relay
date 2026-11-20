@@ -21,9 +21,11 @@ Every tip carries a mark:
   `list_files` again whenever a key stops working. _still needed_ for keys surviving a restart.
   _fixed in v0.12.0_ for the common slip: an unknown `fileKey` is routed to the only open file,
   or to the one whose name matches, and the reply carries a notice saying so. The key of a file
-  that disconnected in the last hour is different: it reaches only that same file reopened under
-  a new key (same name), with a notice; otherwise the call is refused and names the file to
-  relaunch the plugin in, so a call never mixes one file's answers with another's.
+  that disconnected in the last hour is different. A read may go to the one file with the same
+  name and editor that opened since, assumed to be the same file relaunched, and the notice says
+  so. An edit is never sent on that assumption: it is refused with the connected keys, so pass
+  the one you mean. With no such file the call is refused and names the file to relaunch the
+  plugin in. A call never mixes one file's answers with another's.
 - **Use whichever Figma server is connected this session.** The upstream bridge and this relay
   expose most of the same tool names, but not all of them: the relay adds tools the upstream
   server lacks (for example `create_svg`, `import_html_layers` and `search_design_system`

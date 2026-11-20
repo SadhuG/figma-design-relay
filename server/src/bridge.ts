@@ -3,6 +3,7 @@ import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
 import { EDITOR_TYPES } from "./types.js";
 import { ActivityLog } from "./activity.js";
+import { isEditingRequestType } from "./editing.js";
 import type { CallOrigin } from "./activity.js";
 import type {
   BridgeRequest,
@@ -75,6 +76,8 @@ export interface DepartedFile {
   connectedAt: number;
   /** When it disconnected. */
   at: number;
+  /** Its editor, when the plugin said; a relaunch must be in the same one. */
+  editorType?: EditorType;
 }
 
 export class DepartedFiles {
@@ -82,9 +85,9 @@ export class DepartedFiles {
 
   constructor(private now: () => number = Date.now) {}
 
-  remember(fileKey: string, fileName: string, connectedAt = 0): void {
+  remember(fileKey: string, fileName: string, connectedAt = 0, editorType?: EditorType): void {
     this.files.delete(fileKey);
-    this.files.set(fileKey, { fileName, connectedAt, at: this.now() });
+    this.files.set(fileKey, { fileName, connectedAt, at: this.now(), editorType });
     // A Map iterates in insertion order, so the first key is the oldest.
     while (this.files.size > MAX_DEPARTED) {
       this.files.delete(this.files.keys().next().value!);
@@ -248,7 +251,7 @@ export class Bridge {
     const current = this.connections.get(fileKey);
     if (current?.ws !== ws) return false;
     this.connections.delete(fileKey);
-    this.departed.remember(fileKey, current.fileName, current.connectedAt);
+    this.departed.remember(fileKey, current.fileName, current.connectedAt, current.editorType);
     return true;
   }
 
@@ -267,14 +270,15 @@ export class Bridge {
    * - A known fileKey selects that connection.
    * - With `exact`, any other key is refused: a tool's follow-up requests name the file that
    *   answered its first one, and must never reach a different file.
-   * - The key of a file that disconnected selects only the same file relaunched under a new
-   *   key (one connected file with its name); otherwise the call is refused, so a tool's later
-   *   requests are never answered by a different file than its first.
+   * - The key of a file that disconnected selects, for a read only, the one file with its name
+   *   and editor that connected since (assumed to be it, relaunched); an edit, or no single
+   *   such file, is refused, so a call never lands on a different file than the one it named.
    * - Any other unknown fileKey falls back to the only connected file, or to the one file whose
    *   name matches (see matchFile); the notice says which file was used.
    * - With no fileKey, one connected file is used; several throw with a helpful message.
    */
   private resolveConnection(
+    requestType: string,
     fileKey?: string,
     options: SendOptions = {}
   ): { entry: ConnectionEntry; notice?: string } {
@@ -297,23 +301,30 @@ export class Bridge {
         );
       }
       if (departed) {
-        // A relaunch connects after the file it replaces did; a same-named file that was
-        // already open then (two "Untitled" files) is a different file.
+        // A relaunch connects after the file it replaces did, in the same editor; a same-named
+        // file that was already open then (two "Untitled" files), or in another editor, is a
+        // different file. Even a match is only assumed to be the same file, so it gets reads
+        // alone: an edit sent there on a guess could change the wrong file.
         const relaunched = [...this.connections.values()].filter(
           (entry) =>
-            entry.fileName === departed.fileName && entry.connectedAt >= departed.connectedAt
+            entry.fileName === departed.fileName &&
+            entry.editorType === departed.editorType &&
+            entry.connectedAt >= departed.connectedAt
         );
-        if (relaunched.length === 1) {
+        const name = JSON.stringify(departed.fileName);
+        if (relaunched.length === 1 && !isEditingRequestType(requestType)) {
           const [entry] = relaunched;
           return {
             entry,
-            notice: `Note: ${JSON.stringify(departed.fileName)} (fileKey: ${fileKey}) disconnected and reconnected as fileKey ${entry.fileKey}, so this call used it. Pass fileKey "${entry.fileKey}" next time.`,
+            notice: `Note: ${name} (fileKey: ${fileKey}) disconnected. ${name} (fileKey: ${entry.fileKey}) connected since, in the same editor, and is assumed to be the same file relaunched, so this read used it. Pass fileKey "${entry.fileKey}" next time if it is.`,
           };
         }
         const which =
           relaunched.length > 1
-            ? ` Several connected files are named ${JSON.stringify(departed.fileName)}, so the relay cannot tell which one it is; call list_files and pass the right fileKey.`
-            : "";
+            ? ` Several connected files are named ${name}, so the relay cannot tell which one it is; call list_files and pass the right fileKey.`
+            : relaunched.length === 1
+              ? ` ${name} (fileKey: ${relaunched[0].fileKey}) may be the same file relaunched, but the relay does not send an edit on that assumption: if it is that file, pass its fileKey.`
+              : "";
         throw new Error(
           `${JSON.stringify(departed.fileName)} (fileKey: ${fileKey}) disconnected, so this call was not sent to another file. Relaunch the relay plugin in ${JSON.stringify(departed.fileName)}, then retry.${which} ${
             available.length > 0
@@ -409,7 +420,7 @@ export class Bridge {
       let entry: ConnectionEntry;
       let notice: string | undefined;
       try {
-        ({ entry, notice } = this.resolveConnection(fileKey, options));
+        ({ entry, notice } = this.resolveConnection(requestType, fileKey, options));
       } catch (err) {
         this.activity.start(requestType, origin, null)((err as Error).message);
         rejectCall(err);
