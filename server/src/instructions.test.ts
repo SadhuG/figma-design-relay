@@ -55,6 +55,10 @@ describe("agent rules on connect", () => {
       expect(first).toMatch(/working directory/);
     });
 
+    test("generate_diagram says its progress may arrive only at the end", () => {
+      expect(descriptions.get("generate_diagram")).toMatch(/progress .* only when drawing ends/);
+    });
+
     test("generate_diagram: FigJam only and a Mermaid subset", () => {
       const first = firstSentence("generate_diagram");
       expect(first).toMatch(/FigJam (boards )?only/);

@@ -230,7 +230,9 @@ A call that can outlive one MCP call (`run_script`, `import_html_layers`, `gener
 - **Progress.** `relay.progress(done, total?, note?)` inside a script reports progress and
   extends its deadline; it is throttled to 5 a second. The other job tools report their own:
   `search_design_system` per batch of instances, `import_html_layers` per layer and
-  `generate_diagram` per shape or connector. `stalled` also appears for a job that never
+  `generate_diagram` per shape or connector. Figma delivers progress only when the plugin
+  pauses: a search pauses on every batch, but a diagram may report only when it is drawn (it
+  is capped at 200 nodes and 400 connectors, so it should finish well inside the wait limit). `stalled` also appears for a job that never
   reports progress. It means "not reporting", not "stuck" or failed: do not re-run.
 - **Cancelling.** `cancel_job` reaches a script only at its next call into `figma`, and
   `relay.cancelled()` tells the script a cancel is pending. To be cancellable, a script must pause

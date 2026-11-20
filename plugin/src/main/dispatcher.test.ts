@@ -2005,6 +2005,45 @@ describe("tracked built-in tools report job progress", () => {
     }
   });
 
+  test("a long search yields to Figma after posting progress, before it answers", async () => {
+    // Figma delivers posted messages only when the main thread yields. Each main-component
+    // lookup is a round trip to Figma's host, modelled here as a macrotask: a yield.
+    const log: string[] = [];
+    const main = { id: "20:1", name: "Ghost Button", type: "COMPONENT", key: "k", remote: true };
+    const instances = Array.from({ length: 130 }, (_, i) => ({
+      id: `31:${i}`,
+      name: "Ghost Button",
+      type: "INSTANCE",
+      getMainComponentAsync: () =>
+        new Promise((resolve) =>
+          setTimeout(() => {
+            if (log.at(-1) !== "yield") log.push("yield");
+            resolve(main);
+          }, 0)
+        ),
+    }));
+    const { currentPage } = api;
+    const post = api.ui.postMessage;
+    api.currentPage = { id: "1:0", selection: [], findAllWithCriteria: () => instances };
+    api.ui.postMessage = (message: any) => {
+      if (message.type === "job-progress") log.push("progress");
+      if (message.type === "search_design_system") log.push("answer");
+      post(message);
+    };
+    try {
+      const response = await dispatch("search_design_system", undefined, { query: "ghost" });
+      expect(response.error).toBeUndefined();
+      const first = log.indexOf("progress");
+      expect(first).toBeGreaterThanOrEqual(0);
+      // A yield comes after the first progress post and before the answer: it is delivered
+      // while the search still runs, so get_job sees it.
+      expect(log.slice(first, log.indexOf("answer"))).toContain("yield");
+    } finally {
+      api.currentPage = currentPage;
+      api.ui.postMessage = post;
+    }
+  });
+
   test("import_html_layers reports imported layers", async () => {
     const frame = (): any => {
       const node: any = {
