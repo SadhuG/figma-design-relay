@@ -25,6 +25,76 @@ export function versionWarnings(serverVersion: string, files: ConnectedFile[]): 
   return warnings;
 }
 
+/** Whether `version` (x.y.z; anything after is ignored) is `min` or newer. Unknown counts as older. */
+export function atLeastVersion(version: string | undefined, min: string): boolean {
+  const parse = (value: string | undefined) => {
+    const match = /^(\d+)\.(\d+)\.(\d+)/.exec(value ?? "");
+    return match ? match.slice(1, 4).map(Number) : undefined;
+  };
+  const have = parse(version);
+  const need = parse(min);
+  if (!have || !need) return false;
+  for (let i = 0; i < 3; i++) {
+    if (have[i] !== need[i]) return have[i] > need[i];
+  }
+  return true;
+}
+
+/**
+ * Parameters an older plugin or leader would silently drop, and the first version that keeps
+ * each. An older plugin ignores `targetNodeId` and makes a rectangle; an older leader strips
+ * `run_script.use` and `create_image.targetNodeId` in validation, so the call edits before it
+ * fails.
+ */
+export const RELAY_FEATURES = {
+  targetNodeId: { since: "0.15.0", what: "fill an existing layer (create_image targetNodeId)" },
+  imageHash: { since: "0.15.0", what: "reuse an uploaded image" },
+  scriptUse: { since: "0.15.0", what: "load script helpers (run_script use)" },
+} as const;
+
+export type RelayFeature = keyof typeof RELAY_FEATURES;
+
+/** The connection a call will reach: its file (when one matches) and the leader's version. */
+export interface RelayTarget {
+  file?: ConnectedFile;
+  /** The leader's version; absent from a leader older than 0.12.0. */
+  leaderVersion?: string;
+  /** The listing failed, so nothing is known. */
+  error?: string;
+}
+
+/** Whether both the leader and the target file's plugin keep `feature`'s parameter. */
+export function supportsFeature(target: RelayTarget, feature: RelayFeature): boolean {
+  const { since } = RELAY_FEATURES[feature];
+  return (
+    target.file !== undefined &&
+    atLeastVersion(target.leaderVersion, since) &&
+    atLeastVersion(target.file.pluginVersion, since)
+  );
+}
+
+/**
+ * The refusal for a call that needs `feature` but would reach a leader or plugin without it, so
+ * nothing is sent; undefined when it is safe to send. A call that matches no single file is left
+ * to the relay's own routing refusal.
+ */
+export function unsupportedRefusal(target: RelayTarget, feature: RelayFeature): string | undefined {
+  const { since, what } = RELAY_FEATURES[feature];
+  const shown = (version: string | undefined) =>
+    version ? `v${version.slice(0, 32)}` : `older than ${FIRST_REPORTING_VERSION}`;
+  if (target.error !== undefined) {
+    return `Couldn't check that the relay can ${what}: ${target.error}. Nothing was sent. Run list_files to check the connection, then try again.`;
+  }
+  if (!target.file) return undefined;
+  if (!atLeastVersion(target.leaderVersion, since)) {
+    return `The leader relay session (${shown(target.leaderVersion)}) is older than ${since} and can't ${what}, so it would drop that part of the call. Nothing was sent. Restart the other relay session (or the MCP client that started it) so both run the same relay version, then try again.`;
+  }
+  if (!atLeastVersion(target.file.pluginVersion, since)) {
+    return `The relay plugin in ${label(target.file.fileName)} (${shown(target.file.pluginVersion)}) is older than ${since} and can't ${what}. Nothing was sent. Relaunch the relay plugin in that file (or re-import it from the current build), then try again.`;
+  }
+  return undefined;
+}
+
 /** One line per file whose key lasts only this plugin run. */
 export function durabilityNotes(files: ConnectedFile[]): string[] {
   return files

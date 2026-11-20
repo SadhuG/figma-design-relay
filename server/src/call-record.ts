@@ -1,0 +1,104 @@
+import { AsyncLocalStorage } from "node:async_hooks";
+import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { CallFinish, FinishHow } from "./activity.js";
+import { classifyError, type ErrorKind } from "./history.js";
+import type { Node } from "./node.js";
+
+/**
+ * One outcome per user call in the leader's call history. The bridge records every call it
+ * sends; this covers the rest: a tool call that fails before anything is sent (bad arguments, a
+ * missing source file, a version refusal), and a call whose sends are kept out of the history
+ * (create_image's hash try), which records its own final outcome. A follower records nothing
+ * here: its sends are recorded by the leader, and its local failures stay uncounted.
+ */
+
+/** Tools the relay answers alone, never recorded (see `.claude/rules/server.md`). */
+export const UNRECORDED_TOOLS: ReadonlySet<string> = new Set([
+  "list_files",
+  "get_job",
+  "process_image",
+  "get_code_connect_map",
+]);
+
+interface CallScope {
+  /** Records this call's outcome; absent on a follower. */
+  finish?: CallFinish;
+  /** A send the bridge records, or `recordOutcome`, already accounts for this call. */
+  recorded: boolean;
+}
+
+const calls = new AsyncLocalStorage<CallScope>();
+
+/** The kind of a failure met before anything was sent: never the plugin's. */
+export function localErrorKind(message: string): ErrorKind {
+  const kind = classifyError(message);
+  return kind === "plugin" ? "validation" : kind;
+}
+
+/** Record the current tool call's outcome now, once, in place of a recorded send. */
+export function recordOutcome(error?: string, how?: FinishHow): void {
+  const scope = calls.getStore();
+  if (!scope || scope.recorded) return;
+  scope.recorded = true;
+  scope.finish?.(error, how);
+}
+
+/** The node as the tools see it: a recorded send marks the current call as accounted for. */
+export function trackedNode(node: Node): Node {
+  const tracked = Object.create(node) as Node;
+  tracked.sendWithParams = (requestType, nodeIds, params, fileKey, opts) => {
+    const scope = calls.getStore();
+    if (scope && opts?.record !== false) scope.recorded = true;
+    return node.sendWithParams(requestType, nodeIds, params, fileKey, opts);
+  };
+  tracked.send = (requestType, nodeIds, fileKey) => {
+    const scope = calls.getStore();
+    if (scope) scope.recorded = true;
+    return node.send(requestType, nodeIds, fileKey);
+  };
+  return tracked;
+}
+
+type ToolResultLike = { isError?: boolean; content?: Array<{ type: string; text?: string }> };
+
+const resultText = (result: ToolResultLike): string =>
+  (result.content ?? [])
+    .filter((block) => block.type === "text" && typeof block.text === "string")
+    .map((block) => block.text)
+    .join("\n");
+
+/**
+ * The server as the tools register on it: each handler runs in its own call scope, and a call
+ * that ends in an error without any recorded send is recorded once, with a local error kind.
+ */
+export function recordingServer(server: McpServer, node: Pick<Node, "startCall">): McpServer {
+  const wrapped = Object.create(server) as McpServer;
+  const register = server.tool.bind(server) as (...args: unknown[]) => unknown;
+  (wrapped as { tool: unknown }).tool = (name: string, ...rest: unknown[]) => {
+    const handler = rest.at(-1);
+    if (typeof handler !== "function" || UNRECORDED_TOOLS.has(name)) {
+      return register(name, ...rest);
+    }
+    const run = async (...args: unknown[]) => {
+      const scope: CallScope = {
+        finish: typeof node.startCall === "function" ? node.startCall(name) : undefined,
+        recorded: false,
+      };
+      const fail = (text: string) => {
+        if (scope.recorded) return;
+        scope.recorded = true;
+        scope.finish?.(text, { errorKind: localErrorKind(text) });
+      };
+      try {
+        const result = (await calls.run(scope, () => handler(...args))) as ToolResultLike;
+        if (result?.isError) fail(resultText(result));
+        return result;
+      } catch (err) {
+        fail(err instanceof Error ? err.message : String(err));
+        throw err;
+      }
+    };
+    return register(name, ...rest.slice(0, -1), run);
+  };
+  return wrapped;
+}

@@ -48,6 +48,11 @@ export interface RPCResponse {
   data?: unknown;
   error?: string;
   notice?: string;
+  /**
+   * With `error`: set when the relay made the error itself (a timeout, a disconnect), so a
+   * follower can tell it from a plugin's answer. Absent from leaders older than 0.15.0.
+   */
+  errorKind?: "timeout" | "not-connected" | "plugin" | "validation";
   /** `list_files` only: the leader's version, since plugins are connected to the leader. */
   serverVersion?: string;
 }

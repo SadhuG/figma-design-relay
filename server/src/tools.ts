@@ -121,7 +121,14 @@ import {
   type PagedItem,
 } from "./fields.js";
 import { VERSION } from "./version.js";
-import { versionSummary } from "./versions.js";
+import {
+  supportsFeature,
+  unsupportedRefusal,
+  versionSummary,
+  type RelayTarget,
+} from "./versions.js";
+import { recordingServer, recordOutcome, trackedNode } from "./call-record.js";
+import type { ErrorKind } from "./history.js";
 
 export const RUN_SCRIPT_DESCRIPTION = `Execute JavaScript against the Figma Plugin API in the connected file, narrower than Figma's own server: it runs in the plugin sandbox, is not atomic, and a cancel is cooperative. It is the escape hatch for what no dedicated tool does. Prefer a dedicated tool when one exists.
 
@@ -464,17 +471,43 @@ export function registerTools(
   deps: {
     imageRunner?: Pick<ImageRunner, "run">;
     fetchImage?: (url: string) => Promise<Uint8Array>;
+    /** Test seam: the connected files and the leader's version, in place of the real lookup. */
+    listFiles?: () => Promise<{ files: ConnectedFile[]; serverVersion?: string }>;
   } = {}
 ): void {
+  // Every tool call records one outcome in the leader's history (call-record.ts).
+  server = recordingServer(server, node);
+  node = trackedNode(node);
   const runner = deps.imageRunner ?? imageRunner;
   const fetchImage = deps.fetchImage ?? fetchImageBytes;
   // The leader knows its files; a follower asks the leader.
   // Plugins connect to the leader, so its version is the relay server's version.
-  const connectedFiles = async (): Promise<{ files: ConnectedFile[]; serverVersion?: string }> => {
-    const local = node.listConnectedFiles();
-    if (local) return { files: local, serverVersion: VERSION };
-    return new Follower(`http://${LOOPBACK_HOST}:${port}`).listFiles();
+  const connectedFiles =
+    deps.listFiles ??
+    (async (): Promise<{ files: ConnectedFile[]; serverVersion?: string }> => {
+      const local = node.listConnectedFiles();
+      if (local) return { files: local, serverVersion: VERSION };
+      return new Follower(`http://${LOOPBACK_HOST}:${port}`).listFiles();
+    });
+  // The file a call will reach, by the bridge's own rule (an exact key, the only file, or a
+  // unique name match), and the leader's version: what decides which newer parameters it keeps.
+  const resolveTarget = async (fileKey: string | undefined): Promise<RelayTarget> => {
+    try {
+      const { files, serverVersion } = await connectedFiles();
+      const file = fileKey
+        ? matchFile(files, fileKey).file
+        : files.length === 1
+          ? files[0]
+          : undefined;
+      return { ...(file ? { file } : {}), leaderVersion: serverVersion };
+    } catch (err) {
+      return { error: err instanceof Error ? err.message : String(err) };
+    }
   };
+  const refusal = (text: string): ToolResult => ({
+    content: [{ type: "text", text }],
+    isError: true,
+  });
 
   server.tool(
     "list_files",
@@ -954,20 +987,18 @@ export function registerTools(
     }
   );
 
-  // Image hashes this process has uploaded, per file. A follower's cache can go stale when the
-  // leader's socket closes; the plugin's `image-missing` answer covers that.
+  // Image hashes this MCP server process has uploaded, per file. Each process keeps its own (a
+  // follower's is not shared with the leader); a follower's can go stale when the leader's socket
+  // closes, and the plugin's `image-missing` answer covers that.
   const imageCache = new ImageCache();
-  // Scopes whose plugin or leader predates image hashes: they get bytes until the file closes
-  // (an upgraded plugin reconnects and may take hashes again).
-  const noHashScopes = new Set<string>();
-  node.onFileClosed?.((closedKey) => {
-    imageCache.forgetFile(closedKey);
-    noHashScopes.delete(closedKey);
-  });
+  // Uploads in flight, per file and source: a simultaneous call for the same image waits for
+  // the first one's hash instead of uploading the bytes again.
+  const imageUploads = new Map<string, Promise<void>>();
+  node.onFileClosed?.((closedKey) => imageCache.forgetFile(closedKey));
 
   server.tool(
     "create_image",
-    "Create an image-backed rectangle from a local file path, remote URL, or data URI, or fill an existing node with the image via targetNodeId — design files only (refused in FigJam, Slides and Dev Mode). The same file, URL or data is uploaded once per file per relay session; repeats reuse the upload and return reused: true. A file rewritten with the same timestamp and size, or a changed image at the same URL, reuses the earlier upload; restart the relay or rename the file to force a fresh one. Images over 4096 px are shrunk to fit unless downscale: false. You can set its parent, position, size, corner radius, and fit mode. With targetNodeId the image is appended to that node's fills (replaceFills: true replaces them) and parentId, x, y, width, height, name and cornerRadius are refused. When multiple files are connected, specify fileKey.",
+    "Create an image-backed rectangle from a local file path, remote URL, or data URI, or fill an existing node with the image via targetNodeId — design files only (refused in FigJam, Slides and Dev Mode). The same file, URL or data is uploaded once per file per relay session; repeats (simultaneous ones included) reuse the upload and return reused: true. Each MCP server process keeps its own list of uploads, so another agent's relay uploads the image once more. A file rewritten with the same timestamp and size, or a changed image at the same URL, reuses the earlier upload; restart the relay or rename the file to force a fresh one. Images over 4096 px are shrunk to fit unless downscale: false. You can set its parent, position, size, corner radius, and fit mode. With targetNodeId the image is appended to that node's fills (replaceFills: true replaces them) and parentId, x, y, width, height, name and cornerRadius are refused. When multiple files are connected, specify fileKey.",
     createImageShape.shape,
     async (args): Promise<ToolResult> => {
       const parsed = parseToolInput(createImageInput, args);
@@ -975,15 +1006,22 @@ export function registerTools(
       const { source, fileKey, downscale, ...params } = parsed.data;
       try {
         const image = await resolveImageSource(source, process.cwd(), imageCache);
+        const target = await resolveTarget(fileKey);
+        // An older plugin or leader would drop targetNodeId and make a rectangle instead.
+        if (params.targetNodeId !== undefined) {
+          const refused = unsupportedRefusal(target, "targetNodeId");
+          if (refused) return refusal(refused);
+        }
+        // Hashes only where both ends know them; anywhere else every call sends bytes.
+        const scope = supportsFeature(target, "imageHash") ? target.file?.fileKey : undefined;
         return await renderResponse(async () =>
           refuseStrayRectangle(
             params as Record<string, unknown>,
             await sendImage(
               node,
-              async () => (await connectedFiles()).files,
-              imageCache,
-              noHashScopes,
+              { cache: imageCache, uploads: imageUploads },
               image,
+              scope,
               fileKey,
               params as Record<string, unknown>,
               { downscale: downscale !== false, runner }
@@ -1420,6 +1458,12 @@ export function registerTools(
     RUN_SCRIPT_DESCRIPTION,
     toolInputSchemas.run_script.shape,
     async ({ code, fonts, fontsOptional, use, requestKey, fileKey }): Promise<ToolResult> => {
+      // An older leader strips `use` and an older plugin ignores it: the script would edit, then
+      // fail on a missing helper. Check before sending.
+      if (use !== undefined && use.length > 0) {
+        const refused = unsupportedRefusal(await resolveTarget(fileKey), "scriptUse");
+        if (refused) return refusal(refused);
+      }
       return renderResponse(() =>
         node.sendWithParams(
           "run_script",
@@ -2046,8 +2090,10 @@ export async function loadHtmlImport(
 const IMAGE_MISSING = "image-missing";
 
 /**
- * A plugin from before `targetNodeId` ignores it and makes a new rectangle. When a target was
- * asked for, the answer must describe that node; otherwise say what was left behind.
+ * A plugin from before `targetNodeId` ignores it and makes a new rectangle. Versions are checked
+ * before sending (`unsupportedRefusal`); this is the last guard, for a plugin that reported a
+ * wrong version. When a target was asked for, the answer must describe that node; otherwise say
+ * what was left behind.
  */
 function refuseStrayRectangle(
   params: Record<string, unknown>,
@@ -2064,49 +2110,37 @@ function refuseStrayRectangle(
   };
 }
 
+/** Added to a hash placement's error when the relay can't tell whether Figma placed it. */
+const UNKNOWN_IMAGE_OUTCOME =
+  "The image may or may not have been placed: the call reached the relay, but no answer came back from Figma, so the bytes were not sent again. Before retrying, check the target (get_node on targetNodeId, or get_screenshot of the parent or page) so a retry doesn't add a second image.";
+
 /**
  * Send create_image, uploading the source at most once per file. A cached hash goes without
- * bytes; if the hash path fails in any way (the plugin lost the image, an older plugin or leader
- * doesn't know hashes, or any other error) the bytes follow exactly once. A plain upload's result
- * is unchanged; a reused one adds `reused`, and a shrunk one adds `originalSize` and `finalSize`.
- * The shrink runs at most once per call, and a cached entry remembers the sizes, so a hit repeats
- * the oversize rules without any helper work.
+ * bytes. The bytes follow only after a refusal made before anything was edited: the plugin's
+ * `image-missing` (it no longer has the image) or a leader's validation refusal. A plugin's other
+ * errors are its answer; a timeout or lost connection leaves the outcome unknown, and the answer
+ * says to look before retrying. A plain upload's result is unchanged; a reused one adds
+ * `reused`, and a shrunk one adds `originalSize` and `finalSize`. The shrink runs at most once
+ * per call, and a cached entry remembers the sizes, so a hit repeats the oversize rules without
+ * any helper work.
  *
- * Entries and no-hash marks are keyed by the connected file the call really reaches. That key is
- * looked up only when something is cached or marked, or after an upload to learn where it went;
- * a call that matches no single file sends bytes and stores nothing.
- * `connectedFiles` lists the connected files (a follower asks the leader).
+ * `scope` is the connected file the call reaches, when its plugin and leader take hashes
+ * (`supportsFeature`); without one the call sends bytes and stores nothing. Calls for the same
+ * scope and source at the same time share one upload: the others wait for its hash.
+ *
+ * The hash try is sent unrecorded, and its outcome recorded once (`recordOutcome`), so a call
+ * counts once in the history however many sends it took; a bytes send is recorded by the relay.
  */
 async function sendImage(
   node: Node,
-  connectedFiles: () => Promise<ConnectedFile[]>,
-  cache: ImageCache,
-  noHash: Set<string>,
+  state: { cache: ImageCache; uploads: Map<string, Promise<void>> },
   image: ResolvedImageSource,
+  scope: string | undefined,
   fileKey: string | undefined,
   params: Record<string, unknown>,
   opts: { downscale: boolean; runner: Pick<ImageRunner, "run"> }
 ): Promise<BridgeResponse> {
-  let scope: string | undefined;
-  let resolved = false;
-  // Which connected file this call reaches, by the bridge's own rule: an exact key, the only
-  // file, or a unique name match. Anything else, or a failed listing, has no scope.
-  const resolveScope = async (): Promise<string | undefined> => {
-    if (resolved) return scope;
-    resolved = true;
-    try {
-      const files = await connectedFiles();
-      if (fileKey) {
-        const { file } = matchFile(files, fileKey);
-        scope = file?.fileKey;
-      } else if (files.length === 1) {
-        scope = files[0].fileKey;
-      }
-    } catch {
-      scope = undefined;
-    }
-    return scope;
-  };
+  const { cache, uploads } = state;
   // The shrunk bytes, made once: a resend reuses them.
   let prepared: ReturnType<typeof prepareImage> | undefined;
   const prepare = () => (prepared ??= prepareImage(image, opts));
@@ -2116,9 +2150,8 @@ async function sendImage(
     reused?: boolean
   ): Promise<BridgeResponse> => {
     const hash = (resp.data as { imageHash?: unknown } | undefined)?.imageHash;
-    if (typeof hash === "string" && hash.length > 0) {
-      const key = await resolveScope();
-      if (key !== undefined && !noHash.has(key)) cache.set(key, image.key, hash, resize);
+    if (typeof hash === "string" && hash.length > 0 && scope !== undefined) {
+      cache.set(scope, image.key, hash, resize);
     }
     if (!resp.data || typeof resp.data !== "object") return resp;
     if (reused === undefined && !resize) return resp;
@@ -2145,38 +2178,57 @@ async function sendImage(
     );
   };
 
-  if (!cache.hasEntries() && noHash.size === 0) return upload();
-  const key = await resolveScope();
-  const cached = key === undefined || noHash.has(key) ? undefined : cache.get(key, image.key);
-  if (key === undefined || cached === undefined) return upload();
+  if (scope === undefined) return upload();
+  const inFlight = `${scope}\n${image.key}`;
+  let cached = cache.get(scope, image.key);
+  // Another call is uploading this image to this file: wait for its hash. If its upload failed,
+  // the first caller to wake uploads next and the rest wait for that one.
+  while (cached === undefined) {
+    const pending = uploads.get(inFlight);
+    if (!pending) break;
+    await pending;
+    cached = cache.get(scope, image.key);
+  }
+  if (cached === undefined) {
+    let done!: () => void;
+    uploads.set(inFlight, new Promise<void>((resolve) => (done = resolve)));
+    try {
+      return await upload();
+    } finally {
+      uploads.delete(inFlight);
+      done();
+    }
+  }
 
   // Only a shrunk upload has sizes stored. An image that fit as it was cannot break the rules.
-  const stored = cache.resizeOf(key, image.key);
+  const stored = cache.resizeOf(scope, image.key);
   if (stored && !opts.downscale) throw oversizeRefusal(stored.originalSize, false);
 
-  // A follower throws the leader's error; a leader returns it. Treat both alike.
-  let failure: string | undefined;
+  // A leader returns a plugin's answer and throws its own errors (tagged with their kind); a
+  // follower throws both, the leader's own tagged and the plugin's not.
+  const hashParams = { ...params, imageHash: cached };
+  let resp: BridgeResponse;
   try {
-    const resp = await node.sendWithParams(
-      "create_image",
-      undefined,
-      { ...params, imageHash: cached },
-      fileKey
-    );
-    if (!resp.error) return await remember(resp, stored, true);
-    failure = resp.error;
+    resp = await node.sendWithParams("create_image", undefined, hashParams, fileKey, {
+      record: false,
+    });
   } catch (err) {
-    failure = err instanceof Error ? err.message : String(err);
+    const message = err instanceof Error ? err.message : String(err);
+    const kind = (err as { errorKind?: unknown } | null)?.errorKind;
+    // Refused before anything was edited: the bytes get one try (recorded by the relay).
+    if (message.includes(IMAGE_MISSING) || kind === "validation") return upload(false);
+    if (kind === "timeout" || kind === "not-connected") {
+      recordOutcome(message, { errorKind: kind });
+      throw new Error(`${message}\n\n${UNKNOWN_IMAGE_OUTCOME}`);
+    }
+    // A follower's copy of the plugin's own answer, or a relay error of another kind.
+    recordOutcome(message, typeof kind === "string" ? { errorKind: kind as ErrorKind } : undefined);
+    throw err;
   }
-  // Whatever went wrong, the bytes get one try. If they work and the hash was refused for some
-  // reason other than a lost image, this plugin or leader doesn't take hashes: stop offering them
-  // here. If the bytes fail too, that error is the real one and the scope stays as it was.
-  const resent = await upload(false);
-  if (!resent.error && !failure.includes(IMAGE_MISSING)) {
-    noHash.add(key);
-    cache.forgetFile(key);
-  }
-  return resent;
+  if (resp.error?.includes(IMAGE_MISSING)) return upload(false);
+  // The plugin's answer, success or not: the call's outcome.
+  recordOutcome(resp.error);
+  return resp.error ? resp : remember(resp, stored, true);
 }
 
 /**

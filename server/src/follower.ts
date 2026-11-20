@@ -36,12 +36,24 @@ export class Follower {
     if (fileKey) rpcReq.fileKey = fileKey;
     if (agent) rpcReq.agent = agent;
 
-    const response = await fetch(`${this.leaderUrl}/rpc`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", [INSTANCE_HEADER]: INSTANCE_ID },
-      body: JSON.stringify(rpcReq),
-      signal: AbortSignal.timeout(FOLLOWER_RPC_TIMEOUT_MS),
-    });
+    // Errors the relay made carry `errorKind` (a plugin's answer never does), so a caller can
+    // tell an unknown outcome (timeout, lost connection) from a refusal.
+    const tagged = (message: string, errorKind?: string): Error =>
+      Object.assign(new Error(message), errorKind ? { errorKind } : {});
+    let response: Response;
+    try {
+      response = await fetch(`${this.leaderUrl}/rpc`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", [INSTANCE_HEADER]: INSTANCE_ID },
+        body: JSON.stringify(rpcReq),
+        signal: AbortSignal.timeout(FOLLOWER_RPC_TIMEOUT_MS),
+      });
+    } catch (err) {
+      const name = (err as { name?: unknown } | null)?.name;
+      throw Object.assign(err instanceof Error ? err : new Error(String(err)), {
+        errorKind: name === "TimeoutError" || name === "AbortError" ? "timeout" : "not-connected",
+      });
+    }
 
     // A leader from before the job tools forwards them to the plugin, which does not know them.
     const olderLeader = (message: string): string =>
@@ -53,13 +65,16 @@ export class Follower {
       // The leader answers validation failures with a 400 whose body names the
       // offending field — surface it instead of a bare status code (#35).
       const body = (await response.json().catch(() => null)) as RPCResponse | null;
-      throw new Error(olderLeader(body?.error ?? `Leader returned status ${response.status}`));
+      throw tagged(
+        olderLeader(body?.error ?? `Leader returned status ${response.status}`),
+        response.status === 400 ? "validation" : undefined
+      );
     }
 
     const rpcResp = (await response.json()) as RPCResponse;
 
     if (rpcResp.error) {
-      throw new Error(olderLeader(rpcResp.error));
+      throw tagged(olderLeader(rpcResp.error), rpcResp.errorKind);
     }
 
     return {

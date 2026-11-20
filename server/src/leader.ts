@@ -311,8 +311,12 @@ export class Leader {
             : { data: resp.data, ...(resp.notice ? { notice: resp.notice } : {}) }
         );
       } catch (err) {
+        // A rejection is the relay's own error (a plugin's answer resolves): its tag goes along,
+        // so a follower can tell a timeout or disconnect from a plugin's refusal.
+        const kind = (err as { errorKind?: unknown } | null)?.errorKind;
         this.sendJSON(res, 200, {
           error: err instanceof Error ? err.message : String(err),
+          ...(typeof kind === "string" ? { errorKind: kind as RPCResponse["errorKind"] } : {}),
         });
       }
     });

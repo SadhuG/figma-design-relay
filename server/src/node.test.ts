@@ -608,7 +608,10 @@ test("a follower's create_image reuses the upload by hash and fills the target",
   const leader = new Leader(0);
   await leader.start();
   const port = leader.address()!.port;
-  const plugin = new WebSocket(`ws://127.0.0.1:${port}/ws?fileKey=relay-img`);
+  // The relay checks the plugin's version before sending a hash or a targetNodeId.
+  const plugin = new WebSocket(
+    `ws://127.0.0.1:${port}/ws?fileKey=relay-img&pluginVersion=${VERSION}`
+  );
   await new Promise<void>((resolve, reject) => {
     plugin.once("open", resolve);
     plugin.once("error", reject);
@@ -660,6 +663,85 @@ test("a follower's create_image reuses the upload by hash and fills the target",
       replaceFills: true,
       imageHash: "hh",
     });
+  } finally {
+    plugin.terminate();
+    leader.stop();
+  }
+});
+
+test("a leader records a tool call that failed before dispatch once; a follower doesn't", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "relay-node-record-"));
+  try {
+    const history = new CallHistory(path.join(dir, "history.jsonl"));
+    const port = await new Promise<number>((resolve) => {
+      const probe = new Leader(0);
+      probe.start().then(() => {
+        const free = probe.address()!.port;
+        probe.stop();
+        resolve(free);
+      });
+    });
+    const leaderNode = new Node(port, { history });
+    await leaderNode.becomeLeader();
+    try {
+      const handlers = new Map<string, (args: any) => Promise<any>>();
+      registerTools(
+        { tool: (name: string, ...args: any[]) => handlers.set(name, args.at(-1)) } as any,
+        leaderNode,
+        port
+      );
+      const result = await handlers.get("create_image")!({
+        source: "a.png",
+        targetNodeId: "1:2",
+        x: 4,
+      });
+      expect(result.isError).toBe(true);
+      const calls = (leaderNode as any).leader.getBridge().getActivity().recent();
+      expect(calls).toHaveLength(1);
+      expect(calls[0]).toMatchObject({ tool: "create_image", ok: false });
+      const follower = new Node(port);
+      expect(follower.startCall("create_image")).toBeUndefined();
+    } finally {
+      leaderNode.stop();
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("a follower's errors say whether the relay made them: plugin answers carry no kind", async () => {
+  const leader = new Leader(0);
+  await leader.start();
+  const port = leader.address()!.port;
+  const plugin = new WebSocket(`ws://127.0.0.1:${port}/ws?fileKey=kinds`);
+  await new Promise<void>((resolve, reject) => {
+    plugin.once("open", resolve);
+    plugin.once("error", reject);
+  });
+  plugin.on("message", (data) => {
+    const frame = JSON.parse(data.toString());
+    // A refusal is answered; anything else makes the plugin vanish mid-call.
+    if (frame.params?.name === "refuse") {
+      plugin.send(JSON.stringify({ ...frame, error: "Parent 9:9 not found" }));
+    } else {
+      plugin.terminate();
+    }
+  });
+  const follower = new Follower(`http://127.0.0.1:${port}`);
+  try {
+    const refused = await follower
+      .sendWithParams("create_frame", undefined, { name: "refuse" }, "kinds")
+      .catch((err) => err);
+    expect(refused.message).toContain("Parent 9:9 not found");
+    expect(refused.errorKind).toBeUndefined();
+    const invalid = await follower
+      .sendWithParams("create_frame", undefined, { width: "wide" }, "kinds")
+      .catch((err) => err);
+    expect(invalid.errorKind).toBe("validation");
+    const lost = await follower
+      .sendWithParams("create_frame", undefined, { name: "vanish" }, "kinds")
+      .catch((err) => err);
+    expect(lost.errorKind).toBe("not-connected");
   } finally {
     plugin.terminate();
     leader.stop();

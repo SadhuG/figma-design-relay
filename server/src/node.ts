@@ -2,6 +2,7 @@ import { cleanAgentName } from "./agent.js";
 import { LOCAL_TOOLS } from "./bridge.js";
 import { Leader } from "./leader.js";
 import { Follower } from "./follower.js";
+import type { CallFinish } from "./activity.js";
 import type { CallHistory } from "./history.js";
 import { LOOPBACK_HOST, Role } from "./types.js";
 import type { BridgeResponse, ConnectedFile } from "./types.js";
@@ -44,11 +45,17 @@ export class Node {
     return this.sendWithParams(requestType, nodeIds, undefined, fileKey);
   }
 
+  /**
+   * Send a tool call. `record: false` keeps a leader's send out of the activity log and call
+   * history (the caller records the call's outcome itself); a follower's sends are recorded by
+   * the leader whatever it says.
+   */
   sendWithParams(
     requestType: string,
     nodeIds?: string[],
     params?: Record<string, unknown>,
-    fileKey?: string
+    fileKey?: string,
+    opts: { record?: boolean } = {}
   ): Promise<BridgeResponse> {
     if (this._role === Role.Leader && this.leader) {
       if (LOCAL_TOOLS.has(requestType)) {
@@ -56,9 +63,30 @@ export class Node {
       }
       return this.leader
         .getBridge()
-        .sendWithParams(requestType, nodeIds, params, fileKey, this.agentName);
+        .sendWithParams(
+          requestType,
+          nodeIds,
+          params,
+          fileKey,
+          this.agentName,
+          undefined,
+          undefined,
+          {
+            record: opts.record,
+          }
+        );
     }
     return this.follower.sendWithParams(requestType, nodeIds, params, fileKey, this.agentName);
+  }
+
+  /**
+   * Start recording one tool call this process answers without a recorded send (a failure
+   * before dispatch, or a call that records its own outcome). Only a leader keeps the history,
+   * so a follower gets undefined.
+   */
+  startCall(tool: string): CallFinish | undefined {
+    if (this._role !== Role.Leader || !this.leader) return undefined;
+    return this.leader.getBridge().getActivity().start(tool, { kind: "local" }, null);
   }
 
   /**

@@ -71,6 +71,27 @@ lost?, version }`, never params, results or error text — to `~/.figma-design-r
     aren't recorded. A user's `cancel_job` is recorded under `cancel_job` (it is a real call to
     the plugin); the relay's own `cancel_job` when a job hits its ceiling is not (`record: false`).
     `save_screenshots` appears as one `get_screenshot` call per item, not under its own name. `windows()` caches its answer until a call is recorded or the minute turns.
+  - **One outcome per user call, failures before dispatch included** (`src/call-record.ts`).
+    `registerTools` wraps every handler: a call that ends in an error with no recorded send
+    (bad arguments, a missing image source, a version refusal, a failed `save_screenshots`
+    before its first item) is recorded once under the tool's name, with `localErrorKind`
+    (`classifyError`, but never `plugin`: nothing reached the plugin). `list_files`, `get_job`,
+    `process_image` and `get_code_connect_map` stay unrecorded (`UNRECORDED_TOOLS`).
+    create_image's hash try is sent with `record: false` and records its own outcome once
+    (`recordOutcome`); an `image-missing` resend is the one recorded send. **Only the leader
+    process records these**: `Node.startCall` returns nothing on a follower, so a follower's
+    local failures are not counted, and a follower's hash try plus its resend reach the leader
+    as two recorded `/rpc` calls.
+- **Newer parameters are checked against the peers before sending** (`versions.ts`
+  `RELAY_FEATURES`). An older plugin ignores `create_image.targetNodeId` (it makes a
+  rectangle) and an older leader strips it and `run_script.use` in validation, so the handler
+  reads the target file's `pluginVersion` and the leader's `serverVersion` (`list_files`) and
+  refuses with what to relaunch or restart; a plugin or leader too old for image hashes just
+  gets bytes. The leader's `/rpc` answers carry `errorKind` for the errors it made itself, and
+  the follower tags its thrown errors with it (`validation` for a 400, `timeout` or
+  `not-connected` when the leader can't be reached), so a caller can tell an unknown outcome
+  from a plugin's refusal. create_image resends bytes only after `image-missing` or a
+  validation refusal, never after a timeout or disconnect.
   - **"Lost (last 30 min)" on the dashboard** is the number of jobs the relay still holds in the
     `lost` state, connected file or not: a job whose plugin went away with the outcome unknown.
     The relay forgets finished jobs after about 30 minutes, so older ones drop off; the per-tool

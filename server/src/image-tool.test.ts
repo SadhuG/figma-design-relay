@@ -1,15 +1,22 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { jpegWithOrientation } from "./image-orientation-fixture.test.js";
 import { readImageSize } from "./image-size.js";
 import { registerTools } from "./tools.js";
+import { VERSION } from "./version.js";
 
 let root: string;
 let previousCwd: string;
 let handler: (args: any) => Promise<any>;
-let calls: Array<{ params: Record<string, unknown>; fileKey?: string }>;
+let handlers: Map<string, (args: any) => Promise<any>>;
+let calls: Array<{
+  type: string;
+  params: Record<string, unknown>;
+  fileKey?: string;
+  record?: boolean;
+}>;
 let closeListeners: Array<(fileKey: string) => void>;
 /** What the fake plugin answers; each call shifts one. */
 let answers: Array<(params: Record<string, unknown>) => any>;
@@ -17,8 +24,12 @@ let answers: Array<(params: Record<string, unknown>) => any>;
 let runnerOps: any[];
 /** When set, the fake runner fails with it. */
 let runnerError: Error | undefined;
-/** The files the fake relay says are connected. */
-let files: Array<{ fileKey: string; fileName: string }>;
+/** The files the fake relay says are connected; this release's plugin unless a test says not. */
+let files: Array<{ fileKey: string; fileName: string; pluginVersion?: string }>;
+/** The version the (fake) leader reports in list_files. */
+let leaderVersion: string | undefined;
+/** Outcomes recorded in the call history without going through a send. */
+let recorded: Array<{ tool: string; error?: string; how?: any }>;
 
 const okAnswer = (hash: string) => () => ({
   type: "create_image",
@@ -41,16 +52,20 @@ beforeEach(async () => {
   runnerOps = [];
   runnerError = undefined;
   closeListeners = [];
-  files = [{ fileKey: "relay-a", fileName: "A" }];
+  handlers = new Map();
+  recorded = [];
+  leaderVersion = VERSION;
+  files = [{ fileKey: "relay-a", fileName: "A", pluginVersion: VERSION }];
   const node = {
     listConnectedFiles: () => files,
     async sendWithParams(
-      _type: string,
+      type: string,
       _ids: unknown,
       params: Record<string, unknown>,
-      fileKey?: string
+      fileKey?: string,
+      opts?: { record?: boolean }
     ) {
-      calls.push({ params, fileKey });
+      calls.push({ type, params, fileKey, ...(opts?.record === false ? { record: false } : {}) });
       const next = answers.shift();
       if (!next) throw new Error("unexpected call");
       return next(params);
@@ -58,16 +73,24 @@ beforeEach(async () => {
     onFileClosed(listener: (fileKey: string) => void) {
       closeListeners.push(listener);
     },
+    startCall(tool: string) {
+      const finish = (error?: string, how?: any) => {
+        recorded.push({ tool, ...(error === undefined ? {} : { error }), ...(how ? { how } : {}) });
+      };
+      return Object.assign(finish, { jobEnded: () => {} });
+    },
   };
   registerTools(
     {
       tool(name: string, ...args: any[]) {
+        handlers.set(name, args.at(-1));
         if (name === "create_image") handler = args.at(-1);
       },
     } as any,
     node as any,
     0,
     {
+      listFiles: async () => ({ files, serverVersion: leaderVersion }),
       imageRunner: {
         async run(bytes: Uint8Array, op: any) {
           runnerOps.push(op);
@@ -129,8 +152,8 @@ test("a resend that fails again is reported, not retried", async () => {
 
 test("entries are per file and a closed file is forgotten", async () => {
   files = [
-    { fileKey: "f1", fileName: "One" },
-    { fileKey: "f2", fileName: "Two" },
+    { fileKey: "f1", fileName: "One", pluginVersion: VERSION },
+    { fileKey: "f2", fileName: "Two", pluginVersion: VERSION },
   ];
   await writeFile(path.join(root, "a.png"), "pixels");
   answers = [okAnswer("h1"), okAnswer("h9"), okAnswer("h1"), okAnswer("h1")];
@@ -164,26 +187,65 @@ test("targetNodeId with x is refused before anything is read or sent", async () 
   expect(calls).toHaveLength(0);
 });
 
-const oldPlugin = (params: Record<string, unknown>) =>
-  params.imageBase64 === undefined
-    ? { type: "create_image", requestId: "r", error: "imageBase64 is required for create_image" }
-    : { type: "create_image", requestId: "r", data: { nodeId: "1:2", imageHash: "hOld" } };
-
-test("an older plugin that wants bytes gets them once, then never a hash in that scope", async () => {
+test("a plugin older than 0.15.0 is never offered a hash: every call sends bytes", async () => {
+  files = [{ fileKey: "relay-a", fileName: "A", pluginVersion: "0.14.0" }];
   await writeFile(path.join(root, "a.png"), "pixels");
-  answers = [oldPlugin, oldPlugin, oldPlugin, oldPlugin];
-  await handler({ source: "a.png", fileKey: "f" });
-  // Pretend a cache entry exists by uploading to the scope, which the first call did.
-  const second = data(await handler({ source: "a.png", fileKey: "f" }));
-  expect(second.nodeId).toBe("1:2");
-  expect(second.reused).toBe(false);
-  expect(calls[1].params.imageHash).toBe("hOld");
-  expect(typeof calls[2].params.imageBase64).toBe("string");
-  const third = data(await handler({ source: "a.png", fileKey: "f" }));
-  expect(third.nodeId).toBe("1:2");
-  expect(calls[3].params.imageHash).toBeUndefined();
-  expect(typeof calls[3].params.imageBase64).toBe("string");
-  expect(calls).toHaveLength(4);
+  answers = [okAnswer("hOld"), okAnswer("hOld")];
+  await handler({ source: "a.png" });
+  const second = data(await handler({ source: "a.png" }));
+  expect(second.reused).toBeUndefined();
+  expect(calls.map((c) => typeof c.params.imageBase64)).toEqual(["string", "string"]);
+  expect(calls.every((c) => c.params.imageHash === undefined)).toBe(true);
+});
+
+test("a plugin that reports no version is never offered a hash", async () => {
+  files = [{ fileKey: "relay-a", fileName: "A" }];
+  await writeFile(path.join(root, "a.png"), "pixels");
+  answers = [okAnswer("h1"), okAnswer("h1")];
+  await handler({ source: "a.png" });
+  await handler({ source: "a.png" });
+  expect(calls[1].params.imageHash).toBeUndefined();
+});
+
+test("a leader older than 0.15.0 is never sent a hash", async () => {
+  leaderVersion = "0.14.0";
+  await writeFile(path.join(root, "a.png"), "pixels");
+  answers = [okAnswer("h1"), okAnswer("h1")];
+  await handler({ source: "a.png" });
+  await handler({ source: "a.png" });
+  expect(calls[1].params.imageHash).toBeUndefined();
+  expect(typeof calls[1].params.imageBase64).toBe("string");
+});
+
+test("targetNodeId on a plugin older than 0.15.0 is refused before anything is sent", async () => {
+  files = [{ fileKey: "relay-a", fileName: "A", pluginVersion: "0.14.0" }];
+  await writeFile(path.join(root, "a.png"), "pixels");
+  const result = await handler({ source: "a.png", targetNodeId: "1:9" });
+  expect(result.isError).toBe(true);
+  const text = result.content[0].text as string;
+  expect(text).toContain("0.14.0");
+  expect(text).toContain("fill an existing layer");
+  expect(text).toContain("Nothing was sent");
+  expect(text).toMatch(/[Rr]elaunch/);
+  expect(calls).toHaveLength(0);
+});
+
+test("targetNodeId through a leader older than 0.15.0 is refused before anything is sent", async () => {
+  leaderVersion = "0.14.0";
+  await writeFile(path.join(root, "a.png"), "pixels");
+  const result = await handler({ source: "a.png", targetNodeId: "1:9" });
+  expect(result.isError).toBe(true);
+  expect(result.content[0].text).toContain("leader relay session");
+  expect(result.content[0].text).toContain("Restart");
+  expect(calls).toHaveLength(0);
+});
+
+test("a leader from before list_files reported its version counts as too old for targetNodeId", async () => {
+  leaderVersion = undefined;
+  await writeFile(path.join(root, "a.png"), "pixels");
+  const result = await handler({ source: "a.png", targetNodeId: "1:9" });
+  expect(result.isError).toBe(true);
+  expect(calls).toHaveLength(0);
 });
 
 test("a data uri hit reuses the upload", async () => {
@@ -359,44 +421,216 @@ const failing = (message: string) => () => ({
   requestId: "r",
   error: message,
 });
-const throwing = (message: string) => () => {
-  throw new Error(message);
+/** A relay-made error, tagged with its kind the way the bridge and the follower tag them. */
+const throwing = (message: string, errorKind?: string) => (): never => {
+  throw Object.assign(new Error(message), errorKind ? { errorKind } : {});
 };
 
-test("an older leader's 400 on a hash resends bytes, then the scope sends bytes", async () => {
+test("a leader's validation refusal of a hash (nothing sent to Figma) resends the bytes", async () => {
   await writeFile(path.join(root, "a.png"), "pixels");
-  answers = [okAnswer("h1"), throwing("Required"), okAnswer("h1"), okAnswer("h1")];
+  answers = [okAnswer("h1"), throwing("Required", "validation"), okAnswer("h1")];
   await handler({ source: "a.png" });
   const second = data(await handler({ source: "a.png" }));
   expect(second.nodeId).toBe("1:2");
   expect(typeof calls[2].params.imageBase64).toBe("string");
-  await handler({ source: "a.png" });
-  expect(calls[3].params.imageHash).toBeUndefined();
-  expect(typeof calls[3].params.imageBase64).toBe("string");
 });
 
-test("a real error fails on both attempts, returns the bytes error and marks nothing", async () => {
+test("a plugin's own error on the hash path is answered as it is, with no resend", async () => {
   await writeFile(path.join(root, "a.png"), "pixels");
-  answers = [
-    okAnswer("h1"),
-    failing("targetNodeId 1:9 not found"),
-    failing("targetNodeId 1:9 not found (bytes)"),
-    okAnswer("h1"),
-  ];
+  answers = [okAnswer("h1"), failing("targetNodeId 1:9 not found in this file."), okAnswer("h1")];
   await handler({ source: "a.png" });
   const result = await handler({ source: "a.png", targetNodeId: "1:9" });
   expect(result.isError).toBe(true);
-  expect(result.content[0].text).toContain("(bytes)");
-  expect(calls).toHaveLength(3);
+  expect(result.content[0].text).toContain("targetNodeId 1:9 not found");
+  expect(calls).toHaveLength(2);
+  // The cached hash still holds for the next call.
   await handler({ source: "a.png" });
-  expect(calls[3].params.imageHash).toBe("h1");
+  expect(calls[2].params.imageHash).toBe("h1");
+});
+
+test("a follower's plugin error (thrown, untagged) is not resent either", async () => {
+  await writeFile(path.join(root, "a.png"), "pixels");
+  answers = [okAnswer("h1"), throwing("Node 1:9 (GROUP) can't take an image fill.")];
+  await handler({ source: "a.png" });
+  const result = await handler({ source: "a.png", targetNodeId: "1:9" });
+  expect(result.isError).toBe(true);
+  expect(result.content[0].text).toContain("can't take an image fill");
+  expect(calls).toHaveLength(2);
+});
+
+test.each([
+  ["timeout", "Request timed out (3 minutes)."],
+  ["not-connected", "Plugin disconnected"],
+])(
+  "a hash placement whose outcome is unknown (%s) is not resent and says to check first",
+  async (kind, message) => {
+    await writeFile(path.join(root, "a.png"), "pixels");
+    answers = [okAnswer("h1"), throwing(message, kind)];
+    await handler({ source: "a.png" });
+    const result = await handler({ source: "a.png" });
+    expect(result.isError).toBe(true);
+    const text = result.content[0].text as string;
+    expect(text).toContain(message);
+    expect(text).toContain("may or may not have been placed");
+    expect(text).toMatch(/get_node|get_screenshot/);
+    // No second rectangle: the bytes were not sent after a placement that may have landed.
+    expect(calls).toHaveLength(2);
+  }
+);
+
+test("a follower that can't reach the leader during a hash placement doesn't resend", async () => {
+  await writeFile(path.join(root, "a.png"), "pixels");
+  answers = [okAnswer("h1"), throwing("fetch failed", "not-connected")];
+  await handler({ source: "a.png" });
+  const result = await handler({ source: "a.png" });
+  expect(result.isError).toBe(true);
+  expect(calls).toHaveLength(2);
+});
+
+test("20 simultaneous placements of one image upload it once; the rest use its hash", async () => {
+  await writeFile(path.join(root, "a.png"), "pixels");
+  let uploads = 0;
+  const answer = async (params: Record<string, unknown>) => {
+    if (params.imageBase64 !== undefined) {
+      uploads += 1;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    return { type: "create_image", requestId: "r", data: { nodeId: "1:2", imageHash: "h1" } };
+  };
+  answers = Array.from({ length: 20 }, () => answer);
+  const results = await Promise.all(Array.from({ length: 20 }, () => handler({ source: "a.png" })));
+  expect(results.every((r) => !r.isError)).toBe(true);
+  expect(uploads).toBe(1);
+  expect(calls.filter((c) => c.params.imageHash === "h1")).toHaveLength(19);
+  expect(results.filter((r) => data(r).reused === true)).toHaveLength(19);
+});
+
+test("simultaneous placements wait for a failed upload, then one of them uploads", async () => {
+  await writeFile(path.join(root, "a.png"), "pixels");
+  const failFirst = async () => {
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    return { type: "create_image", requestId: "r", error: "Parent 9:9 not found" };
+  };
+  const slowOk = async (params: Record<string, unknown>) => {
+    if (params.imageBase64 !== undefined) await new Promise((r) => setTimeout(r, 30));
+    return { type: "create_image", requestId: "r", data: { nodeId: "1:2", imageHash: "h1" } };
+  };
+  answers = [failFirst, slowOk, slowOk, slowOk];
+  const results = await Promise.all(Array.from({ length: 4 }, () => handler({ source: "a.png" })));
+  expect(results.filter((r) => r.isError)).toHaveLength(1);
+  expect(calls.filter((c) => c.params.imageBase64 !== undefined)).toHaveLength(2);
+  expect(calls.filter((c) => c.params.imageHash === "h1")).toHaveLength(2);
+});
+
+describe("the call history", () => {
+  test("a conflicting-arguments refusal is recorded once, as a validation failure", async () => {
+    const result = await handler({ source: "a.png", targetNodeId: "1:2", x: 4 });
+    expect(result.isError).toBe(true);
+    expect(recorded).toEqual([
+      { tool: "create_image", error: result.content[0].text, how: { errorKind: "validation" } },
+    ]);
+  });
+
+  test("a missing source file is recorded once, though nothing reached Figma", async () => {
+    const result = await handler({ source: "missing.png" });
+    expect(result.isError).toBe(true);
+    expect(recorded).toHaveLength(1);
+    expect(recorded[0]).toMatchObject({ tool: "create_image", how: { errorKind: "validation" } });
+    expect(calls).toHaveLength(0);
+  });
+
+  test("a version refusal is recorded once", async () => {
+    files = [{ fileKey: "relay-a", fileName: "A", pluginVersion: "0.14.0" }];
+    await writeFile(path.join(root, "a.png"), "pixels");
+    await handler({ source: "a.png", targetNodeId: "1:9" });
+    expect(recorded).toHaveLength(1);
+  });
+
+  test("an upload is left to the bridge's own record", async () => {
+    await writeFile(path.join(root, "a.png"), "pixels");
+    answers = [okAnswer("h1")];
+    await handler({ source: "a.png" });
+    expect(calls[0].record).toBeUndefined();
+    expect(recorded).toEqual([]);
+  });
+
+  test("a hash placement is one recorded call, its send unrecorded", async () => {
+    await writeFile(path.join(root, "a.png"), "pixels");
+    answers = [okAnswer("h1"), okAnswer("h1")];
+    await handler({ source: "a.png" });
+    await handler({ source: "a.png" });
+    expect(calls[1].record).toBe(false);
+    expect(recorded).toEqual([{ tool: "create_image" }]);
+  });
+
+  test("an image-missing resend counts once: the hash try is unrecorded, the bytes send is", async () => {
+    await writeFile(path.join(root, "a.png"), "pixels");
+    answers = [okAnswer("h1"), missing, okAnswer("h2")];
+    await handler({ source: "a.png" });
+    await handler({ source: "a.png" });
+    expect(calls.map((c) => c.record)).toEqual([undefined, false, undefined]);
+    expect(recorded).toEqual([]);
+  });
+
+  test("a hash placement that times out is recorded once with the relay's kind", async () => {
+    await writeFile(path.join(root, "a.png"), "pixels");
+    answers = [okAnswer("h1"), throwing("Request timed out (3 minutes).", "timeout")];
+    await handler({ source: "a.png" });
+    await handler({ source: "a.png" });
+    expect(recorded).toHaveLength(1);
+    expect(recorded[0].how).toEqual({ errorKind: "timeout" });
+  });
+
+  test("a plugin error on the hash path is recorded once as the plugin's", async () => {
+    await writeFile(path.join(root, "a.png"), "pixels");
+    answers = [okAnswer("h1"), failing("Node 1:9 not found")];
+    await handler({ source: "a.png" });
+    await handler({ source: "a.png", targetNodeId: "1:9" });
+    expect(recorded).toHaveLength(1);
+    expect(recorded[0].how).toBeUndefined();
+  });
+});
+
+describe("run_script use", () => {
+  test("a plugin older than 0.15.0 is refused before the script is sent", async () => {
+    files = [{ fileKey: "relay-a", fileName: "A", pluginVersion: "0.14.0" }];
+    const result = await handlers.get("run_script")!({ code: "return 1;", use: ["slug"] });
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toContain("load script helpers");
+    expect(result.content[0].text).toContain("Nothing was sent");
+    expect(calls).toHaveLength(0);
+    expect(recorded).toHaveLength(1);
+  });
+
+  test("a leader older than 0.15.0 (which would drop use) is refused before the script is sent", async () => {
+    leaderVersion = "0.14.0";
+    const result = await handlers.get("run_script")!({ code: "return 1;", use: ["slug"] });
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toContain("leader relay session");
+    expect(calls).toHaveLength(0);
+  });
+
+  test("a script without use goes to any plugin", async () => {
+    leaderVersion = "0.14.0";
+    files = [{ fileKey: "relay-a", fileName: "A", pluginVersion: "0.14.0" }];
+    answers = [() => ({ type: "run_script", requestId: "r", data: { value: 1 } })];
+    const result = await handlers.get("run_script")!({ code: "return 1;" });
+    expect(result.isError).toBeUndefined();
+    expect(calls).toHaveLength(1);
+  });
+
+  test("a current plugin and leader get use", async () => {
+    answers = [() => ({ type: "run_script", requestId: "r", data: { value: 1 } })];
+    await handlers.get("run_script")!({ code: "return 1;", use: ["slug"] });
+    expect(calls[0].params.use).toEqual(["slug"]);
+  });
 });
 
 test("a hash cached for a closed file is not sent to the file that replaced it", async () => {
   await writeFile(path.join(root, "a.png"), "pixels");
   answers = [okAnswer("h1"), okAnswer("h2")];
   await handler({ source: "a.png" });
-  files = [{ fileKey: "relay-b", fileName: "B" }];
+  files = [{ fileKey: "relay-b", fileName: "B", pluginVersion: VERSION }];
   await handler({ source: "a.png" });
   expect(calls[1].params.imageHash).toBeUndefined();
   expect(typeof calls[1].params.imageBase64).toBe("string");
@@ -404,8 +638,8 @@ test("a hash cached for a closed file is not sent to the file that replaced it",
 
 test("a name lookup reaches the entry the exact key made", async () => {
   files = [
-    { fileKey: "relay-a", fileName: "Alpha" },
-    { fileKey: "relay-b", fileName: "Beta" },
+    { fileKey: "relay-a", fileName: "Alpha", pluginVersion: VERSION },
+    { fileKey: "relay-b", fileName: "Beta", pluginVersion: VERSION },
   ];
   await writeFile(path.join(root, "a.png"), "pixels");
   answers = [okAnswer("h1"), okAnswer("h1")];
@@ -417,8 +651,8 @@ test("a name lookup reaches the entry the exact key made", async () => {
 
 test("with several files and no fileKey nothing is cached", async () => {
   files = [
-    { fileKey: "relay-a", fileName: "Alpha" },
-    { fileKey: "relay-b", fileName: "Beta" },
+    { fileKey: "relay-a", fileName: "Alpha", pluginVersion: VERSION },
+    { fileKey: "relay-b", fileName: "Beta", pluginVersion: VERSION },
   ];
   await writeFile(path.join(root, "a.png"), "pixels");
   answers = [okAnswer("h1"), okAnswer("h1")];
