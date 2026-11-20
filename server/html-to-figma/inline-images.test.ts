@@ -7,6 +7,27 @@ const solid = { type: "SOLID", color: { r: 0, g: 0, b: 0 } };
 const inlinedOf = (root: any, fill: any): string | undefined =>
   root.relayInlineImages?.[fill.relayInlineRef];
 
+const MB = 1024 * 1024;
+
+/** A response body: the text's bytes, or `size` zero bytes in 1 MB chunks. */
+function bodyOf(content: string | number): ReadableStream<Uint8Array> {
+  const bytes =
+    typeof content === "string" ? new TextEncoder().encode(content) : new Uint8Array(content);
+  let at = 0;
+  return new ReadableStream<Uint8Array>({
+    pull(controller) {
+      if (at >= bytes.length) return controller.close();
+      const chunk = bytes.subarray(at, Math.min(bytes.length, at + MB));
+      at += chunk.length;
+      controller.enqueue(chunk);
+    },
+  });
+}
+
+const ok = (content: string | number) => ({ ok: true, body: bodyOf(content) });
+/** A reader that answers with the body's own text, base64-encoded. */
+const textDataUrl = async (blob: Blob) => `data:image/png;base64,${btoa(await blob.text())}`;
+
 function fakeDeps(responses: Record<string, "ok" | "404" | "throw" | "unreadable">) {
   const fetched: string[] = [];
   const deps: InlineImageDeps = {
@@ -14,12 +35,12 @@ function fakeDeps(responses: Record<string, "ok" | "404" | "throw" | "unreadable
       fetched.push(url);
       const outcome = responses[url] ?? "throw";
       if (outcome === "throw") throw new TypeError("Failed to fetch");
-      return { ok: outcome !== "404", blob: async () => ({ url, outcome }) as unknown as Blob };
+      return { ok: outcome !== "404", body: bodyOf(outcome === "unreadable" ? "!bad" : url) };
     },
     async readAsDataURL(blob) {
-      const { url, outcome } = blob as unknown as { url: string; outcome: string };
-      if (outcome === "unreadable") throw new Error("read failed");
-      return `data:image/png;base64,${btoa(url)}`;
+      const text = await blob.text();
+      if (text === "!bad") throw new Error("read failed");
+      return `data:image/png;base64,${btoa(text)}`;
     },
   };
   return { deps, fetched };
@@ -44,7 +65,7 @@ describe("inlineImages", () => {
     const root: any = {
       type: "FRAME",
       fills: [solid, image("https://example.com/a.png")],
-      children: [{ type: "FRAME", fills: [image("data:image/png;base64,AAAA")], children: [] }],
+      children: [],
     };
     const { deps, fetched } = fakeDeps({ "https://example.com/a.png": "ok" });
     expect(await inlineImages(root, deps)).toEqual({ inlined: 1, failed: 0 });
@@ -53,8 +74,6 @@ describe("inlineImages", () => {
     expect(inlinedOf(root, root.fills[1])).toBe(
       `data:image/png;base64,${btoa("https://example.com/a.png")}`
     );
-    expect(root.children[0].fills[0].url).toBe("data:image/png;base64,AAAA");
-    expect(root.children[0].fills[0].relayInlineRef).toBeUndefined();
     expect(fetched).toEqual(["https://example.com/a.png"]);
   });
 
@@ -84,11 +103,41 @@ describe("inlineImages", () => {
     const url = "https://example.com/hero.png";
     const root = { type: "FRAME", fills: Array.from({ length: 70 }, () => image(url)) };
     const deps: InlineImageDeps = {
-      fetch: async () => ({ ok: true, blob: async () => ({ size: 768 * 1024 }) as Blob }),
+      fetch: async () => ok(768 * 1024),
       readAsDataURL: async () => big,
     };
     expect(await inlineImages(root, deps)).toEqual({ inlined: 70, failed: 0 });
     expect(JSON.stringify(root).length).toBeLessThan(big.length + 70 * 200);
+  });
+
+  test("a data: url the page wrote itself goes into the table once, however many fills use it", async () => {
+    const own = `data:image/png;base64,${"B".repeat(4000)}`;
+    const root: any = {
+      type: "FRAME",
+      fills: Array.from({ length: 30 }, () => image(own)),
+    };
+    const { deps, fetched } = fakeDeps({});
+    expect(await inlineImages(root, deps)).toEqual({ inlined: 30, failed: 0 });
+    expect(fetched).toEqual([]);
+    expect(Object.values(root.relayInlineImages)).toEqual([own]);
+    expect(root.fills.every((f: any) => inlinedOf(root, f) === own)).toBe(true);
+    // The bytes are in the JSON once: the fills keep no copy.
+    expect(JSON.stringify(root).split(own).length - 1).toBe(1);
+  });
+
+  test("the page's own data: urls count against the budget before anything is fetched", async () => {
+    // 3 MB embedded leaves 1 MB of a 4 MB budget: a 2 MB fetched image no longer fits.
+    const own = `data:image/png;base64,${"C".repeat(4 * MB)}`;
+    const root: any = { type: "FRAME", fills: [image(own), image("https://example.com/b.png")] };
+    const deps: InlineImageDeps = {
+      fetch: async () => ok(2 * MB),
+      readAsDataURL: async () => "data:image/png;base64,AAAA",
+    };
+    expect(await inlineImages(root, deps, { maxTotalBytes: 4 * MB })).toEqual({
+      inlined: 1,
+      failed: 1,
+    });
+    expect(root.fills[1].relayInlineRef).toBeUndefined();
   });
 
   test("leaves the url when the fetch throws, is not ok, or cannot be read", async () => {
@@ -134,7 +183,10 @@ describe("inlineImages bounds", () => {
 
   test("a body that never finishes downloading also times out", async () => {
     const deps: InlineImageDeps = {
-      fetch: async () => ({ ok: true, blob: () => new Promise<Blob>(() => {}) }),
+      fetch: async () => ({
+        ok: true,
+        body: new ReadableStream<Uint8Array>({ pull: () => new Promise(() => {}) }),
+      }),
       readAsDataURL: async () => "data:never",
     };
     const root = images(["https://slow.example/b.png"]);
@@ -150,7 +202,7 @@ describe("inlineImages bounds", () => {
         most = Math.max(most, inFlight);
         await new Promise((resolve) => setTimeout(resolve, 5));
         inFlight--;
-        return { ok: true, blob: async () => ({ size: 10 }) as Blob };
+        return ok(10);
       },
       readAsDataURL: async () => "data:image/png;base64,AAAA",
     };
@@ -159,14 +211,14 @@ describe("inlineImages bounds", () => {
     expect(most).toBe(6);
   });
 
-  test("a blob over 5 MB is not read and its url stays", async () => {
+  test("a body over 5 MB is not read and its url stays", async () => {
     const read: number[] = [];
     const sizes: Record<string, number> = {
-      "https://example.com/big.png": 5 * 1024 * 1024 + 1,
-      "https://example.com/limit.png": 5 * 1024 * 1024,
+      "https://example.com/big.png": 5 * MB + 1,
+      "https://example.com/limit.png": 5 * MB,
     };
     const deps: InlineImageDeps = {
-      fetch: async (url) => ({ ok: true, blob: async () => ({ size: sizes[url] }) as Blob }),
+      fetch: async (url) => ok(sizes[url]),
       async readAsDataURL(blob) {
         read.push(blob.size);
         return "data:image/png;base64,AAAA";
@@ -177,24 +229,55 @@ describe("inlineImages bounds", () => {
     expect(root.fills[0].url).toBe("https://example.com/big.png");
     expect(root.fills[0].relayInlineRef).toBeUndefined();
     expect(inlinedOf(root, root.fills[1])).toBe("data:image/png;base64,AAAA");
-    expect(read).toEqual([5 * 1024 * 1024]);
+    expect(read).toEqual([5 * MB]);
+  });
+
+  test("an endless body is cut off once it passes 5 MB, not downloaded whole", async () => {
+    let pulled = 0;
+    let cancelled = false;
+    let signal: AbortSignal | undefined;
+    const endless = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        pulled += 1;
+        controller.enqueue(new Uint8Array(MB));
+      },
+      cancel() {
+        cancelled = true;
+      },
+    });
+    const deps: InlineImageDeps = {
+      fetch: async (_url, init) => {
+        signal = init?.signal;
+        return { ok: true, body: endless };
+      },
+      readAsDataURL: async () => {
+        throw new Error("never read");
+      },
+    };
+    const root = images(["https://example.com/endless.png"]);
+    expect(await inlineImages(root, deps, { timeoutMs: 5_000 })).toEqual({
+      inlined: 0,
+      failed: 1,
+    });
+    expect(pulled).toBeLessThanOrEqual(8);
+    expect(cancelled).toBe(true);
+    expect(signal?.aborted).toBe(true);
   });
 });
 
 describe("inlineImages total budget", () => {
-  const MB = 1024 * 1024;
   const images = (urls: string[]) => ({ type: "FRAME", fills: urls.map((u) => image(u)) });
 
   test("stops inlining once the images would pass 48 MB in all; the rest keep their urls", async () => {
     const fetched: string[] = [];
-    const read: string[] = [];
+    let read = 0;
     const deps: InlineImageDeps = {
       async fetch(url) {
         fetched.push(url);
-        return { ok: true, blob: async () => ({ size: 5 * MB, url }) as unknown as Blob };
+        return ok(5 * MB);
       },
-      async readAsDataURL(blob) {
-        read.push((blob as unknown as { url: string }).url);
+      async readAsDataURL() {
+        read += 1;
         return "data:image/png;base64,AAAA";
       },
     };
@@ -211,14 +294,14 @@ describe("inlineImages total budget", () => {
       undefined,
     ]);
     expect(root.fills.slice(9).map((f: any) => f.url)).toEqual(urls.slice(9));
-    expect(read).toHaveLength(9);
+    expect(read).toBe(9);
     // Once the budget is spent nothing more is downloaded.
     expect(fetched).toHaveLength(10);
   });
 
   test("the budget can be lowered", async () => {
     const deps: InlineImageDeps = {
-      fetch: async () => ({ ok: true, blob: async () => ({ size: 3 * MB }) as Blob }),
+      fetch: async () => ok(3 * MB),
       readAsDataURL: async () => "data:image/png;base64,AAAA",
     };
     const root = images(["/a.png", "/b.png"]);
@@ -226,6 +309,23 @@ describe("inlineImages total budget", () => {
       inlined: 1,
       failed: 1,
     });
+  });
+
+  test("the body's own type goes to the reader", async () => {
+    let type = "";
+    const deps: InlineImageDeps = {
+      fetch: async () => ({
+        ok: true,
+        body: bodyOf("x"),
+        headers: { get: (name: string) => (name === "content-type" ? "image/webp" : null) },
+      }),
+      readAsDataURL: async (blob) => {
+        type = blob.type;
+        return textDataUrl(blob);
+      },
+    };
+    await inlineImages(images(["/a.webp"]), deps);
+    expect(type).toBe("image/webp");
   });
 });
 

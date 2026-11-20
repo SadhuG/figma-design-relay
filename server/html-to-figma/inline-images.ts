@@ -1,12 +1,16 @@
-// The relay's own module (not upstream): fetches image fills inside the page and swaps their url
-// for a data URL, so images the relay cannot reach later (same-origin pages behind a login, a
-// dev server that has stopped, blob: urls) still arrive. Replaces upstream's processImages.
+// The relay's own module (not upstream): fetches image fills inside the page and embeds them, so
+// images the relay cannot reach later (same-origin pages behind a login, a dev server that has
+// stopped, blob: urls) still arrive. Replaces upstream's processImages.
+
+/** The part of a fetch response this module reads: the body is read as a stream, with a cap. */
+export interface InlineImageResponse {
+  ok: boolean;
+  body: ReadableStream<Uint8Array> | null;
+  headers?: { get(name: string): string | null };
+}
 
 export interface InlineImageDeps {
-  fetch(
-    url: string,
-    init?: { signal?: AbortSignal }
-  ): Promise<{ ok: boolean; blob(): Promise<Blob> }>;
+  fetch(url: string, init?: { signal?: AbortSignal }): Promise<InlineImageResponse>;
   readAsDataURL(blob: Blob): Promise<string>;
 }
 
@@ -24,6 +28,17 @@ interface LayerLike {
 
 const SCHEME = /^([a-z][a-z0-9+.-]*):/i;
 const FETCHABLE_SCHEMES = new Set(["http", "https", "blob"]);
+
+const DATA_URL = /^data:/i;
+
+/** The bytes a data URL holds: its base64 payload decoded, or its text as it is. */
+function dataUrlBytes(dataUrl: string): number {
+  const comma = dataUrl.indexOf(",");
+  const payload = comma < 0 ? "" : dataUrl.slice(comma + 1);
+  return /;base64$/i.test(dataUrl.slice(0, Math.max(comma, 0)))
+    ? Math.floor((payload.length * 3) / 4)
+    : payload.length;
+}
 
 /** http(s), blob, protocol-relative and relative urls; not data:, file: or other schemes. */
 export function isInlinableUrl(url: string): boolean {
@@ -75,6 +90,35 @@ interface Budget {
   full: boolean;
 }
 
+/**
+ * Reads a body as a stream, stopping (and cancelling the download) as soon as it passes
+ * `maxBytes`, so an oversized or endless image is never held whole. Null past the cap.
+ */
+async function readCapped(
+  body: ReadableStream<Uint8Array>,
+  maxBytes: number,
+  type: string
+): Promise<Blob | null> {
+  const reader = body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > maxBytes) {
+        await reader.cancel().catch(() => {});
+        return null;
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return new Blob(chunks as BlobPart[], type ? { type } : {});
+}
+
 /** Fetches one url as a data URL, or null on any failure, timeout or an over-size body. */
 async function loadOne(
   url: string,
@@ -95,7 +139,12 @@ async function loadOne(
     const blob = await Promise.race([
       (async () => {
         const response = await deps.fetch(url, { signal: controller.signal });
-        return response.ok ? await response.blob() : null;
+        if (!response.ok || !response.body) return null;
+        const type = response.headers?.get("content-type") ?? "";
+        const read = await readCapped(response.body, maxBytes, type);
+        // Past the cap: stop the download too.
+        if (read === null) controller.abort();
+        return read;
       })(),
       timedOut,
     ]);
@@ -124,7 +173,9 @@ async function loadOne(
  * Embeds each inlinable IMAGE fill's image in the export, fetching each url once, a few at a
  * time. Each image is stored once, as a data URL in the root's `relayInlineImages` table
  * (ref → data URL), and every fill that uses it gains `relayInlineRef` beside its `url`, so an
- * image shared by many fills adds its bytes to the JSON once. A url whose fetch fails (network,
+ * image shared by many fills adds its bytes to the JSON once. A `data:` url the page wrote itself
+ * goes into the table the same way (its fills keep only the ref) and counts against the budget
+ * first. A body is read as a stream and dropped as soon as it passes `maxBytes`. A url whose fetch fails (network,
  * CORS, not ok, timeout, over the size limit, unreadable) gets no ref, and neither does any url
  * once the images inlined would pass `maxTotalBytes` (counted in `failed`): the relay loads those
  * itself.
@@ -136,10 +187,14 @@ export async function inlineImages(
 ): Promise<{ inlined: number; failed: number }> {
   const settings = { ...INLINE_IMAGE_DEFAULTS, ...options };
   const byUrl = new Map<string, ImageFill[]>();
+  const embedded = new Map<string, ImageFill[]>();
   for (const fill of collectImageFills(root)) {
     const url = fill.url as string;
-    if (!isInlinableUrl(url)) continue;
-    byUrl.set(url, [...(byUrl.get(url) ?? []), fill]);
+    const into = DATA_URL.test(url) ? embedded : isInlinableUrl(url) ? byUrl : undefined;
+    if (!into) continue;
+    const list = into.get(url);
+    if (list) list.push(fill);
+    else into.set(url, [fill]);
   }
 
   const queue = [...byUrl.keys()];
@@ -148,6 +203,19 @@ export async function inlineImages(
   const budget: Budget = { used: 0, full: false };
   const table: Record<string, string> = {};
   let nextRef = 0;
+  // Data URLs the page wrote itself are already in the export: each goes into the table once
+  // (its fills keep no copy) and counts against the budget before anything is fetched.
+  for (const [dataUrl, fills] of embedded) {
+    const ref = `r${nextRef++}`;
+    table[ref] = dataUrl;
+    budget.used += dataUrlBytes(dataUrl);
+    for (const fill of fills) {
+      fill.relayInlineRef = ref;
+      delete fill.url;
+      inlined++;
+    }
+  }
+  if (budget.used > settings.maxTotalBytes) budget.full = true;
   const worker = async () => {
     for (let url = queue.shift(); url !== undefined; url = queue.shift()) {
       const dataUrl = budget.full ? null : await loadOne(url, deps, settings, budget);
