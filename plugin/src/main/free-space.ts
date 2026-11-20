@@ -39,6 +39,12 @@ const EPSILON = 1e-9;
  */
 export const MAX_CANDIDATES = 1000;
 
+/**
+ * In a section, the nearest this many layer edges on each axis make corners to try (at most
+ * 100 × 100 spots), so a section of thousands of layers stays quick.
+ */
+const MAX_CORNER_EDGES = 100;
+
 interface Candidate {
   x: number;
   y: number;
@@ -113,19 +119,37 @@ export function findFreeSpace(
     distance: distanceTo(x, y),
   });
 
-  const besideLayers: Candidate[] = [];
-  for (const o of occupied) {
-    besideLayers.push(at(o.x + o.width + gap, o.y, "right"));
-    besideLayers.push(at(o.x, o.y + o.height + gap, "below"));
-  }
-  besideLayers.sort(order);
-  // Only the nearest spots are tried, so a crowded page stays quick; the ones below always are.
-  const candidates = besideLayers.slice(0, MAX_CANDIDATES);
-  if (bounds) candidates.push(at(bounds.x, bounds.y, "anchor"));
-  // These two always clear everything, so a spot always exists.
-  candidates.push(at(maxRight + gap, minY, "right"));
-  candidates.push(at(minX, maxBottom + gap, "below"));
-  candidates.sort(order);
+  /**
+   * The spots to try with clear space `g`: beside each layer, and (in bounds) the bounds' corner
+   * and the corners two layers' edges make together (one's right edge with another's bottom
+   * edge, or the bounds' own edges), which is where a box fits between obstacles.
+   */
+  const candidatesFor = (g: number): Candidate[] => {
+    const besideLayers: Candidate[] = [];
+    for (const o of occupied) {
+      besideLayers.push(at(o.x + o.width + g, o.y, "right"));
+      besideLayers.push(at(o.x, o.y + o.height + g, "below"));
+    }
+    besideLayers.sort(order);
+    // Only the nearest spots are tried, so a crowded page stays quick; the ones below always are.
+    const candidates = besideLayers.slice(0, MAX_CANDIDATES);
+    if (bounds) {
+      candidates.push(at(bounds.x, bounds.y, "anchor"));
+      const inX = (x: number) =>
+        x >= bounds.x - EPSILON && x + width <= bounds.x + bounds.width + EPSILON;
+      const inY = (y: number) =>
+        y >= bounds.y - EPSILON && y + height <= bounds.y + bounds.height + EPSILON;
+      const nearest = (values: number[]) =>
+        [...new Set(values)].sort((a, b) => a - b).slice(0, MAX_CORNER_EDGES);
+      const xs = nearest([bounds.x, ...occupied.map((o) => o.x + o.width + g)].filter(inX));
+      const ys = nearest([bounds.y, ...occupied.map((o) => o.y + o.height + g)].filter(inY));
+      for (const x of xs) for (const y of ys) candidates.push(at(x, y, "anchor"));
+    }
+    // These two always clear everything, so a spot always exists.
+    candidates.push(at(maxRight + g, minY, "right"));
+    candidates.push(at(minX, maxBottom + g, "below"));
+    return candidates.sort(order);
+  };
 
   // Layers by left edge, so a check looks only at those whose left edge could reach the box.
   const byX = [...occupied].sort((a, b) => a.x - b.x);
@@ -143,17 +167,17 @@ export function findFreeSpace(
     return lo;
   };
 
-  const clear = (x: number, y: number): boolean => {
+  const clear = (x: number, y: number, g: number): boolean => {
     // A layer whose left edge is further left than this cannot reach the box, gap included.
-    const from = firstFrom(x - gap - widest - 1);
+    const from = firstFrom(x - g - widest - 1);
     for (let i = from; i < byX.length; i++) {
       const o = byX[i];
-      if (o.x >= x + width + gap) break;
+      if (o.x >= x + width + g) break;
       if (
-        x < o.x + o.width + gap - EPSILON &&
-        x + width + gap > o.x + EPSILON &&
-        y < o.y + o.height + gap - EPSILON &&
-        y + height + gap > o.y + EPSILON
+        x < o.x + o.width + g - EPSILON &&
+        x + width + g > o.x + EPSILON &&
+        y < o.y + o.height + g - EPSILON &&
+        y + height + g > o.y + EPSILON
       ) {
         return false;
       }
@@ -161,18 +185,28 @@ export function findFreeSpace(
     return true;
   };
 
-  let outside: Candidate | undefined;
-  for (const c of candidates) {
-    if (!clear(c.x, c.y)) continue;
-    if (fitsIn(c.x, c.y)) {
-      return bounds
-        ? { x: c.x, y: c.y, width, height, fitsInBounds: true }
-        : { x: c.x, y: c.y, width, height };
+  /** The nearest clear spot inside the bounds with clear space `g`, and the nearest outside. */
+  const search = (g: number): { inside?: Candidate; outside?: Candidate } => {
+    let outside: Candidate | undefined;
+    for (const c of candidatesFor(g)) {
+      if (!clear(c.x, c.y, g)) continue;
+      if (fitsIn(c.x, c.y)) return { inside: c, outside };
+      outside ??= c;
     }
-    outside ??= c;
+    return { outside };
+  };
+
+  const found = search(gap);
+  // In a section, the gap is a margin: a box that only fits touching its neighbours goes there
+  // rather than outside the section.
+  const inside = found.inside ?? (bounds && gap > 0 ? search(0).inside : undefined);
+  if (inside) {
+    return bounds
+      ? { x: inside.x, y: inside.y, width, height, fitsInBounds: true }
+      : { x: inside.x, y: inside.y, width, height };
   }
   // The always-clear candidates guarantee `outside` is set here.
-  const c = outside as Candidate;
+  const c = found.outside as Candidate;
   return { x: c.x, y: c.y, width, height, fitsInBounds: false };
 }
 

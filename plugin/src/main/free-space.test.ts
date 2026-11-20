@@ -17,6 +17,43 @@ const tooClose = (a: Rect, b: Rect, gap: number): boolean =>
   a.y < b.y + b.height + gap - 1e-9 &&
   a.y + a.height + gap > b.y + 1e-9;
 
+describe("findFreeSpace in a crowded section", () => {
+  test("a box that fits between two obstacles with no gap is found there", () => {
+    // A 10×10 section with an L of boxes at its origin: the 4×4 fits at (2,2) touching both.
+    const obstacles = [rect(0, 0, 2, 8), rect(0, 0, 8, 2)];
+    const placed = findFreeSpace(
+      obstacles,
+      { width: 4, height: 4 },
+      { bounds: rect(0, 0, 10, 10) }
+    );
+    expect(placed.fitsInBounds).toBe(true);
+    for (const o of obstacles) expect(tooClose(placed, o, 0)).toBe(false);
+    expect(placed.x + 4).toBeLessThanOrEqual(10);
+    expect(placed.y + 4).toBeLessThanOrEqual(10);
+  });
+
+  test("the gap is kept when it fits, at a corner two obstacles make", () => {
+    const obstacles = [rect(0, 0, 20, 300), rect(0, 0, 300, 20)];
+    const placed = findFreeSpace(
+      obstacles,
+      { width: 100, height: 100 },
+      { bounds: rect(0, 0, 300, 300), gap: 50 }
+    );
+    expect(placed).toMatchObject({ x: 70, y: 70, fitsInBounds: true });
+  });
+
+  test("a section with no room at any gap still says so", () => {
+    const placed = findFreeSpace(
+      [rect(0, 0, 8, 8)],
+      { width: 4, height: 4 },
+      {
+        bounds: rect(0, 0, 10, 10),
+      }
+    );
+    expect(placed.fitsInBounds).toBe(false);
+  });
+});
+
 describe("findFreeSpace", () => {
   test("empty page returns origin", () => {
     const placed = findFreeSpace([], { width: 100, height: 50 });
