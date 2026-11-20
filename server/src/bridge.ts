@@ -393,8 +393,9 @@ export class Bridge {
           ws.send(JSON.stringify({ type: "relay-rekey" }), () => ws.close());
           return;
         }
-        // The newcomer is a relaunch and keeps the key.
+        // The newcomer is a relaunch and keeps the key; the old run's jobs can never answer.
         ws.off("message", hold);
+        if (session !== undefined) this.endPriorRun(fileKey, session);
         this.handleConnection(ws, fileKey, fileName, editorType, wantsStatus, versions);
         for (const data of held) ws.emit("message", data as never, false);
       });
@@ -402,6 +403,11 @@ export class Bridge {
     }
     // Replace existing connection for the same file
     if (existing) {
+      // Another run of the plugin replaces this one: end the old run's jobs now, before its
+      // socket's close (which can come after this run's hello) makes them recoverable `lost`.
+      if (session !== undefined && existing.session !== undefined && existing.session !== session) {
+        this.endPriorRun(fileKey, session);
+      }
       existing.ws.close();
     }
     this.connections.set(fileKey, {
@@ -632,6 +638,26 @@ export class Bridge {
         ? cap
         : Math.min((job.ranFrom ?? job.startedAt ?? job.createdAt) + HARD_CEILING_MS, cap);
     pending.rescheduleCeiling?.(limit - Date.now());
+  }
+
+  /**
+   * A new run of the file's plugin (`session`) replaced an older one: that run's tracked jobs
+   * can never answer, so they end `lost` with RELAUNCHED_REASON, out of reach of a re-attach.
+   * Both those still pending on its socket (its close not seen yet) and those already lost.
+   */
+  private endPriorRun(fileKey: string, session: string): void {
+    for (const [id, p] of [...this.pending]) {
+      if (p.fileKey !== fileKey || p.session === undefined || p.session === session) continue;
+      if (!p.rescheduleCeiling) continue; // Untracked: its socket's close rejects it.
+      clearTimeout(p.timeout);
+      clearTimeout(p.ceiling);
+      this.pending.delete(id);
+      this.cancelsSent.delete(id);
+      this.jobs.fail(id, "lost", RELAUNCHED_REASON);
+      // A caller still waiting hears the same; the job is already settled, so this keeps it.
+      p.reject(new Error(RELAUNCHED_REASON), "failed");
+    }
+    this.endRelaunchedJobs(fileKey, session);
   }
 
   /**

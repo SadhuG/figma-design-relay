@@ -7,6 +7,7 @@ import {
   CANCEL_TIMEOUT_MS,
   LOST_PENDING_RETENTION_MS,
   LOCAL_TOOLS,
+  RELAUNCHED_REASON,
   REQUEST_TIMEOUT_MS,
   connectionDecision,
   matchFile,
@@ -2433,14 +2434,24 @@ describe("lost and re-attached jobs", () => {
   });
 
   test("a relay-hello sent during the rekey probe is not lost", async () => {
-    // The old socket never answers pings, so the probe runs its full 2 seconds.
-    const old = await connectSilent("fileKey=dup&fileName=A&session=s1&durable=1");
     const bridge = leader.getBridge();
+    // Run s2 had a job when its socket dropped: lost, waiting for s2 to come back.
+    const first = new WebSocket(
+      `ws://127.0.0.1:${leader.address()!.port}/ws?fileKey=dup&fileName=A&session=s2&durable=1`
+    );
+    sockets.push(first);
+    await new Promise<void>((resolve, reject) => {
+      first.once("open", resolve);
+      first.once("error", reject);
+    });
+    const received = frameOf(first);
     const result = bridge
       .sendWithParams("run_script", undefined, { code: "1" }, "dup")
       .catch(() => {});
-    await until(() => (bridge as any).pending.size > 0);
-    const id = [...(bridge as any).pending.keys()][0] as string;
+    const { requestId: id } = await received;
+    await closeAndWaitLost(first, id);
+    // Meanwhile a run that never answers pings took the key, so s2's return is probed for 2 s.
+    const old = await connectSilent("fileKey=dup&fileName=A&session=s1&durable=1");
     const fresh = new WebSocket(
       `ws://127.0.0.1:${leader.address()!.port}/ws?fileKey=dup&fileName=A&session=s2&durable=1`
     );
@@ -2452,13 +2463,36 @@ describe("lost and re-attached jobs", () => {
     fresh.send(hello(id));
     await new Promise<void>((resolve) => old.once("close", () => resolve()));
     await settled();
-    // The hello reached the bridge after the probe: the job was handed to the new socket.
+    // The hello, held through the probe, still re-attached s2's own job.
     expect(bridge.jobs.get(id)!.state).toBe("running");
-    fresh.send(answer(id, { data: "after relaunch" }));
+    fresh.send(answer(id, { data: "after reconnect" }));
     const job = await bridge.jobs.waitFor(id, 2000);
     expect(job.state).toBe("done");
-    expect(job.response?.data).toBe("after relaunch");
+    expect(job.response?.data).toBe("after reconnect");
     await result;
+  }, 10_000);
+
+  test("a relaunch accepted after the rekey probe ends the old run's pending job", async () => {
+    // The old run never answers pings: the probe finds it dead while its job is still pending.
+    await connectSilent("fileKey=dup&fileName=A&session=s1&durable=1");
+    const bridge = leader.getBridge();
+    bridge.sendWithParams("run_script", undefined, { code: "1" }, "dup").catch(() => {});
+    await until(() => (bridge as any).pending.size > 0);
+    const id = [...(bridge as any).pending.keys()][0] as string;
+    const fresh = new WebSocket(
+      `ws://127.0.0.1:${leader.address()!.port}/ws?fileKey=dup&fileName=A&session=s2&durable=1`
+    );
+    sockets.push(fresh);
+    await new Promise<void>((resolve, reject) => {
+      fresh.once("open", resolve);
+      fresh.once("error", reject);
+    });
+    // A new run can't be running the old run's job: its claim changes nothing.
+    fresh.send(hello(id));
+    await until(() => bridge.jobs.get(id)!.state === "lost");
+    await settled();
+    expect(bridge.jobs.get(id)!.reason).toBe(RELAUNCHED_REASON);
+    expect(lostOf().has(id)).toBe(false);
   }, 10_000);
 
   test("relay-hello re-attaches a lost job and its late answer settles it", async () => {
@@ -2750,6 +2784,43 @@ describe("lost and re-attached jobs", () => {
     await closeAndWaitLost(target, id);
     return { id, bridge };
   }
+
+  test("a relaunch whose hello beats the old socket's close ends the old run's jobs for good", async () => {
+    // The old run's socket never completes a close, so its close event can't arrive first.
+    await connectSilent("fileKey=target&session=s1&durable=1");
+    const bridge = leader.getBridge();
+    bridge.sendWithParams("run_script", undefined, { code: "1" }, "target").catch(() => {});
+    await until(() => (bridge as any).pending.size > 0);
+    const id = [...(bridge as any).pending.keys()][0] as string;
+    // Its pong went missing, so the relaunch replaces it at once (no rekey probe).
+    (bridge as any).connections.get("target").isAlive = false;
+    const next = await connectWith("fileKey=target&session=s2&durable=1");
+    next.send(JSON.stringify({ type: "relay-hello", running: [] }));
+    await until(() => bridge.jobs.get(id)!.state !== "running");
+    const job = bridge.jobs.get(id)!;
+    expect(job.state).toBe("lost");
+    expect(job.reason).toBe(RELAUNCHED_REASON);
+    expect((bridge as any).pending.has(id)).toBe(false);
+    expect(lostOf().has(id)).toBe(false);
+    // The new run can't take it back, and the old socket's late close changes nothing.
+    next.send(hello(id));
+    await settled();
+    expect(bridge.jobs.get(id)!.state).toBe("lost");
+    expect(bridge.jobs.get(id)!.reason).toBe(RELAUNCHED_REASON);
+  });
+
+  test("a reconnect of the same run keeps its pending job", async () => {
+    await connectSilent("fileKey=target&session=s1&durable=1");
+    const bridge = leader.getBridge();
+    bridge.sendWithParams("run_script", undefined, { code: "1" }, "target").catch(() => {});
+    await until(() => (bridge as any).pending.size > 0);
+    const id = [...(bridge as any).pending.keys()][0] as string;
+    const next = await connectWith("fileKey=target&session=s1&durable=1");
+    next.send(hello(id));
+    await settled();
+    expect(bridge.jobs.get(id)!.state).toBe("running");
+    expect((bridge as any).pending.has(id)).toBe(true);
+  });
 
   test("a relaunch's empty hello ends the file's lost jobs at once", async () => {
     const { id, bridge } = await lostOn("fileKey=target&session=s1&durable=1");
