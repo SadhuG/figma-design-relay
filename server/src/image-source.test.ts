@@ -117,6 +117,23 @@ describe("loadImageSource", () => {
     expect(seen.reads).toBe(0);
   });
 
+  test("a path that names another file, or a changed one, once the read is done is refused", async () => {
+    const real = await stat(path.join(root, "a.png"));
+    const other = await stat(path.join(outside, "b.png"));
+    const touched = Object.assign(Object.create(Object.getPrototypeOf(real)), real, {
+      mtimeMs: real.mtimeMs + 1000,
+    });
+    for (const after of [other, touched]) {
+      const { fs, seen } = countingFs();
+      const plain = fs.stat;
+      fs.stat = async (p) => (seen.reads > 0 ? after : plain(p));
+      await expect(loadImageSource({ path: "a.png" }, { ...deps(), fs })).rejects.toThrow(
+        /changed while it was being read/
+      );
+      expect(seen.reads).toBeGreaterThan(0);
+    }
+  });
+
   test("a file that grows while it is read is refused, and the read stays bounded", async () => {
     const size = png(40, 30).length;
     let asked = 0;

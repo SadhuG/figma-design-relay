@@ -161,6 +161,22 @@ async function readImageFile(input: string, cwd: string, fs: SvgFs): Promise<Uin
     // One byte past the reported size tells a file that grew during the read.
     const bytes = await readAtMost(file, opened.size + 1);
     if (bytes.length > opened.size) throw changed("read");
+    // Residual limit: Node has no openat/O_BENEATH (none at all on Windows), so a directory
+    // renamed inside the workspace between these checks cannot be fully ruled out. Re-checking
+    // the path after the read narrows that to a swap and swap-back around the read itself.
+    let after: string;
+    try {
+      after = await fs.realpath(lexical);
+    } catch {
+      throw changed("read");
+    }
+    if (!isInsideWorkspace(root, after)) throw changed("read");
+    const now = await fs.stat(after).catch(() => {
+      throw changed("read");
+    });
+    if (!isSameFile(opened, now) || now.size !== opened.size || now.mtimeMs !== opened.mtimeMs) {
+      throw changed("read");
+    }
     return bytes;
   } finally {
     await file.close();
