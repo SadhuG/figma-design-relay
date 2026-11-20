@@ -50,7 +50,10 @@ daily friction.
   an id in the document, with the file's name beside it. A duplicated file gets a new key, even
   when the original is closed; a second window of the same file takes a session key and writes
   nothing. Because the name is how a copy is told apart, **renaming a file gives it a new key
-  once**, at the next plugin launch. An unknown `relay-…` key is refused with the connected files
+  once**, at the next plugin launch. One case cannot be caught, because Figma gives plugins no
+  file id that survives a copy: a copy renamed to exactly the original's name and opened while
+  the original is closed takes the original's key, so confirm the file (its name in
+  `list_files` and a read) before editing by a key saved long ago. An unknown `relay-…` key is refused with the connected files
   listed. A file that disconnected is never answered by another document: its own key works
   again when it relaunches, and while it is closed a call by its key is refused with the
   connected files listed. A `-w…` session key and the key it extends never stand in for each

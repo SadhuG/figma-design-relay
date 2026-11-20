@@ -71,29 +71,28 @@ describe("resolveFileKey", () => {
     expect(d.names).toEqual(["Home (Copy)"]);
   });
 
-  test("a legacy id stored without a name keeps its key and adopts the current name", () => {
-    const d = deps({ readStored: () => "relay-old", fileName: () => "Renamed long ago" });
+  test("an id stored without a name cannot be verified, so a new id is stored with the name", () => {
+    const d = deps({ readStored: () => "relay-old", fileName: () => "Home" });
     expect(resolveFileKey(d.deps)).toEqual({
-      fileKey: "relay-old",
+      fileKey: "relay-new1",
       durable: true,
       keySource: "stored",
     });
-    expect(d.writes).toEqual(["relay-old"]);
-    expect(d.names).toEqual(["Renamed long ago"]);
+    expect(d.writes).toEqual(["relay-new1"]);
+    expect(d.names).toEqual(["Home"]);
   });
 
-  test("a legacy id still works when the name cannot be written", () => {
+  test("a view-only file with an id but no name gets a session key, never the stored id", () => {
     const d = deps({
       readStored: () => "relay-old",
       writeStored: () => {
         throw new Error("read-only");
       },
     });
-    expect(resolveFileKey(d.deps)).toEqual({
-      fileKey: "relay-old",
-      durable: true,
-      keySource: "stored",
-    });
+    const result = resolveFileKey(d.deps);
+    expect(result.fileKey).not.toBe("relay-old");
+    expect(result.durable).toBe(false);
+    expect(result.keyReason).toBe("readonly");
   });
 
   test("a view-only copy under another name gets a session key, never the original's", () => {

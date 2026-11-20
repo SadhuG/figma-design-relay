@@ -47,7 +47,10 @@ Adding a tool? Use the `add-mcp-tool` skill — it is a checklist across both pa
   `source.path` reads the same way (`readImageFile` in `src/image-source.ts`): one open, an
   identity check after it, and a read bounded by the descriptor's size under the 64 MiB cap.
 - **The relay's `fileKey` is usually not a Figma file key.** `figma.fileKey` is exposed only to
-  private plugins, so this plugin connects under a document key starting `relay-` (a second window adds a session-only `-w…` suffix). Anything needing
+  private plugins, so this plugin connects under a document key starting `relay-` (a second window adds a session-only `-w…` suffix). The id is stored with the file's name and
+  replaced when the name differs or is missing, so a duplicate or a rename gets a new key; a copy
+  renamed to exactly the original's name, opened while the original is closed, still takes the
+  original's key — no public plugin API can tell them apart. Anything needing
   the real key (a Code Connect URL, matching a mapping) treats `relay-…` as unknown
   (`pickFigmaFileKey`) and lets the caller pass the key from the file's URL, as
   `add_code_connect_map`'s `figmaFileKey` does.

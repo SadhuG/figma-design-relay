@@ -12,6 +12,22 @@ function listFilesHandler(files: unknown[] | undefined, port = 0) {
   return handlers.get("list_files")!;
 }
 
+test("list_files' description states the same-name copy limit and says to confirm the file", () => {
+  let description = "";
+  registerTools(
+    {
+      tool: (name: string, text: unknown) => {
+        if (name === "list_files") description = String(text);
+      },
+    } as any,
+    { listConnectedFiles: () => [] } as any,
+    0
+  );
+  expect(description).toContain("renamed to exactly the original's name");
+  expect(description).toContain("no file id that survives a copy");
+  expect(description).toContain("confirm the file");
+});
+
 test("list_files keeps the JSON array block and adds the version block", async () => {
   const files = [{ fileKey: "k1", fileName: "Brand", editorType: "figma" }];
   const result = await listFilesHandler(files)();

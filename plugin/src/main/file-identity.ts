@@ -83,25 +83,21 @@ const storeNewId = (deps: FileIdentityDeps, name: string): FileKey => {
 /**
  * Order: `figma.fileKey`, then the stored id when it was stored under this file's name, then a
  * new id that is written with the name. A stored id under another name may be a duplicate's
- * copied plugin data, so it is never reused. A store without a name (written by an older
- * plugin) keeps its id and adopts the current name.
+ * copied plugin data, so it is never reused. An id stored without a name (only dev builds
+ * before 0.13.0 wrote one) cannot be checked either, so it is replaced the same way.
+ *
+ * The limit no plugin can close: Figma gives public plugins no file id that survives a copy
+ * (`figma.fileKey` is for private plugins only), so a copy renamed to exactly the original's
+ * name, opened while the original is closed, takes the original's key.
  */
 export function resolveFileKey(deps: FileIdentityDeps): FileKey {
   const figmaKey = readFigmaKey(deps);
   if (figmaKey) return { fileKey: figmaKey, durable: true, keySource: "figma" };
   const name = readString(deps.fileName);
   const stored = readString(deps.readStored);
-  if (stored) {
-    const storedName = readString(deps.readStoredName);
-    if (storedName === name) return { fileKey: stored, durable: true, keySource: "stored" };
-    if (!storedName) {
-      try {
-        deps.writeStored(stored, name);
-      } catch {
-        // A view-only file keeps the old id; the name is adopted on a later, writable launch.
-      }
-      return { fileKey: stored, durable: true, keySource: "stored" };
-    }
+  const storedName = stored ? readString(deps.readStoredName) : "";
+  if (stored && storedName && storedName === name) {
+    return { fileKey: stored, durable: true, keySource: "stored" };
   }
   return storeNewId(deps, name);
 }
