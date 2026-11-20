@@ -160,7 +160,11 @@ the plugin, hand edits, a Dev rebuild, a forced socket drop, two windows, versio
 chip looks, agent clients (Codex, Claude Code). `--manual plugin-close-lost` and its four siblings
 (`reconnect-keeps-file-key`, `dev-rebuild-lost`, `socket-drop-reattach`, `hand-edits-during-script`)
 prompt you, wait for Enter, and then check the result: for example, close the plugin, press Enter,
-and the suite polls `get_job` for `lost` within 5 s. Paste the output and the manual results into
+and the suite polls `get_job` for `lost` within 5 s. `reconnect-keeps-file-key` and
+`socket-drop-reattach` watch one file (`--file`, needed when several are open) from before the
+prompt: it must be seen dropping (gone from `list_files`, or a new connection time on the status
+page) and come back under the same key. For the drop, the job may read `lost` on the way, as long
+as it re-attaches and ends `done`. Paste the output and the manual results into
 `live-check.md`.
 
 ## Scripts

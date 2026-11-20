@@ -35,12 +35,14 @@ import {
   awaitKindScript,
   bareAwaitScript,
   cleanupScript,
+  dropVerdict,
   framesScript,
   formatLine,
   guardApisScript,
   guardBasicsScript,
   guardedInspectScript,
   realFigmaScript,
+  reconnectVerdict,
   heldNamespaceScript,
   hungScript,
   isFinished,
@@ -1063,6 +1065,58 @@ const ask = async (text) => {
   }
 };
 
+/**
+ * The file the probes watch: --file, else the only connected file. Several files without
+ * --file is refused, so another file staying connected can never pass for this one.
+ */
+async function selectedKey(c) {
+  const keys = filesOf((await c.main.call("list_files")).json).map((f) => f.fileKey);
+  if (c.opts.file) {
+    expect(
+      keys.includes(c.opts.file),
+      `--file ${c.opts.file} is not connected (${keys.join(",")})`
+    );
+    return c.opts.file;
+  }
+  expect(keys.length === 1, `${keys.length} files connected: pass --file to pick one`);
+  return keys[0];
+}
+
+/**
+ * Polls list_files (and the status page's connection time for `key`) every 250 ms until
+ * `stop()` is called; resolves with the readings, oldest first.
+ */
+function watchFile(c, key) {
+  const polls = [];
+  let stopped = false;
+  const done = (async () => {
+    while (!stopped) {
+      const keys = filesOf((await c.main.call("list_files").catch(() => ({ json: [] }))).json).map(
+        (f) => f.fileKey
+      );
+      let connectedAt;
+      try {
+        const res = await fetch(`http://127.0.0.1:${c.opts.port}/api/status`, {
+          signal: AbortSignal.timeout(2000),
+        });
+        connectedAt = (await res.json()).files?.find((f) => f.fileKey === key)?.connectedAt;
+      } catch {
+        connectedAt = undefined;
+      }
+      polls.push({ keys, connectedAt });
+      await sleep(250);
+    }
+    return polls;
+  })();
+  return {
+    polls,
+    stop: () => {
+      stopped = true;
+      return done;
+    },
+  };
+}
+
 /** Polls get_job until `lost` (or any finished state) and returns { state, seconds }. */
 async function waitLost(c, jobId, fromMs, maxMs) {
   while (Date.now() - fromMs < maxMs) {
@@ -1093,19 +1147,17 @@ const DRIVEN = [
   {
     name: "reconnect-keeps-file-key",
     async run(c) {
-      const before = filesOf((await c.main.call("list_files")).json).map((f) => f.fileKey);
-      expect(before.length > 0, "no file connected");
+      const key = await selectedKey(c);
+      // Watched from before the prompt, so a drop and return while the person reads it count.
+      const watch = watchFile(c, key);
       await ask(
-        "Close the plugin and run it again from the Development menu (or force a socket drop), then wait for it to reconnect."
+        `Close the plugin in the file with key ${key} and run it again from the Development menu (or force a socket drop), then wait for it to reconnect.`
       );
-      let after = [];
-      for (let i = 0; i < 60 && after.length === 0; i++) {
-        after = filesOf((await c.main.call("list_files")).json).map((f) => f.fileKey);
-        if (after.length === 0) await sleep(1000);
-      }
-      const same = before.some((k) => after.includes(k));
-      expect(same, `the file key changed: before ${before.join(",")}, after ${after.join(",")}`);
-      return `the file key survived the reconnect (${after.join(",")})`;
+      // Up to 60 s more for the file to come back.
+      for (let i = 0; i < 240 && !reconnectVerdict(key, watch.polls).ok; i++) await sleep(250);
+      const verdict = reconnectVerdict(key, await watch.stop());
+      expect(verdict.ok, verdict.reason);
+      return `${key} disconnected and came back under the same key`;
     },
   },
   {
@@ -1129,16 +1181,37 @@ const DRIVEN = [
       const tag = c.tag("drop");
       const run = c.start(c.main, framesScript(tag, `${PREFIX}drop`, 60, 500));
       const job = await c.find(c.main, tag);
+      const key = (await c.job(c.main, job.jobId)).fileKey;
+      const watch = watchFile(c, key);
+      // The job's states in order, polled alongside: `lost` is a step on the way, not an end.
+      const states = [];
+      let polling = true;
+      const followed = (async () => {
+        const deadline = Date.now() + 180_000;
+        let lostSince;
+        while (polling && Date.now() < deadline) {
+          const { state } = await c.job(c.main, job.jobId);
+          if (states.at(-1) !== state) states.push(state);
+          if (state === "lost") lostSince ??= Date.now();
+          else lostSince = undefined;
+          // Finished for good; a lost job gets 90 s to re-attach before it counts as an end.
+          if (isFinished(state) && state !== "lost") break;
+          if (lostSince !== undefined && Date.now() - lostSince > 90_000) break;
+          await sleep(250);
+        }
+      })();
       await ask(
         "Force a panel-only socket drop now (the script runs about 30 s), then wait for the chip to return."
       );
-      const final = await c.final(c.main, job.jobId, 120_000);
+      await followed;
+      polling = false;
       await run;
-      expect(
-        final.state === "done",
-        `the job ended ${final.state}: ${final.error ?? final.reason ?? ""}`
-      );
-      return "the job re-attached after the drop and finished done with its answer";
+      const polls = await watch.stop();
+      const sawDisconnect =
+        reconnectVerdict(key, polls).ok || polls.some((p) => !p.keys.includes(key));
+      const verdict = dropVerdict(states, sawDisconnect);
+      expect(verdict.ok, verdict.reason);
+      return `the file dropped and the job went ${states.join(" → ")}`;
     },
   },
   {

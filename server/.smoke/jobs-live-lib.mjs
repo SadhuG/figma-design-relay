@@ -222,6 +222,67 @@ export function isFinished(state) {
   return ["done", "failed", "cancelled", "lost", "expired"].includes(state);
 }
 
+/**
+ * Did the selected file reconnect under its own key? `polls` are list_files (and status-page)
+ * readings, oldest first: `{ keys, connectedAt }`, where `connectedAt` is the selected key's
+ * connection time when known. A drop is the key missing from a poll, or its connection time
+ * changing; it must then be listed again. Another file staying connected proves nothing.
+ */
+export function reconnectVerdict(key, polls) {
+  let drop = -1;
+  let since;
+  for (let i = 0; i < polls.length; i++) {
+    const { keys, connectedAt } = polls[i];
+    if (!keys.includes(key)) {
+      drop = i;
+      break;
+    }
+    if (connectedAt !== undefined) {
+      if (since !== undefined && connectedAt !== since) {
+        drop = i;
+        break;
+      }
+      since = connectedAt;
+    }
+  }
+  if (drop < 0) {
+    return {
+      ok: false,
+      reason: `never saw ${key} disconnect: it stayed connected the whole time (drop it, or pick the file with --file)`,
+    };
+  }
+  if (!polls.slice(drop).some(({ keys }) => keys.includes(key))) {
+    const now = polls.at(-1)?.keys ?? [];
+    return {
+      ok: false,
+      reason: `${key} disconnected but never came back under the same key; connected now: ${now.join(",") || "none"}`,
+    };
+  }
+  return { ok: true };
+}
+
+/**
+ * The socket-drop probe's verdict from the job states seen in order and whether its file was
+ * seen disconnecting. `lost` is recoverable (the job re-attaches), so only the last state must
+ * be `done`; a drop must have been observed, on the file or as a `lost` reading.
+ */
+export function dropVerdict(states, sawDisconnect) {
+  const last = states.at(-1);
+  if (last !== "done") {
+    return {
+      ok: false,
+      reason: `the job ended ${last ?? "unknown"} (states seen: ${states.join(" → ")})`,
+    };
+  }
+  if (!sawDisconnect && !states.includes("lost")) {
+    return {
+      ok: false,
+      reason: `the job finished, but no drop was observed: the file stayed connected and the job never read lost (states seen: ${states.join(" → ")})`,
+    };
+  }
+  return { ok: true };
+}
+
 /** The ids of scenarios to run, given the registry names and the flags; unknown names throw. */
 export function selectScenarios(all, { only, slow }) {
   const known = new Set(all.map((s) => s.name));

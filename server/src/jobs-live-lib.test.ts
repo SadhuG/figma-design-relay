@@ -5,7 +5,9 @@ import {
   awaitKindScript,
   bareAwaitScript,
   cleanupScript,
+  dropVerdict,
   formatLine,
+  reconnectVerdict,
   framesScript,
   guardApisScript,
   guardBasicsScript,
@@ -305,5 +307,53 @@ describe("script sources", () => {
 
   test("--baseline-file parses", () => {
     expect(parseArgs(["--port", "1995", "--baseline-file", "k"]).baselineFile).toBe("k");
+  });
+});
+
+describe("reconnectVerdict", () => {
+  const poll = (keys: string[], connectedAt?: number) => ({ keys, connectedAt });
+
+  test("passes when the file's own key disappears and comes back", () => {
+    const v = reconnectVerdict("k1", [poll(["k1", "k2"], 1), poll(["k2"]), poll(["k1", "k2"], 9)]);
+    expect(v.ok).toBe(true);
+  });
+
+  test("passes when its connection time changed between polls (a drop faster than a poll)", () => {
+    expect(reconnectVerdict("k1", [poll(["k1"], 1), poll(["k1"], 5)]).ok).toBe(true);
+  });
+
+  test("fails when only another file stayed connected and the selected one never dropped", () => {
+    const v = reconnectVerdict("k1", [poll(["k1", "k2"], 1), poll(["k1", "k2"], 1)]);
+    expect(v.ok).toBe(false);
+    expect(v.reason).toContain("never saw k1 disconnect");
+  });
+
+  test("fails when the file came back under another key, even with others still connected", () => {
+    const v = reconnectVerdict("k1", [poll(["k1", "k2"], 1), poll(["k2"]), poll(["k2", "k9"])]);
+    expect(v.ok).toBe(false);
+    expect(v.reason).toContain("never came back");
+    expect(v.reason).toContain("k2,k9");
+  });
+});
+
+describe("dropVerdict", () => {
+  test("a drop seen on the file, then done, passes", () => {
+    expect(dropVerdict(["running", "running", "done"], true).ok).toBe(true);
+  });
+
+  test("lost, then re-attached, then done passes: lost is recoverable", () => {
+    expect(dropVerdict(["running", "lost", "running", "done"], false).ok).toBe(true);
+  });
+
+  test("done without any drop observed fails", () => {
+    const v = dropVerdict(["running", "done"], false);
+    expect(v.ok).toBe(false);
+    expect(v.reason).toContain("no drop was observed");
+  });
+
+  test("a job that stays lost fails, naming the state", () => {
+    const v = dropVerdict(["running", "lost"], true);
+    expect(v.ok).toBe(false);
+    expect(v.reason).toContain("ended lost");
   });
 });
