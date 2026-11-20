@@ -61,6 +61,43 @@ describe("get_code_connect_map (local index only)", () => {
     expect(text(result)).toContain("WebButton");
     expect(text(result)).not.toContain("AppButton");
   });
+
+  // Keys the local mappings use win before any name or stale-key fallback, however short.
+  describe("a short key the local mappings use", () => {
+    beforeEach(async () => {
+      await writeFile(
+        path.join(workspace, "Short.figma.tsx"),
+        'figma.connect(ShortButton, "https://figma.com/design/AbC/DS?node-id=7-7");\n' +
+          'figma.connect(ZedButton, "https://figma.com/design/Zed/DS?node-id=7-7");'
+      );
+    });
+    const connected = [{ fileKey: "Zed", fileName: "Zed file" }];
+
+    test("with nodeIds, picks that file's mapping, not the connected file's", async () => {
+      const result = await tool(
+        "get_code_connect_map",
+        connected
+      )({
+        nodeIds: ["7:7"],
+        fileKey: "AbC",
+      });
+      expect(text(result)).toContain("ShortButton");
+      expect(text(result)).not.toContain("ZedButton");
+    });
+
+    test("without nodeIds, lists that file's mappings only", async () => {
+      const result = await tool("get_code_connect_map", connected)({ fileKey: "AbC" });
+      expect(text(result)).toContain("ShortButton");
+      expect(text(result)).not.toContain("ZedButton");
+      expect(text(result)).not.toContain("WebButton");
+    });
+
+    test("without nodeIds, a connected file's name lists that file's mappings", async () => {
+      const result = await tool("get_code_connect_map", connected)({ fileKey: "Zed file" });
+      expect(text(result)).toContain("ZedButton");
+      expect(text(result)).not.toContain("ShortButton");
+    });
+  });
 });
 
 describe("plugin-backed Code Connect keys come from the file that answered", () => {

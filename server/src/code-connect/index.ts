@@ -197,21 +197,34 @@ export const pickCodeConnectKey = (
   return callerKey;
 };
 
-/** The caller's key when it is shaped like a real Figma file key, else undefined. */
-const realCallerKey = (explicit: string | undefined): string | undefined =>
-  explicit && FIGMA_KEY.test(explicit) ? explicit : undefined;
+/**
+ * The caller's key when it is a real Figma file key: one the workspace's own mappings use
+ * (however short), or one shaped like a Figma key. Else undefined.
+ */
+const realCallerKey = (
+  explicit: string | undefined,
+  index?: Pick<CodeConnectIndex, "mappings">
+): string | undefined =>
+  explicit &&
+  !explicit.startsWith("unsaved-") &&
+  (index?.mappings.some((mapping) => mapping.fileKey === explicit) || FIGMA_KEY.test(explicit))
+    ? explicit
+    : undefined;
 
 /**
  * The key for a lookup that reads only the local index (`get_code_connect_map`): no file
- * answered, so a real key the caller supplied is used as-is, never swapped for a connected
- * file's. A name or stale key still resolves through the connected files.
+ * answered, so a real key the caller supplied (one the index uses comes first) is used as-is,
+ * never swapped for a connected file's. A name or stale key still resolves through the
+ * connected files.
  * @param explicit - The key the caller passed, if any.
  * @param files - The connected files.
+ * @param index - The workspace's mappings, whose keys are known to be real.
  */
 export const localCodeConnectKey = (
   explicit: string | undefined,
-  files: readonly ConnectedFile[]
-): string | undefined => realCallerKey(explicit) ?? pickCodeConnectKey(explicit, files);
+  files: readonly ConnectedFile[],
+  index?: Pick<CodeConnectIndex, "mappings">
+): string | undefined => realCallerKey(explicit, index) ?? pickCodeConnectKey(explicit, files);
 
 /**
  * The key for a lookup about nodes a plugin just returned: the key of the file that answered
@@ -220,8 +233,10 @@ export const localCodeConnectKey = (
  * file than the one that answered.
  * @param answered - The answering file's key.
  * @param explicit - The key the caller passed, if any.
+ * @param index - The workspace's mappings, whose keys are known to be real.
  */
 export const answeringCodeConnectKey = (
   answered: string | undefined,
-  explicit: string | undefined
-): string | undefined => pickFigmaFileKey(answered, []) ?? realCallerKey(explicit);
+  explicit: string | undefined,
+  index?: Pick<CodeConnectIndex, "mappings">
+): string | undefined => pickFigmaFileKey(answered, []) ?? realCallerKey(explicit, index);

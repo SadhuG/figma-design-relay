@@ -66,6 +66,7 @@ import {
 } from "./assets.js";
 import {
   buildCodeConnectIndex,
+  type CodeConnectIndex,
   mappingsForFile,
   mappingsForTree,
   answeringCodeConnectKey,
@@ -567,7 +568,11 @@ export function registerTools(server: McpServer, node: Node, port: number): void
         try {
           const index = await buildCodeConnectIndex(process.cwd());
           // Keyed by the file that gave the tree, not a connection list read separately.
-          mappings = mappingsForTree(tree, index, answeringCodeConnectKey(answered, fileKey));
+          mappings = mappingsForTree(
+            tree,
+            index,
+            answeringCodeConnectKey(answered, fileKey, index)
+          );
           if (index.errors.length > 0) {
             notes.push(
               `Some Code Connect mappings could not be read, so a component below may be mapped without saying so:\n${index.errors.join("\n")}`
@@ -1292,9 +1297,15 @@ export function registerTools(server: McpServer, node: Node, port: number): void
     async ({ nodeIds, fileKey }): Promise<ToolResult> => {
       try {
         const index = await buildCodeConnectIndex(process.cwd());
+        // One key for both forms: a key the mappings use first, then a name or stale key.
+        // With no fileKey, the listing keeps every mapping.
+        const key =
+          fileKey === undefined && !nodeIds?.length
+            ? undefined
+            : await resolveFileKey(node, port, fileKey, index);
         const result = nodeIds?.length
-          ? selectMappings(index, nodeIds, await resolveFileKey(node, port, fileKey))
-          : { mappings: mappingsForFile(index, fileKey) };
+          ? selectMappings(index, nodeIds, key)
+          : { mappings: mappingsForFile(index, key) };
         return {
           content: [
             textBlock(
@@ -1350,7 +1361,7 @@ export function registerTools(server: McpServer, node: Node, port: number): void
           const name = component.name ?? "";
           const existing = index.lookup(
             component.id,
-            answeringCodeConnectKey(response.fileKey, fileKey)
+            answeringCodeConnectKey(response.fileKey, fileKey, index)
           );
           results.push(
             existing
@@ -1413,7 +1424,13 @@ export function registerTools(server: McpServer, node: Node, port: number): void
         const target = response.data as { id: string; name?: string };
 
         // Picked after the plugin confirmed the component, from the file that answered.
-        const key = figmaFileKey ?? answeringCodeConnectKey(response.fileKey, fileKey);
+        const key =
+          figmaFileKey ??
+          answeringCodeConnectKey(
+            response.fileKey,
+            fileKey,
+            await buildCodeConnectIndex(process.cwd())
+          );
         if (!key) {
           throw new Error(
             "The mapping URL needs the Figma file key, and the plugin cannot read it (Figma only exposes it to private plugins). " +
@@ -1464,19 +1481,21 @@ export function registerTools(server: McpServer, node: Node, port: number): void
  * @param node - The node coordinator, for the connected-file list.
  * @param port - The port used for follower-to-leader HTTP calls.
  * @param fileKey - The key the caller passed, if any.
+ * @param index - The workspace's mappings: a key they use wins before any name match.
  */
 async function resolveFileKey(
   node: Node,
   port: number,
-  fileKey?: string
+  fileKey: string | undefined,
+  index: Pick<CodeConnectIndex, "mappings">
 ): Promise<string | undefined> {
   try {
     const files =
       node.listConnectedFiles() ??
       (await new Follower(`http://${LOOPBACK_HOST}:${port}`).listConnectedFiles());
-    return localCodeConnectKey(fileKey, files);
+    return localCodeConnectKey(fileKey, files, index);
   } catch {
-    return localCodeConnectKey(fileKey, []);
+    return localCodeConnectKey(fileKey, [], index);
   }
 }
 

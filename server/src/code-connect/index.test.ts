@@ -254,6 +254,25 @@ describe("a node mapped in two files, with the plugin on an unsaved key", () => 
   });
 });
 
+// A key the workspace's own mappings use is a real file key, however short: it wins before a
+// name or stale-key match could swap in a connected file's key.
+describe("a key the local mappings use", () => {
+  test("is used as-is, not matched to the only connected file", async () => {
+    const index = await buildCodeConnectIndex(root);
+    const connected = [{ fileKey: "Zed", fileName: "Other" }];
+    expect(localCodeConnectKey("AbC", connected, index)).toBe("AbC");
+    expect(selectMappings(index, ["1:2"], localCodeConnectKey("AbC", connected, index))).toEqual({
+      mappings: [expect.objectContaining({ component: "Button" })],
+      unmapped: [],
+    });
+  });
+
+  test("is the caller's key when the answering file is unsaved", async () => {
+    const index = await buildCodeConnectIndex(root);
+    expect(answeringCodeConnectKey("unsaved-1-1", "AbC", index)).toBe("AbC");
+  });
+});
+
 describe("answeringCodeConnectKey", () => {
   const real = "AbCdEfGhIjKlMnOpQrStUv";
   const caller = "ZyXwVuTsRqPoNmLkJiHgFe";
