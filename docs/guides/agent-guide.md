@@ -28,7 +28,9 @@ Every tip carries a mark:
   knows what was built and what is left. When `list_files` shows `hasNotes: true` for a file, read
   them first; a file without notes needs no call. When you finish, append what you built and what
   remains. Each entry carries the time and your client
-  name. They are not Figma comments, and people do not see them in the file. Notes belong to one
+  name. They are not Figma comments, and people do not see them in the file. An undo in Figma
+  can leave `hasNotes` stale until the plugin next reports it, so when it matters, `file_notes`
+  with `action: "read"` is the check. Notes belong to one
   plugin: the stable plugin and a Dev plugin keep separate notes, so a Dev build starts with none.
   Reading works in Dev Mode; append and replace do not. If an append would pass the limit it is
   refused with the current size: call `replace` with a shorter rewrite. _fixed in this release_

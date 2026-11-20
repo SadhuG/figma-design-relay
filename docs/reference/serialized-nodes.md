@@ -161,7 +161,9 @@ part costs about one part's work, not the whole page's. A budgeted walk serializ
 once as the budget left could hold at 150 characters each, between 64 and 1,000 (`readWindow`), so
 a page of about a thousand nodes runs as parallel as before. The cursor is base64 of
 `{ rootId, path, version, depth? }`; `version` is a per-page counter that moves on that page's
-`nodechange` (watched only once a cursor is handed out there, at most 16 pages) and when an editing
+`nodechange` (watched from before a first read's walk starts, kept once a cursor is handed out
+there, at most 16 pages; a first part whose page changed during its walk is refused with no
+cursor and a note to read again from the start) and when an editing
 request starts and ends (not `file_notes` or `script_helpers`, which write only root plugin data
 and change no page), so a stale cursor is refused with
 `the document changed since this cursor; read again from the start`. The plugin counts editing
