@@ -160,8 +160,8 @@ export const helperAt = (
   error: unknown,
   names: readonly string[]
 ): { name: string; line: number } | undefined => {
-  // A syntax error's position is the engine's, not the helper's.
-  if ((error as { name?: unknown } | null)?.name === "SyntaxError") return undefined;
+  // The tagged frame decides, not the error's type: a SyntaxError a helper throws at run time
+  // (JSON.parse) has one; a compile error in the wrapper has none.
   const stack = (error as { stack?: unknown } | null)?.stack;
   if (typeof stack !== "string") return undefined;
   for (const frame of stack.split("\n")) {
@@ -219,7 +219,9 @@ export const evaluateHelpers = async (
           error: `helper "${helper.name}" must return an object whose keys are the names a script receives, e.g. return { slugify }.`,
         };
       }
-      results.push({ name: helper.name, exports: exported as Record<string, unknown> });
+      // Read every export here, so a getter that throws is blamed on this helper.
+      const exports = Object.fromEntries(Object.entries(exported as Record<string, unknown>));
+      results.push({ name: helper.name, exports });
     } catch (error) {
       const line = helperLine(error, helper.name);
       return {

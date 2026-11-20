@@ -140,9 +140,47 @@ describe("helperLine", () => {
     expect(helperLine(error, "other")).toBeUndefined();
   });
 
-  test("a SyntaxError gets no line", () => {
+  test("a SyntaxError thrown while a helper runs (JSON.parse) keeps its helper line", () => {
     const error = withStack(new SyntaxError("bad"), ["    at eval (relay-helper-boom:5:3)"]);
+    expect(helperLine(error, "boom")).toBe(4);
+  });
+
+  test("a SyntaxError with no helper frame gets no line", () => {
+    const error = withStack(new SyntaxError("bad"), ["    at runScript (script-runner.ts:90:5)"]);
     expect(helperLine(error, "boom")).toBeUndefined();
+  });
+});
+
+describe("helper attribution while the script runs", () => {
+  const relayStub = relay;
+  test("a runtime SyntaxError inside a helper's function names the helper", async () => {
+    const outcome = await runScript("return parse('{');", evaluate, {
+      figma: {},
+      relay: relayStub,
+      helpers: [
+        { name: "json-tools", code: "const parse = (s) => JSON.parse(s);\nreturn { parse };" },
+      ],
+    });
+    expect(outcome.ok).toBe(false);
+    expect((outcome as { error: string }).error).toMatch(
+      /^SyntaxError: .*\(thrown in helper "json-tools" line 1\)$/
+    );
+  });
+
+  test("an export getter that throws is blamed on its helper", async () => {
+    const outcome = await runScript("return 1;", evaluate, {
+      figma: {},
+      relay: relayStub,
+      helpers: [
+        {
+          name: "lazy",
+          code: "return { get value() { throw new Error('not ready'); } };",
+        },
+      ],
+    });
+    expect(outcome.ok).toBe(false);
+    expect((outcome as { error: string }).error).toContain('helper "lazy"');
+    expect((outcome as { error: string }).error).toContain("not ready");
   });
 });
 
