@@ -334,25 +334,65 @@ describe("reconnectVerdict", () => {
     expect(v.reason).toContain("never came back");
     expect(v.reason).toContain("k2,k9");
   });
+
+  test("a failed list_files poll is unknown, never an observed absence", () => {
+    const failed = { keys: undefined, connectedAt: undefined };
+    const v = reconnectVerdict("k1", [poll(["k1"], 1), failed, poll(["k1"], 1)]);
+    expect(v.ok).toBe(false);
+    expect(v.reason).toContain("never saw k1 disconnect");
+    expect(v.reason).toContain("1 poll failed");
+  });
+
+  test("a failed poll between a real absence and the return doesn't hide either", () => {
+    const failed = { keys: undefined };
+    expect(reconnectVerdict("k1", [poll(["k1"], 1), poll([]), failed, poll(["k1"], 7)]).ok).toBe(
+      true
+    );
+  });
 });
 
 describe("dropVerdict", () => {
-  test("a drop seen on the file, then done, passes", () => {
-    expect(dropVerdict(["running", "running", "done"], true).ok).toBe(true);
+  const poll = (keys: string[] | undefined, connectedAt?: number) => ({
+    kind: "poll" as const,
+    keys,
+    connectedAt,
+  });
+  const state = (s: string) => ({ kind: "state" as const, state: s });
+
+  test("the file dropping while the job runs, then done, passes", () => {
+    const v = dropVerdict("k1", [state("running"), poll(["k1"], 1), poll([]), state("done")]);
+    expect(v.ok).toBe(true);
   });
 
   test("lost, then re-attached, then done passes: lost is recoverable", () => {
-    expect(dropVerdict(["running", "lost", "running", "done"], false).ok).toBe(true);
+    const v = dropVerdict("k1", [state("running"), state("lost"), state("running"), state("done")]);
+    expect(v.ok).toBe(true);
   });
 
-  test("done without any drop observed fails", () => {
-    const v = dropVerdict(["running", "done"], false);
+  test("a drop seen only after the job was done fails", () => {
+    const v = dropVerdict("k1", [state("running"), poll(["k1"], 1), state("done"), poll([])]);
+    expect(v.ok).toBe(false);
+    expect(v.reason).toContain("no drop was observed before the job finished");
+  });
+
+  test("a failed poll before done is not a drop", () => {
+    const v = dropVerdict("k1", [
+      state("running"),
+      poll(["k1"], 1),
+      poll(undefined),
+      state("done"),
+    ]);
     expect(v.ok).toBe(false);
     expect(v.reason).toContain("no drop was observed");
   });
 
+  test("a new connection time before done counts as a drop", () => {
+    const v = dropVerdict("k1", [poll(["k1"], 1), poll(["k1"], 4), state("done")]);
+    expect(v.ok).toBe(true);
+  });
+
   test("a job that stays lost fails, naming the state", () => {
-    const v = dropVerdict(["running", "lost"], true);
+    const v = dropVerdict("k1", [state("running"), state("lost")]);
     expect(v.ok).toBe(false);
     expect(v.reason).toContain("ended lost");
   });

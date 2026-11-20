@@ -223,36 +223,40 @@ export function isFinished(state) {
 }
 
 /**
+ * Watches one file's key across polls: `see(poll)` answers whether that poll is evidence the
+ * file dropped (its key missing from a list_files that worked, or its connection time
+ * changing). A poll whose list_files failed (`keys` undefined) is unknown: never a drop.
+ */
+function dropWatcher(key) {
+  let since;
+  return (poll) => {
+    if (!Array.isArray(poll.keys)) return false;
+    if (!poll.keys.includes(key)) return true;
+    if (poll.connectedAt === undefined) return false;
+    const changed = since !== undefined && poll.connectedAt !== since;
+    since = poll.connectedAt;
+    return changed;
+  };
+}
+
+/**
  * Did the selected file reconnect under its own key? `polls` are list_files (and status-page)
- * readings, oldest first: `{ keys, connectedAt }`, where `connectedAt` is the selected key's
- * connection time when known. A drop is the key missing from a poll, or its connection time
- * changing; it must then be listed again. Another file staying connected proves nothing.
+ * readings, oldest first: `{ keys, connectedAt }`, where `keys` is undefined when list_files
+ * failed and `connectedAt` is the selected key's connection time when known. The file must be
+ * seen dropping, then listed again. Another file staying connected proves nothing.
  */
 export function reconnectVerdict(key, polls) {
-  let drop = -1;
-  let since;
-  for (let i = 0; i < polls.length; i++) {
-    const { keys, connectedAt } = polls[i];
-    if (!keys.includes(key)) {
-      drop = i;
-      break;
-    }
-    if (connectedAt !== undefined) {
-      if (since !== undefined && connectedAt !== since) {
-        drop = i;
-        break;
-      }
-      since = connectedAt;
-    }
-  }
+  const dropped = dropWatcher(key);
+  const drop = polls.findIndex((poll) => dropped(poll));
   if (drop < 0) {
+    const failed = polls.filter((poll) => !Array.isArray(poll.keys)).length;
     return {
       ok: false,
-      reason: `never saw ${key} disconnect: it stayed connected the whole time (drop it, or pick the file with --file)`,
+      reason: `never saw ${key} disconnect: it stayed connected the whole time${failed ? ` (${failed} poll failed and counts as unknown)` : ""} (drop it, or pick the file with --file)`,
     };
   }
-  if (!polls.slice(drop).some(({ keys }) => keys.includes(key))) {
-    const now = polls.at(-1)?.keys ?? [];
+  if (!polls.slice(drop).some(({ keys }) => Array.isArray(keys) && keys.includes(key))) {
+    const now = polls.findLast((poll) => Array.isArray(poll.keys))?.keys ?? [];
     return {
       ok: false,
       reason: `${key} disconnected but never came back under the same key; connected now: ${now.join(",") || "none"}`,
@@ -262,25 +266,37 @@ export function reconnectVerdict(key, polls) {
 }
 
 /**
- * The socket-drop probe's verdict from the job states seen in order and whether its file was
- * seen disconnecting. `lost` is recoverable (the job re-attaches), so only the last state must
- * be `done`; a drop must have been observed, on the file or as a `lost` reading.
+ * The socket-drop probe's verdict from its time-ordered `events`: `{ kind: "state", state }`
+ * from get_job, and `{ kind: "poll", keys, connectedAt }` for the job's file `key`. Evidence
+ * of a drop must come before the job finished: the file seen dropping, or a `lost` reading.
+ * `lost` is recoverable (the job re-attaches), so the job must end `done`. Events after the
+ * job finished are ignored.
  */
-export function dropVerdict(states, sawDisconnect) {
+export function dropVerdict(key, events) {
+  const dropped = dropWatcher(key);
+  const states = [];
+  let sawDrop = false;
+  for (const event of events) {
+    if (event.kind === "poll") {
+      if (dropped(event)) sawDrop = true;
+      continue;
+    }
+    if (states.at(-1) !== event.state) states.push(event.state);
+    if (event.state === "lost") sawDrop = true;
+    if (isFinished(event.state) && event.state !== "lost") break;
+  }
+  const seen = `states seen: ${states.join(" → ")}`;
   const last = states.at(-1);
   if (last !== "done") {
+    return { ok: false, reason: `the job ended ${last ?? "unknown"} (${seen})` };
+  }
+  if (!sawDrop) {
     return {
       ok: false,
-      reason: `the job ended ${last ?? "unknown"} (states seen: ${states.join(" → ")})`,
+      reason: `no drop was observed before the job finished: the file stayed connected and the job never read lost (${seen})`,
     };
   }
-  if (!sawDisconnect && !states.includes("lost")) {
-    return {
-      ok: false,
-      reason: `the job finished, but no drop was observed: the file stayed connected and the job never read lost (states seen: ${states.join(" → ")})`,
-    };
-  }
-  return { ok: true };
+  return { ok: true, states };
 }
 
 /** The ids of scenarios to run, given the registry names and the flags; unknown names throw. */
