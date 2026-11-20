@@ -43,6 +43,52 @@ test("an upload that never succeeds still counts its retries and its attempts", 
   expect(tally).toEqual({ imageRetries: 2, failedImages: 1, attempts: 3 });
 });
 
+// processLayer reports the layer as soon as processImages settles, so the tally must already
+// be final then: no fill may still be retrying behind an earlier fill's failure.
+test("every fill finishes before the layer fails, so the tally is final", async () => {
+  const calls = new Map<number, number>();
+  globalThis.figma = {
+    createImage: (bytes: Uint8Array) => {
+      const fill = bytes[0];
+      const count = (calls.get(fill) ?? 0) + 1;
+      calls.set(fill, count);
+      if (fill === 1) throw new Error("Image is too large");
+      if (count === 1) throw new Error(BLIP);
+      return { hash: `h${fill}` };
+    },
+  } as any;
+  const layer = {
+    fills: [
+      { type: "IMAGE", intArr: [1] },
+      { type: "IMAGE", intArr: [2] },
+    ],
+  } as any;
+  const tally = { imageRetries: 0 };
+  // A real wait: the second fill's retry resumes on a later task than the first fill's failure.
+  const sleep = () => new Promise<void>((resolve) => setTimeout(resolve, 5));
+  await expect(processImages(layer, tally, { sleep })).rejects.toThrow("Image is too large");
+  // Read at once, as processLayer does.
+  expect(tally).toEqual({ imageRetries: 1 });
+  expect(layer.fills[1].imageHash).toBe("h2");
+});
+
+test("a later attempt that fails differently still counts the retries before it", async () => {
+  let calls = 0;
+  globalThis.figma = {
+    createImage: () => {
+      calls += 1;
+      throw new Error(calls === 1 ? BLIP : "Image is too large");
+    },
+  } as any;
+  const layer = { fills: [{ type: "IMAGE", intArr: [1] }] } as any;
+  const tally = { imageRetries: 0 };
+  await expect(processImages(layer, tally, { sleep: async () => {} })).rejects.toThrow(
+    "Image is too large"
+  );
+  // Not a connection failure, so it is not reported as one; the retry still counts.
+  expect(tally).toEqual({ imageRetries: 1 });
+});
+
 test("the partial-import warning names failed uploads and their attempts", () => {
   const warning = partialImportWarning(2, 9, "1:5", {
     imageRetries: 4,
