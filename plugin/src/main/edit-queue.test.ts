@@ -314,6 +314,19 @@ describe("EditQueue", () => {
       );
     });
 
+    test("without the relay's stamp, the clock starts when the panel received the call", () => {
+      // The panel got it at 1 000; the sandbox only at 60 000 (the hop waited on a busy Figma).
+      expect(dispatchDeadline({ panelReceivedAt: 1_000 }, 60_000)).toBe(1_000 + LEGACY_WAIT_MS);
+      expect(dispatchDeadline({ waitBudgetMs: 30_000, panelReceivedAt: 1_000 }, 60_000)).toBe(
+        31_000
+      );
+      // The relay's own stamp still wins.
+      expect(dispatchDeadline({ deadlineAt: 9_000, panelReceivedAt: 1_000 }, 60_000)).toBe(9_000);
+      // A stamp from the future (or not a number) is ignored: the sandbox's receipt is used.
+      expect(dispatchDeadline({ panelReceivedAt: 99_000 }, 60_000)).toBe(60_000 + LEGACY_WAIT_MS);
+      expect(dispatchDeadline({ panelReceivedAt: "x" }, 60_000)).toBe(60_000 + LEGACY_WAIT_MS);
+    });
+
     test("a read is never affected, even behind a long job", async () => {
       const fake = fakeTimers();
       const queue = new EditQueue(() => {}, fake.timers);

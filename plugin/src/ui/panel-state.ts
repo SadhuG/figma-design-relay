@@ -397,6 +397,18 @@ export function relayProgressFrame(jobId: string, progress: unknown): string {
   return JSON.stringify({ type: "relay-progress", jobId, progress });
 }
 
+/**
+ * A relay request as the panel hands it to the sandbox: stamped with when the panel received
+ * it, so an edit from an older relay (which stamps no deadline) counts its wait from here, not
+ * from whenever a busy Figma let the sandbox read it.
+ */
+export function stampPanelReceipt<T extends object>(
+  request: T,
+  now: number
+): T & { panelReceivedAt: number } {
+  return { ...request, panelReceivedAt: now };
+}
+
 /** The jobs the plugin is running, as its status reports them. */
 export interface RunningJob {
   requestId: string;

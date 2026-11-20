@@ -176,6 +176,8 @@ type ServerRequest = {
   waitBudgetMs?: number;
   /** When the relay stops waiting (epoch ms, stamped at send); wins over waitBudgetMs. */
   deadlineAt?: number;
+  /** When the panel received it (epoch ms); an older relay's wait counts from here. */
+  panelReceivedAt?: number;
 };
 
 type PluginResponse = {

@@ -382,6 +382,25 @@ test("an untracked edit that reaches the plugin past the relay's deadline never 
   expect(node.visible).toBe(true);
 });
 
+test("an edit from an older relay that waited in the panel hop starts its clock at the panel", async () => {
+  const node = box("4:7");
+  messages.length = 0;
+  await api.ui.onmessage({
+    type: "server-request",
+    payload: {
+      type: "set_node_properties",
+      requestId: "late-legacy-edit",
+      nodeIds: ["4:7"],
+      params: { visible: false },
+      // No deadlineAt or waitBudgetMs (a 0.13 relay); the panel got it 175 s ago.
+      panelReceivedAt: Date.now() - 175_000,
+    },
+  });
+  const response = messages.find((m) => m.requestId === "late-legacy-edit");
+  expect(response.error).toContain("Not run: it reached Figma after the relay had stopped waiting");
+  expect(node.visible).toBe(true);
+});
+
 test("an edit with its deadline in reach runs", async () => {
   const node = box("4:8");
   messages.length = 0;

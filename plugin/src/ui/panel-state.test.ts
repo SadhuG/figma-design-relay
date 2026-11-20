@@ -6,6 +6,7 @@ import {
   JobProgressLog,
   SYNC_DELAY_MS,
   relayHelloFrame,
+  stampPanelReceipt,
   UndeliveredResponses,
   ActivityLog,
   agentDisplayName,
@@ -247,6 +248,14 @@ describe("relayProgressFrame", () => {
       progress: { done: 2, total: 4 },
     });
     expect(Object.keys(frame)).not.toContain("requestId");
+  });
+});
+
+describe("stampPanelReceipt", () => {
+  test("adds when the panel received the request, keeping the rest", () => {
+    const request = { type: "create_frame", requestId: "r1", params: { name: "a" } };
+    expect(stampPanelReceipt(request, 1234)).toEqual({ ...request, panelReceivedAt: 1234 });
+    expect(request).not.toHaveProperty("panelReceivedAt");
   });
 });
 

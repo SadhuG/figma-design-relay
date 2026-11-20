@@ -38,17 +38,24 @@ export const LEGACY_WAIT_MS = 180_000;
 
 /**
  * When the relay stops waiting for a call, on this machine's clock: its `deadlineAt` (epoch
- * ms, stamped when it sent the call), else its `waitBudgetMs` from receipt, else
- * LEGACY_WAIT_MS from receipt. Receipt can be late when Figma was busy, which is why the
- * relay's own stamp wins.
+ * ms, stamped when it sent the call), else its `waitBudgetMs`, else LEGACY_WAIT_MS, counted
+ * from receipt. Receipt is the panel's `panelReceivedAt` when it stamped one (the hop into the
+ * sandbox can wait on a busy Figma), else `receivedAt`, the sandbox's own. Without the relay's
+ * stamp (0.13 and older) nothing says how long the call took to reach the panel, so those
+ * relays get no send-time guarantee: only a bound from the panel's receipt.
  */
 export const dispatchDeadline = (
-  request: { deadlineAt?: unknown; waitBudgetMs?: unknown },
+  request: { deadlineAt?: unknown; waitBudgetMs?: unknown; panelReceivedAt?: unknown },
   receivedAt: number
 ): number => {
   const finite = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
   if (finite(request.deadlineAt)) return request.deadlineAt;
-  return receivedAt + (finite(request.waitBudgetMs) ? request.waitBudgetMs : LEGACY_WAIT_MS);
+  // A stamp from the future can't be a receipt: fall back to the sandbox's.
+  const from =
+    finite(request.panelReceivedAt) && request.panelReceivedAt <= receivedAt
+      ? request.panelReceivedAt
+      : receivedAt;
+  return from + (finite(request.waitBudgetMs) ? request.waitBudgetMs : LEGACY_WAIT_MS);
 };
 
 /** Stands in for a blocker the queue no longer knows (it never should). */

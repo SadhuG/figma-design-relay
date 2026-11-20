@@ -24,6 +24,7 @@ import {
   relayAddress,
   relayHelloFrame,
   relayProgressFrame,
+  stampPanelReceipt,
   UndeliveredResponses,
   type RunningJob,
   relaySocketUrl,
@@ -528,7 +529,15 @@ export default function App() {
         progress.current.start(payload.requestId, startedAt);
         jobs.current.start(payload.requestId, payload.type, agent, startedAt);
         bumpActivity();
-        parent.postMessage({ pluginMessage: { type: "server-request", payload } }, "*");
+        parent.postMessage(
+          {
+            pluginMessage: {
+              type: "server-request",
+              payload: stampPanelReceipt(payload, startedAt),
+            },
+          },
+          "*"
+        );
       };
     };
 
