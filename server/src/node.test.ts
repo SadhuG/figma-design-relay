@@ -255,7 +255,10 @@ test("fonts, fontsOptional, family and refresh survive the follower hop", async 
   const leader = new Leader(0);
   await leader.start();
   const port = leader.address()!.port;
-  const plugin = new WebSocket(`ws://127.0.0.1:${port}/ws?fileKey=real&fileName=Real%20File`);
+  // A current plugin: the relay refuses `use` on a socket older than 0.15.0.
+  const plugin = new WebSocket(
+    `ws://127.0.0.1:${port}/ws?fileKey=real&fileName=Real%20File&pluginVersion=${VERSION}`
+  );
   await new Promise<void>((resolve, reject) => {
     plugin.once("open", resolve);
     plugin.once("error", reject);

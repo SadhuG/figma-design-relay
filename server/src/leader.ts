@@ -307,7 +307,7 @@ export class Leader {
           res,
           200,
           resp.error
-            ? { error: resp.error }
+            ? { error: resp.error, ...(typeof resp.code === "string" ? { code: resp.code } : {}) }
             : { data: resp.data, ...(resp.notice ? { notice: resp.notice } : {}) }
         );
       } catch (err) {

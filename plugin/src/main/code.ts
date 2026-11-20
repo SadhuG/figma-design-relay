@@ -57,7 +57,13 @@ import {
   type ChangeRecord,
   type UnreliableChanges,
 } from "./change-record";
-import { imageFromHash, prepareImageFill, targetNotFound, type FillTarget } from "./image-fill";
+import {
+  errorCode,
+  imageFromHash,
+  prepareImageFill,
+  targetNotFound,
+  type FillTarget,
+} from "./image-fill";
 import { retryTransient, uploadImage } from "./retry";
 import {
   attachConnector,
@@ -219,6 +225,8 @@ type PluginResponse = {
   requestId: string;
   data?: unknown;
   error?: string;
+  /** With `error`: a structured code the relay acts on (`image-missing`), see image-fill.ts. */
+  code?: string;
   /** A failed tracked job's change record (see attachChanges and attachUnreliable). */
   changes?: ChangeRecord | UnreliableChanges;
 };
@@ -3132,10 +3140,13 @@ const handleRequest = async (
     const message = error instanceof Error ? error.message : String(error);
     await planLimits.load();
     planLimits.learn(message);
+    // A structured code (image-missing) is what the relay acts on, never the text.
+    const code = errorCode(error);
     return {
       type: request.type,
       requestId: request.requestId,
       error: withHint(message, planLimits.get()),
+      ...(code ? { code } : {}),
     };
   }
 };

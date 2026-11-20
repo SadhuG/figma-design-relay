@@ -41,7 +41,12 @@ const targetAnswer = (hash: string, nodeId: string) => () => ({
   requestId: "r",
   data: { nodeId, nodeType: "RECTANGLE", nodeName: "n", imageHash: hash },
 });
-const missing = () => ({ type: "create_image", requestId: "r", error: "image-missing: gone" });
+const missing = () => ({
+  type: "create_image",
+  requestId: "r",
+  error: "image-missing: gone",
+  code: "image-missing",
+});
 
 beforeEach(async () => {
   previousCwd = process.cwd();
@@ -422,9 +427,42 @@ const failing = (message: string) => () => ({
   error: message,
 });
 /** A relay-made error, tagged with its kind the way the bridge and the follower tag them. */
-const throwing = (message: string, errorKind?: string) => (): never => {
-  throw Object.assign(new Error(message), errorKind ? { errorKind } : {});
+const throwing = (message: string, errorKind?: string, code?: string) => (): never => {
+  throw Object.assign(new Error(message), errorKind ? { errorKind } : {}, code ? { code } : {});
 };
+
+test("only the structured code triggers a resend, not the words image-missing", async () => {
+  // A routing notice names the file the agent asked for, which can be "image-missing".
+  await writeFile(path.join(root, "a.png"), "pixels");
+  answers = [
+    okAnswer("h1"),
+    failing(
+      'Parent 9:9 not found\n\nNote: "image-missing" is not a connected fileKey, so this call used "A".'
+    ),
+  ];
+  await handler({ source: "a.png" });
+  const result = await handler({ source: "a.png", fileKey: "image-missing" });
+  expect(result.isError).toBe(true);
+  expect(calls).toHaveLength(2);
+});
+
+test("a follower's thrown error with the image-missing code is resent once", async () => {
+  await writeFile(path.join(root, "a.png"), "pixels");
+  answers = [okAnswer("h1"), throwing("gone", undefined, "image-missing"), okAnswer("h2")];
+  await handler({ source: "a.png" });
+  const result = data(await handler({ source: "a.png" }));
+  expect(result.reused).toBe(false);
+  expect(typeof calls[2].params.imageBase64).toBe("string");
+});
+
+test("a follower's thrown error that only says image-missing is not resent", async () => {
+  await writeFile(path.join(root, "a.png"), "pixels");
+  answers = [okAnswer("h1"), throwing('Note: "image-missing" is not a connected fileKey')];
+  await handler({ source: "a.png" });
+  const result = await handler({ source: "a.png" });
+  expect(result.isError).toBe(true);
+  expect(calls).toHaveLength(2);
+});
 
 test("a leader's validation refusal of a hash (nothing sent to Figma) resends the bytes", async () => {
   await writeFile(path.join(root, "a.png"), "pixels");
@@ -503,6 +541,29 @@ test("20 simultaneous placements of one image upload it once; the rest use its h
   expect(uploads).toBe(1);
   expect(calls.filter((c) => c.params.imageHash === "h1")).toHaveLength(19);
   expect(results.filter((r) => data(r).reused === true)).toHaveLength(19);
+});
+
+test("4 simultaneous hits on a stale hash refresh it with one upload", async () => {
+  await writeFile(path.join(root, "a.png"), "pixels");
+  let uploads = 0;
+  const answer = async (params: Record<string, unknown>) => {
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    if (params.imageHash === "h1") return missing();
+    if (params.imageBase64 !== undefined) {
+      uploads += 1;
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      return { type: "create_image", requestId: "r", data: { nodeId: "1:3", imageHash: "h2" } };
+    }
+    return { type: "create_image", requestId: "r", data: { nodeId: "1:4", imageHash: "h2" } };
+  };
+  answers = [okAnswer("h1"), ...Array.from({ length: 20 }, () => answer)];
+  await handler({ source: "a.png" });
+  uploads = 0;
+  const results = await Promise.all(Array.from({ length: 4 }, () => handler({ source: "a.png" })));
+  expect(results.every((r) => !r.isError)).toBe(true);
+  expect(uploads).toBe(1);
+  // The other three placed the refreshed hash.
+  expect(calls.filter((c) => c.params.imageHash === "h2")).toHaveLength(3);
 });
 
 test("simultaneous placements wait for a failed upload, then one of them uploads", async () => {
@@ -588,6 +649,36 @@ describe("the call history", () => {
     await handler({ source: "a.png", targetNodeId: "1:9" });
     expect(recorded).toHaveLength(1);
     expect(recorded[0].how).toBeUndefined();
+  });
+});
+
+describe("the checked file is the file that gets the call", () => {
+  test("create_image sends to the resolved key, not the name it was given", async () => {
+    files = [
+      { fileKey: "relay-a", fileName: "Alpha", pluginVersion: VERSION },
+      { fileKey: "relay-b", fileName: "Beta", pluginVersion: "0.14.0" },
+    ];
+    await writeFile(path.join(root, "a.png"), "pixels");
+    answers = [targetAnswer("h1", "1:9")];
+    const result = await handler({ source: "a.png", targetNodeId: "1:9", fileKey: "alpha" });
+    expect(result.isError).toBeUndefined();
+    expect(calls[0].fileKey).toBe("relay-a");
+    // The name lookup is still explained.
+    expect(result.content.map((b: any) => b.text).join("\n")).toContain("relay-a");
+  });
+
+  test("create_image with no fileKey sends to the one file it checked", async () => {
+    await writeFile(path.join(root, "a.png"), "pixels");
+    answers = [okAnswer("h1")];
+    await handler({ source: "a.png" });
+    expect(calls[0].fileKey).toBe("relay-a");
+  });
+
+  test("run_script with use sends to the resolved key", async () => {
+    files = [{ fileKey: "relay-a", fileName: "Alpha", pluginVersion: VERSION }];
+    answers = [() => ({ type: "run_script", requestId: "r", data: { value: 1 } })];
+    await handlers.get("run_script")!({ code: "return 1;", use: ["slug"], fileKey: "Alpha" });
+    expect(calls[0].fileKey).toBe("relay-a");
   });
 });
 

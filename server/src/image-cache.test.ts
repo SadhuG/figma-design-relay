@@ -102,3 +102,13 @@ test("a path outside the working directory is refused before any cache hit", asy
     await rm(outside, { recursive: true, force: true });
   }
 });
+
+test("forgetHash drops an entry only while it still holds that hash", () => {
+  const cache = new ImageCache();
+  cache.set("f", "k", "h1");
+  cache.forgetHash("f", "k", "h0");
+  expect(cache.get("f", "k")).toBe("h1");
+  cache.forgetHash("f", "k", "h1");
+  expect(cache.get("f", "k")).toBeUndefined();
+  cache.forgetHash("missing-file", "k", "h1");
+});

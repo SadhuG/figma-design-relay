@@ -19,6 +19,7 @@ import type { FileJobsStatus, JobRecord } from "./jobs.js";
 import { randomBytes } from "node:crypto";
 import type { BridgeRequest, BridgeResponse, ConnectedFile, EditorType } from "./types.js";
 import { classifyError } from "./history.js";
+import { socketRefusal } from "./versions.js";
 import type { ErrorKind } from "./history.js";
 
 /**
@@ -1059,13 +1060,28 @@ ${notice}`,
       const rejectLogged = (err: Error, kind: ErrorKind = relayKind(err), lost?: boolean): void => {
         finish(err.message, { errorKind: kind, ...(lost ? { lost } : {}) });
         if (!notice) return rejectCall(err);
-        const withNotice = new Error(`${err.message}
+        // The kind and any structured code survive the notice: callers act on those, not text.
+        const { errorKind, code } = err as Error & { errorKind?: unknown; code?: unknown };
+        const withNotice = Object.assign(
+          new Error(`${err.message}
 
-${notice}`);
+${notice}`),
+          { errorKind: errorKind ?? kind },
+          typeof code === "string" ? { code } : {}
+        );
         withNotice.cause = err;
         rejectCall(withNotice);
       };
       const conn = entry.ws;
+
+      // The last check, on the socket itself: an older plugin would drop a newer parameter
+      // (targetNodeId makes a rectangle, `use` runs the script without its helpers). Refused
+      // before anything is sent, so it is a validation refusal a caller may act on.
+      const tooOld = socketRefusal(requestType, params, entry);
+      if (tooOld) {
+        rejectLogged(relayError(new Error(tooOld), "validation"));
+        return;
+      }
 
       // A tracked call that repeats a requestKey is answered from its first job, never re-sent.
       const requestKey =

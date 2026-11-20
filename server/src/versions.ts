@@ -61,7 +61,43 @@ export interface RelayTarget {
   leaderVersion?: string;
   /** The listing failed, so nothing is known. */
   error?: string;
+  /** The routing notice when the fileKey matched by name or as the only file (matchFile). */
+  notice?: string;
 }
+
+/** The newer parameter a plugin call carries that an older plugin would drop, if any. */
+export function requiredFeature(
+  requestType: string,
+  params: Record<string, unknown> | undefined
+): RelayFeature | undefined {
+  if (requestType === "create_image") {
+    if (params?.targetNodeId !== undefined) return "targetNodeId";
+    if (params?.imageHash !== undefined) return "imageHash";
+  }
+  if (requestType === "run_script" && Array.isArray(params?.use) && params.use.length > 0) {
+    return "scriptUse";
+  }
+  return undefined;
+}
+
+/**
+ * The bridge's last check, on the socket a call is about to go to: its plugin must keep the
+ * call's newer parameter. Undefined when it may be sent.
+ */
+export function socketRefusal(
+  requestType: string,
+  params: Record<string, unknown> | undefined,
+  file: { fileName: string; pluginVersion?: string }
+): string | undefined {
+  const feature = requiredFeature(requestType, params);
+  if (!feature) return undefined;
+  return unsupportedRefusal(
+    { file: { fileKey: "", ...file }, leaderVersion: since(feature) },
+    feature
+  );
+}
+
+const since = (feature: RelayFeature): string => RELAY_FEATURES[feature].since;
 
 /** Whether both the leader and the target file's plugin keep `feature`'s parameter. */
 export function supportsFeature(target: RelayTarget, feature: RelayFeature): boolean {

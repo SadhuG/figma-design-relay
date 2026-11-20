@@ -75,6 +75,15 @@ export class ImageCache {
     }
   }
 
+  /**
+   * Drop an entry Figma no longer knows, but only while it still holds `hash`: a concurrent
+   * call may already have stored the fresh upload's hash, which must stay.
+   */
+  forgetHash(fileKey: string, key: string, hash: string): void {
+    const entries = this.files.get(fileKey);
+    if (entries?.get(key)?.hash === hash) entries.delete(key);
+  }
+
   /** Whether any file has an entry. */
   hasEntries(): boolean {
     return this.files.size > 0;

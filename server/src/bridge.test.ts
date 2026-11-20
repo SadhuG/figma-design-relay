@@ -28,6 +28,7 @@ import { join } from "node:path";
 import net from "node:net";
 import { WebSocket } from "ws";
 import type { BridgeRequest, BridgeResponse } from "./types.js";
+import { VERSION } from "./version.js";
 
 let leader: Leader;
 let sockets: WebSocket[];
@@ -69,6 +70,64 @@ test("only the addressed socket can resolve a request", async () => {
   });
   target.send(JSON.stringify({ ...request, data: "correct" }));
   expect((await result).data).toBe("correct");
+});
+
+describe("newer parameters are checked against the socket that would get them", () => {
+  const connectVersion = async (fileKey: string, version?: string) => {
+    const socket = new WebSocket(
+      `ws://127.0.0.1:${leader.address()!.port}/ws?fileKey=${fileKey}${version ? `&pluginVersion=${version}` : ""}`
+    );
+    sockets.push(socket);
+    await new Promise<void>((resolve, reject) => {
+      socket.once("open", resolve);
+      socket.once("error", reject);
+    });
+    const seen: unknown[] = [];
+    socket.on("message", (raw) => {
+      const request = JSON.parse(raw.toString());
+      seen.push(request);
+      socket.send(JSON.stringify({ ...request, data: { ok: true } }));
+    });
+    return seen;
+  };
+
+  test.each([
+    ["create_image", { targetNodeId: "1:2", imageBase64: "AA==" }],
+    ["create_image", { imageHash: "h1" }],
+    ["run_script", { code: "1", use: ["slug"] }],
+  ])("%s %j is refused before dispatch by a plugin older than 0.15.0", async (tool, params) => {
+    const seen = await connectVersion("old", "0.14.0");
+    const err = await leader
+      .getBridge()
+      .sendWithParams(tool, undefined, params, "old")
+      .catch((e) => e);
+    expect(err).toBeInstanceOf(Error);
+    expect(err.message).toContain("0.14.0");
+    expect(err.message).toContain("Nothing was sent");
+    expect(err.errorKind).toBe("validation");
+    expect(seen).toHaveLength(0);
+  });
+
+  test("a plugin that reports no version is refused too", async () => {
+    const seen = await connectVersion("unknown");
+    const err = await leader
+      .getBridge()
+      .sendWithParams("run_script", undefined, { code: "1", use: ["slug"] }, "unknown")
+      .catch((e) => e);
+    expect(err.errorKind).toBe("validation");
+    expect(seen).toHaveLength(0);
+  });
+
+  test("plain calls still reach an older plugin, and newer ones reach a current plugin", async () => {
+    const old = await connectVersion("old", "0.14.0");
+    const current = await connectVersion("current", VERSION);
+    const bridge = leader.getBridge();
+    await bridge.sendWithParams("create_image", undefined, { imageBase64: "AA==" }, "old");
+    await bridge.sendWithParams("run_script", undefined, { code: "1", use: [] }, "old");
+    await bridge.sendWithParams("create_image", undefined, { imageHash: "h1" }, "current");
+    expect(old).toHaveLength(2);
+    expect(current).toHaveLength(1);
+  });
 });
 
 test("ignores malformed responses without losing the pending request", async () => {
@@ -580,6 +639,30 @@ describe("forgiving file lookup", () => {
     expect(resp.data).toEqual({ ok: true });
     expect(resp.notice).toContain("Solo File");
     expect(resp.notice).toContain("only");
+  });
+
+  test("a routing notice keeps a plugin answer's structured code", async () => {
+    const only = await connectNamed("only", "Solo File");
+    only.once("message", (raw) => {
+      const request = JSON.parse(raw.toString());
+      only.send(
+        JSON.stringify({ ...request, error: "image-missing: gone", code: "image-missing" })
+      );
+    });
+    const resp = await leader.getBridge().send("create_image", undefined, "image-missing");
+    expect(resp.code).toBe("image-missing");
+    expect(resp.error).toContain("Solo File");
+  });
+
+  test("a routing notice keeps the relay's error kind on a rejection", async () => {
+    const only = await connectNamed("only", "Solo File");
+    only.once("message", () => only.terminate());
+    const err = await leader
+      .getBridge()
+      .send("create_image", undefined, "image-missing")
+      .catch((e) => e);
+    expect(err.message).toContain("Solo File");
+    expect(err.errorKind).toBe("not-connected");
   });
 
   test("an Unknown request type error from the plugin says to relaunch it", async () => {

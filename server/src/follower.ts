@@ -74,7 +74,10 @@ export class Follower {
     const rpcResp = (await response.json()) as RPCResponse;
 
     if (rpcResp.error) {
-      throw tagged(olderLeader(rpcResp.error), rpcResp.errorKind);
+      const error = tagged(olderLeader(rpcResp.error), rpcResp.errorKind);
+      // The plugin's structured code (image-missing) rides along for the caller to act on.
+      if (typeof rpcResp.code === "string") Object.assign(error, { code: rpcResp.code });
+      throw error;
     }
 
     return {

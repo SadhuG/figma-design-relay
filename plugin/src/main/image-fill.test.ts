@@ -1,5 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { imageFromHash, nextImageFills, prepareImageFill, targetNotFound } from "./image-fill";
+import {
+  errorCode,
+  imageFromHash,
+  nextImageFills,
+  prepareImageFill,
+  targetNotFound,
+} from "./image-fill";
 
 const MIXED = Symbol("mixed");
 const paint = { type: "IMAGE", imageHash: "h2", scaleMode: "FILL" } as const;
@@ -41,6 +47,21 @@ describe("imageFromHash", () => {
   test("returns the image when Figma still has it", () => {
     const image = { hash: "abc" };
     expect(imageFromHash(() => image, "abc")).toBe(image);
+  });
+
+  test("the refusal carries a structured code the relay reads instead of the text", () => {
+    const error = (() => {
+      try {
+        imageFromHash(() => null, "abc");
+      } catch (err) {
+        return err;
+      }
+    })();
+    expect(errorCode(error)).toBe("image-missing");
+    // Any other error, whatever its words, has no code.
+    expect(errorCode(new Error("image-missing: in a file named image-missing"))).toBeUndefined();
+    expect(errorCode(Object.assign(new Error("x"), { code: "made-up" }))).toBeUndefined();
+    expect(errorCode("image-missing")).toBeUndefined();
   });
 });
 

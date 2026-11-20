@@ -90,8 +90,13 @@ lost?, version }`, never params, results or error text — to `~/.figma-design-r
   gets bytes. The leader's `/rpc` answers carry `errorKind` for the errors it made itself, and
   the follower tags its thrown errors with it (`validation` for a 400, `timeout` or
   `not-connected` when the leader can't be reached), so a caller can tell an unknown outcome
-  from a plugin's refusal. create_image resends bytes only after `image-missing` or a
-  validation refusal, never after a timeout or disconnect.
+  from a plugin's refusal. create_image resends bytes only after the plugin's structured
+  `code: "image-missing"` (on the response, carried over `/rpc` and onto a follower's thrown
+  error) or a validation refusal, never on error text (a routing notice can name a file
+  "image-missing") and never after a timeout or disconnect. A routing notice keeps the
+  error's kind and code. A checked call goes to the checked file's own key (`boundKey`), and
+  the bridge refuses it again on the socket itself when that plugin is too old
+  (`socketRefusal`, a `validation` rejection before dispatch).
   - **"Lost (last 30 min)" on the dashboard** is the number of jobs the relay still holds in the
     `lost` state, connected file or not: a job whose plugin went away with the outcome unknown.
     The relay forgets finished jobs after about 30 minutes, so older ones drop off; the per-tool

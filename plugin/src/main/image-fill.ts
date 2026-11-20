@@ -1,12 +1,29 @@
 /** The error text the server looks for: a cached image hash that Figma no longer knows. */
 export const IMAGE_MISSING = "image-missing";
 
-/** The image behind a hash, or an `image-missing` error telling the server to send the bytes. */
+/** Structured codes a response's `code` may carry; the relay acts on these, never on the text. */
+const ERROR_CODES: ReadonlySet<string> = new Set([IMAGE_MISSING]);
+
+/** The structured code an error was thrown with (a response's `code`), if it is a known one. */
+export function errorCode(error: unknown): string | undefined {
+  const code = (error as { code?: unknown } | null)?.code;
+  return error instanceof Error && typeof code === "string" && ERROR_CODES.has(code)
+    ? code
+    : undefined;
+}
+
+/**
+ * The image behind a hash, or an error with code `image-missing` telling the server to send the
+ * bytes. Thrown before anything is edited.
+ */
 export function imageFromHash<I>(getImageByHash: (hash: string) => I | null, hash: string): I {
   const image = getImageByHash(hash);
   if (!image) {
-    throw new Error(
-      `${IMAGE_MISSING}: Figma has no image with hash ${hash}. Send the image bytes again.`
+    throw Object.assign(
+      new Error(
+        `${IMAGE_MISSING}: Figma has no image with hash ${hash}. Send the image bytes again.`
+      ),
+      { code: IMAGE_MISSING }
     );
   }
   return image;

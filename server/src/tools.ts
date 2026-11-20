@@ -494,16 +494,35 @@ export function registerTools(
   const resolveTarget = async (fileKey: string | undefined): Promise<RelayTarget> => {
     try {
       const { files, serverVersion } = await connectedFiles();
-      const file = fileKey
-        ? matchFile(files, fileKey).file
-        : files.length === 1
-          ? files[0]
-          : undefined;
-      return { ...(file ? { file } : {}), leaderVersion: serverVersion };
+      const matched = fileKey
+        ? matchFile(files, fileKey)
+        : { file: files.length === 1 ? files[0] : undefined };
+      const { file, notice } = matched as { file?: ConnectedFile; notice?: string };
+      return {
+        ...(file ? { file } : {}),
+        ...(notice ? { notice } : {}),
+        leaderVersion: serverVersion,
+      };
     } catch (err) {
       return { error: err instanceof Error ? err.message : String(err) };
     }
   };
+  // A call checked against a file goes to that file's own key, so a name or an omitted key
+  // can't reach another (older) plugin by the time it is sent; the routing notice it would have
+  // had is added back to the answer.
+  // TODO(release 3 merge): a follower should send these through the versioned follower route,
+  // so the leader re-checks against the version it expects; the leader's bridge already refuses
+  // a too-old socket (socketRefusal).
+  const boundKey = (target: RelayTarget, fileKey: string | undefined) =>
+    target.file?.fileKey ?? fileKey;
+  const withRoutingNotice = (resp: BridgeResponse, notice: string | undefined): BridgeResponse =>
+    !notice
+      ? resp
+      : {
+          ...resp,
+          notice: resp.notice ? `${notice}\n\n${resp.notice}` : notice,
+          ...(resp.error ? { error: `${resp.error}\n\n${notice}` } : {}),
+        };
   const refusal = (text: string): ToolResult => ({
     content: [{ type: "text", text }],
     isError: true,
@@ -1015,17 +1034,20 @@ export function registerTools(
         // Hashes only where both ends know them; anywhere else every call sends bytes.
         const scope = supportsFeature(target, "imageHash") ? target.file?.fileKey : undefined;
         return await renderResponse(async () =>
-          refuseStrayRectangle(
-            params as Record<string, unknown>,
-            await sendImage(
-              node,
-              { cache: imageCache, uploads: imageUploads },
-              image,
-              scope,
-              fileKey,
+          withRoutingNotice(
+            refuseStrayRectangle(
               params as Record<string, unknown>,
-              { downscale: downscale !== false, runner }
-            )
+              await sendImage(
+                node,
+                { cache: imageCache, uploads: imageUploads },
+                image,
+                scope,
+                boundKey(target, fileKey),
+                params as Record<string, unknown>,
+                { downscale: downscale !== false, runner }
+              )
+            ),
+            target.notice
           )
         );
       } catch (err) {
@@ -1460,16 +1482,21 @@ export function registerTools(
     async ({ code, fonts, fontsOptional, use, requestKey, fileKey }): Promise<ToolResult> => {
       // An older leader strips `use` and an older plugin ignores it: the script would edit, then
       // fail on a missing helper. Check before sending.
+      let target: RelayTarget | undefined;
       if (use !== undefined && use.length > 0) {
-        const refused = unsupportedRefusal(await resolveTarget(fileKey), "scriptUse");
+        target = await resolveTarget(fileKey);
+        const refused = unsupportedRefusal(target, "scriptUse");
         if (refused) return refusal(refused);
       }
-      return renderResponse(() =>
-        node.sendWithParams(
-          "run_script",
-          undefined,
-          { code, fonts, fontsOptional, use, requestKey },
-          fileKey
+      return renderResponse(async () =>
+        withRoutingNotice(
+          await node.sendWithParams(
+            "run_script",
+            undefined,
+            { code, fonts, fontsOptional, use, requestKey },
+            target ? boundKey(target, fileKey) : fileKey
+          ),
+          target?.notice
         )
       );
     }
@@ -2087,7 +2114,8 @@ export async function loadHtmlImport(
   return { layers, images, sourceSha256 };
 }
 
-const IMAGE_MISSING = "image-missing";
+/** The plugin's structured `code` for a hash Figma no longer knows (nothing was edited). */
+const IMAGE_MISSING = "image-missing" as const;
 
 /**
  * A plugin from before `targetNodeId` ignores it and makes a new rectangle. Versions are checked
@@ -2180,55 +2208,95 @@ async function sendImage(
 
   if (scope === undefined) return upload();
   const inFlight = `${scope}\n${image.key}`;
-  let cached = cache.get(scope, image.key);
-  // Another call is uploading this image to this file: wait for its hash. If its upload failed,
-  // the first caller to wake uploads next and the rest wait for that one.
-  while (cached === undefined) {
-    const pending = uploads.get(inFlight);
-    if (!pending) break;
-    await pending;
-    cached = cache.get(scope, image.key);
-  }
-  if (cached === undefined) {
+  // The cached hash, once any upload of this image to this file now in flight has finished.
+  const settled = async (): Promise<string | undefined> => {
+    let cached = cache.get(scope, image.key);
+    while (cached === undefined) {
+      const pending = uploads.get(inFlight);
+      if (!pending) break;
+      await pending;
+      cached = cache.get(scope, image.key);
+    }
+    return cached;
+  };
+  // The one upload in flight for this image and file: other calls wait for its hash. If it
+  // fails, the first caller to wake uploads next and the rest wait for that one.
+  const leadUpload = async (reused?: boolean): Promise<BridgeResponse> => {
     let done!: () => void;
     uploads.set(inFlight, new Promise<void>((resolve) => (done = resolve)));
     try {
-      return await upload();
+      return await upload(reused);
     } finally {
       uploads.delete(inFlight);
       done();
     }
-  }
+  };
 
-  // Only a shrunk upload has sizes stored. An image that fit as it was cannot break the rules.
-  const stored = cache.resizeOf(scope, image.key);
-  if (stored && !opts.downscale) throw oversizeRefusal(stored.originalSize, false);
-
-  // A leader returns a plugin's answer and throws its own errors (tagged with their kind); a
-  // follower throws both, the leader's own tagged and the plugin's not.
-  const hashParams = { ...params, imageHash: cached };
-  let resp: BridgeResponse;
-  try {
-    resp = await node.sendWithParams("create_image", undefined, hashParams, fileKey, {
-      record: false,
-    });
-  } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    const kind = (err as { errorKind?: unknown } | null)?.errorKind;
-    // Refused before anything was edited: the bytes get one try (recorded by the relay).
-    if (message.includes(IMAGE_MISSING) || kind === "validation") return upload(false);
-    if (kind === "timeout" || kind === "not-connected") {
-      recordOutcome(message, { errorKind: kind });
-      throw new Error(`${message}\n\n${UNKNOWN_IMAGE_OUTCOME}`);
+  // Each pass places the cached hash. Figma's `image-missing` code (never the text, which a
+  // routing notice can contain) drops that hash, unless another call has already refreshed it,
+  // and the next pass waits for the shared refresh, or leads it.
+  let failed: string | undefined;
+  // Hash placements tried so far: a refreshed hash gets one more try, then the bytes go.
+  let pass = 0;
+  for (;;) {
+    const cached = await settled();
+    if (cached === undefined || cached === failed || pass > 1) {
+      // Checked and claimed in one step: another call may have taken the lead while this one
+      // resumed, and then this one waits for it instead.
+      if (uploads.has(inFlight)) continue;
+      return leadUpload(failed === undefined ? undefined : false);
     }
-    // A follower's copy of the plugin's own answer, or a relay error of another kind.
-    recordOutcome(message, typeof kind === "string" ? { errorKind: kind as ErrorKind } : undefined);
-    throw err;
+    // Only a shrunk upload has sizes stored. An image that fit as it was can't break the rules.
+    const stored = cache.resizeOf(scope, image.key);
+    if (stored && !opts.downscale) throw oversizeRefusal(stored.originalSize, false);
+    const placed = await placeHash(cached, stored);
+    pass++;
+    if (placed !== IMAGE_MISSING) return placed;
+    cache.forgetHash(scope, image.key, cached);
+    failed = cached;
   }
-  if (resp.error?.includes(IMAGE_MISSING)) return upload(false);
-  // The plugin's answer, success or not: the call's outcome.
-  recordOutcome(resp.error);
-  return resp.error ? resp : remember(resp, stored, true);
+
+  /**
+   * One hash placement, sent unrecorded: its outcome is recorded once here, or by the bytes send
+   * that follows a refusal made before any edit (`image-missing`, or a validation refusal).
+   */
+  async function placeHash(
+    hash: string,
+    stored: ImageResize | undefined
+  ): Promise<BridgeResponse | typeof IMAGE_MISSING> {
+    // A leader returns a plugin's answer and throws its own errors (tagged with their kind); a
+    // follower throws both, the leader's own tagged and the plugin's not.
+    let resp: BridgeResponse;
+    try {
+      resp = await node.sendWithParams(
+        "create_image",
+        undefined,
+        { ...params, imageHash: hash },
+        fileKey,
+        { record: false }
+      );
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      const { errorKind: kind, code } = (err ?? {}) as { errorKind?: unknown; code?: unknown };
+      if (code === IMAGE_MISSING) return IMAGE_MISSING;
+      // Refused before dispatch (a plugin too old for hashes): the bytes get one try.
+      if (kind === "validation") return upload(false);
+      if (kind === "timeout" || kind === "not-connected") {
+        recordOutcome(message, { errorKind: kind });
+        throw new Error(`${message}\n\n${UNKNOWN_IMAGE_OUTCOME}`);
+      }
+      // A follower's copy of the plugin's own answer, or a relay error of another kind.
+      recordOutcome(
+        message,
+        typeof kind === "string" ? { errorKind: kind as ErrorKind } : undefined
+      );
+      throw err;
+    }
+    if (resp.error !== undefined && resp.code === IMAGE_MISSING) return IMAGE_MISSING;
+    // The plugin's answer, success or not: the call's outcome.
+    recordOutcome(resp.error);
+    return resp.error ? resp : remember(resp, stored, true);
+  }
 }
 
 /**

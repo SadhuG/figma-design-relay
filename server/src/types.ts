@@ -26,6 +26,11 @@ export interface BridgeResponse {
   requestId: string;
   data?: unknown;
   error?: string;
+  /**
+   * With `error`, from the plugin: a structured code callers act on instead of the text
+   * (`image-missing`: the hash is unknown to Figma, nothing was edited).
+   */
+  code?: string;
   /** Set when the relay chose a different file than the fileKey named. */
   notice?: string;
   /**
@@ -53,6 +58,8 @@ export interface RPCResponse {
    * follower can tell it from a plugin's answer. Absent from leaders older than 0.15.0.
    */
   errorKind?: "timeout" | "not-connected" | "plugin" | "validation";
+  /** With `error`: the plugin's structured code (BridgeResponse.code). */
+  code?: string;
   /** `list_files` only: the leader's version, since plugins are connected to the leader. */
   serverVersion?: string;
 }
