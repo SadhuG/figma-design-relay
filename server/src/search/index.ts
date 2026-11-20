@@ -29,6 +29,13 @@ export const searchAcrossFiles = async (
         "across the open files by name or fileKey."
     );
   }
+  // A blank key names no file; sent on, it would reach whichever file happens to be open.
+  if (args.fileKey !== undefined && args.fileKey.trim() === "") {
+    throw new Error(
+      "fileKey is empty. Pass a fileKey from list_files to search one file, or leave fileKey " +
+        "out to search every open design file."
+    );
+  }
 
   // fileKey searches exactly the file the relay resolves it to, whatever its editor. The key
   // goes to the bridge as given: only the bridge knows a disconnected file's key from one it has

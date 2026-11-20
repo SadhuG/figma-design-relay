@@ -45,6 +45,16 @@ describe("searchAcrossFiles routing", () => {
     expect(exact).toEqual([true, true]);
   });
 
+  test("a blank fileKey is refused before anything is sent", async () => {
+    const { io, sent } = stub([system], async () => ok(empty));
+    for (const fileKey of ["", " \t "]) {
+      await expect(searchAcrossFiles(io, { query: "button", fileKey })).rejects.toThrow(
+        /fileKey is empty/
+      );
+    }
+    expect(sent).toEqual([]);
+  });
+
   test("the caller's own fileKey is the one request the bridge may forgive", async () => {
     const { io, exact } = stub([system], async () => ({ ...ok(empty), fileKey: "k-sys" }));
     await searchAcrossFiles(io, { query: "button", fileKey: "stale" });
