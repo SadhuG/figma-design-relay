@@ -724,4 +724,10 @@ describe("file_notes", () => {
     expect(description.split(". ")[0]).toContain("per plugin");
     expect(description.split(". ")[0]).toContain("not Figma comments");
   });
+
+  test("the first sentence says append and replace are refused in Dev Mode", () => {
+    const first = (descriptions.get("file_notes") ?? "").split(". ")[0];
+    expect(first).toContain("Dev Mode");
+    expect(first).toMatch(/append and replace/);
+  });
 });
