@@ -505,10 +505,18 @@ describe("timeout message", () => {
     const shortDeadline = (await short).deadlineAt as number;
     expect(shortDeadline - shortStart).toBeGreaterThanOrEqual(10_000);
     expect(shortDeadline - shortStart).toBeLessThan(11_000);
-    // A tracked job outlives the wait: it has no deadline to give up at.
+    // A tracked job outlives the wait: it has no wait deadline, only the latest time it may
+    // start, the 60-minute cap.
     const tracked = nextRequest(target);
+    const trackedStart = Date.now();
     await bridge.sendWithParams("run_script", undefined, { code: "1" }, "target");
-    expect((await tracked).deadlineAt).toBeUndefined();
+    const trackedFrame = await tracked;
+    expect(trackedFrame.deadlineAt).toBeUndefined();
+    const startBy = trackedFrame.startBy as number;
+    expect(startBy - trackedStart).toBeGreaterThanOrEqual(ABSOLUTE_CEILING_MS);
+    expect(startBy - trackedStart).toBeLessThan(ABSOLUTE_CEILING_MS + 1000);
+    // An untracked call has none: its deadlineAt already bounds its start.
+    expect((await plain).startBy).toBeUndefined();
   });
 
   test("a timed-out call rejects with timeoutMessage", async () => {
@@ -1466,7 +1474,7 @@ describe("job progress", () => {
     });
   });
 
-  test("a job still queued at 60 minutes fails with the queued reason", async () => {
+  test("a job still queued at 60 minutes fails without claiming nothing changed", async () => {
     await withClock(async ({ fire, advance }) => {
       const { target, id, call } = await started();
       fire(WAIT_LIMIT_MS);
@@ -1477,9 +1485,32 @@ describe("job progress", () => {
       fire(HARD_CEILING_MS);
       const job = leader.getBridge().jobs.get(id)!;
       expect(job.state).toBe("failed");
-      expect(job.reason).toBe(
-        "Waited in the queue for 60 minutes and never started. Nothing was changed."
+      // The plugin never confirmed it stayed unstarted: the outcome is unknown.
+      expect(job.reason).toContain("60 minutes");
+      expect(job.reason).not.toContain("Nothing was changed");
+      expect(job.reason).toContain("not confirmed");
+      expect(job.reason).toContain("inspect the file before re-running");
+    });
+  });
+
+  test("the plugin's own refusal at the start deadline settles a queued job, confirmed", async () => {
+    await withClock(async ({ fire }) => {
+      const { target, id, call } = await started();
+      fire(WAIT_LIMIT_MS);
+      await call;
+      target.send(frame(id, { queuePosition: 1 }));
+      await settled(target);
+      target.send(
+        JSON.stringify({
+          type: "run_script",
+          requestId: id,
+          error:
+            "Not run: it waited behind job req-x (run_script) for 3590 s and never started. Nothing was changed. Retry once that job finishes (get_job).",
+        })
       );
+      const job = await leader.getBridge().jobs.waitFor(id, 2000);
+      expect(job.state).toBe("failed");
+      expect(job.response?.error).toContain("Nothing was changed");
     });
   });
 

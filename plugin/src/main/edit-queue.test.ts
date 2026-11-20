@@ -294,6 +294,27 @@ describe("EditQueue", () => {
       expect(ran).toBe(false);
     });
 
+    test("a tracked job still queued at its start deadline is dropped on dequeue, never started", async () => {
+      const fake = fakeTimers();
+      // A clock that moves without firing timers: the main thread was busy in the job ahead.
+      let clock = 0;
+      const queue = new EditQueue(() => {}, { ...fake.timers, now: () => clock });
+      const g = gate();
+      const ahead = queue.run("req-ahead", "run_script", () => g.promise, { tracked: true });
+      let ran = false;
+      const late = queue
+        .run("req-late", "run_script", async () => void (ran = true), {
+          tracked: true,
+          deadlineAt: 3_600_000,
+        })
+        .catch((e: Error) => e.message);
+      clock = 3_600_000 - QUEUE_GIVE_UP_MARGIN_MS;
+      g.open();
+      await ahead;
+      expect(await late).toContain("Nothing was changed");
+      expect(ran).toBe(false);
+    });
+
     test("a deadline still in reach lets the call start at once", async () => {
       const fake = fakeTimers();
       const queue = new EditQueue(() => {}, fake.timers);

@@ -178,6 +178,8 @@ type ServerRequest = {
   deadlineAt?: number;
   /** When the panel received it (epoch ms); an older relay's wait counts from here. */
   panelReceivedAt?: number;
+  /** A tracked job's latest start (epoch ms, the relay's 60-minute cap). */
+  startBy?: number;
 };
 
 type PluginResponse = {
@@ -2970,9 +2972,17 @@ figma.ui.onmessage = async (message) => {
               if (!releasedJobs.isReleased(request.requestId)) figma.commitUndo();
             })
           ),
-        // A tracked job outlives the relay's wait, so only an untracked call gives up: before it
-        // starts, whether it waited in line or arrived late.
-        token ? { tracked: true } : { deadlineAt }
+        // Neither starts past its deadline, whether it waited in line or arrived late. An
+        // untracked call's is when the relay stops waiting; a tracked job outlives that, so its
+        // own is the relay's 60-minute cap (startBy), and an older relay sends none.
+        token
+          ? {
+              tracked: true,
+              ...(typeof request.startBy === "number" && Number.isFinite(request.startBy)
+                ? { deadlineAt: request.startBy }
+                : {}),
+            }
+          : { deadlineAt }
       );
     } catch (err) {
       // A task removed from the queue, or an error handleRequest did not answer itself.

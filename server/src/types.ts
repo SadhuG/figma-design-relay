@@ -32,6 +32,11 @@ export interface BridgeRequest {
    * reached Figma late because Figma was busy; a budget counted from arrival can't see that.
    */
   deadlineAt?: number;
+  /**
+   * A tracked job's latest start, in epoch ms: the 60-minute cap from when it was sent. The
+   * plugin refuses to start it from 10 s before, answering "Not run ... Nothing was changed".
+   */
+  startBy?: number;
 }
 
 export interface BridgeResponse {

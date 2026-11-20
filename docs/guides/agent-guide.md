@@ -219,6 +219,9 @@ A call that can outlive one MCP call (`run_script`, `import_html_layers`, `gener
   is the only file), and `get_job` with that jobId has its hits.
 - **Ceilings.** A job that never reports progress fails at 15 minutes and the relay sends a
   cancel. Progress extends that, up to 60 minutes. `stalled` means no progress for 2 minutes.
+  The 60 minutes count from when the call was sent, queue time included: a job still queued
+  then is refused by the plugin ("Not run ... Nothing was changed"); if that answer never came,
+  the job fails saying its outcome is unknown, so inspect the file before re-running.
 - **If your client timed out before the relay answered,** call `get_job` without a jobId to list
   this file's recent jobs, or re-send with the same `requestKey`. A `requestKey` is forgotten
   when the job expires (30 minutes after it finished), when it is evicted (past 100 jobs per

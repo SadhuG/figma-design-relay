@@ -401,6 +401,32 @@ test("an edit from an older relay that waited in the panel hop starts its clock 
   expect(node.visible).toBe(true);
 });
 
+test("a tracked edit past its start deadline never starts, and says nothing changed", async () => {
+  const g = globalThis as { __lateJobRan?: boolean };
+  const { currentPage } = api;
+  api.currentPage = { id: "1:0", selection: [], async loadAsync() {}, children: [] };
+  try {
+    messages.length = 0;
+    await api.ui.onmessage({
+      type: "server-request",
+      payload: {
+        type: "run_script",
+        requestId: "late-job",
+        params: { code: "globalThis.__lateJobRan = true; return 1;" },
+        // The relay's 60-minute cap is 5 s away: inside the 10 s margin.
+        startBy: Date.now() + 5_000,
+      },
+    });
+    const response = messages.find((m) => m.requestId === "late-job" && m.type === "run_script");
+    expect(response.error).toContain("Not run");
+    expect(response.error).toContain("Nothing was changed");
+    expect(g.__lateJobRan).toBeUndefined();
+  } finally {
+    delete g.__lateJobRan;
+    api.currentPage = currentPage;
+  }
+});
+
 test("an edit with its deadline in reach runs", async () => {
   const node = box("4:8");
   messages.length = 0;

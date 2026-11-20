@@ -182,9 +182,13 @@ const CANCELLED_BY_REQUEST = /Cancelled by request/;
 /** The plugin's words for a queued job removed before it ran; they already say nothing changed. */
 const CANCELLED_BEFORE_START = /^Cancelled before it started/;
 
-/** Why the 60-minute cap ended a job that never left the queue. */
+/**
+ * Why the 60-minute cap ended a job the plugin last reported as queued. The plugin refuses to
+ * start it from 10 s before this point and would have answered "Not run ... Nothing was
+ * changed"; no such answer came, so whether it ran is not known.
+ */
 const QUEUED_CAP_REASON =
-  "Waited in the queue for 60 minutes and never started. Nothing was changed.";
+  "Waited in the queue for 60 minutes with no start reported. The plugin should have refused to start it by now, but that is not confirmed (an older plugin, or a lost message), so it may have run: inspect the file before re-running.";
 
 /** What the plugin says when a cancel removes a job still waiting in its queue. */
 const REMOVED_FROM_QUEUE_MESSAGE = "Removed from the queue before it started. Nothing was changed.";
@@ -1121,6 +1125,8 @@ ${notice}`);
       request.waitBudgetMs = waitMs;
       // Same machine, same clock: the plugin compares this to its own Date.now().
       if (!tracked) request.deadlineAt = Date.now() + waitMs;
+      // A tracked job may wait in the plugin's queue, but never start past the 60-minute cap.
+      else request.startBy = startedAt + ABSOLUTE_CEILING_MS;
 
       const timeout = setTimeout(() => {
         if (!tracked) {
