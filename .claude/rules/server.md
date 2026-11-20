@@ -60,7 +60,11 @@ Adding a tool? Use the `add-mcp-tool` skill — it is a checklist across both pa
   forgiven.** Every later one goes to the answering key with `{ exact: true }` (`SendOptions`;
   `exact` rides beside the params on `/rpc`, never to the plugin), which refuses rather than
   forgive: `sameFileSender` (save_screenshots, Code Connect suggestions), `get_design_context`'s
-  assets and screenshot, and search's fan-out over the keys it listed. Never re-resolve a key
+  assets and screenshot, and search's fan-out over the keys it listed. Errors name the file they
+  reached too (`withFile`/`fileOfError`, carried on `/rpc` error replies), so a failed first
+  request still pins. If the first request leaves the file unknown (it failed before reaching
+  one, or an older leader answered without `fileKey`), the rest are not sent ("Not sent: …"),
+  and `get_design_context` returns the tree without its screenshot or assets. Never re-resolve a key
   client-side with `matchFile` before sending: only the bridge knows which keys departed.
 - **The dashboard is read-only and same-origin.** `GET /` and `/api/status` (`src/dashboard-http.ts`)
   refuse any `Host` but `127.0.0.1:<port>`/`localhost:<port>` (DNS rebinding), the API refuses

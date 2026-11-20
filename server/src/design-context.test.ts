@@ -86,6 +86,23 @@ describe("get_design_context's file lookup", () => {
       ["get_screenshot", "k-brand", true],
     ]);
   });
+
+  // An older leader (before 0.12.0) answers without naming the file. Nothing then proves a
+  // screenshot would come from the file that gave the tree, so none is asked for.
+  test("behind an older relay, the tree comes back and the screenshot is skipped", async () => {
+    const sent: string[] = [];
+    const tool = designContextTool(async (type) => {
+      sent.push(type);
+      return { type, requestId: "r", data: { context: [{ ...tree }] } };
+    });
+    const result = await tool({ fileKey: "k-brand", assetDir: "assets" });
+    expect(result.isError).toBeUndefined();
+    expect(sent).toEqual(["get_design_context"]);
+    const text = result.content.map((block: { text?: string }) => block.text ?? "").join("\n");
+    expect(text).toContain("## Reference code");
+    expect(text).toContain("Screenshot and assets skipped");
+    expect(text).toContain("restart the older relay");
+  });
 });
 
 const tree = {
