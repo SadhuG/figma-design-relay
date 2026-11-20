@@ -262,16 +262,27 @@ async function saveAsFiles(
     oversize > 0
       ? `${oversize === 1 ? "An image is" : `${oversize} images are`} over the per-image limit (1.5 MB and 2,000 px on a side), so ${pieces.length === 1 ? "it was" : `all ${count} were`} saved as files instead of being returned inline.`
       : `${count} (${(total / 1_000_000).toFixed(1)} MB) were too much for one reply, so they were saved as files.`;
-  // A preview over the per-image budget would defeat the fallback: shrink it, or say why it is missing.
-  const preview = await previewOf(pieces[0], opts.shrink);
+  // A preview over the per-image budget would defeat the fallback: shrink the first image, else
+  // use the first later one that fits as it is (a failed shrink is not retried on every image),
+  // or say why none is attached.
+  const preview =
+    (await previewOf(pieces[0], opts.shrink)) ??
+    pieces
+      .slice(1)
+      .filter((p) => fitsImageBudget(p.bytes.length, p.width, p.height))
+      .map((p) => ({ piece: p, shrunk: false }))[0] ??
+    null;
+  const which = preview?.piece === pieces[0] || preview?.shrunk ? "The first image" : null;
   const previewLine = !preview
     ? ""
     : preview.shrunk
       ? ` The first image follows as a preview, shrunk to ${preview.piece.width}×${preview.piece.height}; the file holds the full image.`
-      : " The first image follows as a preview.";
+      : which
+        ? " The first image follows as a preview."
+        : ` The first image could not be shrunk to fit, so ${describe(preview.piece)} follows as the preview.`;
   const note = preview
     ? ""
-    : "\nThe first image is over the per-image limit and could not be shrunk, so no preview is attached. Read the files you need.";
+    : "\nNo image fits the per-image limit and the first could not be shrunk, so no preview is attached. Read the files you need.";
   const content: ContentBlock[] = [textBlock([reason + previewLine, ...lines].join("\n") + note)];
   const block = preview ? imageBlock(preview.piece.base64, preview.piece.format) : null;
   if (block) content.push(block);

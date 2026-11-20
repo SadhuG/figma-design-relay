@@ -305,6 +305,46 @@ test("a preview that still overshoots after shrinking is dropped, and the reply 
   expect((result.content[0] as { text: string }).text).toContain("no preview is attached");
 });
 
+test("when the first image cannot be shrunk, the next one that fits is the preview", async () => {
+  const small = pngHeader(400, 300);
+  const data: ScreenshotData = {
+    exports: [
+      {
+        nodeId: "1:1",
+        nodeName: "Huge",
+        format: "PNG",
+        base64: b64(pngHeader(1800, 900, IMAGE_BYTES_BUDGET)),
+      },
+      {
+        nodeId: "1:2",
+        nodeName: "Also huge",
+        format: "PNG",
+        base64: b64(pngHeader(1800, 900, IMAGE_BYTES_BUDGET)),
+      },
+      { nodeId: "1:3", nodeName: "Card", format: "PNG", base64: b64(small) },
+    ],
+  };
+  const tried: number[] = [];
+  const result = await screenshotResult(data, {
+    raw: false,
+    dir,
+    write,
+    cutTiles,
+    shrink: async (bytes) => {
+      tried.push(bytes.length);
+      throw new Error("helper stopped");
+    },
+  });
+  expect(written).toHaveLength(3);
+  const images = imageBlocks(result);
+  expect(images).toHaveLength(1);
+  expect(images[0].data).toBe(b64(small));
+  expect(tried).toHaveLength(1);
+  const text = (result.content[0] as { text: string }).text;
+  expect(text).toContain('1:3 "Card"');
+  expect(text).not.toContain("no preview is attached");
+});
+
 test("a failed shrink leaves the file saved and no preview", async () => {
   const result = await screenshotResult(
     single({ base64: b64(pngHeader(1800, 900, IMAGE_BYTES_BUDGET)) }),
