@@ -56,10 +56,11 @@ Adding a tool? Use the `add-mcp-tool` skill — it is a checklist across both pa
   `fileKey` goes to the only connected file or the one whose name matches (`matchFile`), with a
   notice, except an unknown `relay-…` key, which is refused with the connected files listed. The
   key of a file that disconnected (`DepartedFiles`: last 64, one hour) goes only to the same
-  document back under another key (`relaunchCandidates`, same name): a durable key only to its
-  document's second window (`<key>-w…`), since a relaunch keeps the key itself; a second window's
-  key to `<key>` or another `<key>-w…`; any other key (view-only, older plugin) to the one file
-  with its name connected since. Otherwise it is refused, naming the file. Every bridge response
+  document back under another key (`relaunchCandidates`, same name). A durable key or a
+  `<key>-w…` key is answered only by that exact key reconnecting, never by each other: the `-w`
+  suffix goes to any second session holding the same stored id, a second window **or a copy**,
+  so it proves nothing about the document. Any other key (view-only, older plugin) goes to the
+  one file with its name connected since. Otherwise it is refused, naming the file. Every bridge response
   carries the `fileKey`/`fileName` that answered, across `/rpc` too. **Only a tool's first
   request may be forgiven.** Every later one goes to the answering key with `{ exact: true }`
   (`SendOptions`; `exact` rides beside the params on `/rpc`, never to the plugin), which refuses

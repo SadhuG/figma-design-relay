@@ -839,20 +839,20 @@ describe("relaunchCandidates", () => {
     ).toEqual([]);
   });
 
-  test("a durable key is answered by its document's second window, whenever that opened", () => {
+  test("a durable key is never answered by a -w key: a copy holding the same id gets one too", () => {
     const window = file("relay-a-1-wq7z0", 5);
     expect(
       relaunchCandidates("relay-a-1", gone({ durable: true }), [file("relay-b-2"), window])
-    ).toEqual([window]);
+    ).toEqual([]);
   });
 
-  test("a second window's key is answered by its document, the document's own key first", () => {
+  test("a -w key is never answered by its base key or by another -w key", () => {
     const original = file("relay-a-1", 1);
     const other = file("relay-a-1-wbbbb");
     const departed = gone({ durable: false, keyReason: "duplicate" });
-    expect(relaunchCandidates("relay-a-1-waaaa", departed, [other, original])).toEqual([original]);
-    expect(relaunchCandidates("relay-a-1-waaaa", departed, [other])).toEqual([other]);
-    expect(relaunchCandidates("relay-a-1-waaaa", departed, [file("relay-a-12")])).toEqual([]);
+    expect(relaunchCandidates("relay-a-1-waaaa", departed, [other, original])).toEqual([]);
+    expect(relaunchCandidates("relay-a-1-waaaa", departed, [other])).toEqual([]);
+    expect(relaunchCandidates("relay-a-1-waaaa", departed, [original])).toEqual([]);
   });
 
   test("a renamed document is never a candidate", () => {
@@ -908,17 +908,42 @@ describe("departed files with relay keys", () => {
     expect(resp.notice).toBeUndefined();
   });
 
-  test("a closed second window's key goes to the document's first window, with a notice", async () => {
+  test("a closed -w key is refused, not sent to the base key (it may be a copy, not a window)", async () => {
     const original = await connectWith("fileKey=relay-a-1&fileName=Kit&session=s1&durable=1");
     const second = await connectWith(
       "fileKey=relay-a-1-wq7z0&fileName=Kit&session=s2&durable=0&keyReason=duplicate"
     );
     await drop(second, "relay-a-1-wq7z0");
-    answerOnce(original, "first window");
-    const resp = await leader.getBridge().send("get_node", ["1:1"], "relay-a-1-wq7z0");
-    expect(resp.data).toBe("first window");
-    expect(resp.fileKey).toBe("relay-a-1");
-    expect(resp.notice).toContain("reconnected");
+    let received = false;
+    original.on("message", () => {
+      received = true;
+    });
+    const err = await leader
+      .getBridge()
+      .send("get_node", ["1:1"], "relay-a-1-wq7z0")
+      .catch((e: Error) => e);
+    expect((err as Error).message).toContain('"Kit" (fileKey: relay-a-1-wq7z0) disconnected');
+    expect((err as Error).message).toContain('"Kit" (fileKey: relay-a-1)');
+    expect(received).toBe(false);
+  });
+
+  test("a closed durable key is refused, not sent to a -w key that is still open", async () => {
+    const first = await connectWith("fileKey=relay-a-1&fileName=Kit&session=s1&durable=1");
+    const window = await connectWith(
+      "fileKey=relay-a-1-wq7z0&fileName=Kit&session=s2&durable=0&keyReason=duplicate"
+    );
+    await drop(first, "relay-a-1");
+    let received = false;
+    window.on("message", () => {
+      received = true;
+    });
+    const err = await leader
+      .getBridge()
+      .send("get_node", ["1:1"], "relay-a-1")
+      .catch((e: Error) => e);
+    expect((err as Error).message).toContain('"Kit" (fileKey: relay-a-1) disconnected');
+    expect((err as Error).message).toContain("fileKey: relay-a-1-wq7z0");
+    expect(received).toBe(false);
   });
 
   test("an exact follow-up refuses a closed second window's key, though its document is open", async () => {

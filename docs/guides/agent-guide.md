@@ -35,11 +35,12 @@ Every tip carries a mark:
   whose name matches, and the reply carries a notice saying so. Two kinds of key are never
   guessed at. A `relay-…` key the relay has never seen names a document that is not open, so the
   call is refused and lists the connected files. The key of a file that disconnected in the last
-  hour reaches only the same document under another key, with a notice: a closed window's key
-  (the document's own, or a second window's `-w…` one) reaches another window of that document
-  still open, and a view-only file's key reaches the same file reopened (same name). A document's
-  own `relay-…` key comes back unchanged when you relaunch the plugin, so it just works again.
-  Otherwise the call is refused and names the file to relaunch the plugin in. Only a call's first
+  hour is answered only by that same key coming back: a document's own `relay-…` key, or a
+  second window's `-w…` key, never stands in for the other, because a `-w…` key may belong to a
+  copy of the file rather than another window of it. A view-only file's key reaches the same
+  file reopened (same name), with a notice. A document's own `relay-…` key comes back unchanged
+  when you relaunch the plugin, so it just works again. Otherwise the call is refused, names the
+  file to relaunch the plugin in and lists the connected files. Only a call's first
   request is ever routed this way: a tool that asks several times (assets and a screenshot after
   a tree, a batch of screenshots, a multi-file search) sends the rest only to the file that
   answered first, and refuses them if it closed, so a call never mixes one file's answers with

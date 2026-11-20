@@ -51,9 +51,10 @@ daily friction.
   when the original is closed; a second window of the same file takes a session key and writes
   nothing. Because the name is how a copy is told apart, **renaming a file gives it a new key
   once**, at the next plugin launch. An unknown `relay-…` key is refused with the connected files
-  listed. A file that disconnected is still never answered by another document: its own key
-  works again when it relaunches, and while it is closed only another open window of the same
-  document stands in for it.
+  listed. A file that disconnected is never answered by another document: its own key works
+  again when it relaunches, and while it is closed a call by its key is refused with the
+  connected files listed. A `-w…` session key and the key it extends never stand in for each
+  other, since the suffix may mark a copy rather than a second window.
 - Long reads and `check_layout` no longer slow down when Figma's tab is in the background.
 
 ### Fixed

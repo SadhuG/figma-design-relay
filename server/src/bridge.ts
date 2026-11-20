@@ -172,41 +172,25 @@ export class DepartedFiles {
   }
 }
 
-/** The session suffix a second window of a document adds to its key (`<key>-w<suffix>`). */
-const WINDOW_SUFFIX = /-w[0-9a-z]+$/;
-const WINDOW_ONLY = /^-w[0-9a-z]+$/;
-
 /**
  * The connected files that may answer for a disconnected file's key: the same document, back
- * under another key. Always the same name, and then:
- * - A durable key comes back unchanged when its document relaunches (an exact match, so it never
- *   reaches here). Another key is another document, except a second window of the same document
- *   (`<key>-w…`), which is still open.
- * - A second window's session key (`<key>-w…`) is answered by its document: `<key>`, or another
- *   window `<key>-w…`. These keyed cases return at most one file, `<key>` when it is connected.
+ * under another key.
+ * - A durable key, or a `<key>-w…` session key, is answered only by that exact key reconnecting
+ *   (an exact match, so it never reaches here): nothing else qualifies. The `-w` suffix is given
+ *   to any second plugin session holding the same stored id, which may be a second window of the
+ *   document or a copy of it, so `<key>` and `<key>-w…` never stand in for each other.
  * - Any other key (a view-only file's session key, or an older plugin that reports neither) is
  *   answered by a same-named file that connected after it did. A same-named file that was
  *   already open then (two "Untitled" files) is a different file.
  */
 export function relaunchCandidates<
   T extends { fileKey: string; fileName: string; connectedAt: number },
->(departedKey: string, departed: DepartedFile, connected: T[]): T[] {
-  const named = connected.filter((file) => file.fileName === departed.fileName);
+>(_departedKey: string, departed: DepartedFile, connected: T[]): T[] {
   const keyed = departed.durable === true || departed.keyReason === "duplicate";
-  if (!keyed) return named.filter((file) => file.connectedAt >= departed.connectedAt);
-  const base =
-    departed.keyReason === "duplicate" ? departedKey.replace(WINDOW_SUFFIX, "") : departedKey;
-  const sameDocument = (key: string): boolean =>
-    key === base || (key.startsWith(base) && WINDOW_ONLY.test(key.slice(base.length)));
-  const windows = named.filter(
-    (file) => file.fileKey !== departedKey && sameDocument(file.fileKey)
+  if (keyed) return [];
+  return connected.filter(
+    (file) => file.fileName === departed.fileName && file.connectedAt >= departed.connectedAt
   );
-  // Every window shows the same document, so one answer is as good as another: the document's
-  // own key first, else the first window.
-  return windows
-    .filter((file) => file.fileKey === base)
-    .concat(windows)
-    .slice(0, 1);
 }
 
 export class Bridge {
