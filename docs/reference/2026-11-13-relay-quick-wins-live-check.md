@@ -181,3 +181,19 @@ selected`, Relay `ws://localhost:1996`, Theme `Dark · Figma`, chip `Live on por
   second block read "Relay server v0.12.0" and "\"Old plugin probe\"
   (\"unsaved-oldplugin-probe\"): the plugin is older than 0.12.0 and does not report its version.
   Update the plugin: re-import it from the current build in Figma, then reopen it." PASS.
+
+## Recheck after review round 2 at 0f44d4e, 2026-11-20
+
+- **Candidate:** `feat/relay-quick-wins` at `f493699` (code as of `0f44d4e`: exact routing after a
+  tool's first answer, Code Connect keys from the answering file, settled image retries, blank
+  search key refused). Plugin `code.js` SHA-256 `01716c33…`. Leader on 127.0.0.1:1996
+  (`hold-leader.mjs`); "Figma Design Relay (Dev: quick-wins, port 1996)" launched in the scratch
+  file DS by a GPT-6.2-Sol computer-use agent (key `unsaved-mwojipk7-s1b8yxic`); every call
+  through `call.mjs` as a follower.
+- **`save_screenshots`** of two nodes (`1:10` Button, `1:11`): `succeeded: 2`, both PNGs written
+  (3,789 and 3,370 bytes) in a temporary folder. PASS.
+- **`search_design_system`** with DS's key, query "button": the component set `1:10` labelled
+  with DS's key and name. PASS.
+- **`get_design_context`** on `1:10` (CSS): `isError: false`, 2,468 characters. PASS.
+- A file closing between a tool's first and later requests can't be timed by hand; the exact
+  refusal is covered by the bridge and `/rpc` tests.
