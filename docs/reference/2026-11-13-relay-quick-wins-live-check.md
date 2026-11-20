@@ -168,3 +168,16 @@ selected`, Relay `ws://localhost:1996`, Theme `Dark · Figma`, chip `Live on por
 - **Versions across builds:** the stable plugin (0.11.1) dials only 1994, which belongs to the
   user's own running relay, so the mixed-version case is shown with this 0.12.0 plugin against
   the 0.13.0 relay (release 0.13.0's live check, case 20).
+
+## An older plugin against this relay (0.11.1-style connection), 2026-11-20
+
+- **Why a probe:** the 0.11.1 stable plugin dials only port 1994, which belongs to the user's own
+  running relay with their working files, so it can't be pointed at this candidate without
+  disturbing that work. `server/.smoke/old-plugin-probe.mjs` opens the plugin's WebSocket exactly
+  as the 0.11.1 panel does (`fileKey`, `fileName`, `editorType`, `relayStatus`, no
+  `pluginVersion` or `build`) and holds it open.
+- **Run:** against this relay on 127.0.0.1:1996 (at `f6b463f`), beside the real 0.12.0 Dev plugin
+  in Slides. `list_files` returned both files — the probe with no `pluginVersion` — and the
+  second block read "Relay server v0.12.0" and "\"Old plugin probe\"
+  (\"unsaved-oldplugin-probe\"): the plugin is older than 0.12.0 and does not report its version.
+  Update the plugin: re-import it from the current build in Figma, then reopen it." PASS.
