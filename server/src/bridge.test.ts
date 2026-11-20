@@ -2289,6 +2289,38 @@ describe("requestKey", () => {
     expect(error.indexOf("new requestKey")).toBeGreaterThan(error.indexOf("inspect the file"));
   });
 
+  test("a keyed retry to a disconnected file finds its done job", async () => {
+    const target = await connect("target");
+    const first = nextFrame(target);
+    const p1 = run("1", "k");
+    const request = await first;
+    target.send(JSON.stringify({ type: "run_script", requestId: request.requestId, data: "ok" }));
+    await p1;
+    target.close();
+    while (leader.getBridge().listConnectedFiles().length > 0) await settleLater();
+    const dup = await run("1", "k");
+    expect(dup.error).toBeUndefined();
+    expect(dup.data).toEqual({ duplicate: true, data: "ok" });
+    // A different call with the same key is still refused, from the record alone.
+    const other = await run("2", "k");
+    expect(other.error).toContain("different parameters");
+    // A call without a key still needs the file.
+    await expect(run("1", undefined)).rejects.toThrow("No plugin connected");
+  });
+
+  test("a keyed retry to a disconnected file finds its lost job", async () => {
+    const target = await connect("target");
+    const first = nextFrame(target);
+    const p1 = run("1", "k").catch((e: Error) => e);
+    const request = await first;
+    target.close();
+    await p1;
+    while (leader.getBridge().listConnectedFiles().length > 0) await settleLater();
+    const dup = await run("1", "k");
+    expect(dup.error).toContain("duplicate");
+    expect(dup.error).toContain(`get_job with jobId ${request.requestId}`);
+  });
+
   test("same key with different code is refused", async () => {
     const target = await connect("target");
     const first = nextFrame(target);

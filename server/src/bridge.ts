@@ -960,6 +960,26 @@ export class Bridge {
     timeoutMs?: number
   ): Promise<BridgeResponse> {
     return new Promise((resolveCall, rejectCall) => {
+      // A tracked call that repeats a requestKey is answered from its first job, never re-sent.
+      const requestKey =
+        JOB_TRACKED_TOOLS.has(requestType) && typeof params?.requestKey === "string"
+          ? params.requestKey
+          : undefined;
+      const paramsHash = requestKey === undefined ? "" : canonicalParamsHash(params, nodeIds);
+      // A retry naming the exact file key finds its job even while that file is disconnected (a
+      // lost job's retry usually is): the answer comes from the record, so no socket is needed.
+      if (requestKey !== undefined && fileKey !== undefined) {
+        const known = this.keyedAnswer(requestType, fileKey, requestKey, paramsHash);
+        if (known) {
+          this.activity.start(requestType, origin, {
+            fileKey,
+            fileName: known.job.fileName,
+          })(known.answer.error);
+          resolveCall(known.answer);
+          return;
+        }
+      }
+
       let entry: ConnectionEntry;
       let notice: string | undefined;
       try {
@@ -1003,24 +1023,11 @@ ${notice}`);
       };
       const conn = entry.ws;
 
-      // A tracked call that repeats a requestKey is answered from its first job, never re-sent.
-      const requestKey =
-        JOB_TRACKED_TOOLS.has(requestType) && typeof params?.requestKey === "string"
-          ? params.requestKey
-          : undefined;
-      const paramsHash = requestKey === undefined ? "" : canonicalParamsHash(params, nodeIds);
+      // The same check for a file found by name or as the only one connected.
       if (requestKey !== undefined) {
-        const existing = this.jobs.findByKey(entry.fileKey, requestKey);
-        if (existing && existing.state !== "expired") {
-          if (existing.paramsHash !== paramsHash) {
-            resolveLogged({
-              type: requestType,
-              requestId: existing.jobId,
-              error: `requestKey "${requestKey}" was already used for job ${existing.jobId} with different parameters. Use a new requestKey for a different call, or call get_job with jobId ${existing.jobId}.`,
-            });
-          } else {
-            resolveLogged(duplicateAnswer(requestType, existing));
-          }
+        const known = this.keyedAnswer(requestType, entry.fileKey, requestKey, paramsHash);
+        if (known) {
+          resolveLogged(known.answer);
           return;
         }
       }
@@ -1250,6 +1257,31 @@ ${notice}`);
         }
       });
     });
+  }
+
+  /**
+   * The answer a repeated requestKey gets from the file's newest job with that key: a
+   * duplicate, or a refusal when the parameters differ. Undefined when no unexpired job has it.
+   */
+  private keyedAnswer(
+    requestType: string,
+    fileKey: string,
+    requestKey: string,
+    paramsHash: string
+  ): { job: JobRecord; answer: BridgeResponse } | undefined {
+    const job = this.jobs.findByKey(fileKey, requestKey);
+    if (!job || job.state === "expired") return undefined;
+    if (job.paramsHash !== paramsHash) {
+      return {
+        job,
+        answer: {
+          type: requestType,
+          requestId: job.jobId,
+          error: `requestKey "${requestKey}" was already used for job ${job.jobId} with different parameters. Use a new requestKey for a different call, or call get_job with jobId ${job.jobId}.`,
+        },
+      };
+    }
+    return { job, answer: duplicateAnswer(requestType, job) };
   }
 
   private nextId(): string {
