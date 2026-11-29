@@ -266,19 +266,23 @@ export function reconnectVerdict(key, polls) {
 }
 
 /**
- * The socket-drop probe's verdict from its time-ordered `events`: `{ kind: "state", state }`
- * from get_job, and `{ kind: "poll", keys, connectedAt }` for the job's file `key`. Evidence
- * of a drop must come before the job finished: the file seen dropping, or a `lost` reading.
- * `lost` is recoverable (the job re-attaches), so the job must end `done`. Events after the
- * job finished are ignored.
+ * The socket-drop probe's verdict from its time-ordered `events`, each stamped `at` (when the
+ * harness got it): `{ kind: "state", state }` from get_job, and `{ kind: "poll", keys,
+ * connectedAt }` for the job's file `key`. Evidence of a drop must come before the job
+ * finished: a `lost` reading, or the file seen dropping in a poll answered before
+ * `finishedAt`, the relay's own finish time for the job. A poll answered later may show a
+ * drop after the finish, so it never counts, and without `finishedAt` only `lost` does.
+ * `lost` is recoverable (the job re-attaches), so the job must end `done`.
  */
-export function dropVerdict(key, events) {
+export function dropVerdict(key, events, finishedAt) {
   const dropped = dropWatcher(key);
   const states = [];
   let sawDrop = false;
   for (const event of events) {
     if (event.kind === "poll") {
-      if (dropped(event)) sawDrop = true;
+      // Always fed through, so a connection time is compared with the one before it.
+      const isDrop = dropped(event);
+      if (isDrop && finishedAt !== undefined && event.at < finishedAt) sawDrop = true;
       continue;
     }
     if (states.at(-1) !== event.state) states.push(event.state);

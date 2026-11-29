@@ -352,47 +352,71 @@ describe("reconnectVerdict", () => {
 });
 
 describe("dropVerdict", () => {
-  const poll = (keys: string[] | undefined, connectedAt?: number) => ({
+  // Every event carries `at`, when the harness got it; `finishedAt` is the relay's own time.
+  const poll = (at: number, keys: string[] | undefined, connectedAt?: number) => ({
     kind: "poll" as const,
+    at,
     keys,
     connectedAt,
   });
-  const state = (s: string) => ({ kind: "state" as const, state: s });
+  const state = (at: number, s: string) => ({ kind: "state" as const, at, state: s });
 
-  test("the file dropping while the job runs, then done, passes", () => {
-    const v = dropVerdict("k1", [state("running"), poll(["k1"], 1), poll([]), state("done")]);
+  test("the file dropping before the relay finished the job, then done, passes", () => {
+    const v = dropVerdict(
+      "k1",
+      [state(100, "running"), poll(200, ["k1"], 1), poll(900, []), state(2000, "done")],
+      1500
+    );
     expect(v.ok).toBe(true);
   });
 
-  test("lost, then re-attached, then done passes: lost is recoverable", () => {
-    const v = dropVerdict("k1", [state("running"), state("lost"), state("running"), state("done")]);
-    expect(v.ok).toBe(true);
-  });
-
-  test("a drop seen only after the job was done fails", () => {
-    const v = dropVerdict("k1", [state("running"), poll(["k1"], 1), state("done"), poll([])]);
+  test("a drop after the job finished, seen before get_job said so, is not a pass", () => {
+    // Done at 1500 by the relay's clock; the harness saw the file gone at 1800 and done at 2000.
+    const v = dropVerdict(
+      "k1",
+      [state(100, "running"), poll(200, ["k1"], 1), poll(1800, []), state(2000, "done")],
+      1500
+    );
     expect(v.ok).toBe(false);
     expect(v.reason).toContain("no drop was observed before the job finished");
   });
 
-  test("a failed poll before done is not a drop", () => {
-    const v = dropVerdict("k1", [
-      state("running"),
-      poll(["k1"], 1),
-      poll(undefined),
-      state("done"),
-    ]);
+  test("without the relay's finish time only a lost reading counts", () => {
+    const v = dropVerdict("k1", [state(100, "running"), poll(900, []), state(2000, "done")]);
     expect(v.ok).toBe(false);
     expect(v.reason).toContain("no drop was observed");
   });
 
-  test("a new connection time before done counts as a drop", () => {
-    const v = dropVerdict("k1", [poll(["k1"], 1), poll(["k1"], 4), state("done")]);
+  test("lost, then re-attached, then done passes: lost is recoverable", () => {
+    const v = dropVerdict(
+      "k1",
+      [state(100, "running"), state(400, "lost"), state(900, "running"), state(2000, "done")],
+      1900
+    );
+    expect(v.ok).toBe(true);
+  });
+
+  test("a failed poll before the finish is not a drop", () => {
+    const v = dropVerdict(
+      "k1",
+      [state(100, "running"), poll(200, ["k1"], 1), poll(800, undefined), state(2000, "done")],
+      1500
+    );
+    expect(v.ok).toBe(false);
+    expect(v.reason).toContain("no drop was observed");
+  });
+
+  test("a new connection time before the finish counts as a drop", () => {
+    const v = dropVerdict(
+      "k1",
+      [poll(100, ["k1"], 1), poll(700, ["k1"], 4), state(2000, "done")],
+      1500
+    );
     expect(v.ok).toBe(true);
   });
 
   test("a job that stays lost fails, naming the state", () => {
-    const v = dropVerdict("k1", [state("running"), state("lost")]);
+    const v = dropVerdict("k1", [state(100, "running"), state(500, "lost")]);
     expect(v.ok).toBe(false);
     expect(v.reason).toContain("ended lost");
   });

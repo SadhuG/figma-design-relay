@@ -1109,7 +1109,8 @@ function watchFile(c, key, events) {
         connectedAt = undefined;
       }
       polls.push({ keys, connectedAt });
-      events?.push({ kind: "poll", keys, connectedAt });
+      // Stamped once both answers are in: a drop they show happened no later than this.
+      events?.push({ kind: "poll", at: Date.now(), keys, connectedAt });
       await sleep(250);
     }
     return polls;
@@ -1190,13 +1191,16 @@ const DRIVEN = [
       const key = (await c.job(c.main, job.jobId)).fileKey;
       // One time-ordered log of file polls and job states: the drop must show before the end.
       const events = [];
+      // The relay's own finish time: a poll answered after it can't prove a drop during the job.
+      let doneAt;
       const watch = watchFile(c, key, events);
       const followed = (async () => {
         const deadline = Date.now() + 180_000;
         let lostSince;
         while (Date.now() < deadline) {
-          const { state } = await c.job(c.main, job.jobId);
-          events.push({ kind: "state", state });
+          const { state, finishedAt } = await c.job(c.main, job.jobId);
+          events.push({ kind: "state", at: Date.now(), state });
+          if (state === "done") doneAt = finishedAt;
           if (state === "lost") lostSince ??= Date.now();
           else lostSince = undefined;
           // Finished for good; a lost job gets 90 s to re-attach before it counts as an end.
@@ -1212,7 +1216,7 @@ const DRIVEN = [
       );
       await followed;
       await run;
-      const verdict = dropVerdict(key, events);
+      const verdict = dropVerdict(key, events, doneAt);
       expect(verdict.ok, verdict.reason);
       return `the file dropped while the job ran, and the job went ${verdict.states.join(" → ")}`;
     },
