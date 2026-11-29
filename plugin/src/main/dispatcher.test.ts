@@ -427,6 +427,31 @@ test("a tracked edit past its start deadline never starts, and says nothing chan
   }
 });
 
+test("a script from an older relay (no startBy) gets the panel-based legacy deadline", async () => {
+  const g = globalThis as { __legacyJobRan?: boolean };
+  const { currentPage } = api;
+  api.currentPage = { id: "1:0", selection: [], async loadAsync() {}, children: [] };
+  try {
+    messages.length = 0;
+    await api.ui.onmessage({
+      type: "server-request",
+      payload: {
+        type: "run_script",
+        requestId: "legacy-job",
+        params: { code: "globalThis.__legacyJobRan = true; return 1;" },
+        // A 0.13 relay: no startBy, no deadlineAt, no budget. The panel got it 175 s ago.
+        panelReceivedAt: Date.now() - 175_000,
+      },
+    });
+    const response = messages.find((m) => m.requestId === "legacy-job" && m.type === "run_script");
+    expect(response.error).toContain("Not run");
+    expect(g.__legacyJobRan).toBeUndefined();
+  } finally {
+    delete g.__legacyJobRan;
+    api.currentPage = currentPage;
+  }
+});
+
 test("an edit with its deadline in reach runs", async () => {
   const node = box("4:8");
   messages.length = 0;

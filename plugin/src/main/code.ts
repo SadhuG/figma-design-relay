@@ -2973,14 +2973,17 @@ figma.ui.onmessage = async (message) => {
             })
           ),
         // Neither starts past its deadline, whether it waited in line or arrived late. An
-        // untracked call's is when the relay stops waiting; a tracked job outlives that, so its
-        // own is the relay's 60-minute cap (startBy), and an older relay sends none.
+        // untracked call's is when the relay stops waiting. A tracked job outlives that on a
+        // relay with jobs, so its own is that relay's 60-minute cap (startBy). An older relay
+        // sends no startBy and times the call out like any other, so it gets the same deadline
+        // as an untracked call; the plugin still keeps it as a job (cancel, progress).
         token
           ? {
               tracked: true,
-              ...(typeof request.startBy === "number" && Number.isFinite(request.startBy)
-                ? { deadlineAt: request.startBy }
-                : {}),
+              deadlineAt:
+                typeof request.startBy === "number" && Number.isFinite(request.startBy)
+                  ? request.startBy
+                  : deadlineAt,
             }
           : { deadlineAt }
       );
