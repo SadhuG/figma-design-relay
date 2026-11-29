@@ -1,4 +1,7 @@
 import { describe, expect, test } from "bun:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { composeDesignContext, registerTools } from "./tools.js";
 import type { SerializedNode } from "./codegen/tokens.js";
 import type { BridgeResponse, SendOptions } from "./types.js";
@@ -89,6 +92,39 @@ describe("get_design_context's file lookup", () => {
 
   // The exact screenshot request can fail after the tree arrived: the file closed, or (through
   // a follower) its plugin error arrives as a thrown error. The tree must still come back.
+  // The SVG asset export is a second request too. Its failure costs the assets, not the tree,
+  // and is reported apart from the screenshot.
+  test("an asset export that fails after the tree arrived keeps the tree and the notice", async () => {
+    const previous = process.cwd();
+    const workspace = await mkdtemp(path.join(tmpdir(), "dc-assets-"));
+    process.chdir(workspace);
+    try {
+      const withIcon = { ...tree, children: [{ id: "1:2", name: "icon/search", type: "VECTOR" }] };
+      const tool = designContextTool(async (type, _ids, params) => {
+        if (type === "get_screenshot" && params?.format === "SVG") {
+          throw new Error("Plugin disconnected: Brand Kit (k-brand)");
+        }
+        return {
+          type,
+          requestId: "r",
+          data: type === "get_design_context" ? { context: [withIcon] } : { exports: [] },
+          fileKey: "k-brand",
+          fileName: "Brand Kit",
+          notice,
+        };
+      });
+      const result = await tool({ fileKey: "stale", assetDir: "assets" });
+      expect(result.isError).toBeUndefined();
+      const text = result.content.map((block: { text?: string }) => block.text ?? "").join("\n");
+      expect(text).toContain("## Reference code");
+      expect(text).toContain("Assets unavailable: Plugin disconnected");
+      expect(text).toContain(notice);
+    } finally {
+      process.chdir(previous);
+      await rm(workspace, { recursive: true, force: true });
+    }
+  });
+
   test("a screenshot that fails after the tree arrived keeps the tree and the notice", async () => {
     const tool = designContextTool(async (type) => {
       if (type === "get_screenshot") {

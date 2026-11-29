@@ -541,10 +541,15 @@ export function registerTools(server: McpServer, node: Node, port: number): void
           );
         }
 
-        const assets =
-          assetDir && answered
-            ? await exportAssets(sameFile, findExportableNodes(tree), assetDir)
-            : [];
+        // Like the screenshot below: a failed export costs the assets, never the tree.
+        let assets: AssetRecord[] = [];
+        if (assetDir && answered) {
+          try {
+            assets = await exportAssets(sameFile, findExportableNodes(tree), assetDir);
+          } catch (err) {
+            notes.push(`Assets unavailable: ${err instanceof Error ? err.message : String(err)}.`);
+          }
+        }
 
         // get_screenshot refuses page nodes, so only ask for one when the root is a scene node.
         // A screenshot that fails once the tree has arrived (the file closed, or a plugin error
