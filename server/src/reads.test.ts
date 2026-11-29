@@ -1,0 +1,39 @@
+import { expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { CAPABILITIES } from "../../plugin/src/main/capabilities";
+import { isEditingRequest } from "../../plugin/src/main/undo";
+import { CHANGING_REQUESTS, READ_REQUESTS, isReadRequest } from "./reads.js";
+
+/** Every request type the plugin's dispatcher handles, read from its switch. */
+const pluginRequestTypes = (): string[] => {
+  const source = readFileSync(
+    path.join(import.meta.dir, "..", "..", "plugin", "src", "main", "code.ts"),
+    "utf8"
+  );
+  return [...new Set([...source.matchAll(/case "([a-z_]+)":/g)].map((match) => match[1]))].sort();
+};
+
+// The bridge forgives a wrong fileKey only for a read. A new request type must be classified,
+// or this fails: unclassified, it would be refused a forgiven key, never quietly let through.
+test("every request the plugin handles is classified as a read or a change", () => {
+  const classified = [...READ_REQUESTS, ...CHANGING_REQUESTS].sort();
+  expect(classified).toEqual(pluginRequestTypes());
+});
+
+test("no request type is both a read and a change", () => {
+  for (const type of READ_REQUESTS) expect(CHANGING_REQUESTS.has(type)).toBe(false);
+});
+
+test("nothing the plugin's capability table calls editing is a read", () => {
+  for (const type of Object.keys(CAPABILITIES).filter(isEditingRequest)) {
+    expect(isReadRequest(type)).toBe(false);
+  }
+});
+
+test("selection and viewport changes are not reads", () => {
+  expect(isReadRequest("set_selection")).toBe(false);
+  expect(isReadRequest("scroll_and_zoom_into_view")).toBe(false);
+  expect(isReadRequest("get_node")).toBe(true);
+  expect(isReadRequest("some_future_tool")).toBe(false);
+});

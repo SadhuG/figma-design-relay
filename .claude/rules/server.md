@@ -50,12 +50,16 @@ Adding a tool? Use the `add-mcp-tool` skill — it is a checklist across both pa
   (`pickFigmaFileKey`) and lets the caller pass the key from the file's URL, as
   `add_code_connect_map`'s `figmaFileKey` does.
 - The bridge times out a request after **180 seconds** (`src/bridge.ts`).
-- **The bridge's file lookup forgives unknown keys, not departed ones.** An unknown `fileKey`
-  goes to the only connected file or the one whose name matches (`matchFile`), with a notice. The
-  key of a file that disconnected (`DepartedFiles`: last 64, one hour) sends a **read** only to
-  the one file with the same name and editor connected since, with an "assumed to be the same
-  file relaunched" notice; an **edit** (`src/editing.ts`, kept equal to the plugin's capability
-  table by `editing.test.ts`) or no single match is refused. Every bridge response carries the
+- **The bridge forgives a wrong key for reads only.** `src/reads.ts` is the read allowlist;
+  `reads.test.ts` fails until every request type the plugin's dispatcher handles is in it or in
+  `CHANGING_REQUESTS`, so classify each new tool. Anything not on the allowlist (edits, selection,
+  viewport, `run_script`) needs a fileKey connected right now, or no fileKey with one file open;
+  any other key is refused with the connected files listed. For a read, an unknown `fileKey`
+  goes to the only connected file or the one whose name matches (`matchFile`), with a notice; the
+  key of a file that disconnected (`DepartedFiles`: last 64, one hour) goes only to the one file
+  with the same name and editor connected since, with an "assumed to be the same file
+  relaunched" notice. Tools that write workspace files from a plugin answer
+  (`add_code_connect_map`) send with `exact`. Every bridge response carries the
   `fileKey`/`fileName` that answered, across `/rpc` too. **Only a tool's first request may be
   forgiven.** Every later one goes to the answering key with `{ exact: true }` (`SendOptions`;
   `exact` rides beside the params on `/rpc`, never to the plugin), which refuses rather than

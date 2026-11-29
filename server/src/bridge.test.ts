@@ -645,8 +645,67 @@ describe("forgiving file lookup", () => {
     const message = (err as Error).message;
     expect(message).toContain('"Brand Kit" (fileKey: k-brand) disconnected');
     expect(message).toContain('"Brand Kit" (fileKey: k-brand-2)');
-    expect(message).toContain("pass its fileKey");
+    expect(message).toContain("pass the exact fileKey");
     expect(received).toBe(false);
+  });
+
+  // Forgiveness (a stale, expired or departed key, a name, the only open file) is for reads
+  // alone. Anything that changes the file or the editor needs a key connected right now.
+  describe("only reads are forgiven", () => {
+    async function refusedWithout(socket: WebSocket, send: () => Promise<unknown>) {
+      let received = false;
+      socket.on("message", () => {
+        received = true;
+      });
+      const err = await send().catch((e: Error) => e);
+      expect(received).toBe(false);
+      return (err as Error).message;
+    }
+
+    test("an expired unsaved key with one file open refuses create_frame", async () => {
+      const only = await connectNamed("unsaved-2-2", "Brand Kit", "figma");
+      const message = await refusedWithout(only, () =>
+        leader.getBridge().sendWithParams("create_frame", undefined, {}, "unsaved-1-1")
+      );
+      expect(message).toContain('No file is connected with fileKey "unsaved-1-1"');
+      expect(message).toContain('"Brand Kit" (fileKey: unsaved-2-2)');
+      expect(message).toContain("pass the exact fileKey");
+    });
+
+    for (const type of ["set_selection", "scroll_and_zoom_into_view"]) {
+      test(`${type} through a departed key is refused, even to a likely relaunch`, async () => {
+        const before = await connectNamed("k-brand", "Brand Kit", "figma");
+        await disconnect(before, "k-brand");
+        const after = await connectNamed("k-brand-2", "Brand Kit", "figma");
+        const message = await refusedWithout(after, () =>
+          leader.getBridge().sendWithParams(type, ["1:1"], undefined, "k-brand")
+        );
+        expect(message).toContain('"Brand Kit" (fileKey: k-brand) disconnected');
+      });
+    }
+
+    test("a file's name works for a read", async () => {
+      const only = await connectNamed("k-solo", "Solo File", "figma");
+      answerOnce(only, 1);
+      const resp = await leader.getBridge().send("get_node", ["1:1"], "Solo File");
+      expect(resp.fileKey).toBe("k-solo");
+      expect(resp.notice).toContain("Solo File");
+    });
+
+    test("a file's name is refused for an edit", async () => {
+      const only = await connectNamed("k-solo", "Solo File", "figma");
+      const message = await refusedWithout(only, () =>
+        leader.getBridge().sendWithParams("create_frame", undefined, {}, "Solo File")
+      );
+      expect(message).toContain('No file is connected with fileKey "Solo File"');
+    });
+
+    test("an edit with no fileKey and one file open still goes to that file", async () => {
+      const only = await connectNamed("k-solo", "Solo File", "figma");
+      answerOnce(only, { id: "9:9" });
+      const resp = await leader.getBridge().sendWithParams("create_frame", undefined, {});
+      expect(resp.fileKey).toBe("k-solo");
+    });
   });
 
   test("a read for a departed key never goes to a same-named file in another editor", async () => {

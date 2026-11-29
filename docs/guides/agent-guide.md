@@ -19,13 +19,14 @@ Every tip carries a mark:
 - **File keys are not stable.** An unsaved file is known by a random `unsaved-…` key that changes
   when the plugin reconnects, and a key copied from a figma.com link does not match it. Call
   `list_files` again whenever a key stops working. _still needed_ for keys surviving a restart.
-  _fixed in v0.12.0_ for the common slip: an unknown `fileKey` is routed to the only open file,
-  or to the one whose name matches, and the reply carries a notice saying so. The key of a file
-  that disconnected in the last hour is different. A read may go to the one file with the same
-  name and editor that opened since, assumed to be the same file relaunched, and the notice says
-  so. An edit is never sent on that assumption: it is refused with the connected keys, so pass
-  the one you mean. With no such file the call is refused and names the file to relaunch the
-  plugin in. A call never mixes one file's answers with another's.
+  _fixed in v0.12.0_ for the common slip, **for reads only**: an unknown `fileKey` is routed to
+  the only open file, or to the one whose name matches, and the reply carries a notice saying so.
+  The key of a file that disconnected in the last hour reads from the one file with the same name
+  and editor that opened since, assumed to be the same file relaunched, and the notice says so.
+  Anything that changes the file or the editor (an edit, `run_script`, `set_selection`,
+  `scroll_and_zoom_into_view`, `add_code_connect_map`) is never sent on a guess: pass a `fileKey`
+  that `list_files` shows right now, or leave `fileKey` out when one file is open. A wrong key is
+  refused with the connected files listed. A call never mixes one file's answers with another's.
 - **Use whichever Figma server is connected this session.** The upstream bridge and this relay
   expose most of the same tool names, but not all of them: the relay adds tools the upstream
   server lacks (for example `create_svg`, `import_html_layers` and `search_design_system`

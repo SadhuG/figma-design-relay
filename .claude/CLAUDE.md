@@ -77,7 +77,7 @@ server/src/
   mermaid/      parse.ts (the strict Mermaid subset) + layout.ts (positions) for generate_diagram
   search/       search_design_system across open files: select-files.ts, merge.ts, index.ts (fan-out)
   types.ts      shared types; LOOPBACK_HOST lives here
-  editing.ts    the request types that edit a file, kept equal to the plugin's capability table
+  reads.ts      the read allowlist: the only requests a stale key or a file name may reach
 server/dashboard/ the leader's status page: index.html, render.js (tested), dashboard.js/.css
   agent.ts      cleans the MCP client name that rides on each request to the panel
 server/.smoke/  live harness: probe.mjs (run_script), call.mjs (any tool) — see its README

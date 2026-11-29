@@ -1,0 +1,77 @@
+/**
+ * The request types the bridge may send to a file it only guessed: a stale, expired or departed
+ * fileKey, a file's name, or the only open file. Each reads the document or the account and
+ * changes nothing, in the file or in the editor (selection, viewport, current page).
+ *
+ * Every other request type needs a fileKey connected right now, or no fileKey with exactly one
+ * file open. `reads.test.ts` fails when the plugin handles a request type that is in neither
+ * list, so a new tool must be classified.
+ */
+export const READ_REQUESTS: ReadonlySet<string> = new Set([
+  "get_context_for_code_connect",
+  "get_design_context",
+  "get_document",
+  "get_layout_tree",
+  "get_libraries",
+  "get_metadata",
+  "get_motion_styles",
+  "get_node",
+  "get_node_motion",
+  "get_prototype_connections",
+  "get_screenshot",
+  "get_selection",
+  "get_styles",
+  "get_variable_defs",
+  "search_design_system",
+  "trace_prototype_flow",
+  "whoami",
+]);
+
+/** Request types that change the file or the editor's state: never sent on a guess. */
+export const CHANGING_REQUESTS: ReadonlySet<string> = new Set([
+  "align_to_grid",
+  "apply_animation_style",
+  "apply_manual_keyframe_track",
+  "create_connector",
+  "create_frame",
+  "create_image",
+  "create_page",
+  "create_section",
+  "create_shape",
+  "create_shape_with_text",
+  "create_sticky",
+  "create_svg",
+  "create_text",
+  "delete_nodes",
+  "distribute_horizontally",
+  "distribute_vertically",
+  "duplicate_nodes",
+  "duplicate_with_offset",
+  "fit_to_content",
+  "group_nodes",
+  "import_html_layers",
+  "import_library_asset",
+  "place_below",
+  "place_right_of",
+  "remove_animation_style",
+  "remove_manual_keyframe_track",
+  "render_diagram",
+  "reparent_nodes",
+  "run_script",
+  "scroll_and_zoom_into_view",
+  "set_auto_layout",
+  "set_effects",
+  "set_gradient_fill",
+  "set_node_properties",
+  "set_node_visibility",
+  "set_selection",
+  "set_solid_fill",
+  "set_stroke_properties",
+  "set_text_content",
+  "set_text_properties",
+  "set_timeline_duration",
+  "ungroup_node",
+]);
+
+/** Whether a request type only reads, so a guessed file may answer it. Unknown types do not. */
+export const isReadRequest = (requestType: string): boolean => READ_REQUESTS.has(requestType);
