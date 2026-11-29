@@ -123,9 +123,9 @@ const data = (result: any) => JSON.parse(result.content[0].text);
 test("a second call sends the hash, not bytes, and says reused", async () => {
   await writeFile(path.join(root, "a.png"), "pixels");
   answers = [okAnswer("h1"), okAnswer("h1")];
-  const first = data(await handler({ source: "a.png", fileKey: "f" }));
+  const first = data(await handler({ source: "a.png", fileKey: "relay-a" }));
   expect(first.reused).toBeUndefined();
-  const second = data(await handler({ source: "a.png", fileKey: "f" }));
+  const second = data(await handler({ source: "a.png", fileKey: "relay-a" }));
   expect(second.reused).toBe(true);
   expect(typeof calls[0].params.imageBase64).toBe("string");
   expect(calls[1].params.imageBase64).toBeUndefined();
@@ -678,32 +678,63 @@ describe("the call history", () => {
 });
 
 describe("the checked file is the file that gets the call", () => {
-  test("create_image sends to the resolved key, not the name it was given", async () => {
+  test("targetNodeId with a file's name (not its key) is refused, listing the connected files", async () => {
     files = [
       { fileKey: "relay-a", fileName: "Alpha", pluginVersion: VERSION },
       { fileKey: "relay-b", fileName: "Beta", pluginVersion: "0.14.0" },
     ];
     await writeFile(path.join(root, "a.png"), "pixels");
-    answers = [targetAnswer("h1", "1:9")];
     const result = await handler({ source: "a.png", targetNodeId: "1:9", fileKey: "alpha" });
-    expect(result.isError).toBeUndefined();
-    expect(calls[0].fileKey).toBe("relay-a");
-    // The name lookup is still explained.
-    expect(result.content.map((b: any) => b.text).join("\n")).toContain("relay-a");
+    expect(result.isError).toBe(true);
+    const text = result.content[0].text as string;
+    expect(text).toContain("Nothing was sent");
+    expect(text).toContain("Alpha (relay-a)");
+    expect(text).toContain("Beta (relay-b)");
+    expect(calls).toHaveLength(0);
   });
 
-  test("create_image with no fileKey sends to the one file it checked", async () => {
-    await writeFile(path.join(root, "a.png"), "pixels");
-    answers = [okAnswer("h1")];
-    await handler({ source: "a.png" });
-    expect(calls[0].fileKey).toBe("relay-a");
-  });
-
-  test("run_script with use sends to the resolved key", async () => {
+  test("a mistyped key is never rewritten to the only open file", async () => {
     files = [{ fileKey: "relay-a", fileName: "Alpha", pluginVersion: VERSION }];
-    answers = [() => ({ type: "run_script", requestId: "r", data: { value: 1 } })];
-    await handlers.get("run_script")!({ code: "return 1;", use: ["slug"], fileKey: "Alpha" });
+    await writeFile(path.join(root, "a.png"), "pixels");
+    const result = await handler({ source: "a.png", targetNodeId: "1:9", fileKey: "Alhpa" });
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toContain('"Alhpa"');
+    expect(result.content[0].text).toContain("Alpha (relay-a)");
+    expect(calls).toHaveLength(0);
+    const script = await handlers.get("run_script")!({
+      code: "return 1;",
+      use: ["slug"],
+      fileKey: "Alhpa",
+    });
+    expect(script.isError).toBe(true);
+    expect(calls).toHaveLength(0);
+  });
+
+  test("the exact key is sent as it was given", async () => {
+    files = [{ fileKey: "relay-a", fileName: "Alpha", pluginVersion: VERSION }];
+    await writeFile(path.join(root, "a.png"), "pixels");
+    answers = [targetAnswer("h1", "1:9")];
+    await handler({ source: "a.png", targetNodeId: "1:9", fileKey: "relay-a" });
     expect(calls[0].fileKey).toBe("relay-a");
+  });
+
+  test("an omitted key binds to the one connected file", async () => {
+    await writeFile(path.join(root, "a.png"), "pixels");
+    answers = [okAnswer("h1"), () => ({ type: "run_script", requestId: "r", data: {} })];
+    await handler({ source: "a.png" });
+    await handlers.get("run_script")!({ code: "return 1;", use: ["slug"] });
+    expect(calls.map((c) => c.fileKey)).toEqual(["relay-a", "relay-a"]);
+  });
+
+  test("a plain create_image with a name still goes to the relay's own routing, without a hash", async () => {
+    files = [{ fileKey: "relay-a", fileName: "Alpha", pluginVersion: VERSION }];
+    await writeFile(path.join(root, "a.png"), "pixels");
+    answers = [okAnswer("h1"), okAnswer("h1")];
+    await handler({ source: "a.png" });
+    await handler({ source: "a.png", fileKey: "Alpha" });
+    expect(calls[1].fileKey).toBe("Alpha");
+    expect(calls[1].params.imageHash).toBeUndefined();
+    expect(typeof calls[1].params.imageBase64).toBe("string");
   });
 });
 
@@ -795,17 +826,19 @@ test("a hash cached for a closed file is not sent to the file that replaced it",
   expect(typeof calls[1].params.imageBase64).toBe("string");
 });
 
-test("a name lookup reaches the entry the exact key made", async () => {
+test("a hash goes only to the exact key that made it; a name sends bytes", async () => {
   files = [
     { fileKey: "relay-a", fileName: "Alpha", pluginVersion: VERSION },
     { fileKey: "relay-b", fileName: "Beta", pluginVersion: VERSION },
   ];
   await writeFile(path.join(root, "a.png"), "pixels");
-  answers = [okAnswer("h1"), okAnswer("h1")];
+  answers = [okAnswer("h1"), okAnswer("h1"), okAnswer("h1")];
   await handler({ source: "a.png", fileKey: "relay-a" });
-  const again = data(await handler({ source: "a.png", fileKey: "alpha" }));
+  await handler({ source: "a.png", fileKey: "alpha" });
+  expect(calls[1].params.imageHash).toBeUndefined();
+  const again = data(await handler({ source: "a.png", fileKey: "relay-a" }));
   expect(again.reused).toBe(true);
-  expect(calls[1].params.imageHash).toBe("h1");
+  expect(calls[2].params.imageHash).toBe("h1");
 });
 
 test("with several files and no fileKey nothing is cached", async () => {

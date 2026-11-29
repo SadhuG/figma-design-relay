@@ -65,8 +65,10 @@ export interface RelayTarget {
   leaderVersion?: string;
   /** The listing failed, so nothing is known. */
   error?: string;
-  /** The routing notice when the fileKey matched by name or as the only file (matchFile). */
-  notice?: string;
+  /** The connected files the lookup saw, to list in a refusal. */
+  files?: ConnectedFile[];
+  /** The fileKey the caller supplied; a guarded call needs it to be an exact key. */
+  requested?: string;
 }
 
 /** Whether an import_html_layers tree carries the relay's `relayImages` table (0.15.0 on). */
@@ -135,7 +137,14 @@ export function unsupportedRefusal(target: RelayTarget, feature: RelayFeature): 
     return `Couldn't check that the relay can ${what}: ${target.error}. Nothing was sent. Run list_files to check the connection, then try again.`;
   }
   if (!target.file) {
-    return `Couldn't tell which connected file this call would reach, so the relay can't check that its plugin can ${what}. Nothing was sent. Run list_files, then pass the fileKey of a connected file.`;
+    const listed = (target.files ?? [])
+      .map((f) => `${f.fileName.slice(0, 64)} (${f.fileKey.slice(0, 64)})`)
+      .join(", ");
+    const connected = `Connected files: ${listed || "none"}.`;
+    if (target.requested !== undefined) {
+      return `fileKey ${JSON.stringify(target.requested.slice(0, 64))} is not the exact key of a connected file, and a call that needs the relay to ${what} is never sent to another file in its place. Nothing was sent. ${connected} Pass one of these fileKeys exactly (list_files shows them).`;
+    }
+    return `Couldn't tell which connected file this call would reach, so the relay can't check that its plugin can ${what}. Nothing was sent. ${connected} Run list_files, then pass the fileKey of a connected file.`;
   }
   if (!atLeastVersion(target.leaderVersion, since)) {
     return `The leader relay session (${shown(target.leaderVersion)}) is older than ${since} and can't ${what}, so it would drop that part of the call. Nothing was sent. Restart the other relay session (or the MCP client that started it) so both run the same relay version, then try again.`;

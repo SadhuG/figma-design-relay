@@ -49,7 +49,6 @@ import {
   toolInputSchemas,
 } from "./schema.js";
 import { LOOPBACK_HOST } from "./types.js";
-import { matchFile } from "./bridge.js";
 import type { BridgeResponse, ConnectedFile } from "./types.js";
 import { Follower } from "./follower.js";
 import { searchAcrossFiles } from "./search/index.js";
@@ -490,40 +489,37 @@ export function registerTools(
       if (local) return { files: local, serverVersion: VERSION };
       return new Follower(`http://${LOOPBACK_HOST}:${port}`).listFiles();
     });
-  // The file a call will reach, by the bridge's own rule (an exact key, the only file, or a
-  // unique name match), and the leader's version: what decides which newer parameters it keeps.
+  // The file a guarded call (targetNodeId, use, an image-table import, a hash placement) will
+  // reach, and the leader's version: what decides which newer parameters it keeps. Stricter
+  // than the bridge's forgiving lookup: a supplied fileKey must be a connected file's exact key
+  // (a name or a typo is never rewritten to another file), and an omitted one binds only when
+  // exactly one file is connected.
   const resolveTarget = async (fileKey: string | undefined): Promise<RelayTarget> => {
     try {
       const { files, serverVersion } = await connectedFiles();
-      const matched = fileKey
-        ? matchFile(files, fileKey)
-        : { file: files.length === 1 ? files[0] : undefined };
-      const { file, notice } = matched as { file?: ConnectedFile; notice?: string };
+      const file =
+        fileKey !== undefined
+          ? files.find((f) => f.fileKey === fileKey)
+          : files.length === 1
+            ? files[0]
+            : undefined;
       return {
         ...(file ? { file } : {}),
-        ...(notice ? { notice } : {}),
+        files,
+        ...(fileKey !== undefined ? { requested: fileKey } : {}),
         leaderVersion: serverVersion,
       };
     } catch (err) {
       return { error: err instanceof Error ? err.message : String(err) };
     }
   };
-  // A call checked against a file goes to that file's own key, so a name or an omitted key
-  // can't reach another (older) plugin by the time it is sent; the routing notice it would have
-  // had is added back to the answer.
+  // A checked call goes to the checked file's own key: the supplied key itself, or the one
+  // file's key when none was given.
   // TODO(release 3 merge): a follower should send these through the versioned follower route,
   // so the leader re-checks against the version it expects; the leader's bridge already refuses
   // a too-old socket (socketRefusal).
   const boundKey = (target: RelayTarget, fileKey: string | undefined) =>
     target.file?.fileKey ?? fileKey;
-  const withRoutingNotice = (resp: BridgeResponse, notice: string | undefined): BridgeResponse =>
-    !notice
-      ? resp
-      : {
-          ...resp,
-          notice: resp.notice ? `${notice}\n\n${resp.notice}` : notice,
-          ...(resp.error ? { error: `${resp.error}\n\n${notice}` } : {}),
-        };
   const refusal = (text: string): ToolResult => ({
     content: [{ type: "text", text }],
     isError: true,
@@ -1035,20 +1031,17 @@ export function registerTools(
         // Hashes only where both ends know them; anywhere else every call sends bytes.
         const scope = supportsFeature(target, "imageHash") ? target.file?.fileKey : undefined;
         return await renderResponse(async () =>
-          withRoutingNotice(
-            refuseStrayRectangle(
+          refuseStrayRectangle(
+            params as Record<string, unknown>,
+            await sendImage(
+              node,
+              { cache: imageCache, uploads: imageUploads },
+              image,
+              scope,
+              boundKey(target, fileKey),
               params as Record<string, unknown>,
-              await sendImage(
-                node,
-                { cache: imageCache, uploads: imageUploads },
-                image,
-                scope,
-                boundKey(target, fileKey),
-                params as Record<string, unknown>,
-                { downscale: downscale !== false, runner }
-              )
-            ),
-            target.notice
+              { downscale: downscale !== false, runner }
+            )
           )
         );
       } catch (err) {
@@ -1193,14 +1186,11 @@ export function registerTools(
           if (refused) return refusal(refused);
         }
         return await renderResponse(async () =>
-          withRoutingNotice(
-            await node.sendWithParams(
-              "import_html_layers",
-              undefined,
-              { ...params, layers, ...(relayReport ? { relayReport } : {}), ...callHash },
-              target ? boundKey(target, fileKey) : fileKey
-            ),
-            target?.notice
+          node.sendWithParams(
+            "import_html_layers",
+            undefined,
+            { ...params, layers, ...(relayReport ? { relayReport } : {}), ...callHash },
+            target ? boundKey(target, fileKey) : fileKey
           )
         );
       } catch (err) {
@@ -1501,14 +1491,11 @@ export function registerTools(
         if (refused) return refusal(refused);
       }
       return renderResponse(async () =>
-        withRoutingNotice(
-          await node.sendWithParams(
-            "run_script",
-            undefined,
-            { code, fonts, fontsOptional, use, requestKey },
-            target ? boundKey(target, fileKey) : fileKey
-          ),
-          target?.notice
+        node.sendWithParams(
+          "run_script",
+          undefined,
+          { code, fonts, fontsOptional, use, requestKey },
+          target ? boundKey(target, fileKey) : fileKey
         )
       );
     }

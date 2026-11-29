@@ -101,7 +101,10 @@ lost?, version }`, never params, results or error text — to `~/.figma-design-r
   `code: "image-missing"` (on the response, carried over `/rpc` and onto a follower's thrown
   error) or a validation refusal, never on error text (a routing notice can name a file
   "image-missing") and never after a timeout or disconnect. A routing notice keeps the
-  error's kind and code. A checked call goes to the checked file's own key (`boundKey`), and
+  error's kind and code. Guarded calls skip the bridge's forgiving lookup: a supplied fileKey
+  must be a connected file's exact key (a name or typo is refused with the files listed, never
+  rewritten), and an omitted one binds only when exactly one file is connected; a hash goes
+  only to an exact key. A checked call goes to the checked file's own key (`boundKey`), and
   the bridge refuses it again on the socket itself when that plugin is too old
   (`socketRefusal`, a `validation` rejection before dispatch).
   - **"Lost (last 30 min)" on the dashboard** is the number of jobs the relay still holds in the
