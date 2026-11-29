@@ -187,4 +187,78 @@ describe("searchAcrossFiles", () => {
     const result = await searchAcrossFiles(io, { query: "button", fileKey: "k-co" });
     expect(result.notice).toBeUndefined();
   });
+
+  describe("a keyed retry to one file answers from its stored job first", () => {
+    const hit = { id: "1:2", name: "Button", kind: "component", key: "abc", score: 10 };
+    /** No file connected; `stored` is what get_job finds for the key. */
+    const disconnected = (stored: unknown) => {
+      const { io, sent } = stub([], async () => ok(empty));
+      const lookups: Array<[string, string]> = [];
+      io.lookup = async (fileKey, requestKey) => {
+        lookups.push([fileKey, requestKey]);
+        return stored;
+      };
+      return { io, sent, lookups };
+    };
+
+    test("a done job's hits come back marked duplicate while the file is disconnected", async () => {
+      const { io, sent, lookups } = disconnected({
+        jobId: "j1",
+        state: "done",
+        fileName: "Acme Design System",
+        data: { results: [hit], searched: empty.searched },
+      });
+      const result = await searchAcrossFiles(io, {
+        query: "button",
+        fileKey: "k-sys",
+        requestKey: "k",
+      });
+      expect(lookups).toEqual([["k-sys", "k"]]);
+      expect(sent).toEqual([]);
+      expect(result.duplicate).toBe(true);
+      expect(result.results.map((each) => each.name)).toEqual(["Button"]);
+      expect(result.files.searched).toEqual([
+        { fileKey: "k-sys", fileName: "Acme Design System", duplicate: true },
+      ]);
+    });
+
+    test("a job still running is named, marked duplicate", async () => {
+      const { io } = disconnected({ jobId: "j2", state: "stalled", fileName: "Acme" });
+      const result = await searchAcrossFiles(io, {
+        query: "button",
+        fileKey: "k-sys",
+        requestKey: "k",
+      });
+      expect(result.jobs).toEqual([
+        { fileKey: "k-sys", fileName: "Acme", jobId: "j2", state: "running", duplicate: true },
+      ]);
+    });
+
+    test("a lost job says searching again is safe with a new key", async () => {
+      const { io } = disconnected({
+        jobId: "j3",
+        state: "lost",
+        fileName: "Acme",
+        reason: "Plugin disconnected",
+      });
+      await expect(
+        searchAcrossFiles(io, { query: "button", fileKey: "k-sys", requestKey: "k" })
+      ).rejects.toThrow(/Plugin disconnected.*j3.*new requestKey/);
+    });
+
+    test("no stored job falls back to the live search", async () => {
+      const { io, sent } = disconnected({ state: "none", requestKey: "k" });
+      io.listFiles = async () => [system];
+      await searchAcrossFiles(io, { query: "button", fileKey: "k-sys", requestKey: "k" });
+      expect(sent.map((s) => s.fileKey)).toEqual(["k-sys"]);
+    });
+
+    test("without a requestKey or a fileKey nothing is looked up", async () => {
+      const { io, lookups } = disconnected({ state: "done" });
+      io.listFiles = async () => [system];
+      await searchAcrossFiles(io, { query: "button", fileKey: "k-sys" });
+      await searchAcrossFiles(io, { query: "button", requestKey: "k" });
+      expect(lookups).toEqual([]);
+    });
+  });
 });

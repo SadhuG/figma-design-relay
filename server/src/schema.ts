@@ -1629,6 +1629,14 @@ export const toolInputSchemas = {
       .describe(
         "With jobId: wait up to this many milliseconds (at most 60000) for the job to finish. Default 0 answers at once."
       ),
+    requestKey: z
+      .string()
+      .min(1)
+      .max(128)
+      .optional()
+      .describe(
+        "Instead of jobId, with fileKey: find the job that file's call with this requestKey started, also while the file is disconnected. state `none` means no such job is on record."
+      ),
     fileKey: fileKeyField,
   }),
 } as const;

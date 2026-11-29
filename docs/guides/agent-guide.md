@@ -216,7 +216,10 @@ A call that can outlive one MCP call (`run_script`, `import_html_layers`, `gener
   `get_job`. A job ends as `done`, `failed`, `cancelled` or `lost`; `expired` is only the
   30-minute tombstone of a finished job, not an ending. `search_design_system` answers a normal
   result instead: each file still searching is listed under `jobs` with its jobId (even when it
-  is the only file), and `get_job` with that jobId has its hits.
+  is the only file), and `get_job` with that jobId has its hits. A search re-sent with the
+  same `requestKey` and a `fileKey` answers from the stored result even if that file has
+  disconnected; re-sent across several files, a file that disconnected since has its result in
+  `get_job` with the `requestKey` and that `fileKey`.
 - **Ceilings.** A job that never reports progress fails at 15 minutes and the relay sends a
   cancel. Progress extends that, up to 60 minutes. `stalled` means no progress for 2 minutes.
   The 60 minutes count from when the call was sent, queue time included: a job still queued

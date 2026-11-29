@@ -2322,6 +2322,24 @@ describe("requestKey", () => {
     expect(dup.error).toContain(`get_job with jobId ${request.requestId}`);
   });
 
+  test("get_job finds a file's job by requestKey, also while the file is disconnected", async () => {
+    const target = await connect("target");
+    const first = nextFrame(target);
+    const p1 = run("1", "k");
+    const request = await first;
+    target.send(JSON.stringify({ type: "run_script", requestId: request.requestId, data: "ok" }));
+    await p1;
+    target.close();
+    while (leader.getBridge().listConnectedFiles().length > 0) await settleLater();
+    const bridge = leader.getBridge();
+    const found = await bridge.handleLocal("get_job", { requestKey: "k" }, "target");
+    expect(found.data).toMatchObject({ jobId: request.requestId, state: "done", data: "ok" });
+    const none = await bridge.handleLocal("get_job", { requestKey: "nope" }, "target");
+    expect(none.data).toMatchObject({ state: "none", requestKey: "nope" });
+    const noFile = await bridge.handleLocal("get_job", { requestKey: "k" });
+    expect(noFile.error).toContain("fileKey");
+  });
+
   test("same key with different code is refused", async () => {
     const target = await connect("target");
     const first = nextFrame(target);

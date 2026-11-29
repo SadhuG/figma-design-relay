@@ -694,6 +694,11 @@ describe("get_job input", () => {
     expect(toolInputSchemas.get_job.safeParse({ waitMs: 60_000 }).success).toBe(true);
     expect(toolInputSchemas.get_job.safeParse({ waitMs: -1 }).success).toBe(false);
   });
+  test("requestKey survives the follower hop", () => {
+    const v = validateRpc("get_job", undefined, { requestKey: "k" });
+    expect(v.error).toBeNull();
+    expect(v.params).toMatchObject({ requestKey: "k" });
+  });
 });
 
 describe("requestKey", () => {

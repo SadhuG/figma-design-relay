@@ -801,7 +801,41 @@ export class Bridge {
       return { type: tool, requestId, data: this.listConnectedFiles() };
     }
     if (tool === "cancel_job") return this.cancelJob(params?.jobId);
-    const jobId = typeof params?.jobId === "string" && params.jobId ? params.jobId : undefined;
+    let jobId = typeof params?.jobId === "string" && params.jobId ? params.jobId : undefined;
+    const requestKey =
+      typeof params?.requestKey === "string" && params.requestKey ? params.requestKey : undefined;
+    // By requestKey: the file's newest job a call with that key started (a retry's way back to
+    // its job when it has no jobId); the file need not be connected.
+    if (jobId === undefined && requestKey !== undefined) {
+      if (!fileKey) {
+        return {
+          type: tool,
+          requestId,
+          error:
+            "get_job with requestKey needs the fileKey the call went to: keys are per file. Pass fileKey (list_files shows the open files).",
+        };
+      }
+      let key: string | undefined;
+      try {
+        key = this.jobsFileKey(fileKey).key;
+      } catch (err) {
+        return { type: tool, requestId, error: (err as Error).message };
+      }
+      const found = key === undefined ? undefined : this.jobs.findByKey(key, requestKey);
+      if (!found || found.state === "expired") {
+        return {
+          type: tool,
+          requestId,
+          data: {
+            state: "none",
+            requestKey,
+            message:
+              "No unexpired job in this file has this requestKey: the call never reached this relay, or its record expired (30 minutes after it finished).",
+          },
+        };
+      }
+      jobId = found.jobId;
+    }
     if (jobId === undefined) {
       try {
         const { key, notice } = this.jobsFileKey(fileKey);
