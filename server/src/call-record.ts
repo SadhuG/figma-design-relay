@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallFinish, FinishHow } from "./activity.js";
 import { classifyError, type ErrorKind } from "./history.js";
 import type { Node } from "./node.js";
@@ -70,16 +70,27 @@ const resultText = (result: ToolResultLike): string =>
 /**
  * The SDK checks a call's arguments against the tool's schema before any handler runs, so a
  * refusal there (create_image {}) never reaches the wrapped handler. Its `validateToolInput`
- * step is wrapped on this server instance so that refusal is recorded once too. (The SDK's
- * own method: call-record.test.ts drives a real SDK server, so an SDK update that renames it
- * fails there.)
+ * step is wrapped on this server instance so that refusal is recorded once too. It is the SDK's
+ * own method: call-record.test.ts checks it exists and drives a real SDK server, so an SDK
+ * update that renames it fails there, and a real server without it logs once. Returns whether
+ * the hook is in place.
  */
-function recordSchemaRefusals(server: McpServer, node: Pick<Node, "startCall">): void {
+export function hookSchemaRefusals(server: McpServer, node: Pick<Node, "startCall">): boolean {
   const sdk = server as unknown as {
     validateToolInput?: (tool: unknown, args: unknown, toolName: string) => Promise<unknown>;
   };
   const validate = sdk.validateToolInput;
-  if (typeof validate !== "function") return;
+  if (typeof validate !== "function") {
+    // A real SDK server without the step: say so once, at startup, rather than quietly
+    // recording nothing. (Test fakes are plain objects and stay quiet.)
+    if (server instanceof McpServer && !warnedMissingHook) {
+      warnedMissingHook = true;
+      console.error(
+        "Call history: the MCP SDK has no validateToolInput step, so tool calls its schema refuses are not recorded. Check call-record.ts against the installed SDK."
+      );
+    }
+    return false;
+  }
   sdk.validateToolInput = async (tool, args, toolName) => {
     try {
       return await validate.call(server, tool, args, toolName);
@@ -91,14 +102,18 @@ function recordSchemaRefusals(server: McpServer, node: Pick<Node, "startCall">):
       throw err;
     }
   };
+  return true;
 }
+
+/** Set once the missing-hook warning has been printed, so a process says it only once. */
+let warnedMissingHook = false;
 
 /**
  * The server as the tools register on it: each handler runs in its own call scope, and a call
  * that ends in an error without any recorded send is recorded once, with a local error kind.
  */
 export function recordingServer(server: McpServer, node: Pick<Node, "startCall">): McpServer {
-  recordSchemaRefusals(server, node);
+  hookSchemaRefusals(server, node);
   const wrapped = Object.create(server) as McpServer;
   const register = server.tool.bind(server) as (...args: unknown[]) => unknown;
   (wrapped as { tool: unknown }).tool = (name: string, ...rest: unknown[]) => {

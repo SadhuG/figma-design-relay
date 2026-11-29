@@ -1,4 +1,5 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
+import { hookSchemaRefusals } from "./call-record.js";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -50,6 +51,25 @@ afterEach(async () => {
   await server.close();
   process.chdir(previousCwd);
   await rm(root, { recursive: true, force: true });
+});
+
+test("the SDK still has the validation step the history hooks into", () => {
+  // If an SDK update renames it, schema refusals would silently stop being recorded.
+  expect(typeof (McpServer.prototype as any).validateToolInput).toBe("function");
+});
+
+test("a real SDK server without the hook is reported once, not silently skipped", () => {
+  const errors = spyOn(console, "error").mockImplementation(() => {});
+  try {
+    const bare = new McpServer({ name: "bare", version: "0.0.0" });
+    (bare as any).validateToolInput = undefined;
+    expect(hookSchemaRefusals(bare, { startCall: () => undefined })).toBe(false);
+    expect(hookSchemaRefusals(bare, { startCall: () => undefined })).toBe(false);
+    const said = errors.mock.calls.map((args) => String(args[0]));
+    expect(said.filter((line) => line.includes("validateToolInput"))).toHaveLength(1);
+  } finally {
+    errors.mockRestore();
+  }
 });
 
 test("a call the SDK's schema refuses is recorded once, as a validation failure", async () => {
