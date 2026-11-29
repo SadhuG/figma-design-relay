@@ -707,6 +707,49 @@ describe("the checked file is the file that gets the call", () => {
   });
 });
 
+describe("a guarded call whose target file is unknown is refused, not sent", () => {
+  test("targetNodeId with no file connected", async () => {
+    files = [];
+    await writeFile(path.join(root, "a.png"), "pixels");
+    const result = await handler({ source: "a.png", targetNodeId: "1:9" });
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toContain("Nothing was sent");
+    expect(result.content[0].text).toContain("list_files");
+    expect(calls).toHaveLength(0);
+  });
+
+  test("use with two files and no fileKey", async () => {
+    files = [
+      { fileKey: "relay-a", fileName: "Alpha", pluginVersion: VERSION },
+      { fileKey: "relay-b", fileName: "Beta", pluginVersion: VERSION },
+    ];
+    const result = await handlers.get("run_script")!({ code: "return 1;", use: ["slug"] });
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toContain("fileKey");
+    expect(calls).toHaveLength(0);
+  });
+
+  test("a fileKey that matches no connected file", async () => {
+    await writeFile(path.join(root, "a.png"), "pixels");
+    files = [
+      { fileKey: "relay-a", fileName: "Alpha", pluginVersion: VERSION },
+      { fileKey: "relay-b", fileName: "Beta", pluginVersion: VERSION },
+    ];
+    const result = await handler({ source: "a.png", targetNodeId: "1:9", fileKey: "Gamma" });
+    expect(result.isError).toBe(true);
+    expect(calls).toHaveLength(0);
+  });
+
+  test("a plain create_image with no known file still goes to the relay's own routing", async () => {
+    files = [];
+    await writeFile(path.join(root, "a.png"), "pixels");
+    answers = [okAnswer("h1")];
+    await handler({ source: "a.png" });
+    expect(calls).toHaveLength(1);
+    expect(typeof calls[0].params.imageBase64).toBe("string");
+  });
+});
+
 describe("run_script use", () => {
   test("a plugin older than 0.15.0 is refused before the script is sent", async () => {
     files = [{ fileKey: "relay-a", fileName: "A", pluginVersion: "0.14.0" }];

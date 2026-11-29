@@ -111,8 +111,8 @@ export function supportsFeature(target: RelayTarget, feature: RelayFeature): boo
 
 /**
  * The refusal for a call that needs `feature` but would reach a leader or plugin without it, so
- * nothing is sent; undefined when it is safe to send. A call that matches no single file is left
- * to the relay's own routing refusal.
+ * nothing is sent; undefined when it is safe to send. A call that matches no single connected
+ * file is refused too: with no file checked, nothing says its plugin keeps the parameter.
  */
 export function unsupportedRefusal(target: RelayTarget, feature: RelayFeature): string | undefined {
   const { since, what } = RELAY_FEATURES[feature];
@@ -121,7 +121,9 @@ export function unsupportedRefusal(target: RelayTarget, feature: RelayFeature): 
   if (target.error !== undefined) {
     return `Couldn't check that the relay can ${what}: ${target.error}. Nothing was sent. Run list_files to check the connection, then try again.`;
   }
-  if (!target.file) return undefined;
+  if (!target.file) {
+    return `Couldn't tell which connected file this call would reach, so the relay can't check that its plugin can ${what}. Nothing was sent. Run list_files, then pass the fileKey of a connected file.`;
+  }
   if (!atLeastVersion(target.leaderVersion, since)) {
     return `The leader relay session (${shown(target.leaderVersion)}) is older than ${since} and can't ${what}, so it would drop that part of the call. Nothing was sent. Restart the other relay session (or the MCP client that started it) so both run the same relay version, then try again.`;
   }

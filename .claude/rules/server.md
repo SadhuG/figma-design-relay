@@ -89,7 +89,9 @@ lost?, version }`, never params, results or error text — to `~/.figma-design-r
   `RELAY_FEATURES`). An older plugin ignores `create_image.targetNodeId` (it makes a
   rectangle) and an older leader strips it and `run_script.use` in validation, so the handler
   reads the target file's `pluginVersion` and the leader's `serverVersion` (`list_files`) and
-  refuses with what to relaunch or restart; a plugin or leader too old for image hashes just
+  refuses with what to relaunch or restart. A guarded call whose file can't be resolved (no
+  file, several and no fileKey, a key matching none) or whose leader reports no version is
+  refused too, never sent on hope; a plugin or leader too old for image hashes just
   gets bytes. The leader's `/rpc` answers carry `errorKind` for the errors it made itself, and
   the follower tags its thrown errors with it (`validation` for a 400, `timeout` or
   `not-connected` when the leader can't be reached), so a caller can tell an unknown outcome
