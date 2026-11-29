@@ -490,7 +490,8 @@ test("import_html_layers through a follower: images, report and text arrive; a r
   const leader = new Leader(0);
   await leader.start();
   const port = leader.address()!.port;
-  const plugin = new WebSocket(`ws://127.0.0.1:${port}/ws?fileKey=html`);
+  // A current plugin: the image table is refused on a socket older than 0.15.0.
+  const plugin = new WebSocket(`ws://127.0.0.1:${port}/ws?fileKey=html&pluginVersion=${VERSION}`);
   await new Promise<void>((resolve, reject) => {
     plugin.once("open", resolve);
     plugin.once("error", reject);

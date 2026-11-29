@@ -50,6 +50,10 @@ export const RELAY_FEATURES = {
   targetNodeId: { since: "0.15.0", what: "fill an existing layer (create_image targetNodeId)" },
   imageHash: { since: "0.15.0", what: "reuse an uploaded image" },
   scriptUse: { since: "0.15.0", what: "load script helpers (run_script use)" },
+  htmlImageTable: {
+    since: "0.15.0",
+    what: "place import_html_layers' images (the relay sends each image once, in a table an older plugin doesn't read, so its images would be dropped)",
+  },
 } as const;
 
 export type RelayFeature = keyof typeof RELAY_FEATURES;
@@ -65,6 +69,12 @@ export interface RelayTarget {
   notice?: string;
 }
 
+/** Whether an import_html_layers tree carries the relay's `relayImages` table (0.15.0 on). */
+export function hasImageTable(layers: unknown): boolean {
+  const table = (layers as { relayImages?: unknown } | null | undefined)?.relayImages;
+  return !!table && typeof table === "object" && Object.keys(table).length > 0;
+}
+
 /** The newer parameter a plugin call carries that an older plugin would drop, if any. */
 export function requiredFeature(
   requestType: string,
@@ -76,6 +86,9 @@ export function requiredFeature(
   }
   if (requestType === "run_script" && Array.isArray(params?.use) && params.use.length > 0) {
     return "scriptUse";
+  }
+  if (requestType === "import_html_layers" && hasImageTable(params?.layers)) {
+    return "htmlImageTable";
   }
   return undefined;
 }

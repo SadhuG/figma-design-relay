@@ -16,6 +16,7 @@ import {
 } from "./html-images.js";
 import { readImageSize } from "./image-size.js";
 import { loadHtmlImport, registerTools } from "./tools.js";
+import { VERSION } from "./version.js";
 
 let root: string;
 let outside: string;
@@ -60,6 +61,11 @@ const dataUrl = (bytes: Uint8Array | string, mime = "image/png") =>
 const b64 = (text: string | Uint8Array) => Buffer.from(text).toString("base64");
 
 const imageFill = (url: string) => ({ type: "IMAGE", url, scaleMode: "FILL", imageHash: null });
+/** A relay whose one file runs this release's plugin (the image table needs 0.15.0). */
+const currentRelay = async () => ({
+  files: [{ fileKey: "relay-a", fileName: "A", pluginVersion: VERSION }],
+  serverVersion: VERSION,
+});
 const solid = { type: "SOLID", color: { r: 1, g: 0, b: 0 } };
 
 /** A root frame whose single child carries `fills`. */
@@ -484,6 +490,7 @@ test("import_html_layers sends loaded image bytes, not urls", async () => {
       0,
       {
         imageRunner: runner,
+        listFiles: currentRelay,
         fetchImage: async () => {
           throw new Error("offline");
         },
@@ -506,6 +513,104 @@ test("import_html_layers sends loaded image bytes, not urls", async () => {
   } finally {
     process.chdir(previousCwd);
   }
+});
+
+describe("an import with an image table and the plugin's version", () => {
+  /** Registers import_html_layers against a fake relay whose one file runs `pluginVersion`. */
+  const importWith = (pluginVersion: string | undefined) => {
+    let handler: ((args: any) => Promise<any>) | undefined;
+    const sent: Array<{ params: Record<string, unknown>; fileKey?: string }> = [];
+    registerTools(
+      {
+        tool(name: string, ...args: any[]) {
+          if (name === "import_html_layers") handler = args.at(-1);
+        },
+      } as any,
+      {
+        async sendWithParams(
+          _type: string,
+          _ids: unknown,
+          params: Record<string, unknown>,
+          fileKey?: string
+        ) {
+          sent.push({ params, fileKey });
+          return { type: "import_html_layers", requestId: "r", data: { layerCount: 2 } };
+        },
+      } as any,
+      0,
+      {
+        imageRunner: runner,
+        listFiles: async () => ({
+          files: [
+            { fileKey: "relay-a", fileName: "A", ...(pluginVersion ? { pluginVersion } : {}) },
+          ],
+          serverVersion: VERSION,
+        }),
+      }
+    );
+    return { handler: () => handler!, sent };
+  };
+
+  const writeLayers = async (fills: unknown[]) => {
+    await writeFile(path.join(root, "layers.json"), JSON.stringify(tree(...fills)));
+  };
+
+  test("a plugin older than 0.15.0 is refused before the import is sent", async () => {
+    const previousCwd = process.cwd();
+    process.chdir(root);
+    try {
+      await writeLayers([imageFill(dataUrl("pixels"))]);
+      const { handler, sent } = importWith("0.14.0");
+      const result = await handler()({ source: "layers.json" });
+      expect(result.isError).toBe(true);
+      expect(result.content[0].text).toContain("0.14.0");
+      expect(result.content[0].text).toContain("Nothing was sent");
+      expect(result.content[0].text).toMatch(/[Rr]elaunch/);
+      expect(sent).toHaveLength(0);
+    } finally {
+      process.chdir(previousCwd);
+    }
+  });
+
+  test("a plugin that reports no version is refused too", async () => {
+    const previousCwd = process.cwd();
+    process.chdir(root);
+    try {
+      await writeLayers([imageFill(dataUrl("pixels"))]);
+      const { handler, sent } = importWith(undefined);
+      expect((await handler()({ source: "layers.json" })).isError).toBe(true);
+      expect(sent).toHaveLength(0);
+    } finally {
+      process.chdir(previousCwd);
+    }
+  });
+
+  test("an import with no images still goes to an older plugin", async () => {
+    const previousCwd = process.cwd();
+    process.chdir(root);
+    try {
+      await writeLayers([solid]);
+      const { handler, sent } = importWith("0.14.0");
+      expect((await handler()({ source: "layers.json" })).isError).toBeUndefined();
+      expect(sent).toHaveLength(1);
+    } finally {
+      process.chdir(previousCwd);
+    }
+  });
+
+  test("a current plugin gets the table, sent to the file that was checked", async () => {
+    const previousCwd = process.cwd();
+    process.chdir(root);
+    try {
+      await writeLayers([imageFill(dataUrl("pixels"))]);
+      const { handler, sent } = importWith(VERSION);
+      expect((await handler()({ source: "layers.json" })).isError).toBeUndefined();
+      expect((sent[0].params.layers as any).relayImages).toEqual({ i0: b64("pixels") });
+      expect(sent[0].fileKey).toBe("relay-a");
+    } finally {
+      process.chdir(previousCwd);
+    }
+  });
 });
 
 describe("formats Figma won't take", () => {
@@ -656,6 +761,7 @@ test("the call's dedupe hash comes from the agent's params and the file, not the
       1994,
       {
         imageRunner: runner,
+        listFiles: currentRelay,
         fetchImage: async () => {
           if (!online) throw new Error("offline");
           return Buffer.from("remote");

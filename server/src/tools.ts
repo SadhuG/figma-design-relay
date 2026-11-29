@@ -122,6 +122,7 @@ import {
 } from "./fields.js";
 import { VERSION } from "./version.js";
 import {
+  hasImageTable,
   supportsFeature,
   unsupportedRefusal,
   versionSummary,
@@ -1183,12 +1184,23 @@ export function registerTools(
         // The plugin merges the relay's half into its result, so the direct answer and a
         // tracked job's later answer (get_job) carry the same report.
         const relayReport = buildRelayReport(images, { relaySerializer, port });
-        return await renderResponse(() =>
-          node.sendWithParams(
-            "import_html_layers",
-            undefined,
-            { ...params, layers, ...(relayReport ? { relayReport } : {}), ...callHash },
-            fileKey
+        // Loaded images travel once each, in a table an older plugin doesn't read (it would
+        // drop every image): check the target, and send to the file that was checked.
+        let target: RelayTarget | undefined;
+        if (hasImageTable(layers)) {
+          target = await resolveTarget(fileKey);
+          const refused = unsupportedRefusal(target, "htmlImageTable");
+          if (refused) return refusal(refused);
+        }
+        return await renderResponse(async () =>
+          withRoutingNotice(
+            await node.sendWithParams(
+              "import_html_layers",
+              undefined,
+              { ...params, layers, ...(relayReport ? { relayReport } : {}), ...callHash },
+              target ? boundKey(target, fileKey) : fileKey
+            ),
+            target?.notice
           )
         );
       } catch (err) {

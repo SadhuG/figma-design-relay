@@ -95,6 +95,7 @@ describe("newer parameters are checked against the socket that would get them", 
     ["create_image", { targetNodeId: "1:2", imageBase64: "AA==" }],
     ["create_image", { imageHash: "h1" }],
     ["run_script", { code: "1", use: ["slug"] }],
+    ["import_html_layers", { layers: { type: "FRAME", relayImages: { i0: "AA==" } } }],
   ])("%s %j is refused before dispatch by a plugin older than 0.15.0", async (tool, params) => {
     const seen = await connectVersion("old", "0.14.0");
     const err = await leader
@@ -2375,7 +2376,8 @@ describe("requestKey", () => {
         );
 
     test("decides duplicates in place of the params, and never reaches the plugin", async () => {
-      const target = await connect("target");
+      // A current plugin: an image table is refused on a socket older than 0.15.0.
+      const target = await connect(`target&pluginVersion=${VERSION}`);
       const first = nextFrame(target);
       const p1 = importCall({ type: "FRAME", relayImages: { i0: "AA==" } }, HASH_A);
       const request = await first;
