@@ -57,20 +57,24 @@ Adding a tool? Use the `add-mcp-tool` skill — it is a checklist across both pa
   (`pickFigmaFileKey`) and lets the caller pass the key from the file's URL, as
   `add_code_connect_map`'s `figmaFileKey` does.
 - The bridge times out a request after **180 seconds** (`src/bridge.ts`).
-- **The bridge's file lookup forgives unknown keys, not departed or `relay-` ones.** An unknown
-  `fileKey` goes to the only connected file or the one whose name matches (`matchFile`), with a
-  notice, except an unknown `relay-…` key, which is refused with the connected files listed. The
-  key of a file that disconnected (`DepartedFiles`: last 64, one hour) depends on how it was
-  made (`relaunchCandidates`). A durable key or a `<key>-w…` key is answered only by that exact
-  key reconnecting, never by each other and never rerouted, not even for a read: the `-w`
-  suffix goes to any second session holding the same stored id, a second window **or a copy**,
-  so it proves nothing about the document. Any other key (`unsaved-…`, view-only, an older
-  plugin without durability) sends a **read** only to the one file with the same name and
-  editor that connected after the disconnect (not merely after the departed file connected; an
-  event counter orders the two when their timestamps tie), with an "assumed to be the same file
-  relaunched" notice; an **edit**
-  (`src/editing.ts`, kept equal to the plugin's capability table by `editing.test.ts`) or no
-  single match is refused, naming the file. Every bridge response carries the
+- **The bridge forgives a wrong key for reads only, and never a departed or unknown `relay-`
+  one.** `src/reads.ts` is the read allowlist; `reads.test.ts` fails until every request type the
+  plugin's dispatcher handles is in it or in `CHANGING_REQUESTS`, so classify each new tool
+  (server-only tools such as `process_image` never reach the bridge). Anything not on the
+  allowlist (edits, selection, viewport, `run_script`) needs a fileKey connected right now, or no
+  fileKey with one file open; any other key — a stale or forgotten `unsaved-…` one included — is
+  refused with the connected files listed. For a read, an unknown `fileKey` goes to the only
+  connected file or the one whose name matches (`matchFile`), with a notice, except an unknown
+  `relay-…` key, which is refused. The key of a file that disconnected (`DepartedFiles`: last 64,
+  one hour) depends on how it was made (`relaunchCandidates`). A durable key or a `<key>-w…` key
+  is answered only by that exact key reconnecting, never by each other and never rerouted, not
+  even for a read: the `-w` suffix goes to any second session holding the same stored id, a
+  second window **or a copy**, so it proves nothing about the document. Any other key
+  (`unsaved-…`, view-only, an older plugin without durability) sends a read only to the one file
+  with the same name and editor that connected after the disconnect (an event counter orders the
+  two when their timestamps tie), with an "assumed to be the same file relaunched" notice.
+  Tools that write workspace files from a plugin answer (`add_code_connect_map`) send with
+  `exact`. Every bridge response carries the
   `fileKey`/`fileName` that answered, across `/rpc` too. **Only a tool's first request may be
   forgiven.** Every later one goes to the answering key with `{ exact: true }` (`SendOptions`;
   `exact` rides beside the params on `/rpc`, never to the plugin), which refuses before any

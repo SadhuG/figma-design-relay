@@ -43,8 +43,12 @@ export async function retryTransient<T>(
       if (!TRANSIENT_PATTERN.test(message)) throw error;
       if (retries >= delays.length) {
         spend.exhausted = true;
-        const last = error instanceof Error ? error : new Error(message);
-        last.message = `${message} (after ${attempts} attempts)`;
+        // A new error, never the original with its message rewritten: Figma's errors can be
+        // frozen, and assigning to one would throw instead of reporting the failure.
+        const last = Object.assign(new Error(`${message} (after ${attempts} attempts)`), {
+          cause: error,
+        });
+        if (error instanceof Error) last.name = error.name;
         throw last;
       }
       await sleep(delays[retries]);

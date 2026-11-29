@@ -55,6 +55,22 @@ describe("retryTransient", () => {
   });
 
   // The count lives beside the thrown value, so even a rejection that is not an object counts.
+  // Figma's own errors may be frozen; assigning to their message would throw a TypeError in
+  // strict mode and lose the failure. The last one is wrapped instead.
+  test("a frozen last failure is wrapped with the attempt count, keeping it as the cause", async () => {
+    const frozen = Object.freeze(new Error(BLIP));
+    const error = await retryTransient(
+      () => {
+        throw frozen;
+      },
+      { sleep: async () => {} }
+    ).catch((err: unknown) => err);
+    expect(error).toBeInstanceOf(Error);
+    expect((error as Error).message).toBe(`${BLIP} (after 3 attempts)`);
+    expect((error as Error & { cause?: unknown }).cause).toBe(frozen);
+    expect(frozen.message).toBe(BLIP);
+  });
+
   test("a primitive rejection after a transient failure still counts its retry", async () => {
     let calls = 0;
     const run = () => {

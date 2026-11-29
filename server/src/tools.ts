@@ -71,7 +71,8 @@ import {
   mappingsForFile,
   mappingsForTree,
   answeringCodeConnectKey,
-  localCodeConnectKey,
+  codeConnectFilter,
+  type CodeConnectFilter,
   selectMappings,
 } from "./code-connect/index.js";
 import type { Mapping } from "./code-connect/parse.js";
@@ -604,17 +605,27 @@ export function registerTools(
             : [];
 
         // get_screenshot refuses page nodes, so only ask for one when the root is a scene node.
-        const shot =
-          tree.type === "PAGE" || !answered
-            ? undefined
-            : lookup.note(
-                await sameFile.sendWithParams("get_screenshot", [tree.id], {
-                  format: "PNG",
-                  scale: 2,
-                  clip: true,
-                  fit: "single",
-                })
-              );
+        // A screenshot that fails once the tree has arrived (the file closed, or a plugin error
+        // thrown across the follower hop) costs only the screenshot, never the tree.
+        let shot: BridgeResponse | undefined;
+        if (tree.type !== "PAGE" && answered) {
+          try {
+            shot = lookup.note(
+              await sameFile.sendWithParams("get_screenshot", [tree.id], {
+                format: "PNG",
+                scale: 2,
+                clip: true,
+                fit: "single",
+              })
+            );
+          } catch (err) {
+            shot = {
+              type: "get_screenshot",
+              requestId: "",
+              error: err instanceof Error ? err.message : String(err),
+            };
+          }
+        }
         const exported = (shot?.data as { exports?: Array<{ base64: string }> } | undefined)
           ?.exports?.[0];
         if (shot && !exported) {
@@ -655,7 +666,7 @@ export function registerTools(
           mappings = mappingsForTree(
             tree,
             index,
-            answeringCodeConnectKey(answered, fileKey, index)
+            answeringCodeConnectKey(answered, fileKey, index, response.fileName)
           );
           if (index.errors.length > 0) {
             notes.push(
@@ -1515,12 +1526,26 @@ export function registerTools(
     async ({ nodeIds, fileKey }): Promise<ToolResult> => {
       try {
         const index = await buildCodeConnectIndex(process.cwd());
-        // One key for both forms: a key the mappings use first, then a name or stale key.
-        // With no fileKey, the listing keeps every mapping.
-        const key =
+        // One filter for both forms (codeConnectFilter's order). With no fileKey, the listing
+        // keeps every mapping; a fileKey that matches no file says so and lists nothing.
+        const { filter, files } =
           fileKey === undefined && !nodeIds?.length
-            ? undefined
-            : await resolveFileKey(node, port, fileKey, index);
+            ? { filter: {} as CodeConnectFilter, files: [] as ConnectedFile[] }
+            : await resolveCodeConnectFilter(node, port, fileKey, index);
+        if (filter.unmatched) {
+          const open =
+            files.length > 0
+              ? `Connected files: ${files.map((f) => `"${f.fileName}" (fileKey: ${f.fileKey})`).join(", ")}.`
+              : "No files are connected.";
+          return {
+            content: [
+              textBlock(
+                `No file matches ${JSON.stringify(fileKey)}, so no mappings were looked up: it is not a key the workspace's mappings use, a connected file's key or name, or a Figma file key. ${open} Pass a key from list_files, the key from the file's URL, or leave fileKey out to list every mapping.`
+              ),
+            ],
+          };
+        }
+        const key = filter.key;
         const result = nodeIds?.length
           ? selectMappings(index, nodeIds, key)
           : { mappings: mappingsForFile(index, key) };
@@ -1579,7 +1604,7 @@ export function registerTools(
           const name = component.name ?? "";
           const existing = index.lookup(
             component.id,
-            answeringCodeConnectKey(response.fileKey, fileKey, index)
+            answeringCodeConnectKey(response.fileKey, fileKey, index, response.fileName)
           );
           results.push(
             existing
@@ -1618,7 +1643,7 @@ export function registerTools(
 
   server.tool(
     "add_code_connect_map",
-    "Writes a local *.figma.tsx file in this workspace that maps a Figma component to a code component — unlike Figma's own server it publishes nothing to Figma, so commit the file to share the mapping. Creates the file or extends an existing one, and refuses a node that is already mapped anywhere in the workspace. Props are stubbed as figma.string(...) for you to refine. The file must live inside the MCP server working directory. Needs the plugin open in the file, to confirm the node is a component, and the Figma file key — pass figmaFileKey when list_files shows a relay-… key. When multiple files are connected, specify fileKey.",
+    "Writes a local *.figma.tsx file in this workspace that maps a Figma component to a code component — unlike Figma's own server it publishes nothing to Figma, so commit the file to share the mapping. Creates the file or extends an existing one, and refuses a node that is already mapped anywhere in the workspace. Props are stubbed as figma.string(...) for you to refine. The file must live inside the MCP server working directory. Needs the plugin open in the file, to confirm the node is a component, and the Figma file key — pass figmaFileKey when list_files shows a relay-… or unsaved-… key. When multiple files are connected, specify fileKey exactly as list_files shows it now; a stale key or a file name is refused.",
     toolInputSchemas.add_code_connect_map.shape,
     async ({
       nodeId,
@@ -1630,12 +1655,15 @@ export function registerTools(
       fileKey,
     }): Promise<ToolResult> => {
       try {
-        // Map the component the plugin confirms — the set, for a variant.
+        // Map the component the plugin confirms — the set, for a variant. The answer becomes a
+        // workspace file, so a fileKey must name a file connected right now: a guessed relaunch
+        // could pair another file's component with this figmaFileKey.
         const response = await node.sendWithParams(
           "get_context_for_code_connect",
           [nodeId],
           undefined,
-          fileKey
+          fileKey,
+          fileKey ? { exact: true } : {}
         );
         if (response.error) throw new Error(response.error);
         const lookupNotice = response.notice;
@@ -1650,7 +1678,8 @@ export function registerTools(
           answeringCodeConnectKey(
             response.fileKey,
             byName ? undefined : fileKey,
-            await buildCodeConnectIndex(process.cwd())
+            await buildCodeConnectIndex(process.cwd()),
+            response.fileName
           );
         if (!key && byName) {
           throw new Error(
@@ -1700,31 +1729,30 @@ export function registerTools(
 }
 
 /**
- * The Figma file key `get_code_connect_map` matches against, reading only the local index: a
- * real key the caller passed as-is, else the one a name or stale key resolves to among the
- * connected files, and never a relay-made key (`relay-…`, a second window's `…-w…`, or an
- * older plugin's `unsaved-…`; see `localCodeConnectKey`). Undefined when none is known, in
- * which case a lookup falls back to node ids unique across mappings. Plugin-backed tools use
- * the answering file's key instead (`answeringCodeConnectKey`).
+ * What `get_code_connect_map`'s fileKey filter resolves to, reading only the local index (see
+ * `codeConnectFilter` for the order; never a relay-made key), with the connected files it was
+ * resolved against. Plugin-backed tools use the answering file's key instead
+ * (`answeringCodeConnectKey`).
  * @param node - The node coordinator, for the connected-file list.
  * @param port - The port used for follower-to-leader HTTP calls.
  * @param fileKey - The key the caller passed, if any.
  * @param index - The workspace's mappings: a key they use wins before any name match.
  */
-async function resolveFileKey(
+async function resolveCodeConnectFilter(
   node: Node,
   port: number,
   fileKey: string | undefined,
   index: Pick<CodeConnectIndex, "mappings">
-): Promise<string | undefined> {
+): Promise<{ filter: CodeConnectFilter; files: ConnectedFile[] }> {
+  let files: ConnectedFile[] = [];
   try {
-    const files =
+    files =
       node.listConnectedFiles() ??
       (await new Follower(`http://${LOOPBACK_HOST}:${port}`).listConnectedFiles());
-    return localCodeConnectKey(fileKey, files, index);
   } catch {
-    return localCodeConnectKey(fileKey, [], index);
+    // No connection list: the filter can still match the index or a key's shape.
   }
+  return { filter: codeConnectFilter(fileKey, files, index), files };
 }
 
 /**

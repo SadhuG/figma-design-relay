@@ -34,19 +34,21 @@ Every tip carries a mark:
   at the next launch, and the old key is then refused with the connected files listed. Nothing
   else is affected. Call `list_files` again whenever a key stops working. _fixed in this release_
   for keys surviving a restart.
-- **A wrong key is routed only when that is safe.** _fixed in v0.12.0_ for the common slip: an
-  unknown `fileKey`, a file name, or a figma.com key goes to the only open file, or to the one
-  whose name matches, and the reply carries a notice saying so. Two kinds of key are never
-  guessed at. A `relay-…` key the relay has never seen names a document that is not open, so the
+- **A wrong key is routed only when that is safe.** _fixed in v0.12.0_ for the common slip,
+  **for reads only**: an unknown `fileKey`, a file name, or a figma.com key goes to the only open
+  file, or to the one whose name matches, and the reply carries a notice saying so. Anything that
+  changes the file or the editor (an edit, `run_script`, `set_selection`,
+  `scroll_and_zoom_into_view`, `add_code_connect_map`) is never sent on a guess, not even to the
+  only open file: pass a `fileKey` that `list_files` shows right now, or leave `fileKey` out when
+  one file is open. A wrong key is refused with the connected files listed. Two kinds of key are
+  never guessed at, even for a read. A `relay-…` key the relay has never seen names a document that is not open, so the
   call is refused and lists the connected files. The key of a file that disconnected in the last
   hour is answered only by that same key coming back: a document's own `relay-…` key, or a
   second window's `-w…` key, never stands in for the other, because a `-w…` key may belong to a
   copy of the file rather than another window of it; such a key is never rerouted, not even for
   a read. Any other key (a view-only file's session key, or an older plugin's `unsaved-…` key) is
   treated more loosely: a read may go to the one file with the same name and editor that opened
-  since, assumed to be the same file relaunched, and the notice says so. An edit is never sent
-  on that assumption: it is refused with the connected keys, so pass the one you mean. A
-  document's own `relay-…` key comes back unchanged when you relaunch the plugin, so it just
+  since, assumed to be the same file relaunched, and the notice says so. A document's own `relay-…` key comes back unchanged when you relaunch the plugin, so it just
   works again. Otherwise the call is refused, names the file to relaunch the plugin in and lists
   the connected files. Only a call's first request is ever routed this way: a tool that asks
   several times (assets and a screenshot after a tree, a batch of screenshots, a multi-file

@@ -43,10 +43,10 @@ This file holds only what applies to every task. The rest loads when it is relev
 | root      | `bun scripts/package-release.mjs <dir>`   | stage the release archive's folder from both builds; refuses a dev-slot build                                                                                                                                                                          |
 | root      | `bun scripts/dev-slot.mjs [name]`         | in a feature worktree: claim its dev plugin name and port (1995–2019)                                                                                                                                                                                  |
 | `server/` | `bun run build`                           | `tsc` → `dist/`; this is the server's type-check                                                                                                                                                                                                       |
-| `server/` | `bun test`                                | 821 tests (2 Windows skips): schemas, instructions, versions, screenshot results, transport, file safety, SVG loader, follower round trips, codegen, assets, Code Connect, Mermaid, dashboard, relay-status, image runner, codecs and fetch, `fields`  |
+| `server/` | `bun test`                                | 844 tests (2 Windows skips): schemas, instructions, versions, screenshot results, transport, file safety, SVG loader, follower round trips, codegen, assets, Code Connect, Mermaid, dashboard, relay-status, image runner, codecs and fetch, `fields`  |
 | `plugin/` | `bun run typecheck`                       | `tsc --noEmit`; must stay at zero errors                                                                                                                                                                                                               |
 | `plugin/` | `bun run build`                           | typecheck, then two Vite passes: UI, then `main`                                                                                                                                                                                                       |
-| `plugin/` | `bun test`                                | 691 tests: scripts, error hints, retries, undo steps, file identity, fonts, layout check, screenshot budget, serializer, read progress, capability table, library tools, diagrams, prototypes, layout, batches, dispatch, HTML images, panel and theme |
+| `plugin/` | `bun test`                                | 692 tests: scripts, error hints, retries, undo steps, file identity, fonts, layout check, screenshot budget, serializer, read progress, capability table, library tools, diagrams, prototypes, layout, batches, dispatch, HTML images, panel and theme |
 
 Tests live beside the code as `*.test.ts` (excluded from both tsconfigs). CI (`.github/workflows/ci.yml`)
 runs all of the above on every push to every branch.
@@ -62,7 +62,8 @@ server/src/
   bridge.ts     socket registry keyed by fileKey; 180 s per-request timeout; logs every call;
                 re-keys a live duplicate; refuses an unknown relay- key; remembers disconnected
                 files: a durable or -w key only by itself, any other key's reads to its likely
-                relaunch (relaunchCandidates); `exact` follow-ups go only to the answering key
+                relaunch (relaunchCandidates); forgives a wrong key for reads.ts reads only;
+                `exact` follow-ups go only to the answering key and plugin session
   activity.ts   call log + follower registry the dashboard reads
   dashboard-http.ts guard, headers and file table for the status page
   election.ts   leader election
@@ -89,7 +90,7 @@ server/src/
   mermaid/      parse.ts (the strict Mermaid subset) + layout.ts (positions) for generate_diagram
   search/       search_design_system across open files: select-files.ts, merge.ts, index.ts (fan-out)
   types.ts      shared types; LOOPBACK_HOST lives here
-  editing.ts    the request types that edit a file, kept equal to the plugin's capability table
+  reads.ts      the read allowlist: the only requests a stale key or a file name may reach
 server/dashboard/ the leader's status page: index.html, render.js (tested), dashboard.js/.css
   agent.ts      cleans the MCP client name that rides on each request to the panel
 server/.smoke/  live harness: probe.mjs (run_script), call.mjs (any tool) — see its README

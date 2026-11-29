@@ -219,32 +219,93 @@ const realKey = (
     : undefined;
 
 /**
- * The key for a lookup that reads only the local index (`get_code_connect_map`): no file
- * answered, so a real key the caller supplied (one the index uses comes first) is used as-is,
- * never swapped for a connected file's. A name or stale key still resolves through the
- * connected files.
- * @param explicit - The key the caller passed, if any.
+ * What a `fileKey` filter on a local Code Connect lookup resolves to: a real key, no real key
+ * (omitted, or a file that has only a relay-made key), or `unmatched` when the caller named a
+ * filter that matches no file at all. An unmatched filter must never widen to every mapping.
+ */
+export type CodeConnectFilter = { key?: string; unmatched?: undefined } | { unmatched: true };
+
+const keyOf = (key: string | undefined): CodeConnectFilter => (key ? { key } : {});
+
+/** Whether the workspace's own mappings use this key; never true for a relay-made key. */
+const usedLocally = (
+  key: string | undefined,
+  index?: Pick<CodeConnectIndex, "mappings">
+): boolean =>
+  key !== undefined &&
+  PLAIN_KEY.test(key) &&
+  (index?.mappings.some((mapping) => mapping.fileKey === key) ?? false);
+
+/**
+ * Resolves a local lookup's `fileKey` filter (`get_code_connect_map`), in this order:
+ * 1. a key the workspace's own mappings use, however short;
+ * 2. the key of a connected file, exactly;
+ * 3. the name of exactly one connected file (any case), before any guess from the key's shape,
+ *    since a long one-word name such as `MarketingDesignSystem` looks like a key;
+ * 4. a string shaped like a Figma file key, used as-is;
+ * 5. a stale key with one file open: that file, as a read would be routed.
+ * Anything else is `unmatched`.
+ * @param explicit - The filter the caller passed, if any.
  * @param files - The connected files.
  * @param index - The workspace's mappings, whose keys are known to be real.
+ */
+export const codeConnectFilter = (
+  explicit: string | undefined,
+  files: readonly ConnectedFile[],
+  index?: Pick<CodeConnectIndex, "mappings">
+): CodeConnectFilter => {
+  // Every key returned passes realKey: a relay-made key (`relay-…`, `…-w…`, `unsaved-…`) is
+  // never a mapping key. A matched name yields the file's key, never the caller's text.
+  if (explicit === undefined) {
+    return keyOf(files.length === 1 ? realKey(files[0].fileKey, index) : undefined);
+  }
+  if (usedLocally(explicit, index)) return { key: explicit };
+  if (files.some((file) => file.fileKey === explicit)) return keyOf(realKey(explicit, index));
+  const wanted = explicit.trim().toLowerCase();
+  const named = files.filter((file) => file.fileName.trim().toLowerCase() === wanted);
+  if (wanted && named.length === 1) return keyOf(realKey(named[0].fileKey, index));
+  if (FIGMA_KEY.test(explicit)) return { key: explicit };
+  if (files.length === 1) return keyOf(realKey(files[0].fileKey, index));
+  return { unmatched: true };
+};
+
+/**
+ * The key for a lookup that reads only the local index: `codeConnectFilter`'s key, or
+ * undefined when it has none or matched nothing.
  */
 export const localCodeConnectKey = (
   explicit: string | undefined,
   files: readonly ConnectedFile[],
   index?: Pick<CodeConnectIndex, "mappings">
-): string | undefined => realKey(explicit, index) ?? pickCodeConnectKey(explicit, files, index);
+): string | undefined => {
+  const filter = codeConnectFilter(explicit, files, index);
+  return filter.unmatched ? undefined : filter.key;
+};
 
 /**
  * The key for a lookup about nodes a plugin just returned: the key of the file that answered
  * (`BridgeResponse.fileKey`), or, when that file reports only a relay-made key (`relay-…`, a
  * second window's `…-w…`, or `unsaved-…`), the real key the caller passed. A relay-made key is
  * never returned. Never a connection list read separately, which can name another file than
- * the one that answered.
+ * the one that answered. The caller's text is not a key when it is the answering file's name,
+ * however key-shaped.
  * @param answered - The answering file's key.
  * @param explicit - The key the caller passed, if any.
  * @param index - The workspace's mappings, whose keys are known to be real.
+ * @param answeredName - The answering file's name.
  */
 export const answeringCodeConnectKey = (
   answered: string | undefined,
   explicit: string | undefined,
-  index?: Pick<CodeConnectIndex, "mappings">
-): string | undefined => realKey(answered, index) ?? realKey(explicit, index);
+  index?: Pick<CodeConnectIndex, "mappings">,
+  answeredName?: string
+): string | undefined => {
+  const real = realKey(answered, index);
+  if (real) return real;
+  if (usedLocally(explicit, index)) return explicit;
+  const isName =
+    explicit !== undefined &&
+    answeredName !== undefined &&
+    explicit.trim().toLowerCase() === answeredName.trim().toLowerCase();
+  return isName ? undefined : realKey(explicit, index);
+};

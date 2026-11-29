@@ -61,7 +61,8 @@ daily friction.
   connected files listed, reads included. A `-w…` session key and the key it extends never stand
   in for each other, since the suffix may mark a copy rather than a second window. 0.12.0's
   read-only reroute to a likely relaunch now applies only to the other keys (`unsaved-…`, a
-  view-only file's session key, an older plugin's).
+  view-only file's session key, an older plugin's). `check_layout` and `list_fonts` count as
+  reads, so a stale key or a file's name is forgiven for them as for 0.12.0's other reads.
 - Long reads and `check_layout` no longer slow down when Figma's tab is in the background.
 
 ### Fixed
@@ -92,11 +93,13 @@ quick wins.
   agents, or a call sent while a long script is still running) can still share one undo step or
   split one in two; release 0.14.0 makes such calls take turns. A call the editor refuses never
   touches the undo history.
-- A stale `fileKey`, or a file's name, still finds the file when only one matches; the answer
-  says which file was used. The key of a file that just disconnected is the exception: a read
-  may go to the one file with the same name and editor that opened since (assumed to be it,
-  relaunched, and the answer says so); an edit, or a read with no such file, is refused with
-  the file to relaunch the plugin in. A call that makes several requests never mixes two files.
+- For a read, a stale `fileKey` or a file's name still finds the file when only one matches,
+  and the answer says which file was used. The key of a file that just disconnected reads from
+  the one file with the same name and editor that opened since, assumed to be it relaunched.
+  Anything that changes the file or the editor (edits, selection, viewport, `run_script`,
+  `add_code_connect_map`) is never sent on such a guess: it needs a `fileKey` that is connected
+  right now, or no `fileKey` with one file open, and is otherwise refused with the connected
+  files listed. A call that makes several requests never mixes two files.
 - Image uploads retry twice on Figma's "Unable to establish connection" blips, and report the
   retries.
 - A timed-out call says the script may still be running in Figma and to inspect before retrying.

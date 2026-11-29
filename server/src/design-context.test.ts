@@ -109,6 +109,31 @@ describe("get_design_context's file lookup", () => {
     ]);
   });
 
+  // The exact screenshot request can fail after the tree arrived: the file closed, or (through
+  // a follower) its plugin error arrives as a thrown error. The tree must still come back.
+  test("a screenshot that fails after the tree arrived keeps the tree and the notice", async () => {
+    const tool = designContextTool(async (type) => {
+      if (type === "get_screenshot") {
+        throw new Error('"Brand Kit" (fileKey: k-brand) is no longer connected');
+      }
+      return {
+        type,
+        requestId: "r",
+        data: { context: [{ ...tree }] },
+        fileKey: "k-brand",
+        fileName: "Brand Kit",
+        notice,
+      };
+    });
+    const result = await tool({ fileKey: "stale" });
+    expect(result.isError).toBeUndefined();
+    const text = result.content.map((block: { text?: string }) => block.text ?? "").join("\n");
+    expect(text).toContain("## Reference code");
+    expect(text).toContain("Screenshot unavailable: ");
+    expect(text).toContain("is no longer connected");
+    expect(text).toContain(notice);
+  });
+
   // An older leader (before 0.12.0) answers without naming the file. Nothing then proves a
   // screenshot would come from the file that gave the tree, so none is asked for.
   test("behind an older relay, the tree comes back and the screenshot is skipped", async () => {

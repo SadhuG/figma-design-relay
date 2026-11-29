@@ -6,6 +6,7 @@ import type { SerializedNode } from "../codegen/tokens.js";
 import {
   answeringCodeConnectKey,
   buildCodeConnectIndex,
+  codeConnectFilter,
   localCodeConnectKey,
   mappingsForFile,
   mappingsForTree,
@@ -360,6 +361,69 @@ describe("answeringCodeConnectKey", () => {
       expect(answeringCodeConnectKey(answered, answered)).toBeUndefined();
       expect(answeringCodeConnectKey(answered, undefined)).toBeUndefined();
     }
+  });
+
+  // A long single-word name looks like a key; the answering file's own name says it is not.
+  test("the answering file's name is never taken for a key, however key-shaped", () => {
+    expect(
+      answeringCodeConnectKey(
+        "unsaved-1-2",
+        "MarketingDesignSystem",
+        undefined,
+        "MarketingDesignSystem"
+      )
+    ).toBeUndefined();
+  });
+});
+
+describe("codeConnectFilter", () => {
+  const marketing = { fileKey: "MktKeyMktKeyMktKeyMkt1", fileName: "MarketingDesignSystem" };
+  const web = { fileKey: "WebKeyWebKeyWebKeyWeb1", fileName: "Web" };
+
+  test("a unique connected name resolves before the key-shape guess", () => {
+    expect(codeConnectFilter("MarketingDesignSystem", [marketing, web])).toEqual({
+      key: marketing.fileKey,
+    });
+    expect(codeConnectFilter("marketingdesignsystem", [marketing, web])).toEqual({
+      key: marketing.fileKey,
+    });
+  });
+
+  test("a key the local mappings use wins first, then an exact connected key", async () => {
+    // This file's shared fixture uses full-length keys, so the short one gets its own index.
+    const index = { mappings: [{ fileKey: "AbC" }, { fileKey: web.fileKey }] } as never;
+    expect(codeConnectFilter("AbC", [web], index)).toEqual({ key: "AbC" });
+    expect(codeConnectFilter(web.fileKey, [marketing, web], index)).toEqual({ key: web.fileKey });
+  });
+
+  test("a key-shaped string that names no connected file is taken as a key", () => {
+    expect(codeConnectFilter("ZyXwVuTsRqPoNmLkJiHgFe", [marketing, web])).toEqual({
+      key: "ZyXwVuTsRqPoNmLkJiHgFe",
+    });
+  });
+
+  test("a filter that resolves to nothing says so, unlike an omitted one", () => {
+    expect(codeConnectFilter("nope", [marketing, web])).toEqual({ unmatched: true });
+    expect(codeConnectFilter(undefined, [marketing, web])).toEqual({});
+  });
+
+  test("an exactly connected unsaved key resolves to a file without a real key", () => {
+    expect(codeConnectFilter("unsaved-1-1", [{ fileKey: "unsaved-1-1", fileName: "D" }])).toEqual(
+      {}
+    );
+  });
+
+  test("a relay-made key is never the filter's key, connected, named or only", () => {
+    const relay = { fileKey: "relay-mhx2k3-ab12cd34", fileName: "Draft" };
+    const second = { fileKey: "relay-mhx2k3-ab12cd34-w1a2b", fileName: "Draft" };
+    expect(codeConnectFilter(relay.fileKey, [relay])).toEqual({});
+    expect(codeConnectFilter(second.fileKey, [second])).toEqual({});
+    expect(codeConnectFilter("Draft", [relay, web])).toEqual({});
+    expect(codeConnectFilter(undefined, [relay])).toEqual({});
+    expect(codeConnectFilter("stale", [second])).toEqual({});
+    // Even a mapping written with a relay key never makes it a mapping key.
+    const index = { mappings: [{ fileKey: relay.fileKey }] } as never;
+    expect(codeConnectFilter(relay.fileKey, [], index)).toEqual({ unmatched: true });
   });
 });
 

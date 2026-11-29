@@ -3,7 +3,7 @@ import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
 import { EDITOR_TYPES, withFile } from "./types.js";
 import { ActivityLog } from "./activity.js";
-import { isEditingRequestType } from "./editing.js";
+import { isReadRequest } from "./reads.js";
 import type { CallOrigin } from "./activity.js";
 import type {
   BridgeRequest,
@@ -454,15 +454,19 @@ export class Bridge {
   /**
    * Resolve which connection to use.
    * - A known fileKey selects that connection.
-   * - With `exact`, any other key is refused, relaunchCandidates included: a tool's follow-up
-   *   requests name the file that answered its first one, and must never reach a different file.
-   * - The key of a file that disconnected: a durable or `-w` key is answered only by itself
-   *   reconnecting (relaunchCandidates is empty for it), so it is refused. Any other key
-   *   selects, for a read only, the one file with its name and editor that connected since
-   *   (assumed to be it, relaunched); an edit, or no single such file, is refused, so a call
-   *   never lands on a different file than the one it named.
-   * - Any other unknown fileKey: a `relay-` key is refused; any other falls back to the only
-   *   connected file, or to the one file whose name matches (see matchFile), with a notice.
+   * - With `exact`, any other key is refused, relaunchCandidates included, and a connected key
+   *   now held by another plugin session than `options.session` is refused too: a tool's
+   *   follow-up requests name the file that answered its first one, and must never reach a
+   *   different file.
+   * - Any other key is forgiven only for a read (`isReadRequest`): a request that changes the
+   *   file or the editor is refused, listing the connected files.
+   * - For a read, the key of a file that disconnected: a durable or `-w` key is answered only by
+   *   itself reconnecting (relaunchCandidates is empty for it), so it is refused. Any other key
+   *   selects the one file with its name and editor that connected since (assumed to be it,
+   *   relaunched); no single such file refuses.
+   * - For a read, any other unknown fileKey: a `relay-` key is refused; any other falls back to
+   *   the only connected file, or to the one file whose name matches (see matchFile), with a
+   *   notice.
    * - With no fileKey, one connected file is used; several throw with a helpful message.
    */
   private resolveConnection(
@@ -497,12 +501,26 @@ export class Bridge {
           }`
         );
       }
+      // Forgiveness is for reads alone. A request that changes the file or the editor (an edit,
+      // the selection, the viewport) is never sent to a file the relay only guessed.
+      if (!isReadRequest(requestType)) {
+        const gone = departed
+          ? `${JSON.stringify(departed.fileName)} (fileKey: ${fileKey}) disconnected. `
+          : "";
+        throw new Error(
+          `${gone}No file is connected with fileKey "${fileKey}" right now, and ${requestType} changes the file or the editor, so the relay will not guess which file you meant (a stale key, a file's name or the only open file are forgiven for reads only). ${
+            available.length > 0
+              ? `Call list_files and pass the exact fileKey of the file to change. Connected files: ${listing}.`
+              : "No files are currently connected. Open the relay plugin in the target file, then pass the exact fileKey from list_files."
+          }`
+        );
+      }
       if (departed) {
-        // Even a candidate is only assumed to be the same file, so it gets reads alone: an
-        // edit sent there on a guess could change the wrong file.
+        // Even a candidate is only assumed to be the same file, which is why only reads come
+        // this far.
         const relaunched = relaunchCandidates(fileKey, departed, [...this.connections.values()]);
         const name = JSON.stringify(departed.fileName);
-        if (relaunched.length === 1 && !isEditingRequestType(requestType)) {
+        if (relaunched.length === 1) {
           const [entry] = relaunched;
           return {
             entry,
@@ -512,9 +530,7 @@ export class Bridge {
         const which =
           relaunched.length > 1
             ? ` Several connected files are named ${name}, so the relay cannot tell which one it is; call list_files and pass the right fileKey.`
-            : relaunched.length === 1
-              ? ` ${name} (fileKey: ${relaunched[0].fileKey}) may be the same file relaunched, but the relay does not send an edit on that assumption: if it is that file, pass its fileKey.`
-              : "";
+            : "";
         throw new Error(
           `${JSON.stringify(departed.fileName)} (fileKey: ${fileKey}) disconnected, so this call was not sent to another file. Relaunch the relay plugin in ${JSON.stringify(departed.fileName)}, then retry.${which} ${
             available.length > 0
