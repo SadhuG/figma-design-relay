@@ -162,6 +162,22 @@ describe("plugin-backed Code Connect keys come from the file that answered", () 
     expect(text(result)).not.toContain("WebButton");
   });
 
+  // Node ids recur across files, so the key decides which mapping is claimed. A key in the
+  // workspace's mappings that equals the open file's name must not be claimed for it when the
+  // bridge found the file by that name.
+  test("get_design_context found by name never claims a mapping keyed by that name", async () => {
+    await writeFile(
+      path.join(workspace, "Named.figma.tsx"),
+      'figma.connect(NamedButton, "https://figma.com/design/App/DS?node-id=1-2");'
+    );
+    const answer = component("unsaved-1-1");
+    const result = await tool("get_design_context", [], (type, ids) => ({
+      ...answer(type, ids),
+      matchedBy: "name",
+    }))({ nodeId: "1:2", fileKey: "App" });
+    expect(text(result)).not.toContain("NamedButton");
+  });
+
   test("get_design_context on an unsaved file uses the caller's real key", async () => {
     const result = await tool(
       "get_design_context",

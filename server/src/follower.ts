@@ -1,5 +1,5 @@
 import { INSTANCE_HEADER, INSTANCE_ID } from "./activity.js";
-import { withFile } from "./types.js";
+import { cleanMatchedBy, withFile } from "./types.js";
 import type {
   BridgeResponse,
   ConnectedFile,
@@ -58,7 +58,10 @@ export class Follower {
 
     if (rpcResp.error) {
       // Names the file the request reached, when the leader said, as the bridge does locally.
-      throw withFile(new Error(rpcResp.error), rpcResp);
+      throw withFile(new Error(rpcResp.error), {
+        ...rpcResp,
+        matchedBy: cleanMatchedBy(rpcResp.matchedBy),
+      });
     }
 
     return {
@@ -68,6 +71,9 @@ export class Follower {
       ...(rpcResp.notice ? { notice: rpcResp.notice } : {}),
       ...(rpcResp.fileKey ? { fileKey: rpcResp.fileKey } : {}),
       ...(rpcResp.fileName !== undefined ? { fileName: rpcResp.fileName } : {}),
+      ...(cleanMatchedBy(rpcResp.matchedBy)
+        ? { matchedBy: cleanMatchedBy(rpcResp.matchedBy) }
+        : {}),
     };
   }
 

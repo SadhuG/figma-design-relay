@@ -3,7 +3,7 @@ import path from "node:path";
 import { discoverCodeConnectFiles } from "./discover.js";
 import type { SerializedNode } from "../codegen/tokens.js";
 import { matchFile } from "../bridge.js";
-import type { ConnectedFile } from "../types.js";
+import type { ConnectedFile, MatchedBy } from "../types.js";
 import { parseCodeConnect, type Mapping } from "./parse.js";
 
 export interface CodeConnectIndex {
@@ -280,25 +280,28 @@ export const localCodeConnectKey = (
  * The key for a lookup about nodes a plugin just returned: the key of the file that answered
  * (`BridgeResponse.fileKey`), or, when that file reports only an `unsaved-` session key, the
  * real key the caller passed. Never a connection list read separately, which can name another
- * file than the one that answered. The caller's text is not a key when it is the answering
- * file's name, however key-shaped.
+ * file than the one that answered. The caller's text is never a key when the bridge found the
+ * file by it as a name (`matchedBy`), or when it equals the answering file's name: checked
+ * before the mappings, since a mapping's key can happen to equal an open file's name.
  * @param answered - The answering file's key.
  * @param explicit - The key the caller passed, if any.
  * @param index - The workspace's mappings, whose keys are known to be real.
  * @param answeredName - The answering file's name.
+ * @param matchedBy - How the bridge found the answering file for `explicit`.
  */
 export const answeringCodeConnectKey = (
   answered: string | undefined,
   explicit: string | undefined,
   index?: Pick<CodeConnectIndex, "mappings">,
-  answeredName?: string
+  answeredName?: string,
+  matchedBy?: MatchedBy
 ): string | undefined => {
   const real = pickFigmaFileKey(answered, []);
   if (real) return real;
-  if (explicit && index?.mappings.some((mapping) => mapping.fileKey === explicit)) return explicit;
   const isName =
-    explicit !== undefined &&
-    answeredName !== undefined &&
-    explicit.trim().toLowerCase() === answeredName.trim().toLowerCase();
+    matchedBy === "name" ||
+    (explicit !== undefined &&
+      answeredName !== undefined &&
+      explicit.trim().toLowerCase() === answeredName.trim().toLowerCase());
   return isName ? undefined : realCallerKey(explicit, index);
 };

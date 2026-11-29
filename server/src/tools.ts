@@ -582,7 +582,7 @@ export function registerTools(server: McpServer, node: Node, port: number): void
           mappings = mappingsForTree(
             tree,
             index,
-            answeringCodeConnectKey(answered, fileKey, index, response.fileName)
+            answeringCodeConnectKey(answered, fileKey, index, response.fileName, response.matchedBy)
           );
           if (index.errors.length > 0) {
             notes.push(
@@ -1386,7 +1386,13 @@ export function registerTools(server: McpServer, node: Node, port: number): void
           const name = component.name ?? "";
           const existing = index.lookup(
             component.id,
-            answeringCodeConnectKey(response.fileKey, fileKey, index, response.fileName)
+            answeringCodeConnectKey(
+              response.fileKey,
+              fileKey,
+              index,
+              response.fileName,
+              response.matchedBy
+            )
           );
           results.push(
             existing
@@ -1458,7 +1464,8 @@ export function registerTools(server: McpServer, node: Node, port: number): void
             response.fileKey,
             fileKey,
             await buildCodeConnectIndex(process.cwd()),
-            response.fileName
+            response.fileName,
+            response.matchedBy
           );
         if (!key) {
           throw new Error(

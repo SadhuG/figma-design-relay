@@ -10,6 +10,7 @@ import type {
   BridgeResponse,
   ConnectedFile,
   EditorType,
+  MatchedBy,
   SendOptions,
 } from "./types.js";
 
@@ -282,12 +283,12 @@ export class Bridge {
     requestType: string,
     fileKey?: string,
     options: SendOptions = {}
-  ): { entry: ConnectionEntry; notice?: string } {
+  ): { entry: ConnectionEntry; notice?: string; matchedBy?: MatchedBy } {
     // Present but blank names no file; read as omitted it would reach the only open file.
     if (isBlankFileKey(fileKey)) throw new Error(BLANK_FILE_KEY);
     if (fileKey) {
       const exact = this.connections.get(fileKey);
-      if (exact) return { entry: exact };
+      if (exact) return { entry: exact, matchedBy: "key" };
       const available = this.listConnectedFiles();
       const listing = available.map((f) => `"${f.fileName}" (fileKey: ${f.fileKey})`).join(", ");
       const departed = this.departed.get(fileKey);
@@ -333,6 +334,7 @@ export class Bridge {
           const [entry] = relaunched;
           return {
             entry,
+            matchedBy: "relaunch",
             notice: `Note: ${name} (fileKey: ${fileKey}) disconnected. ${name} (fileKey: ${entry.fileKey}) connected since, in the same editor, and is assumed to be the same file relaunched, so this read used it. Pass fileKey "${entry.fileKey}" next time if it is.`,
           };
         }
@@ -348,9 +350,9 @@ export class Bridge {
           }`
         );
       }
-      const { file, notice } = matchFile(available, fileKey);
+      const { file, notice, by } = matchFile(available, fileKey);
       const matched = file && this.connections.get(file.fileKey);
-      if (matched) return { entry: matched, notice };
+      if (matched) return { entry: matched, notice, matchedBy: by };
       const hint =
         available.length > 0
           ? ` Connected files: ${listing}. Call list_files and pass one of these fileKeys.`
@@ -434,8 +436,9 @@ export class Bridge {
     return new Promise((resolveCall, rejectCall) => {
       let entry: ConnectionEntry;
       let notice: string | undefined;
+      let matchedBy: MatchedBy | undefined;
       try {
-        ({ entry, notice } = this.resolveConnection(requestType, fileKey, options));
+        ({ entry, notice, matchedBy } = this.resolveConnection(requestType, fileKey, options));
       } catch (err) {
         this.activity.start(requestType, origin, null)((err as Error).message);
         rejectCall(err);
@@ -450,8 +453,14 @@ export class Bridge {
       });
       const resolve = (plugin: BridgeResponse): void => {
         finish(plugin.error);
-        // Named by the bridge, not the plugin: the file this request was actually sent to.
-        const resp = { ...plugin, fileKey: entry.fileKey, fileName: entry.fileName };
+        // Named by the bridge, not the plugin: the file this request was actually sent to, and
+        // how the request's fileKey found it.
+        const resp: BridgeResponse = {
+          ...plugin,
+          fileKey: entry.fileKey,
+          fileName: entry.fileName,
+          ...(matchedBy ? { matchedBy } : {}),
+        };
         if (!notice) return resolveCall(resp);
         // The error text survives the follower hop, so the notice rides in it too.
         resolveCall({
@@ -469,12 +478,13 @@ ${notice}`,
       // A failure after the file was chosen still names it, so a tool can stay on that file.
       const reject = (err: Error): void => {
         finish(err.message);
-        if (!notice) return rejectCall(withFile(err, entry));
+        const file = { fileKey: entry.fileKey, fileName: entry.fileName, matchedBy };
+        if (!notice) return rejectCall(withFile(err, file));
         const withNotice = new Error(`${err.message}
 
 ${notice}`);
         withNotice.cause = err;
-        rejectCall(withFile(withNotice, entry));
+        rejectCall(withFile(withNotice, file));
       };
       const conn = entry.ws;
 
@@ -557,17 +567,24 @@ ${notice}`);
 export function matchFile(
   files: ConnectedFile[],
   requested: string
-): { file?: ConnectedFile; notice?: string } {
+): { file?: ConnectedFile; notice?: string; by?: MatchedBy } {
   const exact = files.find((f) => f.fileKey === requested);
-  if (exact) return { file: exact };
-  const used = (f: ConnectedFile, why: string): { file: ConnectedFile; notice: string } => ({
+  if (exact) return { file: exact, by: "key" };
+  const used = (
+    f: ConnectedFile,
+    why: string,
+    by: MatchedBy
+  ): { file: ConnectedFile; notice: string; by: MatchedBy } => ({
     file: f,
+    by,
     notice: `Note: ${JSON.stringify(requested)} is not a connected fileKey, so this call used ${JSON.stringify(f.fileName)} (fileKey: ${f.fileKey}) ${why}. Pass fileKey "${f.fileKey}" next time.`,
   });
-  if (files.length === 1) return used(files[0], "because it is the only connected file");
+  // A name match is said as one even with a single file open: the caller's text was a name.
   const wanted = requested.trim().toLowerCase();
-  if (!wanted) return {};
-  const named = files.filter((f) => f.fileName.toLowerCase() === wanted);
-  if (named.length === 1) return used(named[0], "because its name matches");
+  const named = wanted ? files.filter((f) => f.fileName.toLowerCase() === wanted) : [];
+  if (named.length === 1) return used(named[0], "because its name matches", "name");
+  if (files.length === 1) {
+    return used(files[0], "because it is the only connected file", "only-file");
+  }
   return {};
 }

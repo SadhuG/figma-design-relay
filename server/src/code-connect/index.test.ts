@@ -303,6 +303,26 @@ describe("answeringCodeConnectKey", () => {
       )
     ).toBeUndefined();
   });
+
+  // The workspace may map a file whose key happens to equal an open file's name. When the
+  // bridge found the file by that name, the text was a name, so the mapping is not this file's.
+  test("an index key equal to the answering file's name is not taken when matched by name", async () => {
+    const index = await buildCodeConnectIndex(root);
+    // "AbC" is a key the index uses; here it is also the open file's name.
+    expect(answeringCodeConnectKey("unsaved-1-2", "AbC", index, "AbC", "name")).toBeUndefined();
+    expect(answeringCodeConnectKey("unsaved-1-2", "abc", index, "AbC")).toBeUndefined();
+  });
+
+  test("an index key is still the caller's key when the bridge forgave a stale key", async () => {
+    const index = await buildCodeConnectIndex(root);
+    expect(answeringCodeConnectKey("unsaved-1-2", "AbC", index, "Draft", "only-file")).toBe("AbC");
+  });
+
+  test("text the bridge matched as a name is never a key, whatever its shape", () => {
+    expect(
+      answeringCodeConnectKey("unsaved-1-2", "ZyXwVuTsRqPoNmLkJiHgFe", undefined, "Other", "name")
+    ).toBeUndefined();
+  });
 });
 
 describe("codeConnectFilter", () => {

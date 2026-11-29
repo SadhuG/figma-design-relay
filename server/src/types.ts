@@ -29,6 +29,8 @@ export interface BridgeResponse {
    */
   fileKey?: string;
   fileName?: string;
+  /** How the bridge found that file for the request's fileKey; absent with no fileKey. */
+  matchedBy?: MatchedBy;
 }
 
 /**
@@ -42,10 +44,18 @@ export const BLANK_FILE_KEY =
 export const isBlankFileKey = (fileKey: unknown): boolean =>
   fileKey !== undefined && (typeof fileKey !== "string" || fileKey.trim() === "");
 
+/**
+ * How the bridge found the file for a request's fileKey: `key` exactly, a file's `name`, the
+ * `only-file` open for a key it did not know, or the likely `relaunch` of a departed file.
+ * A caller needs it to tell whether its text was a key or a name.
+ */
+export type MatchedBy = "key" | "name" | "only-file" | "relaunch";
+
 /** The connected file a request reached. */
 export interface FileIdentity {
   fileKey: string;
   fileName: string;
+  matchedBy?: MatchedBy;
 }
 
 /**
@@ -54,17 +64,33 @@ export interface FileIdentity {
  */
 export function withFile<E extends Error>(error: E, file?: Partial<FileIdentity>): E {
   if (file?.fileKey) {
-    Object.assign(error, { fileKey: file.fileKey, fileName: file.fileName ?? "" });
+    Object.assign(error, {
+      fileKey: file.fileKey,
+      fileName: file.fileName ?? "",
+      ...(file.matchedBy ? { matchedBy: file.matchedBy } : {}),
+    });
   }
   return error;
 }
 
+const MATCHED_BY: readonly MatchedBy[] = ["key", "name", "only-file", "relaunch"];
+
+/** A `matchedBy` value from the wire, or undefined when it is not one the bridge sends. */
+export const cleanMatchedBy = (value: unknown): MatchedBy | undefined =>
+  MATCHED_BY.find((known) => known === value);
+
 /** The file an error's request reached, when the bridge said; undefined when none was reached. */
 export function fileOfError(error: unknown): FileIdentity | undefined {
   const file = error as Partial<FileIdentity> | null;
-  return typeof file === "object" && file !== null && typeof file.fileKey === "string"
-    ? { fileKey: file.fileKey, fileName: typeof file.fileName === "string" ? file.fileName : "" }
-    : undefined;
+  if (typeof file !== "object" || file === null || typeof file.fileKey !== "string") {
+    return undefined;
+  }
+  const matchedBy = cleanMatchedBy(file.matchedBy);
+  return {
+    fileKey: file.fileKey,
+    fileName: typeof file.fileName === "string" ? file.fileName : "",
+    ...(matchedBy ? { matchedBy } : {}),
+  };
 }
 
 /** How the relay picks the file for one request. */
@@ -94,6 +120,7 @@ export interface RPCResponse {
   /** The file that answered (see `BridgeResponse.fileKey`). */
   fileKey?: string;
   fileName?: string;
+  matchedBy?: MatchedBy;
   /** `list_files` only: the leader's version, since plugins are connected to the leader. */
   serverVersion?: string;
 }

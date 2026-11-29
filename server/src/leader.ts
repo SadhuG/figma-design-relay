@@ -246,6 +246,7 @@ export class Leader {
         const file = {
           ...(resp.fileKey ? { fileKey: resp.fileKey } : {}),
           ...(resp.fileName !== undefined ? { fileName: resp.fileName } : {}),
+          ...(resp.matchedBy ? { matchedBy: resp.matchedBy } : {}),
         };
         this.sendJSON(
           res,

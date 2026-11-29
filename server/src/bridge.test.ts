@@ -270,7 +270,12 @@ describe("the calling agent's name", () => {
     const received = nextRequest(plugin);
     const res = await rpc({ tool: "get_selection", fileKey: "target", agent: "cursor-vscode" });
     // The leader names the file that answered, so a follower can label and pin by it.
-    expect(await res.json()).toEqual({ data: "ok", fileKey: "target", fileName: "Unknown" });
+    expect(await res.json()).toEqual({
+      data: "ok",
+      fileKey: "target",
+      fileName: "Unknown",
+      matchedBy: "key",
+    });
     expect((await received).agent).toBe("cursor-vscode");
     expect(leader.getBridge().getActivity().recent()[0]).toMatchObject({
       origin: { kind: "follower", instance: null },
@@ -511,7 +516,7 @@ describe("forgiving file lookup", () => {
   ];
 
   test("exact key wins, with no notice", () => {
-    expect(matchFile(files, "k2")).toEqual({ file: files[1] });
+    expect(matchFile(files, "k2")).toEqual({ file: files[1], by: "key" });
   });
 
   test("unknown key with one file uses it and notes it", () => {
@@ -758,6 +763,45 @@ describe("forgiving file lookup", () => {
       .catch((e: Error) => e);
     expect((err as Error).message).toContain('"Untitled" (fileKey: k-untitled) disconnected');
     expect(received).toBe(false);
+  });
+
+  // How the bridge found the file, so a caller knows whether its text was a key or a name.
+  describe("the answer says how the file was found", () => {
+    test("by key, by name and as the only open file", async () => {
+      const only = await connectNamed("k-solo", "Solo File", "figma");
+      only.on("message", (raw) => {
+        const request = JSON.parse(raw.toString());
+        only.send(JSON.stringify({ ...request, data: 1 }));
+      });
+      const bridge = leader.getBridge();
+      expect((await bridge.send("get_node", ["1:1"], "k-solo")).matchedBy).toBe("key");
+      expect((await bridge.send("get_node", ["1:1"], "solo file")).matchedBy).toBe("name");
+      expect((await bridge.send("get_node", ["1:1"], "stale")).matchedBy).toBe("only-file");
+    });
+
+    test("as the likely relaunch of a departed file", async () => {
+      const before = await connectNamed("k-brand", "Brand Kit", "figma");
+      await disconnect(before, "k-brand");
+      const after = await connectNamed("k-brand-2", "Brand Kit", "figma");
+      answerOnce(after, 1);
+      const resp = await leader.getBridge().send("get_node", ["1:1"], "k-brand");
+      expect(resp.matchedBy).toBe("relaunch");
+    });
+
+    test("through a follower, on an answer and on a plugin error", async () => {
+      const only = await connectNamed("k-solo", "Solo File", "figma");
+      let calls = 0;
+      only.on("message", (raw) => {
+        const request = JSON.parse(raw.toString());
+        only.send(
+          JSON.stringify(++calls === 1 ? { ...request, data: 1 } : { ...request, error: "boom" })
+        );
+      });
+      const follower = new Follower(`http://127.0.0.1:${leader.address()!.port}`);
+      expect((await follower.send("get_node", ["1:1"], "Solo File")).matchedBy).toBe("name");
+      const err = await follower.send("get_node", ["1:1"], "Solo File").catch((e: Error) => e);
+      expect(err).toMatchObject({ fileKey: "k-solo", matchedBy: "name" });
+    });
   });
 
   test("every answer names the file that gave it", async () => {
