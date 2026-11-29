@@ -700,6 +700,42 @@ describe("forgiving file lookup", () => {
       expect(message).toContain('No file is connected with fileKey "Solo File"');
     });
 
+    for (const fileKey of ["", "   "]) {
+      test(`a blank fileKey (${JSON.stringify(fileKey)}) is refused, never read as omitted`, async () => {
+        const only = await connectNamed("k-solo", "Solo File", "figma");
+        const message = await refusedWithout(only, () =>
+          leader.getBridge().sendWithParams("create_frame", undefined, {}, fileKey)
+        );
+        expect(message).toContain("fileKey is empty");
+        expect(message).toContain("omit fileKey");
+      });
+
+      test(`a blank fileKey (${JSON.stringify(fileKey)}) through a follower is refused`, async () => {
+        const only = await connectNamed("k-solo", "Solo File", "figma");
+        const follower = new Follower(`http://127.0.0.1:${leader.address()!.port}`);
+        const message = await refusedWithout(only, () =>
+          follower.sendWithParams("create_frame", undefined, {}, fileKey)
+        );
+        expect(message).toContain("fileKey is empty");
+      });
+    }
+
+    test("a blank fileKey sent straight to /rpc is refused before any file is chosen", async () => {
+      const only = await connectNamed("k-solo", "Solo File", "figma");
+      let received = false;
+      only.on("message", () => {
+        received = true;
+      });
+      const res = await fetch(`http://127.0.0.1:${leader.address()!.port}/rpc`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ tool: "create_frame", fileKey: " ", params: {} }),
+      });
+      expect(res.status).toBe(400);
+      expect((await res.json()).error).toContain("fileKey is empty");
+      expect(received).toBe(false);
+    });
+
     test("an edit with no fileKey and one file open still goes to that file", async () => {
       const only = await connectNamed("k-solo", "Solo File", "figma");
       answerOnce(only, { id: "9:9" });

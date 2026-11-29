@@ -1,7 +1,7 @@
 import { WebSocketServer, WebSocket } from "ws";
 import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
-import { EDITOR_TYPES, withFile } from "./types.js";
+import { BLANK_FILE_KEY, EDITOR_TYPES, isBlankFileKey, withFile } from "./types.js";
 import { ActivityLog } from "./activity.js";
 import { isReadRequest } from "./reads.js";
 import type { CallOrigin } from "./activity.js";
@@ -283,6 +283,8 @@ export class Bridge {
     fileKey?: string,
     options: SendOptions = {}
   ): { entry: ConnectionEntry; notice?: string } {
+    // Present but blank names no file; read as omitted it would reach the only open file.
+    if (isBlankFileKey(fileKey)) throw new Error(BLANK_FILE_KEY);
     if (fileKey) {
       const exact = this.connections.get(fileKey);
       if (exact) return { entry: exact };

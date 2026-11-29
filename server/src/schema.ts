@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { BLANK_FILE_KEY } from "./types.js";
 import type { ShapeWithTextNode } from "@figma/plugin-typings/plugin-api-standalone.js";
 
 export const MAX_SVG_BYTES = 2 * 1024 * 1024;
@@ -85,8 +86,10 @@ const allShapeTypesListed: [UnlistedShapeType] extends [never] ? true : Unlisted
 const figJamShapeType = z.enum(FIGJAM_SHAPE_TYPES);
 const imageScaleMode = z.enum(["FILL", "FIT"]);
 
+// A blank key is refused, never read as omitted: only an omitted key may use implicit routing.
 const fileKeyField = z
   .string()
+  .refine((key) => key.trim() !== "", { message: BLANK_FILE_KEY })
   .optional()
   .describe(
     "The fileKey of the Figma file to query. Required when multiple files are connected. Use list_files to see connected files."

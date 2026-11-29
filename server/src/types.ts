@@ -31,6 +31,17 @@ export interface BridgeResponse {
   fileName?: string;
 }
 
+/**
+ * The refusal for a `fileKey` that is present but blank. It names no file, so it must not be
+ * read as omitted, which would send the call to whichever file is the only one open.
+ */
+export const BLANK_FILE_KEY =
+  "fileKey is empty. To use the only connected file, omit fileKey; otherwise pass a fileKey from list_files.";
+
+/** Whether a fileKey was passed but names nothing: an empty or whitespace-only string. */
+export const isBlankFileKey = (fileKey: unknown): boolean =>
+  fileKey !== undefined && (typeof fileKey !== "string" || fileKey.trim() === "");
+
 /** The connected file a request reached. */
 export interface FileIdentity {
   fileKey: string;

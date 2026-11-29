@@ -34,7 +34,9 @@ export class Follower {
     const rpcReq: RPCRequest = { tool: requestType };
     if (nodeIds && nodeIds.length > 0) rpcReq.nodeIds = nodeIds;
     if (params && Object.keys(params).length > 0) rpcReq.params = params;
-    if (fileKey) rpcReq.fileKey = fileKey;
+    // Sent whenever given, blank included: the leader refuses a blank key rather than read it
+    // as omitted.
+    if (fileKey !== undefined) rpcReq.fileKey = fileKey;
     if (agent) rpcReq.agent = agent;
     if (options.exact) rpcReq.exact = true;
 
