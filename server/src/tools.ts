@@ -547,16 +547,26 @@ export function registerTools(server: McpServer, node: Node, port: number): void
             : [];
 
         // get_screenshot refuses page nodes, so only ask for one when the root is a scene node.
-        const shot =
-          tree.type === "PAGE" || !answered
-            ? undefined
-            : lookup.note(
-                await sameFile.sendWithParams("get_screenshot", [tree.id], {
-                  format: "PNG",
-                  scale: 2,
-                  clip: true,
-                })
-              );
+        // A screenshot that fails once the tree has arrived (the file closed, or a plugin error
+        // thrown across the follower hop) costs only the screenshot, never the tree.
+        let shot: BridgeResponse | undefined;
+        if (tree.type !== "PAGE" && answered) {
+          try {
+            shot = lookup.note(
+              await sameFile.sendWithParams("get_screenshot", [tree.id], {
+                format: "PNG",
+                scale: 2,
+                clip: true,
+              })
+            );
+          } catch (err) {
+            shot = {
+              type: "get_screenshot",
+              requestId: "",
+              error: err instanceof Error ? err.message : String(err),
+            };
+          }
+        }
         const first = (shot?.data as { exports?: Array<{ base64: string }> } | undefined)
           ?.exports?.[0];
         if (shot && !first) {
