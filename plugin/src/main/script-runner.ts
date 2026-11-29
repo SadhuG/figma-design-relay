@@ -47,6 +47,12 @@ export const runScript = async (
     relay: RelayScriptApi;
     /** Hears, before the body runs, that the script fell back to the unguarded `()` form. */
     onUnguarded?: () => void;
+    /**
+     * Asked just before the body runs: false when the relay's deadline passed while the script
+     * was prepared (fonts, say), so it answers `tooLate` instead of running.
+     */
+    mayStart?: () => boolean;
+    tooLate?: string;
   }
 ): Promise<ScriptOutcome> => {
   if (typeof code !== "string" || code.trim() === "") {
@@ -90,6 +96,12 @@ export const runScript = async (
     // A cancel that landed before the body starts (while its fonts loaded, say) stops it here:
     // the guard alone would let the body run until its first call into figma.
     if (scope?.relay.cancelled()) throw new Error(CANCEL_MESSAGE);
+    if (scope?.mayStart && !scope.mayStart()) {
+      return {
+        ok: false,
+        error: scope.tooLate ?? "Not run: its deadline passed before it started.",
+      };
+    }
     value = await (factory as (...a: unknown[]) => Promise<unknown>)(...args);
   } catch (error) {
     return {

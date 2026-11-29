@@ -30,6 +30,16 @@ export const ARRIVED_LATE_MESSAGE =
   "Not run: it reached Figma after the relay had stopped waiting for it (the plugin was busy). Nothing was changed. Check the file, then retry.";
 
 /**
+ * What a call answers when it left the queue in time but its preparation (the change record's
+ * opening snapshot, font loading) used up the rest: its own work never started.
+ */
+export const PREPARED_TOO_LATE_MESSAGE =
+  "Not run: the relay's deadline passed while Figma prepared the call (its snapshot or fonts), so its work never started. Nothing was changed. Check the file, then retry.";
+
+/** The time from which a call with this deadline may no longer start its work. */
+export const startDeadline = (deadlineAt: number): number => deadlineAt - QUEUE_GIVE_UP_MARGIN_MS;
+
+/**
  * How long a relay that sends neither `deadlineAt` nor `waitBudgetMs` (0.13 and older) waits:
  * its 180 s request timeout. Counted from receipt, so such a call gives up 170 s after it
  * reached the plugin.
@@ -170,7 +180,7 @@ export class EditQueue {
           : typeof budget === "number" && Number.isFinite(budget)
             ? joinedAt + budget
             : undefined;
-      const giveUpAt = deadline === undefined ? undefined : deadline - QUEUE_GIVE_UP_MARGIN_MS;
+      const giveUpAt = deadline === undefined ? undefined : startDeadline(deadline);
       // Arrived with its deadline (nearly) spent: the relay has given up, or is about to.
       if (giveUpAt !== undefined && joinedAt >= giveUpAt) {
         reject(new Error(ARRIVED_LATE_MESSAGE));

@@ -452,6 +452,94 @@ test("a script from an older relay (no startBy) gets the panel-based legacy dead
   }
 });
 
+/**
+ * Runs `body` with Date.now moved forward by whatever `advance` adds: preparation steps (a
+ * snapshot, a font load) call it to take that long.
+ */
+const withLateClock = async (body: (advance: (ms: number) => void) => Promise<void>) => {
+  const realNow = Date.now;
+  let offset = 0;
+  Date.now = () => realNow() + offset;
+  try {
+    await body((ms) => {
+      offset += ms;
+    });
+  } finally {
+    Date.now = realNow;
+  }
+};
+
+test("a script whose opening snapshot outlasts the deadline never runs its body", async () => {
+  const g = globalThis as { __slowSnapRan?: boolean };
+  const { currentPage } = api;
+  try {
+    await withLateClock(async (advance) => {
+      api.currentPage = {
+        id: "1:0",
+        selection: [],
+        children: [],
+        // The before-snapshot takes 12 s on a big page.
+        async loadAsync() {
+          advance(12_000);
+        },
+      };
+      messages.length = 0;
+      await api.ui.onmessage({
+        type: "server-request",
+        payload: {
+          type: "run_script",
+          requestId: "slow-snap",
+          params: { code: "globalThis.__slowSnapRan = true; return 1;" },
+          // A 0.13 relay; the panel got it 165 s ago, so it may start for 5 s more.
+          panelReceivedAt: Date.now() - 165_000,
+        },
+      });
+    });
+    const response = messages.find((m) => m.requestId === "slow-snap" && m.type === "run_script");
+    expect(response.error).toContain("Not run");
+    expect(response.error).toContain("Nothing was changed");
+    expect(g.__slowSnapRan).toBeUndefined();
+  } finally {
+    delete g.__slowSnapRan;
+    api.currentPage = currentPage;
+  }
+});
+
+test("a script whose fonts load past the deadline never runs its body", async () => {
+  const g = globalThis as { __slowFontRan?: boolean };
+  const { currentPage } = api;
+  try {
+    await withLateClock(async (advance) => {
+      api.currentPage = { id: "1:0", selection: [], children: [], async loadAsync() {} };
+      stub("listAvailableFontsAsync", async () => [
+        { fontName: { family: "Inter", style: "Bold" } },
+      ]);
+      stub("loadFontAsync", async () => {
+        advance(12_000);
+      });
+      messages.length = 0;
+      await api.ui.onmessage({
+        type: "server-request",
+        payload: {
+          type: "run_script",
+          requestId: "slow-font",
+          params: {
+            code: "globalThis.__slowFontRan = true; return 1;",
+            fonts: [{ family: "Inter", style: "Bold" }],
+          },
+          panelReceivedAt: Date.now() - 165_000,
+        },
+      });
+    });
+    const response = messages.find((m) => m.requestId === "slow-font" && m.type === "run_script");
+    expect(response.error).toContain("Not run");
+    expect(g.__slowFontRan).toBeUndefined();
+  } finally {
+    delete g.__slowFontRan;
+    api.currentPage = currentPage;
+  }
+});
+
 test("an edit with its deadline in reach runs", async () => {
   const node = box("4:8");
   messages.length = 0;

@@ -15,7 +15,13 @@ import {
   type SourceNode,
 } from "./layout-check";
 import { assertEditorSupports, type EditorType } from "./capabilities";
-import { EditQueue, ReleasedJobs, dispatchDeadline } from "./edit-queue";
+import {
+  EditQueue,
+  PREPARED_TOO_LATE_MESSAGE,
+  ReleasedJobs,
+  dispatchDeadline,
+  startDeadline,
+} from "./edit-queue";
 import { safeCommit, isEditingRequest, withUndoStep } from "./undo";
 import {
   ChangeTracker,
@@ -612,6 +618,25 @@ const NO_PAGE_FOLLOWING_NOTE =
 let activeTracker: ChangeTracker | undefined;
 
 /**
+ * Each call's start deadline (see startDeadline): the queue checks it before starting the call,
+ * and the call checks it again once prepared, right before its own work begins.
+ */
+const startDeadlines = new Map<string, number>();
+
+/** True once the call may no longer start its work: the relay has (nearly) stopped waiting. */
+const pastStart = (requestId: string): boolean => {
+  const at = startDeadlines.get(requestId);
+  return at !== undefined && Date.now() >= at;
+};
+
+/** A call's answer when its preparation outlasted its deadline. */
+const preparedTooLate = (request: ServerRequest): PluginResponse => ({
+  type: request.type,
+  requestId: request.requestId,
+  error: PREPARED_TOO_LATE_MESSAGE,
+});
+
+/**
  * Runs a tracked job (a script, an HTML import, a diagram) between a before and an after snapshot of the pages it touches, and
  * puts the created and removed layers on its response. Quick editing calls skip it: two page walks
  * would break their 10 ms overhead budget (R-X-06). A failure to snapshot never fails the job.
@@ -639,6 +664,8 @@ const withChangeRecord = async (
   // Released from the queue while the first snapshot was taken: the next job owns the file and
   // its tracker now. Run without one; nothing this job could list can be told from the next's.
   if (releasedJobs.isReleased(request.requestId)) return attachUnreliable(await run());
+  // The snapshot of a big page can take seconds: past the deadline now, the job never starts.
+  if (pastStart(request.requestId)) return preparedTooLate(request);
   activeTracker = tracker;
   let stopFollowing = (): void => {};
   let keepOnRelease = (): void => {};
@@ -2360,6 +2387,9 @@ const handleRequest = async (
                     },
                     // Declared its own figma: no guard, so no cancel and no early queue release.
                     onUnguarded: () => pluginJobs.markUnguarded(request.requestId),
+                    // Checked after its fonts loaded, just before the body runs.
+                    mayStart: () => !pastStart(request.requestId),
+                    tooLate: PREPARED_TOO_LATE_MESSAGE,
                   })
                 : runScript(source),
           }
@@ -2958,6 +2988,17 @@ figma.ui.onmessage = async (message) => {
       ? pluginJobs.start(request.requestId, request.type)
       : undefined;
     if (token) sendStatus();
+    // Neither starts past its deadline, whether it waited in line or arrived late. An
+    // untracked call's is when the relay stops waiting. A tracked job outlives that on a
+    // relay with jobs, so its own is that relay's 60-minute cap (startBy). An older relay
+    // sends no startBy and times the call out like any other, so it gets the same deadline
+    // as an untracked call; the plugin still keeps it as a job (cancel, progress).
+    const callDeadline =
+      token && typeof request.startBy === "number" && Number.isFinite(request.startBy)
+        ? request.startBy
+        : deadlineAt;
+    // Checked again after the queue, once the call is prepared (snapshot, fonts).
+    startDeadlines.set(request.requestId, startDeadline(callDeadline));
     let response: PluginResponse;
     try {
       response = await editQueue.run(
@@ -2972,20 +3013,7 @@ figma.ui.onmessage = async (message) => {
               if (!releasedJobs.isReleased(request.requestId)) figma.commitUndo();
             })
           ),
-        // Neither starts past its deadline, whether it waited in line or arrived late. An
-        // untracked call's is when the relay stops waiting. A tracked job outlives that on a
-        // relay with jobs, so its own is that relay's 60-minute cap (startBy). An older relay
-        // sends no startBy and times the call out like any other, so it gets the same deadline
-        // as an untracked call; the plugin still keeps it as a job (cancel, progress).
-        token
-          ? {
-              tracked: true,
-              deadlineAt:
-                typeof request.startBy === "number" && Number.isFinite(request.startBy)
-                  ? request.startBy
-                  : deadlineAt,
-            }
-          : { deadlineAt }
+        token ? { tracked: true, deadlineAt: callDeadline } : { deadlineAt: callDeadline }
       );
     } catch (err) {
       // A task removed from the queue, or an error handleRequest did not answer itself.
@@ -2997,6 +3025,7 @@ figma.ui.onmessage = async (message) => {
     } finally {
       pluginJobs.finish(request.requestId);
       releasedJobs.forget(request.requestId);
+      startDeadlines.delete(request.requestId);
     }
     // Posted after the finish and before the response, so the panel's list never names a job
     // whose answer it already holds.
