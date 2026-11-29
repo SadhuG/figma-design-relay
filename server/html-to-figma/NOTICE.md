@@ -68,7 +68,8 @@ modules and their tests, `tsconfig.json`) are the relay's own. In summary:
   the browser draws it.
 - **Inlined images:** each url gets 10 s (request and body together), six urls are
   fetched at once, an image over 5 MB keeps its url, and once the inlined images would pass
-  48 MB in all the rest keep their urls.
+  48 MB in all the rest keep their urls. A `data:` url the page wrote itself counts first; one
+  over 5 MB, or past the 48 MB, is removed from the export with its fills.
 - **A page whose Content Security Policy blocks inline styles** ignores the measuring
   `<style>` rule, so each `::before`/`::after` box comes out where upstream measured it: an
   empty span placed after the real pseudo-element. For such a page, export from Playwright with

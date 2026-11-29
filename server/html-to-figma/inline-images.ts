@@ -47,13 +47,16 @@ export function isInlinableUrl(url: string): boolean {
   return scheme ? FETCHABLE_SCHEMES.has(scheme[1].toLowerCase()) : true;
 }
 
-function collectImageFills(root: LayerLike): ImageFill[] {
-  const found: ImageFill[] = [];
+/** Every IMAGE fill with a url, in document order, with the layer that holds it. */
+function collectImageFills(root: LayerLike): Array<{ layer: LayerLike; fill: ImageFill }> {
+  const found: Array<{ layer: LayerLike; fill: ImageFill }> = [];
   const visit = (layer: LayerLike) => {
     if (!layer || typeof layer !== "object") return;
     if (Array.isArray(layer.fills)) {
       for (const fill of layer.fills as ImageFill[]) {
-        if (fill && fill.type === "IMAGE" && typeof fill.url === "string") found.push(fill);
+        if (fill && fill.type === "IMAGE" && typeof fill.url === "string") {
+          found.push({ layer, fill });
+        }
       }
     }
     if (Array.isArray(layer.children)) (layer.children as LayerLike[]).forEach(visit);
@@ -175,7 +178,7 @@ async function loadOne(
  * (ref → data URL), and every fill that uses it gains `relayInlineRef` beside its `url`, so an
  * image shared by many fills adds its bytes to the JSON once. A `data:` url the page wrote itself
  * goes into the table the same way (its fills keep only the ref) and counts against the budget
- * first. A body is read as a stream and dropped as soon as it passes `maxBytes`. A url whose fetch fails (network,
+ * first; one over the per-image cap or the budget is removed from the export with its fills. A body is read as a stream and dropped as soon as it passes `maxBytes`. A url whose fetch fails (network,
  * CORS, not ok, timeout, over the size limit, unreadable) gets no ref, and neither does any url
  * once the images inlined would pass `maxTotalBytes` (counted in `failed`): the relay loads those
  * itself.
@@ -187,14 +190,18 @@ export async function inlineImages(
 ): Promise<{ inlined: number; failed: number }> {
   const settings = { ...INLINE_IMAGE_DEFAULTS, ...options };
   const byUrl = new Map<string, ImageFill[]>();
-  const embedded = new Map<string, ImageFill[]>();
-  for (const fill of collectImageFills(root)) {
-    const url = fill.url as string;
-    const into = DATA_URL.test(url) ? embedded : isInlinableUrl(url) ? byUrl : undefined;
-    if (!into) continue;
-    const list = into.get(url);
-    if (list) list.push(fill);
-    else into.set(url, [fill]);
+  const embedded = new Map<string, Array<{ layer: LayerLike; fill: ImageFill }>>();
+  for (const found of collectImageFills(root)) {
+    const url = found.fill.url as string;
+    if (DATA_URL.test(url)) {
+      const list = embedded.get(url);
+      if (list) list.push(found);
+      else embedded.set(url, [found]);
+    } else if (isInlinableUrl(url)) {
+      const list = byUrl.get(url);
+      if (list) list.push(found.fill);
+      else byUrl.set(url, [found.fill]);
+    }
   }
 
   const queue = [...byUrl.keys()];
@@ -203,19 +210,34 @@ export async function inlineImages(
   const budget: Budget = { used: 0, full: false };
   const table: Record<string, string> = {};
   let nextRef = 0;
-  // Data URLs the page wrote itself are already in the export: each goes into the table once
-  // (its fills keep no copy) and counts against the budget before anything is fetched.
-  for (const [dataUrl, fills] of embedded) {
+  // Data URLs the page wrote itself, in document order, pass the same limits before they are
+  // kept: each within the per-image cap and the total budget goes into the table once (its
+  // fills keep no copy); one past either is removed from the export with its fills, so its
+  // bytes never reach the JSON, and counted as not inlined.
+  const dropped = new Set<ImageFill>();
+  for (const [dataUrl, uses] of embedded) {
+    const size = dataUrlBytes(dataUrl);
+    if (size > settings.maxBytes || budget.used + size > settings.maxTotalBytes) {
+      for (const { fill } of uses) dropped.add(fill);
+      failed += uses.length;
+      continue;
+    }
     const ref = `r${nextRef++}`;
     table[ref] = dataUrl;
-    budget.used += dataUrlBytes(dataUrl);
-    for (const fill of fills) {
+    budget.used += size;
+    for (const { fill } of uses) {
       fill.relayInlineRef = ref;
       delete fill.url;
       inlined++;
     }
   }
-  if (budget.used > settings.maxTotalBytes) budget.full = true;
+  for (const uses of embedded.values()) {
+    for (const { layer } of uses) {
+      if (Array.isArray(layer.fills)) {
+        layer.fills = (layer.fills as ImageFill[]).filter((fill) => !dropped.has(fill));
+      }
+    }
+  }
   const worker = async () => {
     for (let url = queue.shift(); url !== undefined; url = queue.shift()) {
       const dataUrl = budget.full ? null : await loadOne(url, deps, settings, budget);

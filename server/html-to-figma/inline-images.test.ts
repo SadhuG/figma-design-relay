@@ -140,6 +140,34 @@ describe("inlineImages", () => {
     expect(root.fills[1].relayInlineRef).toBeUndefined();
   });
 
+  test("a page data: url over 5 MB is removed from the export, and counted as not inlined", async () => {
+    const huge = `data:image/png;base64,${"D".repeat(Math.ceil((5 * MB + 1) * (4 / 3)))}`;
+    const root: any = { type: "FRAME", fills: [solid, image(huge), image(huge)] };
+    const { deps } = fakeDeps({});
+    expect(await inlineImages(root, deps)).toEqual({ inlined: 0, failed: 2 });
+    expect(root.fills).toEqual([solid]);
+    expect(root.relayInlineImages).toBeUndefined();
+    expect(JSON.stringify(root)).not.toContain("DDDD");
+  });
+
+  test("page data: urls past the total budget are removed, in document order", async () => {
+    const first = `data:image/png;base64,${"E".repeat(4 * MB)}`;
+    const second = `data:image/png;base64,${"F".repeat(4 * MB)}`;
+    const root: any = {
+      type: "FRAME",
+      fills: [image(first)],
+      children: [{ type: "RECTANGLE", fills: [image(second), solid] }],
+    };
+    const { deps } = fakeDeps({});
+    // Each is 3 MB once decoded; a 4 MB budget keeps the first only.
+    expect(await inlineImages(root, deps, { maxTotalBytes: 4 * MB })).toEqual({
+      inlined: 1,
+      failed: 1,
+    });
+    expect(Object.values(root.relayInlineImages)).toEqual([first]);
+    expect(root.children[0].fills).toEqual([solid]);
+  });
+
   test("leaves the url when the fetch throws, is not ok, or cannot be read", async () => {
     const root = {
       type: "FRAME",
