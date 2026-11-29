@@ -2716,6 +2716,22 @@ describe("lost and re-attached jobs", () => {
     expect(now.response?.data).toBe("flushed");
   });
 
+  test("an answer the panel resends after the job settled changes nothing", async () => {
+    const { target, id } = await startJob();
+    await closeAndWaitLost(target, id);
+    const next = await connect("target");
+    next.send(answer(id, { data: "first" }));
+    await until(() => leader.getBridge().jobs.get(id)!.state === "done");
+    // The next reconnect sends the kept answer again, and once more with other data.
+    const again = await connect("target");
+    again.send(answer(id, { data: "first" }));
+    again.send(answer(id, { error: "different" }));
+    await settled();
+    const job = leader.getBridge().jobs.get(id)!;
+    expect(job.state).toBe("done");
+    expect(job.response?.data).toBe("first");
+  });
+
   test("an answer from another file's socket does not settle a lost job", async () => {
     const { target, id } = await startJob();
     await closeAndWaitLost(target, id);

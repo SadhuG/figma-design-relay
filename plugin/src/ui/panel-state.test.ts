@@ -297,12 +297,18 @@ describe("UndeliveredResponses", () => {
     expect(kept.take(40)).toEqual(["tracked"]);
   });
 
-  test("hands back what it kept, oldest first, once", () => {
+  test("hands back what it kept, oldest first, on every reconnect until it expires", () => {
+    // A socket that drops right after the resend may never have carried it: send again next
+    // time. The relay ignores an answer for a job it has already settled.
     const kept = new UndeliveredResponses();
     kept.add("a", 0);
     kept.add("b", 1);
     expect(kept.take(2)).toEqual(["a", "b"]);
-    expect(kept.take(3)).toEqual([]);
+    expect(kept.take(3)).toEqual(["a", "b"]);
+    // Five minutes after it was kept, a frame is dropped for good.
+    expect(kept.take(300_000)).toEqual(["a", "b"]);
+    expect(kept.take(300_001)).toEqual(["b"]);
+    expect(kept.take(300_002)).toEqual([]);
   });
 
   test("keeps at most 20, dropping the oldest", () => {

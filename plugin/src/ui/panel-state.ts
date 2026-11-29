@@ -461,11 +461,14 @@ export class UndeliveredResponses {
     }
   }
 
-  /** The frames still fresh at `now`, oldest first; the buffer is emptied. */
+  /**
+   * The frames still fresh at `now`, oldest first, to send on a new socket. They stay kept until
+   * they expire: that socket can drop before carrying them, so each reconnect sends them again,
+   * and the relay ignores an answer for a job it has already settled. Expired ones are dropped.
+   */
   take(now: number): string[] {
-    const fresh = this.items.filter((item) => now - item.at <= UNDELIVERED_MS);
-    this.items = [];
-    return fresh.map((item) => item.frame);
+    this.items = this.items.filter((item) => now - item.at <= UNDELIVERED_MS);
+    return this.items.map((item) => item.frame);
   }
 }
 

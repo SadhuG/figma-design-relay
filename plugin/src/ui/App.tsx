@@ -479,7 +479,9 @@ export default function App() {
         setRetryInSeconds(null);
         setConnected(true);
         // First the hello, so the relay re-attaches jobs it marked lost; then the answers that
-        // finished meanwhile. The bridge holds these frames while it probes a duplicate key.
+        // finished meanwhile, again on every reconnect until they expire, since this socket may
+        // drop before carrying them. The bridge holds these frames while it probes a duplicate
+        // key, and ignores an answer for a job it already settled.
         ws.send(relayHelloFrame(runningJobs.current));
         for (const frame of undelivered.current.take(Date.now())) ws.send(frame);
         parent.postMessage({ pluginMessage: { type: "ui-ready" } }, "*");
