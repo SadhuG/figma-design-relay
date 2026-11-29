@@ -1336,6 +1336,17 @@ ${notice}`);
   ): { job: JobRecord; answer: BridgeResponse } | undefined {
     const job = this.jobs.findByKey(fileKey, requestKey);
     if (!job || job.state === "expired") return undefined;
+    // Keys are per file, not per tool: a key a script used is not a search's.
+    if (job.tool !== requestType) {
+      return {
+        job,
+        answer: {
+          type: requestType,
+          requestId: job.jobId,
+          error: `requestKey "${requestKey}" was already used for job ${job.jobId}, a ${job.tool} call, not ${requestType}. Use a new requestKey for this call, or call get_job with jobId ${job.jobId}.`,
+        },
+      };
+    }
     if (job.paramsHash !== paramsHash) {
       return {
         job,

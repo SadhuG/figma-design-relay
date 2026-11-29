@@ -1297,8 +1297,8 @@ export function registerTools(
             send: (params, key) =>
               node.sendWithParams("search_design_system", undefined, params, key),
             // get_job by requestKey: no dispatch, and the file need not be connected.
-            lookup: async (key, requestKey) =>
-              (await node.sendWithParams("get_job", undefined, { requestKey }, key)).data,
+            lookup: (key, requestKey) =>
+              node.sendWithParams("get_job", undefined, { requestKey }, key),
           },
           { query, limit, allPages, requestKey, fileKey, files }
         );

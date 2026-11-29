@@ -190,60 +190,122 @@ describe("searchAcrossFiles", () => {
 
   describe("a keyed retry to one file answers from its stored job first", () => {
     const hit = { id: "1:2", name: "Button", kind: "component", key: "abc", score: 10 };
-    /** No file connected; `stored` is what get_job finds for the key. */
-    const disconnected = (stored: unknown) => {
-      const { io, sent } = stub([], async () => ok(empty));
+    /**
+     * No file connected. `stored` is what get_job finds for the key (its view, and a notice
+     * when the key was resolved by name); `reply` is the bridge's answer to the keyed call,
+     * which it gives from the record after its own tool and parameter checks.
+     */
+    const disconnected = (stored: unknown, reply: BridgeResponse = ok(empty), notice?: string) => {
+      const { io, sent } = stub([], async () => reply);
       const lookups: Array<[string, string]> = [];
       io.lookup = async (fileKey, requestKey) => {
         lookups.push([fileKey, requestKey]);
-        return stored;
+        return { type: "get_job", requestId: "", data: stored, ...(notice ? { notice } : {}) };
       };
       return { io, sent, lookups };
     };
+    const doneJob = {
+      jobId: "j1",
+      tool: "search_design_system",
+      fileKey: "k-sys",
+      state: "done",
+      fileName: "Acme Design System",
+    };
 
-    test("a done job's hits come back marked duplicate while the file is disconnected", async () => {
-      const { io, sent, lookups } = disconnected({
-        jobId: "j1",
-        state: "done",
-        fileName: "Acme Design System",
-        data: { results: [hit], searched: empty.searched },
-      });
+    test("a same-parameter retry gets the stored hits, checked by the bridge, while disconnected", async () => {
+      const { io, sent, lookups } = disconnected(
+        doneJob,
+        ok({ results: [hit], searched: empty.searched, duplicate: true })
+      );
       const result = await searchAcrossFiles(io, {
         query: "button",
         fileKey: "k-sys",
         requestKey: "k",
       });
       expect(lookups).toEqual([["k-sys", "k"]]);
-      expect(sent).toEqual([]);
+      // The retry itself goes to the bridge, which answers from the record.
+      expect(sent).toEqual([{ fileKey: "k-sys", params: { query: "button", requestKey: "k" } }]);
       expect(result.duplicate).toBe(true);
-      expect(result.results.map((each) => each.name)).toEqual(["Button"]);
+      expect(result.results.map((each) => [each.name, each.fileKey])).toEqual([
+        ["Button", "k-sys"],
+      ]);
       expect(result.files.searched).toEqual([
         { fileKey: "k-sys", fileName: "Acme Design System", duplicate: true },
       ]);
     });
 
-    test("a job still running is named, marked duplicate", async () => {
-      const { io } = disconnected({ jobId: "j2", state: "stalled", fileName: "Acme" });
+    test("a retry with different parameters gets the bridge's refusal, not the stored hits", async () => {
+      const refusal = {
+        type: "search_design_system",
+        requestId: "j1",
+        error: 'requestKey "k" was already used for job j1 with different parameters.',
+      };
+      const { io } = disconnected(doneJob, refusal);
+      await expect(
+        searchAcrossFiles(io, {
+          query: "banner",
+          allPages: true,
+          fileKey: "k-sys",
+          requestKey: "k",
+        })
+      ).rejects.toThrow("different parameters");
+    });
+
+    test("a key a script used is refused, never read as a search job", async () => {
+      const refusal = {
+        type: "search_design_system",
+        requestId: "j9",
+        error: 'requestKey "k" was already used for job j9, a run_script call.',
+      };
+      const { io } = disconnected(
+        { jobId: "j9", tool: "run_script", fileKey: "k-sys", state: "running", fileName: "A" },
+        refusal
+      );
+      const outcome = await searchAcrossFiles(io, {
+        query: "button",
+        fileKey: "k-sys",
+        requestKey: "k",
+      }).catch((e: Error) => e);
+      expect(outcome).toBeInstanceOf(Error);
+      expect((outcome as Error).message).toContain("run_script");
+    });
+
+    test("a key given as the file's name answers on the stored job's own fileKey, with the notice", async () => {
+      const { io, sent } = disconnected(
+        doneJob,
+        ok({ results: [hit], searched: empty.searched, duplicate: true }),
+        'Note: "Design" is not a connected fileKey, so this call used "Acme Design System".'
+      );
+      const result = await searchAcrossFiles(io, {
+        query: "button",
+        fileKey: "Design",
+        requestKey: "k",
+      });
+      expect(sent.map((s) => s.fileKey)).toEqual(["k-sys"]);
+      expect(result.results[0].fileKey).toBe("k-sys");
+      expect(result.files.searched[0].fileKey).toBe("k-sys");
+      expect(result.notice).toContain('"Design" is not a connected fileKey');
+    });
+
+    test("a search job still running is named, marked duplicate", async () => {
+      const { io } = disconnected(
+        { ...doneJob, jobId: "j2", state: "stalled" },
+        ok({ state: "running", jobId: "j2", elapsedMs: 1, message: "m", duplicate: true })
+      );
       const result = await searchAcrossFiles(io, {
         query: "button",
         fileKey: "k-sys",
         requestKey: "k",
       });
       expect(result.jobs).toEqual([
-        { fileKey: "k-sys", fileName: "Acme", jobId: "j2", state: "running", duplicate: true },
+        {
+          fileKey: "k-sys",
+          fileName: "Acme Design System",
+          jobId: "j2",
+          state: "running",
+          duplicate: true,
+        },
       ]);
-    });
-
-    test("a lost job says searching again is safe with a new key", async () => {
-      const { io } = disconnected({
-        jobId: "j3",
-        state: "lost",
-        fileName: "Acme",
-        reason: "Plugin disconnected",
-      });
-      await expect(
-        searchAcrossFiles(io, { query: "button", fileKey: "k-sys", requestKey: "k" })
-      ).rejects.toThrow(/Plugin disconnected.*j3.*new requestKey/);
     });
 
     test("no stored job falls back to the live search", async () => {

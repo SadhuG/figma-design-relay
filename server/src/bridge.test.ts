@@ -2354,6 +2354,22 @@ describe("requestKey", () => {
     );
   });
 
+  test("a key used by another tool's job is refused, naming that tool", async () => {
+    const target = await connect("target");
+    const first = nextFrame(target);
+    void run("1", "k").catch(() => {});
+    const request = await first;
+    const seen = countFrames(target);
+    const refused = await leader
+      .getBridge()
+      .sendWithParams("search_design_system", undefined, { query: "1", requestKey: "k" }, "target");
+    await settleLater();
+    expect(seen.frames).toHaveLength(0);
+    expect(refused.error).toContain(`requestKey "k" was already used for job ${request.requestId}`);
+    expect(refused.error).toContain("run_script");
+    expect(refused.data).toBeUndefined();
+  });
+
   test("expired key runs again", async () => {
     const target = await connect("target");
     const bridge = leader.getBridge();

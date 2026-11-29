@@ -7,54 +7,58 @@ export interface SearchIo {
   listFiles: () => Promise<ConnectedFile[]>;
   send: (params: Record<string, unknown>, fileKey: string) => Promise<BridgeResponse>;
   /**
-   * What get_job finds for a file's requestKey (its view of the job, or `state: "none"`),
-   * without dispatching anything. Optional: without it a retry needs the file connected.
+   * get_job's answer for a file's requestKey (the job's record in `data`, or `state: "none"`,
+   * plus a `notice` when the key named the file some other way), without dispatching anything.
+   * Optional: without it a retry needs the file connected.
    */
-  lookup?: (fileKey: string, requestKey: string) => Promise<unknown>;
+  lookup?: (fileKey: string, requestKey: string) => Promise<BridgeResponse>;
 }
 
-/**
- * A stored job as one file's outcome, for a keyed retry to exactly one file: its hits when it
- * finished (marked duplicate), the job while it still works, or why it ended. Undefined when
- * no job is on record, so the search runs live.
- */
-const storedOutcome = (
-  stored: unknown,
-  fileKey: string,
-  requestKey: string
-): FileOutcome | undefined => {
-  const job = stored as {
-    jobId?: unknown;
+/** One file's answer (or failure) as an outcome the merge understands. */
+const outcomeOf = (
+  file: ConnectedFile,
+  outcome: PromiseSettledResult<BridgeResponse>
+): FileOutcome => {
+  if (outcome.status === "rejected") {
+    const reason: unknown = outcome.reason;
+    return { file, error: reason instanceof Error ? reason.message : String(reason) };
+  }
+  if (outcome.value.error) return { file, error: outcome.value.error };
+  // A slow file answers `running` (or `queued`) with a job id instead of a result; its late
+  // hits are not merged, and the result names the job so get_job can fetch them.
+  const working = outcome.value.data as {
     state?: unknown;
-    fileName?: unknown;
-    data?: unknown;
-    error?: unknown;
-    reason?: unknown;
+    jobId?: unknown;
+    duplicate?: unknown;
   } | null;
-  if (!job || typeof job.jobId !== "string" || typeof job.state !== "string") return undefined;
-  const file: ConnectedFile = {
-    fileKey,
-    fileName: typeof job.fileName === "string" ? job.fileName : fileKey,
+  if (
+    (working?.state === "running" || working?.state === "queued") &&
+    typeof working.jobId === "string"
+  ) {
+    return {
+      file,
+      job: {
+        jobId: working.jobId,
+        state: working.state,
+        duplicate: working.duplicate === true,
+      },
+    };
+  }
+  return { file, result: outcome.value.data };
+};
+
+/**
+ * The file a stored job belongs to, by its own (canonical) key, from get_job's record. Undefined
+ * when no unexpired job has the key, so the search runs live.
+ */
+const storedFile = (stored: unknown): ConnectedFile | undefined => {
+  const job = stored as { jobId?: unknown; state?: unknown; fileKey?: unknown; fileName?: unknown };
+  if (!job || typeof job.jobId !== "string" || typeof job.fileKey !== "string") return undefined;
+  if (job.state === "none" || job.state === "expired") return undefined;
+  return {
+    fileKey: job.fileKey,
+    fileName: typeof job.fileName === "string" ? job.fileName : job.fileKey,
   };
-  const { jobId, state } = job;
-  if (state === "done") {
-    if (!job.data || typeof job.data !== "object") return undefined;
-    return { file, result: { ...(job.data as object), duplicate: true } };
-  }
-  if (state === "running" || state === "stalled" || state === "queued") {
-    return {
-      file,
-      job: { jobId, state: state === "queued" ? "queued" : "running", duplicate: true },
-    };
-  }
-  if (state === "failed" || state === "cancelled" || state === "lost") {
-    const why = typeof job.error === "string" ? job.error : String(job.reason ?? `it ${state}`);
-    return {
-      file,
-      error: `${why} (requestKey "${requestKey}" matched job ${jobId}, which ${state}. A search changes nothing, so searching again is safe: use a new requestKey.)`,
-    };
-  }
-  return undefined;
 };
 
 /**
@@ -82,23 +86,6 @@ export const searchAcrossFiles = async (
     );
   }
 
-  // A keyed retry to exactly one file answers from that file's stored job before any live
-  // file selection, so it works while the file is disconnected. A fan-out retry goes through
-  // the live files; a file that dropped meanwhile has its result in get_job (requestKey, fileKey).
-  if (args.fileKey !== undefined && args.requestKey !== undefined && io.lookup) {
-    const stored = await io.lookup(args.fileKey, args.requestKey).catch(() => undefined);
-    const outcome = storedOutcome(stored, args.fileKey, args.requestKey);
-    if (outcome) {
-      return mergeSearchResults({
-        outcomes: [outcome],
-        skipped: [],
-        limit: args.limit,
-        allPages: args.allPages,
-      });
-    }
-  }
-
-  const { selected, skipped, notice } = selectSearchFiles(await io.listFiles(), args);
   // Exactly what a single-file search sends today, so the plugin needs no change.
   const params = {
     query: args.query,
@@ -106,37 +93,30 @@ export const searchAcrossFiles = async (
     allPages: args.allPages,
     ...(args.requestKey === undefined ? {} : { requestKey: args.requestKey }),
   };
-  const settled = await Promise.allSettled(selected.map((file) => io.send(params, file.fileKey)));
 
-  const outcomes = selected.map((file, index): FileOutcome => {
-    const outcome = settled[index];
-    if (outcome.status === "rejected") {
-      const reason: unknown = outcome.reason;
-      return { file, error: reason instanceof Error ? reason.message : String(reason) };
+  // A keyed retry to exactly one file whose key has a job on record skips live file selection,
+  // so it works while that file is disconnected. get_job only finds the job and its file's own
+  // key; the retry itself goes to the bridge, which answers it from the record after the same
+  // checks as any keyed call (same tool, same parameters, else a refusal). A fan-out retry goes
+  // through the live files; a file that dropped meanwhile has its result in get_job.
+  if (args.fileKey !== undefined && args.requestKey !== undefined && io.lookup) {
+    const found = await io.lookup(args.fileKey, args.requestKey).catch(() => undefined);
+    const file = storedFile(found?.data);
+    if (file) {
+      const [answer] = await Promise.allSettled([io.send(params, file.fileKey)]);
+      const merged = mergeSearchResults({
+        outcomes: [outcomeOf(file, answer)],
+        skipped: [],
+        limit: args.limit,
+        allPages: args.allPages,
+      });
+      return found?.notice ? { ...merged, notice: found.notice } : merged;
     }
-    if (outcome.value.error) return { file, error: outcome.value.error };
-    // A slow file answers `running` (or `queued`) with a job id instead of a result; its late
-    // hits are not merged, and the result names the job so get_job can fetch them.
-    const working = outcome.value.data as {
-      state?: unknown;
-      jobId?: unknown;
-      duplicate?: unknown;
-    } | null;
-    if (
-      (working?.state === "running" || working?.state === "queued") &&
-      typeof working.jobId === "string"
-    ) {
-      return {
-        file,
-        job: {
-          jobId: working.jobId,
-          state: working.state,
-          duplicate: working.duplicate === true,
-        },
-      };
-    }
-    return { file, result: outcome.value.data };
-  });
+  }
+
+  const { selected, skipped, notice } = selectSearchFiles(await io.listFiles(), args);
+  const settled = await Promise.allSettled(selected.map((file) => io.send(params, file.fileKey)));
+  const outcomes = selected.map((file, index): FileOutcome => outcomeOf(file, settled[index]));
 
   const merged = mergeSearchResults({
     outcomes,
