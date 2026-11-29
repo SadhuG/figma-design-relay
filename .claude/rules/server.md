@@ -75,7 +75,10 @@ Adding a tool? Use the `add-mcp-tool` skill — it is a checklist across both pa
   reroute, `relaunchCandidates` included: `sameFileSender` (save_screenshots, Code Connect
   suggestions), `get_design_context`'s assets and screenshot, and search's fan-out over the keys
   it listed. Errors name the file they reached too (`withFile`/`fileOfError`, carried on `/rpc`
-  error replies), so a failed first request still pins. If the first request leaves the file
+  error replies), so a failed first request still pins. Answers and errors also carry the
+  answering connection's plugin `session`, and a follow-up pins it (`exactTo(session)`; `session`
+  rides beside the params on `/rpc` like `exact`): a key that passed to another session since
+  (the original closed, a copy holding the same id connected) is refused. If the first request leaves the file
   unknown (it failed before reaching one, or an older leader answered without `fileKey`), the
   rest are not sent ("Not sent: …"), and `get_design_context` returns the tree without its
   screenshot or assets. Never re-resolve a key client-side with `matchFile` before sending: only

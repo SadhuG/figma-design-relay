@@ -37,6 +37,7 @@ export class Follower {
     if (fileKey) rpcReq.fileKey = fileKey;
     if (agent) rpcReq.agent = agent;
     if (options.exact) rpcReq.exact = true;
+    if (options.session !== undefined) rpcReq.session = options.session;
 
     const response = await fetch(`${this.leaderUrl}/rpc`, {
       method: "POST",
@@ -66,6 +67,7 @@ export class Follower {
       ...(rpcResp.notice ? { notice: rpcResp.notice } : {}),
       ...(rpcResp.fileKey ? { fileKey: rpcResp.fileKey } : {}),
       ...(rpcResp.fileName !== undefined ? { fileName: rpcResp.fileName } : {}),
+      ...(typeof rpcResp.session === "string" ? { session: rpcResp.session } : {}),
     };
   }
 

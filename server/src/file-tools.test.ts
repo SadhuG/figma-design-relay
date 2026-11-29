@@ -217,6 +217,28 @@ test("save_screenshots sends every export after the first to the file that answe
   expect(pinned.notice).toBe(notice);
 });
 
+test("sameFileSender pins the answering plugin session, from an answer or an error", async () => {
+  for (const fails of [false, true]) {
+    const sessions: Array<string | undefined> = [];
+    let calls = 0;
+    const pinned = sameFileSender(async (type, _ids, _params, _key, options) => {
+      sessions.push(options?.session);
+      calls += 1;
+      if (fails && calls === 1) {
+        throw Object.assign(new Error("Export refused"), {
+          fileKey: "k-brand",
+          fileName: "Brand Kit",
+          session: "s1",
+        });
+      }
+      return { type, requestId: "r", data: {}, fileKey: "k-brand", fileName: "Kit", session: "s1" };
+    }, "k-brand");
+    await pinned.sendWithParams("get_screenshot", ["1:1"]).catch(() => undefined);
+    await pinned.sendWithParams("get_screenshot", ["1:2"]);
+    expect(sessions).toEqual([undefined, "s1"]);
+  }
+});
+
 test("save_screenshots over /rpc: only the first export may be forgiven", async () => {
   const { Leader } = await import("./leader.js");
   const { WebSocket } = await import("ws");

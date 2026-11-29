@@ -804,6 +804,79 @@ describe("forgiving file lookup", () => {
       expect(received).toBe(false);
     });
 
+    /** A plugin with a session id, answering every request with `data` (or `error`). */
+    async function plugin(fileKey: string, session: string, answer: Record<string, unknown>) {
+      const socket = new WebSocket(
+        `ws://127.0.0.1:${leader.address()!.port}/ws?fileKey=${fileKey}&fileName=Kit&session=${session}&durable=1`
+      );
+      sockets.push(socket);
+      const seen: string[] = [];
+      socket.on("message", (raw) => {
+        const request = JSON.parse(raw.toString());
+        if (!request.requestId) return;
+        seen.push(request.type);
+        socket.send(JSON.stringify({ ...request, ...answer }));
+      });
+      await new Promise<void>((resolve, reject) => {
+        socket.once("open", resolve);
+        socket.once("error", reject);
+      });
+      return { socket, seen };
+    }
+
+    test("an answer, and an error, name the plugin session that gave it", async () => {
+      await plugin("relay-k", "s1", { data: 1 });
+      const bridge = leader.getBridge();
+      expect((await bridge.send("get_node", ["1:1"], "relay-k")).session).toBe("s1");
+      const err = await bridge
+        .sendWithParams("get_node", ["1:1"], undefined, "relay-k", undefined, undefined, {
+          exact: true,
+          session: "s-other",
+        })
+        .catch((e: Error) => e);
+      expect((err as Error).message).toContain("another plugin session");
+    });
+
+    test("a follow-up is refused when another session took the key after the first answered", async () => {
+      const original = await plugin("relay-k", "s1", { data: "original" });
+      const bridge = leader.getBridge();
+      const first = await bridge.send("get_node", ["1:1"], "relay-k");
+      expect(first.session).toBe("s1");
+      await disconnect(original.socket, "relay-k");
+      // A same-named copy holding the same stored id connects under the key.
+      const copy = await plugin("relay-k", "s2", { data: "copy" });
+      const err = await bridge
+        .sendWithParams("get_screenshot", ["1:1"], undefined, "relay-k", undefined, undefined, {
+          exact: true,
+          session: first.session,
+        })
+        .catch((e: Error) => e);
+      expect((err as Error).message).toContain("another plugin session");
+      expect((err as Error).message).toContain("relay-k");
+      expect(copy.seen).toEqual([]);
+    });
+
+    test("over /rpc, the session rides back on answers and errors and pins the follow-up", async () => {
+      const original = await plugin("relay-k", "s1", { error: "Node not found" });
+      const follower = new Follower(`http://127.0.0.1:${leader.address()!.port}`);
+      const failed = await follower
+        .sendWithParams("get_node", ["1:1"], undefined, "relay-k")
+        .catch((e: Error) => e);
+      expect((failed as Error & { session?: string }).session).toBe("s1");
+      await disconnect(original.socket, "relay-k");
+      const copy = await plugin("relay-k", "s2", { data: "copy" });
+      const ok = await follower.sendWithParams("get_node", ["1:1"], undefined, "relay-k");
+      expect(ok.session).toBe("s2");
+      const err = await follower
+        .sendWithParams("get_node", ["1:1"], undefined, "relay-k", undefined, {
+          exact: true,
+          session: "s1",
+        })
+        .catch((e: Error) => e);
+      expect((err as Error).message).toContain("another plugin session");
+      expect(copy.seen).toEqual(["get_node"]);
+    });
+
     // The path search's fan-out, save_screenshots and the Code Connect loop take in a follower.
     test("a follower Node carries exact to the leader", async () => {
       const only = await connectNamed("only", "Solo File");

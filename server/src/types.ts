@@ -29,12 +29,20 @@ export interface BridgeResponse {
    */
   fileKey?: string;
   fileName?: string;
+  /**
+   * The plugin session (one per plugin run) of the connection that answered; absent on older
+   * plugins. A key can pass to another session (a copy holding the same stored id), so a
+   * follow-up pins this too.
+   */
+  session?: string;
 }
 
 /** The connected file a request reached. */
 export interface FileIdentity {
   fileKey: string;
   fileName: string;
+  /** The answering connection's plugin session, when the plugin sent one. */
+  session?: string;
 }
 
 /**
@@ -43,7 +51,11 @@ export interface FileIdentity {
  */
 export function withFile<E extends Error>(error: E, file?: Partial<FileIdentity>): E {
   if (file?.fileKey) {
-    Object.assign(error, { fileKey: file.fileKey, fileName: file.fileName ?? "" });
+    Object.assign(error, {
+      fileKey: file.fileKey,
+      fileName: file.fileName ?? "",
+      ...(typeof file.session === "string" ? { session: file.session } : {}),
+    });
   }
   return error;
 }
@@ -52,7 +64,11 @@ export function withFile<E extends Error>(error: E, file?: Partial<FileIdentity>
 export function fileOfError(error: unknown): FileIdentity | undefined {
   const file = error as Partial<FileIdentity> | null;
   return typeof file === "object" && file !== null && typeof file.fileKey === "string"
-    ? { fileKey: file.fileKey, fileName: typeof file.fileName === "string" ? file.fileName : "" }
+    ? {
+        fileKey: file.fileKey,
+        fileName: typeof file.fileName === "string" ? file.fileName : "",
+        ...(typeof file.session === "string" ? { session: file.session } : {}),
+      }
     : undefined;
 }
 
@@ -63,6 +79,11 @@ export interface SendOptions {
    * lookup. For a tool's requests after its first answer, which name the file that gave it.
    */
   exact?: boolean;
+  /**
+   * With `exact`: the plugin session that gave the first answer. A connection for the key under
+   * another session (the original closed and a copy took its key) is refused.
+   */
+  session?: string;
 }
 
 export interface RPCRequest {
@@ -72,6 +93,8 @@ export interface RPCRequest {
   fileKey?: string;
   /** `SendOptions.exact`, beside the params so it never reaches the plugin. */
   exact?: boolean;
+  /** `SendOptions.session`, beside the params like `exact`. Untrusted: a plain token or dropped. */
+  session?: unknown;
   /** The follower's MCP client name. Untrusted: the leader cleans it with cleanAgentName. */
   agent?: unknown;
 }
@@ -83,6 +106,8 @@ export interface RPCResponse {
   /** The file that answered (see `BridgeResponse.fileKey`). */
   fileKey?: string;
   fileName?: string;
+  /** The plugin session that answered (see `BridgeResponse.session`). */
+  session?: string;
   /** `list_files` only: the leader's version, since plugins are connected to the leader. */
   serverVersion?: string;
 }

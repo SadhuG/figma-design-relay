@@ -440,6 +440,15 @@ export class Bridge {
   ): { entry: ConnectionEntry; notice?: string } {
     if (fileKey) {
       const exact = this.connections.get(fileKey);
+      if (exact && options.exact && options.session !== undefined) {
+        // The key may have passed to another plugin session since the first answer: the
+        // original closed and a copy holding the same stored id connected under it.
+        if (exact.session !== options.session) {
+          throw new Error(
+            `${JSON.stringify(exact.fileName)} (fileKey: ${fileKey}) is now another plugin session than the one that answered this call's first request (the file was closed and reopened, or a copy took its key), so this request was not sent. Check the file with list_files, then call the tool again.`
+          );
+        }
+      }
       if (exact) return { entry: exact };
       const available = this.listConnectedFiles();
       const listing = available.map((f) => `"${f.fileName}" (fileKey: ${f.fileKey})`).join(", ");
@@ -589,7 +598,12 @@ export class Bridge {
       const resolve = (plugin: BridgeResponse): void => {
         finish(plugin.error);
         // Named by the bridge, not the plugin: the file this request was actually sent to.
-        const resp = { ...plugin, fileKey: entry.fileKey, fileName: entry.fileName };
+        const resp = {
+          ...plugin,
+          fileKey: entry.fileKey,
+          fileName: entry.fileName,
+          ...(entry.session === undefined ? {} : { session: entry.session }),
+        };
         if (!notice) return resolveCall(resp);
         // The error text survives the follower hop, so the notice rides in it too.
         resolveCall({

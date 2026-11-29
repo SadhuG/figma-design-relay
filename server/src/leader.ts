@@ -25,6 +25,11 @@ import { VERSION } from "./version.js";
 /** How often the leader rechecks its follower count for the plugin panel. */
 const FOLLOWER_RECHECK_MS = 5_000;
 
+/** A follower's pinned plugin session: untrusted, so anything but a plain token is dropped. */
+function rpcSession(value: unknown): string | undefined {
+  return typeof value === "string" && /^[\w.:+-]{1,64}$/.test(value) ? value : undefined;
+}
+
 /**
  * Leader owns the WebSocket bridge to Figma and exposes HTTP endpoints for followers.
  * Endpoints:
@@ -233,13 +238,19 @@ export class Leader {
           agent,
           origin,
           // Read beside the params, never inside them, so the plugin never sees it.
-          { exact: rpcReq.exact === true }
+          {
+            exact: rpcReq.exact === true,
+            ...(rpcSession(rpcReq.session) === undefined
+              ? {}
+              : { session: rpcSession(rpcReq.session) }),
+          }
         );
 
         // The answering file rides on errors too, so a follower's tool can stay on that file.
         const file = {
           ...(resp.fileKey ? { fileKey: resp.fileKey } : {}),
           ...(resp.fileName !== undefined ? { fileName: resp.fileName } : {}),
+          ...(resp.session !== undefined ? { session: resp.session } : {}),
         };
         this.sendJSON(
           res,

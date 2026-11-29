@@ -49,6 +49,28 @@ describe("get_code_connect_suggestions' file lookup", () => {
 describe("get_design_context's file lookup", () => {
   const notice = 'Note: "stale" is not a connected fileKey, so this call used "Brand Kit".';
 
+  test("later requests carry the plugin session that gave the tree", async () => {
+    const sessions: Array<[string, string | undefined]> = [];
+    const tool = designContextTool(async (type, _ids, _params, _key, options) => {
+      sessions.push([type, options?.session]);
+      return {
+        type,
+        requestId: "r",
+        data:
+          type === "get_design_context"
+            ? { context: [{ id: "1:1", name: "Card", type: "FRAME" }] }
+            : { exports: [] },
+        fileKey: "k-brand",
+        fileName: "Brand Kit",
+        session: "s1",
+      };
+    });
+    await tool({ nodeId: "1:1" });
+    expect(sessions[0]).toEqual(["get_design_context", undefined]);
+    expect(sessions.length).toBeGreaterThan(1);
+    for (const [, session] of sessions.slice(1)) expect(session).toBe("s1");
+  });
+
   test("'Nothing to describe' still says which file the relay used", async () => {
     const tool = designContextTool(async (type) => ({
       type,

@@ -133,6 +133,13 @@ export interface ScreenshotSender {
 }
 
 /**
+ * Options for a follow-up request: exactly the answering key, and, when the plugin named its
+ * session, only that session, so a copy that took the key since is refused.
+ */
+export const exactTo = (session?: string): SendOptions =>
+  session === undefined ? { exact: true } : { exact: true, session };
+
+/**
  * A sender for a tool that makes several requests to one file (save_screenshots, the Code
  * Connect suggestions loop). Only the first request may use the forgiving file lookup. Its
  * answer, or its error, names the file it reached, and every later request goes exactly to that
@@ -154,11 +161,13 @@ export function sameFileSender(
   fileKey?: string
 ): ScreenshotSender & { readonly notice: string | undefined } {
   let pinned = fileKey;
+  let pinnedSession: string | undefined;
   let state: "first" | "pinned" | "unknown" = "first";
   let unknownBecause = "";
   let notice: string | undefined;
-  const pin = (key: string): void => {
+  const pin = (key: string, session?: string): void => {
     pinned = key;
+    pinnedSession = session;
     state = "pinned";
   };
   return {
@@ -167,12 +176,18 @@ export function sameFileSender(
       const first = state === "first";
       let resp: BridgeResponse;
       try {
-        resp = await send(requestType, nodeIds, params, pinned, first ? {} : { exact: true });
+        resp = await send(
+          requestType,
+          nodeIds,
+          params,
+          pinned,
+          first ? {} : exactTo(pinnedSession)
+        );
       } catch (err) {
         if (first) {
           const file = fileOfError(err);
           if (file) {
-            pin(file.fileKey);
+            pin(file.fileKey, file.session);
           } else {
             state = "unknown";
             const reason = err instanceof Error ? err.message : String(err);
@@ -183,7 +198,7 @@ export function sameFileSender(
       }
       if (first) {
         if (resp.fileKey) {
-          pin(resp.fileKey);
+          pin(resp.fileKey, resp.session);
         } else {
           state = "unknown";
           unknownBecause =
@@ -546,7 +561,13 @@ export function registerTools(
         const answered = response.fileKey;
         const sameFile: ScreenshotSender = {
           sendWithParams: (requestType, nodeIds, sendParams) =>
-            node.sendWithParams(requestType, nodeIds, sendParams, answered, { exact: true }),
+            node.sendWithParams(
+              requestType,
+              nodeIds,
+              sendParams,
+              answered,
+              exactTo(response.session)
+            ),
         };
 
         const notes: string[] = [];
