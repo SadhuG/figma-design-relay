@@ -75,6 +75,31 @@ describe("CallHistory", () => {
     expect(history.lastError).toBeUndefined();
   });
 
+  test("a history file deleted while the relay runs starts the table over", () => {
+    const path = join(dir, "history.jsonl");
+    let now = 10_000;
+    const history = new CallHistory(path, { now: () => now });
+    history.append({ at: 1_000, tool: "get_node", ms: 10 });
+    history.append({ at: 1_001, tool: "get_node", ms: 30 });
+    expect(history.windows(0).session[0].calls).toBe(2);
+    rmSync(path);
+    // The dashboard's next poll sees the file gone, even within the same minute.
+    now += 1;
+    expect(history.windows(0).session).toEqual([]);
+    history.append({ at: 2_000, tool: "get_selection", ms: 5 });
+    expect(lines(path).map((line) => line.tool)).toEqual(["get_selection"]);
+    expect(history.windows(0).session.map((s) => s.tool)).toEqual(["get_selection"]);
+  });
+
+  test("a history file deleted between calls is noticed by the next call too", () => {
+    const path = join(dir, "history.jsonl");
+    const history = new CallHistory(path);
+    history.append({ at: 1_000, tool: "get_node", ms: 10 });
+    rmSync(path);
+    history.append({ at: 2_000, tool: "get_selection", ms: 5 });
+    expect(history.summary(0).map((s) => s.tool)).toEqual(["get_selection"]);
+  });
+
   test("a new instance reads the history back, skipping a torn line", () => {
     const path = join(dir, "history.jsonl");
     const first = new CallHistory(path);

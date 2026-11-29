@@ -1,5 +1,6 @@
 import {
   appendFileSync,
+  existsSync,
   mkdirSync,
   readFileSync,
   renameSync,
@@ -200,6 +201,7 @@ export class CallHistory {
   private needsNewline = false;
   private dirReady = false;
   private firstError: string | undefined;
+  private readonly watchesFile: boolean;
 
   constructor(
     readonly path: string,
@@ -212,6 +214,8 @@ export class CallHistory {
     } = {}
   ) {
     this.readFile = opts.readFile ?? ((p) => readFileSync(p, "utf8"));
+    // A test's stand-in file is not on disk, so only the real file is checked for deletion.
+    this.watchesFile = opts.readFile === undefined;
     this.maxBytes = opts.maxBytes ?? HISTORY_MAX_BYTES;
     this.now = opts.now ?? Date.now;
     this.version = opts.version ?? VERSION;
@@ -341,6 +345,7 @@ export class CallHistory {
    * skipped. After a failed read, try again at most once a minute.
    */
   private load(): Item[] {
+    this.noticeDeletion();
     if (!this.entries) {
       this.entries = [];
       this.readInto(this.entries);
@@ -348,6 +353,23 @@ export class CallHistory {
       this.readInto(this.entries);
     }
     return this.entries;
+  }
+
+  /**
+   * A history file someone deleted (README: "Delete it any time to start the table over") is
+   * noticed on the next call or dashboard poll, one stat each: the in-memory history starts
+   * over too, instead of showing the old calls and writing them back on the next trim.
+   */
+  private noticeDeletion(): void {
+    if (!this.watchesFile || !this.entries || this.fileSize === 0) return;
+    if (existsSync(this.path)) return;
+    this.entries = [];
+    this.memBytes = 0;
+    this.fileSize = 0;
+    this.needsNewline = false;
+    this.readError = undefined;
+    this.windowCache = null;
+    this.revision += 1;
   }
 
   private readInto(entries: Item[]): void {

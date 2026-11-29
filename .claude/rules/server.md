@@ -62,7 +62,9 @@ lost?, version }`, never params, results or error text — to `~/.figma-design-r
   kept). A failed write never fails a call; it stays in `lastError` until a write succeeds again,
   and a failed trim is retried at most once a minute (appends keep landing meanwhile). A failed
   read is its own warning: it stays until a read succeeds (retried at most once a minute) and no
-  rewrite happens while the file is unread. A tracked call answered `running` writes a
+  rewrite happens while the file is unread. A file deleted while the relay runs (README says
+  the user may) is noticed by the next call or dashboard poll (`noticeDeletion`, one
+  `existsSync`), and the in-memory history starts over with it. A tracked call answered `running` writes a
   `running: true` line, then one more when its job ends (`CallFinish.jobEnded`), timed from the
   call's start; a job that ends lost carries `lost: true`, even if its late answer arrives. A
   relay that stops while a job runs leaves its `running` line with no closing line. Cancelled
