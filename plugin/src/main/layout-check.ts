@@ -149,17 +149,23 @@ interface ClipFrame {
 function clipHit(
   clips: ClipFrame[],
   box: Box
-): { name: string; cut: number; gone: boolean } | null {
-  let hit: { name: string; cut: number; gone: boolean } | null = null;
+): { clip: ClipFrame; name: string; cut: number; gone: boolean } | null {
+  let hit: { clip: ClipFrame; name: string; cut: number; gone: boolean } | null = null;
   for (const clip of clips) {
     const cut = overflowOf(clip.box, box);
     if (cut <= TOLERANCE) continue;
     const gone = intersectionArea(clip.box, box) === 0;
     if (!hit || (gone && !hit.gone) || (gone === hit.gone && cut > hit.cut)) {
-      hit = { name: clip.name, cut, gone };
+      hit = { clip, name: clip.name, cut, gone };
     }
   }
   return hit;
+}
+
+/** An ancestor's reported outside-clip finding: the clip it named and the layer's box. */
+interface ReportedCut {
+  clip: ClipFrame;
+  box: Box;
 }
 
 /**
@@ -242,14 +248,15 @@ export function checkLayout(root: CheckNode, opts: CheckOptions = {}): CheckResu
    * `inInstance`: below an instance, where only text and font rules run (the rest is fixed in
    * the main component). `parentLayout`: the parent's layout mode, to tell a spacer. `clips`:
    * the clipping frames above `node`, nearest first, that its children must stay inside.
-   * `cutBy`: the clips that cut `node` itself, whose spill may already explain a child's.
+   * `reported`: the outside-clip findings reported for `node` and its ancestors, each with the
+   * clip it named, which may already account for a child's spill past that same clip.
    */
   const visit = (
     node: CheckNode,
     inInstance = false,
     parentLayout?: string,
     clips: ClipFrame[] = [],
-    cutBy: ReadonlySet<ClipFrame> = new Set()
+    reported: readonly ReportedCut[] = []
   ) => {
     if (!node.visible) {
       if (node.exportSettings && !inInstance) {
@@ -352,20 +359,21 @@ export function checkLayout(root: CheckNode, opts: CheckOptions = {}): CheckResu
         : node.clipsContent && !structural && !node.boxless
           ? [{ box: node.box, name: node.name }, ...clips]
           : clips;
-    const childCutBy = new Map<CheckNode, Set<ClipFrame>>();
+    const childReported = new Map<CheckNode, ReportedCut>();
     for (const child of node.children) {
       if (childClips.length === 0) break;
       if (!child.visible || child.boxless || area(child.box) === 0) continue;
       const cutting = childClips.filter((clip) => overflowOf(clip.box, child.box) > TOLERANCE);
       if (cutting.length === 0) continue;
-      childCutBy.set(child, new Set(cutting));
-      // A spill that lies wholly inside this frame's own spill past the same clip is the frame's
-      // finding, already reported (or explained) above: report only what it does not cover.
+      // A spill past a clip is accounted for only by an ancestor's reported finding against that
+      // same clip whose own spill holds it; any other cut is this layer's own finding.
       const unexplained = cutting.filter(
-        (clip) => !(cutBy.has(clip) && spillInside(child.box, clip.box, node.box))
+        (clip) =>
+          !reported.some((cut) => cut.clip === clip && spillInside(child.box, clip.box, cut.box))
       );
       const hit = clipHit(unexplained, child.box);
       if (!hit) continue;
+      childReported.set(child, { clip: hit.clip, box: child.box });
       add(
         child,
         "outside-clip",
@@ -389,9 +397,15 @@ export function checkLayout(root: CheckNode, opts: CheckOptions = {}): CheckResu
     }
 
     for (const child of node.children) {
-      // Ancestor clips always reach the children; the clips that cut this child let its own
-      // children's findings be dropped only where its spill already covers them.
-      visit(child, inInstance || isInstance, node.layoutMode, childClips, childCutBy.get(child));
+      // Ancestor clips always reach the children, and so do the findings reported above them.
+      const own = childReported.get(child);
+      visit(
+        child,
+        inInstance || isInstance,
+        node.layoutMode,
+        childClips,
+        own ? [own, ...reported] : reported
+      );
     }
   };
 

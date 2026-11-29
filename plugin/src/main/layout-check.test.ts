@@ -187,6 +187,24 @@ describe("checkLayout rules", () => {
     expect(findings[1].message).toContain("30 px");
   });
 
+  test("outside-clip: a parent reported against the outer clip does not hide a child an inner clip hides", () => {
+    // root clips 0..100; "inner" clips -50..140; the parent spills 50 px past root's right edge
+    // (and 10 px past inner's), so it is reported against root. The child sits wholly past
+    // inner's edge: its own inner-clip finding is not what the parent's finding says.
+    const hidden = node({ id: "hidden", type: "RECTANGLE", box: box(141, 10, 8, 8) });
+    const parent = node({ id: "parent", box: box(50, 0, 100, 40), children: [hidden] });
+    const inner = node({
+      id: "inner",
+      box: box(-50, 0, 190, 100),
+      clipsContent: true,
+      children: [parent],
+    });
+    const { findings } = checkLayout(frame([inner], { clipsContent: true }));
+    expect(findings.map((f) => f.nodeId)).toEqual(["inner", "parent", "hidden"]);
+    expect(findings[1].message).toContain('"root"');
+    expect(findings[2].message).toContain('entirely outside "inner"');
+  });
+
   test("outside-clip: a spill inside an already-cut part is not repeated further down", () => {
     const deepest = node({ id: "deepest", type: "RECTANGLE", box: box(105, 10, 10, 10) });
     const kid = node({ id: "kid", box: box(90, 0, 40, 40), children: [deepest] });
