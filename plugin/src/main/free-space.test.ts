@@ -42,6 +42,59 @@ describe("findFreeSpace in a crowded section", () => {
     expect(placed).toMatchObject({ x: 70, y: 70, fitsInBounds: true });
   });
 
+  test("a fit the capped corner list misses is still found (1000×1000, 300×300, 110 tiny layers)", () => {
+    // Two bands leave a 310×310 hole at the bottom right. 110 tiny layers inside the bands
+    // give 110 nearer edges on each axis, so the hole's edges (690) fall past the corner cap.
+    const bands = [rect(0, 0, 1000, 690), rect(0, 0, 690, 1000)];
+    const tiny = Array.from({ length: 110 }, (_, i) => rect(i * 6, i * 6, 1, 1));
+    const obstacles = [...bands, ...tiny];
+    const placed = findFreeSpace(
+      obstacles,
+      { width: 300, height: 300 },
+      {
+        bounds: rect(0, 0, 1000, 1000),
+      }
+    );
+    expect(placed.fitsInBounds).toBe(true);
+    for (const o of obstacles) expect(tooClose(placed, o, 0)).toBe(false);
+    expect(placed.x + 300).toBeLessThanOrEqual(1000);
+    expect(placed.y + 300).toBeLessThanOrEqual(1000);
+  });
+
+  test("the sweep keeps the gap when the gap fits", () => {
+    // A 600×600 hole: with gap 50 the box fits 50 px past the bands' edges, which the capped
+    // corner list drops behind the tiny layers' nearer edges.
+    const bands = [rect(0, 0, 1000, 400), rect(0, 0, 400, 1000)];
+    const tiny = Array.from({ length: 110 }, (_, i) => rect(i * 3, i * 3, 1, 1));
+    const obstacles = [...bands, ...tiny];
+    const placed = findFreeSpace(
+      obstacles,
+      { width: 300, height: 300 },
+      {
+        bounds: rect(0, 0, 1000, 1000),
+        gap: 50,
+      }
+    );
+    expect(placed.fitsInBounds).toBe(true);
+    for (const o of obstacles) expect(tooClose(placed, o, 50)).toBe(false);
+  });
+
+  test("a full section of 3,000 layers with no room answers quickly", () => {
+    const tiles = Array.from({ length: 3000 }, (_, i) =>
+      rect((i % 60) * 10, Math.floor(i / 60) * 10, 9, 9)
+    );
+    const started = performance.now();
+    const placed = findFreeSpace(
+      tiles,
+      { width: 50, height: 50 },
+      {
+        bounds: rect(0, 0, 600, 500),
+      }
+    );
+    expect(placed.fitsInBounds).toBe(false);
+    expect(performance.now() - started).toBeLessThan(1500);
+  });
+
   test("a section with no room at any gap still says so", () => {
     const placed = findFreeSpace(
       [rect(0, 0, 8, 8)],

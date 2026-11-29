@@ -196,10 +196,42 @@ export function findFreeSpace(
     return { outside };
   };
 
+  /**
+   * A complete search inside the bounds with clear space `g`, for when the capped candidates
+   * found nothing: any spot that fits can slide up until it meets a layer's bottom edge (plus
+   * the gap) or the bounds' top, so each such y is tried, and at each the leftmost x clear of
+   * the layers in that band. Finds a fit whenever one exists, the topmost first.
+   */
+  const sweep = (g: number): { x: number; y: number } | undefined => {
+    if (!bounds) return undefined;
+    const right = bounds.x + bounds.width;
+    const bottom = bounds.y + bounds.height;
+    const ys = [...new Set([bounds.y, ...occupied.map((o) => o.y + o.height + g)])]
+      .filter((y) => y >= bounds.y - EPSILON && y + height <= bottom + EPSILON)
+      .sort((a, b) => a - b);
+    for (const y of ys) {
+      // The x a box may not start in, for each layer in this band: an open interval.
+      const blocked = occupied
+        .filter((o) => y < o.y + o.height + g - EPSILON && y + height + g > o.y + EPSILON)
+        .map((o) => ({ from: o.x - g - width, to: o.x + o.width + g }))
+        .sort((a, b) => a.from - b.from);
+      let x = bounds.x;
+      for (const { from, to } of blocked) {
+        if (from >= x - EPSILON) break;
+        if (to > x) x = to;
+      }
+      if (x + width <= right + EPSILON && clear(x, y, g)) return { x, y };
+    }
+    return undefined;
+  };
+
   const found = search(gap);
   // In a section, the gap is a margin: a box that only fits touching its neighbours goes there
-  // rather than outside the section.
-  const inside = found.inside ?? (bounds && gap > 0 ? search(0).inside : undefined);
+  // rather than outside the section. Before giving up, the complete sweep looks for any fit,
+  // with the gap and then without it.
+  const inside =
+    found.inside ??
+    (bounds ? (sweep(gap) ?? (gap > 0 ? (search(0).inside ?? sweep(0)) : undefined)) : undefined);
   if (inside) {
     return bounds
       ? { x: inside.x, y: inside.y, width, height, fitsInBounds: true }
