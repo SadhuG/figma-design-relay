@@ -294,6 +294,13 @@ export class JobStore {
     const record = this.jobs.get(jobId);
     if (!record || record.state !== "lost") return false;
     const wasQueued = (record.progress?.queuePosition ?? 0) > 0;
+    // The hello names no blocker, and the one heard before the drop may be gone: forget it (and
+    // the note it wrote) until the plugin's next queue update names the current one.
+    const progress = record.progress;
+    if (progress?.waitingBehind) {
+      if (progress.note === queueNote(progress.waitingBehind)) delete progress.note;
+      delete progress.waitingBehind;
+    }
     if (queuePosition === undefined) {
       // Still waiting its turn, as far as the relay knows; a later queuePosition 0 starts it.
       record.state = wasQueued ? "queued" : "running";

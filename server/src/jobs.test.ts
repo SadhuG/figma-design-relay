@@ -497,6 +497,28 @@ describe("JobStore", () => {
     expect(job.progress?.note).toBeUndefined();
   });
 
+  test("a job re-attached in line forgets the blocker it had before the drop", () => {
+    const store = new JobStore({ now: clock().now });
+    store.create(input({ jobId: "q3" }));
+    store.progress("q3", {
+      queuePosition: 2,
+      waitingBehind: { jobId: "req-old", tool: "run_script" },
+    });
+    store.fail("q3", "lost", "Plugin disconnected");
+    // Back in line, but the hello doesn't say behind what: the old blocker may be long gone.
+    expect(store.reattach("q3", 1)).toBe(true);
+    const job = store.get("q3")!;
+    expect(job.state).toBe("queued");
+    expect(job.progress?.queuePosition).toBe(1);
+    expect(job.progress?.waitingBehind).toBeUndefined();
+    expect(job.progress?.note).toBeUndefined();
+    // Same for an older plugin's hello without a position.
+    store.progress("q3", { queuePosition: 1, waitingBehind: { jobId: "req-b", tool: "x" } });
+    store.fail("q3", "lost", "Plugin disconnected");
+    expect(store.reattach("q3")).toBe(true);
+    expect(store.get("q3")!.progress?.waitingBehind).toBeUndefined();
+  });
+
   test("a queue update keeps a note the job's own script set", () => {
     const store = new JobStore({ now: clock().now });
     store.create(input({ jobId: "q2" }));
