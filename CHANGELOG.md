@@ -43,7 +43,9 @@ daily friction.
 - `get_screenshot` returns real images sized to fit an agent (2,000 px on the long side,
   1.5 MB each, 5 images or 6 MB per call); tall frames come as labelled tiles and wide FigJam
   boards as grid tiles; anything over the call budget, and any single image still over 1.5 MB
-  or 2,000 px, is saved as files with one preview shrunk to fit.
+  or 2,000 px, is saved as files with one preview: the first image shrunk to fit, else a later
+  image that already fits at its own size, else none (the reply says which). `get_design_context`'s
+  screenshot passes the same limit: shrunk to fit, or left out with a note.
 - `process_image` called through the relay's `/rpc` is refused with a pointer to MCP stdio: it
   runs in the MCP server process and never reaches Figma.
 - A file keeps one key across plugin relaunches, Figma restarts and reconnects: the relay stores

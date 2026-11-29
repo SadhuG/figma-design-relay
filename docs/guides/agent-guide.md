@@ -171,7 +171,9 @@ Every tip carries a mark:
   at half scale is **refused before anything is exported or saved**: screenshot a child frame
   or section instead. An image that still comes out over 1.5 MB or 2,000 px (the export's one
   retry overshot, or an older plugin sent it) is never inlined: it is saved as a file, and the
-  reply carries a preview shrunk to fit. _fixed in v0.13.0_
+  reply carries a preview. The preview is the first image, shrunk to fit if needed; if the first
+  cannot be shrunk, it is the first later image that already fits, at its own size (the reply
+  names it); and if none fits, no preview is attached and the reply says so. _fixed in v0.13.0_
 - **Confirm edits with `check_layout`, then take a screenshot.** `check_layout` reads the layout
   directly and reports clipped or overflowing text, overlaps, missing fonts and hard-coded
   colours, which is faster than judging a picture. Screenshot only for how it looks.

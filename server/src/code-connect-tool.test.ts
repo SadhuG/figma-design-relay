@@ -115,3 +115,9 @@ test("get_screenshot tells a client that parses the old JSON to pass raw: true",
   expect(text).toContain("before 0.13.0");
   expect(text).toContain("must pass raw: true");
 });
+
+test("get_screenshot says the files fallback's preview may be a later image, or none", () => {
+  const text = descriptions().get("get_screenshot")!;
+  expect(text).toContain("a later image that fits as it is");
+  expect(text).toContain("no preview when none fits");
+});
