@@ -53,6 +53,8 @@ interface ConnectionEntry {
   /** Dialled with `relayStatus=1`: the plugin understands `relay-status` frames. */
   wantsStatus: boolean;
   connectedAt: number;
+  /** The bridge's event number for this connection, ordered with disconnects. */
+  connectedSeq: number;
   lastCallAt?: number;
 }
 
@@ -124,6 +126,8 @@ export interface DepartedFile {
   connectedAt: number;
   /** When it disconnected. */
   at: number;
+  /** The bridge's event number for the disconnect; breaks a tie with a connection's `at`. */
+  seq?: number;
   /** As the plugin reported it; absent on older plugins. */
   durable?: boolean;
   keyReason?: ConnectedFile["keyReason"];
@@ -143,12 +147,19 @@ export class DepartedFiles {
 
   constructor(private now: () => number = Date.now) {}
 
-  remember(fileKey: string, fileName: string, connectedAt = 0, identity: KeyIdentity = {}): void {
+  remember(
+    fileKey: string,
+    fileName: string,
+    connectedAt = 0,
+    identity: KeyIdentity = {},
+    seq?: number
+  ): void {
     this.files.delete(fileKey);
     this.files.set(fileKey, {
       fileName,
       connectedAt,
       at: this.now(),
+      ...(seq === undefined ? {} : { seq }),
       ...(identity.durable === undefined ? {} : { durable: identity.durable }),
       ...(identity.keyReason ? { keyReason: identity.keyReason } : {}),
       ...(identity.editorType ? { editorType: identity.editorType } : {}),
@@ -186,19 +197,31 @@ export class DepartedFiles {
  *   document or a copy of it, so `<key>` and `<key>-w…` never stand in for each other.
  * - Any other key (an `unsaved-…` key, a view-only file's session key, or an older plugin that
  *   reports neither) may be answered by a same-named file in the same editor that connected
- *   after it did. A same-named file that was already open then (two "Untitled" files), or one in
- *   another editor, is a different file. The bridge sends such a candidate reads only.
+ *   after it disconnected. A same-named file that was already open before then (two "Untitled"
+ *   files), or one in another editor, is a different file. The bridge's event numbers order a
+ *   connection and the disconnect when their timestamps tie. The bridge sends such a candidate
+ *   reads only.
  */
 export function relaunchCandidates<
-  T extends { fileKey: string; fileName: string; connectedAt: number; editorType?: EditorType },
+  T extends {
+    fileKey: string;
+    fileName: string;
+    connectedAt: number;
+    editorType?: EditorType;
+    connectedSeq?: number;
+  },
 >(_departedKey: string, departed: DepartedFile, connected: T[]): T[] {
   const keyed = departed.durable === true || departed.keyReason === "duplicate";
   if (keyed) return [];
+  const connectedSince = (file: T): boolean =>
+    file.connectedSeq !== undefined && departed.seq !== undefined
+      ? file.connectedSeq > departed.seq
+      : file.connectedAt > departed.at;
   return connected.filter(
     (file) =>
       file.fileName === departed.fileName &&
       file.editorType === departed.editorType &&
-      file.connectedAt >= departed.connectedAt
+      connectedSince(file)
   );
 }
 
@@ -207,6 +230,8 @@ export class Bridge {
   private connections = new Map<string, ConnectionEntry>();
   private pending = new Map<string, PendingRequest>();
   private counter = 0;
+  /** Counts connections and disconnects, so their order is known when timestamps tie. */
+  private events = 0;
   private pingTimer: ReturnType<typeof setInterval> | null = null;
   private followerCount = 0;
   private departed = new DepartedFiles();
@@ -341,6 +366,7 @@ export class Bridge {
       isAlive: true,
       wantsStatus,
       connectedAt: Date.now(),
+      connectedSeq: ++this.events,
     });
     console.error(`Plugin connected: ${fileName} (${fileKey})`);
     if (wantsStatus) this.sendStatus(ws);
@@ -401,11 +427,17 @@ export class Bridge {
     const current = this.connections.get(fileKey);
     if (current?.ws !== ws) return false;
     this.connections.delete(fileKey);
-    this.departed.remember(fileKey, current.fileName, current.connectedAt, {
-      durable: current.durable,
-      keyReason: current.keyReason,
-      editorType: current.editorType,
-    });
+    this.departed.remember(
+      fileKey,
+      current.fileName,
+      current.connectedAt,
+      {
+        durable: current.durable,
+        keyReason: current.keyReason,
+        editorType: current.editorType,
+      },
+      ++this.events
+    );
     return true;
   }
 

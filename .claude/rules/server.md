@@ -66,7 +66,9 @@ Adding a tool? Use the `add-mcp-tool` skill — it is a checklist across both pa
   suffix goes to any second session holding the same stored id, a second window **or a copy**,
   so it proves nothing about the document. Any other key (`unsaved-…`, view-only, an older
   plugin without durability) sends a **read** only to the one file with the same name and
-  editor connected since, with an "assumed to be the same file relaunched" notice; an **edit**
+  editor that connected after the disconnect (not merely after the departed file connected; an
+  event counter orders the two when their timestamps tie), with an "assumed to be the same file
+  relaunched" notice; an **edit**
   (`src/editing.ts`, kept equal to the plugin's capability table by `editing.test.ts`) or no
   single match is refused, naming the file. Every bridge response carries the
   `fileKey`/`fileName` that answered, across `/rpc` too. **Only a tool's first request may be

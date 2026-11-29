@@ -660,6 +660,22 @@ describe("forgiving file lookup", () => {
     expect(resp.notice).not.toContain("reconnected");
   });
 
+  test("a same-named file that was open before the departure is not taken for its relaunch", async () => {
+    const a = await connectNamed("k-a", "Untitled", "figma");
+    const b = await connectNamed("k-b", "Untitled", "figma");
+    await disconnect(a, "k-a");
+    let received = false;
+    b.on("message", () => {
+      received = true;
+    });
+    const err = await leader
+      .getBridge()
+      .send("get_node", ["1:1"], "k-a")
+      .catch((e: Error) => e);
+    expect((err as Error).message).toContain('"Untitled" (fileKey: k-a) disconnected');
+    expect(received).toBe(false);
+  });
+
   test("an edit for a departed key is refused, listing the connected keys", async () => {
     const before = await connectNamed("k-brand", "Brand Kit", "figma");
     await disconnect(before, "k-brand");
@@ -979,6 +995,20 @@ describe("relaunchCandidates", () => {
     fileKey,
     fileName,
     connectedAt,
+  });
+
+  test("a same-named file already open before the departure is not a relaunch", () => {
+    // Connected after the departed file did (10), but before it left (20).
+    expect(relaunchCandidates("k-1", gone(), [file("k-2", 15)])).toEqual([]);
+  });
+
+  test("on a timestamp tie, the event order decides", () => {
+    const departed = { ...gone({ at: 20 }), seq: 7 };
+    expect(relaunchCandidates("k-1", departed, [{ ...file("k-2", 20), connectedSeq: 6 }])).toEqual(
+      []
+    );
+    const after = { ...file("k-3", 20), connectedSeq: 8 };
+    expect(relaunchCandidates("k-1", departed, [after])).toEqual([after]);
   });
 
   test("a key of unknown make: one same-named file connected after it", () => {
