@@ -2340,6 +2340,36 @@ describe("requestKey", () => {
     expect(noFile.error).toContain("fileKey");
   });
 
+  test("get_job by requestKey for an exact relay- key with no record answers none", async () => {
+    // Not connected and nothing on record: it names one document, so no other file is tried.
+    await connect("other");
+    const got = await leader
+      .getBridge()
+      .handleLocal("get_job", { requestKey: "k" }, "relay-abc123");
+    expect(got.error).toBeUndefined();
+    expect(got.data).toMatchObject({ state: "none", requestKey: "k" });
+  });
+
+  test("get_job by requestKey with a stale key says which file it used", async () => {
+    const target = await connect("target");
+    const first = nextFrame(target);
+    const p1 = run("1", "k");
+    const request = await first;
+    target.send(JSON.stringify({ type: "run_script", requestId: request.requestId, data: "ok" }));
+    await p1;
+    // "stale" isn't a key; the only connected file is used, and the answer says so.
+    const got = await leader.getBridge().handleLocal("get_job", { requestKey: "k" }, "stale");
+    expect(got.data).toMatchObject({ jobId: request.requestId, fileKey: "target" });
+    expect(got.notice).toContain('"stale" is not a connected fileKey');
+  });
+
+  test("get_job refuses jobId and requestKey together", async () => {
+    const got = await leader
+      .getBridge()
+      .handleLocal("get_job", { jobId: "j", requestKey: "k" }, "target");
+    expect(got.error).toContain("jobId or requestKey, not both");
+  });
+
   test("same key with different code is refused", async () => {
     const target = await connect("target");
     const first = nextFrame(target);

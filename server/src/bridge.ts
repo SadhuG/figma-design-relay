@@ -804,6 +804,16 @@ export class Bridge {
     let jobId = typeof params?.jobId === "string" && params.jobId ? params.jobId : undefined;
     const requestKey =
       typeof params?.requestKey === "string" && params.requestKey ? params.requestKey : undefined;
+    if (jobId !== undefined && requestKey !== undefined) {
+      return {
+        type: tool,
+        requestId,
+        error:
+          "Pass jobId or requestKey, not both: jobId reads that job; requestKey (with fileKey) finds the job a call with that key started.",
+      };
+    }
+    // Says which file a requestKey given by name or stale key was resolved to.
+    let keyNotice: string | undefined;
     // By requestKey: the file's newest job a call with that key started (a retry's way back to
     // its job when it has no jobId); the file need not be connected.
     if (jobId === undefined && requestKey !== undefined) {
@@ -815,11 +825,16 @@ export class Bridge {
             "get_job with requestKey needs the fileKey the call went to: keys are per file. Pass fileKey (list_files shows the open files).",
         };
       }
-      let key: string | undefined;
-      try {
-        key = this.jobsFileKey(fileKey).key;
-      } catch (err) {
-        return { type: tool, requestId, error: (err as Error).message };
+      // The exact key first: a record outlives its file's connection. A `relay-` key names one
+      // document, so with no record there is nothing else to resolve it to; any other key may
+      // be a name or a stale key, resolved as the other tools do.
+      let key: string | undefined = fileKey;
+      if (!this.jobs.findByKey(fileKey, requestKey) && !/^relay-/.test(fileKey.trim())) {
+        try {
+          ({ key, notice: keyNotice } = this.jobsFileKey(fileKey));
+        } catch (err) {
+          return { type: tool, requestId, error: (err as Error).message };
+        }
       }
       const found = key === undefined ? undefined : this.jobs.findByKey(key, requestKey);
       if (!found || found.state === "expired") {
@@ -832,6 +847,7 @@ export class Bridge {
             message:
               "No unexpired job in this file has this requestKey: the call never reached this relay, or its record expired (30 minutes after it finished).",
           },
+          ...(keyNotice ? { notice: keyNotice } : {}),
         };
       }
       jobId = found.jobId;
@@ -882,6 +898,7 @@ export class Bridge {
         ...(response?.changes === undefined ? {} : { changes: response.changes }),
         ...(response && response.error === undefined ? { data: response.data } : {}),
       },
+      ...(keyNotice ? { notice: keyNotice } : {}),
     };
   }
 

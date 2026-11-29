@@ -1618,7 +1618,7 @@ export const toolInputSchemas = {
       .min(1)
       .optional()
       .describe(
-        "The jobId a `running` answer gave. Omit it to list this file's recent jobs instead."
+        "Mode 1: the jobId a `running` answer gave; returns that job. Not with requestKey. Omit both jobId and requestKey to list this file's recent jobs (mode 3)."
       ),
     waitMs: z
       .number()
@@ -1627,7 +1627,7 @@ export const toolInputSchemas = {
       .max(60_000)
       .default(0)
       .describe(
-        "With jobId: wait up to this many milliseconds (at most 60000) for the job to finish. Default 0 answers at once."
+        "With jobId or requestKey: wait up to this many milliseconds (at most 60000) for the job to finish. Default 0 answers at once. Ignored when listing."
       ),
     requestKey: z
       .string()
@@ -1635,7 +1635,7 @@ export const toolInputSchemas = {
       .max(128)
       .optional()
       .describe(
-        "Instead of jobId, with fileKey: find the job that file's call with this requestKey started, also while the file is disconnected. state `none` means no such job is on record."
+        "Mode 2: find the job that file's call with this requestKey started, also while the file is disconnected; state `none` means no such job is on record. Needs fileKey (keys are per file). Not with jobId."
       ),
     fileKey: fileKeyField,
   }),

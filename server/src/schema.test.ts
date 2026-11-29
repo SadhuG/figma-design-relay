@@ -694,6 +694,15 @@ describe("get_job input", () => {
     expect(toolInputSchemas.get_job.safeParse({ waitMs: 60_000 }).success).toBe(true);
     expect(toolInputSchemas.get_job.safeParse({ waitMs: -1 }).success).toBe(false);
   });
+  test("the fields describe the three modes and when waitMs applies", () => {
+    const shape = toolInputSchemas.get_job.shape;
+    expect(shape.jobId.description).toContain("Not with requestKey");
+    expect(shape.requestKey.description).toContain("Needs fileKey");
+    expect(shape.requestKey.description).toContain("Not with jobId");
+    expect(shape.waitMs.description).toContain("jobId or requestKey");
+    expect(shape.jobId.description).toContain("Omit both");
+  });
+
   test("requestKey survives the follower hop", () => {
     const v = validateRpc("get_job", undefined, { requestKey: "k" });
     expect(v.error).toBeNull();

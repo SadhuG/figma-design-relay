@@ -479,6 +479,15 @@ test("a keyed call is refused before it reaches a leader that predates jobs", as
     expect(err.message).toContain("Restart");
     expect(err.message).toContain("Nothing was sent to Figma");
     expect(rpcCalls).toHaveLength(0);
+    // A keyed get_job is a lookup the old leader lacks: it must say so, never fall back to a list.
+    const lookup = (await node
+      .sendWithParams("get_job", undefined, { requestKey: "k" }, "f")
+      .catch((e: Error) => e)) as Error;
+    expect(lookup).toBeInstanceOf(Error);
+    expect(lookup.message).toContain("can't look up a job by requestKey");
+    expect(lookup.message).toContain("jobId");
+    expect(lookup.message).not.toContain("run this get_job call twice");
+    expect(rpcCalls).toHaveLength(0);
     // An unkeyed call still goes through: the old leader handles it as before.
     const plain = await node.sendWithParams("run_script", undefined, { code: "1" }, "f");
     expect(plain.data).toEqual({ ran: true });
