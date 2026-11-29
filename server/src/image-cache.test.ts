@@ -103,12 +103,18 @@ test("a path outside the working directory is refused before any cache hit", asy
   }
 });
 
-test("forgetHash drops an entry only while it still holds that hash", () => {
+test("forgetEntry drops only the entry it was given, even when a refresh kept the same hash", () => {
   const cache = new ImageCache();
   cache.set("f", "k", "h1");
-  cache.forgetHash("f", "k", "h0");
+  const stale = cache.entry("f", "k")!;
+  // A re-upload of the same bytes brings the same hash back: a new entry all the same.
+  cache.set("f", "k", "h1");
+  const fresh = cache.entry("f", "k")!;
+  expect(fresh.hash).toBe("h1");
+  expect(fresh.generation).not.toBe(stale.generation);
+  cache.forgetEntry("f", "k", stale.generation);
   expect(cache.get("f", "k")).toBe("h1");
-  cache.forgetHash("f", "k", "h1");
+  cache.forgetEntry("f", "k", fresh.generation);
   expect(cache.get("f", "k")).toBeUndefined();
-  cache.forgetHash("missing-file", "k", "h1");
+  cache.forgetEntry("missing-file", "k", fresh.generation);
 });

@@ -2138,6 +2138,12 @@ function refuseStrayRectangle(
   };
 }
 
+/**
+ * Most passes create_image makes before sending its own bytes: waits for another call's upload
+ * and hash placements together. Every pass awaits real work (an upload or a placement).
+ */
+const MAX_HASH_PASSES = 6;
+
 /** Added to a hash placement's error when the relay can't tell whether Figma placed it. */
 const UNKNOWN_IMAGE_OUTCOME =
   "The image may or may not have been placed: the call reached the relay, but no answer came back from Figma, so the bytes were not sent again. Before retrying, check the target (get_node on targetNodeId, or get_screenshot of the parent or page) so a retry doesn't add a second image.";
@@ -2208,17 +2214,6 @@ async function sendImage(
 
   if (scope === undefined) return upload();
   const inFlight = `${scope}\n${image.key}`;
-  // The cached hash, once any upload of this image to this file now in flight has finished.
-  const settled = async (): Promise<string | undefined> => {
-    let cached = cache.get(scope, image.key);
-    while (cached === undefined) {
-      const pending = uploads.get(inFlight);
-      if (!pending) break;
-      await pending;
-      cached = cache.get(scope, image.key);
-    }
-    return cached;
-  };
   // The one upload in flight for this image and file: other calls wait for its hash. If it
   // fails, the first caller to wake uploads next and the rest wait for that one.
   const leadUpload = async (reused?: boolean): Promise<BridgeResponse> => {
@@ -2232,29 +2227,33 @@ async function sendImage(
     }
   };
 
-  // Each pass places the cached hash. Figma's `image-missing` code (never the text, which a
-  // routing notice can contain) drops that hash, unless another call has already refreshed it,
-  // and the next pass waits for the shared refresh, or leads it.
-  let failed: string | undefined;
-  // Hash placements tried so far: a refreshed hash gets one more try, then the bytes go.
-  let pass = 0;
-  for (;;) {
-    const cached = await settled();
-    if (cached === undefined || cached === failed || pass > 1) {
-      // Checked and claimed in one step: another call may have taken the lead while this one
-      // resumed, and then this one waits for it instead.
-      if (uploads.has(inFlight)) continue;
+  // Each pass first waits for any upload of this image to this file in flight (a real wait, so
+  // the loop never spins), then places the cached hash. Figma's `image-missing` code (never the
+  // text, which a routing notice can contain) drops that cache entry, by its generation, not
+  // its hash: a refresh can bring the same hash back as a new entry. The next pass then waits
+  // for the shared refresh, or leads it.
+  let failed: number | undefined;
+  for (let pass = 0; pass < MAX_HASH_PASSES; pass++) {
+    const pending = uploads.get(inFlight);
+    if (pending) {
+      await pending;
+      continue;
+    }
+    const entry = cache.entry(scope, image.key);
+    // Nothing cached, or only the entry Figma lost: lead the upload. Checked and claimed with
+    // no await between, so exactly one waiting call leads and the rest wait for it.
+    if (entry === undefined || entry.generation === failed) {
       return leadUpload(failed === undefined ? undefined : false);
     }
     // Only a shrunk upload has sizes stored. An image that fit as it was can't break the rules.
-    const stored = cache.resizeOf(scope, image.key);
-    if (stored && !opts.downscale) throw oversizeRefusal(stored.originalSize, false);
-    const placed = await placeHash(cached, stored);
-    pass++;
+    if (entry.resize && !opts.downscale) throw oversizeRefusal(entry.resize.originalSize, false);
+    const placed = await placeHash(entry.hash, entry.resize);
     if (placed !== IMAGE_MISSING) return placed;
-    cache.forgetHash(scope, image.key, cached);
-    failed = cached;
+    cache.forgetEntry(scope, image.key, entry.generation);
+    failed = entry.generation;
   }
+  // The passes ran out (refreshes kept going missing): send the bytes ourselves.
+  return upload(false);
 
   /**
    * One hash placement, sent unrecorded: its outcome is recorded once here, or by the bytes send

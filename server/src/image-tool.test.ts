@@ -566,6 +566,31 @@ test("4 simultaneous hits on a stale hash refresh it with one upload", async () 
   expect(calls.filter((c) => c.params.imageHash === "h2")).toHaveLength(3);
 });
 
+test("a refresh that brings back the same hash: 4 stale placements, 1 upload, no stall", async () => {
+  await writeFile(path.join(root, "a.png"), "pixels");
+  // Figma lost h1, and the re-upload of the same bytes gives h1 again.
+  let uploaded = false;
+  let uploads = 0;
+  const answer = async (params: Record<string, unknown>) => {
+    if (params.imageBase64 !== undefined) {
+      uploads += 1;
+      await new Promise((resolve) => setTimeout(resolve, 40));
+      uploaded = true;
+      return { type: "create_image", requestId: "r", data: { nodeId: "1:3", imageHash: "h1" } };
+    }
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    return uploaded
+      ? { type: "create_image", requestId: "r", data: { nodeId: "1:4", imageHash: "h1" } }
+      : missing();
+  };
+  answers = [okAnswer("h1"), ...Array.from({ length: 40 }, () => answer)];
+  await handler({ source: "a.png" });
+  uploads = 0;
+  const results = await Promise.all(Array.from({ length: 4 }, () => handler({ source: "a.png" })));
+  expect(results.every((r) => !r.isError)).toBe(true);
+  expect(uploads).toBe(1);
+}, 2_000);
+
 test("simultaneous placements wait for a failed upload, then one of them uploads", async () => {
   await writeFile(path.join(root, "a.png"), "pixels");
   const failFirst = async () => {

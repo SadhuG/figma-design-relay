@@ -18,9 +18,11 @@ export interface ImageResize {
   finalSize: ImageDimensions;
 }
 
-interface CacheEntry {
+/** One stored upload. `generation` tells two uploads apart even when Figma gave the same hash. */
+export interface CacheEntry {
   hash: string;
   resize?: ImageResize;
+  generation: number;
 }
 
 export interface ImageKeyInput {
@@ -38,6 +40,7 @@ export interface ImageKeyInput {
  */
 export class ImageCache {
   private readonly files = new Map<string, Map<string, CacheEntry>>();
+  private nextGeneration = 1;
 
   /** A cache key for a source, computed without uploading anything. */
   key(source: ImageKeyInput): string {
@@ -55,6 +58,11 @@ export class ImageCache {
     return this.files.get(fileKey)?.get(key)?.hash;
   }
 
+  /** The stored upload itself, with its generation, for a compare-and-delete later. */
+  entry(fileKey: string, key: string): Readonly<CacheEntry> | undefined {
+    return this.files.get(fileKey)?.get(key);
+  }
+
   /** The sizes recorded when the upload was shrunk; absent for an image that fit as it was. */
   resizeOf(fileKey: string, key: string): ImageResize | undefined {
     return this.files.get(fileKey)?.get(key)?.resize;
@@ -68,7 +76,8 @@ export class ImageCache {
     }
     // Delete first so a refreshed entry counts as the newest.
     entries.delete(key);
-    entries.set(key, resize ? { hash, resize } : { hash });
+    const generation = this.nextGeneration++;
+    entries.set(key, resize ? { hash, resize, generation } : { hash, generation });
     while (entries.size > MAX_ENTRIES_PER_FILE) {
       const oldest = entries.keys().next().value as string;
       entries.delete(oldest);
@@ -76,12 +85,13 @@ export class ImageCache {
   }
 
   /**
-   * Drop an entry Figma no longer knows, but only while it still holds `hash`: a concurrent
-   * call may already have stored the fresh upload's hash, which must stay.
+   * Drop an entry Figma no longer knows, but only while it is still that same upload: a
+   * concurrent call may already have stored a fresh one, which must stay, even when Figma gave
+   * it the same hash.
    */
-  forgetHash(fileKey: string, key: string, hash: string): void {
+  forgetEntry(fileKey: string, key: string, generation: number): void {
     const entries = this.files.get(fileKey);
-    if (entries?.get(key)?.hash === hash) entries.delete(key);
+    if (entries?.get(key)?.generation === generation) entries.delete(key);
   }
 
   /** Whether any file has an entry. */
