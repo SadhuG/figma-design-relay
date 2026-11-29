@@ -3,9 +3,34 @@ import { partialImportWarning, processImages } from "./images";
 
 const BLIP = "Unable to establish connection to Figma after 10 seconds";
 
+/** A Figma image whose size round trip works. */
+const image = (hash: string) => ({ hash, getSizeAsync: async () => ({ width: 1, height: 1 }) });
+
 const previousFigma = globalThis.figma;
 afterEach(() => {
   globalThis.figma = previousFigma;
+});
+
+// Figma's connection blip often surfaces on the getSizeAsync round trip, not on createImage,
+// so the HTML import retries both, as create_image does.
+test("a blip on the size round trip is retried too", async () => {
+  let sizeCalls = 0;
+  globalThis.figma = {
+    createImage: () => ({
+      hash: "h1",
+      getSizeAsync: async () => {
+        sizeCalls += 1;
+        if (sizeCalls === 1) throw new Error(BLIP);
+        return { width: 2, height: 2 };
+      },
+    }),
+  } as any;
+  const layer = { fills: [{ type: "IMAGE", intArr: [1] }] } as any;
+  const tally = { imageRetries: 0 };
+  await processImages(layer, tally, { sleep: async () => {} });
+  expect(sizeCalls).toBe(2);
+  expect(tally).toEqual({ imageRetries: 1 });
+  expect(layer.fills[0].imageHash).toBe("h1");
 });
 
 test("tallies image upload retries across a layer's fills", async () => {
@@ -14,7 +39,7 @@ test("tallies image upload retries across a layer's fills", async () => {
     createImage: () => {
       calls += 1;
       if (calls === 1) throw new Error("Unable to establish connection to Figma after 10 seconds");
-      return { hash: `h${calls}` };
+      return image(`h${calls}`);
     },
   } as any;
   const layer = {
@@ -54,7 +79,7 @@ test("every fill finishes before the layer fails, so the tally is final", async 
       calls.set(fill, count);
       if (fill === 1) throw new Error("Image is too large");
       if (count === 1) throw new Error(BLIP);
-      return { hash: `h${fill}` };
+      return image(`h${fill}`);
     },
   } as any;
   const layer = {

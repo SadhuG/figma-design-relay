@@ -1,5 +1,5 @@
 import { getImageFills } from "../utils";
-import { newRetrySpend, retryTransient } from "../../main/retry";
+import { newRetrySpend, retryTransient, uploadImage } from "../../main/retry";
 
 export interface RetryTally {
   /** Retries spent on every upload, including uploads that never succeeded. */
@@ -26,9 +26,17 @@ export async function processImages(
       if (image && image.intArr) {
         const bytes = new Uint8Array(image.intArr);
         const spend = newRetrySpend();
-        let outcome: Awaited<ReturnType<typeof retryTransient<Image>>>;
+        let hash: string;
+        let retries: number;
         try {
-          outcome = await retryTransient(() => figma.createImage(bytes), { ...retryOpts, spend });
+          // create_image's upload step: the blip can surface on the getSizeAsync round trip as
+          // well as on createImage, so both are retried together.
+          const outcome = await retryTransient(
+            () => uploadImage((b) => figma.createImage(b), bytes),
+            { ...retryOpts, spend }
+          );
+          hash = outcome.value.image.hash;
+          retries = outcome.retries;
         } catch (error) {
           if (tally) {
             tally.imageRetries += spend.retries;
@@ -39,8 +47,8 @@ export async function processImages(
           }
           throw error;
         }
-        if (tally) tally.imageRetries += outcome.retries;
-        image.imageHash = outcome.value.hash;
+        if (tally) tally.imageRetries += retries;
+        image.imageHash = hash;
         delete image.intArr;
       }
     })
