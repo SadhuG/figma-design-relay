@@ -198,37 +198,53 @@ async function previewOf(
   piece: Piece,
   shrink: ScreenshotResultOptions["shrink"]
 ): Promise<{ piece: Piece; shrunk: boolean } | null> {
-  if (fitsImageBudget(piece.bytes.length, piece.width, piece.height)) {
-    return { piece, shrunk: false };
+  const fitted = await fitImage(piece, shrink);
+  if (!fitted) return null;
+  if (!fitted.shrunk) return { piece, shrunk: false };
+  const scale =
+    piece.scale !== undefined && piece.width
+      ? (piece.scale * fitted.width!) / piece.width
+      : piece.scale;
+  return {
+    piece: {
+      ...piece,
+      bytes: fitted.bytes,
+      base64: Buffer.from(fitted.bytes).toString("base64"),
+      width: fitted.width,
+      height: fitted.height,
+      scale,
+    },
+    shrunk: true,
+  };
+}
+
+/**
+ * One image within the per-image budget (1.5 MB, 2,000 px): as it is when its real bytes and
+ * header size fit, otherwise shrunk through `shrink` (up to three tries, each smaller). Null when
+ * it cannot be brought under the budget. get_screenshot and get_design_context both use it.
+ * @param image - The bytes, format and header size (when known).
+ * @param shrink - One re-encode at a longer side of at most `maxSidePx`; absent, nothing shrinks.
+ */
+export async function fitImage(
+  image: { bytes: Uint8Array; format: ExportFormat; width?: number; height?: number },
+  shrink: ScreenshotResultOptions["shrink"]
+): Promise<{ bytes: Uint8Array; width?: number; height?: number; shrunk: boolean } | null> {
+  const { bytes, width, height } = image;
+  if (fitsImageBudget(bytes.length, width, height)) {
+    return { bytes, width, height, shrunk: false };
   }
   if (!shrink) return null;
-  const known = piece.width !== undefined && piece.height !== undefined;
-  let side = known
-    ? Math.min(IMAGE_SIDE_BUDGET, Math.max(piece.width!, piece.height!))
-    : IMAGE_SIDE_BUDGET;
+  const known = width !== undefined && height !== undefined;
+  let side = known ? Math.min(IMAGE_SIDE_BUDGET, Math.max(width!, height!)) : IMAGE_SIDE_BUDGET;
   for (let attempt = 0; attempt < PREVIEW_ATTEMPTS; attempt++) {
     let out: { bytes: Uint8Array; width: number; height: number };
     try {
-      out = await shrink(piece.bytes, piece.format === "JPG" ? "JPG" : "PNG", side);
+      out = await shrink(bytes, image.format === "JPG" ? "JPG" : "PNG", side);
     } catch {
       return null;
     }
     if (fitsImageBudget(out.bytes.length, out.width, out.height)) {
-      const scale =
-        piece.scale !== undefined && piece.width
-          ? (piece.scale * out.width) / piece.width
-          : piece.scale;
-      return {
-        piece: {
-          ...piece,
-          bytes: out.bytes,
-          base64: Buffer.from(out.bytes).toString("base64"),
-          width: out.width,
-          height: out.height,
-          scale,
-        },
-        shrunk: true,
-      };
+      return { bytes: out.bytes, width: out.width, height: out.height, shrunk: true };
     }
     const ratio = Math.min(1, Math.sqrt(IMAGE_BYTES_BUDGET / Math.max(1, out.bytes.length)) * 0.9);
     const next = Math.floor(Math.min(side, Math.max(out.width, out.height)) * ratio);

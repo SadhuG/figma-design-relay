@@ -90,7 +90,13 @@ import {
   toTransformOp,
 } from "./image-source.js";
 import { imageRunner, type ImageRunner } from "./image-runner.js";
-import { IMAGE_BYTES_BUDGET, screenshotResult, type ScreenshotData } from "./screenshot-result.js";
+import {
+  IMAGE_BYTES_BUDGET,
+  fitImage,
+  screenshotResult,
+  type ScreenshotData,
+} from "./screenshot-result.js";
+import { readImageSize } from "./image-size.js";
 import { noMatchHint, pickFields } from "./fields.js";
 import { VERSION } from "./version.js";
 import { versionSummary } from "./versions.js";
@@ -399,6 +405,13 @@ export function registerTools(
   deps: { imageRunner?: Pick<ImageRunner, "run"> } = {}
 ): void {
   const runner = deps.imageRunner ?? imageRunner;
+  /** One re-encode in the image helper, in the same format, longer side at most `maxSidePx`. */
+  const shrinkImage = (bytes: Uint8Array, format: "PNG" | "JPG", maxSidePx: number) =>
+    runner.run<{ bytes: Uint8Array; width: number; height: number }>(new Uint8Array(bytes), {
+      kind: "transform",
+      maxSidePx,
+      format: format === "JPG" ? "jpeg" : "png",
+    });
   // The leader knows its files; a follower asks the leader.
   // Plugins connect to the leader, so its version is the relay server's version.
   const connectedFiles = async (): Promise<{ files: ConnectedFile[]; serverVersion?: string }> => {
@@ -602,10 +615,35 @@ export function registerTools(
                   fit: "single",
                 })
               );
-        const first = (shot?.data as { exports?: Array<{ base64: string }> } | undefined)
+        const exported = (shot?.data as { exports?: Array<{ base64: string }> } | undefined)
           ?.exports?.[0];
-        if (shot && !first) {
+        if (shot && !exported) {
           notes.push(`Screenshot unavailable: ${shot.error ?? "the export returned nothing"}.`);
+        }
+        // The same final check get_screenshot makes: an older plugin ignores `fit`, and a
+        // current one's single retry can still overshoot.
+        let first: { base64: string } | undefined;
+        if (exported) {
+          const bytes = new Uint8Array(Buffer.from(exported.base64, "base64"));
+          const size = readImageSize(bytes);
+          const fitted = await fitImage(
+            { bytes, format: "PNG", width: size?.width, height: size?.height },
+            shrinkImage
+          );
+          if (!fitted) {
+            notes.push(
+              `Screenshot left out: it is over the per-image limit (1.5 MB and 2,000 px on a side) and could not be shrunk. Call get_screenshot or save_screenshots for ${tree.id} to see it.`
+            );
+          } else {
+            first = fitted.shrunk
+              ? { base64: Buffer.from(fitted.bytes).toString("base64") }
+              : exported;
+            if (fitted.shrunk) {
+              notes.push(
+                `The screenshot was shrunk to ${fitted.width}×${fitted.height} to fit the per-image limit.`
+              );
+            }
+          }
         }
 
         // A broken mapping file must not cost the agent the design, but it must
@@ -694,11 +732,7 @@ export function registerTools(
                 { kind: "tiles", tiles, maxBytes: IMAGE_BYTES_BUDGET }
               )
             ).tiles,
-          shrink: (bytes, format, maxSidePx) =>
-            runner.run<{ bytes: Uint8Array; width: number; height: number }>(
-              new Uint8Array(bytes),
-              { kind: "transform", maxSidePx, format: format === "JPG" ? "jpeg" : "png" }
-            ),
+          shrink: shrinkImage,
         });
         return { ...result, content: appendNotice(result.content, resp.notice) };
       } catch (err) {

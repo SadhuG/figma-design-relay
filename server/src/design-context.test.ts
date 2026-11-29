@@ -127,6 +127,82 @@ describe("get_design_context's file lookup", () => {
   });
 });
 
+describe("get_design_context's screenshot budget", () => {
+  /** A PNG that is only a header, enough for the size check. */
+  const pngHeader = (width: number, height: number, padding = 0): Uint8Array => {
+    const bytes = new Uint8Array(33 + padding);
+    bytes.set([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52,
+    ]);
+    const view = new DataView(bytes.buffer);
+    view.setUint32(16, width);
+    view.setUint32(20, height);
+    return bytes;
+  };
+  const b64 = (bytes: Uint8Array) => Buffer.from(bytes).toString("base64");
+
+  function toolWith(shot: Uint8Array, run: (bytes: Uint8Array, op: any) => Promise<unknown>) {
+    const handlers = new Map<string, (...args: any[]) => Promise<any>>();
+    const send: Send = async (type) => ({
+      type,
+      requestId: "r",
+      data:
+        type === "get_design_context"
+          ? { context: [{ ...tree }] }
+          : { exports: [{ nodeId: "1:1", nodeName: "Card", format: "PNG", base64: b64(shot) }] },
+      fileKey: "k-brand",
+      fileName: "Brand Kit",
+    });
+    registerTools(
+      { tool: (name: string, ...args: any[]) => handlers.set(name, args.at(-1)) } as any,
+      { sendWithParams: send, listConnectedFiles: () => [] } as any,
+      0,
+      { imageRunner: { run: run as any } }
+    );
+    return handlers.get("get_design_context")!;
+  }
+  const images = (result: { content: Array<{ type: string; data?: string }> }) =>
+    result.content.filter((block) => block.type === "image");
+  const text = (result: { content: Array<{ text?: string }> }) =>
+    result.content.map((block) => block.text ?? "").join("\n");
+
+  test("a 3,000 px screenshot from an older plugin is shrunk to fit before it goes inline", async () => {
+    const small = pngHeader(2000, 1000);
+    const asked: number[] = [];
+    const tool = toolWith(pngHeader(3000, 1500), async (_bytes, op) => {
+      asked.push(op.maxSidePx);
+      return { bytes: small, width: 2000, height: 1000 };
+    });
+    const result = await tool({ nodeId: "1:1" });
+    expect(result.isError).toBeUndefined();
+    expect(asked[0]).toBeLessThanOrEqual(2000);
+    const shown = images(result);
+    expect(shown).toHaveLength(1);
+    expect(shown[0].data).toBe(b64(small));
+  });
+
+  test("a screenshot that cannot be brought under the limit is left out, with a note", async () => {
+    const tool = toolWith(pngHeader(3000, 1500), async () => {
+      throw new Error("helper stopped");
+    });
+    const result = await tool({ nodeId: "1:1" });
+    expect(result.isError).toBeUndefined();
+    expect(images(result)).toHaveLength(0);
+    expect(text(result)).toContain("## Reference code");
+    expect(text(result)).toContain("Screenshot left out");
+    expect(text(result)).toContain("get_screenshot");
+  });
+
+  test("a screenshot over 1.5 MB is checked by its bytes too", async () => {
+    const tool = toolWith(pngHeader(800, 600, 1_500_000), async () => {
+      throw new Error("helper stopped");
+    });
+    const result = await tool({ nodeId: "1:1" });
+    expect(images(result)).toHaveLength(0);
+    expect(text(result)).toContain("Screenshot left out");
+  });
+});
+
 const tree = {
   id: "1:1",
   name: "Card",
