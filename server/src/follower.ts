@@ -68,6 +68,7 @@ export class Follower {
       ...(rpcResp.fileKey ? { fileKey: rpcResp.fileKey } : {}),
       ...(rpcResp.fileName !== undefined ? { fileName: rpcResp.fileName } : {}),
       ...(typeof rpcResp.session === "string" ? { session: rpcResp.session } : {}),
+      ...(rpcResp.matchedBy === "name" ? { matchedBy: "name" as const } : {}),
     };
   }
 

@@ -206,6 +206,12 @@ describe("pickCodeConnectKey", () => {
     expect(pickCodeConnectKey("stale", unsaved)).toBeUndefined();
   });
 
+  test("a key-shaped file name that matched a relay-keyed file is never taken as the key", () => {
+    const named = [{ fileKey: "relay-mhx2k3-ab12cd34", fileName: "MobileDesignSystemV2" }];
+    expect(pickCodeConnectKey("MobileDesignSystemV2", named)).toBeUndefined();
+    expect(pickCodeConnectKey("mobiledesignsystemv2", named)).toBeUndefined();
+  });
+
   test("a name with no match is not a key", () => {
     expect(pickCodeConnectKey("Website", [])).toBeUndefined();
   });

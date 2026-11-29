@@ -54,6 +54,43 @@ for (const fileKey of ["relay-mhx2k3-ab12cd34", "relay-mhx2k3-ab12cd34-w1a2b"]) 
   });
 }
 
+test("a file reached by its name never lends that name to the mapping URL as a file key", async () => {
+  const handlers = new Map<string, (...args: any[]) => Promise<any>>();
+  registerTools(
+    { tool: (name: string, ...rest: any[]) => handlers.set(name, rest.at(-1)) } as any,
+    {
+      listConnectedFiles: () => [
+        { fileKey: "relay-mhx2k3-ab12cd34", fileName: "MobileDesignSystemV2" },
+      ],
+      sendWithParams: async (type: string) => ({
+        type,
+        requestId: "r",
+        data: { id: "1:2", name: "Button" },
+        fileKey: "relay-mhx2k3-ab12cd34",
+        fileName: "MobileDesignSystemV2",
+        matchedBy: "name",
+        notice: 'Note: "MobileDesignSystemV2" is not a connected fileKey…',
+      }),
+    } as any,
+    0
+  );
+  const handler = handlers.get("add_code_connect_map")!;
+  // A 20-character name is shaped like a Figma key; it must not become one.
+  const refused = await handler({ ...args, fileKey: "MobileDesignSystemV2" });
+  expect(refused.isError).toBe(true);
+  expect(refused.content[0].text).toContain("matched a file by its name");
+  expect(refused.content[0].text).toContain("figmaFileKey");
+  expect(existsSync(path.join(dir, args.file))).toBe(false);
+  // With the real key from the URL, the write goes ahead.
+  const ok = await handler({
+    ...args,
+    fileKey: "MobileDesignSystemV2",
+    figmaFileKey: "AbCdEfGhIjKlMnOpQrStUv",
+  });
+  expect(ok.isError).toBeUndefined();
+  expect(ok.content[0].text).toContain("/design/AbCdEfGhIjKlMnOpQrStUv/");
+});
+
 /** Every registered tool's description, by name. */
 function descriptions(): Map<string, string> {
   const found = new Map<string, string>();

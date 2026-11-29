@@ -469,7 +469,7 @@ export class Bridge {
     requestType: string,
     fileKey?: string,
     options: SendOptions = {}
-  ): { entry: ConnectionEntry; notice?: string } {
+  ): { entry: ConnectionEntry; notice?: string; matchedBy?: "name" } {
     if (fileKey) {
       const exact = this.connections.get(fileKey);
       if (exact && options.exact && options.session !== undefined) {
@@ -524,10 +524,10 @@ export class Bridge {
         );
       }
       // Never seen (or forgotten): an unknown relay- key is refused, others may fall back.
-      const { file, notice, error } = matchFile(available, fileKey);
+      const { file, notice, error, matchedBy } = matchFile(available, fileKey);
       if (error) throw new Error(error);
       const matched = file && this.connections.get(file.fileKey);
-      if (matched) return { entry: matched, notice };
+      if (matched) return { entry: matched, notice, ...(matchedBy ? { matchedBy } : {}) };
       const hint =
         available.length > 0
           ? ` Connected files: ${listing}. Call list_files and pass one of these fileKeys.`
@@ -613,8 +613,9 @@ export class Bridge {
     return new Promise((resolveCall, rejectCall) => {
       let entry: ConnectionEntry;
       let notice: string | undefined;
+      let matchedBy: "name" | undefined;
       try {
-        ({ entry, notice } = this.resolveConnection(requestType, fileKey, options));
+        ({ entry, notice, matchedBy } = this.resolveConnection(requestType, fileKey, options));
       } catch (err) {
         this.activity.start(requestType, origin, null)((err as Error).message);
         rejectCall(err);
@@ -635,6 +636,7 @@ export class Bridge {
           fileKey: entry.fileKey,
           fileName: entry.fileName,
           ...(entry.session === undefined ? {} : { session: entry.session }),
+          ...(matchedBy ? { matchedBy } : {}),
         };
         if (!notice) return resolveCall(resp);
         // The error text survives the follower hop, so the notice rides in it too.
@@ -747,7 +749,7 @@ const OLD_PLUGIN_ADVICE =
 export function matchFile(
   files: ConnectedFile[],
   requested: string
-): { file?: ConnectedFile; notice?: string; error?: string } {
+): { file?: ConnectedFile; notice?: string; error?: string; matchedBy?: "name" } {
   const exact = files.find((f) => f.fileKey === requested);
   if (exact) return { file: exact };
   // A durable relay key names one document: never route it to some other open file.
@@ -759,12 +761,18 @@ export function matchFile(
       error: `That file is not open in Figma. Connected files: ${list}. Open the file and launch the relay plugin, or pass one of these fileKeys.`,
     };
   }
-  const used = (f: ConnectedFile, why: string): { file: ConnectedFile; notice: string } => ({
+  const wanted = requested.trim().toLowerCase();
+  // `matchedBy: "name"` whenever the text is the chosen file's name, even when that file was
+  // also the only one: the text then is not a key, and must never be used as one.
+  const used = (
+    f: ConnectedFile,
+    why: string
+  ): { file: ConnectedFile; notice: string; matchedBy?: "name" } => ({
     file: f,
     notice: `Note: ${JSON.stringify(requested)} is not a connected fileKey, so this call used ${JSON.stringify(f.fileName)} (fileKey: ${f.fileKey}) ${why}. Pass fileKey "${f.fileKey}" next time.`,
+    ...(wanted && f.fileName.toLowerCase() === wanted ? { matchedBy: "name" as const } : {}),
   });
   if (files.length === 1) return used(files[0], "because it is the only connected file");
-  const wanted = requested.trim().toLowerCase();
   if (!wanted) return {};
   const named = files.filter((f) => f.fileName.toLowerCase() === wanted);
   if (named.length === 1) return used(named[0], "because its name matches");

@@ -718,6 +718,27 @@ describe("forgiving file lookup", () => {
     const resp = await leader.getBridge().send("get_node", ["1:1"], "stale-key");
     expect(resp.fileKey).toBe("only");
     expect(resp.fileName).toBe("Solo File");
+    expect(resp.matchedBy).toBeUndefined();
+  });
+
+  test("an answer reached by the file's name says so, locally and over /rpc", async () => {
+    const only = await connectNamed("relay-k", "MobileDesignSystemV2");
+    answerOnce(only, 1);
+    const local = await leader.getBridge().send("get_node", ["1:1"], "mobiledesignsystemv2");
+    expect(local.matchedBy).toBe("name");
+    answerOnce(only, 2);
+    const follower = new Follower(`http://127.0.0.1:${leader.address()!.port}`);
+    const remote = await follower.sendWithParams(
+      "get_node",
+      ["1:1"],
+      undefined,
+      "MobileDesignSystemV2"
+    );
+    expect(remote.matchedBy).toBe("name");
+    answerOnce(only, 3);
+    expect((await leader.getBridge().send("get_node", ["1:1"], "relay-k")).matchedBy).toBe(
+      undefined
+    );
   });
 
   test("through a follower: a disconnected file is refused and a relaunch is named", async () => {

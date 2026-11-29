@@ -194,8 +194,9 @@ export const pickCodeConnectKey = (
   if (!explicit) return files.length === 1 ? realKey(files[0].fileKey, index) : undefined;
   const callerKey = realKey(explicit, index);
   if (files.some((file) => file.fileKey === explicit)) return callerKey;
-  const { file } = matchFile([...files], explicit);
-  if (file) return realKey(file.fileKey, index) ?? callerKey;
+  const { file, matchedBy } = matchFile([...files], explicit);
+  // Text that matched the file's name is a name, even when shaped like a key.
+  if (file) return realKey(file.fileKey, index) ?? (matchedBy === "name" ? undefined : callerKey);
   return callerKey;
 };
 

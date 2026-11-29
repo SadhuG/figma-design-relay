@@ -251,6 +251,7 @@ export class Leader {
           ...(resp.fileKey ? { fileKey: resp.fileKey } : {}),
           ...(resp.fileName !== undefined ? { fileName: resp.fileName } : {}),
           ...(resp.session !== undefined ? { session: resp.session } : {}),
+          ...(resp.matchedBy ? { matchedBy: resp.matchedBy } : {}),
         };
         this.sendJSON(
           res,

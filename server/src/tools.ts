@@ -1607,14 +1607,23 @@ export function registerTools(
         const lookupNotice = response.notice;
         const target = response.data as { id: string; name?: string };
 
-        // Picked after the plugin confirmed the component, from the file that answered.
+        // Picked after the plugin confirmed the component, from the file that answered. A
+        // fileKey that reached the file by its name is a name, never a key for the URL, even
+        // when it is shaped like one.
+        const byName = response.matchedBy === "name";
         const key =
           figmaFileKey ??
           answeringCodeConnectKey(
             response.fileKey,
-            fileKey,
+            byName ? undefined : fileKey,
             await buildCodeConnectIndex(process.cwd())
           );
+        if (!key && byName) {
+          throw new Error(
+            `fileKey ${JSON.stringify(fileKey)} matched a file by its name, so it is not a Figma file key, and that file reports only a relay-made key (${response.fileKey}). ` +
+              "Nothing was written. Pass figmaFileKey — the part after /design/ in the file's URL (Share → Copy link)."
+          );
+        }
         if (!key) {
           throw new Error(
             "The mapping URL needs the Figma file key, and the plugin cannot read it (Figma only exposes it to private plugins). " +

@@ -35,6 +35,11 @@ export interface BridgeResponse {
    * follow-up pins this too.
    */
   session?: string;
+  /**
+   * `"name"` when the relay reached this file because the `fileKey` given was its name, not a
+   * key: that text must then never be used as a Figma file key.
+   */
+  matchedBy?: "name";
 }
 
 /** The connected file a request reached. */
@@ -108,6 +113,8 @@ export interface RPCResponse {
   fileName?: string;
   /** The plugin session that answered (see `BridgeResponse.session`). */
   session?: string;
+  /** See `BridgeResponse.matchedBy`. */
+  matchedBy?: "name";
   /** `list_files` only: the leader's version, since plugins are connected to the leader. */
   serverVersion?: string;
 }
