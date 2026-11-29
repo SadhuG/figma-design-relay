@@ -82,19 +82,26 @@ export const diffSnapshots = (
   const push = (list: string[], id: string): void => {
     if (list.length < limit) list.push(id);
   };
+  // Compared as one scope: the ids of every page snapshotted both before and after, together.
+  // A layer moved from one of those pages to another is in both unions, so it is neither
+  // created nor removed; one moved to a page outside that scope still reads as removed.
+  const wasAll = new Set<string>();
+  const nowAll = new Set<string>();
   for (const [pageId, was] of before) {
     const now = after.get(pageId);
     if (!now) continue;
-    for (const id of now) {
-      if (was.has(id)) continue;
-      createdCount += 1;
-      push(created, id);
-    }
-    for (const id of was) {
-      if (now.has(id)) continue;
-      removedCount += 1;
-      push(removed, id);
-    }
+    for (const id of was) wasAll.add(id);
+    for (const id of now) nowAll.add(id);
+  }
+  for (const id of nowAll) {
+    if (wasAll.has(id)) continue;
+    createdCount += 1;
+    push(created, id);
+  }
+  for (const id of wasAll) {
+    if (nowAll.has(id)) continue;
+    removedCount += 1;
+    push(removed, id);
   }
   // Nothing to explain when nothing changed, nothing was skipped and the snapshots were quick.
   const quiet =

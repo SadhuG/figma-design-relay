@@ -47,6 +47,26 @@ const wideFakePage = (id: string, branches: number, leaves: number) => {
 };
 
 describe("diffSnapshots", () => {
+  test("a layer moved between two compared pages is neither created nor removed", () => {
+    const record = diffSnapshots(
+      pageMap({ p1: ["a", "moved"], p2: ["b"] }),
+      pageMap({ p1: ["a"], p2: ["b", "moved", "new"] })
+    );
+    expect(record.created).toEqual(["new"]);
+    expect(record.removed).toEqual([]);
+    expect(record.counts).toEqual({ created: 1, changed: null, removed: 0 });
+  });
+
+  test("a layer moved to a page that wasn't compared still reads as removed", () => {
+    // p2 has no before snapshot, so it is out of the compared scope.
+    const record = diffSnapshots(
+      pageMap({ p1: ["a", "moved"] }),
+      pageMap({ p1: ["a"], p2: ["moved"] })
+    );
+    expect(record.removed).toEqual(["moved"]);
+    expect(record.created).toEqual([]);
+  });
+
   test("lists created and removed ids, and no changed list", () => {
     const record = diffSnapshots(pageMap({ p1: ["a", "b"] }), pageMap({ p1: ["b", "c"] }));
     expect(record.created).toEqual(["c"]);
