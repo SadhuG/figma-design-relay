@@ -126,6 +126,16 @@ describe("get_code_connect_map with a filter that matches no file", () => {
     expect(text(result)).not.toContain("WebButton");
   });
 
+  test("a filter that reaches only a session key asks for the file's URL key", async () => {
+    const result = await tool("get_code_connect_map", [
+      { fileKey: "unsaved-1-1", fileName: "Draft" },
+    ])({ fileKey: "nope" });
+    expect(text(result)).toContain('"Draft" (fileKey: unsaved-1-1)');
+    expect(text(result)).toContain("key from the file's URL");
+    expect(text(result)).not.toContain("WebButton");
+    expect(text(result)).not.toContain("AppButton");
+  });
+
   test("an omitted filter still lists every mapping", async () => {
     const result = await tool("get_code_connect_map", connected)({});
     expect(text(result)).toContain("WebButton");

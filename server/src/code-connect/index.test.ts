@@ -355,9 +355,17 @@ describe("codeConnectFilter", () => {
     expect(codeConnectFilter(undefined, [marketing, web])).toEqual({});
   });
 
-  test("an exactly connected unsaved key resolves to a file without a real key", () => {
-    expect(codeConnectFilter("unsaved-1-1", [{ fileKey: "unsaved-1-1", fileName: "D" }])).toEqual(
-      {}
-    );
+  // A file known only by its session key cannot scope a lookup; it must not read as "no filter".
+  test("a filter that reaches a file with only a session key says so", () => {
+    const draft = { fileKey: "unsaved-1-1", fileName: "Draft" };
+    expect(codeConnectFilter("unsaved-1-1", [draft])).toEqual({ session: draft });
+    expect(codeConnectFilter("Draft", [draft, { fileKey: "K", fileName: "Other" }])).toEqual({
+      session: draft,
+    });
+    expect(codeConnectFilter("nope", [draft])).toEqual({ session: draft });
+  });
+
+  test("an omitted filter with one unsaved file open is no filter", () => {
+    expect(codeConnectFilter(undefined, [{ fileKey: "unsaved-1-1", fileName: "D" }])).toEqual({});
   });
 });

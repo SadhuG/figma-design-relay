@@ -212,13 +212,21 @@ const realCallerKey = (
     : undefined;
 
 /**
- * What a `fileKey` filter on a local Code Connect lookup resolves to: a real key, no real key
- * (omitted, or a file that has only an `unsaved-` key), or `unmatched` when the caller named a
- * filter that matches no file at all. An unmatched filter must never widen to every mapping.
+ * What a `fileKey` filter on a local Code Connect lookup resolves to: a real `key`, no filter at
+ * all (omitted, or omitted with only a session-key file open), `session` when an explicit filter
+ * reached a file known only by its `unsaved-` session key, or `unmatched` when it matched no file.
+ * Neither of the last two may widen to every mapping: the caller asked to scope the lookup.
  */
-export type CodeConnectFilter = { key?: string; unmatched?: undefined } | { unmatched: true };
+export type CodeConnectFilter =
+  | { key?: string; unmatched?: undefined; session?: undefined }
+  | { unmatched: true; session?: undefined }
+  | { session: ConnectedFile; unmatched?: undefined };
 
-const keyOf = (key: string | undefined): CodeConnectFilter => (key ? { key } : {});
+/** The filter for one connected file: its real key, or `session` when it has none. */
+const fileFilter = (file: ConnectedFile): CodeConnectFilter => {
+  const key = pickFigmaFileKey(file.fileKey, []);
+  return key ? { key } : { session: file };
+};
 
 /**
  * Resolves a local lookup's `fileKey` filter (`get_code_connect_map`), in this order:
@@ -239,12 +247,11 @@ export const codeConnectFilter = (
   index?: Pick<CodeConnectIndex, "mappings">
 ): CodeConnectFilter => {
   if (explicit === undefined) {
-    return keyOf(
-      pickFigmaFileKey(
-        undefined,
-        files.map((file) => file.fileKey)
-      )
+    const key = pickFigmaFileKey(
+      undefined,
+      files.map((file) => file.fileKey)
     );
+    return key ? { key } : {};
   }
   if (
     !explicit.startsWith("unsaved-") &&
@@ -252,14 +259,13 @@ export const codeConnectFilter = (
   ) {
     return { key: explicit };
   }
-  if (files.some((file) => file.fileKey === explicit)) {
-    return keyOf(pickFigmaFileKey(explicit, []));
-  }
+  const connected = files.find((file) => file.fileKey === explicit);
+  if (connected) return fileFilter(connected);
   const wanted = explicit.trim().toLowerCase();
   const named = files.filter((file) => file.fileName.trim().toLowerCase() === wanted);
-  if (wanted && named.length === 1) return keyOf(pickFigmaFileKey(named[0].fileKey, []));
+  if (wanted && named.length === 1) return fileFilter(named[0]);
   if (FIGMA_KEY.test(explicit)) return { key: explicit };
-  if (files.length === 1) return keyOf(pickFigmaFileKey(files[0].fileKey, []));
+  if (files.length === 1) return fileFilter(files[0]);
   return { unmatched: true };
 };
 
@@ -273,7 +279,7 @@ export const localCodeConnectKey = (
   index?: Pick<CodeConnectIndex, "mappings">
 ): string | undefined => {
   const filter = codeConnectFilter(explicit, files, index);
-  return filter.unmatched ? undefined : filter.key;
+  return filter.unmatched || filter.session ? undefined : filter.key;
 };
 
 /**
