@@ -393,9 +393,12 @@ export class Bridge {
           ws.send(JSON.stringify({ type: "relay-rekey" }), () => ws.close());
           return;
         }
-        // The newcomer is a relaunch and keeps the key; the old run's jobs can never answer.
         ws.off("message", hold);
-        if (session !== undefined) this.endPriorRun(fileKey, session);
+        // Revalidate: the key may have a new owner by now (the old run reconnected on another
+        // socket while the probe ran). Then decide afresh against it, ending nothing. Only a
+        // newcomer that takes a free key is a relaunch, whose old run's jobs can never answer.
+        const owner = this.connections.get(fileKey);
+        if (owner === undefined && session !== undefined) this.endPriorRun(fileKey, session);
         this.handleConnection(ws, fileKey, fileName, editorType, wantsStatus, versions);
         for (const data of held) ws.emit("message", data as never, false);
       });
@@ -408,7 +411,6 @@ export class Bridge {
       if (session !== undefined && existing.session !== undefined && existing.session !== session) {
         this.endPriorRun(fileKey, session);
       }
-      existing.ws.close();
     }
     this.connections.set(fileKey, {
       ws,
@@ -423,6 +425,9 @@ export class Bridge {
       wantsStatus,
       connectedAt: Date.now(),
     });
+    // Closed only once the new entry owns the key: the close (and anything it settles, such as
+    // a duplicate's probe of that socket) can run at once, and must see the key taken.
+    existing?.ws.close();
     console.error(`Plugin connected: ${fileName} (${fileKey})`);
     if (wantsStatus) this.sendStatus(ws);
 

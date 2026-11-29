@@ -2495,6 +2495,47 @@ describe("lost and re-attached jobs", () => {
     expect(lostOf().has(id)).toBe(false);
   }, 10_000);
 
+  test("a duplicate probing a run that reconnects meanwhile never ends that run's jobs", async () => {
+    // Run s1's first socket never answers pings, and its job is pending on it.
+    const original = await connectSilent("fileKey=dup&fileName=A&session=s1&durable=1");
+    const bridge = leader.getBridge();
+    bridge.sendWithParams("run_script", undefined, { code: "1" }, "dup").catch(() => {});
+    await until(() => (bridge as any).pending.size > 0);
+    const id = [...(bridge as any).pending.keys()][0] as string;
+    // A second window (s2) dials the same key: the bridge probes the original socket.
+    const duplicate = new WebSocket(
+      `ws://127.0.0.1:${leader.address()!.port}/ws?fileKey=dup&fileName=A&session=s2&durable=1`
+    );
+    sockets.push(duplicate);
+    const toDuplicate: Array<{ type?: string }> = [];
+    duplicate.on("message", (d) => toDuplicate.push(JSON.parse(d.toString())));
+    await new Promise<void>((resolve, reject) => {
+      duplicate.once("open", resolve);
+      duplicate.once("error", reject);
+    });
+    // Meanwhile run s1 reconnects on a new socket and takes its job back.
+    const back = new WebSocket(
+      `ws://127.0.0.1:${leader.address()!.port}/ws?fileKey=dup&fileName=A&session=s1&durable=1`
+    );
+    sockets.push(back);
+    await new Promise<void>((resolve, reject) => {
+      back.once("open", resolve);
+      back.once("error", reject);
+    });
+    back.send(hello(id));
+    await settled();
+    // Only now does the original socket go: the probe ends with the key held by s1 again.
+    original.destroy();
+    await until(() => toDuplicate.some((m) => m.type === "relay-rekey"));
+    await settled();
+    const job = bridge.jobs.get(id)!;
+    expect(job.state).toBe("running");
+    expect((bridge as any).pending.has(id)).toBe(true);
+    // The reconnected run still owns the file and answers its job.
+    back.send(answer(id, { data: "kept" }));
+    expect((await bridge.jobs.waitFor(id, 2000)).response?.data).toBe("kept");
+  }, 10_000);
+
   test("relay-hello re-attaches a lost job and its late answer settles it", async () => {
     const { target, id } = await startJob();
     await closeAndWaitLost(target, id);
