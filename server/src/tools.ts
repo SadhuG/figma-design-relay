@@ -1400,7 +1400,7 @@ export function registerTools(server: McpServer, node: Node, port: number): void
 
   server.tool(
     "add_code_connect_map",
-    "Write a Code Connect mapping between a Figma component and a component in this workspace. This writes a local *.figma.tsx FILE — it publishes nothing to Figma, unlike Figma's own server; commit the file to share the mapping. Creates the file or extends an existing one, and refuses a node that is already mapped anywhere in the workspace. Props are stubbed as figma.string(...) for you to refine. The file must live inside the MCP server working directory. Needs the plugin open in the file, to confirm the node is a component, and the Figma file key — pass figmaFileKey when list_files shows an unsaved-… key. When multiple files are connected, specify fileKey.",
+    "Write a Code Connect mapping between a Figma component and a component in this workspace. This writes a local *.figma.tsx FILE — it publishes nothing to Figma, unlike Figma's own server; commit the file to share the mapping. Creates the file or extends an existing one, and refuses a node that is already mapped anywhere in the workspace. Props are stubbed as figma.string(...) for you to refine. The file must live inside the MCP server working directory. Needs the plugin open in the file, to confirm the node is a component, and the Figma file key — pass figmaFileKey when list_files shows an unsaved-… key. When multiple files are connected, specify fileKey exactly as list_files shows it now; a stale key or a file name is refused.",
     toolInputSchemas.add_code_connect_map.shape,
     async ({
       nodeId,
@@ -1412,12 +1412,15 @@ export function registerTools(server: McpServer, node: Node, port: number): void
       fileKey,
     }): Promise<ToolResult> => {
       try {
-        // Map the component the plugin confirms — the set, for a variant.
+        // Map the component the plugin confirms — the set, for a variant. The answer becomes a
+        // workspace file, so a fileKey must name a file connected right now: a guessed relaunch
+        // could pair another file's component with this figmaFileKey.
         const response = await node.sendWithParams(
           "get_context_for_code_connect",
           [nodeId],
           undefined,
-          fileKey
+          fileKey,
+          fileKey ? { exact: true } : {}
         );
         if (response.error) throw new Error(response.error);
         const lookupNotice = response.notice;

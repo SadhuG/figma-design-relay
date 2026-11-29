@@ -174,3 +174,62 @@ describe("plugin-backed Code Connect keys come from the file that answered", () 
     expect(written).toContain(`/design/${KEY_A}/`);
   });
 });
+
+// add_code_connect_map writes a workspace file from what one plugin confirms. Sent to a guessed
+// relaunch, it could pair file B's component with file A's figmaFileKey, so it needs the exact
+// key of a file connected right now.
+describe("add_code_connect_map through a real relay", () => {
+  test("a departed key is refused, even with a likely relaunch open, and nothing is written", async () => {
+    const { Leader } = await import("./leader.js");
+    const { Node } = await import("./node.js");
+    const { WebSocket } = await import("ws");
+    const leader = new Leader(0);
+    await leader.start();
+    const port = leader.address()!.port;
+    const open = (fileKey: string) =>
+      new Promise<InstanceType<typeof WebSocket>>((resolve, reject) => {
+        const socket = new WebSocket(
+          `ws://127.0.0.1:${port}/ws?fileKey=${fileKey}&fileName=App&editorType=figma`
+        );
+        socket.once("open", () => resolve(socket));
+        socket.once("error", reject);
+      });
+    const before = await open("unsaved-a");
+    before.close();
+    const bridge = leader.getBridge();
+    for (let i = 0; i < 200 && bridge.listConnectedFiles().length > 0; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    const after = await open("unsaved-b");
+    let received = false;
+    after.on("message", (raw) => {
+      received = true;
+      const request = JSON.parse(raw.toString());
+      after.send(JSON.stringify({ ...request, data: { id: "9:9", name: "Card" } }));
+    });
+    try {
+      const node = new Node(port); // never became leader, so it proxies over /rpc
+      const tools = new Map<string, (...args: any[]) => Promise<any>>();
+      registerTools(
+        { tool: (name: string, ...args: any[]) => tools.set(name, args.at(-1)) } as any,
+        node,
+        port
+      );
+      const result = await tools.get("add_code_connect_map")!({
+        nodeId: "9:9",
+        component: "Card",
+        importPath: "./Card",
+        file: "Card.figma.tsx",
+        figmaFileKey: KEY_A,
+        fileKey: "unsaved-a",
+      });
+      expect(result.isError).toBe(true);
+      expect(text(result)).toContain("no longer connected");
+      expect(received).toBe(false);
+      await expect(readFile(path.join(workspace, "Card.figma.tsx"), "utf8")).rejects.toThrow();
+    } finally {
+      after.terminate();
+      leader.stop();
+    }
+  });
+});
