@@ -70,7 +70,8 @@ import {
   mappingsForFile,
   mappingsForTree,
   answeringCodeConnectKey,
-  localCodeConnectKey,
+  codeConnectFilter,
+  type CodeConnectFilter,
   selectMappings,
 } from "./code-connect/index.js";
 import type { Mapping } from "./code-connect/parse.js";
@@ -571,7 +572,7 @@ export function registerTools(server: McpServer, node: Node, port: number): void
           mappings = mappingsForTree(
             tree,
             index,
-            answeringCodeConnectKey(answered, fileKey, index)
+            answeringCodeConnectKey(answered, fileKey, index, response.fileName)
           );
           if (index.errors.length > 0) {
             notes.push(
@@ -1297,12 +1298,26 @@ export function registerTools(server: McpServer, node: Node, port: number): void
     async ({ nodeIds, fileKey }): Promise<ToolResult> => {
       try {
         const index = await buildCodeConnectIndex(process.cwd());
-        // One key for both forms: a key the mappings use first, then a name or stale key.
-        // With no fileKey, the listing keeps every mapping.
-        const key =
+        // One filter for both forms (codeConnectFilter's order). With no fileKey, the listing
+        // keeps every mapping; a fileKey that matches no file says so and lists nothing.
+        const { filter, files } =
           fileKey === undefined && !nodeIds?.length
-            ? undefined
-            : await resolveFileKey(node, port, fileKey, index);
+            ? { filter: {} as CodeConnectFilter, files: [] as ConnectedFile[] }
+            : await resolveCodeConnectFilter(node, port, fileKey, index);
+        if (filter.unmatched) {
+          const open =
+            files.length > 0
+              ? `Connected files: ${files.map((f) => `"${f.fileName}" (fileKey: ${f.fileKey})`).join(", ")}.`
+              : "No files are connected.";
+          return {
+            content: [
+              textBlock(
+                `No file matches ${JSON.stringify(fileKey)}, so no mappings were looked up: it is not a key the workspace's mappings use, a connected file's key or name, or a Figma file key. ${open} Pass a key from list_files, the key from the file's URL, or leave fileKey out to list every mapping.`
+              ),
+            ],
+          };
+        }
+        const key = filter.key;
         const result = nodeIds?.length
           ? selectMappings(index, nodeIds, key)
           : { mappings: mappingsForFile(index, key) };
@@ -1361,7 +1376,7 @@ export function registerTools(server: McpServer, node: Node, port: number): void
           const name = component.name ?? "";
           const existing = index.lookup(
             component.id,
-            answeringCodeConnectKey(response.fileKey, fileKey, index)
+            answeringCodeConnectKey(response.fileKey, fileKey, index, response.fileName)
           );
           results.push(
             existing
@@ -1432,7 +1447,8 @@ export function registerTools(server: McpServer, node: Node, port: number): void
           answeringCodeConnectKey(
             response.fileKey,
             fileKey,
-            await buildCodeConnectIndex(process.cwd())
+            await buildCodeConnectIndex(process.cwd()),
+            response.fileName
           );
         if (!key) {
           throw new Error(
@@ -1476,30 +1492,29 @@ export function registerTools(server: McpServer, node: Node, port: number): void
 }
 
 /**
- * The Figma file key `get_code_connect_map` matches against, reading only the local index: a
- * real key the caller passed as-is, else the one a name or stale key resolves to among the
- * connected files, and never a session `unsaved-` key (see `localCodeConnectKey`). Undefined
- * when none is known, in which case a lookup falls back to node ids unique across mappings.
+ * What `get_code_connect_map`'s fileKey filter resolves to, reading only the local index (see
+ * `codeConnectFilter` for the order), with the connected files it was resolved against.
  * Plugin-backed tools use the answering file's key instead (`answeringCodeConnectKey`).
  * @param node - The node coordinator, for the connected-file list.
  * @param port - The port used for follower-to-leader HTTP calls.
  * @param fileKey - The key the caller passed, if any.
  * @param index - The workspace's mappings: a key they use wins before any name match.
  */
-async function resolveFileKey(
+async function resolveCodeConnectFilter(
   node: Node,
   port: number,
   fileKey: string | undefined,
   index: Pick<CodeConnectIndex, "mappings">
-): Promise<string | undefined> {
+): Promise<{ filter: CodeConnectFilter; files: ConnectedFile[] }> {
+  let files: ConnectedFile[] = [];
   try {
-    const files =
+    files =
       node.listConnectedFiles() ??
       (await new Follower(`http://${LOOPBACK_HOST}:${port}`).listConnectedFiles());
-    return localCodeConnectKey(fileKey, files, index);
   } catch {
-    return localCodeConnectKey(fileKey, [], index);
+    // No connection list: the filter can still match the index or a key's shape.
   }
+  return { filter: codeConnectFilter(fileKey, files, index), files };
 }
 
 /**

@@ -100,6 +100,47 @@ describe("get_code_connect_map (local index only)", () => {
   });
 });
 
+describe("get_code_connect_map with a filter that matches no file", () => {
+  const connected = [
+    { fileKey: KEY_A, fileName: "Web" },
+    { fileKey: KEY_B, fileName: "App" },
+  ];
+
+  test("without nodeIds, says no file matches and lists no mappings", async () => {
+    const result = await tool("get_code_connect_map", connected)({ fileKey: "nope" });
+    expect(text(result)).toContain('No file matches "nope"');
+    expect(text(result)).toContain(`"Web" (fileKey: ${KEY_A})`);
+    expect(text(result)).not.toContain("WebButton");
+    expect(text(result)).not.toContain("AppButton");
+  });
+
+  test("with nodeIds, says no file matches rather than guessing", async () => {
+    const result = await tool(
+      "get_code_connect_map",
+      connected
+    )({
+      nodeIds: ["1:2"],
+      fileKey: "nope",
+    });
+    expect(text(result)).toContain('No file matches "nope"');
+    expect(text(result)).not.toContain("WebButton");
+  });
+
+  test("an omitted filter still lists every mapping", async () => {
+    const result = await tool("get_code_connect_map", connected)({});
+    expect(text(result)).toContain("WebButton");
+    expect(text(result)).toContain("AppButton");
+  });
+
+  test("a connected file's key-shaped name resolves to that file", async () => {
+    const result = await tool("get_code_connect_map", [
+      { fileKey: KEY_B, fileName: "MarketingDesignSystem" },
+    ])({ nodeIds: ["1:2"], fileKey: "MarketingDesignSystem" });
+    expect(text(result)).toContain("AppButton");
+    expect(text(result)).not.toContain("WebButton");
+  });
+});
+
 describe("plugin-backed Code Connect keys come from the file that answered", () => {
   const component =
     (fileKey: string): Answer =>
