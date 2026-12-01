@@ -62,8 +62,19 @@ const cells = (r) =>
     .map((c) => c.trim());
 const phaseRows = [];
 {
-  // Only the "## Phases" section: stop at the next heading of the same or a higher level.
-  const sec = (overviewMd.split(/^## Phases\s*$/m)[1] || "").split(/^#{1,2} /m)[0];
+  // Only the "## Phases" section: stop at the next heading of the same or a higher level,
+  // ignoring "#" lines inside fenced code.
+  const after = (overviewMd.split(/^## Phases\s*$/m)[1] || "").split("\n");
+  let fenced = false;
+  let end = after.length;
+  for (let i = 0; i < after.length; i++) {
+    if (/^\s*(```|~~~)/.test(after[i])) fenced = !fenced;
+    else if (!fenced && /^#{1,2} /.test(after[i])) {
+      end = i;
+      break;
+    }
+  }
+  const sec = after.slice(0, end).join("\n");
   for (const row of sec
     .split("\n")
     .filter((l) => l.startsWith("|"))

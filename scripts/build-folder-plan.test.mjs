@@ -101,3 +101,30 @@ test("a table after the Phases section is not read as phase rows", () => {
   const html = readFileSync(join(folder, "00-overview.html"), "utf8");
   expect(html).toContain("later table");
 }, 20_000);
+
+// A "#" line inside fenced code is not a heading, so it never ends the Phases section early.
+test("a fenced # line inside the Phases section keeps the phase rows", () => {
+  writeFileSync(
+    join(folder, "00-overview.md"),
+    [
+      "# Test plan: overview",
+      "",
+      "## Phases",
+      "",
+      "```sh",
+      "# Example comment",
+      "```",
+      "",
+      "| #   | Phase                    | Summary  | Release | Status      |",
+      "| --- | ------------------------ | -------- | ------- | ----------- |",
+      "| 1   | [First](01-first.md)     | A phase. | 1       | not started |",
+      "",
+    ].join("\n")
+  );
+  const run = build();
+  expect(run.error).toBeUndefined();
+  expect(run.status).toBe(0);
+  // The phase row is read: the phase page links back with the phase list's title.
+  const html = readFileSync(join(folder, "00-overview.html"), "utf8");
+  expect(html).toContain("01-first.html");
+}, 20_000);
