@@ -150,6 +150,10 @@ test.each([
     "a fenced ## Phases line before the real section",
     ["## Example", "", "```md", "## Phases", "| x |", "```", "", "## Phases", "", ...PHASE_TABLE],
   ],
+  [
+    "a four-space-indented ``` line (indented code, not a fence) before the section",
+    ["## Example", "", "    ```md", "    literal", "", "## Phases", "", ...PHASE_TABLE],
+  ],
 ])(
   "%s keeps the phase rows and the generator finishes",
   (_, body) => {

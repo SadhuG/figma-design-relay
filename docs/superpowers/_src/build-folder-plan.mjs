@@ -69,7 +69,8 @@ const phaseRows = [];
   let fence = null; // the opening marker while inside fenced code
   let inPhases = false;
   for (const line of overviewMd.split("\n")) {
-    const marker = line.match(/^\s*(`{3,}|~{3,})(.*)$/);
+    // A fence is indented at most three spaces; four or more is literal indented code.
+    const marker = line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
     if (fence) {
       if (
         marker &&
@@ -81,6 +82,7 @@ const phaseRows = [];
       continue;
     }
     if (marker) {
+      if (inPhases && table.length) break; // a fence right after the table ends it
       fence = marker[1];
       continue;
     }
