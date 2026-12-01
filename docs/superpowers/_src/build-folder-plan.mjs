@@ -313,7 +313,7 @@ function reqsOf(md) {
   return [...new Set([...body.matchAll(/\*\*(R-[A-Z]+-\d+)\*\*/g)].map((m) => m[1]))];
 }
 
-const pages = files.map((f) => {
+const allPages = files.map((f) => {
   const md = read(join(folder, f));
   const doc = parse(md);
   const tasks = doc.sections.flatMap((s) => s.tasks);
@@ -331,6 +331,11 @@ const pages = files.map((f) => {
     lanes: touched(md),
   };
 });
+// The renderable pages: the overview, then the files the Phases table lists. Nav, pagers and
+// output all use this one list, so a markdown file the table does not list (notes beside the
+// plan) is never linked or paged to; it is reported as skipped.
+const pages = allPages.filter((p) => p.file === "00-overview.md" || p.row);
+const skippedFiles = allPages.filter((p) => !pages.includes(p)).map((p) => p.file);
 const phases = pages.filter((p) => p.row);
 const statusClass = (s = "") =>
   /done/.test(s) ? "s-done" : /progress/.test(s) ? "s-prog" : "s-todo";
@@ -565,7 +570,7 @@ function overviewPage(p) {
 <section class="viz"><h4>Every requirement has a home</h4><p class="k">All ${specIds.length} spec requirements (the cross-cutting R-X rules apply everywhere and sit under Global constraints). Click one to open the phase that builds it.${missing.length ? ` ${missing.length} not placed yet: dashed.` : " None is left without a phase."}</p><div class="cover">${cover}</div></section>
 ${doc.lead.join("\n")}
 ${doc.sections.map(renderSection).join("\n")}
-<div class="pager"><a class="next" href="${pages[1].html}"><small>Start →</small>${esc(`${pages[1].row.id} · ${pages[1].row.title}`)}</a></div>`;
+${pages[1] ? `<div class="pager"><a class="next" href="${pages[1].html}"><small>Start →</small>${esc(`${pages[1].row.id} · ${pages[1].row.title}`)}</a></div>` : ""}`;
   return { html: shell(planTitle, p.file, body), missing };
 }
 
@@ -577,15 +582,14 @@ pages.forEach((p, idx) => {
     report.push(
       `${p.html}: ${phases.length} phases, requirements unplaced: ${missing.length ? missing.join(", ") : "none"}`
     );
-  } else if (p.row) {
+  } else {
     writeFileSync(join(folder, p.html), phasePage(p, idx));
     report.push(
       `${p.html}: ${p.tasks.length} tasks, ${p.done}/${p.steps} steps, ${p.reqs.length} reqs`
     );
-  } else {
-    report.push(`${p.file}: skipped (not in the overview's Phases table)`);
   }
 });
+for (const file of skippedFiles) report.push(`skipped ${file} (not in the Phases table)`);
 console.log(report.join("\n"));
 console.log(
   `spec requirements read: ${spec.size} from ${specMdPath ? basename(specMdPath) : "none"}`

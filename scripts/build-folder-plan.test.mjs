@@ -168,3 +168,23 @@ test.each([
   },
   20_000
 );
+
+// A markdown file the Phases table does not list (notes beside the plan) is no page: listed
+// in nav or pagers it crashed the generator on its missing row.
+test("a plan file missing from the Phases table is skipped, not paged to", () => {
+  overview(["# Test plan: overview", "", "## Notes", "", "Some notes."]);
+  writeFileSync(join(folder, "00a-notes.md"), "# Notes\n\nNot a phase.\n");
+  writeFileSync(join(folder, "02-later-notes.md"), "# Later notes\n\nNot a phase either.\n");
+  const run = build();
+  expect(run.error).toBeUndefined();
+  expect(run.status).toBe(0);
+  expect(run.stdout).toContain("skipped 00a-notes.md (not in the Phases table)");
+  expect(run.stdout).toContain("skipped 02-later-notes.md (not in the Phases table)");
+  const overviewHtml = readFileSync(join(folder, "00-overview.html"), "utf8");
+  const phaseHtml = readFileSync(join(folder, "01-first.html"), "utf8");
+  for (const html of [overviewHtml, phaseHtml]) {
+    expect(html).not.toContain("00a-notes.html");
+    expect(html).not.toContain("02-later-notes.html");
+  }
+  expect(overviewHtml).toContain('href="01-first.html"');
+}, 20_000);
