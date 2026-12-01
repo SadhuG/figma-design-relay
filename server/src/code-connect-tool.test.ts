@@ -26,9 +26,17 @@ function addMapHandler(files: unknown[]) {
     { tool: (name: string, ...args: any[]) => handlers.set(name, args.at(-1)) } as any,
     {
       listConnectedFiles: () => files,
-      sendWithParams: async (type: string) => {
+      // Answers as the current bridge does: from the one open file, naming it and its session.
+      sendWithParams: async (type: string, _ids?: string[], _params?: unknown, key?: string) => {
         sent.push(type);
-        return { data: { id: "1:2", name: "Button" } };
+        const [only] = files as Array<{ fileKey: string; fileName: string }>;
+        return {
+          data: { id: "1:2", name: "Button" },
+          fileKey: only.fileKey,
+          fileName: only.fileName,
+          session: "s1",
+          ...(key === undefined ? {} : { matchedBy: "key" }),
+        };
       },
     } as any,
     0
@@ -68,6 +76,7 @@ test("a file reached by its name never lends that name to the mapping URL as a f
         data: { id: "1:2", name: "Button" },
         fileKey: "relay-mhx2k3-ab12cd34",
         fileName: "MobileDesignSystemV2",
+        session: "s1",
         matchedBy: "name",
         notice: 'Note: "MobileDesignSystemV2" is not a connected fileKey…',
       }),
@@ -75,20 +84,21 @@ test("a file reached by its name never lends that name to the mapping URL as a f
     0
   );
   const handler = handlers.get("add_code_connect_map")!;
-  // A 20-character name is shaped like a Figma key; it must not become one.
+  // A 20-character name is shaped like a Figma key; it must not become one. (A current relay
+  // refuses the name outright, as the call is exact; an older one may still match it.)
   const refused = await handler({ ...args, fileKey: "MobileDesignSystemV2" });
   expect(refused.isError).toBe(true);
   expect(refused.content[0].text).toContain("matched a file by its name");
   expect(refused.content[0].text).toContain("figmaFileKey");
   expect(existsSync(path.join(dir, args.file))).toBe(false);
-  // With the real key from the URL, the write goes ahead.
-  const ok = await handler({
+  // Even with the real key from the URL: the answer is not confirmed as the file named.
+  const still = await handler({
     ...args,
     fileKey: "MobileDesignSystemV2",
     figmaFileKey: "AbCdEfGhIjKlMnOpQrStUv",
   });
-  expect(ok.isError).toBeUndefined();
-  expect(ok.content[0].text).toContain("/design/AbCdEfGhIjKlMnOpQrStUv/");
+  expect(still.isError).toBe(true);
+  expect(existsSync(path.join(dir, args.file))).toBe(false);
 });
 
 /** Every registered tool's description, by name. */

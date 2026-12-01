@@ -139,6 +139,35 @@ export interface ScreenshotSender {
   ): Promise<BridgeResponse>;
 }
 
+/**
+ * Why a plugin answer cannot be written into a workspace file (`add_code_connect_map`);
+ * undefined when it can. The answer must name the file and plugin session that gave it (an
+ * older relay omits them), and, when the caller gave a fileKey, say it reached exactly that
+ * file (`matchedBy: "key"`, the same key): an older leader ignores `exact` and may answer from
+ * the only open file or a name match.
+ * @param fileKey - The key the caller passed, if any.
+ * @param answer - The plugin's answer, as the relay labelled it.
+ */
+export const unconfirmedAnswer = (
+  fileKey: string | undefined,
+  answer: Pick<BridgeResponse, "fileKey" | "session" | "matchedBy">
+): string | undefined => {
+  const blocker = followUpBlocker(answer);
+  if (blocker) {
+    return !answer.fileKey
+      ? "The relay did not say which file answered, so the mapping could pair another file's component with this key. It is probably an older relay (before 0.12.0): restart it, then call the tool again."
+      : `The relay did not say which plugin session of ${answer.fileKey} answered, so the mapping could come from a copy that took its key. It is probably an older relay (0.12) or plugin: restart the relay and relaunch the plugin, then call the tool again.`;
+  }
+  if (fileKey === undefined) return undefined;
+  if (answer.matchedBy === "name") {
+    return `fileKey ${JSON.stringify(fileKey)} matched a file by its name, not exactly, so it is not a Figma file key and the answer may not be the file you meant. Pass the exact fileKey from list_files, and figmaFileKey (the part after /design/ in the file's URL) when it shows a relay-… key.`;
+  }
+  if (answer.matchedBy !== "key" || answer.fileKey !== fileKey) {
+    return `fileKey ${JSON.stringify(fileKey)} was not confirmed as the file that answered: the relay reported ${JSON.stringify(answer.fileKey)}${answer.matchedBy ? `, found by ${answer.matchedBy}` : ", without saying how it found it"}. It is probably an older relay that ignores exact routing: restart it, check list_files, then call the tool again.`;
+  }
+  return undefined;
+};
+
 /** Options for a follow-up request: exactly the answering key and its plugin session. */
 export const exactTo = (session: string): SendOptions => ({ exact: true, session });
 
@@ -1713,25 +1742,21 @@ export function registerTools(
         const lookupNotice = response.notice;
         const target = response.data as { id: string; name?: string };
 
-        // Picked after the plugin confirmed the component, from the file that answered. A
-        // fileKey that reached the file by its name is a name, never a key for the URL, even
-        // when it is shaped like one.
-        const byName = response.matchedBy === "name";
+        // The answer becomes a workspace file, so it must say which file and plugin session
+        // gave it, and, for a fileKey given, that it is exactly that file.
+        const unconfirmed = unconfirmedAnswer(fileKey, response);
+        if (unconfirmed) throw new Error(`${unconfirmed} Nothing was written.`);
+
+        // Picked after the plugin confirmed the component, from the file that answered.
         const key =
           figmaFileKey ??
           answeringCodeConnectKey(
             response.fileKey,
-            byName ? undefined : fileKey,
+            fileKey,
             await buildCodeConnectIndex(process.cwd()),
             response.fileName,
             response.matchedBy
           );
-        if (!key && byName) {
-          throw new Error(
-            `fileKey ${JSON.stringify(fileKey)} matched a file by its name, so it is not a Figma file key, and that file reports only a relay-made key (${response.fileKey}). ` +
-              "Nothing was written. Pass figmaFileKey — the part after /design/ in the file's URL (Share → Copy link)."
-          );
-        }
         if (!key) {
           throw new Error(
             "The mapping URL needs the Figma file key, and the plugin cannot read it (Figma only exposes it to private plugins). " +
