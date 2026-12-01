@@ -1,0 +1,86 @@
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+// The folder-plan generator lives with the docs but is tested here, where CI runs script tests.
+const GENERATOR = join(
+  import.meta.dir,
+  "..",
+  "docs",
+  "superpowers",
+  "_src",
+  "build-folder-plan.mjs"
+);
+
+let folder;
+beforeEach(() => {
+  folder = mkdtempSync(join(tmpdir(), "folder-plan-"));
+  // Every folder plan has at least one phase file beside its overview.
+  writeFileSync(
+    join(folder, "01-first.md"),
+    "# Phase 1: First\n\n[Overview](00-overview.md)\n\n## Goal\n\nA phase.\n"
+  );
+});
+afterEach(() => {
+  rmSync(folder, { recursive: true, force: true });
+});
+
+/** Writes an overview: the given lines, then the Phases table every folder plan has. */
+const overview = (lines) =>
+  writeFileSync(
+    join(folder, "00-overview.md"),
+    [
+      ...lines,
+      "",
+      "## Phases",
+      "",
+      "| #   | Phase                    | Summary  | Release | Status      |",
+      "| --- | ------------------------ | -------- | ------- | ----------- |",
+      "| 1   | [First](01-first.md)     | A phase. | 1       | not started |",
+      "",
+    ].join("\n")
+  );
+
+/** Runs the generator on the temp folder, stopping it if it has not finished in 10 s. */
+const build = () =>
+  spawnSync(process.execPath, [GENERATOR, folder], { encoding: "utf8", timeout: 10_000 });
+
+// A heading deeper than "###" matched no branch, and the paragraph reader stopped at "#"
+// without consuming the line, so the generator looped forever.
+test("headings from #### to ###### render, and the generator finishes", () => {
+  overview([
+    "# Test plan: overview",
+    "",
+    "## Notes",
+    "",
+    "#### Fourth level",
+    "",
+    "##### Fifth level",
+    "",
+    "###### Sixth level",
+    "",
+    "A paragraph after them.",
+  ]);
+  const run = build();
+  expect(run.error).toBeUndefined();
+  expect(run.status).toBe(0);
+  const html = readFileSync(join(folder, "00-overview.html"), "utf8");
+  expect(html).toContain("<h4>Fourth level</h4>");
+  expect(html).toContain("<h5>Fifth level</h5>");
+  expect(html).toContain("<h6>Sixth level</h6>");
+  expect(html).toContain("A paragraph after them.");
+}, 20_000);
+
+// Whatever a line starts with, the reader must move past it: a line it cannot place becomes a
+// paragraph of its own rather than stalling the loop.
+test("a line no block recognises still advances the reader", () => {
+  overview(["# Test plan: overview", "", "## Notes", "", "#hashtag-like line", "", "Done."]);
+  const run = build();
+  expect(run.error).toBeUndefined();
+  expect(run.status).toBe(0);
+  const html = readFileSync(join(folder, "00-overview.html"), "utf8");
+  expect(html).toContain("#hashtag-like line");
+  expect(html).toContain("Done.");
+}, 20_000);

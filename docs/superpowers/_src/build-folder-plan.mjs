@@ -207,6 +207,13 @@ function parse(md) {
       i++;
       continue;
     }
+    // Deeper headings stay inside the current task or section.
+    if ((m = line.match(/^(#{4,6}) (.+)/))) {
+      const level = m[1].length;
+      out().push(`<h${level}>${inline(m[2])}</h${level}>`);
+      i++;
+      continue;
+    }
     if (line.startsWith(">")) {
       const q = [];
       while (i < lines.length && lines[i].startsWith(">")) q.push(lines[i++].replace(/^>\s?/, ""));
@@ -240,6 +247,9 @@ function parse(md) {
     const para = [];
     while (i < lines.length && lines[i].trim() && !/^(#|\||>|- |\d+\. |```)/.test(lines[i]))
       para.push(lines[i++].trim());
+    // A line no branch above placed (say "#tag") would stop the reader without moving it, and
+    // the loop would never end: it becomes a paragraph of its own instead.
+    if (para.length === 0) para.push(lines[i++].trim());
     const text = para.join(" ");
     const lab = text.match(/^\*\*(Files|Interfaces):\*\*$/);
     out().push(lab ? `<h4 class="lab">${lab[1]}</h4>` : `<p>${inline(text)}</p>`);
