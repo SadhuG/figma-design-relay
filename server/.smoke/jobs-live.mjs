@@ -35,6 +35,7 @@ import {
   awaitKindScript,
   bareAwaitScript,
   cleanupScript,
+  cleanupVerdict,
   dropVerdict,
   framesScript,
   formatLine,
@@ -1306,15 +1307,14 @@ async function main() {
       return 2;
     }
 
-    const leftover = await c.sweep();
-    if (leftover !== 0)
+    // A dirty (or unreadable) fixture would taint every scenario: fail the run and stop here.
+    const initial = cleanupVerdict(await c.sweep());
+    if (!initial.ok) {
       console.log(
-        formatLine(
-          "FAIL",
-          "initial-cleanup",
-          `${leftover} JOBS-LIVE layers could not be removed before the run`
-        )
+        formatLine("FAIL", "initial-cleanup", `${initial.reason} before the run; no scenario ran`)
       );
+      return 1;
+    }
 
     if (opts.manual.length > 0) {
       const chosen = opts.manual.includes("all")
@@ -1333,12 +1333,10 @@ async function main() {
         failures += await runOne(c, scenario);
     }
 
-    const left = await c.sweep();
-    if (left !== 0) {
+    const final = cleanupVerdict(await c.sweep());
+    if (!final.ok) {
       failures += 1;
-      console.log(
-        formatLine("FAIL", "final-cleanup", `${left} JOBS-LIVE layers remain; delete them by hand`)
-      );
+      console.log(formatLine("FAIL", "final-cleanup", `${final.reason}; delete them by hand`));
     }
   } finally {
     await c.closeAll();

@@ -144,7 +144,9 @@ port. The "two agents" scenarios use a second client, always a follower of the f
 
 **Cleanup.** Every layer is named `JOBS-LIVE-*`; each scenario cancels what it left running and
 removes those layers afterwards, and the run sweeps at the start and the end. A leftover layer is a
-FAIL (`<name>/cleanup`). Layers made by hand during a manual step are yours to delete. Cleanup looks at the current page only.
+FAIL (`<name>/cleanup`). If the opening sweep can't clean (or read) the page, the run prints
+`FAIL initial-cleanup`, runs no scenario and exits 1: results on a dirty page can't be trusted.
+Layers made by hand during a manual step are yours to delete. Cleanup looks at the current page only.
 After `hung-release`, reload the plugin: its hung script never ends and would hold the queue.
 
 Automated scenarios: `timeout-running`, `request-key-once`, `request-key-second-session`,

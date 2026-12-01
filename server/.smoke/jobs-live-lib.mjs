@@ -217,6 +217,22 @@ export async function resolveRunning(res, finalFn) {
   };
 }
 
+/**
+ * Whether a sweep left the file clean: `leftover` is how many JOBS-LIVE layers remain, or -1
+ * when the sweep couldn't read the file. Anything but 0 is a failure: scenarios on a dirty or
+ * unknown fixture can't be trusted.
+ */
+export function cleanupVerdict(leftover) {
+  if (leftover === 0) return { ok: true };
+  if (leftover < 0) {
+    return {
+      ok: false,
+      reason: "the file could not be checked for JOBS-LIVE layers (the cleanup script failed)",
+    };
+  }
+  return { ok: false, reason: `${leftover} JOBS-LIVE layers could not be removed` };
+}
+
 /** Whether `state` is one a job never leaves. */
 export function isFinished(state) {
   return ["done", "failed", "cancelled", "lost", "expired"].includes(state);

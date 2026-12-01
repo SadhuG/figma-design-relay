@@ -5,6 +5,7 @@ import {
   awaitKindScript,
   bareAwaitScript,
   cleanupScript,
+  cleanupVerdict,
   dropVerdict,
   formatLine,
   reconnectVerdict,
@@ -307,6 +308,24 @@ describe("script sources", () => {
 
   test("--baseline-file parses", () => {
     expect(parseArgs(["--port", "1995", "--baseline-file", "k"]).baselineFile).toBe("k");
+  });
+});
+
+describe("cleanupVerdict", () => {
+  test("a clean file passes", () => {
+    expect(cleanupVerdict(0)).toEqual({ ok: true });
+  });
+
+  test("layers left over fail, counted", () => {
+    const v = cleanupVerdict(3);
+    expect(v.ok).toBe(false);
+    expect(v.reason).toContain("3 JOBS-LIVE layers");
+  });
+
+  test("a sweep that couldn't read the file fails too: the fixture is unknown", () => {
+    const v = cleanupVerdict(-1);
+    expect(v.ok).toBe(false);
+    expect(v.reason).toContain("could not be checked");
   });
 });
 
