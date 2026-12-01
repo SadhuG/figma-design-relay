@@ -27,7 +27,8 @@ From the [spec](../../specs/2026-11-02-relay-reliability-requirements.md):
   to the one file whose name matches (exactly as displayed first, then trimmed and any case) or
   to the only connected file, and the reply notes it. A supplied key that is not exactly a
   connected file's key is never forgiven for an edit. An omitted key still uses the only
-  connected file for any call, edits included. A blank key is refused. Never guess between two.
+  connected file for any call, edits included, unless exact routing is requested. A blank key is
+  refused. Never guess between two.
 - **R-FILE-02** Retry Figma's "Unable to establish connection" twice (2 s, then 5 s) on every
   relay image upload; report the retries.
 - **R-FILE-03** `list_files` shows the server version, each plugin's version and build (stable, or
@@ -58,7 +59,8 @@ From the [spec](../../specs/2026-11-02-relay-reliability-requirements.md):
 The fallback (a name match or the only connected file, with a notice) applies to the read
 allowlist in `server/src/reads.ts` only. Every other request with a supplied key needs the exact
 key of a file connected now; any other key, and a blank key, is refused with the connected files
-listed. An omitted key is not a wrong key: with one file open, any request uses it. The review rounds after this task added that limit; the tests below
+listed. An omitted key is not a wrong key: with one file open, any request uses it, unless exact
+routing is requested. The review rounds after this task added that limit; the tests below
 cover reads, and `bridge.test.ts` covers the refusals.
 
 **Files:**
