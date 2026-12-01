@@ -126,6 +126,31 @@ describe("get_code_connect_map with a filter that matches no file", () => {
     expect(text(result)).not.toContain("WebButton");
   });
 
+  test("a filter that reaches only a session key asks for the file's URL key", async () => {
+    const result = await tool("get_code_connect_map", [
+      { fileKey: "unsaved-1-1", fileName: "Draft" },
+    ])({ fileKey: "nope" });
+    expect(text(result)).toContain('"Draft" (fileKey: unsaved-1-1)');
+    expect(text(result)).toContain("key from the file's URL");
+    expect(text(result)).not.toContain("WebButton");
+    expect(text(result)).not.toContain("AppButton");
+  });
+
+  // Round 4: a filter reaching a file known only by its relay key listed every mapping.
+  test("a filter that reaches a relay- or -w-keyed file asks for the URL key too", async () => {
+    for (const fileKey of ["relay-mhx2k3-ab12cd34", "relay-mhx2k3-ab12cd34-w1a2b"]) {
+      for (const filter of [fileKey, "Draft"]) {
+        const result = await tool("get_code_connect_map", [{ fileKey, fileName: "Draft" }])({
+          fileKey: filter,
+        });
+        expect(text(result)).toContain(`"Draft" (fileKey: ${fileKey})`);
+        expect(text(result)).toContain("key from the file's URL");
+        expect(text(result)).not.toContain("WebButton");
+        expect(text(result)).not.toContain("AppButton");
+      }
+    }
+  });
+
   test("an omitted filter still lists every mapping", async () => {
     const result = await tool("get_code_connect_map", connected)({});
     expect(text(result)).toContain("WebButton");
@@ -160,6 +185,22 @@ describe("plugin-backed Code Connect keys come from the file that answered", () 
     const result = await tool("get_design_context", [], component(KEY_B))({ nodeId: "1:2" });
     expect(text(result)).toContain("AppButton");
     expect(text(result)).not.toContain("WebButton");
+  });
+
+  // Node ids recur across files, so the key decides which mapping is claimed. A key in the
+  // workspace's mappings that equals the open file's name must not be claimed for it when the
+  // bridge found the file by that name.
+  test("get_design_context found by name never claims a mapping keyed by that name", async () => {
+    await writeFile(
+      path.join(workspace, "Named.figma.tsx"),
+      'figma.connect(NamedButton, "https://figma.com/design/App/DS?node-id=1-2");'
+    );
+    const answer = component("unsaved-1-1");
+    const result = await tool("get_design_context", [], (type, ids) => ({
+      ...answer(type, ids),
+      matchedBy: "name",
+    }))({ nodeId: "1:2", fileKey: "App" });
+    expect(text(result)).not.toContain("NamedButton");
   });
 
   test("get_design_context on an unsaved file uses the caller's real key", async () => {

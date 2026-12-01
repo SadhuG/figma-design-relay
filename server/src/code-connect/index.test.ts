@@ -374,6 +374,32 @@ describe("answeringCodeConnectKey", () => {
       )
     ).toBeUndefined();
   });
+
+  // The workspace may map a file whose key happens to equal an open file's name. When the
+  // bridge found the file by that name, the text was a name, so the mapping is not this file's.
+  // This file's shared fixture uses full-length keys, so the short "AbC" gets its own index.
+  const shortIndex = { mappings: [{ fileKey: "AbC" }] } as never;
+
+  test("an index key equal to the answering file's name is not taken when matched by name", () => {
+    const index = shortIndex;
+    // "AbC" is a key the index uses; here it is also the open file's name.
+    expect(answeringCodeConnectKey("unsaved-1-2", "AbC", index, "AbC", "name")).toBeUndefined();
+    expect(answeringCodeConnectKey("unsaved-1-2", "abc", index, "AbC")).toBeUndefined();
+  });
+
+  test("an index key is still the caller's key when the bridge forgave a stale key", () => {
+    const index = shortIndex;
+    expect(answeringCodeConnectKey("unsaved-1-2", "AbC", index, "Draft", "only-file")).toBe("AbC");
+    expect(
+      answeringCodeConnectKey("relay-mhx2k3-ab12cd34", "AbC", index, "Draft", "only-file")
+    ).toBe("AbC");
+  });
+
+  test("text the bridge matched as a name is never a key, whatever its shape", () => {
+    expect(
+      answeringCodeConnectKey("unsaved-1-2", "ZyXwVuTsRqPoNmLkJiHgFe", undefined, "Other", "name")
+    ).toBeUndefined();
+  });
 });
 
 describe("codeConnectFilter", () => {
@@ -407,20 +433,31 @@ describe("codeConnectFilter", () => {
     expect(codeConnectFilter(undefined, [marketing, web])).toEqual({});
   });
 
-  test("an exactly connected unsaved key resolves to a file without a real key", () => {
-    expect(codeConnectFilter("unsaved-1-1", [{ fileKey: "unsaved-1-1", fileName: "D" }])).toEqual(
-      {}
-    );
+  // A file known only by its session key cannot scope a lookup; it must not read as "no filter".
+  test("a filter that reaches a file with only a session key says so", () => {
+    const draft = { fileKey: "unsaved-1-1", fileName: "Draft" };
+    expect(codeConnectFilter("unsaved-1-1", [draft])).toEqual({ session: draft });
+    expect(codeConnectFilter("Draft", [draft, { fileKey: "K", fileName: "Other" }])).toEqual({
+      session: draft,
+    });
+    expect(codeConnectFilter("nope", [draft])).toEqual({ session: draft });
   });
 
-  test("a relay-made key is never the filter's key, connected, named or only", () => {
+  test("an omitted filter with one unsaved file open is no filter", () => {
+    expect(codeConnectFilter(undefined, [{ fileKey: "unsaved-1-1", fileName: "D" }])).toEqual({});
+  });
+
+  // Round 4: a filter that reached a file known only by its relay key once listed every
+  // mapping. It now asks for the URL key (`session`), as for an unsaved- key.
+  test("a relay-made key is never the filter's key: an explicit filter asks for the URL key", () => {
     const relay = { fileKey: "relay-mhx2k3-ab12cd34", fileName: "Draft" };
     const second = { fileKey: "relay-mhx2k3-ab12cd34-w1a2b", fileName: "Draft" };
-    expect(codeConnectFilter(relay.fileKey, [relay])).toEqual({});
-    expect(codeConnectFilter(second.fileKey, [second])).toEqual({});
-    expect(codeConnectFilter("Draft", [relay, web])).toEqual({});
+    expect(codeConnectFilter(relay.fileKey, [relay])).toEqual({ session: relay });
+    expect(codeConnectFilter(second.fileKey, [second])).toEqual({ session: second });
+    expect(codeConnectFilter("Draft", [relay, web])).toEqual({ session: relay });
+    expect(codeConnectFilter("stale", [second])).toEqual({ session: second });
+    // Omitted, with only a relay-keyed file open, is no filter at all.
     expect(codeConnectFilter(undefined, [relay])).toEqual({});
-    expect(codeConnectFilter("stale", [second])).toEqual({});
     // Even a mapping written with a relay key never makes it a mapping key.
     const index = { mappings: [{ fileKey: relay.fileKey }] } as never;
     expect(codeConnectFilter(relay.fileKey, [], index)).toEqual({ unmatched: true });

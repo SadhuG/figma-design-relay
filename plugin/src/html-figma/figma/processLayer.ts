@@ -59,14 +59,17 @@ export const processLayer = async (
     throw Error("Layer coords not defined");
   }
 
+  // Upload a rectangle's image fills before creating it: a new node sits on the current page
+  // until it is appended into the wrapper, so one made before a failed upload would be left
+  // behind outside the import.
+  if (layer.type === "RECTANGLE") {
+    await processImages(layer as RectangleNode, tally);
+  }
+
   const node = createNodeFromLayer(layer);
 
   if (!node) {
     throw Error(`${layer.type} not implemented`);
-  }
-
-  if (layer.type === "RECTANGLE") {
-    await processImages(layer as RectangleNode, tally);
   }
 
   if (SIMPLE_TYPES.includes(layer.type as string)) {

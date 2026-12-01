@@ -36,11 +36,29 @@ export interface BridgeResponse {
    */
   session?: string;
   /**
-   * `"name"` when the relay reached this file because the `fileKey` given was its name, not a
-   * key: that text must then never be used as a Figma file key.
+   * How the bridge found that file for the request's fileKey; absent with no fileKey. With
+   * `"name"`, the text given was the file's name and must never be used as a Figma file key.
    */
-  matchedBy?: "name";
+  matchedBy?: MatchedBy;
 }
+
+/**
+ * The refusal for a `fileKey` that is present but blank. It names no file, so it must not be
+ * read as omitted, which would send the call to whichever file is the only one open.
+ */
+export const BLANK_FILE_KEY =
+  "fileKey is empty. To use the only connected file, omit fileKey; otherwise pass a fileKey from list_files.";
+
+/** Whether a fileKey was passed but names nothing: an empty or whitespace-only string. */
+export const isBlankFileKey = (fileKey: unknown): boolean =>
+  fileKey !== undefined && (typeof fileKey !== "string" || fileKey.trim() === "");
+
+/**
+ * How the bridge found the file for a request's fileKey: `key` exactly, a file's `name`, the
+ * `only-file` open for a key it did not know, or the likely `relaunch` of a departed file.
+ * A caller needs it to tell whether its text was a key or a name.
+ */
+export type MatchedBy = "key" | "name" | "only-file" | "relaunch";
 
 /** The connected file a request reached. */
 export interface FileIdentity {
@@ -48,6 +66,7 @@ export interface FileIdentity {
   fileName: string;
   /** The answering connection's plugin session, when the plugin sent one. */
   session?: string;
+  matchedBy?: MatchedBy;
 }
 
 /**
@@ -60,21 +79,31 @@ export function withFile<E extends Error>(error: E, file?: Partial<FileIdentity>
       fileKey: file.fileKey,
       fileName: file.fileName ?? "",
       ...(typeof file.session === "string" ? { session: file.session } : {}),
+      ...(file.matchedBy ? { matchedBy: file.matchedBy } : {}),
     });
   }
   return error;
 }
 
+const MATCHED_BY: readonly MatchedBy[] = ["key", "name", "only-file", "relaunch"];
+
+/** A `matchedBy` value from the wire, or undefined when it is not one the bridge sends. */
+export const cleanMatchedBy = (value: unknown): MatchedBy | undefined =>
+  MATCHED_BY.find((known) => known === value);
+
 /** The file an error's request reached, when the bridge said; undefined when none was reached. */
 export function fileOfError(error: unknown): FileIdentity | undefined {
   const file = error as Partial<FileIdentity> | null;
-  return typeof file === "object" && file !== null && typeof file.fileKey === "string"
-    ? {
-        fileKey: file.fileKey,
-        fileName: typeof file.fileName === "string" ? file.fileName : "",
-        ...(typeof file.session === "string" ? { session: file.session } : {}),
-      }
-    : undefined;
+  if (typeof file !== "object" || file === null || typeof file.fileKey !== "string") {
+    return undefined;
+  }
+  const matchedBy = cleanMatchedBy(file.matchedBy);
+  return {
+    fileKey: file.fileKey,
+    fileName: typeof file.fileName === "string" ? file.fileName : "",
+    ...(typeof file.session === "string" ? { session: file.session } : {}),
+    ...(matchedBy ? { matchedBy } : {}),
+  };
 }
 
 /** How the relay picks the file for one request. */
@@ -114,7 +143,7 @@ export interface RPCResponse {
   /** The plugin session that answered (see `BridgeResponse.session`). */
   session?: string;
   /** See `BridgeResponse.matchedBy`. */
-  matchedBy?: "name";
+  matchedBy?: MatchedBy;
   /** `list_files` only: the leader's version, since plugins are connected to the leader. */
   serverVersion?: string;
 }

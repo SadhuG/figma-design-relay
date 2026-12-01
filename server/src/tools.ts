@@ -599,10 +599,15 @@ export function registerTools(
           );
         }
 
-        const assets =
-          assetDir && answered
-            ? await exportAssets(sameFile, findExportableNodes(tree), assetDir)
-            : [];
+        // Like the screenshot below: a failed export costs the assets, never the tree.
+        let assets: AssetRecord[] = [];
+        if (assetDir && answered) {
+          try {
+            assets = await exportAssets(sameFile, findExportableNodes(tree), assetDir);
+          } catch (err) {
+            notes.push(`Assets unavailable: ${err instanceof Error ? err.message : String(err)}.`);
+          }
+        }
 
         // get_screenshot refuses page nodes, so only ask for one when the root is a scene node.
         // A screenshot that fails once the tree has arrived (the file closed, or a plugin error
@@ -666,7 +671,7 @@ export function registerTools(
           mappings = mappingsForTree(
             tree,
             index,
-            answeringCodeConnectKey(answered, fileKey, index, response.fileName)
+            answeringCodeConnectKey(answered, fileKey, index, response.fileName, response.matchedBy)
           );
           if (index.errors.length > 0) {
             notes.push(
@@ -1532,15 +1537,28 @@ export function registerTools(
           fileKey === undefined && !nodeIds?.length
             ? { filter: {} as CodeConnectFilter, files: [] as ConnectedFile[] }
             : await resolveCodeConnectFilter(node, port, fileKey, index);
+        const open =
+          files.length > 0
+            ? `Connected files: ${files.map((f) => `"${f.fileName}" (fileKey: ${f.fileKey})`).join(", ")}.`
+            : "No files are connected.";
         if (filter.unmatched) {
-          const open =
-            files.length > 0
-              ? `Connected files: ${files.map((f) => `"${f.fileName}" (fileKey: ${f.fileKey})`).join(", ")}.`
-              : "No files are connected.";
           return {
             content: [
               textBlock(
                 `No file matches ${JSON.stringify(fileKey)}, so no mappings were looked up: it is not a key the workspace's mappings use, a connected file's key or name, or a Figma file key. ${open} Pass a key from list_files, the key from the file's URL, or leave fileKey out to list every mapping.`
+              ),
+            ],
+          };
+        }
+        // A relay-made key (`relay-…`, `…-w…`, `unsaved-…`) names a relay connection, not a
+        // Figma file, so it cannot scope the lookup; reading it as "no filter" would list every
+        // file's mappings.
+        if (filter.session) {
+          const file = `"${filter.session.fileName}" (fileKey: ${filter.session.fileKey})`;
+          return {
+            content: [
+              textBlock(
+                `${JSON.stringify(fileKey)} reaches ${file}, which the relay knows only by a session key, not a Figma file key, so no mappings were looked up. Pass the key from the file's URL (the part after /design/, from Share → Copy link) to scope the lookup, or leave fileKey out to list every mapping. ${open}`
               ),
             ],
           };
@@ -1604,7 +1622,13 @@ export function registerTools(
           const name = component.name ?? "";
           const existing = index.lookup(
             component.id,
-            answeringCodeConnectKey(response.fileKey, fileKey, index, response.fileName)
+            answeringCodeConnectKey(
+              response.fileKey,
+              fileKey,
+              index,
+              response.fileName,
+              response.matchedBy
+            )
           );
           results.push(
             existing
@@ -1679,7 +1703,8 @@ export function registerTools(
             response.fileKey,
             byName ? undefined : fileKey,
             await buildCodeConnectIndex(process.cwd()),
-            response.fileName
+            response.fileName,
+            response.matchedBy
           );
         if (!key && byName) {
           throw new Error(

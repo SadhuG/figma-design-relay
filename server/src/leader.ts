@@ -18,7 +18,7 @@ import type { RelayStatus } from "./dashboard-http.js";
 import { validateRpc } from "./schema.js";
 import { executeSaveScreenshots, sameFileSender } from "./tools.js";
 import type { ExportFormat } from "./tools.js";
-import { fileOfError, LOOPBACK_HOST } from "./types.js";
+import { BLANK_FILE_KEY, fileOfError, isBlankFileKey, LOOPBACK_HOST } from "./types.js";
 import type { RPCRequest, RPCResponse } from "./types.js";
 import { VERSION } from "./version.js";
 
@@ -183,6 +183,12 @@ export class Leader {
             data: this.bridge.listConnectedFiles(),
             serverVersion: VERSION,
           });
+          return;
+        }
+
+        // A blank fileKey names no file; read as omitted it would reach the only open file.
+        if (isBlankFileKey(rpcReq.fileKey)) {
+          this.sendJSON(res, 400, { error: BLANK_FILE_KEY });
           return;
         }
 

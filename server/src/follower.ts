@@ -1,5 +1,5 @@
 import { INSTANCE_HEADER, INSTANCE_ID } from "./activity.js";
-import { withFile } from "./types.js";
+import { cleanMatchedBy, withFile } from "./types.js";
 import type {
   BridgeResponse,
   ConnectedFile,
@@ -34,7 +34,9 @@ export class Follower {
     const rpcReq: RPCRequest = { tool: requestType };
     if (nodeIds && nodeIds.length > 0) rpcReq.nodeIds = nodeIds;
     if (params && Object.keys(params).length > 0) rpcReq.params = params;
-    if (fileKey) rpcReq.fileKey = fileKey;
+    // Sent whenever given, blank included: the leader refuses a blank key rather than read it
+    // as omitted.
+    if (fileKey !== undefined) rpcReq.fileKey = fileKey;
     if (agent) rpcReq.agent = agent;
     if (options.exact) rpcReq.exact = true;
     if (options.session !== undefined) rpcReq.session = options.session;
@@ -57,7 +59,10 @@ export class Follower {
 
     if (rpcResp.error) {
       // Names the file the request reached, when the leader said, as the bridge does locally.
-      throw withFile(new Error(rpcResp.error), rpcResp);
+      throw withFile(new Error(rpcResp.error), {
+        ...rpcResp,
+        matchedBy: cleanMatchedBy(rpcResp.matchedBy),
+      });
     }
 
     return {
@@ -68,7 +73,9 @@ export class Follower {
       ...(rpcResp.fileKey ? { fileKey: rpcResp.fileKey } : {}),
       ...(rpcResp.fileName !== undefined ? { fileName: rpcResp.fileName } : {}),
       ...(typeof rpcResp.session === "string" ? { session: rpcResp.session } : {}),
-      ...(rpcResp.matchedBy === "name" ? { matchedBy: "name" as const } : {}),
+      ...(cleanMatchedBy(rpcResp.matchedBy)
+        ? { matchedBy: cleanMatchedBy(rpcResp.matchedBy) }
+        : {}),
     };
   }
 

@@ -1,6 +1,35 @@
 import { describe, expect, test } from "bun:test";
 import { processImageInput, toolInputSchemas, validateRpc } from "./schema.js";
 
+// A blank fileKey is not "no fileKey": treated as omitted, it would send an edit to the only
+// open file. Only an omitted key may use implicit routing.
+describe("a blank fileKey", () => {
+  test("is refused by every tool schema that takes a fileKey, with what to do", () => {
+    let checked = 0;
+    for (const [name, schema] of Object.entries(toolInputSchemas)) {
+      // Every advertised schema is an object, or refinements wrapping one; read its fileKey field.
+      let inner: any = schema;
+      while (inner && !inner.shape && inner._def?.schema) inner = inner._def.schema;
+      const shape = inner?.shape as
+        Record<string, { safeParse: (value: unknown) => any }> | undefined;
+      expect(shape, `${name} has no object shape`).toBeDefined();
+      if (!shape || !("fileKey" in shape)) continue;
+      checked += 1;
+      for (const fileKey of ["", "   "]) {
+        const result = shape.fileKey.safeParse(fileKey);
+        expect(result.success, `${name} accepted ${JSON.stringify(fileKey)}`).toBe(false);
+        if (!result.success) {
+          expect(result.error.issues[0].message).toContain("omit fileKey");
+          expect(result.error.issues[0].message).toContain("list_files");
+        }
+      }
+      expect(shape.fileKey.safeParse(undefined).success).toBe(true);
+      expect(shape.fileKey.safeParse("k-1").success).toBe(true);
+    }
+    expect(checked).toBeGreaterThan(40);
+  });
+});
+
 describe("validateRpc get_layout_tree", () => {
   test("retains the root and bounded budget on the follower hop", () => {
     const result = validateRpc("get_layout_tree", ["3:0"], { maxNodes: 2 });

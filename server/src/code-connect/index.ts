@@ -3,7 +3,7 @@ import path from "node:path";
 import { discoverCodeConnectFiles } from "./discover.js";
 import type { SerializedNode } from "../codegen/tokens.js";
 import { matchFile } from "../bridge.js";
-import type { ConnectedFile } from "../types.js";
+import type { ConnectedFile, MatchedBy } from "../types.js";
 import { parseCodeConnect, type Mapping } from "./parse.js";
 
 export interface CodeConnectIndex {
@@ -194,9 +194,9 @@ export const pickCodeConnectKey = (
   if (!explicit) return files.length === 1 ? realKey(files[0].fileKey, index) : undefined;
   const callerKey = realKey(explicit, index);
   if (files.some((file) => file.fileKey === explicit)) return callerKey;
-  const { file, matchedBy } = matchFile([...files], explicit);
+  const { file, by } = matchFile([...files], explicit);
   // Text that matched the file's name is a name, even when shaped like a key.
-  if (file) return realKey(file.fileKey, index) ?? (matchedBy === "name" ? undefined : callerKey);
+  if (file) return realKey(file.fileKey, index) ?? (by === "name" ? undefined : callerKey);
   return callerKey;
 };
 
@@ -219,13 +219,25 @@ const realKey = (
     : undefined;
 
 /**
- * What a `fileKey` filter on a local Code Connect lookup resolves to: a real key, no real key
- * (omitted, or a file that has only a relay-made key), or `unmatched` when the caller named a
- * filter that matches no file at all. An unmatched filter must never widen to every mapping.
+ * What a `fileKey` filter on a local Code Connect lookup resolves to: a real `key`, no filter at
+ * all (omitted, or omitted with only a relay-keyed file open), `session` when an explicit filter
+ * reached a file known only by a relay-made key (`relay-…`, `…-w…`, `unsaved-…`), or
+ * `unmatched` when it matched no file. Neither of the last two may widen to every mapping: the
+ * caller asked to scope the lookup.
  */
-export type CodeConnectFilter = { key?: string; unmatched?: undefined } | { unmatched: true };
+export type CodeConnectFilter =
+  | { key?: string; unmatched?: undefined; session?: undefined }
+  | { unmatched: true; session?: undefined }
+  | { session: ConnectedFile; unmatched?: undefined };
 
-const keyOf = (key: string | undefined): CodeConnectFilter => (key ? { key } : {});
+/** The filter for one connected file: its real key, or `session` when it has only a relay-made one. */
+const fileFilter = (
+  file: ConnectedFile,
+  index?: Pick<CodeConnectIndex, "mappings">
+): CodeConnectFilter => {
+  const key = realKey(file.fileKey, index);
+  return key ? { key } : { session: file };
+};
 
 /** Whether the workspace's own mappings use this key; never true for a relay-made key. */
 const usedLocally = (
@@ -257,15 +269,17 @@ export const codeConnectFilter = (
   // Every key returned passes realKey: a relay-made key (`relay-…`, `…-w…`, `unsaved-…`) is
   // never a mapping key. A matched name yields the file's key, never the caller's text.
   if (explicit === undefined) {
-    return keyOf(files.length === 1 ? realKey(files[0].fileKey, index) : undefined);
+    const key = files.length === 1 ? realKey(files[0].fileKey, index) : undefined;
+    return key ? { key } : {};
   }
   if (usedLocally(explicit, index)) return { key: explicit };
-  if (files.some((file) => file.fileKey === explicit)) return keyOf(realKey(explicit, index));
+  const connected = files.find((file) => file.fileKey === explicit);
+  if (connected) return fileFilter(connected, index);
   const wanted = explicit.trim().toLowerCase();
   const named = files.filter((file) => file.fileName.trim().toLowerCase() === wanted);
-  if (wanted && named.length === 1) return keyOf(realKey(named[0].fileKey, index));
+  if (wanted && named.length === 1) return fileFilter(named[0], index);
   if (FIGMA_KEY.test(explicit)) return { key: explicit };
-  if (files.length === 1) return keyOf(realKey(files[0].fileKey, index));
+  if (files.length === 1) return fileFilter(files[0], index);
   return { unmatched: true };
 };
 
@@ -279,7 +293,7 @@ export const localCodeConnectKey = (
   index?: Pick<CodeConnectIndex, "mappings">
 ): string | undefined => {
   const filter = codeConnectFilter(explicit, files, index);
-  return filter.unmatched ? undefined : filter.key;
+  return filter.unmatched || filter.session ? undefined : filter.key;
 };
 
 /**
@@ -287,25 +301,30 @@ export const localCodeConnectKey = (
  * (`BridgeResponse.fileKey`), or, when that file reports only a relay-made key (`relay-…`, a
  * second window's `…-w…`, or `unsaved-…`), the real key the caller passed. A relay-made key is
  * never returned. Never a connection list read separately, which can name another file than
- * the one that answered. The caller's text is not a key when it is the answering file's name,
- * however key-shaped.
+ * the one that answered. The caller's text is never a key when the bridge found the file by it
+ * as a name (`matchedBy`), or when it equals the answering file's name: checked before the
+ * mappings, since a mapping's key can happen to equal an open file's name.
  * @param answered - The answering file's key.
  * @param explicit - The key the caller passed, if any.
  * @param index - The workspace's mappings, whose keys are known to be real.
  * @param answeredName - The answering file's name.
+ * @param matchedBy - How the bridge found the answering file for `explicit`.
  */
 export const answeringCodeConnectKey = (
   answered: string | undefined,
   explicit: string | undefined,
   index?: Pick<CodeConnectIndex, "mappings">,
-  answeredName?: string
+  answeredName?: string,
+  matchedBy?: MatchedBy
 ): string | undefined => {
   const real = realKey(answered, index);
   if (real) return real;
-  if (usedLocally(explicit, index)) return explicit;
   const isName =
-    explicit !== undefined &&
-    answeredName !== undefined &&
-    explicit.trim().toLowerCase() === answeredName.trim().toLowerCase();
-  return isName ? undefined : realKey(explicit, index);
+    matchedBy === "name" ||
+    (explicit !== undefined &&
+      answeredName !== undefined &&
+      explicit.trim().toLowerCase() === answeredName.trim().toLowerCase());
+  if (isName) return undefined;
+  if (usedLocally(explicit, index)) return explicit;
+  return realKey(explicit, index);
 };

@@ -74,8 +74,11 @@ Adding a tool? Use the `add-mcp-tool` skill — it is a checklist across both pa
   with the same name and editor that connected after the disconnect (an event counter orders the
   two when their timestamps tie), with an "assumed to be the same file relaunched" notice.
   Tools that write workspace files from a plugin answer (`add_code_connect_map`) send with
-  `exact`. Every bridge response carries the
-  `fileKey`/`fileName` that answered, across `/rpc` too. **Only a tool's first request may be
+  `exact`. A blank or whitespace `fileKey` is refused (`BLANK_FILE_KEY`) by every tool schema,
+  the bridge and `/rpc` (the follower forwards it), never read as omitted. Every bridge
+  response carries the `fileKey`/`fileName` that answered and `matchedBy` (`key`, `name`,
+  `only-file`, `relaunch`), across `/rpc` too; text matched as a `name` is never a Figma file
+  key. **Only a tool's first request may be
   forgiven.** Every later one goes to the answering key with `{ exact: true }` (`SendOptions`;
   `exact` rides beside the params on `/rpc`, never to the plugin), which refuses before any
   reroute, `relaunchCandidates` included: `sameFileSender` (save_screenshots, Code Connect

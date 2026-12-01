@@ -40,7 +40,8 @@ Every tip carries a mark:
   changes the file or the editor (an edit, `run_script`, `set_selection`,
   `scroll_and_zoom_into_view`, `add_code_connect_map`) is never sent on a guess, not even to the
   only open file: pass a `fileKey` that `list_files` shows right now, or leave `fileKey` out when
-  one file is open. A wrong key is refused with the connected files listed. Two kinds of key are
+  one file is open. An empty `fileKey` (`""` or spaces) is refused, never read as left out. A
+  wrong key is refused with the connected files listed. Two kinds of key are
   never guessed at, even for a read. A `relay-…` key the relay has never seen names a document that is not open, so the
   call is refused and lists the connected files. The key of a file that disconnected in the last
   hour is answered only by that same key coming back: a document's own `relay-…` key, or a
