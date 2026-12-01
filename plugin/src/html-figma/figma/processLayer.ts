@@ -74,7 +74,8 @@ export const processLayer = async (
       : undefined;
 
   // Every await is behind us: one deadline check, then this layer's canvas changes, with no
-  // await in between, so nothing is created or changed after the deadline.
+  // await in between. The check stops a layer from STARTING after the deadline; one that has
+  // started finishes as a whole, so nothing is left half-made.
   checkDeadline(tally);
   const node = createNodeFromLayer(layer);
 

@@ -412,6 +412,24 @@ test("a page found just as the deadline passes is not loaded", async () => {
   expect(loads.count).toBe(0);
 });
 
+test("an import whose deadline has already passed starts no parent lookup", async () => {
+  let lookups = 0;
+  await expect(
+    findImportParent(
+      "0:1",
+      {
+        getNodeByIdAsync: async () => {
+          lookups += 1;
+          return page({ count: 0 });
+        },
+        supportsChildren: () => true,
+      },
+      tallyEndingIn(-1)
+    )
+  ).rejects.toThrow("import deadline");
+  expect(lookups).toBe(0);
+});
+
 test("a parent page found in time is loaded and returned", async () => {
   const loads = { count: 0 };
   const parent = page(loads);

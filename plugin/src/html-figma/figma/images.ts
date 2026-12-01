@@ -25,9 +25,10 @@ export const HTML_IMPORT_RETRY_BUDGET_MS = 20_000;
  * for the request's trip from the relay to the plugin. On localhost that takes milliseconds; the
  * 30 s margin under 180 s covers it, the in-flight Figma call and the reply's trip back.
  *
- * The invariant: no new Figma work STARTS after the deadline; a synchronous step already started
- * (a create with its own setup and append, no await) finishes atomically, so nothing is
- * orphaned on the page; the call answers before `REQUEST_TIMEOUT_MS`.
+ * The invariant: 150 s is the cutoff for STARTING any new Figma step. A synchronous step
+ * already in flight (a create with its own setup and append, no await) finishes, so nothing is
+ * orphaned on the page. The 30 s margin to `REQUEST_TIMEOUT_MS` covers normal in-flight steps;
+ * it cannot bound one, since a synchronous Figma call cannot be interrupted.
  */
 export const HTML_IMPORT_DEADLINE_MS = 150_000;
 
@@ -98,8 +99,8 @@ export function checkDeadline(tally?: RetryTally): void {
  * rejects at once with `ImportDeadlineError` and the Figma promise is abandoned: whatever it
  * settles with later is discarded, never used to change the canvas, so the call can answer by
  * the deadline instead of waiting on Figma. Without a deadline, the promise is returned as is.
- * (No new Figma work starts after the deadline; a synchronous step already started finishes
- * atomically, so nothing is orphaned; the call answers before `REQUEST_TIMEOUT_MS`.)
+ * (The deadline is the cutoff for starting any new Figma step; a synchronous step already in
+ * flight finishes, so nothing is orphaned. See `HTML_IMPORT_DEADLINE_MS` for the margin.)
  */
 export function raceDeadline<T>(promise: Promise<T>, tally?: RetryTally): Promise<T> {
   const deadline = tally?.deadline;
@@ -146,6 +147,8 @@ export async function findImportParent<P extends ImportParent>(
   },
   tally: RetryTally
 ): Promise<P> {
+  // No Figma step starts after the deadline, the lookup included.
+  checkDeadline(tally);
   const parent = (await raceDeadline(lookups.getNodeByIdAsync(parentId), tally)) as P | null;
   if (!parent || parent.type === "DOCUMENT" || !lookups.supportsChildren(parent as never)) {
     throw new Error(`Parent does not support children: ${parentId}`);
