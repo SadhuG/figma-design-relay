@@ -1044,6 +1044,73 @@ test(`the first-connection cache returns to ${MAX_FIRST_SEEN} keys once files di
   }
 });
 
+// Once a key's first-connection place has been evicted, a reconnect under that key looks new.
+// The relaunch guess can then no longer tell an old file from a relaunch, so it declines.
+test("after eviction, a departed key is not routed to a same-named file by relaunch", async () => {
+  const bridge = new Bridge(undefined, 2);
+  const sent: string[] = [];
+  const open = (fileKey: string, fileName: string) => {
+    const ws = Object.assign(new EventEmitter(), {
+      readyState: 1,
+      ping() {},
+      terminate() {},
+      close() {},
+      send(data: string, cb?: (err?: Error) => void) {
+        sent.push(fileKey);
+        const request = JSON.parse(data);
+        cb?.();
+        ws.emit("message", Buffer.from(JSON.stringify({ ...request, data: "answered" })));
+      },
+    });
+    (bridge as any).handleConnection(ws, fileKey, fileName, "figma", false);
+    return ws;
+  };
+  try {
+    const a = open("k-a", "Untitled");
+    const c = open("k-c", "Untitled"); // open while A is still open: not A's relaunch
+    a.emit("close");
+    c.emit("close");
+    // Two other files push the closed keys' places out of the small cache.
+    open("k-x", "Other X");
+    open("k-y", "Other Y");
+    open("k-c", "Untitled"); // C again, now looking new
+    const err = await bridge.send("get_node", ["1:1"], "k-a").catch((e: Error) => e);
+    expect(err).toBeInstanceOf(Error);
+    expect((err as Error).message).toContain('"Untitled" (fileKey: k-a) disconnected');
+    expect(sent).toEqual([]);
+  } finally {
+    bridge.close();
+  }
+});
+
+test("without eviction, a same-named file that opened after the departure is still a relaunch", async () => {
+  const bridge = new Bridge(undefined, 8);
+  const open = (fileKey: string, fileName: string) => {
+    const ws = Object.assign(new EventEmitter(), {
+      readyState: 1,
+      ping() {},
+      terminate() {},
+      close() {},
+      send(data: string, cb?: (err?: Error) => void) {
+        const request = JSON.parse(data);
+        cb?.();
+        ws.emit("message", Buffer.from(JSON.stringify({ ...request, data: fileKey })));
+      },
+    });
+    (bridge as any).handleConnection(ws, fileKey, fileName, "figma", false);
+    return ws;
+  };
+  try {
+    open("k-a", "Untitled").emit("close");
+    open("k-a2", "Untitled");
+    const resp = await bridge.send("get_node", ["1:1"], "k-a");
+    expect(resp.data).toBe("k-a2");
+    expect(resp.matchedBy).toBe("relaunch");
+  } finally {
+    bridge.close();
+  }
+});
+
 describe("DepartedFiles", () => {
   test("remembers a disconnected file's name until it reconnects", () => {
     const departed = new DepartedFiles(() => 0);

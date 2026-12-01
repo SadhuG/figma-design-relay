@@ -148,8 +148,24 @@ export class Bridge {
    * the oldest keys not connected now are forgotten first.
    */
   private firstSeen = new Map<string, number>();
+  /**
+   * Each eviction from `firstSeen`: the key's first-connection place (`orig`) and when it was
+   * evicted (`at`), in event order. A key evicted then reconnected looks new, so a same-named
+   * file first seen after an eviction of an older key may really be that old file. Bounded;
+   * `evictionsForgottenThrough` is the latest `at` dropped from the log, which is then treated
+   * as possibly relevant.
+   */
+  private evictions: Array<{ orig: number; at: number }> = [];
+  private evictionsForgottenThrough = 0;
 
-  constructor(private activity: ActivityLog = new ActivityLog()) {
+  /**
+   * @param activity - The call log the dashboard reads.
+   * @param maxFirstSeen - The first-connection cache's cap; small only in tests.
+   */
+  constructor(
+    private activity: ActivityLog = new ActivityLog(),
+    private maxFirstSeen: number = MAX_FIRST_SEEN
+  ) {
     this.wss = new WebSocketServer({ noServer: true });
     this.wss.on("error", (err) => {
       console.error("WebSocketServer error:", err);
@@ -289,10 +305,27 @@ export class Bridge {
    */
   private pruneFirstSeen(keep?: string): void {
     // A Map iterates in insertion order, so the first keys are the oldest.
-    for (const key of this.firstSeen.keys()) {
-      if (this.firstSeen.size <= MAX_FIRST_SEEN) break;
-      if (!this.connections.has(key) && key !== keep) this.firstSeen.delete(key);
+    for (const [key, orig] of this.firstSeen) {
+      if (this.firstSeen.size <= this.maxFirstSeen) break;
+      if (this.connections.has(key) || key === keep) continue;
+      this.firstSeen.delete(key);
+      this.evictions.push({ orig, at: ++this.events });
+      if (this.evictions.length > this.maxFirstSeen) {
+        this.evictionsForgottenThrough = this.evictions.shift()!.at;
+      }
     }
+  }
+
+  /**
+   * Whether eviction leaves it unknown if a file first seen at `candidateSeq` opened after a
+   * departure at `departSeq`: a key older than the departure was evicted before the candidate
+   * was first seen, so the candidate may be that key reconnecting, not a relaunch.
+   */
+  private orderUncertain(departSeq: number, candidateSeq: number): boolean {
+    if (this.evictionsForgottenThrough > 0 && this.evictionsForgottenThrough < candidateSeq) {
+      return true;
+    }
+    return this.evictions.some((e) => e.orig < departSeq && e.at < candidateSeq);
   }
 
   /**
@@ -390,7 +423,12 @@ export class Bridge {
             entry.connectSeq > departSeq
         );
         const name = JSON.stringify(departed.fileName);
-        if (relaunched.length === 1) {
+        // After evictions from the first-connection cache, a candidate that looks new may be an
+        // old file reconnecting. Then the order is unknown, and the guess is declined.
+        const uncertain = relaunched.some((entry) =>
+          this.orderUncertain(departSeq, entry.connectSeq)
+        );
+        if (relaunched.length === 1 && !uncertain) {
           const [entry] = relaunched;
           return {
             entry,
@@ -401,7 +439,9 @@ export class Bridge {
         const which =
           relaunched.length > 1
             ? ` Several connected files are named ${name}, so the relay cannot tell which one it is; call list_files and pass the right fileKey.`
-            : "";
+            : uncertain
+              ? ` The relay cannot tell whether the connected file named ${name} opened after it left; call list_files and pass the right fileKey.`
+              : "";
         throw new Error(
           `${JSON.stringify(departed.fileName)} (fileKey: ${fileKey}) disconnected, so this call was not sent to another file. Relaunch the relay plugin in ${JSON.stringify(departed.fileName)}, then retry.${which} ${
             available.length > 0
