@@ -862,6 +862,40 @@ describe("forgiving file lookup", () => {
     expect(received).toBe(false);
   });
 
+  // B was open before A left. Reconnecting under its own key does not make B new: it keeps
+  // its first connection's place in the order, so it never becomes A's "relaunch".
+  describe("a file keeps its first connection's place when it reconnects", () => {
+    async function refusedForA(b: WebSocket): Promise<void> {
+      let received = false;
+      b.on("message", () => {
+        received = true;
+      });
+      const err = await leader
+        .getBridge()
+        .send("get_node", ["1:1"], "k-a")
+        .catch((e: Error) => e);
+      expect((err as Error).message).toContain('"Untitled" (fileKey: k-a) disconnected');
+      expect(received).toBe(false);
+    }
+
+    test("after its socket is replaced", async () => {
+      const a = await connectNamed("k-a", "Untitled", "figma");
+      await connectNamed("k-b", "Untitled", "figma");
+      await disconnect(a, "k-a");
+      const again = await connectNamed("k-b", "Untitled", "figma");
+      await refusedForA(again);
+    });
+
+    test("after it disconnects and reconnects", async () => {
+      const a = await connectNamed("k-a", "Untitled", "figma");
+      const b = await connectNamed("k-b", "Untitled", "figma");
+      await disconnect(a, "k-a");
+      await disconnect(b, "k-b");
+      const again = await connectNamed("k-b", "Untitled", "figma");
+      await refusedForA(again);
+    });
+  });
+
   test("a reconnect under the same key forgets the disconnect", async () => {
     const first = await connectNamed("k-brand", "Brand Kit");
     await disconnect(first, "k-brand");

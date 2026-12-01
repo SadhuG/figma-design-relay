@@ -66,6 +66,8 @@ function cleanLabel(value: string | undefined): string | undefined {
 /** How many disconnected files the bridge remembers, and for how long. */
 export const MAX_DEPARTED = 64;
 export const DEPARTED_TTL_MS = 60 * 60 * 1000;
+/** How many file keys' first-connection places the bridge keeps (`Bridge.firstSeen`). */
+export const MAX_FIRST_SEEN = 1024;
 
 /**
  * Files that disconnected recently, by key, with their names. A tool that makes several
@@ -139,6 +141,13 @@ export class Bridge {
    * step backwards; this cannot, so it decides whether a file opened after another closed.
    */
   private events = 0;
+  /**
+   * Each file key's FIRST connection's place in that order, kept across socket replacements and
+   * reconnects of the same key: a file open before another left stays older than that departure
+   * however often it reconnects, so only a key first seen afterwards can be a relaunch. Bounded;
+   * the oldest keys not connected now are forgotten first.
+   */
+  private firstSeen = new Map<string, number>();
 
   constructor(private activity: ActivityLog = new ActivityLog()) {
     this.wss = new WebSocketServer({ noServer: true });
@@ -215,7 +224,7 @@ export class Bridge {
       isAlive: true,
       wantsStatus,
       connectedAt: Date.now(),
-      connectSeq: ++this.events,
+      connectSeq: this.firstSeenSeq(fileKey),
     });
     console.error(`Plugin connected: ${fileName} (${fileKey})`);
     if (wantsStatus) this.sendStatus(ws);
@@ -260,6 +269,20 @@ export class Bridge {
       this.dropConnection(fileKey, ws);
       this.rejectPendingForSocket(ws, `Plugin connection error (${fileName}): ${err.message}`);
     });
+  }
+
+  /** A file key's first connection's place in the event order, recorded on first sight. */
+  private firstSeenSeq(fileKey: string): number {
+    const seen = this.firstSeen.get(fileKey);
+    if (seen !== undefined) return seen;
+    const seq = ++this.events;
+    this.firstSeen.set(fileKey, seq);
+    // A Map iterates in insertion order, so the first keys are the oldest.
+    for (const key of this.firstSeen.keys()) {
+      if (this.firstSeen.size <= MAX_FIRST_SEEN) break;
+      if (!this.connections.has(key) && key !== fileKey) this.firstSeen.delete(key);
+    }
+    return seq;
   }
 
   /**
