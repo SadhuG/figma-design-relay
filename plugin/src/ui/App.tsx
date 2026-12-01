@@ -107,6 +107,9 @@ type PluginStatus = {
 /** The relay found another live copy of this file under our key and closed this socket. */
 type RelayRekey = { type: "relay-rekey" };
 
+/** The relay has settled a tracked job from its answer; sent to panels that dial `settledAcks=1`. */
+type RelaySettled = { type: "relay-settled"; jobId?: unknown };
+
 /** The leader's follower count, pushed to plugins that dial with `relayStatus=1`. */
 type RelayStatus = { type: "relay-status"; followers: number };
 
@@ -383,13 +386,10 @@ export default function App() {
       bumpActivity();
 
       const frame = JSON.stringify(msg);
-      if (!socketRef.current || socketRef.current.readyState !== WebSocket.OPEN) {
-        // The relay may still be waiting for this (a tracked job that outlived the socket): keep it.
-        undelivered.current.keep(msg.requestId, frame, Date.now());
-        return;
-      }
-      socketRef.current.send(frame);
-      undelivered.current.delivered(msg.requestId);
+      // A tracked job's answer is kept before it is sent, until the relay says it settled the
+      // job: a socket that died but still reads open swallows it, and the next one resends it.
+      undelivered.current.keep(msg.requestId, frame, Date.now());
+      if (socketRef.current?.readyState === WebSocket.OPEN) socketRef.current.send(frame);
     };
 
     window.addEventListener("message", handleMessage);
@@ -513,7 +513,8 @@ export default function App() {
 
       ws.onmessage = (event) => {
         if (disposed || socketRef.current !== ws) return;
-        const payload = JSON.parse(event.data) as ServerRequest | RelayStatus | RelayRekey;
+        const payload = JSON.parse(event.data) as
+          ServerRequest | RelayStatus | RelayRekey | RelaySettled;
         if (payload.type === "relay-rekey") {
           // Another live copy of this file holds our key: the plugin takes a session key and
           // re-sends its status, which reconnects this panel.
@@ -522,6 +523,11 @@ export default function App() {
         }
         if (payload.type === "relay-status") {
           setFollowers(typeof payload.followers === "number" ? payload.followers : 0);
+          return;
+        }
+        if (payload.type === "relay-settled") {
+          // The relay has this job's answer: the kept copy can go.
+          if (typeof payload.jobId === "string") undelivered.current.settled(payload.jobId);
           return;
         }
         const agent = typeof payload.agent === "string" && payload.agent ? payload.agent : null;

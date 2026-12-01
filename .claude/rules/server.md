@@ -40,6 +40,10 @@ Adding a tool? Use the `add-mcp-tool` skill — it is a checklist across both pa
   `request.nodeIds`. Ids of other roles (`parentId`, `relativeToId`, connector endpoints) stay in
   params. `src/upstream-tools.test.ts` runs every new handler through `validateRpc` to simulate the
   hop, but a new node-addressed tool still needs one live probe through a follower.
+- **`relay-settled { jobId }` goes only to panels that dialled `settledAcks=1`.** The panel keeps
+  each tracked job's answer (before sending it) until this frame says the relay settled the
+  job, and resends kept answers on every reconnect. An older panel would read any unknown frame
+  as a request, so never send it, or another new frame type, without the panel asking for it.
 - **A call carrying `requestKey` goes to `/rpc/jobs`, not `/rpc`** (`RPC_JOBS_PATH`, same
   handler and guards). A leader from before jobs has no such route and answers 404 before
   dispatching, where its `/rpc` would strip the key and let a retry run twice; the follower

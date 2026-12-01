@@ -53,6 +53,8 @@ export function relaySocketUrl(base: string, identity: SocketIdentity): string {
     fileName: identity.fileName,
     editorType: identity.editorType ?? "",
     relayStatus: "1",
+    // This panel understands `relay-settled` frames: a relay may acknowledge job answers.
+    settledAcks: "1",
     build: identity.build,
   });
   if (identity.session) query.set("session", identity.session);
@@ -434,7 +436,7 @@ const UNDELIVERED_MS = 300_000;
  * them after its hello on the next connection, so a job's late answer still settles it.
  */
 export class UndeliveredResponses {
-  private items: Array<{ frame: string; at: number }> = [];
+  private items: Array<{ frame: string; at: number; requestId?: string }> = [];
   /** Ids of the tracked jobs the plugin has reported running; only their answers are kept. */
   private tracked = new Set<string>();
 
@@ -443,19 +445,24 @@ export class UndeliveredResponses {
     for (const job of running) this.tracked.add(job.requestId);
   }
 
-  /** A response was sent: its job (if any) is settled, so its id need not be remembered. */
-  delivered(requestId: string): void {
-    this.tracked.delete(requestId);
-  }
-
-  /** Keep a response the socket could not carry, if it answers a tracked job. */
+  /**
+   * Keep a tracked job's answer, before it is sent: a socket that died but still reads open
+   * swallows a frame without a word. It stays until the relay says it settled the job (or it
+   * expires). An answer to anything else is not kept.
+   */
   keep(requestId: string, frame: string, now: number): void {
     if (!this.tracked.delete(requestId)) return;
-    this.add(frame, now);
+    this.add(frame, now, requestId);
   }
 
-  add(frame: string, now: number): void {
-    this.items.push({ frame, at: now });
+  /** The relay settled this job (`relay-settled`): its kept answer is no longer needed. */
+  settled(requestId: string): void {
+    this.tracked.delete(requestId);
+    this.items = this.items.filter((item) => item.requestId !== requestId);
+  }
+
+  add(frame: string, now: number, requestId?: string): void {
+    this.items.push({ frame, at: now, ...(requestId === undefined ? {} : { requestId }) });
     if (this.items.length > UNDELIVERED_LIMIT) {
       this.items.splice(0, this.items.length - UNDELIVERED_LIMIT);
     }

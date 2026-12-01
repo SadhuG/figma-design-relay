@@ -318,6 +318,7 @@ export class Bridge {
       fileName = "Unknown",
       editorType,
       relayStatus,
+      settledAcks,
       session,
       durable,
       keyReason,
@@ -339,6 +340,7 @@ export class Bridge {
         session: cleanLabel(session),
         durable: durable === "1" ? true : durable === "0" ? false : undefined,
         keyReason: keyReason === "duplicate" || keyReason === "readonly" ? keyReason : undefined,
+        settledAcks: settledAcks === "1",
       });
     });
   }
@@ -355,9 +357,11 @@ export class Bridge {
       session?: string;
       durable?: boolean;
       keyReason?: "duplicate" | "readonly";
+      /** The panel understands `relay-settled`: tell it when a tracked job's answer arrived. */
+      settledAcks?: boolean;
     } = {}
   ): void {
-    const { session, durable, keyReason, ...labels } = versions;
+    const { session, durable, keyReason, settledAcks, ...labels } = versions;
     const existing = this.connections.get(fileKey);
     // An older plugin sends no session: keep replacing, as before.
     const decision =
@@ -477,6 +481,7 @@ export class Bridge {
             resp.error = `${resp.error} ${OLD_PLUGIN_ADVICE}`;
           }
           pending.resolve(resp);
+          this.ackSettled(ws, fileKey, resp.requestId, settledAcks);
           return;
         }
         // A lost job's answer, from the same file's new socket (or a flush after reconnecting).
@@ -488,6 +493,8 @@ export class Bridge {
           }
           lost.pending.resolve(resp);
         }
+        // Answered now, or already settled (a copy the panel kept and resent): it can stop.
+        this.ackSettled(ws, fileKey, resp.requestId, settledAcks);
       } catch {
         console.error("Invalid response from plugin");
       }
@@ -552,6 +559,24 @@ export class Bridge {
         Math.min(job.ranFrom + HARD_CEILING_MS, job.createdAt + ABSOLUTE_CEILING_MS) - Date.now()
       );
     }
+  }
+
+  /**
+   * Tell a panel that asked (`settledAcks=1`) that this file's tracked job is settled, so it can
+   * drop the copy of its answer it keeps for resending. A job still running (or not this file's,
+   * or untracked) gets nothing; an older panel never hears the frame.
+   */
+  private ackSettled(
+    ws: WebSocket,
+    fileKey: string,
+    jobId: string,
+    settledAcks: boolean | undefined
+  ): void {
+    if (!settledAcks || ws.readyState !== WebSocket.OPEN) return;
+    const job = this.jobs.get(jobId);
+    if (!job || job.fileKey !== fileKey) return;
+    if (job.state === "running" || job.state === "stalled" || job.state === "queued") return;
+    ws.send(JSON.stringify({ type: "relay-settled", jobId }));
   }
 
   private rejectPendingForSocket(ws: WebSocket, reason: string): void {

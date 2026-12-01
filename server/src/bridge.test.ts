@@ -2716,6 +2716,55 @@ describe("lost and re-attached jobs", () => {
     expect(now.response?.data).toBe("flushed");
   });
 
+  test("a panel that asks for acks hears relay-settled for each tracked answer, resent ones too", async () => {
+    const target = await connectWith("fileKey=target&settledAcks=1");
+    const acks: string[] = [];
+    const frames: BridgeRequest[] = [];
+    target.on("message", (d) => {
+      const f = JSON.parse(d.toString());
+      if (f.type === "relay-settled") acks.push(f.jobId);
+      else frames.push(f);
+    });
+    const bridge = leader.getBridge();
+    const call = bridge.sendWithParams("run_script", undefined, { code: "1" }, "target");
+    await until(() => frames.length > 0);
+    const id = frames[0].requestId;
+    target.send(answer(id, { data: "ok" }));
+    await call;
+    await until(() => acks.length === 1);
+    expect(acks).toEqual([id]);
+    // A copy the panel kept and resends after a reconnect is acknowledged as well.
+    target.send(answer(id, { data: "ok" }));
+    await until(() => acks.length === 2);
+    expect(acks).toEqual([id, id]);
+    // An untracked answer has nothing to acknowledge.
+    const plain = bridge.sendWithParams("get_node", ["1:1"], undefined, "target");
+    await until(() => frames.length > 1);
+    target.send(JSON.stringify({ type: "get_node", requestId: frames[1].requestId, data: 1 }));
+    await plain;
+    await settled();
+    expect(acks).toHaveLength(2);
+  });
+
+  test("a panel that did not ask for acks never gets relay-settled", async () => {
+    const target = await connectWith("fileKey=target");
+    const seen: string[] = [];
+    const frames: BridgeRequest[] = [];
+    target.on("message", (d) => {
+      const f = JSON.parse(d.toString());
+      seen.push(f.type);
+      if (f.type === "run_script") frames.push(f);
+    });
+    const call = leader
+      .getBridge()
+      .sendWithParams("run_script", undefined, { code: "1" }, "target");
+    await until(() => frames.length > 0);
+    target.send(answer(frames[0].requestId, { data: "ok" }));
+    await call;
+    await settled();
+    expect(seen).not.toContain("relay-settled");
+  });
+
   test("an answer the panel resends after the job settled changes nothing", async () => {
     const { target, id } = await startJob();
     await closeAndWaitLost(target, id);

@@ -198,6 +198,8 @@ describe("relaySocketUrl", () => {
     const url = new URL(relaySocketUrl("ws://x/ws", { ...base, session: "s1", durable: false }));
     expect(url.searchParams.get("session")).toBe("s1");
     expect(url.searchParams.get("durable")).toBe("0");
+    // The panel understands relay-settled acknowledgements, so the relay may send them.
+    expect(url.searchParams.get("settledAcks")).toBe("1");
     const kept = new URL(relaySocketUrl("ws://x/ws", { ...base, session: "s1", durable: true }));
     expect(kept.searchParams.get("durable")).toBe("1");
     expect(kept.searchParams.has("keyReason")).toBe(false);
@@ -281,12 +283,20 @@ describe("UndeliveredResponses", () => {
     expect(kept.take(2)).toEqual(["t"]);
   });
 
-  test("a delivered answer's id is forgotten, so a repeat is not kept", () => {
+  test("a tracked answer stays kept after it was sent, until the relay says it settled", () => {
+    // Kept before the send: a socket that died but still reads open swallows the frame.
     const kept = new UndeliveredResponses();
-    kept.noteRunning([job("a")]);
-    kept.delivered("a");
-    kept.keep("a", "x", 0);
-    expect(kept.take(1)).toEqual([]);
+    kept.noteRunning([job("a"), job("b")]);
+    kept.keep("a", "answer-a", 0);
+    kept.keep("b", "answer-b", 1);
+    expect(kept.take(2)).toEqual(["answer-a", "answer-b"]);
+    kept.settled("a");
+    expect(kept.take(3)).toEqual(["answer-b"]);
+    // Its id is forgotten too: a second answer for a settled job is not kept.
+    kept.keep("a", "again", 4);
+    expect(kept.take(5)).toEqual(["answer-b"]);
+    kept.settled("nope");
+    expect(kept.take(6)).toEqual(["answer-b"]);
   });
 
   test("untracked answers cannot push tracked ones out of the cap", () => {
