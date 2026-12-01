@@ -15,15 +15,16 @@ import {
 export const HTML_IMPORT_RETRY_BUDGET_MS = 20_000;
 
 /**
- * The longest an HTML import may run, by the wall clock, counting the time spent inside Figma's
- * own calls (createImage, getSizeAsync), which a retry budget cannot see. The relay stops
- * waiting at 180 s (`REQUEST_TIMEOUT_MS` in `server/src/bridge.ts`) without telling the plugin;
- * this stays well under it, leaving room for one Figma call already in flight (about 10 s) and
- * the reply. `server/src/import-deadline.test.ts` keeps the two in step.
+ * An HTML import's cutoff, by the wall clock, for starting another Figma step, counting the
+ * time spent inside Figma's own calls (parent lookup, createImage, getSizeAsync, fonts), which a
+ * retry budget cannot see. The relay stops waiting at 180 s (`REQUEST_TIMEOUT_MS` in
+ * `server/src/bridge.ts`) without telling the plugin; the cutoff sits 30 s under it, room that
+ * covers a typical Figma call already in flight (about 10 s) and the reply.
+ * `server/src/import-deadline.test.ts` keeps the two in step.
  *
  * The clock starts when the plugin receives the request, so the relay's timer has already run
  * for the request's trip from the relay to the plugin. On localhost that takes milliseconds; the
- * 30 s margin under 180 s covers it, the in-flight Figma call and the reply's trip back.
+ * 30 s margin covers it as well, alongside a typical in-flight call and the reply's trip back.
  *
  * The invariant: 150 s is the cutoff for STARTING any new Figma step. A synchronous step
  * already in flight (a create with its own setup and append, no await) finishes, so nothing is
