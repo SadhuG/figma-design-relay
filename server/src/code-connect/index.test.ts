@@ -14,6 +14,7 @@ import {
   pickFigmaFileKey,
   selectMappings,
 } from "./index.js";
+import { isSessionKey } from "../types.js";
 
 let root: string;
 
@@ -383,7 +384,29 @@ describe("codeConnectFilter", () => {
   // forgive: the only open file is someone else's, with its own mappings.
   test("a disconnected session key asks for the URL key, never the only open file", () => {
     const b = { fileKey: "BbbbbbbbbbbbbbbbbbbbbB", fileName: "B" };
-    expect(codeConnectFilter("unsaved-a", [b])).toEqual({ goneSession: "unsaved-a" });
-    expect(codeConnectFilter("unsaved-a", [])).toEqual({ goneSession: "unsaved-a" });
+    const gone = "unsaved-mfx2k8q1-a1b2c3d4";
+    expect(codeConnectFilter(gone, [b])).toEqual({ goneSession: gone });
+    expect(codeConnectFilter(gone, [])).toEqual({ goneSession: gone });
+  });
+
+  // Only the relay's own generated format is a session key. A file someone named
+  // "unsaved-draft" is a name, and matches as the bridge matches it.
+  test("a file displayed as 'unsaved-draft' is a name, not a departed session", () => {
+    const draft = { fileKey: "DdddddddddddddddddddddD", fileName: "unsaved-draft" };
+    const other = { fileKey: "OooooooooooooooooooooO", fileName: "Other" };
+    expect(codeConnectFilter("unsaved-draft", [draft, other])).toEqual({ key: draft.fileKey });
+  });
+});
+
+describe("isSessionKey", () => {
+  test("matches the plugin's generated session keys", () => {
+    expect(isSessionKey("unsaved-mfx2k8q1-a1b2c3d4")).toBe(true);
+    expect(isSessionKey("unsaved-mfx2k8q1-a1b")).toBe(true);
+  });
+
+  test("does not match names that merely start with unsaved-", () => {
+    expect(isSessionKey("unsaved-draft")).toBe(false);
+    expect(isSessionKey("unsaved-my-draft")).toBe(false);
+    expect(isSessionKey("Unsaved-MFX2K8Q1-A1B2C3D4")).toBe(false);
   });
 });

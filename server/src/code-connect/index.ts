@@ -3,6 +3,7 @@ import path from "node:path";
 import { discoverCodeConnectFiles } from "./discover.js";
 import type { SerializedNode } from "../codegen/tokens.js";
 import { matchFile, matchFileName } from "../bridge.js";
+import { isSessionKey } from "../types.js";
 import type { ConnectedFile, MatchedBy } from "../types.js";
 import { parseCodeConnect, type Mapping } from "./parse.js";
 
@@ -268,7 +269,8 @@ export const codeConnectFilter = (
   if (connected) return fileFilter(connected);
   // A session key not connected now names a file that has gone. It is never forgiven onto the
   // only open file below: that file is another one, with mappings of its own.
-  if (explicit.startsWith("unsaved-")) return { goneSession: explicit };
+  // Only the plugin's generated format: a file merely named "unsaved-draft" is a name, below.
+  if (isSessionKey(explicit)) return { goneSession: explicit };
   // The bridge's own name precedence (matchFileName), so a read and a mapping lookup agree on
   // which file a name means; two files that tie match nothing.
   const named = matchFileName(files, explicit);

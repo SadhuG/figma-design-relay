@@ -138,7 +138,7 @@ describe("get_code_connect_map with a filter that matches no file", () => {
 
   test("a disconnected session key never lists the only open file's mappings", async () => {
     const result = await tool("get_code_connect_map", [{ fileKey: KEY_B, fileName: "App" }])({
-      fileKey: "unsaved-a",
+      fileKey: "unsaved-mfx2k8q1-a1b2c3d4",
     });
     expect(text(result)).not.toContain("AppButton");
     expect(text(result)).toContain("key from the file's URL");
@@ -160,7 +160,7 @@ describe("get_code_connect_map with a filter that matches no file", () => {
       {
         name: "a disconnected session key",
         files: [{ fileKey: KEY_B, fileName: "App" }],
-        fileKey: "unsaved-a",
+        fileKey: "unsaved-mfx2k8q1-a1b2c3d4",
         status: "needs-url-key",
       },
     ];

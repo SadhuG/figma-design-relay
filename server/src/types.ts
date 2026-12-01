@@ -40,6 +40,17 @@ export interface BridgeResponse {
 export const BLANK_FILE_KEY =
   "fileKey is empty. To use the only connected file, omit fileKey; otherwise pass a fileKey from list_files.";
 
+/**
+ * The session keys the plugin generates when Figma hides the real file key
+ * (`generateFallbackFileKey` in `plugin/src/main/code.ts`): `unsaved-`, the time in base 36
+ * (8 characters today, 9 from about 2059), `-`, and up to 8 random base-36 characters. Only
+ * this shape is a session key; a file merely named "unsaved-draft" is a name.
+ */
+export const SESSION_KEY_PATTERN = /^unsaved-[0-9a-z]{8,9}-[0-9a-z]{1,8}$/;
+
+/** Whether a string is one of the plugin's generated session keys. */
+export const isSessionKey = (value: string): boolean => SESSION_KEY_PATTERN.test(value);
+
 /** Whether a fileKey was passed but names nothing: an empty or whitespace-only string. */
 export const isBlankFileKey = (fileKey: unknown): boolean =>
   fileKey !== undefined && (typeof fileKey !== "string" || fileKey.trim() === "");
