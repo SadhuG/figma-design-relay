@@ -740,7 +740,10 @@ server/src/node.test.ts"
             </li>
             <li>
               Long scripts can report progress (&quot;120 of 500 frames&quot;). The agent sees it,
-              and a script that keeps reporting is never cut off for being slow.
+              and a script that keeps reporting is not cut off for being slow within limits: the
+              15-minute hard ceiling is extended only while progress keeps arriving, and nothing
+              runs past an absolute cap (60 minutes in release 3's build), however steadily it
+              reports.
             </li>
             <li>
               A script that goes quiet for two minutes is flagged &quot;stalled&quot;. It isn't
@@ -1108,9 +1111,9 @@ server/src/node.test.ts"
                     <li class="run">
                       <span class="k">Run</span
                       ><span
-                        ><code>cd plugin &amp;&amp; bun test src/main/jobs.test.ts</code>, then
+                        ><code>(cd plugin &amp;&amp; bun test src/main/jobs.test.ts)</code>, then
                         <code
-                          >cd server &amp;&amp; bun test src/bridge.test.ts src/node.test.ts</code
+                          >(cd server &amp;&amp; bun test src/bridge.test.ts src/node.test.ts)</code
                         ></span
                       >
                     </li>
@@ -1135,9 +1138,9 @@ server/src/node.test.ts"
                     <li class="run">
                       <span class="k">Run</span
                       ><span
-                        ><code>cd plugin &amp;&amp; bun test &amp;&amp; bun run typecheck</code>,
+                        ><code>(cd plugin &amp;&amp; bun test &amp;&amp; bun run typecheck)</code>,
                         then
-                        <code>cd server &amp;&amp; bun test &amp;&amp; bun run build</code></span
+                        <code>(cd server &amp;&amp; bun test &amp;&amp; bun run build)</code></span
                       >
                     </li>
                     <li class="expected">
@@ -1223,9 +1226,9 @@ server/src/node.test.ts"
                     <li class="run">
                       <span class="k">Run</span
                       ><span
-                        ><code>cd server &amp;&amp; bun test src/bridge.test.ts</code>, then
+                        ><code>(cd server &amp;&amp; bun test src/bridge.test.ts)</code>, then
                         <code
-                          >cd plugin &amp;&amp; bun test src/main/read-progress.test.ts</code
+                          >(cd plugin &amp;&amp; bun test src/main/read-progress.test.ts)</code
                         ></span
                       >
                     </li>
@@ -1247,8 +1250,8 @@ server/src/node.test.ts"
                     <li class="run">
                       <span class="k">Run</span
                       ><span
-                        ><code>cd server &amp;&amp; bun test</code>, then
-                        <code>cd plugin &amp;&amp; bun test &amp;&amp; bun run build</code></span
+                        ><code>(cd server &amp;&amp; bun test)</code>, then
+                        <code>(cd plugin &amp;&amp; bun test &amp;&amp; bun run build)</code></span
                       >
                     </li>
                     <li class="expected">

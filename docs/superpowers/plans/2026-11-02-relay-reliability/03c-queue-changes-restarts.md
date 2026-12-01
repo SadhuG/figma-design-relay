@@ -98,12 +98,23 @@ From the [spec](../../specs/2026-11-02-relay-reliability-requirements.md):
   `currentpagechange`. Before `stop()`, wait one `setTimeout(0)` so pending events arrive. `note`
   says edits by other people during the job may be included. Every editing response's `data`
   gains `changes`; on failure or cancel the error text appends the counts and ids.
+- **Pages covered.** Either way (events or the fallback below), only the page current when the
+  job starts and the pages made current during it are watched. A script that edits another page
+  without making it current (say `otherPage.appendChild(frame)`) has those changes left out, and
+  the `note` must say so. Release 3's build does exactly this: it compares the start page and
+  each page made current during the job (`followPageSwitches`, including switches made by hand),
+  skips a page with more than 50,000 nodes or one it cannot read (named in the note), and its
+  note states that layers made on any other page are not listed.
 
 - [ ] **Step 1: Spike (spec open question 4).** In the Dev plugin, check that `nodechange` events
       for a 3-create, 2-change, 1-delete script arrive before the next macrotask, and time the
       subscription on the brand file. Record both in `live-check.md`.
   - Expected: all six events arrive. If not, fall back to diffing `findAll` ids on the touched
-    page and record why.
+    pages and record why. Ids alone cannot show a property change, so with the fallback the
+    record reports `created` and `removed` only; `changed` is best effort (empty, its count
+    unknown), and the `note` says changed layers are not listed. Release 3 took this fallback:
+    Figma sends no `nodechange` events for a plugin's own edits, so its record diffs before and
+    after id snapshots, and `counts.changed` is `null`.
 - [ ] **Step 2: Write the failing tests:**
   - `create then delete reports neither`; `change after create stays created`.
   - `caps at 2000 ids and keeps counts`.
@@ -142,7 +153,7 @@ From the [spec](../../specs/2026-11-02-relay-reliability-requirements.md):
   - Expected: FAIL on the new cases.
 - [ ] **Step 3: Implement** both sides.
 - [ ] **Step 4: Run them and see them pass.**
-  - Run: `cd server && bun test`, then `cd plugin && bun test && bun run build`
+  - Run: `(cd server && bun test)`, then `(cd plugin && bun test && bun run build)`
   - Expected: PASS; the build succeeds.
 - [ ] **Step 5: Commit** `feat: jobs survive plugin reconnects honestly`.
 
@@ -165,12 +176,12 @@ From the [spec](../../specs/2026-11-02-relay-reliability-requirements.md):
   - Panel: `jobLine shows percent, agent and waiting count`; `jobLine without total shows done`.
   - Dashboard: `file row shows the running job, its agent and the queue length`.
 - [ ] **Step 2: Run them and see them fail.**
-  - Run: `cd plugin && bun test src/ui/panel-state.test.ts`, then
-    `cd server && bun test dashboard/render.test.ts`
+  - Run: `(cd plugin && bun test src/ui/panel-state.test.ts)`, then
+    `(cd server && bun test dashboard/render.test.ts)`
   - Expected: FAIL, `jobLine` missing and no jobs column.
 - [ ] **Step 3: Implement** the panel line in the existing progress row and the dashboard column.
 - [ ] **Step 4: Run them and see them pass.**
-  - Run: `cd plugin && bun test && bun run build`, then `cd server && bun test`
+  - Run: `(cd plugin && bun test && bun run build)`, then `(cd server && bun test)`
   - Expected: PASS everywhere.
 - [ ] **Step 5: Commit** `feat: running jobs on the panel and status page`.
 

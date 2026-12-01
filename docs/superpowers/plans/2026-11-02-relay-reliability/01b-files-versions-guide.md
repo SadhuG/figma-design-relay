@@ -23,8 +23,10 @@ The rest of release 0.12.0, on the same branch as 1a, then the live check and sh
 
 From the [spec](../../specs/2026-11-02-relay-reliability-requirements.md):
 
-- **R-FILE-01** An unknown key goes to the only connected file, or to the one whose name matches.
-  The reply notes it. Never guess between two.
+- **R-FILE-01** For eligible **reads** only, an unknown or stale key, or a file's name, falls back
+  to the one file whose name matches or to the only connected file, and the reply notes it.
+  Edits need the exact key of a file connected now and never fall back. A blank key is refused.
+  Never guess between two.
 - **R-FILE-02** Retry Figma's "Unable to establish connection" twice (2 s, then 5 s) on every
   relay image upload; report the retries.
 - **R-FILE-03** `list_files` shows the server version, each plugin's version and build (stable, or
@@ -50,7 +52,13 @@ From the [spec](../../specs/2026-11-02-relay-reliability-requirements.md):
 
 ## Tasks
 
-### Task 1: Forgiving file lookup [R-FILE-01]
+### Task 1: Forgiving file lookup for reads [R-FILE-01]
+
+The fallback (a name match or the only connected file, with a notice) applies to the read
+allowlist in `server/src/reads.ts` only. Every other request needs the exact key of a file
+connected now, or no key with one file open; any other key, and a blank key, is refused with the
+connected files listed. The review rounds after this task added that limit; the tests below
+cover reads, and `bridge.test.ts` covers the refusals.
 
 **Files:**
 
@@ -134,7 +142,7 @@ From the [spec](../../specs/2026-11-02-relay-reliability-requirements.md):
 - [x] **Step 3: Implement.** `list_files` keeps its JSON array block unchanged and adds a second
       text block: `Relay server v<VERSION>` plus one line per warning.
 - [x] **Step 4: Run them and see them pass.**
-  - Run: `cd server && bun test && cd ../plugin && bun run build`
+  - Run: `(cd server && bun test) && (cd plugin && bun run build)`
   - Expected: PASS; the plugin build succeeds.
 - [x] **Step 5: Commit** `feat: list_files shows relay and plugin versions`.
 

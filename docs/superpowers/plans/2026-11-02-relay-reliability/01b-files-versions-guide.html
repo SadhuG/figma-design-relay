@@ -698,12 +698,13 @@ server/src/follower.ts
 server/src/leader.ts
 server/src/tools.ts
 server/src/versions.ts
+server/src/reads.ts
 server/src/bridge.test.ts
 server/src/node.test.ts
 server/src/versions.test.ts
 server/src/instructions.ts"
             >
-              <span class="n">10</span><b>Relay server</b><small>10 files</small>
+              <span class="n">11</span><b>Relay server</b><small>11 files</small>
             </div>
             <div class="lane off" title="">
               <span class="n">0</span><b>Status page</b><small>untouched</small>
@@ -731,7 +732,7 @@ docs/README.md"
               class="seg"
               href="#task-1"
               style="flex: 5"
-              title="Task 1: Forgiving file lookup · 5/5 steps"
+              title="Task 1: Forgiving file lookup for reads · 5/5 steps"
               ><i style="width: 100%"></i><span>T1</span></a
             ><a
               class="seg"
@@ -844,8 +845,10 @@ docs/README.md"
                   >R-FILE-01</a
                 ></strong
               >
-              An unknown key goes to the only connected file, or to the one whose name matches. The
-              reply notes it. Never guess between two.
+              For eligible <strong>reads</strong> only, an unknown or stale key, or a file's name,
+              falls back to the one file whose name matches or to the only connected file, and the
+              reply notes it. Edits need the exact key of a file connected now and never fall back.
+              A blank key is refused. Never guess between two.
             </li>
             <li>
               <strong
@@ -943,7 +946,7 @@ docs/README.md"
           <article class="task complete" id="task-1">
             <header>
               <span class="tn">TASK 1</span>
-              <h3>Forgiving file lookup</h3>
+              <h3>Forgiving file lookup for reads</h3>
               <a
                 class="rq p-must"
                 href="../../specs/2026-11-02-relay-reliability-requirements.html#R-FILE-01"
@@ -951,6 +954,14 @@ docs/README.md"
                 >R-FILE-01</a
               ><span class="count">5/5 steps</span>
             </header>
+            <p>
+              The fallback (a name match or the only connected file, with a notice) applies to the
+              read allowlist in <code>server/src/reads.ts</code> only. Every other request needs the
+              exact key of a file connected now, or no key with one file open; any other key, and a
+              blank key, is refused with the connected files listed. The review rounds after this
+              task added that limit; the tests below cover reads, and
+              <code>bridge.test.ts</code> covers the refusals.
+            </p>
             <h4 class="lab">Files</h4>
             <ul>
               <li>
@@ -1248,8 +1259,8 @@ docs/README.md"
                       <span class="k">Run</span
                       ><span
                         ><code
-                          >cd server &amp;&amp; bun test &amp;&amp; cd ../plugin &amp;&amp; bun run
-                          build</code
+                          >(cd server &amp;&amp; bun test) &amp;&amp; (cd plugin &amp;&amp; bun run
+                          build)</code
                         ></span
                       >
                     </li>

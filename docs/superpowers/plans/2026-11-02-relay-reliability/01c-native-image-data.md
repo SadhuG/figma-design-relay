@@ -283,8 +283,8 @@ the plugin panel. Tasks 5–8 move it to the server.
   - Run: `git grep -n -e "ui-task" -e "requestUiTask" -e "image-tasks" -e "process-image" -- plugin/`
   - Expected: no output.
 - [ ] **Step 3: Run everything.**
-  - Run: `cd plugin && bun test && bun run typecheck && bun run build`, then
-    `cd ../server && bun test`
+  - Run: `(cd plugin && bun test && bun run typecheck && bun run build)`, then
+    `(cd server && bun test)`
   - Expected: PASS; zero type errors.
 - [ ] **Step 4: Commit** `refactor(plugin): remove the panel image toolkit`.
 

@@ -8,7 +8,9 @@
 - A script that's going wrong can be stopped. It halts at its next step in Figma, and one Ctrl+Z
   removes what it had made.
 - Long scripts can report progress ("120 of 500 frames"). The agent sees it, and a script that
-  keeps reporting is never cut off for being slow.
+  keeps reporting is not cut off for being slow within limits: the 15-minute hard ceiling is
+  extended only while progress keeps arriving, and nothing runs past an absolute cap (60 minutes
+  in release 3's build), however steadily it reports.
 - A script that goes quiet for two minutes is flagged "stalled". It isn't killed, and you can
   still cancel it.
 
@@ -118,12 +120,13 @@ From the [spec](../../specs/2026-11-02-relay-reliability-requirements.md):
     `hard ceiling sends cancel_job to the plugin`.
   - `cancel_job round-trips through a follower`.
 - [ ] **Step 2: Run them and see them fail.**
-  - Run: `cd plugin && bun test src/main/jobs.test.ts`, then
-    `cd server && bun test src/bridge.test.ts src/node.test.ts`
+  - Run: `(cd plugin && bun test src/main/jobs.test.ts)`, then
+    `(cd server && bun test src/bridge.test.ts src/node.test.ts)`
   - Expected: FAIL, module and tool missing.
 - [ ] **Step 3: Implement** both sides and the tool (`add-mcp-tool`).
 - [ ] **Step 4: Run them and see them pass.**
-  - Run: `cd plugin && bun test && bun run typecheck`, then `cd server && bun test && bun run build`
+  - Run: `(cd plugin && bun test && bun run typecheck)`, then
+    `(cd server && bun test && bun run build)`
   - Expected: PASS everywhere.
 - [ ] **Step 5: Commit** `feat: cancel_job`.
 
@@ -149,12 +152,12 @@ From the [spec](../../specs/2026-11-02-relay-reliability-requirements.md):
   - `stalled after 120 s of silence`.
   - Plugin: `progress throttled to one per PROGRESS_INTERVAL_MS`.
 - [ ] **Step 2: Run them and see them fail.**
-  - Run: `cd server && bun test src/bridge.test.ts`, then
-    `cd plugin && bun test src/main/read-progress.test.ts`
+  - Run: `(cd server && bun test src/bridge.test.ts)`, then
+    `(cd plugin && bun test src/main/read-progress.test.ts)`
   - Expected: FAIL on the new cases.
 - [ ] **Step 3: Implement** the three hops.
 - [ ] **Step 4: Run them and see them pass.**
-  - Run: `cd server && bun test`, then `cd plugin && bun test && bun run build`
+  - Run: `(cd server && bun test)`, then `(cd plugin && bun test && bun run build)`
   - Expected: PASS; the build succeeds.
 - [ ] **Step 5: Commit** `feat: progress keeps long jobs alive`.
 

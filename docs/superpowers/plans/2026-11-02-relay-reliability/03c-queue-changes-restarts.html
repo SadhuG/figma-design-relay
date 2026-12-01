@@ -1048,6 +1048,17 @@ server/dashboard/render.test.ts"
                 <code>data</code> gains <code>changes</code>; on failure or cancel the error text
                 appends the counts and ids.
               </li>
+              <li>
+                <strong>Pages covered.</strong> Either way (events or the fallback below), only the
+                page current when the job starts and the pages made current during it are watched. A
+                script that edits another page without making it current (say
+                <code>otherPage.appendChild(frame)</code>) has those changes left out, and the
+                <code>note</code> must say so. Release 3's build does exactly this: it compares the
+                start page and each page made current during the job
+                (<code>followPageSwitches</code>, including switches made by hand), skips a page
+                with more than 50,000 nodes or one it cannot read (named in the note), and its note
+                states that layers made on any other page are not listed.
+              </li>
             </ul>
             <ul>
               <li class="step">
@@ -1062,7 +1073,14 @@ server/dashboard/render.test.ts"
                       <span class="k">Expected</span
                       ><span
                         >all six events arrive. If not, fall back to diffing
-                        <code>findAll</code> ids on the touched page and record why.</span
+                        <code>findAll</code> ids on the touched pages and record why. Ids alone
+                        cannot show a property change, so with the fallback the record reports
+                        <code>created</code> and <code>removed</code> only; <code>changed</code> is
+                        best effort (empty, its count unknown), and the <code>note</code> says
+                        changed layers are not listed. Release 3 took this fallback: Figma sends no
+                        <code>nodechange</code> events for a plugin's own edits, so its record diffs
+                        before and after id snapshots, and <code>counts.changed</code> is
+                        <code>null</code>.</span
                       >
                     </li>
                   </ul>
@@ -1216,8 +1234,8 @@ server/dashboard/render.test.ts"
                     <li class="run">
                       <span class="k">Run</span
                       ><span
-                        ><code>cd server &amp;&amp; bun test</code>, then
-                        <code>cd plugin &amp;&amp; bun test &amp;&amp; bun run build</code></span
+                        ><code>(cd server &amp;&amp; bun test)</code>, then
+                        <code>(cd plugin &amp;&amp; bun test &amp;&amp; bun run build)</code></span
                       >
                     </li>
                     <li class="expected">
@@ -1305,8 +1323,9 @@ server/dashboard/render.test.ts"
                     <li class="run">
                       <span class="k">Run</span
                       ><span
-                        ><code>cd plugin &amp;&amp; bun test src/ui/panel-state.test.ts</code>, then
-                        <code>cd server &amp;&amp; bun test dashboard/render.test.ts</code></span
+                        ><code>(cd plugin &amp;&amp; bun test src/ui/panel-state.test.ts)</code>,
+                        then
+                        <code>(cd server &amp;&amp; bun test dashboard/render.test.ts)</code></span
                       >
                     </li>
                     <li class="expected">
@@ -1331,8 +1350,8 @@ server/dashboard/render.test.ts"
                     <li class="run">
                       <span class="k">Run</span
                       ><span
-                        ><code>cd plugin &amp;&amp; bun test &amp;&amp; bun run build</code>, then
-                        <code>cd server &amp;&amp; bun test</code></span
+                        ><code>(cd plugin &amp;&amp; bun test &amp;&amp; bun run build)</code>, then
+                        <code>(cd server &amp;&amp; bun test)</code></span
                       >
                     </li>
                     <li class="expected">

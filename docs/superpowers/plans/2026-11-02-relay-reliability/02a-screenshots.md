@@ -98,7 +98,11 @@ stack.
 - Consumes: `planTiles`, `DEFAULT_BUDGET`, `TileRect` (Task 1).
 - Produces: `export async function exportWithinBudget(exportAt: (scale: number) => Promise<Uint8Array>, scale: number, budget: ImageBudget): Promise<{ bytes: Uint8Array; scaleUsed: number }>`.
   It exports once at `scale`; if the bytes are over `maxBytes`, it exports once more at
-  `scale * sqrt(maxBytes / bytes) * 0.9` and returns that, even if it is still over.
+  `scale * sqrt(maxBytes / bytes) * 0.9` and returns that, even if it is still over. The plugin
+  stops there; the server is what keeps the limit. It checks every image's real bytes and pixels
+  (`screenshot-result.ts`), so an image still over the per-image budget is never returned inline:
+  the call's images are saved as files and the reply carries their paths plus one preview, shrunk
+  to fit (up to three tries), or no preview when it cannot be brought under the budget.
 - Produces: `export const MAX_TILED_EXPORT_BYTES = 60_000_000`, so a tall export plus base64 stays
   under the relay socket's 100 MB message limit.
 

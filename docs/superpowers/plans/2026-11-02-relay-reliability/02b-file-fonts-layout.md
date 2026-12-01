@@ -77,12 +77,12 @@ From the [spec](../../specs/2026-11-02-relay-reliability-requirements.md):
   - Server: `connectionDecision accepts a new key`; `replaces the same session`;
     `rekeys a live duplicate` (review focus 4); `replaces a dead duplicate`.
 - [ ] **Step 2: Run them and see them fail.**
-  - Run: `cd plugin && bun test src/main/file-identity.test.ts`, then
-    `cd server && bun test src/bridge.test.ts`
+  - Run: `(cd plugin && bun test src/main/file-identity.test.ts)`, then
+    `(cd server && bun test src/bridge.test.ts)`
   - Expected: FAIL in both, the new exports are missing.
 - [ ] **Step 3: Implement** both sides and the `relay-rekey` round trip.
 - [ ] **Step 4: Run them and see them pass.**
-  - Run: `cd plugin && bun test && bun run typecheck`, then `cd server && bun test`
+  - Run: `(cd plugin && bun test && bun run typecheck)`, then `(cd server && bun test)`
   - Expected: PASS; zero type errors.
 - [ ] **Step 5: Commit** `feat: file keys survive plugin and Figma restarts`.
 
@@ -110,11 +110,13 @@ From the [spec](../../specs/2026-11-02-relay-reliability-requirements.md):
   - Schema: `fonts capped at 50`.
   - `failed font stops the script unless fontsOptional` (the script body never runs).
 - [ ] **Step 2: Run them and see them fail.**
-  - Run: `cd plugin && bun test src/main/fonts.test.ts`, then `cd server && bun test src/schema.test.ts`
+  - Run: `(cd plugin && bun test src/main/fonts.test.ts)`, then
+    `(cd server && bun test src/schema.test.ts)`
   - Expected: FAIL, module and schema fields missing.
 - [ ] **Step 3: Implement**, wiring `list_fonts` through every place in `add-mcp-tool`.
 - [ ] **Step 4: Run them and see them pass.**
-  - Run: `cd plugin && bun test && bun run typecheck`, then `cd server && bun test && bun run build`
+  - Run: `(cd plugin && bun test && bun run typecheck)`, then
+    `(cd server && bun test && bun run build)`
   - Expected: PASS everywhere.
 - [ ] **Step 5: Commit** `feat: font preload and list_fonts`.
 
@@ -145,11 +147,11 @@ From the [spec](../../specs/2026-11-02-relay-reliability-requirements.md):
       `auto-layout siblings never overlap-flag`, `hardcoded colour only with deep`, and
       `5,000-node tree checks in under 1 s`.
 - [ ] **Step 2: Run them and see them fail.**
-  - Run: `cd plugin && bun test src/main/layout-check.test.ts`
+  - Run: `(cd plugin && bun test src/main/layout-check.test.ts)`
   - Expected: FAIL, module not found.
 - [ ] **Step 3: Implement** the rules, the walker and the tool wiring (`add-mcp-tool`).
 - [ ] **Step 4: Run them and see them pass.**
-  - Run: `cd plugin && bun test && bun run typecheck`, then `cd server && bun test`
+  - Run: `(cd plugin && bun test && bun run typecheck)`, then `(cd server && bun test)`
   - Expected: PASS everywhere.
 - [ ] **Step 5: Commit** `feat: check_layout`.
 
