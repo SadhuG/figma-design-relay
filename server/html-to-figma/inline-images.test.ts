@@ -148,6 +148,22 @@ describe("inlineImages", () => {
     expect(root.fills).toEqual([solid]);
     expect(root.relayInlineImages).toBeUndefined();
     expect(JSON.stringify(root)).not.toContain("DDDD");
+    // The removed fills are reported, so the import's result says what is missing.
+    expect(root.relaySkipped).toEqual({ "image-not-loaded": 2 });
+    expect(root.relayExportNotes).toEqual([
+      "2 image fills embedded in the page (data: urls) were left out of the export: over 5 MB each, or past 48 MB in all.",
+    ]);
+  });
+
+  test("dropped embedded fills add to the serializer's own skipped counts", async () => {
+    const huge = `data:image/png;base64,${"D".repeat(Math.ceil((5 * MB + 1) * (4 / 3)))}`;
+    const root: any = {
+      type: "FRAME",
+      fills: [image(huge)],
+      relaySkipped: { "image-not-loaded": 1, gradient: 2 },
+    };
+    await inlineImages(root, fakeDeps({}).deps);
+    expect(root.relaySkipped).toEqual({ "image-not-loaded": 2, gradient: 2 });
   });
 
   test("page data: urls past the total budget are removed, in document order", async () => {

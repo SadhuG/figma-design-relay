@@ -172,6 +172,31 @@ async function loadOne(
   }
 }
 
+/** The root's report fields the import's result is built from. */
+type ReportedRoot = LayerLike & {
+  relaySkipped?: Record<string, number>;
+  relayExportNotes?: string[];
+};
+
+/** The skipped-feature name the relay and the plugin use for an image fill left out. */
+const IMAGE_NOT_LOADED = "image-not-loaded";
+
+/**
+ * Embedded fills removed from the export are counted with the serializer's own skipped CSS
+ * (`relaySkipped`, which the plugin merges into the result's `skipped`) and explained in
+ * `relayExportNotes`, which the relay adds to the result's `notes`.
+ */
+function reportDropped(root: ReportedRoot, count: number): void {
+  const skipped = { ...(root.relaySkipped ?? {}) };
+  skipped[IMAGE_NOT_LOADED] = (skipped[IMAGE_NOT_LOADED] ?? 0) + count;
+  root.relaySkipped = skipped;
+  const fills = count === 1 ? "1 image fill" : `${count} image fills`;
+  root.relayExportNotes = [
+    ...(root.relayExportNotes ?? []),
+    `${fills} embedded in the page (data: urls) ${count === 1 ? "was" : "were"} left out of the export: over 5 MB each, or past 48 MB in all.`,
+  ];
+}
+
 /**
  * Embeds each inlinable IMAGE fill's image in the export, fetching each url once, a few at a
  * time. Each image is stored once, as a data URL in the root's `relayInlineImages` table
@@ -238,6 +263,7 @@ export async function inlineImages(
       }
     }
   }
+  if (dropped.size > 0) reportDropped(root as ReportedRoot, dropped.size);
   const worker = async () => {
     for (let url = queue.shift(); url !== undefined; url = queue.shift()) {
       const dataUrl = budget.full ? null : await loadOne(url, deps, settings, budget);

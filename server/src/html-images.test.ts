@@ -15,6 +15,7 @@ import {
   type HtmlImageDeps,
 } from "./html-images.js";
 import { readImageSize } from "./image-size.js";
+import { buildRelayReport } from "./html-report.js";
 import { loadHtmlImport, registerTools } from "./tools.js";
 import { VERSION } from "./version.js";
 
@@ -185,6 +186,27 @@ describe("the export's inline image table", () => {
     expect(report.skipped).toEqual({});
     expect(bytesOf(layers, layers.fills[0])).toBe(b64("own"));
     expect(bytesOf(layers, layers.fills[1])).toBe(b64("other"));
+  });
+
+  test("the export's own notes reach the import report and leave the tree", async () => {
+    const layers: any = tree(solid);
+    layers.relaySkipped = { "image-not-loaded": 2 };
+    layers.relayExportNotes = [
+      "2 image fills embedded in the page were left out.",
+      7,
+      "x".repeat(900),
+    ];
+    await writeFile(path.join(root, "export.json"), JSON.stringify(layers));
+    const { layers: loaded, images } = await loadHtmlImport("export.json", root, deps());
+    expect(images.notes[0]).toBe("2 image fills embedded in the page were left out.");
+    // Only strings, each cut short: the file is data the agent didn't write.
+    expect(images.notes).toHaveLength(2);
+    expect(images.notes[1].length).toBeLessThanOrEqual(300);
+    expect(loaded.relayExportNotes).toBeUndefined();
+    // The count travels to the plugin, which merges it into the result's `skipped`.
+    expect(loaded.relaySkipped).toEqual({ "image-not-loaded": 2 });
+    const report = buildRelayReport(images, { relaySerializer: true, port: 1994 });
+    expect(report?.notes?.[0]).toBe("2 image fills embedded in the page were left out.");
   });
 
   test("an older export's per-fill data URLs still load", async () => {

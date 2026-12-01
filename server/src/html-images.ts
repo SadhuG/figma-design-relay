@@ -124,6 +124,15 @@ function needsLoading(fill: unknown): fill is Fill {
  * The browser export's `relayInlineImages` table: ref → data URL. Anything but a data URL is
  * ignored, so those fills fall back to their own url.
  */
+/** The export's own notes, bounded: strings only, at most 3, each cut to 300 characters. */
+function exportNotesOf(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .filter((note): note is string => typeof note === "string" && note.length > 0)
+    .slice(0, MAX_REASONS)
+    .map((note) => (note.length > 300 ? `${note.slice(0, 299)}…` : note));
+}
+
 function inlineTable(value: unknown): Map<string, string> {
   const table = new Map<string, string>();
   if (!value || typeof value !== "object" || Array.isArray(value)) return table;
@@ -220,6 +229,10 @@ export async function resolveHtmlImages(
   // The browser export's images, each once (ref → data URL); read here, never sent on.
   const inline = inlineTable((root as Layer).relayInlineImages);
   delete (root as Layer).relayInlineImages;
+  // What the browser export left out (embedded images over its limits), said in its own words:
+  // kept for the report, at most a few short strings, and never sent on as a layer field.
+  const exportNotes = exportNotesOf((root as Layer).relayExportNotes);
+  delete (root as Layer).relayExportNotes;
 
   // Distinct images in document order (by inline ref, else url), with the fills that use each.
   const users = new Map<string, { source: string; label: string; fills: Fill[] }>();
@@ -390,6 +403,6 @@ export async function resolveHtmlImages(
 
   return {
     skipped: removed > 0 ? { [IMAGE_NOT_LOADED]: removed } : {},
-    notes: [...notes, ...limitNotes],
+    notes: [...exportNotes, ...notes, ...limitNotes],
   };
 }
