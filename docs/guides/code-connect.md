@@ -82,8 +82,20 @@ An id that is mapped in more than one Figma file cannot be resolved without a
 real key, but it is not unmapped either. Such ids are listed under `ambiguous`,
 each with its candidate mappings, and never under `unmapped`. Pass the file key
 from the file's URL to pick one. The field is present only when non-empty.
-Listing every mapping for a `fileKey` works the same way: a session key filters
-nothing out, so it returns all the mappings rather than none.
+
+`fileKey` on `get_code_connect_map` is resolved in this order, with or without
+`nodeIds`: a key your workspace's mappings use, a connected file's exact key, a
+connected file's name, a string shaped like a Figma file key, then the only open
+file. What you get depends on whether you passed one:
+
+- **No `fileKey`:** every mapping in the workspace is listed (or, with `nodeIds`,
+  each id is looked up across all of them).
+- **A `fileKey` that reaches a file known only by its `unsaved-` session key:**
+  nothing is looked up. The answer names that file and asks for the key from
+  its URL (the part after `/design/`), since a session key cannot say which
+  mappings are that file's. It never falls back to listing every mapping.
+- **A `fileKey` that matches no file at all:** the answer says no file matches
+  and lists the connected files, again without listing every mapping.
 
 ### `get_context_for_code_connect`
 
