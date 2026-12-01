@@ -408,6 +408,23 @@ describe("paged reads", () => {
     expect(seen.size).toBe(countAll(root));
   });
 
+  test("a depth past the largest safe whole number still gives a cursor that reads on", async () => {
+    const root = bigPage();
+    const env = setup(root, 1e16);
+    const first = (await readFromStart(
+      "get_design_context",
+      root,
+      1e16,
+      env.read,
+      env.cursors
+    )) as PagedRead;
+    expect(first.cursor).toBeDefined();
+    expect(decodeCursor(first.cursor!).depth).toBe(Number.MAX_SAFE_INTEGER);
+    const opened = await openCursor("get_design_context", first.cursor!, env.cursors);
+    const second = await continueRead(opened, env.read, env.cursors);
+    expect(second.nodes.length).toBeGreaterThan(0);
+  });
+
   test("a cursor deeper than any cursor can hold is refused with what to do, not handed out", () => {
     expect(() =>
       encodeCursor({ rootId: "0:1", path: Array(MAX_CURSOR_PATH + 1).fill(0), version: 1 })

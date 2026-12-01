@@ -66,6 +66,8 @@ describe("validateRpc get_design_context", () => {
     expect(schema.parse({ depth: 2.5 }).depth).toBe(2);
     expect(schema.parse({ depth: 0.5 }).depth).toBe(0);
     expect(schema.safeParse({ depth: -1 }).success).toBe(false);
+    // Past what a cursor can carry: held to the largest safe whole number.
+    expect(schema.parse({ depth: 1e16 }).depth).toBe(Number.MAX_SAFE_INTEGER);
     const hop = validateRpc("get_design_context", undefined, { depth: 1.5 });
     expect(hop.error).toBeNull();
     expect(hop.params).toEqual({ depth: 1 });

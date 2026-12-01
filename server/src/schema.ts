@@ -1194,7 +1194,8 @@ export const toolInputSchemas = {
     depth: z
       .number()
       .min(0)
-      .transform((value) => Math.floor(value))
+      // Held to the largest safe whole number, the most a paged read's cursor carries.
+      .transform((value) => Math.min(Math.floor(value), Number.MAX_SAFE_INTEGER))
       .optional()
       .describe(
         "How many levels deep to traverse the node tree, a whole number (default 2; a decimal is rounded down)"

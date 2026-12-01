@@ -561,7 +561,10 @@ export async function readFromStart<N extends PageableNode>(
         rootId: root.id,
         path: next,
         version: version ?? 0,
-        ...(maxDepth !== undefined ? { depth: maxDepth } : {}),
+        // Held to what the decoder accepts: a whole number no larger than the largest safe one.
+        ...(maxDepth !== undefined
+          ? { depth: Math.min(Math.max(0, Math.floor(maxDepth)), Number.MAX_SAFE_INTEGER) }
+          : {}),
       });
     }
     return paged(tool, root.id, items, cursor);
