@@ -275,3 +275,17 @@ The changed paths after CodeRabbit's review of PR #34 and GPT-6.2-Sol round 16 w
   fixture's string `fontWeight: "600"` maps to Regular, as on `origin/dev`: the weight mapping
   expects a number). No stray layer on the page; `save_screenshots` wrote the frame. PASS.
 - **Cleanup:** every `r1-live` layer was removed from DS.
+
+## Recheck after review round 18 at 7395d66, 2026-12-02
+
+- **Candidate:** `feat/relay-quick-wins` at `7395d66`. It adds `a201d0d` (an import's parent page is never loaded after its deadline) and `f555f48` (Code Connect calls a session key departed only when the relay saw it go). Plugin `code.js` SHA-256 `61ff4613…`.
+- **Setup:** same as before. The leader restarted. The Dev plugin was relaunched in DS twice by a GPT-6.2-Sol computer-use agent, first as `unsaved-mx5bhpqk-lqj0n17m`, then as `unsaved-mx5bjbip-frgl2c1r`.
+- **`list_files`:** 0.12.0, `dev:quick-wins:1996`, the same two blocks as before; no `departedKeys` in the tool result. PASS.
+- **HTML import into a parent:** the image and text tree with `parentId` set to a new frame imported 4 of 4 layers inside it. The `photo` holds an `IMAGE` fill with a hash, and the text reads "Relay quick wins". PASS.
+- **Code Connect, session-shaped key never seen:** `unsaved-mx000000-abcdefgh` with `nodeIds` answered with JSON `filter.status: "unknown-session"` and `unmapped: []`. The guidance says the key "may be a session that has closed, or a file that is not open" and lists DS. PASS.
+- **Code Connect, file name:** `fileKey: "DS"` reached DS and answered `needs-url-key`, as for a session-keyed file. PASS.
+- **Code Connect, departed session key:** the plugin closed itself from a script, and the import's layers were removed first. The old key was then tried twice. PASS both times:
+  - While no file was connected: the answer was "…is a session key of a file that is no longer connected…".
+  - After the relaunch: the same answer, now listing the relaunched DS.
+- **Read with the departed key after the relaunch:** `get_selection` answered from the relaunched DS with the relaunch notice. PASS.
+- **Cleanup:** no `r1-live` layer remains in DS.
