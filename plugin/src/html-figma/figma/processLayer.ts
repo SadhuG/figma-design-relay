@@ -1,4 +1,4 @@
-import { processImages, type RetryTally } from "./images";
+import { checkDeadline, processImages, type RetryTally } from "./images";
 import { getMatchingFont } from "./getFont";
 import { assign } from "./helpers";
 import { LayerNode, PlainLayerNode, WithRef } from "../types";
@@ -66,6 +66,8 @@ export const processLayer = async (
     await processImages(layer as RectangleNode, tally);
   }
 
+  // An upload can end past the import's deadline; no node is created after it.
+  checkDeadline(tally);
   const node = createNodeFromLayer(layer);
 
   if (!node) {

@@ -49,9 +49,11 @@ quick wins.
   right now, or no `fileKey` with one file open, and is otherwise refused with the connected
   files listed. A call that makes several requests never mixes two files.
 - Image uploads retry twice on Figma's "Unable to establish connection" blips, and report the
-  retries. An HTML import shares one 20 s retry budget across all its images, so retries can
-  never keep it past the relay's timeout; once the budget is spent, later blips fail at once
-  and the import's warning says so.
+  retries. An HTML import stops at a 150 s deadline counted by the clock, including the time
+  spent inside Figma's own upload calls, so it always ends before the relay's 3-minute timeout:
+  after the deadline no upload starts and no layer is created, and the result says how many
+  layers were made and to re-run on a smaller fragment. Within that, its retry waits share one
+  20 s budget; once spent, later blips fail at once.
 - A timed-out call says the script may still be running in Figma and to inspect before retrying.
 - `run_script`'s description carries the speed rules: preload fonts once, don't await inside
   loops, use `create_image` for pictures, keep Figma restored during long scripts.

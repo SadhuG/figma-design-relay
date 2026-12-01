@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import {
+  HTML_IMPORT_DEADLINE_MS,
   HTML_IMPORT_RETRY_BUDGET_MS,
   newImportTally,
   partialImportWarning,
@@ -144,11 +145,41 @@ test("one retry budget is shared by every layer of an import", async () => {
   expect(tally.budgetSpent).toBe(true);
 });
 
-test("a new import tally starts with the full retry budget", () => {
-  expect(newImportTally()).toEqual({
+test("a new import tally starts with the full retry budget and the import deadline", () => {
+  const now = () => 1000;
+  const tally = newImportTally(now);
+  expect(tally).toEqual({
     imageRetries: 0,
     budget: { remainingMs: HTML_IMPORT_RETRY_BUDGET_MS },
+    deadline: { at: 1000 + HTML_IMPORT_DEADLINE_MS, now },
   });
+});
+
+// Once the import's deadline has passed, no further upload is started.
+test("no upload starts after the import deadline", async () => {
+  let uploads = 0;
+  globalThis.figma = {
+    createImage: () => {
+      uploads += 1;
+      return image("h1");
+    },
+  } as any;
+  const tally = newImportTally(() => 0);
+  tally.deadline = { at: 0, now: () => 1 };
+  const layer = { fills: [{ type: "IMAGE", intArr: [1] }] } as any;
+  await expect(processImages(layer, tally, { sleep: async () => {} })).rejects.toThrow(
+    "import deadline"
+  );
+  expect(uploads).toBe(0);
+  expect(tally.stoppedAtDeadline).toBe(true);
+});
+
+test("the partial-import warning says the import stopped at its deadline", () => {
+  const warning = partialImportWarning(3, 5, "1:5", { imageRetries: 0, stoppedAtDeadline: true });
+  expect(warning).toContain(
+    `Stopped at the ${HTML_IMPORT_DEADLINE_MS / 1000} s import deadline: 2 of 5 layers created`
+  );
+  expect(warning).toContain("re-run on a smaller fragment");
 });
 
 test("the partial-import warning says when the retry budget ran out", () => {

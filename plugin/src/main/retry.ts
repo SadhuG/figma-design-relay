@@ -16,6 +16,14 @@ export interface RetrySpend {
   exhausted: boolean;
   /** True when a shared budget could not afford the next wait, so retrying stopped early. */
   budgetSpent?: boolean;
+  /** True when the next wait would have ended past the caller's deadline. */
+  deadlineHit?: boolean;
+}
+
+/** A wall-clock limit, with the clock to read it by (injectable for tests). */
+export interface Deadline {
+  at: number;
+  now: () => number;
 }
 
 export const newRetrySpend = (): RetrySpend => ({ retries: 0, attempts: 0, exhausted: false });
@@ -42,7 +50,8 @@ function wrapLast(error: unknown, message: string, why: string): Error {
  * attempt fails, the last error is rethrown with " (after N attempts)" appended. `spend`,
  * when given, records the retries and attempts however the call ends. With a `budget`, a
  * wait it cannot afford is not taken: the failure is rethrown at once, saying the budget is
- * spent, and the wait that is taken comes out of the budget.
+ * spent, and the wait that is taken comes out of the budget. With a `deadline`, no wait that
+ * would end past it is taken.
  */
 export async function retryTransient<T>(
   run: () => T | Promise<T>,
@@ -51,6 +60,8 @@ export async function retryTransient<T>(
     sleep?: (ms: number) => Promise<void>;
     spend?: RetrySpend;
     budget?: RetryBudget;
+    /** No wait may end after this: the failure is rethrown instead. */
+    deadline?: Deadline;
   } = {}
 ): Promise<{ value: T; retries: number }> {
   const delays = opts.delaysMs ?? DEFAULT_DELAYS_MS;
@@ -71,6 +82,15 @@ export async function retryTransient<T>(
         throw wrapLast(error, message, `after ${attempts} attempts`);
       }
       const wait = delays[retries];
+      if (opts.deadline && opts.deadline.now() + wait > opts.deadline.at) {
+        spend.exhausted = true;
+        spend.deadlineHit = true;
+        throw wrapLast(
+          error,
+          message,
+          `after ${retries + 1} attempt${retries === 0 ? "" : "s"}; a retry would end past the deadline`
+        );
+      }
       if (opts.budget && opts.budget.remainingMs < wait) {
         spend.exhausted = true;
         spend.budgetSpent = true;
@@ -104,14 +124,19 @@ export function withSpentRetries(error: unknown, spend: RetrySpend): unknown {
  * The upload step of create_image: `createImage` is synchronous, but Figma's transient
  * connection error surfaces on the async round trip of `getSizeAsync`, so both belong in
  * one retried function. The same bytes give the same hash, so a retry is harmless.
+ * `beforeEachCall`, when given, runs before each Figma call and may throw to stop there (an
+ * HTML import's deadline); create_image passes none.
  */
 export async function uploadImage<
   I extends { getSizeAsync(): Promise<{ width: number; height: number }> },
 >(
   createImage: (bytes: Uint8Array) => I,
-  bytes: Uint8Array
+  bytes: Uint8Array,
+  beforeEachCall?: () => void
 ): Promise<{ image: I; imageSize: { width: number; height: number } }> {
+  beforeEachCall?.();
   const image = createImage(bytes);
+  beforeEachCall?.();
   const imageSize = await image.getSizeAsync();
   return { image, imageSize };
 }

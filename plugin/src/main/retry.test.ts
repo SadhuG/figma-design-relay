@@ -105,6 +105,24 @@ describe("retryTransient", () => {
     expect(spend).toMatchObject({ retries: 1, attempts: 2, exhausted: true, budgetSpent: true });
   });
 
+  // A wall-clock deadline is a second limit: no wait may end past it, whatever the budget says.
+  test("a deadline stops a wait that would end after it", async () => {
+    let clock = 0;
+    const waits: number[] = [];
+    const spend = newRetrySpend();
+    const error = await retryTransient(flaky(10).run, {
+      sleep: async (ms) => {
+        waits.push(ms);
+        clock += ms;
+      },
+      spend,
+      deadline: { at: 3000, now: () => clock },
+    }).catch((err: unknown) => err);
+    expect(waits).toEqual([2000]);
+    expect((error as Error).message).toContain("deadline");
+    expect(spend).toMatchObject({ exhausted: true, deadlineHit: true });
+  });
+
   test("a spent budget fails a transient error with no wait at all", async () => {
     const waits: number[] = [];
     const error = await retryTransient(flaky(10).run, {
