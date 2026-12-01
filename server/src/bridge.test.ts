@@ -7,6 +7,7 @@ import {
   MAX_DEPARTED,
   REQUEST_TIMEOUT_MS,
   connectionDecision,
+  isWindowKey,
   matchFile,
   relaunchCandidates,
   timeoutMessage,
@@ -1427,6 +1428,42 @@ describe("departed files with relay keys", () => {
       .send("get_node", ["1:1"], "relay-never-seen")
       .catch((e: Error) => e);
     expect((err as Error).message).toContain("That file is not open in Figma");
+  });
+
+  // Round 4: a second window's key on a real Figma key, never seen (no departure record, say
+  // after a relay restart), fell back to the only open file. It names one window: exact only.
+  test("an unseen -w key on a real Figma key is refused even for a read", async () => {
+    const figmaKey = "AbCdEfGhIjKlMnOpQrStUv";
+    const only = await connectWith(`fileKey=${figmaKey}&fileName=Kit&session=s1&durable=1`);
+    let received = false;
+    only.on("message", () => {
+      received = true;
+    });
+    for (const key of [`${figmaKey}-wq7z0`, "relay-mhx2k3-ab12cd34-w1a2b"]) {
+      const err = await leader
+        .getBridge()
+        .send("get_node", ["1:1"], key)
+        .catch((e: Error) => e);
+      expect(err).toBeInstanceOf(Error);
+      expect((err as Error).message).toContain("That file is not open in Figma");
+    }
+    expect(received).toBe(false);
+  });
+
+  test("only the generator's exact -w form is a window key", async () => {
+    const figmaKey = "AbCdEfGhIjKlMnOpQrStUv";
+    expect(isWindowKey(`${figmaKey}-wq7z0`)).toBe(true);
+    expect(isWindowKey("relay-mhx2k3-ab12cd34-w1a2b")).toBe(true);
+    // Wrong suffix length, upper case, a short base, or no base: not the generated form.
+    expect(isWindowKey(`${figmaKey}-wq7z01`)).toBe(false);
+    expect(isWindowKey(`${figmaKey}-wQ7Z0`)).toBe(false);
+    expect(isWindowKey("stale-wq7z0")).toBe(false);
+    expect(isWindowKey("-wq7z0")).toBe(false);
+    // So a stale key that merely ends in -w… is still forgiven for a read.
+    const only = await connectWith(`fileKey=${figmaKey}&fileName=Kit&session=s1&durable=1`);
+    answerOnce(only, "read");
+    const resp = await leader.getBridge().send("get_node", ["1:1"], "stale-wq7z0");
+    expect(resp.data).toBe("read");
   });
 });
 

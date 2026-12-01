@@ -769,10 +769,22 @@ const OLD_PLUGIN_ADVICE =
   "This file's relay plugin is older than the relay server. Relaunch it in Figma; list_files shows its version.";
 
 /**
+ * A second window's session key exactly as the plugin generates it (`createFileIdentity().rekey`
+ * in plugin/src/main/file-identity.ts): the document's key, then `-w` and four base36
+ * characters. The document's key is a stored relay id (`relay-<base36 time>-<8 base36>`, as
+ * `newRelayId` makes it) or a Figma file key (20+ letters and digits).
+ */
+const WINDOW_KEY = /^(?:relay-[0-9a-z]+-[0-9a-z]{8}|[A-Za-z0-9]{20,})-w[0-9a-z]{4}$/;
+
+/** Whether a key is a second window's generated session key: exact-only, never rerouted. */
+export const isWindowKey = (key: string): boolean => WINDOW_KEY.test(key);
+
+/**
  * Pick the connected file a call meant when its fileKey is not connected.
  * An exact key wins silently. Otherwise the only connected file, or the one file whose name
  * matches (any case), is used with a notice. Two or more candidates pick nothing.
- * An unknown `relay-` key is refused with `error`: it names a document that is not open.
+ * An unknown `relay-` key, or a second window's generated key (`isWindowKey`, on a Figma key
+ * too), is refused with `error`: it names a document or window that is not open.
  */
 export function matchFile(
   files: ConnectedFile[],
@@ -780,8 +792,9 @@ export function matchFile(
 ): { file?: ConnectedFile; notice?: string; error?: string; by?: MatchedBy } {
   const exact = files.find((f) => f.fileKey === requested);
   if (exact) return { file: exact, by: "key" };
-  // A durable relay key names one document: never route it to some other open file.
-  if (/^relay-/.test(requested.trim())) {
+  // A durable relay key names one document, and a second window's key one window of it: never
+  // route either to some other open file, not even for a read.
+  if (/^relay-/.test(requested.trim()) || isWindowKey(requested.trim())) {
     const list = files.length
       ? files.map((f) => `${f.fileName} (${f.fileKey})`).join(", ")
       : "none";
