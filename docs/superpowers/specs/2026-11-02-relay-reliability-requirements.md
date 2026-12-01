@@ -53,8 +53,11 @@ These apply to every requirement below.
 - **R-X-03 Editors.** Each new tool declares where it runs (design, FigJam, Slides, Dev Mode) in
   `plugin/src/main/capabilities.ts`, and refuses elsewhere with an error that says where it works.
 - **R-X-04 Security.** The leader stays bound to `127.0.0.1`. No new network access in the plugin
-  manifest. Any file the relay writes stays inside the working directory (`workspace-path.ts`).
-  Stored helper code and notes are data in the user's own file; the relay never fetches code.
+  manifest. Any design asset or file the user asks the relay to write stays inside the working
+  directory (`workspace-path.ts`). The relay's own data is the one exception: its dashboard
+  history (`~/.figma-design-relay/history.jsonl`, R-OPS-01) lives in the relay's data folder, as
+  the plan overview decided. Stored helper code and notes are data in the user's own file; the
+  relay never fetches code.
 - **R-X-05 Descriptions and errors.** A tool's first sentence says where it is narrower than
   Figma's own server. Every error says what to do next.
 - **R-X-06 Overhead.** Tracking added for jobs, queueing or caching must add no more than 10 ms to
@@ -176,6 +179,9 @@ Release 1 · Must · Suggestion D2 · Claude
   Ctrl+Z (Cmd+Z) undoes exactly that call's changes, no more and no less.
 - Read-only tools must not create undo steps.
 - If a call fails part-way, the changes it made must still form one undo step.
+- This holds for calls that run one after another. Overlapping editing calls are serialized only
+  from 0.14.0 (R-JOB-07, the EditQueue); until then, two editing calls that overlap in time can
+  share one undo step.
 
 **Acceptance.** Live check in a design file: run three scripts that each add a frame; one undo
 removes only the third frame, a second undo only the second. Repeat with a script that throws
@@ -390,6 +396,8 @@ Release 2 · Must · Backlog B1 · both
   `save_screenshots`' logic and return their paths plus one small preview.
 - `format: "SVG"` and `"PDF"` keep returning text or a file path.
 - The old shape must remain available with `raw: true` for callers that decode it (R-X-01).
+- This changes `get_screenshot`'s default result shape in 0.13.0: a planned, accepted exception
+  to R-X-01. `raw: true` keeps the old JSON shape for callers that need it.
 
 **Acceptance.** Unit tests for scaling, tiling and the fallback; live: a 1440×9000 homepage
 returns readable tiles and no reply exceeds the budget.
@@ -434,14 +442,18 @@ finds each one and nothing else.
 
 Release 1 · Must · Backlog A5 · both
 
-**Requirement.** When a call names a `fileKey` the relay doesn't know:
+**Requirement.** The fallback is for **reads only**. When a read names a `fileKey` the relay
+doesn't know (unknown or stale, or a file's name):
 
-- if exactly one file is connected, use it and add a note to the result naming the file used;
-- else, if the value matches one connected file's name (case-insensitive), use that file, with
-  the note;
+- if the value matches one connected file's name (trimmed, case-insensitive), use that file and
+  add a note to the result naming the file used;
+- else, if exactly one file is connected, use it, with the note;
 - else, keep today's error listing connected files (`bridge.ts`).
 
-It must never pick a file when two or more could match.
+Edits, and anything else that changes the file or the editor, need the exact `fileKey` of a
+file connected now and never fall back: any other key is refused with the connected files
+listed. A blank `fileKey` is refused for every call. The relay must never pick a file when two
+or more could match.
 
 **Acceptance.** Unit tests for each branch, on the leader and through a follower.
 
