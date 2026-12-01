@@ -10,6 +10,7 @@ import type {
   BridgeResponse,
   ConnectedFile,
   EditorType,
+  ListedFile,
   MatchedBy,
   SendOptions,
 } from "./types.js";
@@ -599,8 +600,12 @@ export class Bridge {
     }));
   }
 
-  /** Return public file identities and editor types, omitting dashboard timing fields. */
-  listConnectedFiles(): ConnectedFile[] {
+  /**
+   * Return public file identities and editor types, omitting dashboard timing fields. With
+   * `withSessions`, each file also carries its plugin `session`: an internal listing for a tool
+   * that dispatches against it (search's fan-out), never shown by list_files.
+   */
+  listConnectedFiles(withSessions = false): ListedFile[] {
     return [...this.connections.values()].map((entry) => ({
       fileKey: entry.fileKey,
       fileName: entry.fileName,
@@ -609,6 +614,7 @@ export class Bridge {
       ...(entry.build ? { build: entry.build } : {}),
       ...(entry.durable === undefined ? {} : { durable: entry.durable }),
       ...(entry.keyReason ? { keyReason: entry.keyReason } : {}),
+      ...(withSessions && entry.session !== undefined ? { session: entry.session } : {}),
     }));
   }
 

@@ -180,7 +180,7 @@ export class Leader {
         // Handle list_files as a special RPC (not forwarded to plugin)
         if (rpcReq.tool === "list_files") {
           this.sendJSON(res, 200, {
-            data: this.bridge.listConnectedFiles(),
+            data: this.bridge.listConnectedFiles(rpcReq.sessions === true),
             serverVersion: VERSION,
           });
           return;

@@ -131,6 +131,8 @@ export interface RPCRequest {
   session?: unknown;
   /** The follower's MCP client name. Untrusted: the leader cleans it with cleanAgentName. */
   agent?: unknown;
+  /** `list_files` only: true asks for each file's plugin session (an internal listing). */
+  sessions?: boolean;
 }
 
 export interface RPCResponse {
@@ -166,6 +168,14 @@ export interface ConnectedFile {
   durable?: boolean;
   /** With `durable: false`: a second window or duplicate, or a file that cannot be written. */
   keyReason?: "duplicate" | "readonly";
+}
+
+/**
+ * A connected file in an internal listing, with its plugin session when the plugin sent one: a
+ * tool that dispatches against the listing pins each request to it. list_files never shows it.
+ */
+export interface ListedFile extends ConnectedFile {
+  session?: string;
 }
 
 export enum Role {

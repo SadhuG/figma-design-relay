@@ -1,18 +1,26 @@
 import { describe, expect, test } from "bun:test";
-import type { BridgeResponse, ConnectedFile } from "../types.js";
+import type { BridgeResponse, ListedFile } from "../types.js";
 import { searchAcrossFiles, type SearchIo } from "./index.js";
 
-const system: ConnectedFile = {
+// Listed as a current relay lists them for the fan-out: each with its plugin session.
+const system: ListedFile = {
   fileKey: "k-sys",
   fileName: "Acme Design System",
   editorType: "figma",
+  session: "s-sys",
 };
-const checkout: ConnectedFile = {
+const checkout: ListedFile = {
   fileKey: "k-co",
   fileName: "Checkout Screens",
   editorType: "figma",
+  session: "s-co",
 };
-const board: ConnectedFile = { fileKey: "k-fj", fileName: "Q3 Brainstorm", editorType: "figjam" };
+const board: ListedFile = {
+  fileKey: "k-fj",
+  fileName: "Q3 Brainstorm",
+  editorType: "figjam",
+  session: "s-fj",
+};
 
 const ok = (data: unknown): BridgeResponse => ({
   type: "search_design_system",
@@ -21,7 +29,7 @@ const ok = (data: unknown): BridgeResponse => ({
 });
 const empty = { results: [], searched: ["components and component instances on the current page"] };
 
-const stub = (files: ConnectedFile[], reply: (fileKey: string) => Promise<BridgeResponse>) => {
+const stub = (files: ListedFile[], reply: (fileKey: string) => Promise<BridgeResponse>) => {
   const sent: Array<{ fileKey: string; params: Record<string, unknown> }> = [];
   /** Whether each request asked for exact routing, in send order. */
   const exact: boolean[] = [];
@@ -35,6 +43,103 @@ const stub = (files: ConnectedFile[], reply: (fileKey: string) => Promise<Bridge
   };
   return { io, sent, exact };
 };
+
+// The fan-out dispatches against the listing it selected from: each file's request carries the
+// plugin session it was listed under, so a key that passed to another session since (the file
+// closed, and a copy holding the same id connected) is refused and reported, never searched.
+describe("searchAcrossFiles and the listing's plugin sessions", () => {
+  const sys = system;
+  const co = checkout;
+  const { session: _unpinned, ...checkoutWithoutSession } = checkout;
+
+  test("each listed file is sent with the session it was listed under", async () => {
+    const sessions: Array<string | undefined> = [];
+    const io: SearchIo = {
+      listFiles: async () => [sys, co],
+      send: async (_params, fileKey, options) => {
+        sessions.push(options?.session);
+        return { ...ok(empty), fileKey, session: fileKey === "k-sys" ? "s-sys" : "s-co" };
+      },
+    };
+    await searchAcrossFiles(io, { query: "button" });
+    expect(sessions).toEqual(["s-sys", "s-co"]);
+  });
+
+  test("a listed file without a session is skipped, not sent", async () => {
+    const sent: string[] = [];
+    const io: SearchIo = {
+      listFiles: async () => [sys, checkoutWithoutSession],
+      send: async (_params, fileKey) => {
+        sent.push(fileKey);
+        return { ...ok(empty), fileKey, session: "s-sys" };
+      },
+    };
+    const result = await searchAcrossFiles(io, { query: "button" });
+    expect(sent).toEqual(["k-sys"]);
+    expect(result.files.skipped).toEqual([
+      {
+        fileKey: "k-co",
+        fileName: "Checkout Screens",
+        reason: expect.stringContaining("plugin session"),
+      },
+    ]);
+  });
+
+  test("a key that passed to another session since the listing is refused and reported", async () => {
+    const { Leader } = await import("../leader.js");
+    const { WebSocket } = await import("ws");
+    const leader = new Leader(0);
+    await leader.start();
+    const port = leader.address()!.port;
+    const open = (session: string) =>
+      new Promise<InstanceType<typeof WebSocket>>((resolve, reject) => {
+        const socket = new WebSocket(
+          `ws://127.0.0.1:${port}/ws?fileKey=k-sys&fileName=Acme&editorType=figma&session=${session}&durable=1`
+        );
+        socket.once("open", () => resolve(socket));
+        socket.once("error", reject);
+      });
+    const bridge = leader.getBridge();
+    const first = await open("s1");
+    let replacement: InstanceType<typeof WebSocket> | undefined;
+    let searchedByReplacement = false;
+    try {
+      const io: SearchIo = {
+        listFiles: async () => {
+          const listed = bridge.listConnectedFiles(true);
+          // Between the listing and the send, the file closes and another session takes its key.
+          first.close();
+          for (let i = 0; i < 200 && bridge.listConnectedFiles().length > 0; i++) {
+            await new Promise((resolve) => setTimeout(resolve, 5));
+          }
+          replacement = await open("s2");
+          replacement.on("message", () => {
+            searchedByReplacement = true;
+          });
+          return listed;
+        },
+        send: (params, fileKey, options) =>
+          bridge.sendWithParams(
+            "search_design_system",
+            undefined,
+            params,
+            fileKey,
+            undefined,
+            undefined,
+            options
+          ),
+      };
+      const err = await searchAcrossFiles(io, { query: "button" }).catch((e: Error) => e);
+      // The only file was refused, so nothing answered; the reason says why.
+      expect((err as Error).message).toContain("another plugin session");
+      expect(searchedByReplacement).toBe(false);
+    } finally {
+      first.terminate();
+      replacement?.terminate();
+      leader.stop();
+    }
+  });
+});
 
 describe("searchAcrossFiles routing", () => {
   // The fan-out searches the files it listed, by their keys: the bridge must never forgive one

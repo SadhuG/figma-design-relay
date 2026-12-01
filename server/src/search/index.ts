@@ -1,10 +1,11 @@
-import type { BridgeResponse, ConnectedFile, SendOptions } from "../types.js";
+import type { BridgeResponse, ConnectedFile, ListedFile, SendOptions } from "../types.js";
 import { mergeSearchResults, type FileOutcome, type MergedSearchResult } from "./merge.js";
-import { selectSearchFiles } from "./select-files.js";
+import { selectSearchFiles, type SkippedFile } from "./select-files.js";
 
 /** The two pieces of I/O a search needs, so the fan-out is testable without a relay. */
 export interface SearchIo {
-  listFiles: () => Promise<ConnectedFile[]>;
+  /** The internal listing: each file with the plugin session it is connected under. */
+  listFiles: () => Promise<ListedFile[]>;
   send: (
     params: Record<string, unknown>,
     fileKey: string,
@@ -40,22 +41,41 @@ export const searchAcrossFiles = async (
   // fileKey searches exactly the file the relay resolves it to, whatever its editor. The key
   // goes to the bridge as given: only the bridge knows a disconnected file's key from one it has
   // never seen, and it refuses the first rather than answer from another file.
-  const { selected, skipped } =
-    args.fileKey !== undefined
-      ? { selected: [{ fileKey: args.fileKey, fileName: args.fileKey }], skipped: [] }
-      : selectSearchFiles(await io.listFiles(), { files: args.files });
+  const fanOut = args.fileKey === undefined;
+  const selection: { selected: ListedFile[]; skipped: SkippedFile[] } = fanOut
+    ? selectSearchFiles(await io.listFiles(), { files: args.files })
+    : { selected: [{ fileKey: args.fileKey!, fileName: args.fileKey! }], skipped: [] };
+  // The fan-out dispatches against the listing it selected from: each request goes exactly to
+  // its file and the plugin session it was listed under. A file listed without a session (an
+  // older relay or plugin) cannot be pinned, so it is skipped rather than sent unpinned.
+  const skipped = [...selection.skipped];
+  const selected = fanOut
+    ? selection.selected.filter((file) => {
+        if (file.session !== undefined) return true;
+        skipped.push({
+          fileKey: file.fileKey,
+          fileName: file.fileName,
+          reason:
+            "Skipped: the relay did not say which plugin session this file is connected under, so a search could reach a copy that took its key. It is probably an older relay or plugin: restart the relay and relaunch the plugin in that file, then retry.",
+        });
+        return false;
+      })
+    : selection.selected;
   // Exactly what a single-file search sends today, so the plugin needs no change.
   const params = { query: args.query, limit: args.limit, allPages: args.allPages };
   // The caller's fileKey is the one request the bridge may forgive. The fan-out's keys come from
-  // the listing, so each goes exactly to its own file: one that closed since is skipped, never
-  // replaced by another open file.
-  const exact = args.fileKey === undefined;
+  // the listing, so each goes exactly to its own file and session: one that closed since, or
+  // whose key another session took, is skipped, never replaced by another open file.
   const settled = await Promise.allSettled(
-    selected.map((file) => io.send(params, file.fileKey, exact ? { exact } : {}))
+    selected.map((file) =>
+      io.send(params, file.fileKey, fanOut ? { exact: true, session: file.session! } : {})
+    )
   );
 
   const notices: string[] = [];
-  const outcomes: FileOutcome[] = selected.map((file, index) => {
+  const outcomes: FileOutcome[] = selected.map((listed, index) => {
+    // Labelled without the internal session: results show the public identity only.
+    const { session: _session, ...file }: ListedFile = listed;
     const outcome = settled[index];
     if (outcome.status === "rejected") {
       const reason: unknown = outcome.reason;

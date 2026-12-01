@@ -2,7 +2,7 @@ import { cleanAgentName } from "./agent.js";
 import { Leader } from "./leader.js";
 import { Follower } from "./follower.js";
 import { LOOPBACK_HOST, Role } from "./types.js";
-import type { BridgeResponse, ConnectedFile, SendOptions } from "./types.js";
+import type { BridgeResponse, ListedFile, SendOptions } from "./types.js";
 
 /**
  * Node is the dynamic handler that switches between leader and follower roles.
@@ -64,9 +64,10 @@ export class Node {
     this.agentName = cleanAgentName(raw);
   }
 
-  listConnectedFiles(): ConnectedFile[] | undefined {
+  /** With `withSessions`, the internal listing that carries each file's plugin session. */
+  listConnectedFiles(withSessions = false): ListedFile[] | undefined {
     if (this._role === Role.Leader && this.leader) {
-      return this.leader.getBridge().listConnectedFiles();
+      return this.leader.getBridge().listConnectedFiles(withSessions);
     }
     // Followers return undefined — the tool handler falls back to RPC
     return undefined;

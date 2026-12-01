@@ -46,7 +46,7 @@ import {
   toolInputSchemas,
 } from "./schema.js";
 import { fileOfError, LOOPBACK_HOST } from "./types.js";
-import type { BridgeResponse, ConnectedFile, SendOptions } from "./types.js";
+import type { BridgeResponse, ConnectedFile, ListedFile, SendOptions } from "./types.js";
 import { Follower } from "./follower.js";
 import { searchAcrossFiles } from "./search/index.js";
 import {
@@ -459,10 +459,13 @@ export function registerTools(
     });
   // The leader knows its files; a follower asks the leader.
   // Plugins connect to the leader, so its version is the relay server's version.
-  const connectedFiles = async (): Promise<{ files: ConnectedFile[]; serverVersion?: string }> => {
-    const local = node.listConnectedFiles();
+  /** The connected files; with `withSessions`, the internal listing with plugin sessions. */
+  const connectedFiles = async (
+    withSessions = false
+  ): Promise<{ files: ListedFile[]; serverVersion?: string }> => {
+    const local = node.listConnectedFiles(withSessions);
     if (local) return { files: local, serverVersion: VERSION };
-    return new Follower(`http://${LOOPBACK_HOST}:${port}`).listFiles();
+    return new Follower(`http://${LOOPBACK_HOST}:${port}`).listFiles({ sessions: withSessions });
   };
 
   server.tool(
@@ -1477,7 +1480,8 @@ export function registerTools(
       try {
         const result = await searchAcrossFiles(
           {
-            listFiles: async () => (await connectedFiles()).files,
+            // The fan-out pins each file's request to the session it was listed under.
+            listFiles: async () => (await connectedFiles(true)).files,
             send: (params, key, options) =>
               node.sendWithParams("search_design_system", undefined, params, key, options),
           },

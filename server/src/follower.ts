@@ -3,6 +3,7 @@ import { cleanMatchedBy, withFile } from "./types.js";
 import type {
   BridgeResponse,
   ConnectedFile,
+  ListedFile,
   RPCRequest,
   RPCResponse,
   SendOptions,
@@ -84,12 +85,22 @@ export class Follower {
     return (await this.listFiles()).files;
   }
 
-  /** Connected files plus the leader's version (absent from a leader that predates it). */
-  async listFiles(): Promise<{ files: ConnectedFile[]; serverVersion?: string }> {
+  /**
+   * Connected files plus the leader's version (absent from a leader that predates it). With
+   * `sessions`, each file also carries its plugin session (an internal listing; an older leader
+   * leaves them out, and a session that is not a string is dropped).
+   */
+  async listFiles(
+    options: { sessions?: boolean } = {}
+  ): Promise<{ files: ListedFile[]; serverVersion?: string }> {
+    const request: RPCRequest = {
+      tool: "list_files",
+      ...(options.sessions ? { sessions: true } : {}),
+    };
     const response = await fetch(`${this.leaderUrl}/rpc`, {
       method: "POST",
       headers: { "Content-Type": "application/json", [INSTANCE_HEADER]: INSTANCE_ID },
-      body: JSON.stringify({ tool: "list_files" } as RPCRequest),
+      body: JSON.stringify(request),
       signal: AbortSignal.timeout(5_000),
     });
 
@@ -102,8 +113,12 @@ export class Follower {
       throw new Error(rpcResp.error);
     }
 
+    const files = ((rpcResp.data as ListedFile[]) ?? []).map((file) => {
+      const { session, ...rest } = file;
+      return options.sessions && typeof session === "string" ? { ...rest, session } : rest;
+    });
     return {
-      files: (rpcResp.data as ConnectedFile[]) ?? [],
+      files,
       ...(rpcResp.serverVersion ? { serverVersion: rpcResp.serverVersion } : {}),
     };
   }

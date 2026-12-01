@@ -1474,6 +1474,21 @@ test("query params land in listConnectedFiles()", async () => {
   ]);
 });
 
+// Search's fan-out pins each file to the session it was listed under. Only that internal
+// listing carries sessions, locally and over /rpc; list_files never shows them.
+test("plugin sessions appear only in the internal listing, locally and through a follower", async () => {
+  await connectWith("fileKey=k-s&fileName=Kit&session=s1&durable=1");
+  const bridge = leader.getBridge();
+  expect(bridge.listConnectedFiles()[0]).not.toHaveProperty("session");
+  expect(bridge.listConnectedFiles(true)[0]).toMatchObject({ fileKey: "k-s", session: "s1" });
+  const follower = new Follower(`http://127.0.0.1:${leader.address()!.port}`);
+  expect((await follower.listFiles()).files[0]).not.toHaveProperty("session");
+  expect((await follower.listFiles({ sessions: true })).files[0]).toMatchObject({
+    fileKey: "k-s",
+    session: "s1",
+  });
+});
+
 test("drops untrusted version params that are too long or carry odd characters", async () => {
   const port = leader.address()!.port;
   const socket = new WebSocket(
