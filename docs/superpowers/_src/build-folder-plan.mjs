@@ -62,24 +62,40 @@ const cells = (r) =>
     .map((c) => c.trim());
 const phaseRows = [];
 {
-  // Only the "## Phases" section: stop at the next heading of the same or a higher level,
-  // ignoring "#" lines inside fenced code.
-  const after = (overviewMd.split(/^## Phases\s*$/m)[1] || "").split("\n");
-  let fenced = false;
-  let end = after.length;
-  for (let i = 0; i < after.length; i++) {
-    if (/^\s*(```|~~~)/.test(after[i])) fenced = !fenced;
-    else if (!fenced && /^#{1,2} /.test(after[i])) {
-      end = i;
-      break;
+  // The first table of the "## Phases" section, read in one pass that skips fenced code: a
+  // fence closes only on the same character repeated at least as often as it opened, so a "#",
+  // "|", "~~~" or "## Phases" line inside an example never counts.
+  const table = [];
+  let fence = null; // the opening marker while inside fenced code
+  let inPhases = false;
+  for (const line of overviewMd.split("\n")) {
+    const marker = line.match(/^\s*(`{3,}|~{3,})(.*)$/);
+    if (fence) {
+      if (
+        marker &&
+        marker[1][0] === fence[0] &&
+        marker[1].length >= fence.length &&
+        !marker[2].trim()
+      )
+        fence = null;
+      continue;
     }
+    if (marker) {
+      fence = marker[1];
+      continue;
+    }
+    if (/^## Phases\s*$/.test(line)) {
+      inPhases = true;
+      continue;
+    }
+    if (!inPhases) continue;
+    if (/^#{1,2} /.test(line)) break;
+    if (line.startsWith("|")) table.push(line);
+    else if (table.length) break; // the table has ended
   }
-  const sec = after.slice(0, end).join("\n");
-  for (const row of sec
-    .split("\n")
-    .filter((l) => l.startsWith("|"))
-    .slice(2)) {
+  for (const row of table.slice(2)) {
     const c = cells(row);
+    if (c.length < 2) continue;
     const link = c[1].match(/\[([^\]]+)\]\(([^)]+)\)/);
     if (!link) continue;
     phaseRows.push({

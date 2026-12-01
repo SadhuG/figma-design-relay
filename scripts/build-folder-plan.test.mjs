@@ -128,3 +128,39 @@ test("a fenced # line inside the Phases section keeps the phase rows", () => {
   const html = readFileSync(join(folder, "00-overview.html"), "utf8");
   expect(html).toContain("01-first.html");
 }, 20_000);
+
+const PHASE_TABLE = [
+  "| #   | Phase                    | Summary  | Release | Status      |",
+  "| --- | ------------------------ | -------- | ------- | ----------- |",
+  "| 1   | [First](01-first.md)     | A phase. | 1       | not started |",
+];
+
+// Fenced examples anywhere in the overview are skipped whole: a "~~~" inside a backtick fence
+// does not close it, and "#", "|" and "## Phases" lines inside a fence are never structure.
+test.each([
+  [
+    "a ~~~ line inside a backtick fence",
+    ["## Phases", "", "```md", "~~~", "# not a heading", "```", "", ...PHASE_TABLE],
+  ],
+  [
+    "a fenced example with # and | lines after the table",
+    ["## Phases", "", ...PHASE_TABLE, "", "```text", "# Example output", "| example |", "```"],
+  ],
+  [
+    "a fenced ## Phases line before the real section",
+    ["## Example", "", "```md", "## Phases", "| x |", "```", "", "## Phases", "", ...PHASE_TABLE],
+  ],
+])(
+  "%s keeps the phase rows and the generator finishes",
+  (_, body) => {
+    writeFileSync(
+      join(folder, "00-overview.md"),
+      ["# Test plan: overview", "", ...body, ""].join("\n")
+    );
+    const run = build();
+    expect(run.error).toBeUndefined();
+    expect(run.status).toBe(0);
+    expect(readFileSync(join(folder, "00-overview.html"), "utf8")).toContain("01-first.html");
+  },
+  20_000
+);
