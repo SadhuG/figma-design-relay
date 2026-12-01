@@ -246,15 +246,16 @@ const fileFilter = (file: ConnectedFile): CodeConnectFilter => {
  * Resolves a local lookup's `fileKey` filter (`get_code_connect_map`), in this order:
  * 1. a key the workspace's own mappings use, however short;
  * 2. the key of a connected file, exactly;
- * 3. the name of one connected file, by the bridge's precedence (`matchFileName`: exactly as
+ * 3. a session key (`isSessionKey`) the bridge saw disconnect (the record it refuses with):
+ *    `goneSession`, before any name, so a different open file displayed under that exact string
+ *    never takes its place;
+ * 4. the name of one connected file, by the bridge's precedence (`matchFileName`: exactly as
  *    displayed first, then trimmed and in any case; a tie matches nothing), before any guess
  *    from the key's shape: a long one-word name such as `MarketingDesignSystem` looks like a
  *    key, and an open file may be named like a session key ("unsaved-template-v2");
- * 4. a key shaped like the plugin's session keys (`isSessionKey`): `goneSession` when the bridge
- *    saw that key disconnect (the record it refuses with), otherwise `unknownSession`. Neither
- *    is ever forgiven onto another file;
- * 5. a string shaped like a Figma file key, used as-is;
- * 6. a stale key with one file open: that file, as a read would be routed.
+ * 5. any other session-shaped string: `unknownSession`, never forgiven onto another file;
+ * 6. a string shaped like a Figma file key, used as-is;
+ * 7. a stale key with one file open: that file, as a read would be routed.
  * Anything else is `unmatched`.
  * @param explicit - The filter the caller passed, if any.
  * @param files - The connected files.
@@ -282,16 +283,17 @@ export const codeConnectFilter = (
   }
   const connected = files.find((file) => file.fileKey === explicit);
   if (connected) return fileFilter(connected);
+  // A session key the relay recorded disconnecting is its own fact about that key, so it comes
+  // before any name: a different open file displayed under that exact string is not that file.
+  if (isSessionKey(explicit) && departed.has(explicit)) return { goneSession: explicit };
   // The bridge's own name precedence (matchFileName), so a read and a mapping lookup agree on
   // which file a name means; two files that tie match nothing.
   const named = matchFileName(files, explicit);
   if (named === "ambiguous") return { unmatched: true };
   if (named) return fileFilter(named);
-  // Session-shaped and neither an open key nor an open name. It is never forgiven onto the only
-  // open file below: that file is another one, with mappings of its own.
-  if (isSessionKey(explicit)) {
-    return departed.has(explicit) ? { goneSession: explicit } : { unknownSession: explicit };
-  }
+  // Session-shaped, not a recorded departure, and neither an open key nor an open name. It is
+  // never forgiven onto the only open file below: that file is another one.
+  if (isSessionKey(explicit)) return { unknownSession: explicit };
   if (FIGMA_KEY.test(explicit)) return { key: explicit };
   if (files.length === 1) return fileFilter(files[0]);
   return { unmatched: true };

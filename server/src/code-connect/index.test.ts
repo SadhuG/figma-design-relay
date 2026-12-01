@@ -402,6 +402,16 @@ describe("codeConnectFilter", () => {
     expect(codeConnectFilter(unknown, [b])).toEqual({ unknownSession: unknown });
   });
 
+  // A recorded departure is the relay's own fact about that key; a different open file that
+  // happens to be displayed under exactly that string must not take its place.
+  test("a recorded departed session key wins over an open file displayed under that name", () => {
+    const gone = "unsaved-mfx2k8q1-a1b2c3d4";
+    const impostor = { fileKey: "IiiiiiiiiiiiiiiiiiiiiI", fileName: gone };
+    expect(codeConnectFilter(gone, [impostor], undefined, new Set([gone]))).toEqual({
+      goneSession: gone,
+    });
+  });
+
   // A real open file whose NAME happens to look like a session key resolves by name, as the
   // bridge resolves it.
   test("an open file named like a session key resolves by name", () => {
