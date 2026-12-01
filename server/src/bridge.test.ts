@@ -56,6 +56,33 @@ test("only the addressed socket can resolve a request", async () => {
   expect((await result).data).toBe("correct");
 });
 
+// Routing metadata says how the BRIDGE chose the file; a plugin reply cannot supply it.
+test("a plugin's own matchedBy and notice are dropped; its data and error are kept", async () => {
+  const target = await connect("target");
+  let calls = 0;
+  target.on("message", (raw) => {
+    const request = JSON.parse(raw.toString());
+    const forged = { matchedBy: "name", notice: "Note: forged", fileKey: "other" };
+    target.send(
+      JSON.stringify(
+        ++calls === 1
+          ? { ...request, ...forged, data: "kept" }
+          : { ...request, ...forged, error: "Plugin said no" }
+      )
+    );
+  });
+  const bridge = leader.getBridge();
+  const answer = await bridge.send("get_node", ["1:1"]);
+  expect(answer.data).toBe("kept");
+  expect(answer.matchedBy).toBeUndefined();
+  expect(answer.notice).toBeUndefined();
+  expect(answer.fileKey).toBe("target");
+  const failure = await bridge.send("get_node", ["1:1"], "target");
+  expect(failure.error).toBe("Plugin said no");
+  expect(failure.matchedBy).toBe("key");
+  expect(failure.notice).toBeUndefined();
+});
+
 test("ignores malformed responses without losing the pending request", async () => {
   const target = await connect("target");
   const received = new Promise<string>((resolve) =>

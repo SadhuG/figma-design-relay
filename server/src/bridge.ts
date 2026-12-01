@@ -564,8 +564,17 @@ export class Bridge {
         finish(plugin.error);
         // Named by the bridge, not the plugin: the file this request was actually sent to, and
         // how the request's fileKey found it.
+        // Routing metadata comes only from the bridge's own decision: a plugin reply's notice or
+        // matchedBy is dropped, never passed on. Its data and error are kept.
+        const {
+          notice: _pluginNotice,
+          matchedBy: _pluginMatchedBy,
+          ...fromPlugin
+        } = plugin as BridgeResponse & Record<string, unknown>;
         const resp: BridgeResponse = {
-          ...plugin,
+          ...fromPlugin,
+          type: plugin.type,
+          requestId: plugin.requestId,
           fileKey: entry.fileKey,
           fileName: entry.fileName,
           ...(matchedBy ? { matchedBy } : {}),
