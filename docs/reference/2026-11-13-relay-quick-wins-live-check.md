@@ -262,3 +262,16 @@ The changed paths after CodeRabbit's review of PR #34 and GPT-6.2-Sol round 16 w
   - **Stray layers:** no stray `photo` rectangle on the page. PASS.
   - **Not tested live:** a deadline expiry needs 150 s of failing uploads. It is covered by the simulated-clock tests.
 - **Cleanup:** every `r1-live` layer was removed from DS.
+
+## Recheck of the import deadline audit at c669c78, 2026-12-02
+
+- **Candidate:** `feat/relay-quick-wins` at `c669c78` (`1e1e6c2` races every Figma wait in an HTML
+  import against its deadline; text resolves its font before the node exists). Plugin `code.js`
+  SHA-256 `5e181460…`. Same setup; the Dev plugin was relaunched in DS by a GPT-6.2-Sol
+  computer-use agent (key `unsaved-mx5b5om9-amsfv770`).
+- **`list_files`:** 0.12.0, `dev:quick-wins:1996`. PASS.
+- **HTML import with an image and a text layer:** 4 of 4 layers imported. The `photo` holds an
+  `IMAGE` fill with a hash; the text layer reads "Relay quick wins" at 18 px in Inter (the
+  fixture's string `fontWeight: "600"` maps to Regular, as on `origin/dev`: the weight mapping
+  expects a number). No stray layer on the page; `save_screenshots` wrote the frame. PASS.
+- **Cleanup:** every `r1-live` layer was removed from DS.
