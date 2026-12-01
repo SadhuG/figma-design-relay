@@ -846,9 +846,11 @@ docs/README.md"
                 ></strong
               >
               For eligible <strong>reads</strong> only, an unknown or stale key, or a file's name,
-              falls back to the one file whose name matches or to the only connected file, and the
-              reply notes it. Edits need the exact key of a file connected now and never fall back.
-              A blank key is refused. Never guess between two.
+              falls back to the one file whose name matches (exactly as displayed first, then
+              trimmed and any case) or to the only connected file, and the reply notes it. A
+              supplied key that is not exactly a connected file's key is never forgiven for an edit.
+              An omitted key still uses the only connected file for any call, edits included. A
+              blank key is refused. Never guess between two.
             </li>
             <li>
               <strong
@@ -956,11 +958,12 @@ docs/README.md"
             </header>
             <p>
               The fallback (a name match or the only connected file, with a notice) applies to the
-              read allowlist in <code>server/src/reads.ts</code> only. Every other request needs the
-              exact key of a file connected now, or no key with one file open; any other key, and a
-              blank key, is refused with the connected files listed. The review rounds after this
-              task added that limit; the tests below cover reads, and
-              <code>bridge.test.ts</code> covers the refusals.
+              read allowlist in <code>server/src/reads.ts</code> only. Every other request with a
+              supplied key needs the exact key of a file connected now; any other key, and a blank
+              key, is refused with the connected files listed. An omitted key is not a wrong key:
+              with one file open, any request uses it. The review rounds after this task added that
+              limit; the tests below cover reads, and <code>bridge.test.ts</code> covers the
+              refusals.
             </p>
             <h4 class="lab">Files</h4>
             <ul>

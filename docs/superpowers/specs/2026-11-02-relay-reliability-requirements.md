@@ -445,15 +445,18 @@ Release 1 · Must · Backlog A5 · both
 **Requirement.** The fallback is for **reads only**. When a read names a `fileKey` the relay
 doesn't know (unknown or stale, or a file's name):
 
-- if the value matches one connected file's name (trimmed, case-insensitive), use that file and
-  add a note to the result naming the file used;
+- if the value matches one connected file's name, use that file and add a note to the result
+  naming the file used. A file whose name matches exactly as displayed is preferred; otherwise
+  names compare trimmed and case-insensitive, and two files that still tie match nothing;
 - else, if exactly one file is connected, use it, with the note;
 - else, keep today's error listing connected files (`bridge.ts`).
 
-Edits, and anything else that changes the file or the editor, need the exact `fileKey` of a
-file connected now and never fall back: any other key is refused with the connected files
-listed. A blank `fileKey` is refused for every call. The relay must never pick a file when two
-or more could match.
+A **supplied** `fileKey` that is not exactly a connected file's key is never forgiven for an
+edit, or anything else that changes the file or the editor: it is refused with the connected
+files listed. An **omitted** `fileKey` is not a wrong key: with exactly one file connected, any
+call, edits included, uses that file (unless the call asks for exact routing). A blank
+`fileKey` is refused for every call. The relay must never pick a file when two or more could
+match.
 
 **Acceptance.** Unit tests for each branch, on the leader and through a follower.
 
