@@ -209,15 +209,53 @@ export function findFreeSpace(
     const ys = [...new Set([bounds.y, ...occupied.map((o) => o.y + o.height + g)])]
       .filter((y) => y >= bounds.y - EPSILON && y + height <= bottom + EPSILON)
       .sort((a, b) => a - b);
+    // A sweep line moving down: layers join the band once their top is above the box's bottom
+    // (gap included) and leave once their bottom (gap included) is above the box's top. Each is
+    // sorted once; the band's blocked x-intervals stay sorted as layers join and leave.
+    type Blocked = { from: number; to: number };
+    const intervals: Blocked[] = occupied.map((o) => ({
+      from: o.x - g - width,
+      to: o.x + o.width + g,
+    }));
+    const byTop = occupied.map((_, i) => i).sort((a, b) => occupied[a].y - occupied[b].y);
+    const bottomOf = (i: number) => occupied[i].y + occupied[i].height + g;
+    const byBottom = occupied.map((_, i) => i).sort((a, b) => bottomOf(a) - bottomOf(b));
+    const band: Blocked[] = [];
+    /** The first place in `band` whose `from` is at or past `from`. */
+    const placeOf = (from: number): number => {
+      let lo = 0;
+      let hi = band.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (band[mid].from < from) lo = mid + 1;
+        else hi = mid;
+      }
+      return lo;
+    };
+    const joined = new Uint8Array(occupied.length);
+    let nextTop = 0;
+    let nextBottom = 0;
     for (const y of ys) {
-      // The x a box may not start in, for each layer in this band: an open interval.
-      const blocked = occupied
-        .filter((o) => y < o.y + o.height + g - EPSILON && y + height + g > o.y + EPSILON)
-        .map((o) => ({ from: o.x - g - width, to: o.x + o.width + g }))
-        .sort((a, b) => a.from - b.from);
+      while (nextTop < byTop.length && occupied[byTop[nextTop]].y < y + height + g - EPSILON) {
+        const i = byTop[nextTop++];
+        band.splice(placeOf(intervals[i].from), 0, intervals[i]);
+        joined[i] = 1;
+      }
+      while (nextBottom < byBottom.length && bottomOf(byBottom[nextBottom]) - EPSILON <= y) {
+        const i = byBottom[nextBottom++];
+        if (!joined[i]) continue;
+        joined[i] = 0;
+        for (let at = placeOf(intervals[i].from); at < band.length; at++) {
+          if (band[at] === intervals[i]) {
+            band.splice(at, 1);
+            break;
+          }
+        }
+      }
+      // The leftmost x in no open interval of the band; past the right edge, this row is full.
       let x = bounds.x;
-      for (const { from, to } of blocked) {
-        if (from >= x - EPSILON) break;
+      for (const { from, to } of band) {
+        if (from >= x - EPSILON || x + width > right + EPSILON) break;
         if (to > x) x = to;
       }
       if (x + width <= right + EPSILON && clear(x, y, g)) return { x, y };

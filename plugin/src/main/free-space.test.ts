@@ -95,6 +95,41 @@ describe("findFreeSpace in a crowded section", () => {
     expect(performance.now() - started).toBeLessThan(1500);
   });
 
+  test("10,000 staggered, overlapping layers filling a section answer in well under a second", () => {
+    // Rows of 50 overlapping 250×300 layers, each a little lower than the last, so every layer
+    // has its own bottom edge (10,000 rows for the sweep) and no box fits anywhere.
+    const layers = Array.from({ length: 10_000 }, (_, i) =>
+      rect((i % 50) * 200, Math.floor(i / 50) * 50 + (i % 50) * 0.5, 250, 300)
+    );
+    const bounds = rect(0, 0, 10_000, 10_000);
+    const started = performance.now();
+    const placed = findFreeSpace(layers, { width: 100, height: 100 }, { bounds });
+    const took = performance.now() - started;
+    expect(placed.fitsInBounds).toBe(false);
+    expect(took).toBeLessThan(1000);
+  });
+
+  test("the sweep still finds the one hole left in a dense section", () => {
+    // The same rows with a 400×400 hole cut out near the bottom right.
+    const hole = rect(9200, 9200, 400, 400);
+    const overlaps = (a: Rect, b: Rect) =>
+      a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y;
+    const layers = Array.from({ length: 10_000 }, (_, i) =>
+      rect((i % 50) * 200, Math.floor(i / 50) * 50 + (i % 50) * 0.5, 250, 300)
+    ).filter((layer) => !overlaps(layer, hole));
+    const started = performance.now();
+    const placed = findFreeSpace(
+      layers,
+      { width: 100, height: 100 },
+      {
+        bounds: rect(0, 0, 10_000, 10_000),
+      }
+    );
+    expect(performance.now() - started).toBeLessThan(1000);
+    expect(placed.fitsInBounds).toBe(true);
+    for (const layer of layers) expect(tooClose(placed, layer, 0)).toBe(false);
+  });
+
   test("a section with no room at any gap still says so", () => {
     const placed = findFreeSpace(
       [rect(0, 0, 8, 8)],
