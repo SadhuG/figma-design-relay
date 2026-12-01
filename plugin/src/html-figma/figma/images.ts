@@ -24,6 +24,10 @@ export const HTML_IMPORT_RETRY_BUDGET_MS = 20_000;
  * The clock starts when the plugin receives the request, so the relay's timer has already run
  * for the request's trip from the relay to the plugin. On localhost that takes milliseconds; the
  * 30 s margin under 180 s covers it, the in-flight Figma call and the reply's trip back.
+ *
+ * The invariant: no new Figma work STARTS after the deadline; a synchronous step already started
+ * (a create with its own setup and append, no await) finishes atomically, so nothing is
+ * orphaned on the page; the call answers before `REQUEST_TIMEOUT_MS`.
  */
 export const HTML_IMPORT_DEADLINE_MS = 150_000;
 
@@ -36,7 +40,11 @@ export interface RetryTally {
   attempts?: number;
   /** The import's shared retry wait, spent across all its layers. */
   budget?: RetryBudget;
-  /** True once the budget could not afford a retry, so later uploads were not retried. */
+  /**
+   * True once some retry was skipped because its wait did not fit in what was left of the
+   * budget. Not every later retry: a shorter wait may still fit. (A wait that would end past the
+   * deadline is skipped too; that is `retrySkippedForTime`.)
+   */
   budgetSpent?: boolean;
   /** The import's wall-clock deadline: after it, no upload starts and no node is created. */
   deadline?: Deadline;
@@ -90,6 +98,8 @@ export function checkDeadline(tally?: RetryTally): void {
  * rejects at once with `ImportDeadlineError` and the Figma promise is abandoned: whatever it
  * settles with later is discarded, never used to change the canvas, so the call can answer by
  * the deadline instead of waiting on Figma. Without a deadline, the promise is returned as is.
+ * (No new Figma work starts after the deadline; a synchronous step already started finishes
+ * atomically, so nothing is orphaned; the call answers before `REQUEST_TIMEOUT_MS`.)
  */
 export function raceDeadline<T>(promise: Promise<T>, tally?: RetryTally): Promise<T> {
   const deadline = tally?.deadline;
@@ -109,6 +119,42 @@ export function raceDeadline<T>(promise: Promise<T>, tally?: RetryTally): Promis
     }, remaining);
   });
   return Promise.race([promise, expiry]).finally(() => clearTimeout(timer));
+}
+
+/** The node an import's parent may be: something that can hold children, possibly a page. */
+export interface ImportParent {
+  type: string;
+  appendChild(child: never): void;
+  loadAsync?: () => Promise<void>;
+}
+
+/**
+ * Finds an import's parent under its deadline. The node lookup and, for a page, the page load
+ * (`documentAccess: "dynamic-page"` keeps a page's children out of reach until it is loaded)
+ * are raced separately, and the load is never started once the deadline has passed: a page that
+ * arrives late is not loaded after the import has answered.
+ * @param parentId - The parent's node id.
+ * @param lookups - Figma's node lookup and the check that a node can hold children.
+ * @param tally - The import's tally, carrying its deadline.
+ * @throws When the parent cannot hold children, or the deadline passed.
+ */
+export async function findImportParent<P extends ImportParent>(
+  parentId: string,
+  lookups: {
+    getNodeByIdAsync: (id: string) => Promise<unknown>;
+    supportsChildren: (node: never) => boolean;
+  },
+  tally: RetryTally
+): Promise<P> {
+  const parent = (await raceDeadline(lookups.getNodeByIdAsync(parentId), tally)) as P | null;
+  if (!parent || parent.type === "DOCUMENT" || !lookups.supportsChildren(parent as never)) {
+    throw new Error(`Parent does not support children: ${parentId}`);
+  }
+  if (parent.type === "PAGE" && parent.loadAsync) {
+    checkDeadline(tally);
+    await raceDeadline(parent.loadAsync(), tally);
+  }
+  return parent;
 }
 
 /**
@@ -245,7 +291,7 @@ export function partialImportWarning(
       `${expected - failed} of ${expected} layers created; re-run on a smaller fragment.`
     : tally.retrySkippedForTime
       ? ` Some uploads were not retried because a retry would have run past the ` +
-        `${HTML_IMPORT_DEADLINE_MS / 1000} s import deadline; the layers after them still rendered.`
+        `${HTML_IMPORT_DEADLINE_MS / 1000} s import deadline.`
       : "";
   return (
     `Partial import: ${failed} of ${expected} layers failed to render (see the plugin console ` +

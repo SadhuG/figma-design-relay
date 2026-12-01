@@ -4,6 +4,7 @@ import {
   HTML_IMPORT_RETRY_BUDGET_MS,
   newImportTally,
   partialImportWarning,
+  findImportParent,
   placeImportWrapper,
   processImages,
   raceDeadline,
@@ -254,7 +255,12 @@ test("the partial-import warning quotes the most attempts as 'up to'", () => {
   expect(warning).toContain("2 of 9 layers failed to render");
   expect(warning).toContain("2 image uploads failed after up to 3 attempts");
   expect(warning).not.toContain("attempts each");
-  expect(warning).toContain("not retried because a retry would have run past");
+  // It does not claim later layers rendered: the skip may have been on the last layer, or a
+  // later one may have failed on its own.
+  expect(warning).toContain(
+    "Some uploads were not retried because a retry would have run past the 150 s import deadline."
+  );
+  expect(warning).not.toContain("still rendered");
   expect(warning).not.toContain("Stopped at");
   expect(warning).toContain("Delete node 1:5 and retry");
 });
@@ -366,4 +372,64 @@ test("a retry skipped for lack of time is told apart from a stop at the deadline
   const warning = partialImportWarning(1, 3, "1:5", tally);
   expect(warning).not.toContain("Stopped at");
   expect(warning).toContain("not retried because a retry would have run past");
+});
+
+// Item 1: the node lookup and the page load are raced separately, and a page that arrives after
+// the deadline is never loaded: the import has already answered.
+const page = (loads: { count: number }) => ({
+  type: "PAGE",
+  appendChild() {},
+  loadAsync: async () => {
+    loads.count += 1;
+  },
+});
+
+test("a parent page that arrives after the deadline is never loaded", async () => {
+  const loads = { count: 0 };
+  const lookups = {
+    getNodeByIdAsync: () => settlesAfter(80, page(loads)),
+    supportsChildren: () => true,
+  };
+  await expect(findImportParent("0:1", lookups, tallyEndingIn(30))).rejects.toThrow(
+    "import deadline"
+  );
+  await pause(150);
+  expect(loads.count).toBe(0);
+});
+
+test("a page found just as the deadline passes is not loaded", async () => {
+  let clock = 0;
+  const loads = { count: 0 };
+  const tally = newImportTally(() => clock);
+  const lookups = {
+    getNodeByIdAsync: async () => {
+      clock = HTML_IMPORT_DEADLINE_MS + 1;
+      return page(loads);
+    },
+    supportsChildren: () => true,
+  };
+  await expect(findImportParent("0:1", lookups, tally)).rejects.toThrow("import deadline");
+  expect(loads.count).toBe(0);
+});
+
+test("a parent page found in time is loaded and returned", async () => {
+  const loads = { count: 0 };
+  const parent = page(loads);
+  const found = await findImportParent(
+    "0:1",
+    { getNodeByIdAsync: async () => parent, supportsChildren: () => true },
+    tallyEndingIn(1000)
+  );
+  expect(found).toBe(parent);
+  expect(loads.count).toBe(1);
+});
+
+test("a parent that cannot hold children is refused", async () => {
+  await expect(
+    findImportParent(
+      "0:2",
+      { getNodeByIdAsync: async () => ({ type: "TEXT" }), supportsChildren: () => false },
+      tallyEndingIn(1000)
+    )
+  ).rejects.toThrow("Parent does not support children: 0:2");
 });

@@ -3,9 +3,11 @@ import { CHECKPOINTS_PER_NODE, serializeNode, type SerializeOptions } from "./se
 import { countNodes, progressReporter, type Countable } from "./read-progress";
 import { addLayersToFrame } from "../html-figma/figma";
 import {
+  findImportParent,
   newImportTally,
   partialImportWarning,
   placeImportWrapper,
+  type ImportParent,
   type RetryTally,
 } from "../html-figma/figma/images";
 import { runScript } from "./script-runner";
@@ -1732,9 +1734,18 @@ const handleRequest = async (request: ServerRequest): Promise<PluginResponse> =>
         // wrapper is created only if the deadline has not passed meanwhile.
         const wrapper = await placeImportWrapper(
           tally,
+          // The node lookup and a page's load are each raced against the deadline, and a page
+          // found late is never loaded (findImportParent).
           async () =>
             typeof params.parentId === "string"
-              ? await getParentNodeById(params.parentId)
+              ? await findImportParent<BaseNode & ChildrenMixin & ImportParent>(
+                  params.parentId,
+                  {
+                    getNodeByIdAsync: (id) => figma.getNodeByIdAsync(id),
+                    supportsChildren: (node: BaseNode) => supportsChildren(node),
+                  },
+                  tally
+                )
               : undefined,
           () => {
             const frame = figma.createFrame();

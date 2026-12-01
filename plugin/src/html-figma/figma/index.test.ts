@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { addLayersToFrame } from "./index";
-import { HTML_IMPORT_DEADLINE_MS, newImportTally } from "./images";
+import { HTML_IMPORT_DEADLINE_MS, newImportTally, partialImportWarning } from "./images";
 
 const previousFigma = globalThis.figma;
 afterEach(() => {
@@ -68,6 +68,44 @@ test("slow uploads that cross the deadline: nothing is created after it", async 
   expect(processed).toBe(3);
   expect(created.every((at) => at <= 25_000)).toBe(true);
   expect(tally.stoppedAtDeadline).toBe(true);
+});
+
+// The invariant: no new Figma work STARTS after the deadline, but a synchronous step already
+// started finishes atomically, so nothing is orphaned. A create that straddles the deadline is
+// appended and counted; the next layer sees the deadline and is skipped, with the stop warning.
+test("a create that straddles the deadline is finished; the next layer is skipped", async () => {
+  let clock = 0;
+  const appended: unknown[] = [];
+  let rectangles = 0;
+  globalThis.figma = {
+    createFrame: () => ({ ...node(), appendChild: (child: unknown) => appended.push(child) }),
+    // Starts before the deadline and returns just after it.
+    createRectangle: () => {
+      rectangles += 1;
+      clock = 25_001;
+      return node();
+    },
+  } as any;
+  const rect = (i: number) => ({ type: "RECTANGLE", x: i, y: 0, width: 10, height: 10 });
+  const root = { type: "FRAME", x: 0, y: 0, width: 100, height: 100, children: [rect(1), rect(2)] };
+  const tally = newImportTally(() => clock);
+  tally.deadline!.at = 25_000;
+  let processed = 0;
+  await addLayersToFrame(
+    [root as any],
+    { appendChild() {} } as any,
+    () => {
+      processed += 1;
+    },
+    tally
+  );
+  expect(rectangles).toBe(1);
+  expect(appended).toHaveLength(1);
+  expect(processed).toBe(2);
+  expect(tally.stoppedAtDeadline).toBe(true);
+  expect(partialImportWarning(1, 3, "1:5", tally)).toContain(
+    "Stopped at the 150 s import deadline: 2 of 3 layers created"
+  );
 });
 
 // The import answers by its deadline even while a Figma call never answers at all.
