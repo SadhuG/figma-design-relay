@@ -299,3 +299,13 @@ The changed paths after CodeRabbit's review of PR #34 and GPT-6.2-Sol round 16 w
 - **Code Connect, session-shaped key never seen:** `filter.status: "unknown-session"`, with `unmapped: []`. PASS.
 - **Wrong key, edit:** `create_frame` was refused with the reads-only explanation. PASS.
 - **Cleanup:** no `r1-live` layer remains in DS.
+
+## Recheck after review round 20 at 10f14bd, 2026-12-02
+
+- **Candidate:** `feat/relay-quick-wins` at `10f14bd`. It adds `2680fe9` (every recorded departed key wins over a same-named open file) and `620fa5e` (a comment-only change in the plugin).
+- **Build:** the plugin build is byte-identical to the one checked at `8f6df13` (`code.js` SHA-256 `8ad8e254…`). The server was rebuilt.
+- **Setup:** the rebuild closed the Dev plugin in DS. A GPT-6.2-Sol computer-use agent relaunched it, as `unsaved-mx5bx0sh-nafr4es8`. The leader on 1996 kept running and had recorded the previous session `unsaved-mx5bpxqy-k1xcrwfn` departing.
+- **Code Connect, session-shaped key never seen:** `unknown-session`. PASS.
+- **Code Connect, file name "DS":** `needs-url-key`, reaching the connected DS. PASS.
+- **Code Connect, departed session key:** `needs-url-key`, with "…is a session key of a file that is no longer connected…". PASS.
+- **Not reproducible live:** the departed real-key case, where an open file is displayed under a closed file's Figma key, can't be set up live. This plugin never learns a real file key, because `figma.fileKey` is private-plugin only. The unit and tool tests cover it.
