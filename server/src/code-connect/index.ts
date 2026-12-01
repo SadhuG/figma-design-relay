@@ -246,9 +246,9 @@ const fileFilter = (file: ConnectedFile): CodeConnectFilter => {
  * Resolves a local lookup's `fileKey` filter (`get_code_connect_map`), in this order:
  * 1. a key the workspace's own mappings use, however short;
  * 2. the key of a connected file, exactly;
- * 3. a session key (`isSessionKey`) the bridge saw disconnect (the record it refuses with):
- *    `goneSession`, before any name, so a different open file displayed under that exact string
- *    never takes its place;
+ * 3. any key the bridge saw disconnect (the record it refuses with), before any name, so a
+ *    different open file displayed under that exact string never takes its place: a session key
+ *    (`isSessionKey`) is `goneSession`; a real key scopes to its own mappings;
  * 4. the name of one connected file, by the bridge's precedence (`matchFileName`: exactly as
  *    displayed first, then trimmed and in any case; a tie matches nothing), before any guess
  *    from the key's shape: a long one-word name such as `MarketingDesignSystem` looks like a
@@ -283,9 +283,13 @@ export const codeConnectFilter = (
   }
   const connected = files.find((file) => file.fileKey === explicit);
   if (connected) return fileFilter(connected);
-  // A session key the relay recorded disconnecting is its own fact about that key, so it comes
-  // before any name: a different open file displayed under that exact string is not that file.
-  if (isSessionKey(explicit) && departed.has(explicit)) return { goneSession: explicit };
+  // A key the relay recorded disconnecting is its own fact about that key, so it comes before
+  // any name: a different open file displayed under that exact string is not that file. A
+  // session key cannot scope a lookup (ask for the URL key); a real key scopes to its own
+  // mappings, which may be none.
+  if (departed.has(explicit)) {
+    return isSessionKey(explicit) ? { goneSession: explicit } : { key: explicit };
+  }
   // The bridge's own name precedence (matchFileName), so a read and a mapping lookup agree on
   // which file a name means; two files that tie match nothing.
   const named = matchFileName(files, explicit);

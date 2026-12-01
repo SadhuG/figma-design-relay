@@ -162,6 +162,23 @@ describe("get_code_connect_map with a filter that matches no file", () => {
     expect(text(result)).toContain("list_files");
   });
 
+  // File A (no mappings) closed; B, still open with mappings, is displayed under A's real key.
+  // A's key must never bring back B's mappings.
+  for (const nodeIds of [undefined, ["1:2"]]) {
+    test(`a departed real key never returns a same-named open file's mappings (${nodeIds ? "with" : "without"} nodeIds)`, async () => {
+      const aKey = "AaaaClosedAaaaClosedA1";
+      const result = await tool(
+        "get_code_connect_map",
+        [{ fileKey: KEY_B, fileName: aKey }],
+        undefined,
+        [aKey]
+      )({ fileKey: aKey, ...(nodeIds ? { nodeIds } : {}) });
+      expect(text(result)).not.toContain("AppButton");
+      expect(text(result)).not.toContain("WebButton");
+      expect(JSON.parse(result.content[0].text).mappings).toEqual([]);
+    });
+  }
+
   test("an open file named like a session key is looked up by name", async () => {
     const result = await tool("get_code_connect_map", [
       { fileKey: KEY_B, fileName: "unsaved-template-v2" },

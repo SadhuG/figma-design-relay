@@ -412,6 +412,14 @@ describe("codeConnectFilter", () => {
     });
   });
 
+  // The same for a REAL key: file A closed, and B, still open, is displayed under A's key. A's
+  // key scopes the lookup to A's own mappings, never B's.
+  test("a recorded departed real key is scoped to itself, not a same-named open file", () => {
+    const aKey = "AaaaClosedAaaaClosedA1";
+    const b = { fileKey: "BbbbOpenBbbbOpenBbbb1", fileName: aKey };
+    expect(codeConnectFilter(aKey, [b], undefined, new Set([aKey]))).toEqual({ key: aKey });
+  });
+
   // A real open file whose NAME happens to look like a session key resolves by name, as the
   // bridge resolves it.
   test("an open file named like a session key resolves by name", () => {
