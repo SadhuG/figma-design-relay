@@ -42,8 +42,10 @@ Every tip carries a mark:
   only open file: pass a `fileKey` that `list_files` shows right now, or leave `fileKey` out when
   one file is open. An empty `fileKey` (`""` or spaces) is refused, never read as left out. A
   wrong key is refused with the connected files listed. Two kinds of key are
-  never guessed at, even for a read. A `relay-…` key the relay has never seen names a document that is not open, so the
-  call is refused and lists the connected files. The key of a file that disconnected in the last
+  never guessed at, even for a read. A `relay-…` key the relay has never seen, or a second
+  window's `-w…` key it has never seen (say after a relay restart), names a document or window
+  that is not open, so the call is refused and lists the connected files. The key of a file that
+  disconnected in the last
   hour is answered only by that same key coming back: a document's own `relay-…` key, or a
   second window's `-w…` key, never stands in for the other, because a `-w…` key may belong to a
   copy of the file rather than another window of it; such a key is never rerouted, not even for
@@ -53,9 +55,11 @@ Every tip carries a mark:
   works again. Otherwise the call is refused, names the file to relaunch the plugin in and lists
   the connected files. Only a call's first request is ever routed this way: a tool that asks
   several times (assets and a screenshot after a tree, a batch of screenshots, a multi-file
-  search) sends the rest only to the file that answered first, and does not send them if it
-  closed or the first request never reached a file, so a call never mixes one file's answers
-  with another's. _fixed in this release_ for the `relay-…` rules.
+  search) sends the rest only to the file, and the plugin session in it, that answered first. It
+  does not send them if that file closed, a copy took its key, the first request never reached
+  a file, or an older relay did not say which file and session answered; the reply says why. A
+  call never mixes one file's answers with another's. _fixed in this release_ for the `relay-…`
+  rules.
 - **Use whichever Figma server is connected this session.** The upstream bridge and this relay
   expose most of the same tool names, but not all of them: the relay adds tools and options the
   upstream server lacks (for example `process_image`, which runs on the server without Figma, and
@@ -179,8 +183,8 @@ Every tip carries a mark:
   names it); and if none fits, no preview is attached and the reply says so. _fixed in v0.13.0_
 - **Confirm edits with `check_layout`, then take a screenshot.** `check_layout` reads the layout
   directly and reports clipped or overflowing text, overlaps, missing fonts and hard-coded
-  colours, which is faster than judging a picture. Screenshot only for how it looks.
-  _fixed in v0.13.0_
+  colours, which is faster than judging a picture. Checking one selected frame still counts the
+  clipping frames above it. Screenshot only for how it looks. _fixed in v0.13.0_
 - **Use `save_screenshots` for files.** It keeps full resolution and writes PNGs inside the
   working directory; read only the file you need. Pass `raw: true` to `get_screenshot` only for
   the old base64 JSON. _fixed in v0.12.0_

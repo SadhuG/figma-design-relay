@@ -68,7 +68,16 @@ daily friction.
 ### Fixed
 
 - A font family in the wrong case finds its real spelling instead of failing to load.
-- Code Connect refuses a relay-made file key and asks for the real one.
+- Code Connect refuses a relay-made file key and asks for the real one; a lookup scoped to a
+  file known only by its `relay-…` key asks for the URL key instead of listing every mapping.
+- A tool's later requests (a screenshot after a tree, a batch of screenshots, a multi-file
+  search) go only to the plugin session that answered the first; behind an older relay that
+  does not name it, they are not sent, and the reply says why. `add_code_connect_map` writes
+  only an answer that names its file and session, from exactly the `fileKey` given.
+- A second window's `…-w…` key is never rerouted to another file, even after a relay restart.
+- An image over 40 million pixels is refused from its header before anything decodes it;
+  `get_design_context` then keeps its tree and notes the screenshot was too large to shrink.
+- `check_layout` on a selected frame reports what a clipping frame above the selection cuts.
 
 ## [0.12.0] - 2026-11-20
 
