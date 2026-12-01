@@ -151,12 +151,14 @@ export class Bridge {
   /**
    * Each eviction from `firstSeen`: the key's first-connection place (`orig`) and when it was
    * evicted (`at`), in event order. A key evicted then reconnected looks new, so a same-named
-   * file first seen after an eviction of an older key may really be that old file. Bounded;
-   * `evictionsForgottenThrough` is the latest `at` dropped from the log, which is then treated
-   * as possibly relevant.
+   * file first seen after an eviction of an older key may really be that old file. Bounded:
+   * once records are dropped, nothing is known about them, so `evictionsForgottenFrom` keeps
+   * the EARLIEST dropped `at` (set once, never moved): every candidate first seen after it is
+   * treated as uncertain. Keeping the latest instead would let churn drop a newer record and
+   * clear a candidate an earlier dropped record still made uncertain.
    */
   private evictions: Array<{ orig: number; at: number }> = [];
-  private evictionsForgottenThrough = 0;
+  private evictionsForgottenFrom = 0;
 
   /**
    * @param activity - The call log the dashboard reads.
@@ -311,7 +313,8 @@ export class Bridge {
       this.firstSeen.delete(key);
       this.evictions.push({ orig, at: ++this.events });
       if (this.evictions.length > this.maxFirstSeen) {
-        this.evictionsForgottenThrough = this.evictions.shift()!.at;
+        const dropped = this.evictions.shift()!;
+        if (this.evictionsForgottenFrom === 0) this.evictionsForgottenFrom = dropped.at;
       }
     }
   }
@@ -322,7 +325,7 @@ export class Bridge {
    * was first seen, so the candidate may be that key reconnecting, not a relaunch.
    */
   private orderUncertain(departSeq: number, candidateSeq: number): boolean {
-    if (this.evictionsForgottenThrough > 0 && this.evictionsForgottenThrough < candidateSeq) {
+    if (this.evictionsForgottenFrom > 0 && this.evictionsForgottenFrom < candidateSeq) {
       return true;
     }
     return this.evictions.some((e) => e.orig < departSeq && e.at < candidateSeq);

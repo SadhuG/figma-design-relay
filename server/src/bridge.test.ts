@@ -1083,6 +1083,53 @@ test("after eviction, a departed key is not routed to a same-named file by relau
   }
 });
 
+// The eviction log is bounded. Records it drops under unrelated churn are unknown, so the
+// earliest dropped one bounds what is uncertain: a candidate first seen after it stays declined.
+for (const cap of [2, 1024]) {
+  test(`after the eviction log rolls over (cap ${cap}), the departed key is still refused`, async () => {
+    const bridge = new Bridge(undefined, cap);
+    const sent: string[] = [];
+    const open = (fileKey: string, fileName: string) => {
+      const ws = Object.assign(new EventEmitter(), {
+        readyState: 1,
+        ping() {},
+        terminate() {},
+        close() {},
+        send(data: string, cb?: (err?: Error) => void) {
+          sent.push(fileKey);
+          const request = JSON.parse(data);
+          cb?.();
+          ws.emit("message", Buffer.from(JSON.stringify({ ...request, data: "answered" })));
+        },
+      });
+      (bridge as any).handleConnection(ws, fileKey, fileName, "figma", false);
+      return ws;
+    };
+    const read = () => bridge.send("get_node", ["1:1"], "k-a").catch((e: Error) => e);
+    try {
+      const a = open("k-a", "Untitled");
+      const c = open("k-c", "Untitled");
+      a.emit("close");
+      c.emit("close");
+      for (let i = 0; i < cap; i++) open(`k-fill-${i}`, `Fill ${i}`);
+      open("k-c", "Untitled"); // C again, looking new
+      expect(await read()).toBeInstanceOf(Error);
+      // Unrelated churn: three files open and close over and over, each time evicted again,
+      // until every earlier record has left the log. Reusing three keys keeps k-a's departure
+      // remembered (the departure memory holds 64 files).
+      for (let i = 0; i < cap * 3 + 4; i++) {
+        open(`k-churn-${i % 3}`, `Churn ${i % 3}`).emit("close");
+      }
+      const err = await read();
+      expect(err).toBeInstanceOf(Error);
+      expect((err as Error).message).toContain('"Untitled" (fileKey: k-a) disconnected');
+      expect(sent).toEqual([]);
+    } finally {
+      bridge.close();
+    }
+  });
+}
+
 test("without eviction, a same-named file that opened after the departure is still a relaunch", async () => {
   const bridge = new Bridge(undefined, 8);
   const open = (fileKey: string, fileName: string) => {
