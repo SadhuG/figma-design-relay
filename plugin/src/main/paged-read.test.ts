@@ -16,6 +16,8 @@ beforeAll(() => {
 const { serializeNode, serializeShell } = await import("./serializer");
 const {
   CURSOR_STALE,
+  MAX_CURSOR_CHARS,
+  MAX_CURSOR_PATH,
   PAGE_CHANGED_DURING_READ,
   ReadVersions,
   READ_PAGE_CHARS,
@@ -371,15 +373,45 @@ describe("paged reads", () => {
       btoa("not json"),
       42,
       // Hostile: a path deeper than any tree, a string version, a negative depth, a huge text.
-      btoa(JSON.stringify({ rootId: "0:1", path: Array(257).fill(0), version: 1 })),
+      btoa(JSON.stringify({ rootId: "0:1", path: Array(MAX_CURSOR_PATH + 1).fill(0), version: 1 })),
       btoa(JSON.stringify({ rootId: "0:1", path: [1], version: "1001" })),
       btoa(JSON.stringify({ rootId: "0:1", path: [1], version: 1, depth: -1 })),
-      "A".repeat(10_000),
+      "A".repeat(MAX_CURSOR_CHARS + 4),
     ]) {
       await expect(openCursor("get_document", bad, env.cursors)).rejects.toThrow(
         /Cursor refused: .*omit it to read from the start/
       );
     }
+  });
+
+  test("a tree 300 levels deep pages to the end: every cursor the encoder hands out decodes", async () => {
+    // Each level holds a rectangle and the next level, so a part can stop far down the chain.
+    let chain: FakeNode = rect("9:leaf");
+    for (let level = 300; level > 0; level--) {
+      chain = frame(`5:${level}`, [rect(`6:${level}`), chain]);
+    }
+    const root = frame("0:1", [chain], "PAGE");
+    const env = setup(root);
+    const parts = await readAll(env, root, 6_000);
+    expect(parts.length).toBeGreaterThan(2);
+    // A cursor at least 270 levels deep came out and was accepted on the way back in.
+    const depths = parts
+      .filter((part) => part.cursor)
+      .map((part) => decodeCursor(part.cursor!).path.length);
+    expect(Math.max(...depths)).toBeGreaterThan(270);
+    const seen = new Set<string>();
+    const visit = (node: SerializedNode) => {
+      seen.add(node.id);
+      for (const child of node.children ?? []) visit(child as SerializedNode);
+    };
+    for (const part of parts) for (const item of part.nodes) visit(item.node as SerializedNode);
+    expect(seen.size).toBe(countAll(root));
+  });
+
+  test("a cursor deeper than any cursor can hold is refused with what to do, not handed out", () => {
+    expect(() =>
+      encodeCursor({ rootId: "0:1", path: Array(MAX_CURSOR_PATH + 1).fill(0), version: 1 })
+    ).toThrow(/nodeId/);
   });
 
   test("a cursor from the other tool is refused, naming the tool it belongs to", async () => {

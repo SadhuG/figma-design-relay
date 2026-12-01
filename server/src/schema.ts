@@ -93,10 +93,11 @@ const fileKeyField = z
   );
 
 /** A paged read's cursor (R-VIS-02): opaque to the server, checked by the plugin. */
+// Matches the plugin's MAX_CURSOR_CHARS (paged-read.ts): every cursor it hands out fits.
 const cursorField = z
   .string()
   .min(1)
-  .max(4096)
+  .max(16_384)
   .optional()
   .describe(
     "The cursor from a paged reply, unchanged, to read its next part. Omit to read from the start. A cursor is refused once the document has changed; then read again without it."

@@ -72,6 +72,16 @@ describe("validateRpc get_design_context", () => {
   });
 });
 
+describe("paged-read cursors", () => {
+  test("take any cursor the plugin can hand out (up to 16,384 characters), no longer", () => {
+    for (const tool of ["get_document", "get_design_context"] as const) {
+      const schema = toolInputSchemas[tool];
+      expect(schema.safeParse({ cursor: "A".repeat(16_384) }).success).toBe(true);
+      expect(schema.safeParse({ cursor: "A".repeat(16_385) }).success).toBe(false);
+    }
+  });
+});
+
 describe("validateRpc run_script", () => {
   test("accepts a script", () => {
     const result = validateRpc("run_script", undefined, { code: "return figma.root.name" });

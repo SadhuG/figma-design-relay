@@ -10,9 +10,17 @@ export const READ_PAGE_CHARS = 150_000;
 /** How many pages a session watches for changes at once; the least recently read stops first. */
 export const MAX_WATCHED_PAGES = 16;
 
-/** The longest cursor accepted: a real one is a few dozen characters per level of nesting. */
-const MAX_CURSOR_CHARS = 4096;
-const MAX_CURSOR_PATH = 256;
+/**
+ * The deepest a cursor reaches, in levels of nesting: the encoder never hands out a deeper one
+ * and the decoder accepts every one it could. Far deeper than design files nest (an HTML import
+ * stops at 500).
+ */
+export const MAX_CURSOR_PATH = 1024;
+/**
+ * The longest cursor text, which also bounds what the decoder will parse: room for a path of
+ * MAX_CURSOR_PATH six-digit indices, the root id and the rest, in base64.
+ */
+export const MAX_CURSOR_CHARS = 16_384;
 
 export const CURSOR_STALE =
   "Cursor refused: the document changed since this cursor; read again from the start.";
@@ -140,13 +148,23 @@ const fromBase64 = (text: string): string | null => {
   return out;
 };
 
-/** The opaque cursor text: base64 of the cursor's JSON, with any non-ASCII escaped first. */
+/**
+ * The opaque cursor text: base64 of the cursor's JSON, with any non-ASCII escaped first. A cursor
+ * the decoder would refuse (deeper than MAX_CURSOR_PATH, or longer than MAX_CURSOR_CHARS) is
+ * never handed out: the read stops with what to do instead.
+ */
 export function encodeCursor(cursor: ReadCursor): string {
   const json = JSON.stringify(cursor).replace(
     NON_ASCII,
     (ch) => `\\u${ch.charCodeAt(0).toString(16).padStart(4, "0")}`
   );
-  return toBase64(json);
+  const text = toBase64(json);
+  if (cursor.path.length > MAX_CURSOR_PATH || text.length > MAX_CURSOR_CHARS) {
+    throw new Error(
+      `This part of the read ends ${cursor.path.length} levels deep, past the ${MAX_CURSOR_PATH} a cursor can hold, so no cursor was handed out. Read the deep layers by their own id (nodeId), or pass a smaller depth.`
+    );
+  }
+  return text;
 }
 
 const isIndex = (value: unknown): value is number =>
