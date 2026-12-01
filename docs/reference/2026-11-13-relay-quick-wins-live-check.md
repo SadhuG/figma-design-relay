@@ -241,3 +241,24 @@ selected`, Relay `ws://localhost:1996`, Theme `Dark · Figma`, chip `Live on por
   refused with the reads-only explanation and the connected key. PASS.
 - **Cleanup:** the import frame was removed; no `r1-live` layer remains on DS's page.
 - Dev Mode stays under the user's exception (no Dev Mode seat).
+
+## Recheck after the PR #34 review fixes, 2026-12-02
+
+The changed paths after CodeRabbit's review of PR #34 and GPT-6.2-Sol round 16 were rechecked live. The setup was the same as the final recheck: leader on 127.0.0.1:1996 (`hold-leader.mjs`), scratch file DS, the Dev plugin relaunched by a GPT-6.2-Sol computer-use agent after each rebuild, and every call through `call.mjs` or `probe.mjs` as a follower.
+
+- **At `7fc81de`** (plugin `code.js` SHA-256 `c001cc8a…`), with DS as `unsaved-mx52ljxj-q8cscm7w`:
+  - `list_files` showed 0.12.0. PASS.
+  - **Name match with spaces:** `get_selection` with `fileKey: "  ds  "` answered from DS with the note "… used \"DS\" … because its name matches." PASS.
+  - **Wrong key, read:** answered with the only-file note. PASS.
+  - **Wrong key, edit:** `create_frame` was refused with the reads-only explanation. PASS.
+  - **Omitted key, edit:** `create_frame` without a key created its frame in DS, the only connected file. PASS.
+  - **`save_screenshots`:**
+    - With DS's key, it wrote the PNG. PASS.
+    - With a wrong key, it wrote the PNG and carried the only-file note. PASS.
+- **At `dfdf4f0`** (plugin `code.js` SHA-256 `7d68a2b2…`, the HTML import deadline starting when the request arrives), with DS as `unsaved-mx5aumov-ploxhx8o`:
+  - `list_files` showed 0.12.0. PASS.
+  - **HTML import on the page:** the tree with a PNG `intArr` fill imported 3 of 3 layers on the page. Its `photo` holds an `IMAGE` fill with a hash. PASS.
+  - **HTML import into a parent:** the same tree, with `parentId` set to the frame from the omitted-key case, imported 3 of 3 layers inside that frame, with an `IMAGE` fill. PASS.
+  - **Stray layers:** no stray `photo` rectangle on the page. PASS.
+  - **Not tested live:** a deadline expiry needs 150 s of failing uploads. It is covered by the simulated-clock tests.
+- **Cleanup:** every `r1-live` layer was removed from DS.
