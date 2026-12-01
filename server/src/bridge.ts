@@ -49,6 +49,8 @@ interface ConnectionEntry {
   /** Dialled with `relayStatus=1`: the plugin understands `relay-status` frames. */
   wantsStatus: boolean;
   connectedAt: number;
+  /** Its place in the bridge's event order (see `Bridge.events`). */
+  connectSeq: number;
   lastCallAt?: number;
 }
 
@@ -79,6 +81,11 @@ export interface DepartedFile {
   at: number;
   /** Its editor, when the plugin said; a relaunch must be in the same one. */
   editorType?: EditorType;
+  /**
+   * Its departure's place in the bridge's event order. Only a connection made after it can be
+   * the file relaunched: one that opened while this file was still open is a second file.
+   */
+  departSeq?: number;
 }
 
 export class DepartedFiles {
@@ -86,9 +93,15 @@ export class DepartedFiles {
 
   constructor(private now: () => number = Date.now) {}
 
-  remember(fileKey: string, fileName: string, connectedAt = 0, editorType?: EditorType): void {
+  remember(
+    fileKey: string,
+    fileName: string,
+    connectedAt = 0,
+    editorType?: EditorType,
+    departSeq?: number
+  ): void {
     this.files.delete(fileKey);
-    this.files.set(fileKey, { fileName, connectedAt, at: this.now(), editorType });
+    this.files.set(fileKey, { fileName, connectedAt, at: this.now(), editorType, departSeq });
     // A Map iterates in insertion order, so the first key is the oldest.
     while (this.files.size > MAX_DEPARTED) {
       this.files.delete(this.files.keys().next().value!);
@@ -121,6 +134,11 @@ export class Bridge {
   private pingTimer: ReturnType<typeof setInterval> | null = null;
   private followerCount = 0;
   private departed = new DepartedFiles();
+  /**
+   * Counts connects and departures in the order the bridge saw them. Clock times can tie or
+   * step backwards; this cannot, so it decides whether a file opened after another closed.
+   */
+  private events = 0;
 
   constructor(private activity: ActivityLog = new ActivityLog()) {
     this.wss = new WebSocketServer({ noServer: true });
@@ -197,6 +215,7 @@ export class Bridge {
       isAlive: true,
       wantsStatus,
       connectedAt: Date.now(),
+      connectSeq: ++this.events,
     });
     console.error(`Plugin connected: ${fileName} (${fileKey})`);
     if (wantsStatus) this.sendStatus(ws);
@@ -252,7 +271,13 @@ export class Bridge {
     const current = this.connections.get(fileKey);
     if (current?.ws !== ws) return false;
     this.connections.delete(fileKey);
-    this.departed.remember(fileKey, current.fileName, current.connectedAt, current.editorType);
+    this.departed.remember(
+      fileKey,
+      current.fileName,
+      current.connectedAt,
+      current.editorType,
+      ++this.events
+    );
     return true;
   }
 
@@ -319,15 +344,16 @@ export class Bridge {
         );
       }
       if (departed) {
-        // A relaunch connects after the file it replaces did, in the same editor; a same-named
-        // file that was already open then (two "Untitled" files), or in another editor, is a
-        // different file. Even a match is only assumed to be the same file, which is why only
-        // reads come this far.
+        // A relaunch connects after the file it replaces has gone, in the same editor; a
+        // same-named file that opened while it was still open (two "Untitled" files), or in
+        // another editor, is a different file. Even a match is only assumed to be the same
+        // file, which is why only reads come this far.
+        const departSeq = departed.departSeq ?? Number.POSITIVE_INFINITY;
         const relaunched = [...this.connections.values()].filter(
           (entry) =>
             entry.fileName === departed.fileName &&
             entry.editorType === departed.editorType &&
-            entry.connectedAt >= departed.connectedAt
+            entry.connectSeq > departSeq
         );
         const name = JSON.stringify(departed.fileName);
         if (relaunched.length === 1) {

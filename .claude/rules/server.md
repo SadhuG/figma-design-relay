@@ -57,7 +57,8 @@ Adding a tool? Use the `add-mcp-tool` skill — it is a checklist across both pa
   any other key is refused with the connected files listed. For a read, an unknown `fileKey`
   goes to the only connected file or the one whose name matches (`matchFile`), with a notice; the
   key of a file that disconnected (`DepartedFiles`: last 64, one hour) goes only to the one file
-  with the same name and editor connected since, with an "assumed to be the same file
+  with the same name and editor that connected after it left (by the bridge's event counter, not
+  the clock; one opened while it was still open never qualifies), with an "assumed to be the same file
   relaunched" notice. Tools that write workspace files from a plugin answer
   (`add_code_connect_map`) send with `exact`. Every bridge response carries the
   `fileKey`/`fileName` that answered, across `/rpc` too. **Only a tool's first request may be

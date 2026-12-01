@@ -833,7 +833,7 @@ describe("forgiving file lookup", () => {
   test("a same-named file that was already open is a different file, so it is refused", async () => {
     const other = await connectNamed("k-other", "Untitled");
     answerOnce(other, "wrong file");
-    // Connected strictly later, so the two connection times differ.
+    // Opened before k-first even connected, so long before it left.
     await new Promise((resolve) => setTimeout(resolve, 5));
     const first = await connectNamed("k-first", "Untitled");
     await disconnect(first, "k-first");
@@ -842,6 +842,24 @@ describe("forgiving file lookup", () => {
       .send("get_node", ["1:1"], "k-first")
       .catch((e: Error) => e);
     expect((err as Error).message).toContain('"Untitled" (fileKey: k-first) disconnected');
+  });
+
+  // A relaunch opens after the file it replaces has closed. A same-named file that opened
+  // while A was still open is a second file, whatever the clock says.
+  test("a file that opened while the departed one was still open is not its relaunch", async () => {
+    const a = await connectNamed("k-a", "Untitled", "figma");
+    const b = await connectNamed("k-b", "Untitled", "figma");
+    let received = false;
+    b.on("message", () => {
+      received = true;
+    });
+    await disconnect(a, "k-a");
+    const err = await leader
+      .getBridge()
+      .send("get_node", ["1:1"], "k-a")
+      .catch((e: Error) => e);
+    expect((err as Error).message).toContain('"Untitled" (fileKey: k-a) disconnected');
+    expect(received).toBe(false);
   });
 
   test("a reconnect under the same key forgets the disconnect", async () => {
