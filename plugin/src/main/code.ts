@@ -665,40 +665,44 @@ const withChangeRecord = async (
   } catch {
     tracker.addNote(NO_PAGE_FOLLOWING_NOTE);
   }
-  try {
-    await tracker.begin(figma.currentPage);
-    // Every page made current meanwhile has its baseline before the job starts counting.
-    await tracker.ready();
-  } catch {
-    stopFollowing();
-    return run();
-  }
-  // Released from the queue while the first snapshot was taken: the next job owns the file and
-  // its tracker now. Run without one; nothing this job could list can be told from the next's.
-  if (releasedJobs.isReleased(request.requestId)) {
-    stopFollowing();
-    return attachUnreliable(await run());
-  }
-  // The snapshot of a big page can take seconds: past the deadline now, the job never starts.
-  if (pastStart(request.requestId)) {
-    stopFollowing();
-    return preparedTooLate(request);
-  }
-  activeTracker = tracker;
-  let keepOnRelease = (): void => {};
   const letGo = (): void => {
     stopFollowing();
     // A hung job the queue moved on from may end while the next job's tracker is active.
     if (activeTracker === tracker) activeTracker = undefined;
   };
-  let response: PluginResponse;
-  try {
-    // Released from the queue while still running: the next job owns the file from then on.
-    keepOnRelease = releasedJobs.atRelease(request.requestId, letGo);
-    response = await run();
-  } finally {
+  // Released from the queue at any point from here (a cancelled job whose baseline hangs
+  // included): the next job owns the file from then on, so stop following its pages at once.
+  const keepOnRelease = releasedJobs.atRelease(request.requestId, letGo);
+  /** Stop following pages and drop the release hook: every way out of this function. */
+  const done = (): void => {
     keepOnRelease();
     letGo();
+  };
+  try {
+    await tracker.begin(figma.currentPage);
+    // Every page made current meanwhile has its baseline before the job starts counting.
+    await tracker.ready();
+  } catch {
+    done();
+    return run();
+  }
+  // Released from the queue while the first snapshot was taken: the next job owns the file and
+  // its tracker now. Run without one; nothing this job could list can be told from the next's.
+  if (releasedJobs.isReleased(request.requestId)) {
+    done();
+    return attachUnreliable(await run());
+  }
+  // The snapshot of a big page can take seconds: past the deadline now, the job never starts.
+  if (pastStart(request.requestId)) {
+    done();
+    return preparedTooLate(request);
+  }
+  activeTracker = tracker;
+  let response: PluginResponse;
+  try {
+    response = await run();
+  } finally {
+    done();
   }
   // Its after-snapshot would hold the next job's edits too: say so instead of listing ids.
   if (releasedJobs.isReleased(request.requestId)) return attachUnreliable(response);

@@ -2105,6 +2105,121 @@ test("a page made current during the opening snapshot is tracked, with its basel
   }
 });
 
+describe("a cancelled job released while its baseline hangs stops following pages", () => {
+  /**
+   * Page A (current) and page X, each with a snapshot the test can hold open; the queue's 10 s
+   * release timers are captured; page-switch listeners are recorded.
+   */
+  const setup = (holdA: boolean) => {
+    const realSetTimeout = globalThis.setTimeout;
+    const releases: Array<() => void> = [];
+    const spy = spyOn(globalThis, "setTimeout").mockImplementation(((
+      handler: () => void,
+      ms?: number,
+      ...rest: unknown[]
+    ) => {
+      if (ms === 10_000) {
+        releases.push(handler);
+        return 0 as unknown as ReturnType<typeof setTimeout>;
+      }
+      return (realSetTimeout as any)(handler, ms, ...rest);
+    }) as typeof setTimeout);
+    const listeners = new Set<() => void>();
+    const { on, off, currentPage } = api;
+    api.on = (type: string, cb: () => void) => {
+      if (type === "currentpagechange") listeners.add(cb);
+    };
+    api.off = (_type: string, cb: () => void) => listeners.delete(cb);
+    const heldA: Array<() => void> = [];
+    const heldX: Array<() => void> = [];
+    let loadsA = 0;
+    const pageA: any = {
+      id: "A:0",
+      type: "PAGE",
+      selection: [],
+      children: [],
+      loadAsync() {
+        loadsA += 1;
+        if (!holdA || loadsA > 1) return Promise.resolve();
+        return new Promise<void>((r) => heldA.push(r));
+      },
+    };
+    let loadsX = 0;
+    const pageX: any = {
+      id: "X:0",
+      type: "PAGE",
+      selection: [],
+      children: [],
+      loadAsync() {
+        loadsX += 1;
+        return new Promise<void>((r) => heldX.push(r));
+      },
+    };
+    api.currentPage = pageA;
+    return {
+      releases,
+      listeners,
+      pageA,
+      pageX,
+      loads: () => ({ a: loadsA, x: loadsX }),
+      openA: () => heldA.splice(0).forEach((open) => open()),
+      restore: () => {
+        for (const open of [...heldA, ...heldX]) open();
+        spy.mockRestore();
+        Object.assign(api, { on, off, currentPage });
+      },
+    };
+  };
+
+  /** Cancels `id`, fires its release, and checks its listener went and the next job runs. */
+  const releaseAndCheck = async (s: ReturnType<typeof setup>, id: string) => {
+    const own = [...s.listeners];
+    expect(own).toHaveLength(1);
+    await sendRequest("cancel_job", `${id}-cancel`, { jobId: id });
+    expect(s.releases).toHaveLength(1);
+    s.releases[0]();
+    // Released: its page listener is gone at once, while its baseline still hangs.
+    expect(s.listeners.has(own[0])).toBe(false);
+    // The next job starts and tracks on its own; the released job's listener stays gone.
+    api.currentPage = s.pageA;
+    await sendRequest("run_script", `${id}-next`, { code: "return 2;" });
+    const next = messages.find((m) => m.requestId === `${id}-next` && m.type === "run_script");
+    expect(next.data.value).toBe(2);
+    expect(s.listeners.has(own[0])).toBe(false);
+  };
+
+  test("while its opening baseline hangs", async () => {
+    const s = setup(true);
+    try {
+      messages.length = 0;
+      void sendRequest("run_script", "hang-open", { code: "return 1;" });
+      await waitUntil(() => s.loads().a === 1);
+      await releaseAndCheck(s, "hang-open");
+    } finally {
+      s.restore();
+    }
+  });
+
+  test("while a switched-to page's baseline hangs", async () => {
+    const s = setup(true);
+    try {
+      messages.length = 0;
+      void sendRequest("run_script", "hang-switch", { code: "return 1;" });
+      await waitUntil(() => s.loads().a === 1);
+      // The person switches to page X during the opening snapshot; X's baseline then hangs.
+      api.currentPage = s.pageX;
+      for (const cb of [...s.listeners]) cb();
+      await waitUntil(() => s.loads().x === 1);
+      // A's own baseline finishes; the job still waits for X's, which stays held.
+      s.openA();
+      await new Promise((r) => setTimeout(r, 5));
+      await releaseAndCheck(s, "hang-switch");
+    } finally {
+      s.restore();
+    }
+  });
+});
+
 test("a job released while taking its last snapshot reports unreliable changes", async () => {
   // Load 1: A's first snapshot; load 2: A's last, held; load 3 and 4: B's.
   const held = holdSnapshots([2]);
