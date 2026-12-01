@@ -437,12 +437,20 @@ const UNDELIVERED_MS = 300_000;
  */
 export class UndeliveredResponses {
   private items: Array<{ frame: string; at: number; requestId?: string }> = [];
-  /** Ids of the tracked jobs the plugin has reported running; only their answers are kept. */
+  /** Ids of the requests the relay marked tracked; only their answers are kept. */
   private tracked = new Set<string>();
 
-  /** The plugin's latest status: remember each running job's id. */
-  noteRunning(running: readonly RunningJob[]): void {
-    for (const job of running) this.tracked.add(job.requestId);
+  /**
+   * A request from the relay: remember its id if the relay marked it tracked (`startBy`, which
+   * only a relay with jobs sends). Only those are kept and replayed. A 0.13 relay keeps no jobs,
+   * and one restarted within the same second can reuse a request id, so a replayed answer could
+   * pass for a new call's result.
+   */
+  noteRequest(request: { requestId?: unknown; startBy?: unknown }): void {
+    if (typeof request.requestId !== "string") return;
+    if (typeof request.startBy === "number" && Number.isFinite(request.startBy)) {
+      this.tracked.add(request.requestId);
+    }
   }
 
   /**

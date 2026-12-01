@@ -273,20 +273,36 @@ describe("relayHelloFrame", () => {
 });
 
 describe("UndeliveredResponses", () => {
-  const job = (requestId: string) => ({ requestId, type: "run_script", startedAt: 0 });
+  /** A request as a relay with jobs sends a tracked one: it carries `startBy`. */
+  const tracked = (requestId: string) => ({ requestId, type: "run_script", startBy: 9e12 });
 
-  test("keeps only the answers of jobs the plugin reported running", () => {
+  test("keeps only the answers of requests the relay marked tracked (startBy)", () => {
     const kept = new UndeliveredResponses();
-    kept.noteRunning([job("tracked")]);
+    kept.noteRequest(tracked("tracked"));
+    kept.noteRequest({ requestId: "plain", type: "create_frame" });
     kept.keep("plain", "p", 0);
     kept.keep("tracked", "t", 1);
     expect(kept.take(2)).toEqual(["t"]);
   });
 
+  test("a 0.13 relay's run_script (no startBy) is never kept or replayed", () => {
+    // A 0.13 leader keeps no jobs, and one restarted within the same second can mint the same
+    // request id again: a replayed old answer would read as the new call's result.
+    const kept = new UndeliveredResponses();
+    kept.noteRequest({ requestId: "req-101010-1", type: "run_script" });
+    kept.keep("req-101010-1", "old answer", 0);
+    expect(kept.take(1)).toEqual([]);
+    // A startBy that is not a number is no mark either.
+    kept.noteRequest({ requestId: "req-2", type: "run_script", startBy: "soon" });
+    kept.keep("req-2", "x", 2);
+    expect(kept.take(3)).toEqual([]);
+  });
+
   test("a tracked answer stays kept after it was sent, until the relay says it settled", () => {
     // Kept before the send: a socket that died but still reads open swallows the frame.
     const kept = new UndeliveredResponses();
-    kept.noteRunning([job("a"), job("b")]);
+    kept.noteRequest(tracked("a"));
+    kept.noteRequest(tracked("b"));
     kept.keep("a", "answer-a", 0);
     kept.keep("b", "answer-b", 1);
     expect(kept.take(2)).toEqual(["answer-a", "answer-b"]);
@@ -301,7 +317,7 @@ describe("UndeliveredResponses", () => {
 
   test("untracked answers cannot push tracked ones out of the cap", () => {
     const kept = new UndeliveredResponses();
-    kept.noteRunning([job("t")]);
+    kept.noteRequest(tracked("t"));
     kept.keep("t", "tracked", 0);
     for (let i = 0; i < 30; i++) kept.keep(`u${i}`, `u${i}`, i);
     expect(kept.take(40)).toEqual(["tracked"]);

@@ -77,6 +77,8 @@ type ServerRequest = {
   params?: Record<string, unknown>;
   /** The calling MCP client's name, when the relay knows it. Display-only. */
   agent?: string;
+  /** Set by a relay with jobs on a tracked request: its answer may be kept and replayed. */
+  startBy?: number;
 };
 
 type PluginResponse = {
@@ -331,7 +333,6 @@ export default function App() {
         runningJobs.current = Array.isArray(msg.payload?.runningJobs)
           ? msg.payload.runningJobs
           : [];
-        undelivered.current.noteRunning(runningJobs.current);
         jobs.current.noteRunning(runningJobs.current);
         setStatus(msg.payload);
         return;
@@ -536,6 +537,8 @@ export default function App() {
         notices.current.requestStarted(payload.requestId, startedAt);
         progress.current.start(payload.requestId, startedAt);
         jobs.current.start(payload.requestId, payload.type, agent, startedAt);
+        // Only a request the relay marked tracked (startBy) has its answer kept for replay.
+        undelivered.current.noteRequest(payload);
         bumpActivity();
         parent.postMessage(
           {
