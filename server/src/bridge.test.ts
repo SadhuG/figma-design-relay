@@ -1225,6 +1225,35 @@ describe("DepartedFiles", () => {
   });
 });
 
+// Names are compared trimmed and in any case on BOTH sides, after an exact match on the name as
+// displayed; two files that still tie are ambiguous and match nothing.
+describe("matchFile name comparison", () => {
+  test("a connected name with stray spaces still matches", () => {
+    const files = [
+      { fileKey: "k1", fileName: "  Brand Kit " },
+      { fileKey: "k2", fileName: "Website" },
+    ];
+    expect(matchFile(files, "brand kit")).toMatchObject({ file: files[0], by: "name" });
+  });
+
+  test("an exact displayed name wins over a trimmed, case-folded tie", () => {
+    const files = [
+      { fileKey: "k1", fileName: "Draft" },
+      { fileKey: "k2", fileName: "draft " },
+    ];
+    expect(matchFile(files, "draft ")).toMatchObject({ file: files[1], by: "name" });
+    expect(matchFile(files, "Draft")).toMatchObject({ file: files[0], by: "name" });
+  });
+
+  test("a trimmed, case-folded tie with no exact match picks nothing", () => {
+    const files = [
+      { fileKey: "k1", fileName: "Draft" },
+      { fileKey: "k2", fileName: "draft " },
+    ];
+    expect(matchFile(files, "DRAFT")).toEqual({});
+  });
+});
+
 describe("matchFile guards", () => {
   test("a blank key never matches an empty file name", () => {
     const blank = [

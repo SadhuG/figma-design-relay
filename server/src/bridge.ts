@@ -689,9 +689,16 @@ export function matchFile(
     notice: `Note: ${JSON.stringify(requested)} is not a connected fileKey, so this call used ${JSON.stringify(f.fileName)} (fileKey: ${f.fileKey}) ${why}. Pass fileKey "${f.fileKey}" next time.`,
   });
   // A name match is said as one even with a single file open: the caller's text was a name.
+  // The name exactly as displayed wins first; then names compare trimmed and in any case, on
+  // both sides. Two files that still tie match nothing.
   const wanted = requested.trim().toLowerCase();
-  const named = wanted ? files.filter((f) => f.fileName.toLowerCase() === wanted) : [];
-  if (named.length === 1) return used(named[0], "because its name matches", "name");
+  if (wanted) {
+    const displayed = files.filter((f) => f.fileName === requested);
+    if (displayed.length === 1) return used(displayed[0], "because its name matches", "name");
+    const named = files.filter((f) => f.fileName.trim().toLowerCase() === wanted);
+    if (named.length === 1) return used(named[0], "because its name matches", "name");
+    if (named.length > 1) return {};
+  }
   if (files.length === 1) {
     return used(files[0], "because it is the only connected file", "only-file");
   }
