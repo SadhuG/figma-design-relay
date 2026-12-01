@@ -217,7 +217,9 @@ export class Leader {
                 origin,
                 options
               ),
-            fileKey
+            fileKey,
+            // An exact RPC is exact from the first export: a missing key is never forgiven.
+            rpcReq.exact === true
           );
           const result = await executeSaveScreenshots(
             sender,

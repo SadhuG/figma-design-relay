@@ -217,6 +217,67 @@ test("save_screenshots sends every export after the first to the file that answe
   expect(pinned.notice).toBe(notice);
 });
 
+// An exact save_screenshots RPC names its file by key from the first export on: a missing
+// key A must never export from the only open file B.
+test("an exact save_screenshots over /rpc never exports from another file", async () => {
+  const { Leader } = await import("./leader.js");
+  const { WebSocket } = await import("ws");
+  const { Follower } = await import("./follower.js");
+  const leader = new Leader(0);
+  await leader.start();
+  const port = leader.address()!.port;
+  const b = await new Promise<InstanceType<typeof WebSocket>>((resolve, reject) => {
+    const socket = new WebSocket(`ws://127.0.0.1:${port}/ws?fileKey=k-b&fileName=B`);
+    socket.once("open", () => resolve(socket));
+    socket.once("error", reject);
+  });
+  let received = 0;
+  b.on("message", (raw) => {
+    received += 1;
+    const request = JSON.parse(raw.toString());
+    b.send(JSON.stringify({ ...request, error: "wrong file" }));
+  });
+  try {
+    const resp = await new Follower(`http://127.0.0.1:${port}`).sendWithParams(
+      "save_screenshots",
+      undefined,
+      {
+        items: [
+          { nodeId: "1:1", outputPath: "one.png" },
+          { nodeId: "1:2", outputPath: "two.png" },
+        ],
+      },
+      "k-a",
+      undefined,
+      { exact: true }
+    );
+    expect(received).toBe(0);
+    expect(resp.data).toMatchObject({ failed: 2 });
+    expect(JSON.stringify(resp.data)).toContain("no longer connected");
+  } finally {
+    b.terminate();
+    leader.stop();
+  }
+});
+
+test("sameFileSender can require the first request to be exact too", async () => {
+  const routed: Array<[string | undefined, boolean]> = [];
+  const pinned = sameFileSender(
+    async (type, _ids, _params, fileKey, options) => {
+      routed.push([fileKey, options?.exact === true]);
+      return { type, requestId: "r", data: {}, fileKey: "k-a", fileName: "A" };
+    },
+    "k-a",
+    true
+  );
+  await pinned.sendWithParams("get_screenshot", ["1:1"]);
+  await pinned.sendWithParams("get_screenshot", ["1:2"]);
+  expect(routed).toEqual([
+    ["k-a", true],
+    ["k-a", true],
+  ]);
+});
+
 test("save_screenshots over /rpc: only the first export may be forgiven", async () => {
   const { Leader } = await import("./leader.js");
   const { WebSocket } = await import("ws");

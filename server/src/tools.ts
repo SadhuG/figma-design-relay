@@ -133,6 +133,8 @@ export interface ScreenshotSender {
  * "Not sent" error saying why, rather than be looked up again. Keeps the first notice.
  * @param send - Sends one request to the bridge, or through a follower.
  * @param fileKey - The key the caller passed, if any.
+ * @param firstExact - The caller asked for exact routing (an exact RPC): the first request is
+ * exact too, so a missing key is refused rather than forgiven onto another file.
  */
 export function sameFileSender(
   send: (
@@ -142,7 +144,8 @@ export function sameFileSender(
     fileKey?: string,
     options?: SendOptions
   ) => Promise<BridgeResponse>,
-  fileKey?: string
+  fileKey?: string,
+  firstExact = false
 ): ScreenshotSender & { readonly notice: string | undefined } {
   let pinned = fileKey;
   let state: "first" | "pinned" | "unknown" = "first";
@@ -158,7 +161,13 @@ export function sameFileSender(
       const first = state === "first";
       let resp: BridgeResponse;
       try {
-        resp = await send(requestType, nodeIds, params, pinned, first ? {} : { exact: true });
+        resp = await send(
+          requestType,
+          nodeIds,
+          params,
+          pinned,
+          first && !firstExact ? {} : { exact: true }
+        );
       } catch (err) {
         if (first) {
           const file = fileOfError(err);
