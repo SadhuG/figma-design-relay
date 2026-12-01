@@ -1,6 +1,8 @@
 import { LOCAL_TOOLS } from "./bridge.js";
 import { INSTANCE_HEADER, INSTANCE_ID } from "./activity.js";
+import { GUARDED_RPC_PATH } from "./types.js";
 import type { BridgeResponse, ConnectedFile, RPCRequest, RPCResponse } from "./types.js";
+import { olderLeaderRefusal, requiredFeature } from "./versions.js";
 
 /**
  * How long a follower waits for the leader. It must outlast the longest a leader holds a call:
@@ -40,9 +42,12 @@ export class Follower {
     // tell an unknown outcome (timeout, lost connection) from a refusal.
     const tagged = (message: string, errorKind?: string): Error =>
       Object.assign(new Error(message), errorKind ? { errorKind } : {});
+    // A call with a newer parameter goes on the 0.15 route: a leader that swapped in older than
+    // 0.15 answers 404 there before dispatching, where its `/rpc` would strip the parameter.
+    const feature = requiredFeature(requestType, params);
     let response: Response;
     try {
-      response = await fetch(`${this.leaderUrl}/rpc`, {
+      response = await fetch(`${this.leaderUrl}${feature ? GUARDED_RPC_PATH : "/rpc"}`, {
         method: "POST",
         headers: { "Content-Type": "application/json", [INSTANCE_HEADER]: INSTANCE_ID },
         body: JSON.stringify(rpcReq),
@@ -60,6 +65,11 @@ export class Follower {
       LOCAL_TOOLS.has(requestType) && message.includes("Unknown request type")
         ? `The leader relay session is older than this one and doesn't know ${requestType}. Restart the other session (or this MCP client) so both run the same relay version.`
         : message;
+
+    if (feature && response.status === 404) {
+      // Refused before dispatch, so a caller may act on it (create_image sends plain bytes).
+      throw tagged(olderLeaderRefusal(feature), "validation");
+    }
 
     if (!response.ok) {
       // The leader answers validation failures with a 400 whose body names the

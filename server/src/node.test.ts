@@ -12,6 +12,115 @@ import { Node } from "./node.js";
 import { registerTools } from "./tools.js";
 import { VERSION } from "./version.js";
 
+/**
+ * A stand-in for a 0.14 leader: `/rpc` answers everything (its validation would strip `use` and
+ * `targetNodeId`), and any other path is a bare 404, as 0.14's router does. Its list_files
+ * claims this version, as the leader that answered the lookup did before the swap.
+ */
+async function oldLeaderAfterSwap() {
+  const http = await import("node:http");
+  const seen: Array<{ url: string; tool?: string }> = [];
+  const server = http.createServer((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on("data", (c: Buffer) => chunks.push(c));
+    req.on("end", () => {
+      const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString("utf8")) : {};
+      seen.push({ url: req.url ?? "", tool: body.tool });
+      if (req.url !== "/rpc" || req.method !== "POST") {
+        res.writeHead(404);
+        res.end();
+        return;
+      }
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify(
+          body.tool === "list_files"
+            ? {
+                data: [{ fileKey: "relay-a", fileName: "A", pluginVersion: VERSION }],
+                serverVersion: VERSION,
+              }
+            : { data: { ran: body.tool, params: body.params } }
+        )
+      );
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const port = (server.address() as { port: number }).port;
+  return { port, seen, close: () => server.close() };
+}
+
+test("a guarded follower call goes on /rpc/v15, which an older leader refuses before dispatch", async () => {
+  const old = await oldLeaderAfterSwap();
+  try {
+    const handlers = new Map<string, (args: any) => Promise<any>>();
+    const follower = new Node(old.port);
+    registerTools(
+      { tool: (name: string, ...args: any[]) => handlers.set(name, args.at(-1)) } as any,
+      follower,
+      old.port
+    );
+    // The lookup saw a current leader; the call lands on an old one.
+    const script = await handlers.get("run_script")!({ code: "return 1;", use: ["slug"] });
+    expect(script.isError).toBe(true);
+    expect(script.content[0].text).toContain("older than 0.15.0");
+    expect(script.content[0].text).toContain("Nothing was sent");
+    const image = await handlers.get("create_image")!({
+      source: "data:image/png;base64,AAEC",
+      targetNodeId: "1:9",
+    });
+    expect(image.isError).toBe(true);
+    // Neither reached the old leader's /rpc, where it would have run without `use` or the target.
+    const dispatched = old.seen.filter((s) => s.url === "/rpc" && s.tool !== "list_files");
+    expect(dispatched).toEqual([]);
+    expect(old.seen.some((s) => s.url === "/rpc/v15")).toBe(true);
+  } finally {
+    old.close();
+  }
+});
+
+test("an unguarded follower call still uses /rpc, which every leader serves", async () => {
+  const old = await oldLeaderAfterSwap();
+  try {
+    const follower = new Follower(`http://127.0.0.1:${old.port}`);
+    await follower.sendWithParams("run_script", undefined, { code: "1" }, "relay-a");
+    await follower.sendWithParams("run_script", undefined, { code: "1", use: [] }, "relay-a");
+    expect(old.seen.map((s) => s.url)).toEqual(["/rpc", "/rpc"]);
+  } finally {
+    old.close();
+  }
+});
+
+test("a current leader serves /rpc/v15 like /rpc", async () => {
+  const leader = new Leader(0);
+  await leader.start();
+  const port = leader.address()!.port;
+  const plugin = new WebSocket(`ws://127.0.0.1:${port}/ws?fileKey=v15&pluginVersion=${VERSION}`);
+  await new Promise<void>((resolve, reject) => {
+    plugin.once("open", resolve);
+    plugin.once("error", reject);
+  });
+  const seen: any[] = [];
+  plugin.on("message", (raw) => {
+    const request = JSON.parse(raw.toString());
+    seen.push(request);
+    plugin.send(JSON.stringify({ ...request, data: { ok: true } }));
+  });
+  try {
+    const follower = new Follower(`http://127.0.0.1:${port}`);
+    const resp = await follower.sendWithParams(
+      "run_script",
+      undefined,
+      { code: "return 1;", use: ["slug"] },
+      "v15"
+    );
+    expect(resp.data).toEqual({ ok: true });
+    expect(seen[0].params.use).toEqual(["slug"]);
+  } finally {
+    plugin.terminate();
+    leader.stop();
+  }
+});
+
 test("failed leader attempts release their heartbeat intervals", async () => {
   const leader = new Leader(0);
   await leader.start();

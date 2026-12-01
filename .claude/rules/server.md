@@ -104,7 +104,11 @@ lost?, version }`, never params, results or error text — to `~/.figma-design-r
   error's kind and code. Guarded calls skip the bridge's forgiving lookup: a supplied fileKey
   must be a connected file's exact key (a name or typo is refused with the files listed, never
   rewritten), and an omitted one binds only when exactly one file is connected; a hash goes
-  only to an exact key. A checked call goes to the checked file's own key (`boundKey`), and
+  only to an exact key. A follower sends every call with such a parameter (`requiredFeature`)
+  on `/rpc/v15` (`GUARDED_RPC_PATH`), which a current leader serves exactly like `/rpc` and a
+  0.14 or older leader answers 404 before dispatch, so a leader swap between the lookup and the
+  send can't strip the parameter; the follower turns the 404 into a `validation` refusal.
+  (Release 3's `/rpc/jobs` stays for 0.14 keyed calls when its branch merges.) A checked call goes to the checked file's own key (`boundKey`), and
   the bridge refuses it again on the socket itself when that plugin is too old
   (`socketRefusal`, a `validation` rejection before dispatch).
   - **"Lost (last 30 min)" on the dashboard** is the number of jobs the relay still holds in the

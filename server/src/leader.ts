@@ -29,7 +29,7 @@ import type { CallHistory } from "./history.js";
 import { rpcToolLabel, validateRpc } from "./schema.js";
 import { executeSaveScreenshots } from "./tools.js";
 import type { ExportFormat } from "./tools.js";
-import { LOOPBACK_HOST } from "./types.js";
+import { GUARDED_RPC_PATH, LOOPBACK_HOST } from "./types.js";
 import type { RPCRequest, RPCResponse } from "./types.js";
 import { VERSION } from "./version.js";
 
@@ -42,6 +42,7 @@ const FOLLOWER_RECHECK_MS = 5_000;
  *   /ws   — WebSocket upgrade for the Figma plugin
  *   /ping — Health check
  *   /rpc  — JSON RPC for follower tool calls
+ *   /rpc/v15 — the same, for calls with parameters older leaders drop (GUARDED_RPC_PATH)
  *   /            — read-only status page (server/dashboard/)
  *   /api/status  — the JSON the page renders
  *   /html-to-figma.js — the browser serializer for import_html_layers (server/html-to-figma/)
@@ -105,7 +106,10 @@ export class Leader {
           return;
         }
 
-        if (req.url === "/rpc" && req.method === "POST") {
+        // `/rpc/v15` is `/rpc` under a path 0.15 added: a follower sends calls with newer
+        // parameters there, so a leader older than 0.15 answers 404 before dispatching anything
+        // instead of stripping those parameters and running the call without them.
+        if ((req.url === "/rpc" || req.url === GUARDED_RPC_PATH) && req.method === "POST") {
           // Only another relay process on this machine may call /rpc. A browser
           // cannot forge either of these: it always attaches Origin to a
           // cross-site POST, and a request that sets application/well-known

@@ -7,6 +7,13 @@
  */
 export const LOOPBACK_HOST = "127.0.0.1";
 
+/**
+ * The follower route for calls whose newer parameters (targetNodeId, use, an image table, a
+ * hash) an older leader would strip: added in 0.15, so a 0.14 or older leader answers 404 before
+ * dispatching anything. A current leader serves it exactly like `/rpc`.
+ */
+export const GUARDED_RPC_PATH = "/rpc/v15";
+
 export interface BridgeRequest {
   type: string;
   requestId: string;

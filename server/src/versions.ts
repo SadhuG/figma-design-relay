@@ -114,6 +114,15 @@ export function socketRefusal(
 
 const since = (feature: RelayFeature): string => RELAY_FEATURES[feature].since;
 
+/**
+ * The refusal a follower gives when the leader answers the 0.15 route with 404: a leader older
+ * than 0.15 took over, and it would have dropped the call's newer parameter.
+ */
+export function olderLeaderRefusal(feature: RelayFeature): string {
+  const { since, what } = RELAY_FEATURES[feature];
+  return `The leader relay session is older than ${since} and can't ${what}, so it would drop that part of the call. Nothing was sent. Restart the other relay session (or the MCP client that started it) so both run the same relay version, then try again.`;
+}
+
 /** Whether both the leader and the target file's plugin keep `feature`'s parameter. */
 export function supportsFeature(target: RelayTarget, feature: RelayFeature): boolean {
   const { since } = RELAY_FEATURES[feature];
