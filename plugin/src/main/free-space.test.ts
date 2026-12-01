@@ -418,6 +418,44 @@ describe("findFreeSpaceInFile", () => {
     expect(result.y).toBeGreaterThanOrEqual(1000);
   });
 
+  test("a full section's outside spot is clear of the page's own layers, the section included", async () => {
+    loaded = [];
+    const all = new Map<string, FreeSpaceNode>();
+    const page = build(
+      {
+        id: "0:1",
+        type: "PAGE",
+        children: [
+          {
+            id: "1:3",
+            type: "SECTION",
+            box: rect(0, 1000, 1000, 800),
+            children: [{ id: "1:4", type: "FRAME", box: rect(0, 1000, 1000, 800) }],
+          },
+          // Right beside the section, where a spot found among its children alone would land.
+          { id: "1:6", type: "FRAME", box: rect(1100, 900, 600, 1000) },
+          { id: "1:7", type: "FRAME", box: rect(0, 1900, 1000, 400) },
+        ],
+      },
+      null,
+      all
+    );
+    const api = { currentPage: page, getNodeByIdAsync: async (id: string) => all.get(id) ?? null };
+    const gap = 50;
+    const result = await findFreeSpaceInFile(
+      { sectionId: "1:3", width: 300, height: 300, gap },
+      api
+    );
+    expect(result.fitsInBounds).toBe(false);
+    for (const layer of [
+      rect(0, 1000, 1000, 800),
+      rect(1100, 900, 600, 1000),
+      rect(0, 1900, 1000, 400),
+    ]) {
+      expect(tooClose(result, layer, gap)).toBe(false);
+    }
+  });
+
   test("refuses a nearNodeId on another page", async () => {
     const { api } = world();
     await expect(

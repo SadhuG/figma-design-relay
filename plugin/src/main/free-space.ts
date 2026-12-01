@@ -406,11 +406,33 @@ export async function findFreeSpaceInFile(
     ? (section.absoluteBoundingBox ?? section.absoluteRenderBounds ?? undefined)
     : undefined;
 
-  const found = findFreeSpace(
+  let found = findFreeSpace(
     occupied,
     { width: params.width, height: params.height },
     { gap: params.gap, near, prefer: params.prefer, bounds }
   );
+  // Nothing fits in the section: the spot outside it lands on the page, so it must clear the
+  // page's own layers (the section among them), not just the section's children. Searched
+  // near the section (or near nearNodeId when given).
+  if (section && bounds && found.fitsInBounds === false) {
+    const onPage: Rect[] = [];
+    for (const child of page.children ?? []) {
+      const box = boxOf(child);
+      if (box) onPage.push(box);
+    }
+    const outside = findFreeSpace(
+      onPage,
+      { width: params.width, height: params.height },
+      { gap: params.gap, near: near ?? bounds, prefer: params.prefer }
+    );
+    found = {
+      x: outside.x,
+      y: outside.y,
+      width: outside.width,
+      height: outside.height,
+      fitsInBounds: false,
+    };
+  }
   const result: FreeSpaceResult = { ...found, pageId: page.id, occupiedCount: occupied.length };
   if (section && bounds) {
     result.sectionId = section.id;
