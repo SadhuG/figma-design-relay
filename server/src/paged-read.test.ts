@@ -5,6 +5,7 @@ import { Node } from "./node.js";
 import { toolInputSchemas, validateRpc } from "./schema.js";
 import { composeDesignContext, registerTools } from "./tools.js";
 import { pickFields } from "./fields.js";
+import { VERSION } from "./version.js";
 import type { SerializedNode } from "./codegen/tokens.js";
 
 interface Sent {
@@ -251,7 +252,10 @@ test("a cursor survives the follower hop for both paged tools", async () => {
   const leader = new Leader(0);
   await leader.start();
   const port = leader.address()!.port;
-  const plugin = new WebSocket(`ws://127.0.0.1:${port}/ws?fileKey=real&fileName=Real%20File`);
+  // A current plugin: a cursor is refused on a socket older than 0.15.0.
+  const plugin = new WebSocket(
+    `ws://127.0.0.1:${port}/ws?fileKey=real&fileName=Real%20File&pluginVersion=${VERSION}`
+  );
   await new Promise<void>((resolve, reject) => {
     plugin.once("open", resolve);
     plugin.once("error", reject);

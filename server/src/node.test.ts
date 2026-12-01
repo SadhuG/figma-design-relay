@@ -78,6 +78,24 @@ test("a guarded follower call goes on /rpc/v15, which an older leader refuses be
   }
 });
 
+test("a follower's cursor continuation goes on /rpc/v15: an older leader refuses it, never reads afresh", async () => {
+  const old = await oldLeaderAfterSwap();
+  try {
+    const follower = new Follower(`http://127.0.0.1:${old.port}`);
+    const err = await follower
+      .sendWithParams("get_document", undefined, { cursor: "eyJ9" }, "relay-a")
+      .catch((e) => e);
+    expect(err).toBeInstanceOf(Error);
+    expect(err.message).toContain("Restart the other relay session");
+    expect(old.seen.map((s) => s.url)).toEqual(["/rpc/v15"]);
+    // Without a cursor the read is a plain one, on /rpc.
+    await follower.sendWithParams("get_document", undefined, {}, "relay-a");
+    expect(old.seen.map((s) => s.url)).toEqual(["/rpc/v15", "/rpc"]);
+  } finally {
+    old.close();
+  }
+});
+
 test("an unguarded follower call still uses /rpc, which every leader serves", async () => {
   const old = await oldLeaderAfterSwap();
   try {

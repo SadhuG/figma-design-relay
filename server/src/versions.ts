@@ -54,7 +54,18 @@ export const RELAY_FEATURES = {
     since: "0.15.0",
     what: "place import_html_layers' images (the relay sends each image once, in a table an older plugin doesn't read, so its images would be dropped)",
   },
+  // An older leader's schema drops `cursor` and an older plugin ignores it: the "next part"
+  // would silently be the first part again.
+  cursor: {
+    since: "0.15.0",
+    what: "continue a paged read from its cursor (it would read from the start instead)",
+  },
 } as const;
+
+/** What an older plugin's refusal adds for a feature with a way round besides relaunching. */
+const PLUGIN_ADVICE: Partial<Record<keyof typeof RELAY_FEATURES, string>> = {
+  cursor: "Read again from the start without a cursor, or relaunch the relay plugin",
+};
 
 export type RelayFeature = keyof typeof RELAY_FEATURES;
 
@@ -91,6 +102,12 @@ export function requiredFeature(
   }
   if (requestType === "import_html_layers" && hasImageTable(params?.layers)) {
     return "htmlImageTable";
+  }
+  if (
+    (requestType === "get_document" || requestType === "get_design_context") &&
+    typeof params?.cursor === "string"
+  ) {
+    return "cursor";
   }
   return undefined;
 }
@@ -159,7 +176,10 @@ export function unsupportedRefusal(target: RelayTarget, feature: RelayFeature): 
     return `The leader relay session (${shown(target.leaderVersion)}) is older than ${since} and can't ${what}, so it would drop that part of the call. Nothing was sent. Restart the other relay session (or the MCP client that started it) so both run the same relay version, then try again.`;
   }
   if (!atLeastVersion(target.file.pluginVersion, since)) {
-    return `The relay plugin in ${label(target.file.fileName)} (${shown(target.file.pluginVersion)}) is older than ${since} and can't ${what}. Nothing was sent. Relaunch the relay plugin in that file (or re-import it from the current build), then try again.`;
+    const advice =
+      PLUGIN_ADVICE[feature] ??
+      "Relaunch the relay plugin in that file (or re-import it from the current build), then try again";
+    return `The relay plugin in ${label(target.file.fileName)} (${shown(target.file.pluginVersion)}) is older than ${since} and can't ${what}. Nothing was sent. ${advice}.`;
   }
   return undefined;
 }

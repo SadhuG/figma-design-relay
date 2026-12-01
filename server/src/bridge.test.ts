@@ -109,6 +109,24 @@ describe("newer parameters are checked against the socket that would get them", 
     expect(seen).toHaveLength(0);
   });
 
+  test.each(["get_document", "get_design_context"])(
+    "a %s cursor continuation to an older plugin is refused, not read from the start",
+    async (tool) => {
+      const seen = await connectVersion("old", "0.14.0");
+      const err = await leader
+        .getBridge()
+        .sendWithParams(tool, undefined, { cursor: "eyJ9" }, "old")
+        .catch((e) => e);
+      expect(err.errorKind).toBe("validation");
+      expect(err.message).toContain("without a cursor");
+      expect(err.message).toMatch(/[Rr]elaunch/);
+      expect(seen).toHaveLength(0);
+      // A read from the start still goes to the older plugin.
+      await leader.getBridge().sendWithParams(tool, undefined, {}, "old");
+      expect(seen).toHaveLength(1);
+    }
+  );
+
   test("a plugin that reports no version is refused too", async () => {
     const seen = await connectVersion("unknown");
     const err = await leader
