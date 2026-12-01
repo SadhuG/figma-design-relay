@@ -368,4 +368,12 @@ describe("codeConnectFilter", () => {
   test("an omitted filter with one unsaved file open is no filter", () => {
     expect(codeConnectFilter(undefined, [{ fileKey: "unsaved-1-1", fileName: "D" }])).toEqual({});
   });
+
+  // A session key that is not connected names a file that has gone. It is not a stale key to
+  // forgive: the only open file is someone else's, with its own mappings.
+  test("a disconnected session key asks for the URL key, never the only open file", () => {
+    const b = { fileKey: "BbbbbbbbbbbbbbbbbbbbbB", fileName: "B" };
+    expect(codeConnectFilter("unsaved-a", [b])).toEqual({ goneSession: "unsaved-a" });
+    expect(codeConnectFilter("unsaved-a", [])).toEqual({ goneSession: "unsaved-a" });
+  });
 });

@@ -218,9 +218,11 @@ const realCallerKey = (
  * Neither of the last two may widen to every mapping: the caller asked to scope the lookup.
  */
 export type CodeConnectFilter =
-  | { key?: string; unmatched?: undefined; session?: undefined }
-  | { unmatched: true; session?: undefined }
-  | { session: ConnectedFile; unmatched?: undefined };
+  | { key?: string; unmatched?: undefined; session?: undefined; goneSession?: undefined }
+  | { unmatched: true; key?: undefined; session?: undefined; goneSession?: undefined }
+  | { session: ConnectedFile; key?: undefined; unmatched?: undefined; goneSession?: undefined }
+  /** A session key that is not connected: its file has gone, and only its URL key can scope. */
+  | { goneSession: string; key?: undefined; unmatched?: undefined; session?: undefined };
 
 /** The filter for one connected file: its real key, or `session` when it has none. */
 const fileFilter = (file: ConnectedFile): CodeConnectFilter => {
@@ -231,7 +233,8 @@ const fileFilter = (file: ConnectedFile): CodeConnectFilter => {
 /**
  * Resolves a local lookup's `fileKey` filter (`get_code_connect_map`), in this order:
  * 1. a key the workspace's own mappings use, however short;
- * 2. the key of a connected file, exactly;
+ * 2. the key of a connected file, exactly; a session (`unsaved-`) key that is not connected is
+ *    `goneSession`, never forgiven onto another file;
  * 3. the name of exactly one connected file (any case), before any guess from the key's shape,
  *    since a long one-word name such as `MarketingDesignSystem` looks like a key;
  * 4. a string shaped like a Figma file key, used as-is;
@@ -261,6 +264,9 @@ export const codeConnectFilter = (
   }
   const connected = files.find((file) => file.fileKey === explicit);
   if (connected) return fileFilter(connected);
+  // A session key not connected now names a file that has gone. It is never forgiven onto the
+  // only open file below: that file is another one, with mappings of its own.
+  if (explicit.startsWith("unsaved-")) return { goneSession: explicit };
   const wanted = explicit.trim().toLowerCase();
   const named = files.filter((file) => file.fileName.trim().toLowerCase() === wanted);
   if (wanted && named.length === 1) return fileFilter(named[0]);
@@ -279,7 +285,7 @@ export const localCodeConnectKey = (
   index?: Pick<CodeConnectIndex, "mappings">
 ): string | undefined => {
   const filter = codeConnectFilter(explicit, files, index);
-  return filter.unmatched || filter.session ? undefined : filter.key;
+  return filter.unmatched || filter.session || filter.goneSession ? undefined : filter.key;
 };
 
 /**

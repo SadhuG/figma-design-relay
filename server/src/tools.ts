@@ -1355,6 +1355,15 @@ export function registerTools(server: McpServer, node: Node, port: number): void
             ],
           };
         }
+        if (filter.goneSession) {
+          return {
+            content: [
+              textBlock(
+                `${JSON.stringify(fileKey)} is a session key of a file that is no longer connected, and a session key is not a Figma file key, so no mappings were looked up. Pass the key from the file's URL (the part after /design/, from Share → Copy link), or leave fileKey out to list every mapping. ${open}`
+              ),
+            ],
+          };
+        }
         const key = filter.key;
         const result = nodeIds?.length
           ? selectMappings(index, nodeIds, key)
