@@ -178,6 +178,7 @@ describe("plugin-backed Code Connect keys come from the file that answered", () 
             : { id: nodeIds?.[0] ?? "1:2", name: "Button" },
       fileKey,
       fileName: "App",
+      session: "s1",
     });
 
   test("get_design_context maps by the key of the file that gave the tree", async () => {

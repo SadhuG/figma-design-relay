@@ -139,20 +139,36 @@ export interface ScreenshotSender {
   ): Promise<BridgeResponse>;
 }
 
+/** Options for a follow-up request: exactly the answering key and its plugin session. */
+export const exactTo = (session: string): SendOptions => ({ exact: true, session });
+
 /**
- * Options for a follow-up request: exactly the answering key, and, when the plugin named its
- * session, only that session, so a copy that took the key since is refused.
+ * Why a tool's follow-up requests cannot be sent, given what its first answer (or error) said
+ * about the file it reached; undefined when they can. A follow-up needs both the answering
+ * key and its plugin session: with the key alone, it could reach a replacement session (a copy
+ * that took the key since). A relay before 0.12.0 names no file; 0.12 names no session.
  */
-export const exactTo = (session?: string): SendOptions =>
-  session === undefined ? { exact: true } : { exact: true, session };
+export const followUpBlocker = (first: {
+  fileKey?: string;
+  session?: string;
+}): string | undefined => {
+  if (!first.fileKey) {
+    return "the relay did not say which file answered the first request, so this one was not sent rather than risk reaching a different file. It is probably an older relay (before 0.12.0): restart it, then call the tool again.";
+  }
+  if (first.session === undefined) {
+    return `the relay did not say which plugin session of ${first.fileKey} answered the first request, so this one was not sent: it could reach a copy of the file that took the key since. It is probably an older relay (0.12) or an older plugin: restart the relay and relaunch the plugin, then call the tool again.`;
+  }
+  return undefined;
+};
 
 /**
  * A sender for a tool that makes several requests to one file (save_screenshots, the Code
  * Connect suggestions loop). Only the first request may use the forgiving file lookup. Its
  * answer, or its error, names the file it reached, and every later request goes exactly to that
- * file (`exact`), so the bridge refuses them rather than ask another file if that one
- * disconnects. When the first request leaves the file unknown (it failed before reaching one,
- * or an older relay answered without naming it), the rest are not sent at all: each throws a
+ * file and plugin session (`exactTo`), so the bridge refuses them rather than ask another file
+ * if that one disconnects or a copy takes its key. When the first request leaves the file or
+ * its session unknown (it failed before reaching one, or an older relay or plugin answered
+ * without naming them; see `followUpBlocker`), the rest are not sent at all: each throws a
  * "Not sent" error saying why, rather than be looked up again. Keeps the first notice.
  * @param send - Sends one request to the bridge, or through a follower.
  * @param fileKey - The key the caller passed, if any.
@@ -168,13 +184,20 @@ export function sameFileSender(
   fileKey?: string
 ): ScreenshotSender & { readonly notice: string | undefined } {
   let pinned = fileKey;
-  let pinnedSession: string | undefined;
+  let pinnedSession = "";
   let state: "first" | "pinned" | "unknown" = "first";
   let unknownBecause = "";
   let notice: string | undefined;
-  const pin = (key: string, session?: string): void => {
-    pinned = key;
-    pinnedSession = session;
+  /** Pins the file the first request reached, or stops the rest when it is not fully named. */
+  const pinOrStop = (first: { fileKey?: string; session?: string }): void => {
+    const blocker = followUpBlocker(first);
+    if (blocker) {
+      state = "unknown";
+      unknownBecause = blocker;
+      return;
+    }
+    pinned = first.fileKey;
+    pinnedSession = first.session!;
     state = "pinned";
   };
   return {
@@ -194,7 +217,7 @@ export function sameFileSender(
         if (first) {
           const file = fileOfError(err);
           if (file) {
-            pin(file.fileKey, file.session);
+            pinOrStop(file);
           } else {
             state = "unknown";
             const reason = err instanceof Error ? err.message : String(err);
@@ -203,15 +226,7 @@ export function sameFileSender(
         }
         throw err;
       }
-      if (first) {
-        if (resp.fileKey) {
-          pin(resp.fileKey, resp.session);
-        } else {
-          state = "unknown";
-          unknownBecause =
-            "the relay did not say which file answered the first request, so this one was not sent rather than risk reaching a different file. It is probably an older relay (before 0.12.0): restart it, then call the tool again.";
-        }
-      }
+      if (first) pinOrStop(resp);
       notice ??= resp.notice;
       return resp;
     },
@@ -572,7 +587,9 @@ export function registerTools(
 
         // The assets and the screenshot must come from the file that gave the tree. They go
         // exactly to it, so the bridge refuses them, rather than ask another file, if it closes.
-        const answered = response.fileKey;
+        // They need the answering file's key and its plugin session (followUpBlocker).
+        const blocker = followUpBlocker(response);
+        const answered = blocker ? undefined : response.fileKey;
         const sameFile: ScreenshotSender = {
           sendWithParams: (requestType, nodeIds, sendParams) =>
             node.sendWithParams(
@@ -580,7 +597,7 @@ export function registerTools(
               nodeIds,
               sendParams,
               answered,
-              exactTo(response.session)
+              exactTo(response.session!)
             ),
         };
 
@@ -591,11 +608,14 @@ export function registerTools(
             `${selected} nodes are selected; only ${tree.name} (${tree.id}) is described. Pass nodeId for the others.`
           );
         }
-        // An older relay (before 0.12.0) answers without naming the file. Nothing then proves a
-        // later request would reach the file that gave the tree, so none is sent.
-        if (!answered) {
+        // An older relay answers without naming the file (before 0.12.0) or its plugin session
+        // (0.12). Nothing then proves a later request would reach the file and session that gave
+        // the tree, so none is sent.
+        if (blocker) {
           notes.push(
-            "Screenshot and assets skipped: the relay did not say which file sent this tree, so a screenshot could have come from a different file. It is probably an older relay (before 0.12.0); restart the older relay to get them."
+            !response.fileKey
+              ? "Screenshot and assets skipped: the relay did not say which file sent this tree, so a screenshot could have come from a different file. It is probably an older relay (before 0.12.0); restart the older relay to get them."
+              : `Screenshot and assets skipped: the relay did not say which plugin session of ${response.fileKey} sent this tree, so a screenshot could have come from a copy that took its key. It is probably an older relay (0.12) or plugin; restart the relay and relaunch the plugin to get them.`
           );
         }
 

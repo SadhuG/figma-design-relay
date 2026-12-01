@@ -204,7 +204,15 @@ test("save_screenshots sends every export after the first to the file that answe
   const keys: Array<[string | undefined, boolean]> = [];
   const pinned = sameFileSender(async (type, _ids, _params, fileKey, options) => {
     keys.push([fileKey, options?.exact === true]);
-    return { type, requestId: "r", data: {}, fileKey: "k-brand", fileName: "Brand Kit", notice };
+    return {
+      type,
+      requestId: "r",
+      data: {},
+      fileKey: "k-brand",
+      fileName: "Brand Kit",
+      session: "s1",
+      notice,
+    };
   }, "stale");
   await pinned.sendWithParams("get_screenshot", ["1:1"]);
   await pinned.sendWithParams("get_screenshot", ["1:2"]);
@@ -249,7 +257,7 @@ test("save_screenshots over /rpc: only the first export may be forgiven", async 
   const open = (fileKey: string, fileName: string) =>
     new Promise<InstanceType<typeof WebSocket>>((resolve, reject) => {
       const socket = new WebSocket(
-        `ws://127.0.0.1:${port}/ws?fileKey=${fileKey}&fileName=${encodeURIComponent(fileName)}`
+        `ws://127.0.0.1:${port}/ws?fileKey=${fileKey}&fileName=${encodeURIComponent(fileName)}&session=s1`
       );
       socket.once("open", () => resolve(socket));
       socket.once("error", reject);
@@ -306,9 +314,10 @@ describe("sameFileSender when the first answer does not name its file", () => {
         throw Object.assign(new Error("Plugin disconnected"), {
           fileKey: "k-brand",
           fileName: "Brand Kit",
+          session: "s1",
         });
       }
-      return reply("k-brand");
+      return { ...reply("k-brand"), session: "s1" };
     }, "stale");
     await pinned.sendWithParams("get_screenshot", ["1:1"]).catch(() => {});
     await pinned.sendWithParams("get_screenshot", ["1:2"]);
@@ -346,6 +355,36 @@ describe("sameFileSender when the first answer does not name its file", () => {
     expect((err as Error).message).toContain("older relay");
   });
 
+  // A 0.12 leader names the file but not its plugin session, so a follow-up could reach a
+  // replacement session (a copy that took the key). Without the session, nothing more is sent.
+  test("an answer with a file key but no session (a 0.12 relay) stops the rest", async () => {
+    let calls = 0;
+    const pinned = sameFileSender(async () => {
+      calls += 1;
+      return reply("k-brand");
+    }, "stale");
+    await pinned.sendWithParams("get_screenshot", ["1:1"]);
+    const err = await pinned.sendWithParams("get_screenshot", ["1:2"]).catch((e: Error) => e);
+    expect(calls).toBe(1);
+    expect((err as Error).message).toMatch(/^Not sent: /);
+    expect((err as Error).message).toContain("plugin session");
+  });
+
+  test("an error naming the file but no session stops the rest too", async () => {
+    let calls = 0;
+    const pinned = sameFileSender(async () => {
+      calls += 1;
+      throw Object.assign(new Error("Plugin disconnected"), {
+        fileKey: "k-brand",
+        fileName: "Brand Kit",
+      });
+    }, "stale");
+    await pinned.sendWithParams("get_screenshot", ["1:1"]).catch(() => {});
+    const err = await pinned.sendWithParams("get_screenshot", ["1:2"]).catch((e: Error) => e);
+    expect(calls).toBe(1);
+    expect((err as Error).message).toMatch(/^Not sent: /);
+  });
+
   test("save_screenshots reports each item after such a first answer as not sent", async () => {
     const pinned = sameFileSender(async () => reply(), undefined);
     const result = await executeSaveScreenshots(pinned, [
@@ -365,7 +404,7 @@ test("Code Connect suggestions over /rpc stay on the file whose plugin reported 
   await leader.start();
   const port = leader.address()!.port;
   const plugin = await new Promise<InstanceType<typeof WebSocket>>((resolve, reject) => {
-    const socket = new WebSocket(`ws://127.0.0.1:${port}/ws?fileKey=k-a&fileName=App`);
+    const socket = new WebSocket(`ws://127.0.0.1:${port}/ws?fileKey=k-a&fileName=App&session=s1`);
     socket.once("open", () => resolve(socket));
     socket.once("error", reject);
   });

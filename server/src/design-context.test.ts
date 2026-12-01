@@ -38,6 +38,7 @@ describe("get_code_connect_suggestions' file lookup", () => {
         data: { id: ids![0], name: "Button" },
         fileKey: "k-brand",
         fileName: "Brand Kit",
+        session: "s1",
       };
     });
     await tool({ nodeIds: ["1:1", "1:2", "1:3"], fileKey: "stale" });
@@ -102,6 +103,7 @@ describe("get_design_context's file lookup", () => {
         data: type === "get_design_context" ? { context: [{ ...tree }] } : { exports: [] },
         fileKey: "k-brand",
         fileName: "Brand Kit",
+        session: "s1",
       };
     });
     await tool({ fileKey: "stale" });
@@ -132,6 +134,7 @@ describe("get_design_context's file lookup", () => {
           data: type === "get_design_context" ? { context: [withIcon] } : { exports: [] },
           fileKey: "k-brand",
           fileName: "Brand Kit",
+          session: "s1",
           notice,
         };
       });
@@ -158,6 +161,7 @@ describe("get_design_context's file lookup", () => {
         data: { context: [{ ...tree }] },
         fileKey: "k-brand",
         fileName: "Brand Kit",
+        session: "s1",
         notice,
       };
     });
@@ -186,6 +190,29 @@ describe("get_design_context's file lookup", () => {
     expect(text).toContain("Screenshot and assets skipped");
     expect(text).toContain("restart the older relay");
   });
+
+  // A 0.12 leader names the file but not its plugin session: a follow-up could reach a copy
+  // that took the key since, so none is sent.
+  test("behind a 0.12 relay (a key, no session), the tree comes back and nothing more is sent", async () => {
+    const sent: string[] = [];
+    const tool = designContextTool(async (type) => {
+      sent.push(type);
+      return {
+        type,
+        requestId: "r",
+        data: { context: [{ ...tree }] },
+        fileKey: "k-brand",
+        fileName: "Brand Kit",
+      };
+    });
+    const result = await tool({ fileKey: "k-brand", assetDir: "assets" });
+    expect(result.isError).toBeUndefined();
+    expect(sent).toEqual(["get_design_context"]);
+    const text = result.content.map((block: { text?: string }) => block.text ?? "").join("\n");
+    expect(text).toContain("## Reference code");
+    expect(text).toContain("Screenshot and assets skipped");
+    expect(text).toContain("plugin session");
+  });
 });
 
 describe("get_design_context's screenshot budget", () => {
@@ -213,6 +240,7 @@ describe("get_design_context's screenshot budget", () => {
           : { exports: [{ nodeId: "1:1", nodeName: "Card", format: "PNG", base64: b64(shot) }] },
       fileKey: "k-brand",
       fileName: "Brand Kit",
+      session: "s1",
     });
     registerTools(
       { tool: (name: string, ...args: any[]) => handlers.set(name, args.at(-1)) } as any,
