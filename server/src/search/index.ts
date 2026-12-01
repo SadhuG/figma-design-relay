@@ -1,4 +1,5 @@
-import type { BridgeResponse, ConnectedFile, SendOptions } from "../types.js";
+import { fileOfError } from "../types.js";
+import type { BridgeResponse, ConnectedFile, FileIdentity, SendOptions } from "../types.js";
 import { mergeSearchResults, type FileOutcome, type MergedSearchResult } from "./merge.js";
 import { selectSearchFiles } from "./select-files.js";
 
@@ -54,19 +55,35 @@ export const searchAcrossFiles = async (
     selected.map((file) => io.send(params, file.fileKey, exact ? { exact } : {}))
   );
 
+  // Each outcome is labelled with the file it reached, as the bridge names it on answers and on
+  // errors: the caller's stale key is not a file to show. When nothing names the file (an older
+  // leader's answer, or a failure before any file), the caller's key is looked up exactly in the
+  // connection list for its name.
+  const reachedOf = (outcome: PromiseSettledResult<BridgeResponse>): FileIdentity | undefined => {
+    if (outcome.status === "rejected") return fileOfError(outcome.reason);
+    const { fileKey, fileName } = outcome.value;
+    return fileKey ? { fileKey, fileName: fileName ?? "" } : undefined;
+  };
+  const listed =
+    args.fileKey !== undefined && settled.some((outcome) => !reachedOf(outcome))
+      ? await io.listFiles().catch((): ConnectedFile[] => [])
+      : [];
+  const label = (file: ConnectedFile, reached: FileIdentity | undefined): ConnectedFile => {
+    if (reached) return { fileKey: reached.fileKey, fileName: reached.fileName || file.fileName };
+    const exact = listed.find((open) => open.fileKey === file.fileKey);
+    return exact ? { fileKey: exact.fileKey, fileName: exact.fileName } : file;
+  };
+
   const notices: string[] = [];
   const outcomes: FileOutcome[] = selected.map((file, index) => {
     const outcome = settled[index];
+    const answered = label(file, reachedOf(outcome));
     if (outcome.status === "rejected") {
       const reason: unknown = outcome.reason;
-      return { file, error: reason instanceof Error ? reason.message : String(reason) };
+      return { file: answered, error: reason instanceof Error ? reason.message : String(reason) };
     }
     const response = outcome.value;
     if (response.notice && !notices.includes(response.notice)) notices.push(response.notice);
-    // Labelled with the file that answered: the bridge may have used another key for this one.
-    const answered = response.fileKey
-      ? { fileKey: response.fileKey, fileName: response.fileName ?? file.fileName }
-      : file;
     if (response.error) return { file: answered, error: response.error };
     return { file: answered, result: response.data };
   });

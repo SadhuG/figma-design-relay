@@ -156,6 +156,28 @@ describe("searchAcrossFiles", () => {
     expect(result.notice).toBeUndefined();
   });
 
+  // A failure that reached a file names it; the caller's stale key is not a file to show.
+  test("a failed search is labelled with the file it reached, not the stale key", async () => {
+    const { io } = stub([system], async () => {
+      throw Object.assign(new Error("Plugin disconnected: Acme Design System (k-sys)"), {
+        fileKey: "k-sys",
+        fileName: "Acme Design System",
+      });
+    });
+    const err = await searchAcrossFiles(io, { query: "button", fileKey: "stale" }).catch(
+      (e: Error) => e
+    );
+    expect((err as Error).message).toContain('"Acme Design System": Plugin disconnected');
+    expect((err as Error).message).not.toContain('"stale":');
+  });
+
+  // An older leader answers without naming the file: an exact key still has a name to show.
+  test("an answer without file identity is labelled from the connection list", async () => {
+    const { io } = stub([system, checkout], async () => ok(empty));
+    const result = await searchAcrossFiles(io, { query: "button", fileKey: "k-co" });
+    expect(result.files.searched).toEqual([{ fileKey: "k-co", fileName: "Checkout Screens" }]);
+  });
+
   test("a fileKey the bridge refuses fails the search with the bridge's reason", async () => {
     const refusal =
       '"Acme Design System" (fileKey: k-old) disconnected, so this call was not sent to another ' +
