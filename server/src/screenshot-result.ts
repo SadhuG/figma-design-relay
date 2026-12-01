@@ -1,7 +1,7 @@
 import path from "node:path";
 import { imageBlock, textBlock, type ContentBlock, type ToolResult } from "./content.js";
 import type { CropRect } from "./image-math.js";
-import { MAX_SOURCE_PIXELS } from "./image-source.js";
+import { isOverSourceLimit } from "./image-math.js";
 import { readImageSize } from "./image-size.js";
 import type { ExportFormat } from "./tools.js";
 
@@ -134,7 +134,8 @@ export async function screenshotResult(
     // The header knows the real pixels; an old plugin reports design units in width and height.
     const width = size?.width ?? item.width;
     const height = size?.height ?? item.height;
-    if (item.format === "PNG" && size && size.width * size.height > MAX_SOURCE_PIXELS) {
+    // Checked from the header for every format, before tiles or any shrink would decode it.
+    if (size && isOverSourceLimit(size.width, size.height)) {
       const advice =
         item.scaleUsed === undefined
           ? "Relaunch the Figma Design Relay plugin in that file; it is older than the relay."
@@ -221,7 +222,9 @@ async function previewOf(
 /**
  * One image within the per-image budget (1.5 MB, 2,000 px): as it is when its real bytes and
  * header size fit, otherwise shrunk through `shrink` (up to three tries, each smaller). Null when
- * it cannot be brought under the budget. get_screenshot and get_design_context both use it.
+ * it cannot be brought under the budget, including when its header is over the decode limit
+ * (`isOverSourceLimit`): shrinking decodes, so such an image is never handed to `shrink`.
+ * get_screenshot and get_design_context both use it.
  * @param image - The bytes, format and header size (when known).
  * @param shrink - One re-encode at a longer side of at most `maxSidePx`; absent, nothing shrinks.
  */
@@ -234,6 +237,8 @@ export async function fitImage(
     return { bytes, width, height, shrunk: false };
   }
   if (!shrink) return null;
+  const header = readImageSize(bytes);
+  if (header && isOverSourceLimit(header.width, header.height)) return null;
   const known = width !== undefined && height !== undefined;
   let side = known ? Math.min(IMAGE_SIDE_BUDGET, Math.max(width!, height!)) : IMAGE_SIDE_BUDGET;
   for (let attempt = 0; attempt < PREVIEW_ATTEMPTS; attempt++) {

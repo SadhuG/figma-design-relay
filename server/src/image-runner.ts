@@ -11,6 +11,8 @@ import {
   clampCrop,
   cropPixels,
   GIF_REFUSAL,
+  isOverSourceLimit,
+  millionPixels,
   sniffFormat,
   targetSize,
   type CropRect,
@@ -116,11 +118,20 @@ export class ImageRunner {
     return this.info(bytes);
   }
 
-  /** Refusals that need only the file's header, so no helper starts for them. */
+  /**
+   * Refusals that need only the file's header, so no helper starts for them. A source over the
+   * decode limit is refused here for every caller (process_image, screenshot tiles and shrinks),
+   * since decoding it is what costs the memory.
+   */
   private refuseEarly(bytes: Uint8Array, op: ImageOp): void {
     if (sniffFormat(bytes) === "gif") throw new Error(GIF_REFUSAL);
-    if (op.kind !== "transform" || !op.inline) return;
     const size = readImageSize(bytes);
+    if (size && isOverSourceLimit(size.width, size.height)) {
+      throw new Error(
+        `This image is ${size.width}×${size.height} px (${millionPixels(size.width * size.height)} million pixels), too large to decode: the relay handles up to 32,767 px on a side and 40 million pixels. Use a smaller scale or a smaller part of it.`
+      );
+    }
+    if (op.kind !== "transform" || !op.inline) return;
     if (!size) return;
     let { width, height } = size;
     if (op.crop) {

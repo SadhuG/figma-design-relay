@@ -130,6 +130,20 @@ describe("ImageRunner with fake helpers", () => {
     expect(f.helpers.length).toBe(0);
   });
 
+  // The runner is every caller's way to decode, so it checks the header first itself.
+  test("a source over 40 million pixels is refused from its header, with no helper started", async () => {
+    const f = fakes();
+    const runner = new ImageRunner({ spawn: f.spawn });
+    const big = pngHeader(8000, 6000);
+    await expect(
+      runner.run(big, { kind: "transform", maxSidePx: 2000, format: "png" })
+    ).rejects.toThrow(/8000×6000.*40 million/);
+    await expect(
+      runner.run(big, { kind: "tiles", tiles: [{ x: 0, y: 0, width: 8000, height: 3000 }] })
+    ).rejects.toThrow(/40 million/);
+    expect(f.helpers.length).toBe(0);
+  });
+
   test("info on bytes that are not an image says what to do", async () => {
     const runner = new ImageRunner({ spawn: fakes().spawn });
     await expect(runner.run(new Uint8Array(4), { kind: "info" })).rejects.toThrow(/PNG, JPEG/);

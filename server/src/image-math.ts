@@ -71,6 +71,22 @@ export const GIF_REFUSAL =
 export const MAX_RESULT_SIDE_PX = 16_384;
 export const MAX_PIXELS = 40_000_000;
 
+/** The largest source the relay decodes: decoding holds every pixel in a helper's memory. */
+export const MAX_SOURCE_SIDE_PX = 32_767;
+export const MAX_SOURCE_PIXELS = 40_000_000;
+
+/**
+ * Whether a source, by its header's size, is over what the relay decodes. Every path that
+ * decodes (the runner's transform and tiles, fitting a screenshot) checks this first, so an
+ * oversized image is refused from its header and never decoded.
+ */
+export const isOverSourceLimit = (width: number, height: number): boolean =>
+  width > MAX_SOURCE_SIDE_PX || height > MAX_SOURCE_SIDE_PX || width * height > MAX_SOURCE_PIXELS;
+
+/** Millions of pixels to one decimal, rounded up so an over-limit size never reads as 40.0. */
+export const millionPixels = (pixels: number): string =>
+  (Math.ceil(pixels / 100_000) / 10).toFixed(1);
+
 /** Refuses a result over the per-side or total pixel limit; millions shown to one decimal. */
 export function checkResultSize(width: number, height: number): void {
   if (width > MAX_RESULT_SIDE_PX || height > MAX_RESULT_SIDE_PX || width * height > MAX_PIXELS) {

@@ -282,6 +282,23 @@ describe("get_design_context's screenshot budget", () => {
     expect(text(result)).toContain("get_screenshot");
   });
 
+  // Decoding 48 million pixels to shrink them would take the relay's memory and minutes; the
+  // header says the size, so nothing is decoded and the tree still comes back.
+  test("an 8,000×6,000 screenshot is left out as too large to shrink, with nothing decoded", async () => {
+    let runs = 0;
+    const tool = toolWith(pngHeader(8000, 6000), async () => {
+      runs += 1;
+      throw new Error("should not decode");
+    });
+    const result = await tool({ nodeId: "1:1" });
+    expect(result.isError).toBeUndefined();
+    expect(runs).toBe(0);
+    expect(images(result)).toHaveLength(0);
+    expect(text(result)).toContain("## Reference code");
+    expect(text(result)).toContain("Screenshot left out: too large to shrink");
+    expect(text(result)).toContain("8000×6000");
+  });
+
   test("a screenshot over 1.5 MB is checked by its bytes too", async () => {
     const tool = toolWith(pngHeader(800, 600, 1_500_000), async () => {
       throw new Error("helper stopped");

@@ -5,6 +5,7 @@ import path from "node:path";
 import {
   CALL_BUDGET,
   IMAGE_BYTES_BUDGET,
+  fitImage,
   screenshotResult,
   type ScreenshotData,
 } from "./screenshot-result.js";
@@ -129,6 +130,56 @@ test("a tiled export over 40 million pixels is refused before cutTiles runs", as
   const text = (result.content[0] as { text: string }).text;
   expect(text).toContain("million pixels");
   expect(text).toContain("child frame");
+});
+
+/** A JPEG that is only a start marker and a frame header: enough for the size check. */
+const jpegHeader = (width: number, height: number): Uint8Array =>
+  Uint8Array.from([
+    0xff,
+    0xd8,
+    0xff,
+    0xc0,
+    0x00,
+    0x11,
+    0x08,
+    height >> 8,
+    height & 0xff,
+    width >> 8,
+    width & 0xff,
+    3,
+  ]);
+
+// Every caller checks the header before any decode: shrinking means decoding first.
+test("an 8,000×6,000 JPG is refused from its header, before any shrink", async () => {
+  let shrinks = 0;
+  const data = single({ format: "JPG", base64: b64(jpegHeader(8000, 6000)) });
+  const result = await screenshotResult(data, {
+    raw: false,
+    dir,
+    write,
+    cutTiles,
+    shrink: async () => {
+      shrinks += 1;
+      throw new Error("should not decode");
+    },
+  });
+  expect(result.isError).toBe(true);
+  expect(shrinks).toBe(0);
+  const text = result.content.map((block: { text?: string }) => block.text ?? "").join("\n");
+  expect(text).toContain("40 million");
+});
+
+test("fitImage never asks to shrink an image over 40 million pixels", async () => {
+  let shrinks = 0;
+  const fitted = await fitImage(
+    { bytes: pngHeader(8000, 6000), format: "PNG", width: 8000, height: 6000 },
+    async () => {
+      shrinks += 1;
+      throw new Error("should not decode");
+    }
+  );
+  expect(fitted).toBeNull();
+  expect(shrinks).toBe(0);
 });
 
 test("an untiled PNG over 40 million pixels is refused too", async () => {

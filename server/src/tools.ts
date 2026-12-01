@@ -98,6 +98,7 @@ import {
   type ScreenshotData,
 } from "./screenshot-result.js";
 import { readImageSize } from "./image-size.js";
+import { isOverSourceLimit } from "./image-math.js";
 import { noMatchHint, pickFields } from "./fields.js";
 import { VERSION } from "./version.js";
 import { versionSummary } from "./versions.js";
@@ -699,8 +700,11 @@ export function registerTools(
             shrinkImage
           );
           if (!fitted) {
+            // fitImage never decodes a source over the decode limit, so say that apart.
             notes.push(
-              `Screenshot left out: it is over the per-image limit (1.5 MB and 2,000 px on a side) and could not be shrunk. Call get_screenshot or save_screenshots for ${tree.id} to see it.`
+              size && isOverSourceLimit(size.width, size.height)
+                ? `Screenshot left out: too large to shrink (${size.width}×${size.height} px, over the relay's 40 million pixel limit for decoding). Call save_screenshots for ${tree.id} at a smaller scale, or screenshot a child frame.`
+                : `Screenshot left out: it is over the per-image limit (1.5 MB and 2,000 px on a side) and could not be shrunk. Call get_screenshot or save_screenshots for ${tree.id} to see it.`
             );
           } else {
             first = fitted.shrunk

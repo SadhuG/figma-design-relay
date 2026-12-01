@@ -1,7 +1,7 @@
 import path from "node:path";
 import { ImageAddressRefusal } from "./image-fetch.js";
 import type { ImageOp } from "./image-runner.js";
-import { checkInlineSide } from "./image-math.js";
+import { checkInlineSide, isOverSourceLimit, MAX_SOURCE_PIXELS } from "./image-math.js";
 import { readImageSize } from "./image-size.js";
 import { isSameFile, nodeFs, readAtMost, type SvgFileHandle, type SvgFs } from "./svg.js";
 import { isInsideWorkspace, resolveWorkspacePath } from "./workspace-path.js";
@@ -11,8 +11,7 @@ import { isInsideWorkspace, resolveWorkspacePath } from "./workspace-path.js";
  * The helper holds the whole decoded image in memory, so this and the pixel limit bound its work.
  */
 export const MAX_IMAGE_INPUT_BYTES = 64 * 1024 * 1024;
-export const MAX_SOURCE_SIDE_PX = 32_767;
-export const MAX_SOURCE_PIXELS = 40_000_000;
+export { MAX_SOURCE_PIXELS, MAX_SOURCE_SIDE_PX } from "./image-math.js";
 /**
  * Largest result the relay encodes and holds. The pixel limit itself is enforced in image-math.ts
  * (MAX_PIXELS) and image-runner.ts, which refuse an oversized result before encoding.
@@ -93,11 +92,7 @@ export async function loadImageSource(
     );
   }
   const pixels = size.width * size.height;
-  if (
-    size.width > MAX_SOURCE_SIDE_PX ||
-    size.height > MAX_SOURCE_SIDE_PX ||
-    pixels > MAX_SOURCE_PIXELS
-  ) {
+  if (isOverSourceLimit(size.width, size.height)) {
     throw new Error(
       `This image is ${size.width}×${size.height} px (${millions(pixels)} million pixels). process_image handles up to 32,767 px on a side and 40 million pixels. Shrink it in an image editor first, or pass a smaller source.`
     );
