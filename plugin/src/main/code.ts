@@ -656,18 +656,35 @@ const withChangeRecord = async (
     snapshot: (page) => snapshotPage(page as PageNode),
     isRemoved: (page) => (page as PageNode).removed,
   });
+  // Pages made current outside the script's guard (by hand, or "show nodes") are compared too,
+  // from before the opening snapshot: a switch while it is taken must not go unseen. A
+  // listener Figma refuses costs only that, never the job.
+  let stopFollowing = (): void => {};
+  try {
+    stopFollowing = followPageSwitches(figma, tracker);
+  } catch {
+    tracker.addNote(NO_PAGE_FOLLOWING_NOTE);
+  }
   try {
     await tracker.begin(figma.currentPage);
+    // Every page made current meanwhile has its baseline before the job starts counting.
+    await tracker.ready();
   } catch {
+    stopFollowing();
     return run();
   }
   // Released from the queue while the first snapshot was taken: the next job owns the file and
   // its tracker now. Run without one; nothing this job could list can be told from the next's.
-  if (releasedJobs.isReleased(request.requestId)) return attachUnreliable(await run());
+  if (releasedJobs.isReleased(request.requestId)) {
+    stopFollowing();
+    return attachUnreliable(await run());
+  }
   // The snapshot of a big page can take seconds: past the deadline now, the job never starts.
-  if (pastStart(request.requestId)) return preparedTooLate(request);
+  if (pastStart(request.requestId)) {
+    stopFollowing();
+    return preparedTooLate(request);
+  }
   activeTracker = tracker;
-  let stopFollowing = (): void => {};
   let keepOnRelease = (): void => {};
   const letGo = (): void => {
     stopFollowing();
@@ -676,13 +693,6 @@ const withChangeRecord = async (
   };
   let response: PluginResponse;
   try {
-    // Pages made current outside the script's guard (by hand, or "show nodes") are compared
-    // too. A listener Figma refuses costs only that, never the job.
-    try {
-      stopFollowing = followPageSwitches(figma, tracker);
-    } catch {
-      tracker.addNote(NO_PAGE_FOLLOWING_NOTE);
-    }
     // Released from the queue while still running: the next job owns the file from then on.
     keepOnRelease = releasedJobs.atRelease(request.requestId, letGo);
     response = await run();

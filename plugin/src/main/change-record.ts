@@ -217,6 +217,15 @@ export class ChangeTracker {
     this.before.set(page.id, ids);
   }
 
+  /**
+   * Resolves once every page reached so far has its first snapshot, including pages reached
+   * while waiting: the job must not start before a page made current meanwhile has its
+   * baseline, or what it adds there reads as already present.
+   */
+  async ready(): Promise<void> {
+    while (this.visiting.size > 0) await Promise.all(this.visiting);
+  }
+
   /** Snapshots every touched page again and diffs against the first snapshots. */
   async finish(): Promise<ChangeRecord> {
     await Promise.all(this.visiting);

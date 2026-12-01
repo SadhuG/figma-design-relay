@@ -2054,6 +2054,57 @@ test("a job released while taking its first snapshot never takes over the next j
   }
 });
 
+test("a page made current during the opening snapshot is tracked, with its baseline first", async () => {
+  const listeners = new Set<() => void>();
+  const { on, off, currentPage } = api;
+  let openA!: () => void;
+  let loadsA = 0;
+  const pageA: any = {
+    id: "A:0",
+    type: "PAGE",
+    selection: [],
+    children: [],
+    loadAsync() {
+      loadsA += 1;
+      // The first (opening) snapshot of A is slow; later ones are quick.
+      return loadsA === 1 ? new Promise<void>((r) => (openA = r)) : Promise.resolve();
+    },
+  };
+  const pageB: any = {
+    id: "B:0",
+    type: "PAGE",
+    selection: [],
+    children: [],
+    // B's baseline takes a moment too: the script must not start before it is taken.
+    loadAsync: () => new Promise<void>((r) => setTimeout(r, 30)),
+  };
+  const g = globalThis as { __pageB?: unknown };
+  g.__pageB = pageB;
+  api.on = (type: string, cb: () => void) => {
+    if (type === "currentpagechange") listeners.add(cb);
+  };
+  api.off = (_type: string, cb: () => void) => listeners.delete(cb);
+  api.currentPage = pageA;
+  try {
+    messages.length = 0;
+    const job = sendRequest("run_script", "switch-a", {
+      code: "globalThis.__pageB.children.push({ id: 'B:1' }); return 1;",
+    });
+    await waitUntil(() => loadsA === 1);
+    // The person switches to page B while A's opening snapshot is still being taken.
+    api.currentPage = pageB;
+    for (const cb of [...listeners]) cb();
+    openA();
+    await job;
+    const answer = messages.find((m) => m.requestId === "switch-a" && m.type === "run_script");
+    expect(answer.error).toBeUndefined();
+    expect(answer.data.changes.created).toEqual(["B:1"]);
+  } finally {
+    delete g.__pageB;
+    Object.assign(api, { on, off, currentPage });
+  }
+});
+
 test("a job released while taking its last snapshot reports unreliable changes", async () => {
   // Load 1: A's first snapshot; load 2: A's last, held; load 3 and 4: B's.
   const held = holdSnapshots([2]);
