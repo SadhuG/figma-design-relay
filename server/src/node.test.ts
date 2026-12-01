@@ -485,7 +485,9 @@ test("a keyed call is refused before it reaches a leader that predates jobs", as
       .catch((e: Error) => e)) as Error;
     expect(lookup).toBeInstanceOf(Error);
     expect(lookup.message).toContain("can't look up a job by requestKey");
-    expect(lookup.message).toContain("jobId");
+    expect(lookup.message).toContain("Restart the older relay session");
+    // A 0.13 leader has no get_job at all: don't send the agent there.
+    expect(lookup.message).not.toContain("call get_job");
     expect(lookup.message).not.toContain("run this get_job call twice");
     expect(rpcCalls).toHaveLength(0);
     // An unkeyed call still goes through: the old leader handles it as before.

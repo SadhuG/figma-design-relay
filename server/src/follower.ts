@@ -56,9 +56,10 @@ export class Follower {
       const restart =
         "Restart the other relay session (or its MCP client) so both run the same relay version";
       // get_job by requestKey is a lookup, not a call that could run twice; never a list either.
+      // An older leader has no jobs at all, so get_job is no way round it: only a restart is.
       throw new Error(
         requestType === "get_job"
-          ? `The leader relay session is older than this one and can't look up a job by requestKey. ${restart}, then retry; or call get_job with the jobId the running answer gave.`
+          ? `The leader relay session is older than this one and can't look up a job by requestKey: it keeps no jobs. Restart the older relay session (or its MCP client) so both run the same relay version, then retry.`
           : `The leader relay session is older than this one and would drop ${jobOnly}, so a retry could run this ${requestType} call twice. Nothing was sent to Figma. ${restart}, then retry; or send the call without ${jobOnly}.`
       );
     }
