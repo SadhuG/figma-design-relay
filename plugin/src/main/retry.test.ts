@@ -86,6 +86,37 @@ describe("retryTransient", () => {
     expect(spend).toEqual({ retries: 1, attempts: 2, exhausted: false });
   });
 
+  // A shared budget caps the waiting a whole batch may do: a wait it cannot afford is not taken,
+  // and the failure is rethrown at once.
+  test("a retry budget stops the waits it cannot afford", async () => {
+    const waits: number[] = [];
+    const budget = { remainingMs: 3000 };
+    const spend = newRetrySpend();
+    const error = await retryTransient(flaky(10).run, {
+      sleep: async (ms) => {
+        waits.push(ms);
+      },
+      spend,
+      budget,
+    }).catch((err: unknown) => err);
+    expect(waits).toEqual([2000]);
+    expect(budget.remainingMs).toBe(1000);
+    expect((error as Error).message).toContain("retry budget");
+    expect(spend).toMatchObject({ retries: 1, attempts: 2, exhausted: true, budgetSpent: true });
+  });
+
+  test("a spent budget fails a transient error with no wait at all", async () => {
+    const waits: number[] = [];
+    const error = await retryTransient(flaky(10).run, {
+      sleep: async (ms) => {
+        waits.push(ms);
+      },
+      budget: { remainingMs: 0 },
+    }).catch((err: unknown) => err);
+    expect(waits).toEqual([]);
+    expect((error as Error).message).toContain("retry budget");
+  });
+
   test("an error that was never retried spent none", async () => {
     const spend = newRetrySpend();
     await retryTransient(flaky(10, "Image is too large").run, {

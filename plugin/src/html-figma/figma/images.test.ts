@@ -1,5 +1,10 @@
 import { afterEach, expect, test } from "bun:test";
-import { partialImportWarning, processImages } from "./images";
+import {
+  HTML_IMPORT_RETRY_BUDGET_MS,
+  newImportTally,
+  partialImportWarning,
+  processImages,
+} from "./images";
 
 const BLIP = "Unable to establish connection to Figma after 10 seconds";
 
@@ -112,6 +117,48 @@ test("a later attempt that fails differently still counts the retries before it"
   );
   // Not a connection failure, so it is not reported as one; the retry still counts.
   expect(tally).toEqual({ imageRetries: 1 });
+});
+
+// A sequential import of many failing images would wait 7 s for each, past the relay's 3 min
+// timeout. One budget per import caps all the waiting; later blips fail at once.
+test("one retry budget is shared by every layer of an import", async () => {
+  expect(HTML_IMPORT_RETRY_BUDGET_MS).toBeLessThanOrEqual(20_000);
+  globalThis.figma = {
+    createImage: () => {
+      throw new Error(BLIP);
+    },
+  } as any;
+  const waits: number[] = [];
+  const sleep = async (ms: number) => {
+    waits.push(ms);
+  };
+  const tally = newImportTally();
+  tally.budget!.remainingMs = 9000;
+  const layer = () => ({ fills: [{ type: "IMAGE", intArr: [1] }] }) as any;
+  for (let i = 0; i < 3; i++) {
+    await expect(processImages(layer(), tally, { sleep })).rejects.toThrow();
+  }
+  // The first layer waits 2 s then 5 s; the second can afford 2 s more; the third waits for nothing.
+  expect(waits).toEqual([2000, 5000, 2000]);
+  expect(tally.failedImages).toBe(3);
+  expect(tally.budgetSpent).toBe(true);
+});
+
+test("a new import tally starts with the full retry budget", () => {
+  expect(newImportTally()).toEqual({
+    imageRetries: 0,
+    budget: { remainingMs: HTML_IMPORT_RETRY_BUDGET_MS },
+  });
+});
+
+test("the partial-import warning says when the retry budget ran out", () => {
+  const warning = partialImportWarning(2, 9, "1:5", {
+    imageRetries: 3,
+    failedImages: 2,
+    attempts: 3,
+    budgetSpent: true,
+  });
+  expect(warning).toContain("retry budget");
 });
 
 test("the partial-import warning names failed uploads and their attempts", () => {
