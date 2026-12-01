@@ -86,16 +86,27 @@ from the file's URL to pick one. The field is present only when non-empty.
 `fileKey` on `get_code_connect_map` is resolved in this order, with or without
 `nodeIds`: a key your workspace's mappings use, a connected file's exact key, a
 connected file's name, a string shaped like a Figma file key, then the only open
-file. What you get depends on whether you passed one:
+file. A session key (`unsaved-…`) that is not connected now is never matched to
+the only open file: it names a file that has gone. What you get depends on
+whether you passed one:
 
-- **No `fileKey`:** every mapping in the workspace is listed (or, with `nodeIds`,
-  each id is looked up across all of them).
-- **A `fileKey` that reaches a file known only by its `unsaved-` session key:**
-  nothing is looked up. The answer names that file and asks for the key from
-  its URL (the part after `/design/`), since a session key cannot say which
-  mappings are that file's. It never falls back to listing every mapping.
-- **A `fileKey` that matches no file at all:** the answer says no file matches
-  and lists the connected files, again without listing every mapping.
+- **No `fileKey`, no `nodeIds`:** every mapping in the workspace is listed.
+- **No `fileKey`, with `nodeIds`:** each id is looked up across every mapping,
+  unless exactly one file is connected and it has a real Figma key: then the
+  lookup is scoped to that file. With one file connected under a session key,
+  the lookup stays across every mapping.
+- **A `fileKey` that reaches a file known only by its session key, or a session
+  key that is no longer connected:** nothing is looked up, and the answer asks
+  for the key from the file's URL (the part after `/design/`), since a session
+  key cannot say which mappings are that file's.
+- **A `fileKey` that matches no file at all:** nothing is looked up, and the
+  answer says no file matches and lists the connected files.
+
+In the last two cases the first text block is still the usual JSON, with
+`mappings: []` and a `filter` field saying why: `status` (`needs-url-key` or
+`no-match`), the `requested` filter, and the `file` it reached when there was
+one. The guidance follows in a second text block. Neither case ever widens to
+every mapping.
 
 ### `get_context_for_code_connect`
 
