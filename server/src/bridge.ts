@@ -277,12 +277,22 @@ export class Bridge {
     if (seen !== undefined) return seen;
     const seq = ++this.events;
     this.firstSeen.set(fileKey, seq);
+    this.pruneFirstSeen(fileKey);
+    return seq;
+  }
+
+  /**
+   * Brings the first-connection cache back to its cap, forgetting the oldest keys that are not
+   * connected now. Run on connect and on disconnect: while every key is connected none can go,
+   * so a burst that closes must prune too.
+   * @param keep - A key just recorded, kept even before its connection is registered.
+   */
+  private pruneFirstSeen(keep?: string): void {
     // A Map iterates in insertion order, so the first keys are the oldest.
     for (const key of this.firstSeen.keys()) {
       if (this.firstSeen.size <= MAX_FIRST_SEEN) break;
-      if (!this.connections.has(key) && key !== fileKey) this.firstSeen.delete(key);
+      if (!this.connections.has(key) && key !== keep) this.firstSeen.delete(key);
     }
-    return seq;
   }
 
   /**
@@ -301,6 +311,7 @@ export class Bridge {
       current.editorType,
       ++this.events
     );
+    this.pruneFirstSeen();
     return true;
   }
 

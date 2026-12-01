@@ -1,10 +1,13 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { Leader } from "./leader.js";
 import { Node } from "./node.js";
+import { EventEmitter } from "node:events";
 import {
+  Bridge,
   DEPARTED_TTL_MS,
   DepartedFiles,
   MAX_DEPARTED,
+  MAX_FIRST_SEEN,
   REQUEST_TIMEOUT_MS,
   matchFile,
   timeoutMessage,
@@ -1013,6 +1016,32 @@ describe("forgiving file lookup", () => {
     expect((err as Error).message).toContain('"Brand Kit" (fileKey: k1)');
     expect((err as Error).message).toContain("list_files");
   });
+});
+
+// Pruning only on connect would leave the cache above its cap after a burst of files closes,
+// since none was eligible while all were connected.
+test(`the first-connection cache returns to ${MAX_FIRST_SEEN} keys once files disconnect`, () => {
+  const bridge = new Bridge();
+  const sockets: EventEmitter[] = [];
+  try {
+    for (let i = 0; i < MAX_FIRST_SEEN + 2; i++) {
+      const ws = Object.assign(new EventEmitter(), {
+        readyState: 1,
+        send() {},
+        ping() {},
+        terminate() {},
+        close() {},
+      });
+      sockets.push(ws);
+      (bridge as any).handleConnection(ws, `k-${i}`, `File ${i}`, "figma", false);
+    }
+    const cache = (bridge as any).firstSeen as Map<string, number>;
+    expect(cache.size).toBe(MAX_FIRST_SEEN + 2);
+    for (const ws of sockets) ws.emit("close");
+    expect(cache.size).toBe(MAX_FIRST_SEEN);
+  } finally {
+    bridge.close();
+  }
 });
 
 describe("DepartedFiles", () => {
