@@ -188,6 +188,58 @@ describe("plugin-backed Code Connect keys come from the file that answered", () 
     expect(text(result)).not.toContain("NamedButton");
   });
 
+  // With ONE mapping for the id, a lookup with no key would find it by id alone. A rejected
+  // name must skip the lookup, not fall back to an unscoped one.
+  describe("a name rejected as a key skips the lookup, even with one mapping for the id", () => {
+    beforeEach(async () => {
+      await writeFile(
+        path.join(workspace, "Only.figma.tsx"),
+        'figma.connect(OnlyButton, "https://figma.com/design/App/DS?node-id=5-5");'
+      );
+    });
+    const byName: Answer = (type, nodeIds) => ({
+      data:
+        type === "get_design_context"
+          ? { context: [{ id: "5:5", name: "Button", type: "COMPONENT" }] }
+          : type === "get_screenshot"
+            ? { exports: [] }
+            : { id: nodeIds?.[0] ?? "5:5", name: "Button" },
+      fileKey: "unsaved-1-1",
+      fileName: "App",
+      matchedBy: "name",
+    });
+
+    test("get_design_context", async () => {
+      const result = await tool(
+        "get_design_context",
+        [],
+        byName
+      )({ nodeId: "5:5", fileKey: "App" });
+      expect(text(result)).not.toContain("OnlyButton");
+    });
+
+    test("get_code_connect_suggestions", async () => {
+      const result = await tool(
+        "get_code_connect_suggestions",
+        [],
+        byName
+      )({
+        nodeIds: ["5:5"],
+        fileKey: "App",
+      });
+      expect(text(result)).not.toContain("OnlyButton");
+    });
+
+    test("with no key at all, the single mapping is still found by id", async () => {
+      const unnamed: Answer = (type, ids) => ({
+        ...byName(type, ids),
+        matchedBy: undefined,
+      });
+      const result = await tool("get_design_context", [], unnamed)({ nodeId: "5:5" });
+      expect(text(result)).toContain("OnlyButton");
+    });
+  });
+
   test("get_design_context on an unsaved file uses the caller's real key", async () => {
     const result = await tool(
       "get_design_context",

@@ -301,13 +301,31 @@ export const answeringCodeConnectKey = (
   index?: Pick<CodeConnectIndex, "mappings">,
   answeredName?: string,
   matchedBy?: MatchedBy
-): string | undefined => {
+): string | undefined =>
+  answeringCodeConnectScope(answered, explicit, index, answeredName, matchedBy).key;
+
+/**
+ * The scope of a lookup about nodes a plugin just returned (see `answeringCodeConnectKey`):
+ * a real `key`; no key, so node ids unique across every mapping may match; or `rejected:
+ * "name"` when the caller's text was the file's name. A rejected name skips the lookup
+ * entirely: without a key the lookup would fall back to ids alone, and the one mapping for an
+ * id, keyed to some other file, would be claimed for this one.
+ */
+export const answeringCodeConnectScope = (
+  answered: string | undefined,
+  explicit: string | undefined,
+  index?: Pick<CodeConnectIndex, "mappings">,
+  answeredName?: string,
+  matchedBy?: MatchedBy
+): { key?: string; rejected?: "name" } => {
   const real = pickFigmaFileKey(answered, []);
-  if (real) return real;
+  if (real) return { key: real };
   const isName =
     matchedBy === "name" ||
     (explicit !== undefined &&
       answeredName !== undefined &&
       explicit.trim().toLowerCase() === answeredName.trim().toLowerCase());
-  return isName ? undefined : realCallerKey(explicit, index);
+  if (isName) return { rejected: "name" };
+  const key = realCallerKey(explicit, index);
+  return key ? { key } : {};
 };

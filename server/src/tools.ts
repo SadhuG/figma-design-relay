@@ -70,6 +70,7 @@ import {
   mappingsForFile,
   mappingsForTree,
   answeringCodeConnectKey,
+  answeringCodeConnectScope,
   codeConnectFilter,
   type CodeConnectFilter,
   selectMappings,
@@ -583,12 +584,22 @@ export function registerTools(server: McpServer, node: Node, port: number): void
         let mappings: Record<string, Mapping> = {};
         try {
           const index = await buildCodeConnectIndex(process.cwd());
-          // Keyed by the file that gave the tree, not a connection list read separately.
-          mappings = mappingsForTree(
-            tree,
+          // Keyed by the file that gave the tree, not a connection list read separately. A name
+          // rejected as a key skips the lookup: by id alone it could claim another file's mapping.
+          const scope = answeringCodeConnectScope(
+            answered,
+            fileKey,
             index,
-            answeringCodeConnectKey(answered, fileKey, index, response.fileName, response.matchedBy)
+            response.fileName,
+            response.matchedBy
           );
+          if (scope.rejected) {
+            notes.push(
+              `Code Connect mappings were not looked up: ${JSON.stringify(fileKey)} is this file's name, and the relay knows the file only by a session key. Pass the key from the file's URL as fileKey to match mappings.`
+            );
+          } else {
+            mappings = mappingsForTree(tree, index, scope.key);
+          }
           if (index.errors.length > 0) {
             notes.push(
               `Some Code Connect mappings could not be read, so a component below may be mapped without saying so:\n${index.errors.join("\n")}`
@@ -1401,16 +1412,16 @@ export function registerTools(server: McpServer, node: Node, port: number): void
           }
           const component = response.data as { id: string; name?: string };
           const name = component.name ?? "";
-          const existing = index.lookup(
-            component.id,
-            answeringCodeConnectKey(
-              response.fileKey,
-              fileKey,
-              index,
-              response.fileName,
-              response.matchedBy
-            )
+          // A name rejected as a key skips the lookup: by id alone it could claim another
+          // file's mapping.
+          const scope = answeringCodeConnectScope(
+            response.fileKey,
+            fileKey,
+            index,
+            response.fileName,
+            response.matchedBy
           );
+          const existing = scope.rejected ? undefined : index.lookup(component.id, scope.key);
           results.push(
             existing
               ? { nodeId: id, target: component.id, name, mappedTo: existing }
