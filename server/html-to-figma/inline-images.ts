@@ -35,9 +35,10 @@ const DATA_URL = /^data:/i;
 function dataUrlBytes(dataUrl: string): number {
   const comma = dataUrl.indexOf(",");
   const payload = comma < 0 ? "" : dataUrl.slice(comma + 1);
-  return /;base64$/i.test(dataUrl.slice(0, Math.max(comma, 0)))
-    ? Math.floor((payload.length * 3) / 4)
-    : payload.length;
+  if (!/;base64$/i.test(dataUrl.slice(0, Math.max(comma, 0)))) return payload.length;
+  // Each 4 characters hold 3 bytes; the `=` padding at the end holds none.
+  const padding = payload.endsWith("==") ? 2 : payload.endsWith("=") ? 1 : 0;
+  return Math.max(0, Math.floor((payload.length * 3) / 4) - padding);
 }
 
 /** http(s), blob, protocol-relative and relative urls; not data:, file: or other schemes. */

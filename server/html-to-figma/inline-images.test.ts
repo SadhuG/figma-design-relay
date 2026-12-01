@@ -155,6 +155,22 @@ describe("inlineImages", () => {
     ]);
   });
 
+  test.each([5 * MB, 5 * MB - 1, 5 * MB - 2])(
+    "a page data: url of exactly %i bytes (padding not counted) is kept",
+    async (size) => {
+      const own = `data:image/png;base64,${Buffer.alloc(size, 1).toString("base64")}`;
+      const root: any = { type: "FRAME", fills: [image(own)] };
+      expect(await inlineImages(root, fakeDeps({}).deps)).toEqual({ inlined: 1, failed: 0 });
+      expect(Object.values(root.relayInlineImages)).toEqual([own]);
+    }
+  );
+
+  test("a page data: url of 5 MB plus one byte is left out", async () => {
+    const own = `data:image/png;base64,${Buffer.alloc(5 * MB + 1, 1).toString("base64")}`;
+    const root: any = { type: "FRAME", fills: [image(own)] };
+    expect(await inlineImages(root, fakeDeps({}).deps)).toEqual({ inlined: 0, failed: 1 });
+  });
+
   test("dropped embedded fills add to the serializer's own skipped counts", async () => {
     const huge = `data:image/png;base64,${"D".repeat(Math.ceil((5 * MB + 1) * (4 / 3)))}`;
     const root: any = {
