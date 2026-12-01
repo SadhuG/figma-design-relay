@@ -174,14 +174,19 @@ describe("get_code_connect_map with a filter that matches no file", () => {
             fileKey: each.fileKey,
             ...(nodeIds ? { nodeIds } : {}),
           });
-          const body = JSON.parse(result.content[0].text);
-          expect(body.mappings).toEqual([]);
-          expect(body.filter).toEqual({
-            status: each.status,
-            requested: each.fileKey,
-            ...(each.file ? { file: each.file } : {}),
+          // The exact shape of a normal answer of that form (R-X-01): with nodeIds a lookup
+          // answers `unmapped` too, so a refusal does as well, empty.
+          expect(JSON.parse(result.content[0].text)).toEqual({
+            mappings: [],
+            ...(nodeIds ? { unmapped: [] } : {}),
+            filter: {
+              status: each.status,
+              requested: each.fileKey,
+              ...(each.file ? { file: each.file } : {}),
+            },
+            filesScanned: 1,
+            errors: [],
           });
-          expect(typeof body.filesScanned).toBe("number");
           expect(result.content[1].text.length).toBeGreaterThan(0);
         });
       }

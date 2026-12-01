@@ -1346,6 +1346,8 @@ export function registerTools(server: McpServer, node: Node, port: number): void
               JSON.stringify(
                 {
                   mappings: [],
+                  // The same fields a lookup of this form answers: with nodeIds, `unmapped` too.
+                  ...(nodeIds?.length ? { unmapped: [] } : {}),
                   filter: { ...filterStatus, requested: fileKey },
                   filesScanned: index.filesScanned,
                   errors: index.errors,
