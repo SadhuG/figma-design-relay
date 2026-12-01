@@ -197,3 +197,47 @@ selected`, Relay `ws://localhost:1996`, Theme `Dark · Figma`, chip `Live on por
 - **`get_design_context`** on `1:10` (CSS): `isError: false`, 2,468 characters. PASS.
 - A file closing between a tool's first and later requests can't be timed by hand; the exact
   refusal is covered by the bridge and `/rpc` tests.
+
+## Final recheck at 7260ce3 (review rounds 3–15), 2026-12-02
+
+- **Candidate:** `feat/relay-quick-wins` at `7260ce3`, the head GPT-6.2-Sol's round 15 review
+  approved. Server and plugin built at `3335e7c`; the commits after it change only the docs
+  generator and its tests. Plugin `code.js` SHA-256 `7b4a3566…`, `index.html` `62f782a3…`.
+- **Setup:** leader on 127.0.0.1:1996 held by `hold-leader.mjs`. A GPT-6.2-Sol computer-use agent
+  launched "Figma Design Relay (Dev: quick-wins, port 1996)" in the scratch design file DS
+  (Main menu → Plugins → Development). Panel: File `DS`, Relay `ws://localhost:1996`, chip
+  `Live on port 1996`, badge `Dev: quick-wins`, no error. Every call went through `call.mjs` or
+  `probe.mjs` as a follower.
+- **`list_files`:** DS as `unsaved-mx51c2kt-0dxmgiqi`, `pluginVersion: "0.12.0"`,
+  `build: "dev:quick-wins:1996"`, second block `Relay server v0.12.0`, no warnings. PASS.
+- **Wrong key, read:** `get_selection` with `fileKey: "wrongkey123"` answered from DS with the
+  note "\"wrongkey123\" is not a connected fileKey, so this call used \"DS\" … because it is the
+  only connected file." PASS.
+- **Wrong key, edit:** `create_frame` with the same key answered `isError: true`: "…create_frame
+  changes the file or the editor, so the relay will not guess which file you meant (a stale key,
+  a file's name or the only open file are forgiven for reads only)…". Nothing was created. PASS.
+- **Blank key:** `get_selection` with `fileKey: ""` was refused at validation: "fileKey is empty.
+  To use the only connected file, omit fileKey; otherwise pass a fileKey from list_files." PASS.
+- **Error hint:** `text.paddingTop = 1` answered "object is not extensible" plus the next step
+  about text having no padding. PASS.
+- **HTML import with an image:** a layer tree with a 16×16 PNG `intArr` fill and a solid box
+  imported 3 of 3 layers; the `photo` rectangle holds an `IMAGE` fill with a hash, and the page
+  has no stray `photo` rectangle. `save_screenshots` wrote the 200×120 PNG. PASS.
+- **Code Connect with `nodeIds`:** `get_code_connect_map` with an unknown key and with DS's
+  session key both answered JSON `mappings: []`, `unmapped: []`,
+  `filter: { status: "needs-url-key", file: DS, requested }`, plus a separate guidance block
+  asking for the URL key. PASS.
+- **`get_design_context`** (CSS, `assetDir`) on the import: reference code, the exported asset
+  and a screenshot image block. PASS.
+- **Departed key while closed:** the plugin closed itself from a script; `list_files` was empty
+  and `get_selection` with the old key answered `isError: true`: "\"DS\" (fileKey:
+  unsaved-mx51c2kt-0dxmgiqi) disconnected, so this call was not sent to another file. Relaunch the
+  relay plugin in \"DS\", then retry." PASS.
+- **Relaunch:** the computer-use agent relaunched the plugin in DS (new key
+  `unsaved-mx51e9u0-nthbeoi0`). Reads with the old key — `get_selection` and the node-addressed
+  `get_node` on the import — answered from the relaunched DS with the note "\"DS\" … disconnected.
+  \"DS\" (fileKey: unsaved-mx51e9u0-nthbeoi0) connected since, in the same editor, and is assumed
+  to be the same file relaunched, so this read used it." `create_frame` with the old key was
+  refused with the reads-only explanation and the connected key. PASS.
+- **Cleanup:** the import frame was removed; no `r1-live` layer remains on DS's page.
+- Dev Mode stays under the user's exception (no Dev Mode seat).
