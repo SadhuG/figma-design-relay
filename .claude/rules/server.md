@@ -7,12 +7,12 @@ paths:
 
 ## Landmarks
 
-- `server/src/schema.ts:927` — `toolInputSchemas`, the advertised MCP input shapes.
-- `server/src/schema.ts:1477` — `rpcToArgs`, typed `Record<ToolName, …>`. **Adding a key to
+- `server/src/schema.ts:930` — `toolInputSchemas`, the advertised MCP input shapes.
+- `server/src/schema.ts:1480` — `rpcToArgs`, typed `Record<ToolName, …>`. **Adding a key to
   `toolInputSchemas` without its mapper here is a compile error.** That is deliberate; do not work
   around it.
-- `server/src/schema.ts:1578` — `validateRpc`, the follower → leader guard.
-- `server/src/tools.ts:288` — `registerTools`; `:1410` — `renderResponse`, the shared handler
+- `server/src/schema.ts:1581` — `validateRpc`, the follower → leader guard.
+- `server/src/tools.ts:379` — `registerTools`; `:1669` — `renderResponse`, the shared handler
   wrapper that turns a `BridgeResponse.error` into an MCP error result.
 
 Adding a tool? Use the `add-mcp-tool` skill — it is a checklist across both packages.
