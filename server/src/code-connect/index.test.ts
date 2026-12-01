@@ -382,11 +382,35 @@ describe("codeConnectFilter", () => {
 
   // A session key that is not connected names a file that has gone. It is not a stale key to
   // forgive: the only open file is someone else's, with its own mappings.
-  test("a disconnected session key asks for the URL key, never the only open file", () => {
+  // Only a key the relay KNOWS departed (the bridge's own record) is a departed session.
+  test("a known departed session key asks for the URL key, never the only open file", () => {
     const b = { fileKey: "BbbbbbbbbbbbbbbbbbbbbB", fileName: "B" };
     const gone = "unsaved-mfx2k8q1-a1b2c3d4";
-    expect(codeConnectFilter(gone, [b])).toEqual({ goneSession: gone });
-    expect(codeConnectFilter(gone, [])).toEqual({ goneSession: gone });
+    const departed = new Set([gone]);
+    expect(codeConnectFilter(gone, [b], undefined, departed)).toEqual({ goneSession: gone });
+    expect(codeConnectFilter(gone, [], undefined, departed)).toEqual({ goneSession: gone });
+  });
+
+  // Session-shaped but neither open nor a known departure: a closed session, or a file not open.
+  // The relay cannot tell, so it says so, and never falls back to an unrelated open file.
+  test("an unknown session-shaped key is ambiguous, not the only open file", () => {
+    const b = { fileKey: "BbbbbbbbbbbbbbbbbbbbbB", fileName: "B" };
+    const unknown = "unsaved-mfx2k8q1-a1b2c3d4";
+    expect(codeConnectFilter(unknown, [b], undefined, new Set())).toEqual({
+      unknownSession: unknown,
+    });
+    expect(codeConnectFilter(unknown, [b])).toEqual({ unknownSession: unknown });
+  });
+
+  // A real open file whose NAME happens to look like a session key resolves by name, as the
+  // bridge resolves it.
+  test("an open file named like a session key resolves by name", () => {
+    const template = { fileKey: "TtttttttttttttttttttttT", fileName: "unsaved-template-v2" };
+    const other = { fileKey: "OooooooooooooooooooooO", fileName: "Other" };
+    expect(isSessionKey("unsaved-template-v2")).toBe(true);
+    expect(codeConnectFilter("unsaved-template-v2", [template, other])).toEqual({
+      key: template.fileKey,
+    });
   });
 
   // Only the relay's own generated format is a session key. A file someone named

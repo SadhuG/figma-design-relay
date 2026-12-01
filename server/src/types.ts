@@ -132,6 +132,8 @@ export interface RPCResponse {
   fileKey?: string;
   fileName?: string;
   matchedBy?: MatchedBy;
+  /** `list_files` only: keys of files the bridge saw disconnect within the hour. */
+  departedKeys?: string[];
   /** `list_files` only: the leader's version, since plugins are connected to the leader. */
   serverVersion?: string;
 }

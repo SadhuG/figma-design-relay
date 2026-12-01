@@ -32,12 +32,18 @@ afterEach(async () => {
 type Answer = (type: string, nodeIds?: string[]) => Omit<BridgeResponse, "requestId" | "type">;
 
 /** A registered tool handler, over a fake node whose plugin answers from file `answeredBy`. */
-function tool(name: string, connected: ConnectedFile[], answer: Answer = () => ({})) {
+function tool(
+  name: string,
+  connected: ConnectedFile[],
+  answer: Answer = () => ({}),
+  departed: string[] = []
+) {
   const handlers = new Map<string, (...args: any[]) => Promise<any>>();
   registerTools(
     { tool: (tool: string, ...args: any[]) => handlers.set(tool, args.at(-1)) } as any,
     {
       listConnectedFiles: () => connected,
+      departedKeys: () => departed,
       sendWithParams: async (type: string, nodeIds?: string[]) => ({
         type,
         requestId: "r",
@@ -136,12 +142,33 @@ describe("get_code_connect_map with a filter that matches no file", () => {
     expect(text(result)).not.toContain("AppButton");
   });
 
-  test("a disconnected session key never lists the only open file's mappings", async () => {
+  test("a known departed session key never lists the only open file's mappings", async () => {
+    const result = await tool(
+      "get_code_connect_map",
+      [{ fileKey: KEY_B, fileName: "App" }],
+      undefined,
+      ["unsaved-mfx2k8q1-a1b2c3d4"]
+    )({ fileKey: "unsaved-mfx2k8q1-a1b2c3d4" });
+    expect(text(result)).not.toContain("AppButton");
+    expect(text(result)).toContain("key from the file's URL");
+  });
+
+  test("an unknown session-shaped key says it may be closed or not open, and lists nothing", async () => {
     const result = await tool("get_code_connect_map", [{ fileKey: KEY_B, fileName: "App" }])({
       fileKey: "unsaved-mfx2k8q1-a1b2c3d4",
     });
     expect(text(result)).not.toContain("AppButton");
-    expect(text(result)).toContain("key from the file's URL");
+    expect(text(result)).toContain("may be a session that has closed, or a file that is not open");
+    expect(text(result)).toContain("list_files");
+  });
+
+  test("an open file named like a session key is looked up by name", async () => {
+    const result = await tool("get_code_connect_map", [
+      { fileKey: KEY_B, fileName: "unsaved-template-v2" },
+      { fileKey: KEY_A, fileName: "Web" },
+    ])({ nodeIds: ["1:2"], fileKey: "unsaved-template-v2" });
+    expect(text(result)).toContain("AppButton");
+    expect(text(result)).not.toContain("WebButton");
   });
 
   // Callers parse the first block as JSON (R-X-01). A filter that scopes nothing keeps that
@@ -158,18 +185,27 @@ describe("get_code_connect_map with a filter that matches no file", () => {
         file: draft,
       },
       {
-        name: "a disconnected session key",
+        name: "a known departed session key",
         files: [{ fileKey: KEY_B, fileName: "App" }],
         fileKey: "unsaved-mfx2k8q1-a1b2c3d4",
         status: "needs-url-key",
+        departed: ["unsaved-mfx2k8q1-a1b2c3d4"],
+      },
+      {
+        name: "an unknown session-shaped key",
+        files: [{ fileKey: KEY_B, fileName: "App" }],
+        fileKey: "unsaved-mfx2k8q1-a1b2c3d4",
+        status: "unknown-session",
       },
     ];
-    for (const each of cases) {
+    for (const each of cases as Array<(typeof cases)[number] & { departed?: string[] }>) {
       for (const nodeIds of [undefined, ["1:2"]]) {
         test(`${each.name}, ${nodeIds ? "with" : "without"} nodeIds`, async () => {
           const result = await tool(
             "get_code_connect_map",
-            each.files
+            each.files,
+            undefined,
+            each.departed
           )({
             fileKey: each.fileKey,
             ...(nodeIds ? { nodeIds } : {}),

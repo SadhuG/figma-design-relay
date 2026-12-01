@@ -177,6 +177,9 @@ export class Leader {
           this.sendJSON(res, 200, {
             data: this.bridge.listConnectedFiles(),
             serverVersion: VERSION,
+            // Beside `data`, so the file list keeps its shape: what a follower's Code Connect
+            // filter needs to tell a closed session from an unknown key.
+            departedKeys: this.bridge.departedKeys(),
           });
           return;
         }

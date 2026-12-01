@@ -1347,7 +1347,10 @@ export function registerTools(server: McpServer, node: Node, port: number): void
         // mappings, plus why in `filter`), with the guidance as a second, plain block. It never
         // widens to every mapping.
         const scopesNothing = (
-          filterStatus: { status: "no-match" | "needs-url-key"; file?: ConnectedFile },
+          filterStatus: {
+            status: "no-match" | "needs-url-key" | "unknown-session";
+            file?: ConnectedFile;
+          },
           guidance: string
         ): ToolResult => ({
           content: [
@@ -1390,6 +1393,14 @@ export function registerTools(server: McpServer, node: Node, port: number): void
           return scopesNothing(
             { status: "needs-url-key" },
             `${JSON.stringify(fileKey)} is a session key of a file that is no longer connected, and a session key is not a Figma file key, so no mappings were looked up. Pass the key from the file's URL (the part after /design/, from Share → Copy link), or leave fileKey out to list every mapping. ${open}`
+          );
+        }
+        // Session-shaped, but not open and not a departure the relay knows of: it cannot tell a
+        // closed session from a file that is not open, so it says so and guesses nothing.
+        if (filter.unknownSession) {
+          return scopesNothing(
+            { status: "unknown-session" },
+            `${JSON.stringify(fileKey)} looks like a relay session key, but no open file has that key or name and the relay has no record of it closing: it may be a session that has closed, or a file that is not open. No mappings were looked up. Pass the key from the file's URL (the part after /design/), or check list_files for the file's current key. ${open}`
           );
         }
         const key = filter.key;
@@ -1602,14 +1613,22 @@ async function resolveCodeConnectFilter(
   index: Pick<CodeConnectIndex, "mappings">
 ): Promise<{ filter: CodeConnectFilter; files: ConnectedFile[] }> {
   let files: ConnectedFile[] = [];
+  // The bridge's own departure record: the same one it refuses a departed key with.
+  let departed: string[] = [];
   try {
-    files =
-      node.listConnectedFiles() ??
-      (await new Follower(`http://${LOOPBACK_HOST}:${port}`).listConnectedFiles());
+    const local = node.listConnectedFiles();
+    if (local) {
+      files = local;
+      departed = node.departedKeys() ?? [];
+    } else {
+      const listed = await new Follower(`http://${LOOPBACK_HOST}:${port}`).listFiles();
+      files = listed.files;
+      departed = listed.departedKeys ?? [];
+    }
   } catch {
     // No connection list: the filter can still match the index or a key's shape.
   }
-  return { filter: codeConnectFilter(fileKey, files, index), files };
+  return { filter: codeConnectFilter(fileKey, files, index, new Set(departed)), files };
 }
 
 /**

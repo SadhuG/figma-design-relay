@@ -64,6 +64,14 @@ export class Node {
     this.agentName = cleanAgentName(raw);
   }
 
+  /** The keys the leader's bridge saw disconnect; undefined on a follower (ask over RPC). */
+  departedKeys(): string[] | undefined {
+    if (this._role === Role.Leader && this.leader) {
+      return this.leader.getBridge().departedKeys();
+    }
+    return undefined;
+  }
+
   listConnectedFiles(): ConnectedFile[] | undefined {
     if (this._role === Role.Leader && this.leader) {
       return this.leader.getBridge().listConnectedFiles();

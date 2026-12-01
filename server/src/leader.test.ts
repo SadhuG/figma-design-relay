@@ -36,7 +36,8 @@ describe("Leader listener", () => {
       body: JSON.stringify({ tool: "list_files" }),
     });
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ data: [], serverVersion: VERSION });
+    // `data` keeps its shape; the departures ride beside it for Code Connect's filter.
+    expect(await res.json()).toEqual({ data: [], serverVersion: VERSION, departedKeys: [] });
   });
 
   test("rejects an /rpc call that carries an Origin header", async () => {

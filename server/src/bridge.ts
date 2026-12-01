@@ -114,6 +114,11 @@ export class DepartedFiles {
     this.files.delete(fileKey);
   }
 
+  /** The keys still remembered as departed (within the hour), oldest first. */
+  keys(): string[] {
+    return [...this.files.keys()].filter((key) => this.get(key) !== undefined);
+  }
+
   get(fileKey: string): DepartedFile | undefined {
     const file = this.files.get(fileKey);
     if (file && this.now() - file.at > DEPARTED_TTL_MS) {
@@ -511,6 +516,14 @@ export class Bridge {
       connectedAt: entry.connectedAt,
       ...(entry.lastCallAt === undefined ? {} : { lastCallAt: entry.lastCallAt }),
     }));
+  }
+
+  /**
+   * The keys of files the bridge saw disconnect (within the hour): the same record it refuses a
+   * departed key with. Code Connect reads it to tell a closed session from an unknown key.
+   */
+  departedKeys(): string[] {
+    return this.departed.keys();
   }
 
   /** Return public file identities and editor types, omitting dashboard timing fields. */

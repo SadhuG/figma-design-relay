@@ -152,6 +152,23 @@ test("records a call whose plugin disconnected mid-request", async () => {
 });
 
 // A failed request still says which file it reached, so a tool can pin its next one there.
+// Code Connect's filter needs the same departure record the bridge refuses with, on a leader
+// and through a follower.
+test("the bridge's known departures reach a follower through list_files", async () => {
+  const gone = await connect("unsaved-mfx2k8q1-a1b2c3d4");
+  await connect("still-open");
+  gone.close();
+  const bridge = leader.getBridge();
+  for (let i = 0; i < 200 && bridge.listConnectedFiles().length > 1; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  expect(bridge.departedKeys()).toEqual(["unsaved-mfx2k8q1-a1b2c3d4"]);
+  const follower = new Follower(`http://127.0.0.1:${leader.address()!.port}`);
+  const listed = await follower.listFiles();
+  expect(listed.departedKeys).toEqual(["unsaved-mfx2k8q1-a1b2c3d4"]);
+  expect(listed.files.map((file) => file.fileKey)).toEqual(["still-open"]);
+});
+
 describe("a failure names the file it reached", () => {
   test("a disconnect mid-request carries the file on the error", async () => {
     const target = await connect("target");

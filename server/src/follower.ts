@@ -83,7 +83,12 @@ export class Follower {
   }
 
   /** Connected files plus the leader's version (absent from a leader that predates it). */
-  async listFiles(): Promise<{ files: ConnectedFile[]; serverVersion?: string }> {
+  async listFiles(): Promise<{
+    files: ConnectedFile[];
+    serverVersion?: string;
+    /** Keys the leader saw disconnect within the hour (absent from an older leader). */
+    departedKeys?: string[];
+  }> {
     const response = await fetch(`${this.leaderUrl}/rpc`, {
       method: "POST",
       headers: { "Content-Type": "application/json", [INSTANCE_HEADER]: INSTANCE_ID },
@@ -103,6 +108,13 @@ export class Follower {
     return {
       files: (rpcResp.data as ConnectedFile[]) ?? [],
       ...(rpcResp.serverVersion ? { serverVersion: rpcResp.serverVersion } : {}),
+      ...(Array.isArray(rpcResp.departedKeys)
+        ? {
+            departedKeys: rpcResp.departedKeys.filter(
+              (key): key is string => typeof key === "string"
+            ),
+          }
+        : {}),
     };
   }
 
