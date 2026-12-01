@@ -309,3 +309,11 @@ The changed paths after CodeRabbit's review of PR #34 and GPT-6.2-Sol round 16 w
 - **Code Connect, file name "DS":** `needs-url-key`, reaching the connected DS. PASS.
 - **Code Connect, departed session key:** `needs-url-key`, with "…is a session key of a file that is no longer connected…". PASS.
 - **Not reproducible live:** the departed real-key case, where an open file is displayed under a closed file's Figma key, can't be set up live. This plugin never learns a real file key, because `figma.fileKey` is private-plugin only. The unit and tool tests cover it.
+
+## Recheck after review round 21 at f6c9224, 2026-12-02
+
+- **Candidate:** `feat/relay-quick-wins` at `f6c9224`. It adds `1347e71`: a retry wait that wakes past the deadline starts and counts no retry. Plugin `code.js` SHA-256 `fdb6d2c2…`.
+- **Setup:** the rebuild closed the Dev plugin. A GPT-6.2-Sol computer-use agent relaunched it in DS, as `unsaved-mx5c3pc1-rmf9t537`. The leader on 1996 was unchanged; no server code changed since `10f14bd`.
+- **`list_files`:** 0.12.0, and the second block reads "Relay server v0.12.0". PASS.
+- **HTML import with an image and a text layer:** 4 of 4 layers imported. The `photo` holds an `IMAGE` fill with a hash, and the text reads "Relay quick wins". PASS.
+- **Cleanup:** no `r1-live` layer remains in DS.
