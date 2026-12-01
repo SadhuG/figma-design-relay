@@ -289,3 +289,13 @@ The changed paths after CodeRabbit's review of PR #34 and GPT-6.2-Sol round 16 w
   - After the relaunch: the same answer, now listing the relaunched DS.
 - **Read with the departed key after the relaunch:** `get_selection` answered from the relaunched DS with the relaunch notice. PASS.
 - **Cleanup:** no `r1-live` layer remains in DS.
+
+## Recheck after review round 19 at 8f6df13, 2026-12-02
+
+- **Candidate:** `feat/relay-quick-wins` at `8f6df13`. It adds `7a9d255` (a recorded session departure wins over a same-named open file) and `973037a` (an expired import starts no parent lookup). Plugin `code.js` SHA-256 `8ad8e254…`.
+- **Setup:** same as before. The leader restarted, and the Dev plugin was relaunched in DS by a GPT-6.2-Sol computer-use agent, as `unsaved-mx5bpxqy-k1xcrwfn`.
+- **`list_files`:** 0.12.0, `dev:quick-wins:1996`. PASS.
+- **HTML import into a parent:** the image and text tree, imported into a new frame, rendered 4 of 4 layers inside it. The `photo` holds an `IMAGE` fill with a hash, and the text reads "Relay quick wins". PASS.
+- **Code Connect, session-shaped key never seen:** `filter.status: "unknown-session"`, with `unmapped: []`. PASS.
+- **Wrong key, edit:** `create_frame` was refused with the reads-only explanation. PASS.
+- **Cleanup:** no `r1-live` layer remains in DS.
