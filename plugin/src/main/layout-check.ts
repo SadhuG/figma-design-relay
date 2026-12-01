@@ -59,6 +59,13 @@ export interface CheckNode {
   boxless?: boolean;
   /** Its children were not all walked (the node limit was hit), so it may not really be empty. */
   partial?: boolean;
+  /**
+   * Set on a requested root only (a selection or nodeId below the page): the clipping frames
+   * above it, nearest first, that it and its content must stay inside.
+   */
+  ancestorClips?: ClipFrame[];
+  /** Set on a requested root that sits inside an instance, where only text and font rules run. */
+  underInstance?: boolean;
   children: CheckNode[];
 }
 
@@ -359,11 +366,16 @@ export function checkLayout(root: CheckNode, opts: CheckOptions = {}): CheckResu
         : node.clipsContent && !structural && !node.boxless
           ? [{ box: node.box, name: node.name }, ...clips]
           : clips;
+    // A requested root brings its own clipping ancestors (and instance state) from above the
+    // walk; every other child takes its parent's.
+    const clipsFor = (child: CheckNode): ClipFrame[] =>
+      child.underInstance ? [] : (child.ancestorClips ?? childClips);
     const childReported = new Map<CheckNode, ReportedCut>();
     for (const child of node.children) {
-      if (childClips.length === 0) break;
+      const childClipFrames = clipsFor(child);
+      if (childClipFrames.length === 0) continue;
       if (!child.visible || child.boxless || area(child.box) === 0) continue;
-      const cutting = childClips.filter((clip) => overflowOf(clip.box, child.box) > TOLERANCE);
+      const cutting = childClipFrames.filter((clip) => overflowOf(clip.box, child.box) > TOLERANCE);
       if (cutting.length === 0) continue;
       // A spill past a clip is accounted for only by an ancestor's reported finding against that
       // same clip whose own spill holds it; any other cut is this layer's own finding.
@@ -401,9 +413,9 @@ export function checkLayout(root: CheckNode, opts: CheckOptions = {}): CheckResu
       const own = childReported.get(child);
       visit(
         child,
-        inInstance || isInstance,
+        inInstance || isInstance || child.underInstance === true,
         node.layoutMode,
-        childClips,
+        clipsFor(child),
         own ? [own, ...reported] : reported
       );
     }
@@ -549,6 +561,29 @@ export interface SourceNode {
   effects?: unknown;
   boundVariables?: { fills?: unknown } | undefined;
   children?: readonly SourceNode[];
+  /** The node above it; read only for a requested root, to find the clips above the walk. */
+  parent?: SourceNode | null;
+}
+
+/**
+ * The clipping frames above a requested root, nearest first, as a walk from its page would pass
+ * them down; `underInstance` when an instance is above it, where the clip rules do not run.
+ */
+function clipsAbove(root: SourceNode): { clips: ClipFrame[]; underInstance: boolean } {
+  const clips: ClipFrame[] = [];
+  let up: SourceNode | null | undefined;
+  try {
+    up = root.parent;
+  } catch {
+    return { clips, underInstance: false };
+  }
+  for (; up && up.type !== "PAGE" && up.type !== "DOCUMENT"; up = up.parent) {
+    if (up.type === "INSTANCE") return { clips: [], underInstance: true };
+    if (up.clipsContent && up.visible !== false && up.absoluteBoundingBox) {
+      clips.push({ box: fromRect(up.absoluteBoundingBox), name: up.name });
+    }
+  }
+  return { clips, underInstance: false };
 }
 
 interface Box2 {
@@ -688,14 +723,23 @@ export async function walkSnapshot(
     box: { x: 0, y: 0, w: 0, h: 0 },
     children: built,
   };
+  let seeded = false;
   for (const source of roots) {
     if (walked >= opts.limit) {
       stopped = true;
       break;
     }
-    built.push(await build(source));
+    const node = await build(source);
+    // A selected subtree still sits inside the frames above it: seed its walk with their clips.
+    const above = clipsAbove(source);
+    if (above.underInstance) node.underInstance = true;
+    if (above.clips.length > 0) node.ancestorClips = above.clips;
+    if (above.underInstance || above.clips.length > 0) seeded = true;
+    built.push(node);
   }
-  return { root: built.length === 1 ? built[0] : parent, walkedNodes: walked, stopped };
+  // A seeded root is tested as a child of the selection, so it meets its own ancestors' clips.
+  const single = built.length === 1 && !seeded;
+  return { root: single ? built[0] : parent, walkedNodes: walked, stopped };
 }
 
 export interface LayoutCheckOptions {

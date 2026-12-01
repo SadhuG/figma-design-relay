@@ -447,6 +447,70 @@ const source = (id: string, over: Partial<SourceNode> = {}): SourceNode => ({
   ...over,
 });
 
+// Checking a selected subtree: a clipping frame above the selection still cuts it. The walk is
+// seeded with each requested root's clipping ancestors, and the root itself is tested too.
+describe("runLayoutCheck on a selected subtree under a clip", () => {
+  const abs = (x: number, y: number, width: number, height: number) => ({ x, y, width, height });
+  const page = { id: "0:1", name: "Page", type: "PAGE", parent: null } as unknown as SourceNode;
+  const fonts = { has: async () => true };
+
+  /** outer clips 0..100 × 0..100; inner (selected) sits partly past its right edge. */
+  const tree = (innerX: number, childX: number) => {
+    const outer = source("outer", {
+      type: "FRAME",
+      clipsContent: true,
+      absoluteBoundingBox: abs(0, 0, 100, 100),
+      parent: page,
+    });
+    const inner = source("inner", {
+      type: "FRAME",
+      clipsContent: false,
+      layoutMode: "NONE",
+      absoluteBoundingBox: abs(innerX, 0, 40, 40),
+      parent: outer,
+    });
+    const child = source("child", {
+      absoluteBoundingBox: abs(childX, 0, 10, 10),
+      parent: inner,
+    });
+    (inner as { children?: SourceNode[] }).children = [child];
+    (outer as { children?: SourceNode[] }).children = [inner];
+    return { outer, inner, child };
+  };
+
+  test("the selected frame itself is tested against the clip above it", async () => {
+    const { inner } = tree(80, 80);
+    const result = await runLayoutCheck([inner], { fonts });
+    expect(result.findings).toContainEqual(
+      expect.objectContaining({ nodeId: "inner", kind: "outside-clip" })
+    );
+    expect(result.findings.find((f) => f.nodeId === "inner")?.message).toContain('"outer"');
+  });
+
+  test("a child of the selected frame is tested against the clip above the selection", async () => {
+    // inner sits inside the clip; only its child spills past it.
+    const { inner } = tree(50, 95);
+    const result = await runLayoutCheck([inner], { fonts });
+    expect(result.findings.map((f) => [f.nodeId, f.kind])).toEqual([["child", "outside-clip"]]);
+  });
+
+  test("several selected roots each get their own clipping ancestors", async () => {
+    const { inner } = tree(80, 80);
+    const free = source("free", { absoluteBoundingBox: abs(500, 0, 10, 10), parent: page });
+    const result = await runLayoutCheck([inner, free], { fonts });
+    expect(result.findings.filter((f) => f.kind === "outside-clip").map((f) => f.nodeId)).toEqual([
+      "inner",
+    ]);
+  });
+
+  test("a selection inside an instance gets no clip findings, as the walk below one does not", async () => {
+    const { outer, inner } = tree(80, 80);
+    (outer as { type: string }).type = "INSTANCE";
+    const result = await runLayoutCheck([inner], { fonts });
+    expect(result.findings.filter((f) => f.kind === "outside-clip")).toEqual([]);
+  });
+});
+
 describe("runLayoutCheck (walker)", () => {
   test("the snapshot collects the largest font size, mixed sizes included", async () => {
     const abs = { x: 0, y: -4, width: 100, height: 44 };
