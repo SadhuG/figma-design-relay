@@ -70,6 +70,44 @@ test("slow uploads that cross the deadline: nothing is created after it", async 
   expect(tally.stoppedAtDeadline).toBe(true);
 });
 
+// The import answers by its deadline even while a Figma call never answers at all.
+test("a Figma call that never answers: the import still finishes at its deadline", async () => {
+  let created = 0;
+  globalThis.figma = {
+    createFrame: () => {
+      created += 1;
+      return node();
+    },
+    createRectangle: () => {
+      created += 1;
+      return node();
+    },
+    createImage: () => ({ hash: "h", getSizeAsync: () => new Promise(() => {}) }),
+  } as any;
+  const root = {
+    type: "FRAME",
+    x: 0,
+    y: 0,
+    width: 100,
+    height: 100,
+    children: [1, 2, 3].map((i) => ({
+      type: "RECTANGLE",
+      x: i,
+      y: 0,
+      width: 10,
+      height: 10,
+      fills: [{ type: "IMAGE", scaleMode: "FILL", intArr: [i] }],
+    })),
+  };
+  const tally = newImportTally();
+  tally.deadline = { at: Date.now() + 40, now: Date.now };
+  const started = Date.now();
+  await addLayersToFrame([root as any], { appendChild() {} } as any, undefined, tally);
+  expect(Date.now() - started).toBeLessThan(500);
+  expect(created).toBe(1); // only the frame, made before the deadline
+  expect(tally.stoppedAtDeadline).toBe(true);
+});
+
 // The reviewer's case: ten images in a row, each failing inside Figma after 10 s on the size
 // round trip. The retry budget only charges the waits; the deadline counts the Figma time too,
 // so the import ends near 150 s instead of reaching 190 s.

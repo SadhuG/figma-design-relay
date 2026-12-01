@@ -132,11 +132,14 @@ export async function uploadImage<
 >(
   createImage: (bytes: Uint8Array) => I,
   bytes: Uint8Array,
-  beforeEachCall?: () => void
+  beforeEachCall?: () => void,
+  race?: <T>(wait: Promise<T>) => Promise<T>
 ): Promise<{ image: I; imageSize: { width: number; height: number } }> {
   beforeEachCall?.();
   const image = createImage(bytes);
   beforeEachCall?.();
-  const imageSize = await image.getSizeAsync();
+  // `race`, when given, can abandon the size round trip (an HTML import's deadline).
+  const sizing = image.getSizeAsync();
+  const imageSize = await (race ? race(sizing) : sizing);
   return { image, imageSize };
 }

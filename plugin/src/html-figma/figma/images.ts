@@ -40,8 +40,13 @@ export interface RetryTally {
   budgetSpent?: boolean;
   /** The import's wall-clock deadline: after it, no upload starts and no node is created. */
   deadline?: Deadline;
-  /** True once the deadline passed and the import stopped early. */
+  /** True once the deadline passed and the import stopped early: later layers were skipped. */
   stoppedAtDeadline?: boolean;
+  /**
+   * True when an upload's retry was skipped because its wait would have ended past the
+   * deadline. Not a stop: layers after it can still render.
+   */
+  retrySkippedForTime?: boolean;
   /** How retry waits sleep; real timers unless a test simulates the clock. */
   sleep?: (ms: number) => Promise<void>;
 }
@@ -71,33 +76,73 @@ export function deadlinePassed(tally?: RetryTally): boolean {
   return true;
 }
 
-/** Throws `ImportDeadlineError` once the import's deadline has passed. */
+/**
+ * Throws `ImportDeadlineError` once the import's deadline has passed. Called immediately before
+ * every canvas change in the import (create, append, property writes), with no await between the
+ * check and the changes it guards.
+ */
 export function checkDeadline(tally?: RetryTally): void {
   if (deadlinePassed(tally)) throw new ImportDeadlineError();
 }
 
 /**
+ * Races a Figma wait against the import's deadline. When the deadline comes first, this
+ * rejects at once with `ImportDeadlineError` and the Figma promise is abandoned: whatever it
+ * settles with later is discarded, never used to change the canvas, so the call can answer by
+ * the deadline instead of waiting on Figma. Without a deadline, the promise is returned as is.
+ */
+export function raceDeadline<T>(promise: Promise<T>, tally?: RetryTally): Promise<T> {
+  const deadline = tally?.deadline;
+  if (!deadline) return promise;
+  // A rejection that arrives after the race is decided is expected, not an unhandled error.
+  promise.catch(() => {});
+  const remaining = deadline.at - deadline.now();
+  if (remaining <= 0) {
+    tally.stoppedAtDeadline = true;
+    return Promise.reject(new ImportDeadlineError());
+  }
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const expiry = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      tally.stoppedAtDeadline = true;
+      reject(new ImportDeadlineError());
+    }, remaining);
+  });
+  return Promise.race([promise, expiry]).finally(() => clearTimeout(timer));
+}
+
+/**
  * Creates an import's wrapper frame only once its parent is found and the deadline still
- * allows it. The parent lookup can wait on a page loading, and that time counts against the
- * deadline started when the request arrived; if it has passed, nothing is created.
+ * allows it. The parent lookup can wait on a page loading; it is raced against the deadline
+ * started when the request arrived, and if that passes first nothing is created. The wrapper is
+ * created, appended and placed together after one deadline check, with no await in between.
  * @param tally - The import's tally, carrying its deadline.
  * @param findParent - Looks up the parent, or resolves undefined when none was given.
  * @param createWrapper - Creates the wrapper (on the current page) and sets it up.
+ * @param placeWrapper - Positions the wrapper once it is in its parent.
  * @throws When the deadline passed during the lookup: the import never started.
  */
 export async function placeImportWrapper<W, P extends { appendChild(child: W): void }>(
   tally: RetryTally,
   findParent: () => Promise<P | undefined>,
-  createWrapper: () => W
+  createWrapper: () => W,
+  placeWrapper?: (wrapper: W) => void
 ): Promise<W> {
-  const parent = await findParent();
-  if (deadlinePassed(tally)) {
-    throw new Error(
+  const neverStarted = (): Error =>
+    new Error(
       `import_html_layers never started: its ${HTML_IMPORT_DEADLINE_MS / 1000} s deadline passed while the parent was looked up, so nothing was created. Retry, or import into a parent on the current page.`
     );
+  let parent: P | undefined;
+  try {
+    parent = await raceDeadline(findParent(), tally);
+  } catch (error) {
+    if (error instanceof ImportDeadlineError) throw neverStarted();
+    throw error;
   }
+  if (deadlinePassed(tally)) throw neverStarted();
   const wrapper = createWrapper();
   parent?.appendChild(wrapper);
+  placeWrapper?.(wrapper);
   return wrapper;
 }
 
@@ -122,14 +167,15 @@ export async function processImages(
         try {
           // create_image's upload step: the blip can surface on the getSizeAsync round trip as
           // well as on createImage, so both are retried together. Each Figma call checks the
-          // import's deadline first (the time inside those calls counts), and no retry wait may
-          // end past it.
+          // import's deadline first, the size round trip is raced against it (a late answer is
+          // dropped), and no retry wait may end past it.
           const outcome = await retryTransient(
             () =>
               uploadImage(
                 (b) => figma.createImage(b),
                 bytes,
-                () => checkDeadline(tally)
+                () => checkDeadline(tally),
+                (wait) => raceDeadline(wait, tally)
               ),
             {
               ...retryOpts,
@@ -149,7 +195,8 @@ export async function processImages(
               tally.attempts = Math.max(tally.attempts ?? 0, spend.attempts);
             }
             if (spend.budgetSpent) tally.budgetSpent = true;
-            if (spend.deadlineHit) tally.stoppedAtDeadline = true;
+            // Skipping a retry for lack of time is not a stop: later layers can still render.
+            if (spend.deadlineHit) tally.retrySkippedForTime = true;
           }
           throw error;
         }
@@ -174,22 +221,32 @@ export function partialImportWarning(
   nodeId: string,
   tally: RetryTally
 ): string {
+  // A wait the budget could not cover was skipped; a later, shorter one may still have fitted.
   const budget = tally.budgetSpent
-    ? ` The import's ${HTML_IMPORT_RETRY_BUDGET_MS / 1000} s retry budget ran out, so later ` +
-      `uploads were not retried.`
+    ? ` Some retries were skipped because what was left of the import's ` +
+      `${HTML_IMPORT_RETRY_BUDGET_MS / 1000} s retry budget could not cover them.`
     : "";
+  // `attempts` is the most any one failed upload made; others may have made fewer.
+  const failedCount = tally.failedImages ?? 0;
+  const attempts =
+    failedCount === 1
+      ? `${tally.attempts ?? "several"} attempt${tally.attempts === 1 ? "" : "s"}`
+      : `up to ${tally.attempts ?? "several"} attempts`;
   const images =
-    tally.failedImages && tally.failedImages > 0
-      ? ` ${tally.failedImages} image upload${tally.failedImages === 1 ? "" : "s"} failed after ` +
-        `${tally.budgetSpent ? "up to " : ""}${tally.attempts ?? "several"} attempts each on ` +
-        `Figma's connection error, so ` +
-        `${tally.failedImages === 1 ? "its layer is" : "their layers are"} missing.${budget}`
+    failedCount > 0
+      ? ` ${failedCount} image upload${failedCount === 1 ? "" : "s"} failed after ${attempts} ` +
+        `on Figma's connection error, so ` +
+        `${failedCount === 1 ? "its layer is" : "their layers are"} missing.${budget}`
       : "";
   // The deadline is the import's real limit: it counts the time inside Figma's own calls.
+  // A stop skipped every layer after it; a skipped retry only cost its own upload.
   const deadline = tally.stoppedAtDeadline
     ? ` Stopped at the ${HTML_IMPORT_DEADLINE_MS / 1000} s import deadline: ` +
       `${expected - failed} of ${expected} layers created; re-run on a smaller fragment.`
-    : "";
+    : tally.retrySkippedForTime
+      ? ` Some uploads were not retried because a retry would have run past the ` +
+        `${HTML_IMPORT_DEADLINE_MS / 1000} s import deadline; the layers after them still rendered.`
+      : "";
   return (
     `Partial import: ${failed} of ${expected} layers failed to render (see the plugin console ` +
     `for per-layer errors).${deadline}${images} Delete node ${nodeId} and retry if ` +

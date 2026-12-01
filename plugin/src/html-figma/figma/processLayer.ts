@@ -66,7 +66,15 @@ export const processLayer = async (
     await processImages(layer as RectangleNode, tally);
   }
 
-  // An upload can end past the import's deadline; no node is created after it.
+  // A text layer's font is found and loaded (raced against the deadline) before its node
+  // exists, so a late font leaves no text node behind. Local edit to vendored code.
+  const font =
+    layer.type === "TEXT" && layer.fontFamily
+      ? await getMatchingFont(layer.fontFamily, layer.fontWeight, tally)
+      : undefined;
+
+  // Every await is behind us: one deadline check, then this layer's canvas changes, with no
+  // await in between, so nothing is created or changed after the deadline.
   checkDeadline(tally);
   const node = createNodeFromLayer(layer);
 
@@ -83,8 +91,8 @@ export const processLayer = async (
   if (layer.type === "TEXT") {
     const text = node as TextNode;
 
-    if (layer.fontFamily) {
-      text.fontName = await getMatchingFont(layer.fontFamily, layer.fontWeight);
+    if (font) {
+      text.fontName = font;
 
       delete layer.fontFamily;
     }

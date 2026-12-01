@@ -6,6 +6,7 @@ import {
   partialImportWarning,
   placeImportWrapper,
   processImages,
+  raceDeadline,
 } from "./images";
 
 const BLIP = "Unable to establish connection to Figma after 10 seconds";
@@ -227,29 +228,142 @@ test("the partial-import warning says the import stopped at its deadline", () =>
   expect(warning).toContain("re-run on a smaller fragment");
 });
 
-test("the partial-import warning says when the retry budget ran out", () => {
+// A skipped wait does not stop later, shorter retries, so the budget wording says "some".
+test("the partial-import warning says some retries were skipped for the budget", () => {
   const warning = partialImportWarning(2, 9, "1:5", {
     imageRetries: 3,
     failedImages: 2,
     attempts: 3,
     budgetSpent: true,
   });
-  expect(warning).toContain("retry budget");
+  expect(warning).toContain(
+    "Some retries were skipped because what was left of the import's 20 s retry budget could not cover them."
+  );
+  expect(warning).not.toContain("later uploads were not retried");
 });
 
-test("the partial-import warning names failed uploads and their attempts", () => {
+// The attempts quoted are the most one upload made; another may have made fewer (its retry
+// blocked by the budget or the deadline), so several failures say "up to".
+test("the partial-import warning quotes the most attempts as 'up to'", () => {
   const warning = partialImportWarning(2, 9, "1:5", {
-    imageRetries: 4,
+    imageRetries: 2,
     failedImages: 2,
     attempts: 3,
+    retrySkippedForTime: true,
   });
   expect(warning).toContain("2 of 9 layers failed to render");
-  expect(warning).toContain("2 image uploads failed after 3 attempts each");
+  expect(warning).toContain("2 image uploads failed after up to 3 attempts");
+  expect(warning).not.toContain("attempts each");
+  expect(warning).toContain("not retried because a retry would have run past");
+  expect(warning).not.toContain("Stopped at");
   expect(warning).toContain("Delete node 1:5 and retry");
+});
+
+test("one failed upload quotes its own attempts", () => {
+  const warning = partialImportWarning(1, 4, "1:5", {
+    imageRetries: 0,
+    failedImages: 1,
+    attempts: 1,
+  });
+  expect(warning).toContain("1 image upload failed after 1 attempt on");
+});
+
+test("a deadline stop and a skipped retry together say the import stopped", () => {
+  const warning = partialImportWarning(3, 5, "1:5", {
+    imageRetries: 0,
+    failedImages: 1,
+    attempts: 1,
+    retrySkippedForTime: true,
+    stoppedAtDeadline: true,
+  });
+  expect(warning).toContain("Stopped at the 150 s import deadline: 2 of 5 layers created");
 });
 
 test("the partial-import warning says nothing about images when none failed", () => {
   const warning = partialImportWarning(1, 4, "1:5", { imageRetries: 1 });
   expect(warning).toContain("1 of 4 layers failed to render");
   expect(warning).not.toContain("image upload");
+});
+
+// ---- Every Figma wait is raced against the deadline (real clock, short deadlines) ----
+
+/** A tally whose deadline is `ms` from now, by the real clock. */
+const tallyEndingIn = (ms: number) => {
+  const tally = newImportTally();
+  tally.deadline = { at: Date.now() + ms, now: Date.now };
+  return tally;
+};
+const never = <T>() => new Promise<T>(() => {});
+const settlesAfter = <T>(ms: number, value: T) =>
+  new Promise<T>((resolve) => setTimeout(() => resolve(value), ms));
+const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+test("raceDeadline rejects at the deadline while the Figma promise is still pending", async () => {
+  const tally = tallyEndingIn(30);
+  const started = Date.now();
+  await expect(raceDeadline(never(), tally)).rejects.toThrow("import deadline");
+  expect(Date.now() - started).toBeLessThan(500);
+  expect(tally.stoppedAtDeadline).toBe(true);
+});
+
+test("raceDeadline rejects at once when the deadline has already passed", async () => {
+  const tally = tallyEndingIn(-1);
+  await expect(raceDeadline(Promise.resolve(1), tally)).rejects.toThrow("import deadline");
+});
+
+test("raceDeadline passes a value that settles in time, and without a deadline", async () => {
+  expect(await raceDeadline(Promise.resolve(7), tallyEndingIn(1000))).toBe(7);
+  expect(await raceDeadline(Promise.resolve(8), { imageRetries: 0 })).toBe(8);
+});
+
+// Finding 1: a size round trip still pending at the deadline must not hold the import, and its
+// late result must not be used.
+test("a size round trip pending past the deadline is abandoned, and its late result unused", async () => {
+  globalThis.figma = {
+    createImage: () => ({
+      hash: "late",
+      getSizeAsync: () => settlesAfter(150, { width: 1, height: 1 }),
+    }),
+  } as any;
+  const layer = { fills: [{ type: "IMAGE", intArr: [1] }] } as any;
+  const started = Date.now();
+  await expect(processImages(layer, tallyEndingIn(30))).rejects.toThrow("import deadline");
+  expect(Date.now() - started).toBeLessThan(140);
+  await pause(200);
+  expect(layer.fills[0].imageHash).toBeUndefined();
+});
+
+test("a parent lookup pending past the deadline: the call answers at once, no wrapper", async () => {
+  let created = 0;
+  const started = Date.now();
+  await expect(
+    placeImportWrapper(
+      tallyEndingIn(30),
+      () => never<{ appendChild(): void }>(),
+      () => {
+        created += 1;
+        return {};
+      }
+    )
+  ).rejects.toThrow("never started");
+  expect(Date.now() - started).toBeLessThan(500);
+  expect(created).toBe(0);
+});
+
+// Finding 3: a retry skipped because its wait would cross the deadline is not a stop: a later
+// layer can still render, so the warning must not say the import stopped.
+test("a retry skipped for lack of time is told apart from a stop at the deadline", async () => {
+  globalThis.figma = {
+    createImage: () => {
+      throw new Error(BLIP);
+    },
+  } as any;
+  const tally = tallyEndingIn(1000);
+  const layer = { fills: [{ type: "IMAGE", intArr: [1] }] } as any;
+  await expect(processImages(layer, tally)).rejects.toThrow();
+  expect(tally.retrySkippedForTime).toBe(true);
+  expect(tally.stoppedAtDeadline).toBeUndefined();
+  const warning = partialImportWarning(1, 3, "1:5", tally);
+  expect(warning).not.toContain("Stopped at");
+  expect(warning).toContain("not retried because a retry would have run past");
 });

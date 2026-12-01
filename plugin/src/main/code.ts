@@ -1748,9 +1748,10 @@ const handleRequest = async (request: ServerRequest): Promise<PluginResponse> =>
             frame.fills = [];
             frame.clipsContent = true;
             return frame;
-          }
+          },
+          // Positioned in the same deadline-checked step that creates and appends it.
+          (frame) => positionNode(frame, params.x, params.y)
         );
-        positionNode(wrapper, params.x, params.y);
 
         // html-figma catches per-layer render errors internally and keeps
         // going, so a failed layer would otherwise be silent. Count the tree
