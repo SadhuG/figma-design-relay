@@ -31,8 +31,10 @@ const slug = (s) =>
     .replace(/^-|-$/g, "");
 const toHtmlHref = (u) => (/^[a-z]+:/i.test(u) ? u : u.replace(/\.md(?=#|$)/, ".html"));
 
+// Every markdown file in the folder: the Phases table chooses which become pages, and every
+// other one (numbered or not, such as notes.md) is reported as skipped rather than ignored.
 const files = readdirSync(folder)
-  .filter((f) => /^\d.*\.md$/.test(f))
+  .filter((f) => f.endsWith(".md"))
   .sort();
 const overviewMd = read(join(folder, "00-overview.md"));
 

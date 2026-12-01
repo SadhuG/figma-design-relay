@@ -188,3 +188,15 @@ test("a plan file missing from the Phases table is skipped, not paged to", () =>
   }
   expect(overviewHtml).toContain('href="01-first.html"');
 }, 20_000);
+
+// A file with no number (notes.md) was filtered out before the report, so it vanished silently.
+test("an unnumbered markdown file is reported as skipped too", () => {
+  overview(["# Test plan: overview", "", "## Notes", "", "Some notes."]);
+  writeFileSync(join(folder, "notes.md"), "# Notes\n\nNot a phase.\n");
+  const run = build();
+  expect(run.error).toBeUndefined();
+  expect(run.status).toBe(0);
+  expect(run.stdout).toContain("skipped notes.md (not in the Phases table)");
+  expect(run.stdout).not.toContain("skipped 00-overview.md");
+  expect(run.stdout).not.toContain("skipped 01-first.md");
+}, 20_000);
