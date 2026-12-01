@@ -329,6 +329,16 @@ describe("codeConnectFilter", () => {
   const marketing = { fileKey: "MktKeyMktKeyMktKeyMkt1", fileName: "MarketingDesignSystem" };
   const web = { fileKey: "WebKeyWebKeyWebKeyWeb1", fileName: "Web" };
 
+  // The same precedence as the bridge's matchFile: the name exactly as displayed first, then
+  // trimmed and case-insensitive; a tie matches nothing.
+  test("a name follows the bridge's precedence: the exact displayed name wins a tie", () => {
+    const exact = { fileKey: "ExactKeyExactKeyExact1", fileName: "Components" };
+    const spaced = { fileKey: "SpaceKeySpaceKeySpace1", fileName: " components " };
+    expect(codeConnectFilter("Components", [exact, spaced])).toEqual({ key: exact.fileKey });
+    expect(codeConnectFilter(" components ", [exact, spaced])).toEqual({ key: spaced.fileKey });
+    expect(codeConnectFilter("COMPONENTS", [exact, spaced])).toEqual({ unmatched: true });
+  });
+
   test("a unique connected name resolves before the key-shape guess", () => {
     expect(codeConnectFilter("MarketingDesignSystem", [marketing, web])).toEqual({
       key: marketing.fileKey,

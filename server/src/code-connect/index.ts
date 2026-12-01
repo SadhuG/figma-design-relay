@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { discoverCodeConnectFiles } from "./discover.js";
 import type { SerializedNode } from "../codegen/tokens.js";
-import { matchFile } from "../bridge.js";
+import { matchFile, matchFileName } from "../bridge.js";
 import type { ConnectedFile, MatchedBy } from "../types.js";
 import { parseCodeConnect, type Mapping } from "./parse.js";
 
@@ -235,7 +235,9 @@ const fileFilter = (file: ConnectedFile): CodeConnectFilter => {
  * 1. a key the workspace's own mappings use, however short;
  * 2. the key of a connected file, exactly; a session (`unsaved-`) key that is not connected is
  *    `goneSession`, never forgiven onto another file;
- * 3. the name of exactly one connected file (any case), before any guess from the key's shape,
+ * 3. the name of one connected file, by the bridge's precedence (`matchFileName`: exactly as
+ *    displayed first, then trimmed and in any case; a tie matches nothing), before any guess
+ *    from the key's shape,
  *    since a long one-word name such as `MarketingDesignSystem` looks like a key;
  * 4. a string shaped like a Figma file key, used as-is;
  * 5. a stale key with one file open: that file, as a read would be routed.
@@ -267,9 +269,11 @@ export const codeConnectFilter = (
   // A session key not connected now names a file that has gone. It is never forgiven onto the
   // only open file below: that file is another one, with mappings of its own.
   if (explicit.startsWith("unsaved-")) return { goneSession: explicit };
-  const wanted = explicit.trim().toLowerCase();
-  const named = files.filter((file) => file.fileName.trim().toLowerCase() === wanted);
-  if (wanted && named.length === 1) return fileFilter(named[0]);
+  // The bridge's own name precedence (matchFileName), so a read and a mapping lookup agree on
+  // which file a name means; two files that tie match nothing.
+  const named = matchFileName(files, explicit);
+  if (named === "ambiguous") return { unmatched: true };
+  if (named) return fileFilter(named);
   if (FIGMA_KEY.test(explicit)) return { key: explicit };
   if (files.length === 1) return fileFilter(files[0]);
   return { unmatched: true };

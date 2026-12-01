@@ -682,6 +682,24 @@ ${notice}`);
  * An exact key wins silently. Otherwise the only connected file, or the one file whose name
  * matches (any case), is used with a notice. Two or more candidates pick nothing.
  */
+/**
+ * The one connected file a name means, by the relay's one precedence (shared with Code
+ * Connect's filter): the name exactly as displayed first; then names compared trimmed and in
+ * any case on both sides. Two files that still tie are `"ambiguous"`; no match is undefined.
+ */
+export function matchFileName(
+  files: readonly ConnectedFile[],
+  requested: string
+): ConnectedFile | "ambiguous" | undefined {
+  const wanted = requested.trim().toLowerCase();
+  if (!wanted) return undefined;
+  const displayed = files.filter((f) => f.fileName === requested);
+  if (displayed.length === 1) return displayed[0];
+  const named = files.filter((f) => f.fileName.trim().toLowerCase() === wanted);
+  if (named.length === 1) return named[0];
+  return named.length > 1 ? "ambiguous" : undefined;
+}
+
 export function matchFile(
   files: ConnectedFile[],
   requested: string
@@ -698,16 +716,9 @@ export function matchFile(
     notice: `Note: ${JSON.stringify(requested)} is not a connected fileKey, so this call used ${JSON.stringify(f.fileName)} (fileKey: ${f.fileKey}) ${why}. Pass fileKey "${f.fileKey}" next time.`,
   });
   // A name match is said as one even with a single file open: the caller's text was a name.
-  // The name exactly as displayed wins first; then names compare trimmed and in any case, on
-  // both sides. Two files that still tie match nothing.
-  const wanted = requested.trim().toLowerCase();
-  if (wanted) {
-    const displayed = files.filter((f) => f.fileName === requested);
-    if (displayed.length === 1) return used(displayed[0], "because its name matches", "name");
-    const named = files.filter((f) => f.fileName.trim().toLowerCase() === wanted);
-    if (named.length === 1) return used(named[0], "because its name matches", "name");
-    if (named.length > 1) return {};
-  }
+  const named = matchFileName(files, requested);
+  if (named === "ambiguous") return {};
+  if (named) return used(named, "because its name matches", "name");
   if (files.length === 1) {
     return used(files[0], "because it is the only connected file", "only-file");
   }
