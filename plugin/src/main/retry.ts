@@ -102,6 +102,16 @@ export async function retryTransient<T>(
       }
       if (opts.budget) opts.budget.remainingMs -= wait;
       await sleep(wait);
+      // A timer can wake late: if the deadline passed during the wait, no retry starts or counts.
+      if (opts.deadline && opts.deadline.now() >= opts.deadline.at) {
+        spend.exhausted = true;
+        spend.deadlineHit = true;
+        throw wrapLast(
+          error,
+          message,
+          `after ${retries + 1} attempt${retries === 0 ? "" : "s"}; the deadline passed during the retry wait`
+        );
+      }
     }
   }
 }

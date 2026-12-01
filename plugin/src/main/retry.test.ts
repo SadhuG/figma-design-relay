@@ -123,6 +123,30 @@ describe("retryTransient", () => {
     expect(spend).toMatchObject({ exhausted: true, deadlineHit: true });
   });
 
+  // A timer can wake late. If the deadline passed during the wait, the retry never starts and
+  // is never counted.
+  test("a wait that wakes past the deadline starts and counts no retry", async () => {
+    let clock = 0;
+    let calls = 0;
+    const spend = newRetrySpend();
+    const error = await retryTransient(
+      () => {
+        calls += 1;
+        throw new Error("Unable to establish connection to Figma");
+      },
+      {
+        sleep: async (ms) => {
+          clock += ms + 5000; // the timer fires 5 s late
+        },
+        spend,
+        deadline: { at: 3000, now: () => clock },
+      }
+    ).catch((err: unknown) => err);
+    expect(calls).toBe(1);
+    expect((error as Error).message).toContain("deadline");
+    expect(spend).toMatchObject({ retries: 0, attempts: 1, exhausted: true, deadlineHit: true });
+  });
+
   test("a spent budget fails a transient error with no wait at all", async () => {
     const waits: number[] = [];
     const error = await retryTransient(flaky(10).run, {
