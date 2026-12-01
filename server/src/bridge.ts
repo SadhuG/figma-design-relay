@@ -381,6 +381,12 @@ export class Bridge {
   ): { entry: ConnectionEntry; notice?: string; matchedBy?: MatchedBy } {
     // Present but blank names no file; read as omitted it would reach the only open file.
     if (isBlankFileKey(fileKey)) throw new Error(BLANK_FILE_KEY);
+    // Exact means "this file, by key": with no key, the sole-file default would be a guess.
+    if (options.exact && !fileKey) {
+      throw new Error(
+        "Exact routing needs a fileKey, and none was given, so this request was not sent to a guessed file. Call the tool again; pass a fileKey from list_files if several files are open."
+      );
+    }
     if (fileKey) {
       const exact = this.connections.get(fileKey);
       if (exact) return { entry: exact, matchedBy: "key" };

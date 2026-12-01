@@ -984,6 +984,45 @@ describe("forgiving file lookup", () => {
       expect(received).toBe(false);
     });
 
+    // Exact means "this file, by key". With no key there is nothing to be exact about, and the
+    // sole-file default would be a guess, so it is refused.
+    test("exact with no fileKey is refused, not sent to the only open file", async () => {
+      const only = await connectNamed("only", "Solo File");
+      let received = false;
+      only.on("message", () => {
+        received = true;
+      });
+      const err = await leader
+        .getBridge()
+        .sendWithParams("get_screenshot", ["1:1"], undefined, undefined, undefined, undefined, {
+          exact: true,
+        })
+        .catch((e: Error) => e);
+      expect((err as Error).message).toContain("Exact routing needs a fileKey");
+      expect(received).toBe(false);
+    });
+
+    test("over /rpc, exact with no fileKey is refused the same way", async () => {
+      const only = await connectNamed("only", "Solo File");
+      let received = false;
+      only.on("message", () => {
+        received = true;
+      });
+      const follower = new Follower(`http://127.0.0.1:${leader.address()!.port}`);
+      const err = await follower
+        .sendWithParams("get_node", ["1:1"], undefined, undefined, undefined, { exact: true })
+        .catch((e: Error) => e);
+      expect((err as Error).message).toContain("Exact routing needs a fileKey");
+      expect(received).toBe(false);
+    });
+
+    test("without exact, no fileKey still uses the only open file", async () => {
+      const only = await connectNamed("only", "Solo File");
+      answerOnce(only, 1);
+      const resp = await leader.getBridge().send("get_node", ["1:1"]);
+      expect(resp.fileKey).toBe("only");
+    });
+
     test("over /rpc, the exact flag never reaches the plugin", async () => {
       const only = await connectNamed("only", "Solo File");
       const received = nextRequest(only);
