@@ -16,7 +16,10 @@ export interface RetrySpend {
   exhausted: boolean;
   /** True when a shared budget could not afford the next wait, so retrying stopped early. */
   budgetSpent?: boolean;
-  /** True when the next wait would have ended past the caller's deadline. */
+  /**
+   * True when retrying stopped for the caller's deadline: the next wait would have ended past
+   * it, or a wait woke at or past it before the retry started.
+   */
   deadlineHit?: boolean;
 }
 
