@@ -74,7 +74,10 @@ test("the cursor is on get_document and get_design_context only", () => {
   expect(Object.keys(toolInputSchemas.get_metadata.shape)).not.toContain("cursor");
   expect(Object.keys(toolInputSchemas.get_selection.shape)).not.toContain("cursor");
   expect(toolInputSchemas.get_document.safeParse({ cursor: "" }).success).toBe(false);
-  expect(toolInputSchemas.get_document.safeParse({ cursor: "x".repeat(5000) }).success).toBe(false);
+  // The plugin's own cap (MAX_CURSOR_CHARS); schema.test.ts checks the exact boundary.
+  expect(toolInputSchemas.get_document.safeParse({ cursor: "x".repeat(16_385) }).success).toBe(
+    false
+  );
 });
 
 test("the pageable flag is set by the server: off the agent's schemas, kept on the wire", () => {
