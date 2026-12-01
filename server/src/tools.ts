@@ -1334,35 +1334,52 @@ export function registerTools(server: McpServer, node: Node, port: number): void
           files.length > 0
             ? `Connected files: ${files.map((f) => `"${f.fileName}" (fileKey: ${f.fileKey})`).join(", ")}.`
             : "No files are connected.";
+        // A filter that scopes nothing answers in the same JSON envelope callers parse (empty
+        // mappings, plus why in `filter`), with the guidance as a second, plain block. It never
+        // widens to every mapping.
+        const scopesNothing = (
+          filterStatus: { status: "no-match" | "needs-url-key"; file?: ConnectedFile },
+          guidance: string
+        ): ToolResult => ({
+          content: [
+            textBlock(
+              JSON.stringify(
+                {
+                  mappings: [],
+                  filter: { ...filterStatus, requested: fileKey },
+                  filesScanned: index.filesScanned,
+                  errors: index.errors,
+                },
+                null,
+                2
+              )
+            ),
+            textBlock(guidance),
+          ],
+        });
         if (filter.unmatched) {
-          return {
-            content: [
-              textBlock(
-                `No file matches ${JSON.stringify(fileKey)}, so no mappings were looked up: it is not a key the workspace's mappings use, a connected file's key or name, or a Figma file key. ${open} Pass a key from list_files, the key from the file's URL, or leave fileKey out to list every mapping.`
-              ),
-            ],
-          };
+          return scopesNothing(
+            { status: "no-match" },
+            `No file matches ${JSON.stringify(fileKey)}, so no mappings were looked up: it is not a key the workspace's mappings use, a connected file's key or name, or a Figma file key. ${open} Pass a key from list_files, the key from the file's URL, or leave fileKey out to list every mapping.`
+          );
         }
         // A session key names a relay connection, not a Figma file, so it cannot scope the
         // lookup; reading it as "no filter" would list every file's mappings.
         if (filter.session) {
           const file = `"${filter.session.fileName}" (fileKey: ${filter.session.fileKey})`;
-          return {
-            content: [
-              textBlock(
-                `${JSON.stringify(fileKey)} reaches ${file}, which the relay knows only by a session key, not a Figma file key, so no mappings were looked up. Pass the key from the file's URL (the part after /design/, from Share → Copy link) to scope the lookup, or leave fileKey out to list every mapping. ${open}`
-              ),
-            ],
-          };
+          return scopesNothing(
+            {
+              status: "needs-url-key",
+              file: { fileKey: filter.session.fileKey, fileName: filter.session.fileName },
+            },
+            `${JSON.stringify(fileKey)} reaches ${file}, which the relay knows only by a session key, not a Figma file key, so no mappings were looked up. Pass the key from the file's URL (the part after /design/, from Share → Copy link) to scope the lookup, or leave fileKey out to list every mapping. ${open}`
+          );
         }
         if (filter.goneSession) {
-          return {
-            content: [
-              textBlock(
-                `${JSON.stringify(fileKey)} is a session key of a file that is no longer connected, and a session key is not a Figma file key, so no mappings were looked up. Pass the key from the file's URL (the part after /design/, from Share → Copy link), or leave fileKey out to list every mapping. ${open}`
-              ),
-            ],
-          };
+          return scopesNothing(
+            { status: "needs-url-key" },
+            `${JSON.stringify(fileKey)} is a session key of a file that is no longer connected, and a session key is not a Figma file key, so no mappings were looked up. Pass the key from the file's URL (the part after /design/, from Share → Copy link), or leave fileKey out to list every mapping. ${open}`
+          );
         }
         const key = filter.key;
         const result = nodeIds?.length

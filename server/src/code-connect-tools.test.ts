@@ -144,6 +144,50 @@ describe("get_code_connect_map with a filter that matches no file", () => {
     expect(text(result)).toContain("key from the file's URL");
   });
 
+  // Callers parse the first block as JSON (R-X-01). A filter that scopes nothing keeps that
+  // envelope, says why in a status field, and puts the guidance in a second block.
+  describe("the first block stays JSON when the filter scopes nothing", () => {
+    const draft = { fileKey: "unsaved-1-1", fileName: "Draft" };
+    const cases = [
+      { name: "no file matches", files: connected, fileKey: "nope", status: "no-match" },
+      {
+        name: "a connected session-key file",
+        files: [draft],
+        fileKey: "Draft",
+        status: "needs-url-key",
+        file: draft,
+      },
+      {
+        name: "a disconnected session key",
+        files: [{ fileKey: KEY_B, fileName: "App" }],
+        fileKey: "unsaved-a",
+        status: "needs-url-key",
+      },
+    ];
+    for (const each of cases) {
+      for (const nodeIds of [undefined, ["1:2"]]) {
+        test(`${each.name}, ${nodeIds ? "with" : "without"} nodeIds`, async () => {
+          const result = await tool(
+            "get_code_connect_map",
+            each.files
+          )({
+            fileKey: each.fileKey,
+            ...(nodeIds ? { nodeIds } : {}),
+          });
+          const body = JSON.parse(result.content[0].text);
+          expect(body.mappings).toEqual([]);
+          expect(body.filter).toEqual({
+            status: each.status,
+            requested: each.fileKey,
+            ...(each.file ? { file: each.file } : {}),
+          });
+          expect(typeof body.filesScanned).toBe("number");
+          expect(result.content[1].text.length).toBeGreaterThan(0);
+        });
+      }
+    }
+  });
+
   test("an omitted filter still lists every mapping", async () => {
     const result = await tool("get_code_connect_map", connected)({});
     expect(text(result)).toContain("WebButton");
