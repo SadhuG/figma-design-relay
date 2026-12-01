@@ -7,7 +7,7 @@ paths:
 
 ## Landmarks
 
-- `plugin/src/main/code.ts:545` — the dispatcher calls `assertEditorSupports` before any tool runs.
+- `plugin/src/main/code.ts:550` — the dispatcher calls `assertEditorSupports` before any tool runs.
 - `plugin/src/main/capabilities.ts:64` — `CAPABILITIES`; `:148` — `assertEditorSupports`, which
   takes the editor as a parameter rather than reading `figma.editorType`, so the gate is
   unit-testable. **The table is keyed by the request type the plugin receives, not the MCP tool
@@ -28,7 +28,7 @@ paths:
   `data` as `unknown` and will happily ship an unresolved promise. The `figma` lookups it hands to
   `references.ts` live at `:412`; the helper modules never name the global.
   `docs/reference/serialized-nodes.md` documents the emitted shape — update it with the serializer.
-- `plugin/src/main/code.ts:2536` — the UI block that closes the file: window sizing (numbers in
+- `plugin/src/main/code.ts:2552` — the UI block that closes the file: window sizing (numbers in
   `panel-size.ts`), the `ui-collapsed` and `theme-override` `figma.clientStorage` keys, and the
   `request-ui-state` / `set-ui-collapsed` / `set-theme-override` messages. `figma.showUI` runs
   with `visible: false` and the panel is shown only once both stored values resolve, so anything

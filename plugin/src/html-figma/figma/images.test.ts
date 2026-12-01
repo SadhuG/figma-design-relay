@@ -4,6 +4,7 @@ import {
   HTML_IMPORT_RETRY_BUDGET_MS,
   newImportTally,
   partialImportWarning,
+  placeImportWrapper,
   processImages,
 } from "./images";
 
@@ -172,6 +173,50 @@ test("no upload starts after the import deadline", async () => {
   );
   expect(uploads).toBe(0);
   expect(tally.stoppedAtDeadline).toBe(true);
+});
+
+// The deadline starts when the request arrives; a slow parent lookup (a page loading) counts
+// against it, and an import whose deadline passes there leaves nothing on the page.
+test("a slow parent lookup that passes the deadline creates no wrapper", async () => {
+  let clock = 0;
+  const tally = newImportTally(() => clock);
+  let created = 0;
+  await expect(
+    placeImportWrapper(
+      tally,
+      async () => {
+        clock += HTML_IMPORT_DEADLINE_MS + 1;
+        return { appendChild() {} };
+      },
+      () => {
+        created += 1;
+        return {};
+      }
+    )
+  ).rejects.toThrow("never started");
+  expect(created).toBe(0);
+  expect(tally.stoppedAtDeadline).toBe(true);
+});
+
+test("a parent found in time gets the new wrapper", async () => {
+  const tally = newImportTally(() => 0);
+  const children: unknown[] = [];
+  const wrapper = await placeImportWrapper(
+    tally,
+    async () => ({ appendChild: (child: unknown) => children.push(child) }),
+    () => ({ id: "1:9" })
+  );
+  expect(children).toEqual([wrapper]);
+});
+
+test("with no parent, the wrapper is still created when the deadline allows", async () => {
+  const tally = newImportTally(() => 0);
+  const wrapper = await placeImportWrapper(
+    tally,
+    async () => undefined,
+    () => ({ id: "1:9" })
+  );
+  expect(wrapper).toEqual({ id: "1:9" });
 });
 
 test("the partial-import warning says the import stopped at its deadline", () => {

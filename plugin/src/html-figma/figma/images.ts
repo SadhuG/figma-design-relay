@@ -20,6 +20,10 @@ export const HTML_IMPORT_RETRY_BUDGET_MS = 20_000;
  * waiting at 180 s (`REQUEST_TIMEOUT_MS` in `server/src/bridge.ts`) without telling the plugin;
  * this stays well under it, leaving room for one Figma call already in flight (about 10 s) and
  * the reply. `server/src/import-deadline.test.ts` keeps the two in step.
+ *
+ * The clock starts when the plugin receives the request, so the relay's timer has already run
+ * for the request's trip from the relay to the plugin. On localhost that takes milliseconds; the
+ * 30 s margin under 180 s covers it, the in-flight Figma call and the reply's trip back.
  */
 export const HTML_IMPORT_DEADLINE_MS = 150_000;
 
@@ -70,6 +74,31 @@ export function deadlinePassed(tally?: RetryTally): boolean {
 /** Throws `ImportDeadlineError` once the import's deadline has passed. */
 export function checkDeadline(tally?: RetryTally): void {
   if (deadlinePassed(tally)) throw new ImportDeadlineError();
+}
+
+/**
+ * Creates an import's wrapper frame only once its parent is found and the deadline still
+ * allows it. The parent lookup can wait on a page loading, and that time counts against the
+ * deadline started when the request arrived; if it has passed, nothing is created.
+ * @param tally - The import's tally, carrying its deadline.
+ * @param findParent - Looks up the parent, or resolves undefined when none was given.
+ * @param createWrapper - Creates the wrapper (on the current page) and sets it up.
+ * @throws When the deadline passed during the lookup: the import never started.
+ */
+export async function placeImportWrapper<W, P extends { appendChild(child: W): void }>(
+  tally: RetryTally,
+  findParent: () => Promise<P | undefined>,
+  createWrapper: () => W
+): Promise<W> {
+  const parent = await findParent();
+  if (deadlinePassed(tally)) {
+    throw new Error(
+      `import_html_layers never started: its ${HTML_IMPORT_DEADLINE_MS / 1000} s deadline passed while the parent was looked up, so nothing was created. Retry, or import into a parent on the current page.`
+    );
+  }
+  const wrapper = createWrapper();
+  parent?.appendChild(wrapper);
+  return wrapper;
 }
 
 /**
