@@ -62,7 +62,8 @@ const cells = (r) =>
     .map((c) => c.trim());
 const phaseRows = [];
 {
-  const sec = overviewMd.split(/^## Phases\s*$/m)[1] || "";
+  // Only the "## Phases" section: stop at the next heading of the same or a higher level.
+  const sec = (overviewMd.split(/^## Phases\s*$/m)[1] || "").split(/^#{1,2} /m)[0];
   for (const row of sec
     .split("\n")
     .filter((l) => l.startsWith("|"))

@@ -84,3 +84,20 @@ test("a line no block recognises still advances the reader", () => {
   expect(html).toContain("#hashtag-like line");
   expect(html).toContain("Done.");
 }, 20_000);
+
+// The phase table is read from the "## Phases" section only: a later section's table, even one
+// with a single column, is ordinary content and never parsed as phase rows.
+test("a table after the Phases section is not read as phase rows", () => {
+  overview(["# Test plan: overview"]);
+  const path = join(folder, "00-overview.md");
+  writeFileSync(
+    path,
+    readFileSync(path, "utf8") +
+      ["## Notes", "", "| Note |", "| ---- |", "| later table |", ""].join("\n")
+  );
+  const run = build();
+  expect(run.error).toBeUndefined();
+  expect(run.status).toBe(0);
+  const html = readFileSync(join(folder, "00-overview.html"), "utf8");
+  expect(html).toContain("later table");
+}, 20_000);
