@@ -151,6 +151,29 @@ describe("get_code_connect_map with a filter that matches no file", () => {
   });
 });
 
+describe("get_code_connect_suggestions results", () => {
+  test("is an error when every node failed, keeping each node's reason", async () => {
+    const result = await tool("get_code_connect_suggestions", [], () => ({
+      error: "Component not found",
+      fileKey: KEY_A,
+      fileName: "Web",
+    }))({ nodeIds: ["1:1", "1:2"] });
+    expect(result.isError).toBe(true);
+    expect(text(result)).toContain('"nodeId": "1:1"');
+    expect(text(result)).toContain("Component not found");
+  });
+
+  test("is a success when at least one node answered", async () => {
+    let calls = 0;
+    const result = await tool("get_code_connect_suggestions", [], () =>
+      ++calls === 1
+        ? { error: "Component not found", fileKey: KEY_A, fileName: "Web" }
+        : { data: { id: "1:2", name: "Button" }, fileKey: KEY_A, fileName: "Web" }
+    )({ nodeIds: ["1:1", "1:2"] });
+    expect(result.isError).toBeUndefined();
+  });
+});
+
 describe("plugin-backed Code Connect keys come from the file that answered", () => {
   const component =
     (fileKey: string): Answer =>
@@ -215,6 +238,29 @@ describe("plugin-backed Code Connect keys come from the file that answered", () 
         [],
         byName
       )({ nodeId: "5:5", fileKey: "App" });
+      expect(text(result)).not.toContain("OnlyButton");
+    });
+
+    // The first answer found the file by name. A later one goes exactly to that key, so it says
+    // "key", and by then the file reports another name. The scope must not be re-derived.
+    test("get_code_connect_suggestions keeps the first answer's scope for the batch", async () => {
+      let calls = 0;
+      const result = await tool("get_code_connect_suggestions", [], (type, nodeIds) =>
+        ++calls === 1
+          ? byName(type, nodeIds)
+          : { ...byName(type, nodeIds), fileName: "Renamed", matchedBy: "key" }
+      )({ nodeIds: ["5:5", "5:5"], fileKey: "App" });
+      expect(calls).toBe(2);
+      expect(text(result)).not.toContain("OnlyButton");
+    });
+
+    test("get_code_connect_suggestions takes its scope from a first answer that failed", async () => {
+      let calls = 0;
+      const result = await tool("get_code_connect_suggestions", [], (type, nodeIds) =>
+        ++calls === 1
+          ? { ...byName(type, nodeIds), data: undefined, error: "Component not found" }
+          : { ...byName(type, nodeIds), fileName: "Renamed", matchedBy: "key" }
+      )({ nodeIds: ["9:9", "5:5"], fileKey: "App" });
       expect(text(result)).not.toContain("OnlyButton");
     });
 

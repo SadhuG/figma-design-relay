@@ -45,7 +45,7 @@ import {
   toolInputSchemas,
 } from "./schema.js";
 import { fileOfError, LOOPBACK_HOST } from "./types.js";
-import type { BridgeResponse, ConnectedFile, SendOptions } from "./types.js";
+import type { BridgeResponse, ConnectedFile, FileIdentity, SendOptions } from "./types.js";
 import { Follower } from "./follower.js";
 import { searchAcrossFiles } from "./search/index.js";
 import {
@@ -1397,31 +1397,42 @@ export function registerTools(server: McpServer, node: Node, port: number): void
             node.sendWithParams(requestType, ids, params, key, options),
           fileKey
         );
+        // The mapping scope comes from the FIRST request, answer or error, and holds for the
+        // whole batch. Later requests go exactly to that file, so they report `matchedBy: key`,
+        // and the file may have been renamed by then: re-deriving the scope from them could turn
+        // a rejected name into a lookup by node id alone.
+        let scope: ReturnType<typeof answeringCodeConnectScope> | undefined;
+        const decideScope = (file: Partial<FileIdentity> | undefined): void => {
+          scope ??= answeringCodeConnectScope(
+            file?.fileKey,
+            fileKey,
+            index,
+            file?.fileName,
+            file?.matchedBy
+          );
+        };
         const results: Array<Record<string, unknown>> = [];
+        let answeredNodes = 0;
         for (const id of nodeIds) {
           let response: BridgeResponse;
           try {
             response = await sender.sendWithParams("get_context_for_code_connect", [id]);
           } catch (err) {
+            decideScope(fileOfError(err));
             results.push({ nodeId: id, error: err instanceof Error ? err.message : String(err) });
             continue;
           }
+          decideScope(response);
           if (response.error) {
             results.push({ nodeId: id, error: response.error });
             continue;
           }
+          answeredNodes += 1;
           const component = response.data as { id: string; name?: string };
           const name = component.name ?? "";
           // A name rejected as a key skips the lookup: by id alone it could claim another
           // file's mapping.
-          const scope = answeringCodeConnectScope(
-            response.fileKey,
-            fileKey,
-            index,
-            response.fileName,
-            response.matchedBy
-          );
-          const existing = scope.rejected ? undefined : index.lookup(component.id, scope.key);
+          const existing = scope?.rejected ? undefined : index.lookup(component.id, scope?.key);
           results.push(
             existing
               ? { nodeId: id, target: component.id, name, mappedTo: existing }
@@ -1447,6 +1458,8 @@ export function registerTools(server: McpServer, node: Node, port: number): void
             ],
             sender.notice
           ),
+          // Every node failed: an error, still with each node's reason. Partial success is not.
+          ...(answeredNodes === 0 && nodeIds.length > 0 ? { isError: true } : {}),
         };
       } catch (err) {
         return {
