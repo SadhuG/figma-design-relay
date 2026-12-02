@@ -316,7 +316,7 @@ test("sameFileSender can require the first request to be exact too", async () =>
   ]);
 });
 
-test("save_screenshots over /rpc: only the first export may be forgiven", async () => {
+test("save_screenshots over /rpc: a supplied key is exact; an omitted one uses the only file", async () => {
   const { Leader } = await import("./leader.js");
   const { WebSocket } = await import("ws");
   const { Follower } = await import("./follower.js");
@@ -344,20 +344,21 @@ test("save_screenshots over /rpc: only the first export may be forgiven", async 
     return send(type, ids, params, fileKey, agent, origin, options);
   };
   try {
-    await new Follower(`http://127.0.0.1:${port}`).sendWithParams(
-      "save_screenshots",
-      undefined,
-      {
-        items: [
-          { nodeId: "1:1", outputPath: "first.png" },
-          { nodeId: "1:2", outputPath: "second.png" },
-        ],
-      },
-      "stale"
-    );
-    // The caller's key is forgiven once; the second export names the file that answered.
+    const follower = new Follower(`http://127.0.0.1:${port}`);
+    const items = [
+      { nodeId: "1:1", outputPath: "first.png" },
+      { nodeId: "1:2", outputPath: "second.png" },
+    ];
+    // A supplied key is never forgiven, even on an RPC that does not ask for exact routing:
+    // the exports are written to disk. Nothing reaches the only open file.
+    await follower.sendWithParams("save_screenshots", undefined, { items }, "stale");
+    expect(routed).toEqual([["stale", true]]);
+
+    // With no key the only connected file is used, and the second export names it exactly.
+    routed.length = 0;
+    await follower.sendWithParams("save_screenshots", undefined, { items });
     expect(routed).toEqual([
-      ["stale", false],
+      [undefined, false],
       ["k-b", true],
     ]);
   } finally {

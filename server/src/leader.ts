@@ -221,8 +221,9 @@ export class Leader {
                 options
               ),
             fileKey,
-            // An exact RPC is exact from the first export: a missing key is never forgiven.
-            rpcReq.exact === true
+            // The exports are written to disk, so a supplied key is exact from the first export
+            // (as in the MCP tool), and so is an exact RPC; with neither, the only file is used.
+            rpcReq.exact === true || fileKey !== undefined
           );
           const result = await executeSaveScreenshots(
             sender,
