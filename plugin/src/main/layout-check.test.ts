@@ -509,6 +509,29 @@ describe("runLayoutCheck on a selected subtree under a clip", () => {
     const result = await runLayoutCheck([inner], { fonts });
     expect(result.findings.filter((f) => f.kind === "outside-clip")).toEqual([]);
   });
+
+  // A selected empty frame in an auto-layout parent is a spacer there, so it is not flagged
+  // empty: the parent's layout mode is seeded like its clips.
+  test("a selected spacer in an auto-layout parent is not called empty", async () => {
+    const column = source("column", {
+      type: "FRAME",
+      layoutMode: "VERTICAL",
+      absoluteBoundingBox: abs(0, 0, 100, 100),
+      parent: page,
+    });
+    const gap = source("gap", {
+      type: "FRAME",
+      absoluteBoundingBox: abs(0, 0, 100, 16),
+      parent: column,
+    });
+    (column as { children?: SourceNode[] }).children = [gap];
+    const result = await runLayoutCheck([gap], { fonts });
+    expect(result.findings.filter((f) => f.kind === "empty-frame")).toEqual([]);
+    // In a frame without auto layout the same empty frame is still flagged.
+    (column as { layoutMode: string }).layoutMode = "NONE";
+    const flagged = await runLayoutCheck([gap], { fonts });
+    expect(flagged.findings.map((f) => [f.nodeId, f.kind])).toEqual([["gap", "empty-frame"]]);
+  });
 });
 
 describe("runLayoutCheck (walker)", () => {

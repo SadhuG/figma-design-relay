@@ -66,6 +66,8 @@ export interface CheckNode {
   ancestorClips?: ClipFrame[];
   /** Set on a requested root that sits inside an instance, where only text and font rules run. */
   underInstance?: boolean;
+  /** Set on a requested root only: its parent's layout mode, to tell a spacer. */
+  parentLayout?: string;
   children: CheckNode[];
 }
 
@@ -414,7 +416,7 @@ export function checkLayout(root: CheckNode, opts: CheckOptions = {}): CheckResu
       visit(
         child,
         inInstance || isInstance || child.underInstance === true,
-        node.layoutMode,
+        child.parentLayout ?? node.layoutMode,
         clipsFor(child),
         own ? [own, ...reported] : reported
       );
@@ -569,7 +571,11 @@ export interface SourceNode {
  * The clipping frames above a requested root, nearest first, as a walk from its page would pass
  * them down; `underInstance` when an instance is above it, where the clip rules do not run.
  */
-function clipsAbove(root: SourceNode): { clips: ClipFrame[]; underInstance: boolean } {
+function clipsAbove(root: SourceNode): {
+  clips: ClipFrame[];
+  underInstance: boolean;
+  parentLayout?: string;
+} {
   const clips: ClipFrame[] = [];
   let up: SourceNode | null | undefined;
   try {
@@ -577,13 +583,16 @@ function clipsAbove(root: SourceNode): { clips: ClipFrame[]; underInstance: bool
   } catch {
     return { clips, underInstance: false };
   }
+  // The parent's layout mode, so a selected spacer in an auto-layout parent is not "empty".
+  const parentLayout =
+    up && up.type !== "PAGE" && up.type !== "DOCUMENT" ? up.layoutMode : undefined;
   for (; up && up.type !== "PAGE" && up.type !== "DOCUMENT"; up = up.parent) {
     if (up.type === "INSTANCE") return { clips: [], underInstance: true };
     if (up.clipsContent && up.visible !== false && up.absoluteBoundingBox) {
       clips.push({ box: fromRect(up.absoluteBoundingBox), name: up.name });
     }
   }
-  return { clips, underInstance: false };
+  return { clips, underInstance: false, ...(parentLayout ? { parentLayout } : {}) };
 }
 
 interface Box2 {
@@ -734,7 +743,8 @@ export async function walkSnapshot(
     const above = clipsAbove(source);
     if (above.underInstance) node.underInstance = true;
     if (above.clips.length > 0) node.ancestorClips = above.clips;
-    if (above.underInstance || above.clips.length > 0) seeded = true;
+    if (above.parentLayout) node.parentLayout = above.parentLayout;
+    if (above.underInstance || above.clips.length > 0 || above.parentLayout) seeded = true;
     built.push(node);
   }
   // A seeded root is tested as a child of the selection, so it meets its own ancestors' clips.
