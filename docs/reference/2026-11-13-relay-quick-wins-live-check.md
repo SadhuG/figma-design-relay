@@ -325,3 +325,9 @@ The changed paths after CodeRabbit's review of PR #34 and GPT-6.2-Sol round 16 w
 - **Wrong key:** `fileKey: "wrongkey123"` exported nothing. The item failed with "…was not sent to another file… Connected files: \"DS\" …", and no file was written at the requested path. PASS.
 - **No key:** `save_screenshots` without a `fileKey` used DS, the only connected file, and wrote the PNG. PASS.
 - **Cleanup:** the probe frame was removed; no `r1-live` layer remains in DS.
+
+## Recheck of the save_screenshots RPC at 0cb8efd, 2026-12-02
+
+- **Candidate:** `feat/relay-quick-wins` at `0cb8efd`. It adds `ec140c6`: a `save_screenshots` RPC with a `fileKey` is exact from its first export. Server rebuilt and leader on 1996 restarted; the Dev plugin in DS reconnected to it on its own (`unsaved-mx5gforx-34g49ymq`). The plugin build is unchanged.
+- **Direct `/rpc` call:** `{ tool: "save_screenshots", fileKey: "wrongkey123" }` with no `exact` answered `failed: 1`, "…was not sent to another file… Connected files: \"DS\" …". No file was written at the requested path. PASS.
+- **Cleanup:** the probe frame was removed; no `r1-live` layer remains in DS.
