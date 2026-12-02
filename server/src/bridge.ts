@@ -801,7 +801,12 @@ ${notice}`,
       // A failure after the file was chosen still names it, so a tool can stay on that file.
       const reject = (err: Error): void => {
         finish(err.message);
-        const file = { fileKey: entry.fileKey, fileName: entry.fileName, matchedBy };
+        const file = {
+          fileKey: entry.fileKey,
+          fileName: entry.fileName,
+          matchedBy,
+          ...(entry.session === undefined ? {} : { session: entry.session }),
+        };
         if (!notice) return rejectCall(withFile(err, file));
         const withNotice = new Error(`${err.message}
 

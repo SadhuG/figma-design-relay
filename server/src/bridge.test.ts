@@ -157,6 +157,27 @@ test("records a call whose plugin disconnected mid-request", async () => {
   await closed;
 });
 
+// A transport failure after the file was chosen names it, its session included, so a tool's
+// follow-ups can stay pinned to the plugin session the first request reached.
+test("a transport rejection carries the chosen file's plugin session", async () => {
+  const socket = new WebSocket(
+    `ws://127.0.0.1:${leader.address()!.port}/ws?fileKey=target&fileName=T&session=s1`
+  );
+  sockets.push(socket);
+  await new Promise<void>((resolve, reject) => {
+    socket.once("open", resolve);
+    socket.once("error", reject);
+  });
+  socket.once("message", () => setTimeout(() => socket.close(), 0));
+  const closed = new Promise<void>((resolve) => socket.once("close", () => resolve()));
+  const err = await leader
+    .getBridge()
+    .send("get_node", ["1:1"], "target")
+    .catch((e: Error) => e);
+  expect(err).toMatchObject({ fileKey: "target", fileName: "T", session: "s1" });
+  await closed;
+});
+
 // A failed request still says which file it reached, so a tool can pin its next one there.
 // Code Connect's filter needs the same departure record the bridge refuses with, on a leader
 // and through a follower.
