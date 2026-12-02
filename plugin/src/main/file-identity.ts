@@ -114,18 +114,26 @@ export interface FileIdentity {
 export function createFileIdentity(deps: FileIdentityDeps): FileIdentity {
   const session = deps.newId();
   let cached: FileKey | null = null;
+  /** The document's own key, as first resolved: every window key is built on it. */
+  let documentKey: string | null = null;
   const identity: FileIdentity = {
     session,
     current() {
-      cached ??= resolveFileKey(deps);
+      if (!cached) {
+        cached = resolveFileKey(deps);
+        documentKey = cached.fileKey;
+      }
       return cached;
     },
     rekey() {
       // Never writes the document: two windows can share it, and the first keeps the stored id.
-      const now = identity.current();
+      // Built on the document's key, not the current one, so a second rekey replaces the window
+      // suffix rather than adding another (`<key>-w<a>-w<b>`): a window key stays the document's
+      // key plus one suffix, the form the relay recognises.
+      identity.current();
       const suffix = (deps.newSuffix ?? (() => randomBase36(4)))();
       cached = {
-        fileKey: `${now.fileKey}-w${suffix}`,
+        fileKey: `${documentKey}-w${suffix}`,
         durable: false,
         keySource: "session",
         keyReason: "duplicate",

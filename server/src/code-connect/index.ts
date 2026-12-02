@@ -3,7 +3,7 @@ import path from "node:path";
 import { discoverCodeConnectFiles } from "./discover.js";
 import type { SerializedNode } from "../codegen/tokens.js";
 import { matchFile, matchFileName } from "../bridge.js";
-import { isSessionKey } from "../types.js";
+import { isRelayMadeKey } from "../types.js";
 import type { ConnectedFile, MatchedBy } from "../types.js";
 import { parseCodeConnect, type Mapping } from "./parse.js";
 
@@ -267,13 +267,14 @@ const usedLocally = (
  * 1. a key the workspace's own mappings use, however short;
  * 2. the key of a connected file, exactly;
  * 3. any key the bridge saw disconnect (the record it refuses with), before any name, so a
- *    different open file displayed under that exact string never takes its place: a session key
- *    (`isSessionKey`) is `goneSession`; a real key scopes to its own mappings;
+ *    different open file displayed under that exact string never takes its place: a real key
+ *    scopes to its own mappings; any other (a session, `relay-…` or `…-w…` key) is `goneSession`;
  * 4. the name of one connected file, by the bridge's precedence (`matchFileName`: exactly as
  *    displayed first, then trimmed and in any case; a tie matches nothing), before any guess
  *    from the key's shape: a long one-word name such as `MarketingDesignSystem` looks like a
  *    key, and an open file may be named like a session key ("unsaved-template-v2");
- * 5. any other session-shaped string: `unknownSession`, never forgiven onto another file;
+ * 5. any other relay-made key (`isRelayMadeKey`: session, `relay-…` or `…-w…`):
+ *    `unknownSession`, never forgiven onto another file;
  * 6. a string shaped like a Figma file key, used as-is;
  * 7. a stale key with one file open: that file, as a read would be routed.
  * Anything else is `unmatched`.
@@ -309,9 +310,11 @@ export const codeConnectFilter = (
   const named = matchFileName(files, explicit);
   if (named === "ambiguous") return { unmatched: true };
   if (named) return fileFilter(named, index);
-  // Session-shaped, not a recorded departure, and neither an open key nor an open name. It is
-  // never forgiven onto the only open file below: that file is another one.
-  if (isSessionKey(explicit)) return { unknownSession: explicit };
+  // A key the relay made (an `unsaved-` session key, a `relay-…` id or a `…-w…` window key),
+  // not a recorded departure, and neither an open key nor an open name: a closed session or
+  // window, or a file that is not open. It is never forgiven onto the only open file below:
+  // that file is another one.
+  if (isRelayMadeKey(explicit)) return { unknownSession: explicit };
   if (FIGMA_KEY.test(explicit)) return { key: explicit };
   if (files.length === 1) return fileFilter(files[0], index);
   return { unmatched: true };

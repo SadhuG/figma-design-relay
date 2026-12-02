@@ -60,6 +60,28 @@ export const SESSION_KEY_PATTERN = /^unsaved-[0-9a-z]{8,9}-[0-9a-z]{1,8}$/;
 /** Whether a string is one of the plugin's generated session keys. */
 export const isSessionKey = (value: string): boolean => SESSION_KEY_PATTERN.test(value);
 
+/**
+ * A second window's session key as the plugin generates it (`createFileIdentity().rekey` in
+ * plugin/src/main/file-identity.ts): the document's key, then `-w` and four base36 characters.
+ * The document's key is a stored relay id (`relay-<base36 time>-<8 base36>`, as `newRelayId`
+ * makes it) or a Figma file key (20+ letters and digits). An older plugin re-keyed twice piled
+ * the suffix (`…-wab12-wcd34`), so one or more suffixes match. A durable `relay-…` key alone is
+ * NOT a window key, and neither is a session key (`SESSION_KEY_PATTERN`).
+ */
+export const WINDOW_KEY_PATTERN =
+  /^(?:relay-[0-9a-z]+-[0-9a-z]{8}|[A-Za-z0-9]{20,})(?:-w[0-9a-z]{4})+$/;
+
+/** Whether a key is a second window's generated session key: exact-only, never rerouted. */
+export const isWindowKey = (key: string): boolean => WINDOW_KEY_PATTERN.test(key);
+
+/**
+ * Whether a key is one the relay made rather than a Figma file key: an `unsaved-` session key,
+ * a stored `relay-…` id (durable or view-only), or a second window's `…-w…` key. None names a
+ * figma.com file, so none is ever a Code Connect mapping key or forgiven onto another file.
+ */
+export const isRelayMadeKey = (key: string): boolean =>
+  isSessionKey(key) || /^relay-/.test(key) || isWindowKey(key);
+
 /** Whether a fileKey was passed but names nothing: an empty or whitespace-only string. */
 export const isBlankFileKey = (fileKey: unknown): boolean =>
   fileKey !== undefined && (typeof fileKey !== "string" || fileKey.trim() === "");

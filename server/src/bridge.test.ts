@@ -1743,6 +1743,26 @@ describe("departed files with relay keys", () => {
     const resp = await leader.getBridge().send("get_node", ["1:1"], "stale-wq7z0");
     expect(resp.data).toBe("read");
   });
+
+  // An older plugin re-keyed twice piled suffixes (`<key>-wab12-wcd34`). Still a window key.
+  test("a repeated -w suffix from repeated re-keys is still a window key, never rerouted", async () => {
+    const figmaKey = "AbCdEfGhIjKlMnOpQrStUv";
+    const piled = `${figmaKey}-wab12-wcd34`;
+    expect(isWindowKey(piled)).toBe(true);
+    expect(isWindowKey("relay-mhx2k3-ab12cd34-w1a2b-w3c4d")).toBe(true);
+    expect(isWindowKey(`${figmaKey}-wab12-wcd345`)).toBe(false);
+    const only = await connectWith(`fileKey=${figmaKey}&fileName=Kit&session=s1&durable=1`);
+    let received = false;
+    only.on("message", () => {
+      received = true;
+    });
+    const err = await leader
+      .getBridge()
+      .send("get_node", ["1:1"], piled)
+      .catch((e: Error) => e);
+    expect((err as Error).message).toContain("That file is not open in Figma");
+    expect(received).toBe(false);
+  });
 });
 
 // Names are compared trimmed and in any case on BOTH sides, after an exact match on the name as

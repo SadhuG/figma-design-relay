@@ -222,6 +222,21 @@ describe("createFileIdentity", () => {
     expect(createFileIdentity(d.deps).current().keyReason).toBe("readonly");
   });
 
+  // A window told to re-key twice (another window took its -w key too) must not pile suffixes:
+  // the relay recognises a window key by the generator's form, the document key plus one -w.
+  test("rekey twice keeps one window suffix on the document's key", () => {
+    const suffixes = ["ab12", "cd34"];
+    const d = deps({
+      readStored: () => "relay-old",
+      readStoredName: () => "Home",
+      newSuffix: () => suffixes.shift()!,
+    });
+    const identity = createFileIdentity(d.deps);
+    expect(identity.rekey().fileKey).toBe("relay-old-wab12");
+    expect(identity.rekey().fileKey).toBe("relay-old-wcd34");
+    expect(d.writes).toEqual([]);
+  });
+
   test("rekey of a session key gives a fresh session key", () => {
     const d = deps({
       writeStored: () => {

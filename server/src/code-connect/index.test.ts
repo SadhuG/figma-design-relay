@@ -469,9 +469,12 @@ describe("codeConnectFilter", () => {
     expect(codeConnectFilter("stale", [second])).toEqual({ session: second });
     // Omitted, with only a relay-keyed file open, is no filter at all.
     expect(codeConnectFilter(undefined, [relay])).toEqual({});
-    // Even a mapping written with a relay key never makes it a mapping key.
+    // Even a mapping written with a relay key never makes it a mapping key: unopened, it is an
+    // unknown relay-made key, which scopes nothing.
     const index = { mappings: [{ fileKey: relay.fileKey }] } as never;
-    expect(codeConnectFilter(relay.fileKey, [], index)).toEqual({ unmatched: true });
+    expect(codeConnectFilter(relay.fileKey, [], index)).toEqual({
+      unknownSession: relay.fileKey,
+    });
   });
 
   // A durable relay- key, or a -w key, the relay saw disconnect is not a session key by shape,
@@ -482,6 +485,23 @@ describe("codeConnectFilter", () => {
       expect(isSessionKey(gone)).toBe(false);
       expect(codeConnectFilter(gone, [b], undefined, new Set([gone]))).toEqual({
         goneSession: gone,
+      });
+    }
+  });
+
+  // Round 5: a relay-made key that is neither open nor a recorded departure (a relay restart
+  // forgot it) fell back to the only open file and scoped by that file's key. Like an unknown
+  // session key, it is a closed window or a file that is not open: say so, guess nothing.
+  test("an unknown relay- or -w key is never forgiven onto the only open file", () => {
+    const b = { fileKey: "BbbbbbbbbbbbbbbbbbbbbB", fileName: "B" };
+    for (const unknown of [
+      "relay-mhx2k3-ab12cd34",
+      "relay-mhx2k3-ab12cd34-w1a2b",
+      "AbCdEfGhIjKlMnOpQrStUv-wq7z0",
+      "AbCdEfGhIjKlMnOpQrStUv-wab12-wcd34",
+    ]) {
+      expect(codeConnectFilter(unknown, [b], undefined, new Set())).toEqual({
+        unknownSession: unknown,
       });
     }
   });

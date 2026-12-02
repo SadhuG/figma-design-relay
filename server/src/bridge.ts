@@ -1,7 +1,7 @@
 import { WebSocketServer, WebSocket } from "ws";
 import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
-import { BLANK_FILE_KEY, EDITOR_TYPES, isBlankFileKey, withFile } from "./types.js";
+import { BLANK_FILE_KEY, EDITOR_TYPES, isBlankFileKey, isWindowKey, withFile } from "./types.js";
 import { ActivityLog } from "./activity.js";
 import { isReadRequest } from "./reads.js";
 import type { CallOrigin } from "./activity.js";
@@ -887,16 +887,8 @@ const UNKNOWN_REQUEST = "Unknown request type";
 const OLD_PLUGIN_ADVICE =
   "This file's relay plugin is older than the relay server. Relaunch it in Figma; list_files shows its version.";
 
-/**
- * A second window's session key exactly as the plugin generates it (`createFileIdentity().rekey`
- * in plugin/src/main/file-identity.ts): the document's key, then `-w` and four base36
- * characters. The document's key is a stored relay id (`relay-<base36 time>-<8 base36>`, as
- * `newRelayId` makes it) or a Figma file key (20+ letters and digits).
- */
-const WINDOW_KEY = /^(?:relay-[0-9a-z]+-[0-9a-z]{8}|[A-Za-z0-9]{20,})-w[0-9a-z]{4}$/;
-
-/** Whether a key is a second window's generated session key: exact-only, never rerouted. */
-export const isWindowKey = (key: string): boolean => WINDOW_KEY.test(key);
+/** A second window's generated key (defined beside the other key shapes in types.ts). */
+export { isWindowKey };
 
 /**
  * Pick the connected file a call meant when its fileKey is not connected.

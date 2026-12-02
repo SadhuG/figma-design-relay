@@ -1690,7 +1690,7 @@ export function registerTools(
         if (filter.unknownSession) {
           return scopesNothing(
             { status: "unknown-session" },
-            `${JSON.stringify(fileKey)} looks like a relay session key, but no open file has that key or name and the relay has no record of it closing: it may be a session that has closed, or a file that is not open. No mappings were looked up. Pass the key from the file's URL (the part after /design/), or check list_files for the file's current key. ${open}`
+            `${JSON.stringify(fileKey)} looks like a key the relay made (a session, relay- or -w key), but no open file has that key or name and the relay has no record of it closing: it may be a session that has closed, or a file that is not open. No mappings were looked up. Pass the key from the file's URL (the part after /design/), or check list_files for the file's current key. ${open}`
           );
         }
         const key = filter.key;
