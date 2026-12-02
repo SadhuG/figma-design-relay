@@ -298,12 +298,16 @@ export const codeConnectFilter = (
   if (usedLocally(explicit, index)) return { key: explicit };
   const connected = files.find((file) => file.fileKey === explicit);
   if (connected) return fileFilter(connected, index);
+  // A key is classified and looked up trimmed, as the bridge does: padding must not slip a
+  // departed or relay-made key past these checks to the only-file fallback. Names below keep
+  // the caller's text, so an exact displayed name still comes first.
+  const trimmed = explicit.trim();
   // A key the relay recorded disconnecting is its own fact about that key, so it comes before
   // any name: a different open file displayed under that exact string is not that file. A real
   // key scopes to its own mappings, which may be none. Any other departed key (an `unsaved-`
   // session key, a `relay-…` or `…-w…` key) cannot scope a lookup: ask for the URL key.
-  if (departed.has(explicit)) {
-    return realKey(explicit, index) ? { key: explicit } : { goneSession: explicit };
+  if (departed.has(trimmed)) {
+    return realKey(trimmed, index) ? { key: trimmed } : { goneSession: trimmed };
   }
   // The bridge's own name precedence (matchFileName), so a read and a mapping lookup agree on
   // which file a name means; two files that tie match nothing.
@@ -314,7 +318,7 @@ export const codeConnectFilter = (
   // not a recorded departure, and neither an open key nor an open name: a closed session or
   // window, or a file that is not open. It is never forgiven onto the only open file below:
   // that file is another one.
-  if (isRelayMadeKey(explicit)) return { unknownSession: explicit };
+  if (isRelayMadeKey(trimmed)) return { unknownSession: trimmed };
   if (FIGMA_KEY.test(explicit)) return { key: explicit };
   if (files.length === 1) return fileFilter(files[0], index);
   return { unmatched: true };

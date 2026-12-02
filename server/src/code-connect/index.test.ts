@@ -492,6 +492,30 @@ describe("codeConnectFilter", () => {
   // Round 5: a relay-made key that is neither open nor a recorded departure (a relay restart
   // forgot it) fell back to the only open file and scoped by that file's key. Like an unknown
   // session key, it is a closed window or a file that is not open: say so, guess nothing.
+  // Round 6: a padded key missed the departure record and the relay-key check, then reached the
+  // only-file fallback. The bridge trims before classifying, so the filter does too.
+  test("a key padded with spaces is classified and looked up trimmed", () => {
+    const b = { fileKey: "BbbbbbbbbbbbbbbbbbbbbB", fileName: "B" };
+    for (const key of ["relay-mhx2k3-ab12cd34", "AbCdEfGhIjKlMnOpQrStUv-wab12-wcd34"]) {
+      const padded = `  ${key}\t`;
+      expect(codeConnectFilter(padded, [b], undefined, new Set([key]))).toEqual({
+        goneSession: key,
+      });
+      expect(codeConnectFilter(padded, [b], undefined, new Set())).toEqual({
+        unknownSession: key,
+      });
+    }
+  });
+
+  test("an open file displayed exactly as the padded text still wins by name", () => {
+    const padded = " relay-mhx2k3-ab12cd34 ";
+    const odd = { fileKey: "OooooooooooooooooooooO", fileName: padded };
+    const b = { fileKey: "BbbbbbbbbbbbbbbbbbbbbB", fileName: "B" };
+    expect(codeConnectFilter(padded, [odd, b], undefined, new Set())).toEqual({
+      key: odd.fileKey,
+    });
+  });
+
   test("an unknown relay- or -w key is never forgiven onto the only open file", () => {
     const b = { fileKey: "BbbbbbbbbbbbbbbbbbbbbB", fileName: "B" };
     for (const unknown of [
