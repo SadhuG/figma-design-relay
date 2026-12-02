@@ -329,6 +329,22 @@ describe("plugin-backed Code Connect keys come from the file that answered", () 
     expect(text(result)).not.toContain("WebButton");
   });
 
+  // The tree's own answer names its key even without a session (a 0.12 relay). The mapping
+  // reads only that answer, so it still uses the key; only follow-ups need the session.
+  test("get_design_context maps the tree by its answer's key even without a session", async () => {
+    const sent: string[] = [];
+    const result = await tool("get_design_context", [], (type, nodeIds) => {
+      sent.push(type);
+      const { session: _session, ...noSession } = component(KEY_B)(type, nodeIds);
+      return noSession;
+    })({ nodeId: "1:2" });
+    expect(text(result)).toContain("AppButton");
+    expect(text(result)).not.toContain("WebButton");
+    // The screenshot is still skipped: it would be a follow-up.
+    expect(sent).toEqual(["get_design_context"]);
+    expect(text(result)).toContain("Screenshot and assets skipped");
+  });
+
   // Node ids recur across files, so the key decides which mapping is claimed. A key in the
   // workspace's mappings that equals the open file's name must not be claimed for it when the
   // bridge found the file by that name.

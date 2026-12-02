@@ -744,8 +744,10 @@ export function registerTools(
           const index = await buildCodeConnectIndex(process.cwd());
           // Keyed by the file that gave the tree, not a connection list read separately. A name
           // rejected as a key skips the lookup: by id alone it could claim another file's mapping.
+          // The tree's own answer names its key even without a session (an older relay): the
+          // mapping reads only that answer, so only the follow-ups above need the session.
           const scope = answeringCodeConnectScope(
-            answered,
+            response.fileKey,
             fileKey,
             index,
             response.fileName,
