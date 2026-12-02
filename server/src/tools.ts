@@ -45,7 +45,7 @@ import {
   duplicateWithOffsetInput,
   toolInputSchemas,
 } from "./schema.js";
-import { fileOfError, LOOPBACK_HOST } from "./types.js";
+import { fileOfError, LOOPBACK_HOST, pinMismatch } from "./types.js";
 import type {
   BridgeResponse,
   ConnectedFile,
@@ -268,7 +268,14 @@ export function sameFileSender(
         }
         throw err;
       }
-      if (first) pinOrStop(resp);
+      if (first) {
+        pinOrStop(resp);
+      } else {
+        // The pin is checked on the answer too: a leader that ignored it may have answered
+        // from a copy that took the key. Such an answer is never handed on.
+        const mismatch = pinMismatch(resp, pinned!, pinnedSession);
+        if (mismatch) throw new Error(mismatch);
+      }
       notice ??= resp.notice;
       return resp;
     },

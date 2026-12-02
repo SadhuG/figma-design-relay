@@ -18,7 +18,13 @@ import type { RelayStatus } from "./dashboard-http.js";
 import { validateRpc } from "./schema.js";
 import { executeSaveScreenshots, sameFileSender } from "./tools.js";
 import type { ExportFormat } from "./tools.js";
-import { BLANK_FILE_KEY, fileOfError, isBlankFileKey, LOOPBACK_HOST } from "./types.js";
+import {
+  BLANK_FILE_KEY,
+  fileOfError,
+  isBlankFileKey,
+  LOOPBACK_HOST,
+  PINNED_RPC_PATH,
+} from "./types.js";
 import type { RPCRequest, RPCResponse } from "./types.js";
 import { VERSION } from "./version.js";
 
@@ -36,6 +42,7 @@ function rpcSession(value: unknown): string | undefined {
  *   /ws   — WebSocket upgrade for the Figma plugin
  *   /ping — Health check
  *   /rpc  — JSON RPC for follower tool calls
+ *   /rpc/pinned — the same, for a call pinned to a plugin session (exact + session only)
  *   /            — read-only status page (server/dashboard/)
  *   /api/status  — the JSON the page renders
  */
@@ -79,7 +86,8 @@ export class Leader {
           return;
         }
 
-        if (req.url === "/rpc" && req.method === "POST") {
+        const rpcRoute = req.url === "/rpc" || req.url === PINNED_RPC_PATH;
+        if (rpcRoute && req.method === "POST") {
           // Only another relay process on this machine may call /rpc. A browser
           // cannot forge either of these: it always attaches Origin to a
           // cross-site POST, and a request that sets application/well-known
@@ -99,7 +107,7 @@ export class Leader {
             });
             return;
           }
-          this.handleRPC(req, res);
+          this.handleRPC(req, res, req.url === PINNED_RPC_PATH);
           return;
         }
 
@@ -163,8 +171,13 @@ export class Leader {
     this.bridge.setFollowerCount(this.followers.active().length);
   }
 
-  /** Validate a follower RPC, attribute its origin and forward its call or return a protocol error. */
-  private handleRPC(req: http.IncomingMessage, res: http.ServerResponse): void {
+  /**
+   * Validate a follower RPC, attribute its origin and forward its call or return a protocol error.
+   * @param pinned - Came on `PINNED_RPC_PATH`: it must be exact and carry a session, which the
+   * bridge then enforces. (A leader without that route answers 404, so the follower never falls
+   * back to `/rpc`, where an older leader would ignore the session.)
+   */
+  private handleRPC(req: http.IncomingMessage, res: http.ServerResponse, pinned = false): void {
     const instance = readInstance(req.headers[INSTANCE_HEADER]);
     this.followers.touch(instance, true);
     this.publishFollowerCount();
@@ -185,6 +198,13 @@ export class Leader {
             // Beside `data`, so the file list keeps its shape: what a follower's Code Connect
             // filter needs to tell a closed session from an unknown key.
             departedKeys: this.bridge.departedKeys(),
+          });
+          return;
+        }
+
+        if (pinned && (rpcReq.exact !== true || rpcSession(rpcReq.session) === undefined)) {
+          this.sendJSON(res, 400, {
+            error: `${PINNED_RPC_PATH} is for a request pinned to a plugin session: it needs exact: true and a session.`,
           });
           return;
         }

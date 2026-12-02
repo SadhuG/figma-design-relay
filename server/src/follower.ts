@@ -1,5 +1,5 @@
 import { INSTANCE_HEADER, INSTANCE_ID } from "./activity.js";
-import { cleanMatchedBy, withFile } from "./types.js";
+import { cleanMatchedBy, PINNED_RPC_PATH, pinMismatch, withFile } from "./types.js";
 import type {
   BridgeResponse,
   ConnectedFile,
@@ -41,13 +41,22 @@ export class Follower {
     if (agent) rpcReq.agent = agent;
     if (options.exact) rpcReq.exact = true;
     if (options.session !== undefined) rpcReq.session = options.session;
+    // A request pinned to a session goes only to the route that enforces the pin: an older
+    // leader (elected mid-batch) ignores `session` on /rpc and could answer from a copy.
+    const pinned = options.session !== undefined;
 
-    const response = await fetch(`${this.leaderUrl}/rpc`, {
+    const response = await fetch(`${this.leaderUrl}${pinned ? PINNED_RPC_PATH : "/rpc"}`, {
       method: "POST",
       headers: { "Content-Type": "application/json", [INSTANCE_HEADER]: INSTANCE_ID },
       body: JSON.stringify(rpcReq),
       signal: AbortSignal.timeout(210_000),
     });
+
+    if (pinned && response.status === 404) {
+      throw new Error(
+        "Not sent: the relay leader is older and cannot hold this request to the plugin session that answered this call's first request, so it could reach a copy of the file. Restart the relay so a current leader takes over, then call the tool again."
+      );
+    }
 
     if (!response.ok) {
       // The leader answers validation failures with a 400 whose body names the
@@ -64,6 +73,17 @@ export class Follower {
         ...rpcResp,
         matchedBy: cleanMatchedBy(rpcResp.matchedBy),
       });
+    }
+
+    // Whatever the leader is, a pinned answer is used only from exactly that key and session.
+    if (pinned) {
+      const session = typeof rpcResp.session === "string" ? rpcResp.session : undefined;
+      const mismatch = pinMismatch(
+        { fileKey: rpcResp.fileKey, session },
+        fileKey ?? "",
+        options.session!
+      );
+      if (mismatch) throw new Error(mismatch);
     }
 
     return {

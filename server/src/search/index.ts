@@ -1,4 +1,4 @@
-import { fileOfError } from "../types.js";
+import { fileOfError, pinMismatch } from "../types.js";
 import type {
   BridgeResponse,
   ConnectedFile,
@@ -109,6 +109,12 @@ export const searchAcrossFiles = async (
       return { file: answered, error: reason instanceof Error ? reason.message : String(reason) };
     }
     const response = outcome.value;
+    // A fan-out answer is used only from the key and session it was listed under: a leader
+    // that ignored the pin may have answered from a copy that took the key.
+    if (fanOut) {
+      const mismatch = pinMismatch(response, entry.fileKey, entry.session!);
+      if (mismatch) return { file, error: mismatch };
+    }
     if (response.notice && !notices.includes(response.notice)) notices.push(response.notice);
     if (response.error) return { file: answered, error: response.error };
     return { file: answered, result: response.data };

@@ -131,6 +131,27 @@ export interface SendOptions {
   session?: string;
 }
 
+/**
+ * The leader route for a request pinned to a plugin session (`exact` plus `session`). An older
+ * leader serves only `/rpc` and ignores `session` there, so a pinned request never goes to
+ * `/rpc`: on a leader without this route it fails (404) instead of reaching a copy of the file.
+ */
+export const PINNED_RPC_PATH = "/rpc/pinned";
+
+/**
+ * Why an answer to a request pinned to `fileKey` and `session` cannot be used; undefined when
+ * it came from exactly that key and session. Checked before anything is taken from the answer,
+ * whatever routed it: a leader that ignored the pin may have answered from a copy.
+ */
+export const pinMismatch = (
+  answer: { fileKey?: string; session?: string },
+  fileKey: string,
+  session: string
+): string | undefined =>
+  answer.fileKey === fileKey && answer.session === session
+    ? undefined
+    : `The answer came from ${answer.fileKey === undefined ? "an unnamed file" : `fileKey ${JSON.stringify(answer.fileKey)}`}${answer.session === undefined ? " without a plugin session" : ` (plugin session ${JSON.stringify(answer.session)})`}, not the plugin session of ${JSON.stringify(fileKey)} that answered this call's first request, so it was not used. The file may have been closed and a copy taken its key, or an older relay ignored the pin: check list_files, then call the tool again.`;
+
 export interface RPCRequest {
   tool: string;
   nodeIds?: string[];

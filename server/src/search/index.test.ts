@@ -35,10 +35,15 @@ const stub = (files: ListedFile[], reply: (fileKey: string) => Promise<BridgeRes
   const exact: boolean[] = [];
   const io: SearchIo = {
     listFiles: async () => files,
-    send: (params, fileKey, options) => {
+    send: async (params, fileKey, options) => {
       sent.push({ fileKey, params });
       exact.push(options?.exact === true);
-      return reply(fileKey);
+      const answer = await reply(fileKey);
+      // As the bridge labels a pinned answer: the key and session it was sent to, unless the
+      // reply names its own.
+      return options?.session !== undefined
+        ? { fileKey, session: options.session, ...answer }
+        : answer;
     },
   };
   return { io, sent, exact };
@@ -63,6 +68,26 @@ describe("searchAcrossFiles and the listing's plugin sessions", () => {
     };
     await searchAcrossFiles(io, { query: "button" });
     expect(sessions).toEqual(["s-sys", "s-co"]);
+  });
+
+  // An older leader can ignore the pin and answer from whichever session holds the key now.
+  // The answer names that session, so it is checked before anything is taken from it.
+  test("an answer from another session or key than listed is reported, its hits never used", async () => {
+    const hit = {
+      results: [{ id: "9:9", name: "Copy Button", kind: "component", key: "k9", remote: false }],
+      searched: ["components and component instances on the current page"],
+    };
+    const io: SearchIo = {
+      listFiles: async () => [sys, co],
+      send: async (_params, fileKey) =>
+        fileKey === "k-sys"
+          ? { ...ok(hit), fileKey, session: "s-copy" }
+          : { ...ok(hit), fileKey: "k-other", session: "s-co" },
+    };
+    const err = await searchAcrossFiles(io, { query: "button" }).catch((e: Error) => e);
+    // Nothing usable answered, so the search fails, and says why for each file.
+    expect(err).toBeInstanceOf(Error);
+    expect((err as Error).message).toContain("not the plugin session");
   });
 
   test("a listed file without a session is skipped, not sent", async () => {
@@ -309,9 +334,11 @@ describe("searchAcrossFiles", () => {
           }
         : { ...ok(empty), fileKey, fileName: "Acme Design System" }
     );
-    const result = await searchAcrossFiles(io, { query: "button" });
+    // Only the caller's own fileKey may be answered by another key: the fan-out's requests are
+    // pinned to the key and session they were listed under (see the session tests above).
+    const result = await searchAcrossFiles(io, { query: "button", fileKey: "k-co" });
     expect(result.results[0]).toMatchObject({ id: "4:4", fileKey: "k-co-2" });
-    expect(result.files.searched.map((file) => file.fileKey)).toEqual(["k-sys", "k-co-2"]);
+    expect(result.files.searched.map((file) => file.fileKey)).toEqual(["k-co-2"]);
     expect(result.notice).toBe(notice);
   });
 

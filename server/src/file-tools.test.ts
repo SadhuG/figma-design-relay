@@ -263,6 +263,33 @@ test("save_screenshots sends every export after the first to the file that answe
   expect(pinned.notice).toBe(notice);
 });
 
+// The pin is checked on the answer too: an older leader that ignores it may answer from a copy.
+test("sameFileSender refuses a follow-up answered by another session or key", async () => {
+  for (const later of [
+    { fileKey: "k-brand", session: "s-copy" },
+    { fileKey: "k-other", session: "s1" },
+  ]) {
+    let calls = 0;
+    const pinned = sameFileSender(async (type) => {
+      calls += 1;
+      return calls === 1
+        ? {
+            type,
+            requestId: "r",
+            data: "first",
+            fileKey: "k-brand",
+            fileName: "Kit",
+            session: "s1",
+          }
+        : { type, requestId: "r", data: "copy", fileName: "Kit", ...later };
+    }, "k-brand");
+    await pinned.sendWithParams("get_screenshot", ["1:1"]);
+    const err = await pinned.sendWithParams("get_screenshot", ["1:2"]).catch((e: Error) => e);
+    expect(err).toBeInstanceOf(Error);
+    expect((err as Error).message).toContain("not the plugin session");
+  }
+});
+
 test("sameFileSender pins the answering plugin session, from an answer or an error", async () => {
   for (const fails of [false, true]) {
     const sessions: Array<string | undefined> = [];
