@@ -317,3 +317,11 @@ The changed paths after CodeRabbit's review of PR #34 and GPT-6.2-Sol round 16 w
 - **`list_files`:** 0.12.0, and the second block reads "Relay server v0.12.0". PASS.
 - **HTML import with an image and a text layer:** 4 of 4 layers imported. The `photo` holds an `IMAGE` fill with a hash, and the text reads "Relay quick wins". PASS.
 - **Cleanup:** no `r1-live` layer remains in DS.
+
+## Recheck of save_screenshots routing at 5a10486, 2026-12-02
+
+- **Candidate:** `feat/relay-quick-wins` at `5a10486`. It is `save_screenshots` with a `fileKey`, now exact from its first export. Server rebuilt; plugin build unchanged (`code.js` `fdb6d2c2…`). Leader on 1996 restarted. A GPT-6.2-Sol computer-use agent relaunched the Dev plugin in DS, as `unsaved-mx5gforx-34g49ymq`.
+- **Right key:** `save_screenshots` with DS's key wrote the 40×40 PNG. PASS.
+- **Wrong key:** `fileKey: "wrongkey123"` exported nothing. The item failed with "…was not sent to another file… Connected files: \"DS\" …", and no file was written at the requested path. PASS.
+- **No key:** `save_screenshots` without a `fileKey` used DS, the only connected file, and wrote the PNG. PASS.
+- **Cleanup:** the probe frame was removed; no `r1-live` layer remains in DS.
