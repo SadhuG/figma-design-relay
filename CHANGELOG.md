@@ -106,11 +106,18 @@ quick wins.
   and the answer says which file was used. The key of a file that just disconnected reads from
   the one file with the same name and editor that opened since, assumed to be it relaunched.
   Anything that changes the file or the editor (edits, selection, viewport, `run_script`,
-  `add_code_connect_map`) is never sent on such a guess: it needs a `fileKey` that is connected
+  `add_code_connect_map`), or saves screenshots to disk (`save_screenshots` with a `fileKey`), is
+  never sent on such a guess: it needs a `fileKey` that is connected
   right now, or no `fileKey` with one file open, and is otherwise refused with the connected
   files listed. A call that makes several requests never mixes two files.
 - Image uploads retry twice on Figma's "Unable to establish connection" blips, and report the
-  retries.
+  retries. An HTML import has a 150 s deadline, counted by the clock including the time spent
+  inside Figma's own calls (parent lookup, uploads, fonts): it is the cutoff for starting any
+  new Figma step, and no Figma call is waited on past it. A synchronous step already under way
+  finishes, so nothing is left half-made. The 30 s margin to the relay's 3-minute timeout
+  covers normal in-flight steps but cannot bound one. A stopped import says how many layers
+  were made and to re-run on a smaller fragment. Within the deadline, retry waits share one
+  20 s budget; a retry whose wait no longer fits is skipped.
 - A timed-out call says the script may still be running in Figma and to inspect before retrying.
 - `run_script`'s description carries the speed rules: preload fonts once, don't await inside
   loops, use `create_image` for pictures, keep Figma restored during long scripts.

@@ -90,9 +90,12 @@ export class Follower {
    * `sessions`, each file also carries its plugin session (an internal listing; an older leader
    * leaves them out, and a session that is not a string is dropped).
    */
-  async listFiles(
-    options: { sessions?: boolean } = {}
-  ): Promise<{ files: ListedFile[]; serverVersion?: string }> {
+  async listFiles(options: { sessions?: boolean } = {}): Promise<{
+    files: ListedFile[];
+    serverVersion?: string;
+    /** Keys the leader saw disconnect within the hour (absent from an older leader). */
+    departedKeys?: string[];
+  }> {
     const request: RPCRequest = {
       tool: "list_files",
       ...(options.sessions ? { sessions: true } : {}),
@@ -120,6 +123,13 @@ export class Follower {
     return {
       files,
       ...(rpcResp.serverVersion ? { serverVersion: rpcResp.serverVersion } : {}),
+      ...(Array.isArray(rpcResp.departedKeys)
+        ? {
+            departedKeys: rpcResp.departedKeys.filter(
+              (key): key is string => typeof key === "string"
+            ),
+          }
+        : {}),
     };
   }
 

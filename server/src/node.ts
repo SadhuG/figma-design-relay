@@ -64,6 +64,14 @@ export class Node {
     this.agentName = cleanAgentName(raw);
   }
 
+  /** The keys the leader's bridge saw disconnect; undefined on a follower (ask over RPC). */
+  departedKeys(): string[] | undefined {
+    if (this._role === Role.Leader && this.leader) {
+      return this.leader.getBridge().departedKeys();
+    }
+    return undefined;
+  }
+
   /** With `withSessions`, the internal listing that carries each file's plugin session. */
   listConnectedFiles(withSessions = false): ListedFile[] | undefined {
     if (this._role === Role.Leader && this.leader) {

@@ -31,8 +31,10 @@ const slug = (s) =>
     .replace(/^-|-$/g, "");
 const toHtmlHref = (u) => (/^[a-z]+:/i.test(u) ? u : u.replace(/\.md(?=#|$)/, ".html"));
 
+// Every markdown file in the folder: the Phases table chooses which become pages, and every
+// other one (numbered or not, such as notes.md) is reported as skipped rather than ignored.
 const files = readdirSync(folder)
-  .filter((f) => /^\d.*\.md$/.test(f))
+  .filter((f) => f.endsWith(".md"))
   .sort();
 const overviewMd = read(join(folder, "00-overview.md"));
 
@@ -62,12 +64,42 @@ const cells = (r) =>
     .map((c) => c.trim());
 const phaseRows = [];
 {
-  const sec = overviewMd.split(/^## Phases\s*$/m)[1] || "";
-  for (const row of sec
-    .split("\n")
-    .filter((l) => l.startsWith("|"))
-    .slice(2)) {
+  // The first table of the "## Phases" section, read in one pass that skips fenced code: a
+  // fence closes only on the same character repeated at least as often as it opened, so a "#",
+  // "|", "~~~" or "## Phases" line inside an example never counts.
+  const table = [];
+  let fence = null; // the opening marker while inside fenced code
+  let inPhases = false;
+  for (const line of overviewMd.split("\n")) {
+    // A fence is indented at most three spaces; four or more is literal indented code.
+    const marker = line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
+    if (fence) {
+      if (
+        marker &&
+        marker[1][0] === fence[0] &&
+        marker[1].length >= fence.length &&
+        !marker[2].trim()
+      )
+        fence = null;
+      continue;
+    }
+    if (marker) {
+      if (inPhases && table.length) break; // a fence right after the table ends it
+      fence = marker[1];
+      continue;
+    }
+    if (/^## Phases\s*$/.test(line)) {
+      inPhases = true;
+      continue;
+    }
+    if (!inPhases) continue;
+    if (/^#{1,2} /.test(line)) break;
+    if (line.startsWith("|")) table.push(line);
+    else if (table.length) break; // the table has ended
+  }
+  for (const row of table.slice(2)) {
     const c = cells(row);
+    if (c.length < 2) continue;
     const link = c[1].match(/\[([^\]]+)\]\(([^)]+)\)/);
     if (!link) continue;
     phaseRows.push({
@@ -207,6 +239,13 @@ function parse(md) {
       i++;
       continue;
     }
+    // Deeper headings stay inside the current task or section.
+    if ((m = line.match(/^(#{4,6}) (.+)/))) {
+      const level = m[1].length;
+      out().push(`<h${level}>${inline(m[2])}</h${level}>`);
+      i++;
+      continue;
+    }
     if (line.startsWith(">")) {
       const q = [];
       while (i < lines.length && lines[i].startsWith(">")) q.push(lines[i++].replace(/^>\s?/, ""));
@@ -240,6 +279,9 @@ function parse(md) {
     const para = [];
     while (i < lines.length && lines[i].trim() && !/^(#|\||>|- |\d+\. |```)/.test(lines[i]))
       para.push(lines[i++].trim());
+    // A line no branch above placed (say "#tag") would stop the reader without moving it, and
+    // the loop would never end: it becomes a paragraph of its own instead.
+    if (para.length === 0) para.push(lines[i++].trim());
     const text = para.join(" ");
     const lab = text.match(/^\*\*(Files|Interfaces):\*\*$/);
     out().push(lab ? `<h4 class="lab">${lab[1]}</h4>` : `<p>${inline(text)}</p>`);
@@ -273,7 +315,7 @@ function reqsOf(md) {
   return [...new Set([...body.matchAll(/\*\*(R-[A-Z]+-\d+)\*\*/g)].map((m) => m[1]))];
 }
 
-const pages = files.map((f) => {
+const allPages = files.map((f) => {
   const md = read(join(folder, f));
   const doc = parse(md);
   const tasks = doc.sections.flatMap((s) => s.tasks);
@@ -291,6 +333,11 @@ const pages = files.map((f) => {
     lanes: touched(md),
   };
 });
+// The renderable pages: the overview, then the files the Phases table lists. Nav, pagers and
+// output all use this one list, so a markdown file the table does not list (notes beside the
+// plan) is never linked or paged to; it is reported as skipped.
+const pages = allPages.filter((p) => p.file === "00-overview.md" || p.row);
+const skippedFiles = allPages.filter((p) => !pages.includes(p)).map((p) => p.file);
 const phases = pages.filter((p) => p.row);
 const statusClass = (s = "") =>
   /done/.test(s) ? "s-done" : /progress/.test(s) ? "s-prog" : "s-todo";
@@ -525,7 +572,7 @@ function overviewPage(p) {
 <section class="viz"><h4>Every requirement has a home</h4><p class="k">All ${specIds.length} spec requirements (the cross-cutting R-X rules apply everywhere and sit under Global constraints). Click one to open the phase that builds it.${missing.length ? ` ${missing.length} not placed yet: dashed.` : " None is left without a phase."}</p><div class="cover">${cover}</div></section>
 ${doc.lead.join("\n")}
 ${doc.sections.map(renderSection).join("\n")}
-<div class="pager"><a class="next" href="${pages[1].html}"><small>Start →</small>${esc(`${pages[1].row.id} · ${pages[1].row.title}`)}</a></div>`;
+${pages[1] ? `<div class="pager"><a class="next" href="${pages[1].html}"><small>Start →</small>${esc(`${pages[1].row.id} · ${pages[1].row.title}`)}</a></div>` : ""}`;
   return { html: shell(planTitle, p.file, body), missing };
 }
 
@@ -537,15 +584,14 @@ pages.forEach((p, idx) => {
     report.push(
       `${p.html}: ${phases.length} phases, requirements unplaced: ${missing.length ? missing.join(", ") : "none"}`
     );
-  } else if (p.row) {
+  } else {
     writeFileSync(join(folder, p.html), phasePage(p, idx));
     report.push(
       `${p.html}: ${p.tasks.length} tasks, ${p.done}/${p.steps} steps, ${p.reqs.length} reqs`
     );
-  } else {
-    report.push(`${p.file}: skipped (not in the overview's Phases table)`);
   }
 });
+for (const file of skippedFiles) report.push(`skipped ${file} (not in the Phases table)`);
 console.log(report.join("\n"));
 console.log(
   `spec requirements read: ${spec.size} from ${specMdPath ? basename(specMdPath) : "none"}`

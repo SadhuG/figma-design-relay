@@ -7,12 +7,12 @@ paths:
 
 ## Landmarks
 
-- `server/src/schema.ts:927` — `toolInputSchemas`, the advertised MCP input shapes.
-- `server/src/schema.ts:1477` — `rpcToArgs`, typed `Record<ToolName, …>`. **Adding a key to
+- `server/src/schema.ts:930` — `toolInputSchemas`, the advertised MCP input shapes.
+- `server/src/schema.ts:1480` — `rpcToArgs`, typed `Record<ToolName, …>`. **Adding a key to
   `toolInputSchemas` without its mapper here is a compile error.** That is deliberate; do not work
   around it.
-- `server/src/schema.ts:1578` — `validateRpc`, the follower → leader guard.
-- `server/src/tools.ts:288` — `registerTools`; `:1410` — `renderResponse`, the shared handler
+- `server/src/schema.ts:1581` — `validateRpc`, the follower → leader guard.
+- `server/src/tools.ts:379` — `registerTools`; `:1669` — `renderResponse`, the shared handler
   wrapper that turns a `BridgeResponse.error` into an MCP error result.
 
 Adding a tool? Use the `add-mcp-tool` skill — it is a checklist across both packages.
@@ -71,14 +71,22 @@ Adding a tool? Use the `add-mcp-tool` skill — it is a checklist across both pa
   even for a read: the `-w` suffix goes to any second session holding the same stored id, a
   second window **or a copy**, so it proves nothing about the document. Any other key
   (`unsaved-…`, view-only, an older plugin without durability) sends a read only to the one file
-  with the same name and editor that connected after the disconnect (an event counter orders the
-  two when their timestamps tie), with an "assumed to be the same file relaunched" notice.
-  Tools that write workspace files from a plugin answer (`add_code_connect_map`) send with
-  `exact`. A blank or whitespace `fileKey` is refused (`BLANK_FILE_KEY`) by every tool schema,
-  the bridge and `/rpc` (the follower forwards it), never read as omitted. Every bridge
-  response carries the `fileKey`/`fileName` that answered and `matchedBy` (`key`, `name`,
-  `only-file`, `relaunch`), across `/rpc` too; text matched as a `name` is never a Figma file
-  key. **Only a tool's first request may be
+  with the same name and editor that connected after it left (by the bridge's event counter, not
+  the clock, and each key's first connection counts across reconnects; one opened while it was
+  still open never qualifies, and once cache eviction leaves that order unknown the guess is
+  declined), with an "assumed to be the same file relaunched" notice. A name matches by
+  `matchFileName` (exact displayed name first, then trimmed and case-insensitive; a tie matches
+  nothing), shared with Code Connect's filter. Tools that write workspace files from a plugin
+  answer (`add_code_connect_map`, and `save_screenshots` whenever a `fileKey` is given) send with
+  `exact`, and `exact` with no `fileKey` is refused. A blank or whitespace `fileKey` is refused
+  (`BLANK_FILE_KEY`) by every tool schema, the bridge and `/rpc` (the follower forwards it),
+  never read as omitted. Every bridge response carries the `fileKey`/`fileName` that answered
+  and `matchedBy` (`key`, `name`, `only-file`, `relaunch`), across `/rpc` too; only the bridge
+  sets `matchedBy`, the notice and the session, never the plugin. Text matched as a `name` is
+  never a Figma file key. `list_files` over `/rpc` carries `departedKeys` beside `data`, so Code
+  Connect can tell a departed key (an `unsaved-` session key by `SESSION_KEY_PATTERN`, or a
+  `relay-…`/`-w…` key, asks for the URL key; a real key scopes to itself) from an unknown one.
+  **Only a tool's first request may be
   forgiven.** Every later one goes to the answering key with `{ exact: true }` (`SendOptions`;
   `exact` rides beside the params on `/rpc`, never to the plugin), which refuses before any
   reroute, `relaunchCandidates` included: `sameFileSender` (save_screenshots, Code Connect

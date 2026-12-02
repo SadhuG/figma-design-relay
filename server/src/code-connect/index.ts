@@ -2,7 +2,8 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { discoverCodeConnectFiles } from "./discover.js";
 import type { SerializedNode } from "../codegen/tokens.js";
-import { matchFile } from "../bridge.js";
+import { matchFile, matchFileName } from "../bridge.js";
+import { isSessionKey } from "../types.js";
 import type { ConnectedFile, MatchedBy } from "../types.js";
 import { parseCodeConnect, type Mapping } from "./parse.js";
 
@@ -225,10 +226,23 @@ const realKey = (
  * `unmatched` when it matched no file. Neither of the last two may widen to every mapping: the
  * caller asked to scope the lookup.
  */
+type NoFilterState = {
+  unmatched?: undefined;
+  session?: undefined;
+  goneSession?: undefined;
+  unknownSession?: undefined;
+};
 export type CodeConnectFilter =
-  | { key?: string; unmatched?: undefined; session?: undefined }
-  | { unmatched: true; session?: undefined }
-  | { session: ConnectedFile; unmatched?: undefined };
+  | ({ key?: string } & NoFilterState)
+  | ({ key?: undefined } & Omit<NoFilterState, "unmatched"> & { unmatched: true })
+  | ({ key?: undefined } & Omit<NoFilterState, "session"> & { session: ConnectedFile })
+  /** A session key the relay saw disconnect: only the file's URL key can scope the lookup. */
+  | ({ key?: undefined } & Omit<NoFilterState, "goneSession"> & { goneSession: string })
+  /**
+   * Shaped like a session key, but neither an open file's key or name nor a departure the relay
+   * knows: a closed session or a file that is not open, and the relay cannot tell which.
+   */
+  | ({ key?: undefined } & Omit<NoFilterState, "unknownSession"> & { unknownSession: string });
 
 /** The filter for one connected file: its real key, or `session` when it has only a relay-made one. */
 const fileFilter = (
@@ -252,19 +266,27 @@ const usedLocally = (
  * Resolves a local lookup's `fileKey` filter (`get_code_connect_map`), in this order:
  * 1. a key the workspace's own mappings use, however short;
  * 2. the key of a connected file, exactly;
- * 3. the name of exactly one connected file (any case), before any guess from the key's shape,
- *    since a long one-word name such as `MarketingDesignSystem` looks like a key;
- * 4. a string shaped like a Figma file key, used as-is;
- * 5. a stale key with one file open: that file, as a read would be routed.
+ * 3. any key the bridge saw disconnect (the record it refuses with), before any name, so a
+ *    different open file displayed under that exact string never takes its place: a session key
+ *    (`isSessionKey`) is `goneSession`; a real key scopes to its own mappings;
+ * 4. the name of one connected file, by the bridge's precedence (`matchFileName`: exactly as
+ *    displayed first, then trimmed and in any case; a tie matches nothing), before any guess
+ *    from the key's shape: a long one-word name such as `MarketingDesignSystem` looks like a
+ *    key, and an open file may be named like a session key ("unsaved-template-v2");
+ * 5. any other session-shaped string: `unknownSession`, never forgiven onto another file;
+ * 6. a string shaped like a Figma file key, used as-is;
+ * 7. a stale key with one file open: that file, as a read would be routed.
  * Anything else is `unmatched`.
  * @param explicit - The filter the caller passed, if any.
  * @param files - The connected files.
  * @param index - The workspace's mappings, whose keys are known to be real.
+ * @param departed - The keys the bridge saw disconnect (`Bridge.departedKeys`).
  */
 export const codeConnectFilter = (
   explicit: string | undefined,
   files: readonly ConnectedFile[],
-  index?: Pick<CodeConnectIndex, "mappings">
+  index?: Pick<CodeConnectIndex, "mappings">,
+  departed: ReadonlySet<string> = new Set()
 ): CodeConnectFilter => {
   // Every key returned passes realKey: a relay-made key (`relay-…`, `…-w…`, `unsaved-…`) is
   // never a mapping key. A matched name yields the file's key, never the caller's text.
@@ -275,9 +297,21 @@ export const codeConnectFilter = (
   if (usedLocally(explicit, index)) return { key: explicit };
   const connected = files.find((file) => file.fileKey === explicit);
   if (connected) return fileFilter(connected, index);
-  const wanted = explicit.trim().toLowerCase();
-  const named = files.filter((file) => file.fileName.trim().toLowerCase() === wanted);
-  if (wanted && named.length === 1) return fileFilter(named[0], index);
+  // A key the relay recorded disconnecting is its own fact about that key, so it comes before
+  // any name: a different open file displayed under that exact string is not that file. A real
+  // key scopes to its own mappings, which may be none. Any other departed key (an `unsaved-`
+  // session key, a `relay-…` or `…-w…` key) cannot scope a lookup: ask for the URL key.
+  if (departed.has(explicit)) {
+    return realKey(explicit, index) ? { key: explicit } : { goneSession: explicit };
+  }
+  // The bridge's own name precedence (matchFileName), so a read and a mapping lookup agree on
+  // which file a name means; two files that tie match nothing.
+  const named = matchFileName(files, explicit);
+  if (named === "ambiguous") return { unmatched: true };
+  if (named) return fileFilter(named, index);
+  // Session-shaped, not a recorded departure, and neither an open key nor an open name. It is
+  // never forgiven onto the only open file below: that file is another one.
+  if (isSessionKey(explicit)) return { unknownSession: explicit };
   if (FIGMA_KEY.test(explicit)) return { key: explicit };
   if (files.length === 1) return fileFilter(files[0], index);
   return { unmatched: true };
@@ -293,7 +327,9 @@ export const localCodeConnectKey = (
   index?: Pick<CodeConnectIndex, "mappings">
 ): string | undefined => {
   const filter = codeConnectFilter(explicit, files, index);
-  return filter.unmatched || filter.session ? undefined : filter.key;
+  return filter.unmatched || filter.session || filter.goneSession || filter.unknownSession
+    ? undefined
+    : filter.key;
 };
 
 /**
@@ -316,15 +352,32 @@ export const answeringCodeConnectKey = (
   index?: Pick<CodeConnectIndex, "mappings">,
   answeredName?: string,
   matchedBy?: MatchedBy
-): string | undefined => {
+): string | undefined =>
+  answeringCodeConnectScope(answered, explicit, index, answeredName, matchedBy).key;
+
+/**
+ * The scope of a lookup about nodes a plugin just returned (see `answeringCodeConnectKey`):
+ * a real `key`; no key, so node ids unique across every mapping may match; or `rejected:
+ * "name"` when the caller's text was the file's name. A rejected name skips the lookup
+ * entirely: without a key the lookup would fall back to ids alone, and the one mapping for an
+ * id, keyed to some other file, would be claimed for this one. A relay-made key is never the
+ * scope's key.
+ */
+export const answeringCodeConnectScope = (
+  answered: string | undefined,
+  explicit: string | undefined,
+  index?: Pick<CodeConnectIndex, "mappings">,
+  answeredName?: string,
+  matchedBy?: MatchedBy
+): { key?: string; rejected?: "name" } => {
   const real = realKey(answered, index);
-  if (real) return real;
+  if (real) return { key: real };
   const isName =
     matchedBy === "name" ||
     (explicit !== undefined &&
       answeredName !== undefined &&
       explicit.trim().toLowerCase() === answeredName.trim().toLowerCase());
-  if (isName) return undefined;
-  if (usedLocally(explicit, index)) return explicit;
-  return realKey(explicit, index);
+  if (isName) return { rejected: "name" };
+  const key = usedLocally(explicit, index) ? explicit : realKey(explicit, index);
+  return key ? { key } : {};
 };

@@ -197,3 +197,137 @@ selected`, Relay `ws://localhost:1996`, Theme `Dark · Figma`, chip `Live on por
 - **`get_design_context`** on `1:10` (CSS): `isError: false`, 2,468 characters. PASS.
 - A file closing between a tool's first and later requests can't be timed by hand; the exact
   refusal is covered by the bridge and `/rpc` tests.
+
+## Final recheck at 7260ce3 (review rounds 3–15), 2026-12-02
+
+- **Candidate:** `feat/relay-quick-wins` at `7260ce3`, the head GPT-6.2-Sol's round 15 review
+  approved. Server and plugin built at `3335e7c`; the commits after it change only the docs
+  generator and its tests. Plugin `code.js` SHA-256 `7b4a3566…`, `index.html` `62f782a3…`.
+- **Setup:** leader on 127.0.0.1:1996 held by `hold-leader.mjs`. A GPT-6.2-Sol computer-use agent
+  launched "Figma Design Relay (Dev: quick-wins, port 1996)" in the scratch design file DS
+  (Main menu → Plugins → Development). Panel: File `DS`, Relay `ws://localhost:1996`, chip
+  `Live on port 1996`, badge `Dev: quick-wins`, no error. Every call went through `call.mjs` or
+  `probe.mjs` as a follower.
+- **`list_files`:** DS as `unsaved-mx51c2kt-0dxmgiqi`, `pluginVersion: "0.12.0"`,
+  `build: "dev:quick-wins:1996"`, second block `Relay server v0.12.0`, no warnings. PASS.
+- **Wrong key, read:** `get_selection` with `fileKey: "wrongkey123"` answered from DS with the
+  note "\"wrongkey123\" is not a connected fileKey, so this call used \"DS\" … because it is the
+  only connected file." PASS.
+- **Wrong key, edit:** `create_frame` with the same key answered `isError: true`: "…create_frame
+  changes the file or the editor, so the relay will not guess which file you meant (a stale key,
+  a file's name or the only open file are forgiven for reads only)…". Nothing was created. PASS.
+- **Blank key:** `get_selection` with `fileKey: ""` was refused at validation: "fileKey is empty.
+  To use the only connected file, omit fileKey; otherwise pass a fileKey from list_files." PASS.
+- **Error hint:** `text.paddingTop = 1` answered "object is not extensible" plus the next step
+  about text having no padding. PASS.
+- **HTML import with an image:** a layer tree with a 16×16 PNG `intArr` fill and a solid box
+  imported 3 of 3 layers; the `photo` rectangle holds an `IMAGE` fill with a hash, and the page
+  has no stray `photo` rectangle. `save_screenshots` wrote the 200×120 PNG. PASS.
+- **Code Connect with `nodeIds`:** `get_code_connect_map` with an unknown key and with DS's
+  session key both answered JSON `mappings: []`, `unmapped: []`,
+  `filter: { status: "needs-url-key", file: DS, requested }`, plus a separate guidance block
+  asking for the URL key. PASS.
+- **`get_design_context`** (CSS, `assetDir`) on the import: reference code, the exported asset
+  and a screenshot image block. PASS.
+- **Departed key while closed:** the plugin closed itself from a script; `list_files` was empty
+  and `get_selection` with the old key answered `isError: true`: "\"DS\" (fileKey:
+  unsaved-mx51c2kt-0dxmgiqi) disconnected, so this call was not sent to another file. Relaunch the
+  relay plugin in \"DS\", then retry." PASS.
+- **Relaunch:** the computer-use agent relaunched the plugin in DS (new key
+  `unsaved-mx51e9u0-nthbeoi0`). Reads with the old key — `get_selection` and the node-addressed
+  `get_node` on the import — answered from the relaunched DS with the note "\"DS\" … disconnected.
+  \"DS\" (fileKey: unsaved-mx51e9u0-nthbeoi0) connected since, in the same editor, and is assumed
+  to be the same file relaunched, so this read used it." `create_frame` with the old key was
+  refused with the reads-only explanation and the connected key. PASS.
+- **Cleanup:** the import frame was removed; no `r1-live` layer remains on DS's page.
+- Dev Mode stays under the user's exception (no Dev Mode seat).
+
+## Recheck after the PR #34 review fixes, 2026-12-02
+
+The changed paths after CodeRabbit's review of PR #34 and GPT-6.2-Sol round 16 were rechecked live. The setup was the same as the final recheck: leader on 127.0.0.1:1996 (`hold-leader.mjs`), scratch file DS, the Dev plugin relaunched by a GPT-6.2-Sol computer-use agent after each rebuild, and every call through `call.mjs` or `probe.mjs` as a follower.
+
+- **At `7fc81de`** (plugin `code.js` SHA-256 `c001cc8a…`), with DS as `unsaved-mx52ljxj-q8cscm7w`:
+  - `list_files` showed 0.12.0. PASS.
+  - **Name match with spaces:** `get_selection` with `fileKey: "  ds  "` answered from DS with the note "… used \"DS\" … because its name matches." PASS.
+  - **Wrong key, read:** answered with the only-file note. PASS.
+  - **Wrong key, edit:** `create_frame` was refused with the reads-only explanation. PASS.
+  - **Omitted key, edit:** `create_frame` without a key created its frame in DS, the only connected file. PASS.
+  - **`save_screenshots`:**
+    - With DS's key, it wrote the PNG. PASS.
+    - With a wrong key, it wrote the PNG and carried the only-file note. PASS.
+- **At `dfdf4f0`** (plugin `code.js` SHA-256 `7d68a2b2…`, the HTML import deadline starting when the request arrives), with DS as `unsaved-mx5aumov-ploxhx8o`:
+  - `list_files` showed 0.12.0. PASS.
+  - **HTML import on the page:** the tree with a PNG `intArr` fill imported 3 of 3 layers on the page. Its `photo` holds an `IMAGE` fill with a hash. PASS.
+  - **HTML import into a parent:** the same tree, with `parentId` set to the frame from the omitted-key case, imported 3 of 3 layers inside that frame, with an `IMAGE` fill. PASS.
+  - **Stray layers:** no stray `photo` rectangle on the page. PASS.
+  - **Not tested live:** a deadline expiry needs 150 s of failing uploads. It is covered by the simulated-clock tests.
+- **Cleanup:** every `r1-live` layer was removed from DS.
+
+## Recheck of the import deadline audit at c669c78, 2026-12-02
+
+- **Candidate:** `feat/relay-quick-wins` at `c669c78` (`1e1e6c2` races every Figma wait in an HTML
+  import against its deadline; text resolves its font before the node exists). Plugin `code.js`
+  SHA-256 `5e181460…`. Same setup; the Dev plugin was relaunched in DS by a GPT-6.2-Sol
+  computer-use agent (key `unsaved-mx5b5om9-amsfv770`).
+- **`list_files`:** 0.12.0, `dev:quick-wins:1996`. PASS.
+- **HTML import with an image and a text layer:** 4 of 4 layers imported. The `photo` holds an
+  `IMAGE` fill with a hash; the text layer reads "Relay quick wins" at 18 px in Inter (the
+  fixture's string `fontWeight: "600"` maps to Regular, as on `origin/dev`: the weight mapping
+  expects a number). No stray layer on the page; `save_screenshots` wrote the frame. PASS.
+- **Cleanup:** every `r1-live` layer was removed from DS.
+
+## Recheck after review round 18 at 7395d66, 2026-12-02
+
+- **Candidate:** `feat/relay-quick-wins` at `7395d66`. It adds `a201d0d` (an import's parent page is never loaded after its deadline) and `f555f48` (Code Connect calls a session key departed only when the relay saw it go). Plugin `code.js` SHA-256 `61ff4613…`.
+- **Setup:** same as before. The leader restarted. The Dev plugin was relaunched in DS twice by a GPT-6.2-Sol computer-use agent, first as `unsaved-mx5bhpqk-lqj0n17m`, then as `unsaved-mx5bjbip-frgl2c1r`.
+- **`list_files`:** 0.12.0, `dev:quick-wins:1996`, the same two blocks as before; no `departedKeys` in the tool result. PASS.
+- **HTML import into a parent:** the image and text tree with `parentId` set to a new frame imported 4 of 4 layers inside it. The `photo` holds an `IMAGE` fill with a hash, and the text reads "Relay quick wins". PASS.
+- **Code Connect, session-shaped key never seen:** `unsaved-mx000000-abcdefgh` with `nodeIds` answered with JSON `filter.status: "unknown-session"` and `unmapped: []`. The guidance says the key "may be a session that has closed, or a file that is not open" and lists DS. PASS.
+- **Code Connect, file name:** `fileKey: "DS"` reached DS and answered `needs-url-key`, as for a session-keyed file. PASS.
+- **Code Connect, departed session key:** the plugin closed itself from a script, and the import's layers were removed first. The old key was then tried twice. PASS both times:
+  - While no file was connected: the answer was "…is a session key of a file that is no longer connected…".
+  - After the relaunch: the same answer, now listing the relaunched DS.
+- **Read with the departed key after the relaunch:** `get_selection` answered from the relaunched DS with the relaunch notice. PASS.
+- **Cleanup:** no `r1-live` layer remains in DS.
+
+## Recheck after review round 19 at 8f6df13, 2026-12-02
+
+- **Candidate:** `feat/relay-quick-wins` at `8f6df13`. It adds `7a9d255` (a recorded session departure wins over a same-named open file) and `973037a` (an expired import starts no parent lookup). Plugin `code.js` SHA-256 `8ad8e254…`.
+- **Setup:** same as before. The leader restarted, and the Dev plugin was relaunched in DS by a GPT-6.2-Sol computer-use agent, as `unsaved-mx5bpxqy-k1xcrwfn`.
+- **`list_files`:** 0.12.0, `dev:quick-wins:1996`. PASS.
+- **HTML import into a parent:** the image and text tree, imported into a new frame, rendered 4 of 4 layers inside it. The `photo` holds an `IMAGE` fill with a hash, and the text reads "Relay quick wins". PASS.
+- **Code Connect, session-shaped key never seen:** `filter.status: "unknown-session"`, with `unmapped: []`. PASS.
+- **Wrong key, edit:** `create_frame` was refused with the reads-only explanation. PASS.
+- **Cleanup:** no `r1-live` layer remains in DS.
+
+## Recheck after review round 20 at 10f14bd, 2026-12-02
+
+- **Candidate:** `feat/relay-quick-wins` at `10f14bd`. It adds `2680fe9` (every recorded departed key wins over a same-named open file) and `620fa5e` (a comment-only change in the plugin).
+- **Build:** the plugin build is byte-identical to the one checked at `8f6df13` (`code.js` SHA-256 `8ad8e254…`). The server was rebuilt.
+- **Setup:** the rebuild closed the Dev plugin in DS. A GPT-6.2-Sol computer-use agent relaunched it, as `unsaved-mx5bx0sh-nafr4es8`. The leader on 1996 kept running and had recorded the previous session `unsaved-mx5bpxqy-k1xcrwfn` departing.
+- **Code Connect, session-shaped key never seen:** `unknown-session`. PASS.
+- **Code Connect, file name "DS":** `needs-url-key`, reaching the connected DS. PASS.
+- **Code Connect, departed session key:** `needs-url-key`, with "…is a session key of a file that is no longer connected…". PASS.
+- **Not reproducible live:** the departed real-key case, where an open file is displayed under a closed file's Figma key, can't be set up live. This plugin never learns a real file key, because `figma.fileKey` is private-plugin only. The unit and tool tests cover it.
+
+## Recheck after review round 21 at f6c9224, 2026-12-02
+
+- **Candidate:** `feat/relay-quick-wins` at `f6c9224`. It adds `1347e71`: a retry wait that wakes past the deadline starts and counts no retry. Plugin `code.js` SHA-256 `fdb6d2c2…`.
+- **Setup:** the rebuild closed the Dev plugin. A GPT-6.2-Sol computer-use agent relaunched it in DS, as `unsaved-mx5c3pc1-rmf9t537`. The leader on 1996 was unchanged; no server code changed since `10f14bd`.
+- **`list_files`:** 0.12.0, and the second block reads "Relay server v0.12.0". PASS.
+- **HTML import with an image and a text layer:** 4 of 4 layers imported. The `photo` holds an `IMAGE` fill with a hash, and the text reads "Relay quick wins". PASS.
+- **Cleanup:** no `r1-live` layer remains in DS.
+
+## Recheck of save_screenshots routing at 5a10486, 2026-12-02
+
+- **Candidate:** `feat/relay-quick-wins` at `5a10486`. It is `save_screenshots` with a `fileKey`, now exact from its first export. Server rebuilt; plugin build unchanged (`code.js` `fdb6d2c2…`). Leader on 1996 restarted. A GPT-6.2-Sol computer-use agent relaunched the Dev plugin in DS, as `unsaved-mx5gforx-34g49ymq`.
+- **Right key:** `save_screenshots` with DS's key wrote the 40×40 PNG. PASS.
+- **Wrong key:** `fileKey: "wrongkey123"` exported nothing. The item failed with "…was not sent to another file… Connected files: \"DS\" …", and no file was written at the requested path. PASS.
+- **No key:** `save_screenshots` without a `fileKey` used DS, the only connected file, and wrote the PNG. PASS.
+- **Cleanup:** the probe frame was removed; no `r1-live` layer remains in DS.
+
+## Recheck of the save_screenshots RPC at 0cb8efd, 2026-12-02
+
+- **Candidate:** `feat/relay-quick-wins` at `0cb8efd`. It adds `ec140c6`: a `save_screenshots` RPC with a `fileKey` is exact from its first export. Server rebuilt and leader on 1996 restarted; the Dev plugin in DS reconnected to it on its own (`unsaved-mx5gforx-34g49ymq`). The plugin build is unchanged.
+- **Direct `/rpc` call:** `{ tool: "save_screenshots", fileKey: "wrongkey123" }` with no `exact` answered `failed: 1`, "…was not sent to another file… Connected files: \"DS\" …". No file was written at the requested path. PASS.
+- **Cleanup:** the probe frame was removed; no `r1-live` layer remains in DS.

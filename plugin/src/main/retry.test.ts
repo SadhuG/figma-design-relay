@@ -86,6 +86,79 @@ describe("retryTransient", () => {
     expect(spend).toEqual({ retries: 1, attempts: 2, exhausted: false });
   });
 
+  // A shared budget caps the waiting a whole batch may do: a wait it cannot afford is not taken,
+  // and the failure is rethrown at once.
+  test("a retry budget stops the waits it cannot afford", async () => {
+    const waits: number[] = [];
+    const budget = { remainingMs: 3000 };
+    const spend = newRetrySpend();
+    const error = await retryTransient(flaky(10).run, {
+      sleep: async (ms) => {
+        waits.push(ms);
+      },
+      spend,
+      budget,
+    }).catch((err: unknown) => err);
+    expect(waits).toEqual([2000]);
+    expect(budget.remainingMs).toBe(1000);
+    expect((error as Error).message).toContain("retry budget");
+    expect(spend).toMatchObject({ retries: 1, attempts: 2, exhausted: true, budgetSpent: true });
+  });
+
+  // A wall-clock deadline is a second limit: no wait may end past it, whatever the budget says.
+  test("a deadline stops a wait that would end after it", async () => {
+    let clock = 0;
+    const waits: number[] = [];
+    const spend = newRetrySpend();
+    const error = await retryTransient(flaky(10).run, {
+      sleep: async (ms) => {
+        waits.push(ms);
+        clock += ms;
+      },
+      spend,
+      deadline: { at: 3000, now: () => clock },
+    }).catch((err: unknown) => err);
+    expect(waits).toEqual([2000]);
+    expect((error as Error).message).toContain("deadline");
+    expect(spend).toMatchObject({ exhausted: true, deadlineHit: true });
+  });
+
+  // A timer can wake late. If the deadline passed during the wait, the retry never starts and
+  // is never counted.
+  test("a wait that wakes past the deadline starts and counts no retry", async () => {
+    let clock = 0;
+    let calls = 0;
+    const spend = newRetrySpend();
+    const error = await retryTransient(
+      () => {
+        calls += 1;
+        throw new Error("Unable to establish connection to Figma");
+      },
+      {
+        sleep: async (ms) => {
+          clock += ms + 5000; // the timer fires 5 s late
+        },
+        spend,
+        deadline: { at: 3000, now: () => clock },
+      }
+    ).catch((err: unknown) => err);
+    expect(calls).toBe(1);
+    expect((error as Error).message).toContain("deadline");
+    expect(spend).toMatchObject({ retries: 0, attempts: 1, exhausted: true, deadlineHit: true });
+  });
+
+  test("a spent budget fails a transient error with no wait at all", async () => {
+    const waits: number[] = [];
+    const error = await retryTransient(flaky(10).run, {
+      sleep: async (ms) => {
+        waits.push(ms);
+      },
+      budget: { remainingMs: 0 },
+    }).catch((err: unknown) => err);
+    expect(waits).toEqual([]);
+    expect((error as Error).message).toContain("retry budget");
+  });
+
   test("an error that was never retried spent none", async () => {
     const spend = newRetrySpend();
     await retryTransient(flaky(10, "Image is too large").run, {

@@ -182,6 +182,9 @@ export class Leader {
           this.sendJSON(res, 200, {
             data: this.bridge.listConnectedFiles(rpcReq.sessions === true),
             serverVersion: VERSION,
+            // Beside `data`, so the file list keeps its shape: what a follower's Code Connect
+            // filter needs to tell a closed session from an unknown key.
+            departedKeys: this.bridge.departedKeys(),
           });
           return;
         }
@@ -222,7 +225,10 @@ export class Leader {
                 origin,
                 options
               ),
-            fileKey
+            fileKey,
+            // The exports are written to disk, so a supplied key is exact from the first export
+            // (as in the MCP tool), and so is an exact RPC; with neither, the only file is used.
+            rpcReq.exact === true || fileKey !== undefined
           );
           const result = await executeSaveScreenshots(
             sender,

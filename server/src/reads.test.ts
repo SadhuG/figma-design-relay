@@ -5,14 +5,28 @@ import { CAPABILITIES } from "../../plugin/src/main/capabilities";
 import { isEditingRequest } from "../../plugin/src/main/undo";
 import { CHANGING_REQUESTS, READ_REQUESTS, isReadRequest } from "./reads.js";
 
-/** Every request type the plugin's dispatcher handles, read from its switch. */
-const pluginRequestTypes = (): string[] => {
-  const source = readFileSync(
-    path.join(import.meta.dir, "..", "..", "plugin", "src", "main", "code.ts"),
-    "utf8"
-  );
-  return [...new Set([...source.matchAll(/case "([a-z_]+)":/g)].map((match) => match[1]))].sort();
+/**
+ * Every string-literal case in the dispatcher's `switch (request.type)`, whatever characters it
+ * holds (digits included), so no request type escapes classification.
+ */
+const requestTypesIn = (source: string): string[] => {
+  const start = source.indexOf("switch (request.type)");
+  expect(start).toBeGreaterThan(-1);
+  const cases = source.slice(start).matchAll(/case\s+(["'`])([^"'`]+)\1\s*:/g);
+  return [...new Set([...cases].map((match) => match[2]))].sort();
 };
+
+/** Every request type the plugin's dispatcher handles, read from its switch. */
+const pluginRequestTypes = (): string[] =>
+  requestTypesIn(
+    readFileSync(path.join(import.meta.dir, "..", "..", "plugin", "src", "main", "code.ts"), "utf8")
+  );
+
+test("the case reader finds request types with digits and other characters", () => {
+  const source =
+    'switch (request.type) {\n  case "get_node":\n  case "create_3d_shape":\n  case "v2-read": {';
+  expect(requestTypesIn(source)).toEqual(["create_3d_shape", "get_node", "v2-read"]);
+});
 
 // The bridge forgives a wrong fileKey only for a read. A new request type must be classified,
 // or this fails: unclassified, it would be refused a forgiven key, never quietly let through.

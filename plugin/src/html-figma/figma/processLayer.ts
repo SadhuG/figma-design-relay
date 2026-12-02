@@ -1,4 +1,4 @@
-import { processImages, type RetryTally } from "./images";
+import { checkDeadline, processImages, type RetryTally } from "./images";
 import { getMatchingFont } from "./getFont";
 import { assign } from "./helpers";
 import { LayerNode, PlainLayerNode, WithRef } from "../types";
@@ -66,6 +66,17 @@ export const processLayer = async (
     await processImages(layer as RectangleNode, tally);
   }
 
+  // A text layer's font is found and loaded (raced against the deadline) before its node
+  // exists, so a late font leaves no text node behind. Local edit to vendored code.
+  const font =
+    layer.type === "TEXT" && layer.fontFamily
+      ? await getMatchingFont(layer.fontFamily, layer.fontWeight, tally)
+      : undefined;
+
+  // Every await is behind us: one deadline check, then this layer's canvas changes, with no
+  // await in between. The check stops a layer from STARTING after the deadline; one that has
+  // started finishes as a whole, so nothing is left half-made.
+  checkDeadline(tally);
   const node = createNodeFromLayer(layer);
 
   if (!node) {
@@ -81,8 +92,8 @@ export const processLayer = async (
   if (layer.type === "TEXT") {
     const text = node as TextNode;
 
-    if (layer.fontFamily) {
-      text.fontName = await getMatchingFont(layer.fontFamily, layer.fontWeight);
+    if (font) {
+      text.fontName = font;
 
       delete layer.fontFamily;
     }

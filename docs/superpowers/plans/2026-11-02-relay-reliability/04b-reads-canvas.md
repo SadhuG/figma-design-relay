@@ -74,7 +74,7 @@ From the [spec](../../specs/2026-11-02-relay-reliability-requirements.md):
   - Expected: FAIL on the new cases.
 - [ ] **Step 3: Implement** the budgeted walk and the cursor.
 - [ ] **Step 4: Run them and see them pass.**
-  - Run: `cd plugin && bun test && bun run typecheck`, then `cd server && bun test`
+  - Run: `(cd plugin && bun test && bun run typecheck)`, then `(cd server && bun test)`
   - Expected: PASS everywhere.
 - [ ] **Step 5: Commit** `feat: paged reads`.
 
@@ -102,7 +102,7 @@ From the [spec](../../specs/2026-11-02-relay-reliability-requirements.md):
   - Expected: FAIL, module not found.
 - [ ] **Step 3: Implement** the search and the tool (`add-mcp-tool`).
 - [ ] **Step 4: Run them and see them pass.**
-  - Run: `cd plugin && bun test && bun run typecheck`, then `cd server && bun test`
+  - Run: `(cd plugin && bun test && bun run typecheck)`, then `(cd server && bun test)`
   - Expected: PASS everywhere.
 - [ ] **Step 5: Commit** `feat: find_free_space`.
 
@@ -128,7 +128,7 @@ From the [spec](../../specs/2026-11-02-relay-reliability-requirements.md):
   - Expected: FAIL, module not found.
 - [ ] **Step 3: Implement** the store, `hasNotes` and the tool (`add-mcp-tool`).
 - [ ] **Step 4: Run them and see them pass.**
-  - Run: `cd plugin && bun test && bun run typecheck`, then `cd server && bun test`
+  - Run: `(cd plugin && bun test && bun run typecheck)`, then `(cd server && bun test)`
   - Expected: PASS everywhere.
 - [ ] **Step 5: Commit** `feat: file_notes`.
 

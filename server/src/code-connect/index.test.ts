@@ -14,6 +14,7 @@ import {
   pickFigmaFileKey,
   selectMappings,
 } from "./index.js";
+import { isSessionKey } from "../types.js";
 
 let root: string;
 
@@ -406,6 +407,16 @@ describe("codeConnectFilter", () => {
   const marketing = { fileKey: "MktKeyMktKeyMktKeyMkt1", fileName: "MarketingDesignSystem" };
   const web = { fileKey: "WebKeyWebKeyWebKeyWeb1", fileName: "Web" };
 
+  // The same precedence as the bridge's matchFile: the name exactly as displayed first, then
+  // trimmed and case-insensitive; a tie matches nothing.
+  test("a name follows the bridge's precedence: the exact displayed name wins a tie", () => {
+    const exact = { fileKey: "ExactKeyExactKeyExact1", fileName: "Components" };
+    const spaced = { fileKey: "SpaceKeySpaceKeySpace1", fileName: " components " };
+    expect(codeConnectFilter("Components", [exact, spaced])).toEqual({ key: exact.fileKey });
+    expect(codeConnectFilter(" components ", [exact, spaced])).toEqual({ key: spaced.fileKey });
+    expect(codeConnectFilter("COMPONENTS", [exact, spaced])).toEqual({ unmatched: true });
+  });
+
   test("a unique connected name resolves before the key-shape guess", () => {
     expect(codeConnectFilter("MarketingDesignSystem", [marketing, web])).toEqual({
       key: marketing.fileKey,
@@ -462,6 +473,77 @@ describe("codeConnectFilter", () => {
     const index = { mappings: [{ fileKey: relay.fileKey }] } as never;
     expect(codeConnectFilter(relay.fileKey, [], index)).toEqual({ unmatched: true });
   });
+
+  // A durable relay- key, or a -w key, the relay saw disconnect is not a session key by shape,
+  // but it is still no Figma key: like a departed session key, it asks for the URL key.
+  test("a recorded departed relay- or -w key asks for the URL key, never scopes by itself", () => {
+    const b = { fileKey: "BbbbbbbbbbbbbbbbbbbbbB", fileName: "B" };
+    for (const gone of ["relay-mhx2k3-ab12cd34", "relay-mhx2k3-ab12cd34-w1a2b"]) {
+      expect(isSessionKey(gone)).toBe(false);
+      expect(codeConnectFilter(gone, [b], undefined, new Set([gone]))).toEqual({
+        goneSession: gone,
+      });
+    }
+  });
+
+  // A session key that is not connected names a file that has gone. It is not a stale key to
+  // forgive: the only open file is someone else's, with its own mappings.
+  // Only a key the relay KNOWS departed (the bridge's own record) is a departed session.
+  test("a known departed session key asks for the URL key, never the only open file", () => {
+    const b = { fileKey: "BbbbbbbbbbbbbbbbbbbbbB", fileName: "B" };
+    const gone = "unsaved-mfx2k8q1-a1b2c3d4";
+    const departed = new Set([gone]);
+    expect(codeConnectFilter(gone, [b], undefined, departed)).toEqual({ goneSession: gone });
+    expect(codeConnectFilter(gone, [], undefined, departed)).toEqual({ goneSession: gone });
+  });
+
+  // Session-shaped but neither open nor a known departure: a closed session, or a file not open.
+  // The relay cannot tell, so it says so, and never falls back to an unrelated open file.
+  test("an unknown session-shaped key is ambiguous, not the only open file", () => {
+    const b = { fileKey: "BbbbbbbbbbbbbbbbbbbbbB", fileName: "B" };
+    const unknown = "unsaved-mfx2k8q1-a1b2c3d4";
+    expect(codeConnectFilter(unknown, [b], undefined, new Set())).toEqual({
+      unknownSession: unknown,
+    });
+    expect(codeConnectFilter(unknown, [b])).toEqual({ unknownSession: unknown });
+  });
+
+  // A recorded departure is the relay's own fact about that key; a different open file that
+  // happens to be displayed under exactly that string must not take its place.
+  test("a recorded departed session key wins over an open file displayed under that name", () => {
+    const gone = "unsaved-mfx2k8q1-a1b2c3d4";
+    const impostor = { fileKey: "IiiiiiiiiiiiiiiiiiiiiI", fileName: gone };
+    expect(codeConnectFilter(gone, [impostor], undefined, new Set([gone]))).toEqual({
+      goneSession: gone,
+    });
+  });
+
+  // The same for a REAL key: file A closed, and B, still open, is displayed under A's key. A's
+  // key scopes the lookup to A's own mappings, never B's.
+  test("a recorded departed real key is scoped to itself, not a same-named open file", () => {
+    const aKey = "AaaaClosedAaaaClosedA1";
+    const b = { fileKey: "BbbbOpenBbbbOpenBbbb1", fileName: aKey };
+    expect(codeConnectFilter(aKey, [b], undefined, new Set([aKey]))).toEqual({ key: aKey });
+  });
+
+  // A real open file whose NAME happens to look like a session key resolves by name, as the
+  // bridge resolves it.
+  test("an open file named like a session key resolves by name", () => {
+    const template = { fileKey: "TtttttttttttttttttttttT", fileName: "unsaved-template-v2" };
+    const other = { fileKey: "OooooooooooooooooooooO", fileName: "Other" };
+    expect(isSessionKey("unsaved-template-v2")).toBe(true);
+    expect(codeConnectFilter("unsaved-template-v2", [template, other])).toEqual({
+      key: template.fileKey,
+    });
+  });
+
+  // Only the relay's own generated format is a session key. A file someone named
+  // "unsaved-draft" is a name, and matches as the bridge matches it.
+  test("a file displayed as 'unsaved-draft' is a name, not a departed session", () => {
+    const draft = { fileKey: "DdddddddddddddddddddddD", fileName: "unsaved-draft" };
+    const other = { fileKey: "OooooooooooooooooooooO", fileName: "Other" };
+    expect(codeConnectFilter("unsaved-draft", [draft, other])).toEqual({ key: draft.fileKey });
+  });
 });
 
 describe("localCodeConnectKey with relay keys", () => {
@@ -471,5 +553,18 @@ describe("localCodeConnectKey with relay keys", () => {
     expect(localCodeConnectKey(undefined, relay)).toBeUndefined();
     expect(localCodeConnectKey("relay-mhx2k3-ab12cd34", relay)).toBeUndefined();
     expect(localCodeConnectKey("ZyXwVuTsRqPoNmLkJiHgFe", relay)).toBe("ZyXwVuTsRqPoNmLkJiHgFe");
+  });
+});
+
+describe("isSessionKey", () => {
+  test("matches the plugin's generated session keys", () => {
+    expect(isSessionKey("unsaved-mfx2k8q1-a1b2c3d4")).toBe(true);
+    expect(isSessionKey("unsaved-mfx2k8q1-a1b")).toBe(true);
+  });
+
+  test("does not match names that merely start with unsaved-", () => {
+    expect(isSessionKey("unsaved-draft")).toBe(false);
+    expect(isSessionKey("unsaved-my-draft")).toBe(false);
+    expect(isSessionKey("Unsaved-MFX2K8Q1-A1B2C3D4")).toBe(false);
   });
 });

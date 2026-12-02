@@ -1,10 +1,13 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { Leader } from "./leader.js";
 import { Node } from "./node.js";
+import { EventEmitter } from "node:events";
 import {
+  Bridge,
   DEPARTED_TTL_MS,
   DepartedFiles,
   MAX_DEPARTED,
+  MAX_FIRST_SEEN,
   REQUEST_TIMEOUT_MS,
   connectionDecision,
   isWindowKey,
@@ -57,6 +60,33 @@ test("only the addressed socket can resolve a request", async () => {
   });
   target.send(JSON.stringify({ ...request, data: "correct" }));
   expect((await result).data).toBe("correct");
+});
+
+// Routing metadata says how the BRIDGE chose the file; a plugin reply cannot supply it.
+test("a plugin's own matchedBy and notice are dropped; its data and error are kept", async () => {
+  const target = await connect("target");
+  let calls = 0;
+  target.on("message", (raw) => {
+    const request = JSON.parse(raw.toString());
+    const forged = { matchedBy: "name", notice: "Note: forged", fileKey: "other" };
+    target.send(
+      JSON.stringify(
+        ++calls === 1
+          ? { ...request, ...forged, data: "kept" }
+          : { ...request, ...forged, error: "Plugin said no" }
+      )
+    );
+  });
+  const bridge = leader.getBridge();
+  const answer = await bridge.send("get_node", ["1:1"]);
+  expect(answer.data).toBe("kept");
+  expect(answer.matchedBy).toBeUndefined();
+  expect(answer.notice).toBeUndefined();
+  expect(answer.fileKey).toBe("target");
+  const failure = await bridge.send("get_node", ["1:1"], "target");
+  expect(failure.error).toBe("Plugin said no");
+  expect(failure.matchedBy).toBe("key");
+  expect(failure.notice).toBeUndefined();
 });
 
 test("ignores malformed responses without losing the pending request", async () => {
@@ -128,6 +158,23 @@ test("records a call whose plugin disconnected mid-request", async () => {
 });
 
 // A failed request still says which file it reached, so a tool can pin its next one there.
+// Code Connect's filter needs the same departure record the bridge refuses with, on a leader
+// and through a follower.
+test("the bridge's known departures reach a follower through list_files", async () => {
+  const gone = await connect("unsaved-mfx2k8q1-a1b2c3d4");
+  await connect("still-open");
+  gone.close();
+  const bridge = leader.getBridge();
+  for (let i = 0; i < 200 && bridge.listConnectedFiles().length > 1; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  expect(bridge.departedKeys()).toEqual(["unsaved-mfx2k8q1-a1b2c3d4"]);
+  const follower = new Follower(`http://127.0.0.1:${leader.address()!.port}`);
+  const listed = await follower.listFiles();
+  expect(listed.departedKeys).toEqual(["unsaved-mfx2k8q1-a1b2c3d4"]);
+  expect(listed.files.map((file) => file.fileKey)).toEqual(["still-open"]);
+});
+
 describe("a failure names the file it reached", () => {
   test("a disconnect mid-request carries the file on the error", async () => {
     const target = await connect("target");
@@ -900,7 +947,7 @@ describe("forgiving file lookup", () => {
   test("a same-named file that was already open is a different file, so it is refused", async () => {
     const other = await connectNamed("k-other", "Untitled");
     answerOnce(other, "wrong file");
-    // Connected strictly later, so the two connection times differ.
+    // Opened before k-first even connected, so long before it left.
     await new Promise((resolve) => setTimeout(resolve, 5));
     const first = await connectNamed("k-first", "Untitled");
     await disconnect(first, "k-first");
@@ -909,6 +956,58 @@ describe("forgiving file lookup", () => {
       .send("get_node", ["1:1"], "k-first")
       .catch((e: Error) => e);
     expect((err as Error).message).toContain('"Untitled" (fileKey: k-first) disconnected');
+  });
+
+  // A relaunch opens after the file it replaces has closed. A same-named file that opened
+  // while A was still open is a second file, whatever the clock says.
+  test("a file that opened while the departed one was still open is not its relaunch", async () => {
+    const a = await connectNamed("k-a", "Untitled", "figma");
+    const b = await connectNamed("k-b", "Untitled", "figma");
+    let received = false;
+    b.on("message", () => {
+      received = true;
+    });
+    await disconnect(a, "k-a");
+    const err = await leader
+      .getBridge()
+      .send("get_node", ["1:1"], "k-a")
+      .catch((e: Error) => e);
+    expect((err as Error).message).toContain('"Untitled" (fileKey: k-a) disconnected');
+    expect(received).toBe(false);
+  });
+
+  // B was open before A left. Reconnecting under its own key does not make B new: it keeps
+  // its first connection's place in the order, so it never becomes A's "relaunch".
+  describe("a file keeps its first connection's place when it reconnects", () => {
+    async function refusedForA(b: WebSocket): Promise<void> {
+      let received = false;
+      b.on("message", () => {
+        received = true;
+      });
+      const err = await leader
+        .getBridge()
+        .send("get_node", ["1:1"], "k-a")
+        .catch((e: Error) => e);
+      expect((err as Error).message).toContain('"Untitled" (fileKey: k-a) disconnected');
+      expect(received).toBe(false);
+    }
+
+    test("after its socket is replaced", async () => {
+      const a = await connectNamed("k-a", "Untitled", "figma");
+      await connectNamed("k-b", "Untitled", "figma");
+      await disconnect(a, "k-a");
+      const again = await connectNamed("k-b", "Untitled", "figma");
+      await refusedForA(again);
+    });
+
+    test("after it disconnects and reconnects", async () => {
+      const a = await connectNamed("k-a", "Untitled", "figma");
+      const b = await connectNamed("k-b", "Untitled", "figma");
+      await disconnect(a, "k-a");
+      await disconnect(b, "k-b");
+      const again = await connectNamed("k-b", "Untitled", "figma");
+      await refusedForA(again);
+    });
   });
 
   test("a reconnect under the same key forgets the disconnect", async () => {
@@ -1069,6 +1168,45 @@ describe("forgiving file lookup", () => {
       expect(received).toBe(false);
     });
 
+    // Exact means "this file, by key". With no key there is nothing to be exact about, and the
+    // sole-file default would be a guess, so it is refused.
+    test("exact with no fileKey is refused, not sent to the only open file", async () => {
+      const only = await connectNamed("only", "Solo File");
+      let received = false;
+      only.on("message", () => {
+        received = true;
+      });
+      const err = await leader
+        .getBridge()
+        .sendWithParams("get_screenshot", ["1:1"], undefined, undefined, undefined, undefined, {
+          exact: true,
+        })
+        .catch((e: Error) => e);
+      expect((err as Error).message).toContain("Exact routing needs a fileKey");
+      expect(received).toBe(false);
+    });
+
+    test("over /rpc, exact with no fileKey is refused the same way", async () => {
+      const only = await connectNamed("only", "Solo File");
+      let received = false;
+      only.on("message", () => {
+        received = true;
+      });
+      const follower = new Follower(`http://127.0.0.1:${leader.address()!.port}`);
+      const err = await follower
+        .sendWithParams("get_node", ["1:1"], undefined, undefined, undefined, { exact: true })
+        .catch((e: Error) => e);
+      expect((err as Error).message).toContain("Exact routing needs a fileKey");
+      expect(received).toBe(false);
+    });
+
+    test("without exact, no fileKey still uses the only open file", async () => {
+      const only = await connectNamed("only", "Solo File");
+      answerOnce(only, 1);
+      const resp = await leader.getBridge().send("get_node", ["1:1"]);
+      expect(resp.fileKey).toBe("only");
+    });
+
     test("over /rpc, the exact flag never reaches the plugin", async () => {
       const only = await connectNamed("only", "Solo File");
       const received = nextRequest(only);
@@ -1101,6 +1239,146 @@ describe("forgiving file lookup", () => {
     expect((err as Error).message).toContain('"Brand Kit" (fileKey: k1)');
     expect((err as Error).message).toContain("list_files");
   });
+});
+
+// Pruning only on connect would leave the cache above its cap after a burst of files closes,
+// since none was eligible while all were connected.
+test(`the first-connection cache returns to ${MAX_FIRST_SEEN} keys once files disconnect`, () => {
+  const bridge = new Bridge();
+  const sockets: EventEmitter[] = [];
+  try {
+    for (let i = 0; i < MAX_FIRST_SEEN + 2; i++) {
+      const ws = Object.assign(new EventEmitter(), {
+        readyState: 1,
+        send() {},
+        ping() {},
+        terminate() {},
+        close() {},
+      });
+      sockets.push(ws);
+      (bridge as any).handleConnection(ws, `k-${i}`, `File ${i}`, "figma", false);
+    }
+    const cache = (bridge as any).firstSeen as Map<string, number>;
+    expect(cache.size).toBe(MAX_FIRST_SEEN + 2);
+    for (const ws of sockets) ws.emit("close");
+    expect(cache.size).toBe(MAX_FIRST_SEEN);
+  } finally {
+    bridge.close();
+  }
+});
+
+// Once a key's first-connection place has been evicted, a reconnect under that key looks new.
+// The relaunch guess can then no longer tell an old file from a relaunch, so it declines.
+test("after eviction, a departed key is not routed to a same-named file by relaunch", async () => {
+  const bridge = new Bridge(undefined, 2);
+  const sent: string[] = [];
+  const open = (fileKey: string, fileName: string) => {
+    const ws = Object.assign(new EventEmitter(), {
+      readyState: 1,
+      ping() {},
+      terminate() {},
+      close() {},
+      send(data: string, cb?: (err?: Error) => void) {
+        sent.push(fileKey);
+        const request = JSON.parse(data);
+        cb?.();
+        ws.emit("message", Buffer.from(JSON.stringify({ ...request, data: "answered" })));
+      },
+    });
+    (bridge as any).handleConnection(ws, fileKey, fileName, "figma", false);
+    return ws;
+  };
+  try {
+    const a = open("k-a", "Untitled");
+    const c = open("k-c", "Untitled"); // open while A is still open: not A's relaunch
+    a.emit("close");
+    c.emit("close");
+    // Two other files push the closed keys' places out of the small cache.
+    open("k-x", "Other X");
+    open("k-y", "Other Y");
+    open("k-c", "Untitled"); // C again, now looking new
+    const err = await bridge.send("get_node", ["1:1"], "k-a").catch((e: Error) => e);
+    expect(err).toBeInstanceOf(Error);
+    expect((err as Error).message).toContain('"Untitled" (fileKey: k-a) disconnected');
+    expect(sent).toEqual([]);
+  } finally {
+    bridge.close();
+  }
+});
+
+// The eviction log is bounded. Records it drops under unrelated churn are unknown, so the
+// earliest dropped one bounds what is uncertain: a candidate first seen after it stays declined.
+for (const cap of [2, 1024]) {
+  test(`after the eviction log rolls over (cap ${cap}), the departed key is still refused`, async () => {
+    const bridge = new Bridge(undefined, cap);
+    const sent: string[] = [];
+    const open = (fileKey: string, fileName: string) => {
+      const ws = Object.assign(new EventEmitter(), {
+        readyState: 1,
+        ping() {},
+        terminate() {},
+        close() {},
+        send(data: string, cb?: (err?: Error) => void) {
+          sent.push(fileKey);
+          const request = JSON.parse(data);
+          cb?.();
+          ws.emit("message", Buffer.from(JSON.stringify({ ...request, data: "answered" })));
+        },
+      });
+      (bridge as any).handleConnection(ws, fileKey, fileName, "figma", false);
+      return ws;
+    };
+    const read = () => bridge.send("get_node", ["1:1"], "k-a").catch((e: Error) => e);
+    try {
+      const a = open("k-a", "Untitled");
+      const c = open("k-c", "Untitled");
+      a.emit("close");
+      c.emit("close");
+      for (let i = 0; i < cap; i++) open(`k-fill-${i}`, `Fill ${i}`);
+      open("k-c", "Untitled"); // C again, looking new
+      expect(await read()).toBeInstanceOf(Error);
+      // Unrelated churn: three files open and close over and over, each time evicted again,
+      // until every earlier record has left the log. Reusing three keys keeps k-a's departure
+      // remembered (the departure memory holds 64 files).
+      for (let i = 0; i < cap * 3 + 4; i++) {
+        open(`k-churn-${i % 3}`, `Churn ${i % 3}`).emit("close");
+      }
+      const err = await read();
+      expect(err).toBeInstanceOf(Error);
+      expect((err as Error).message).toContain('"Untitled" (fileKey: k-a) disconnected');
+      expect(sent).toEqual([]);
+    } finally {
+      bridge.close();
+    }
+  });
+}
+
+test("without eviction, a same-named file that opened after the departure is still a relaunch", async () => {
+  const bridge = new Bridge(undefined, 8);
+  const open = (fileKey: string, fileName: string) => {
+    const ws = Object.assign(new EventEmitter(), {
+      readyState: 1,
+      ping() {},
+      terminate() {},
+      close() {},
+      send(data: string, cb?: (err?: Error) => void) {
+        const request = JSON.parse(data);
+        cb?.();
+        ws.emit("message", Buffer.from(JSON.stringify({ ...request, data: fileKey })));
+      },
+    });
+    (bridge as any).handleConnection(ws, fileKey, fileName, "figma", false);
+    return ws;
+  };
+  try {
+    open("k-a", "Untitled").emit("close");
+    open("k-a2", "Untitled");
+    const resp = await bridge.send("get_node", ["1:1"], "k-a");
+    expect(resp.data).toBe("k-a2");
+    expect(resp.matchedBy).toBe("relaunch");
+  } finally {
+    bridge.close();
+  }
 });
 
 describe("DepartedFiles", () => {
@@ -1162,11 +1440,11 @@ describe("relaunchCandidates", () => {
   });
 
   test("on a timestamp tie, the event order decides", () => {
-    const departed = { ...gone({ at: 20 }), seq: 7 };
-    expect(relaunchCandidates("k-1", departed, [{ ...file("k-2", 20), connectedSeq: 6 }])).toEqual(
+    const departed = { ...gone({ at: 20 }), departSeq: 7 };
+    expect(relaunchCandidates("k-1", departed, [{ ...file("k-2", 20), connectSeq: 6 }])).toEqual(
       []
     );
-    const after = { ...file("k-3", 20), connectedSeq: 8 };
+    const after = { ...file("k-3", 20), connectSeq: 8 };
     expect(relaunchCandidates("k-1", departed, [after])).toEqual([after]);
   });
 
@@ -1464,6 +1742,35 @@ describe("departed files with relay keys", () => {
     answerOnce(only, "read");
     const resp = await leader.getBridge().send("get_node", ["1:1"], "stale-wq7z0");
     expect(resp.data).toBe("read");
+  });
+});
+
+// Names are compared trimmed and in any case on BOTH sides, after an exact match on the name as
+// displayed; two files that still tie are ambiguous and match nothing.
+describe("matchFile name comparison", () => {
+  test("a connected name with stray spaces still matches", () => {
+    const files = [
+      { fileKey: "k1", fileName: "  Brand Kit " },
+      { fileKey: "k2", fileName: "Website" },
+    ];
+    expect(matchFile(files, "brand kit")).toMatchObject({ file: files[0], by: "name" });
+  });
+
+  test("an exact displayed name wins over a trimmed, case-folded tie", () => {
+    const files = [
+      { fileKey: "k1", fileName: "Draft" },
+      { fileKey: "k2", fileName: "draft " },
+    ];
+    expect(matchFile(files, "draft ")).toMatchObject({ file: files[1], by: "name" });
+    expect(matchFile(files, "Draft")).toMatchObject({ file: files[0], by: "name" });
+  });
+
+  test("a trimmed, case-folded tie with no exact match picks nothing", () => {
+    const files = [
+      { fileKey: "k1", fileName: "Draft" },
+      { fileKey: "k2", fileName: "draft " },
+    ];
+    expect(matchFile(files, "DRAFT")).toEqual({});
   });
 });
 

@@ -189,12 +189,50 @@ test("get_design_context and save_screenshots carry the file-lookup notice", asy
   expect(context.isError).toBeUndefined();
   expect(context.content.at(-1)).toEqual({ type: "text", text: notice });
 
+  // save_screenshots never forgives a supplied key, so its notice comes from an omitted one.
   const shots = await local.get("save_screenshots")!({
     items: [{ nodeId: "1:1", outputPath: "a.png" }],
-    fileKey: "stale",
   });
   expect(shots.content.at(-1)).toEqual({ type: "text", text: notice });
   expect(shots.content.filter((block: any) => block.text === notice)).toHaveLength(1);
+});
+
+// save_screenshots writes files from the plugin's answer, so a supplied key is never forgiven:
+// its first export is exact. With no key it still uses the only connected file.
+test("save_screenshots sends its first export exact when a fileKey is given", async () => {
+  const sent: Array<[string | undefined, boolean]> = [];
+  const recording = {
+    async sendWithParams(
+      type: string,
+      _ids?: string[],
+      _params?: Record<string, unknown>,
+      fileKey?: string,
+      options?: { exact?: boolean }
+    ) {
+      sent.push([fileKey, options?.exact === true]);
+      return { type, requestId: "r", fileKey: "solo", fileName: "Solo", data: { exports: [] } };
+    },
+    async listConnectedFiles() {
+      return [{ fileKey: "solo", fileName: "Solo" }];
+    },
+  };
+  const local = new Map<string, (...args: any[]) => Promise<any>>();
+  registerTools(
+    {
+      tool(name: string, ...args: any[]) {
+        local.set(name, args.at(-1));
+      },
+    } as any,
+    recording as any,
+    0
+  );
+  const items = [{ nodeId: "1:1", outputPath: "a.png" }];
+  await local.get("save_screenshots")!({ items, fileKey: "stale" });
+  await local.get("save_screenshots")!({ items });
+  expect(sent).toEqual([
+    ["stale", true],
+    [undefined, false],
+  ]);
 });
 
 // A batch must not mix files: once the first export has resolved the key, every later one
@@ -247,7 +285,68 @@ test("sameFileSender pins the answering plugin session, from an answer or an err
   }
 });
 
-test("save_screenshots over /rpc: only the first export may be forgiven", async () => {
+// An exact save_screenshots RPC names its file by key from the first export on: a missing
+// key A must never export from the only open file B.
+test("an exact save_screenshots over /rpc never exports from another file", async () => {
+  const { Leader } = await import("./leader.js");
+  const { WebSocket } = await import("ws");
+  const { Follower } = await import("./follower.js");
+  const leader = new Leader(0);
+  await leader.start();
+  const port = leader.address()!.port;
+  const b = await new Promise<InstanceType<typeof WebSocket>>((resolve, reject) => {
+    const socket = new WebSocket(`ws://127.0.0.1:${port}/ws?fileKey=k-b&fileName=B`);
+    socket.once("open", () => resolve(socket));
+    socket.once("error", reject);
+  });
+  let received = 0;
+  b.on("message", (raw) => {
+    received += 1;
+    const request = JSON.parse(raw.toString());
+    b.send(JSON.stringify({ ...request, error: "wrong file" }));
+  });
+  try {
+    const resp = await new Follower(`http://127.0.0.1:${port}`).sendWithParams(
+      "save_screenshots",
+      undefined,
+      {
+        items: [
+          { nodeId: "1:1", outputPath: "one.png" },
+          { nodeId: "1:2", outputPath: "two.png" },
+        ],
+      },
+      "k-a",
+      undefined,
+      { exact: true }
+    );
+    expect(received).toBe(0);
+    expect(resp.data).toMatchObject({ failed: 2 });
+    expect(JSON.stringify(resp.data)).toContain("no longer connected");
+  } finally {
+    b.terminate();
+    leader.stop();
+  }
+});
+
+test("sameFileSender can require the first request to be exact too", async () => {
+  const routed: Array<[string | undefined, boolean]> = [];
+  const pinned = sameFileSender(
+    async (type, _ids, _params, fileKey, options) => {
+      routed.push([fileKey, options?.exact === true]);
+      return { type, requestId: "r", data: {}, fileKey: "k-a", fileName: "A", session: "s1" };
+    },
+    "k-a",
+    true
+  );
+  await pinned.sendWithParams("get_screenshot", ["1:1"]);
+  await pinned.sendWithParams("get_screenshot", ["1:2"]);
+  expect(routed).toEqual([
+    ["k-a", true],
+    ["k-a", true],
+  ]);
+});
+
+test("save_screenshots over /rpc: a supplied key is exact; an omitted one uses the only file", async () => {
   const { Leader } = await import("./leader.js");
   const { WebSocket } = await import("ws");
   const { Follower } = await import("./follower.js");
@@ -275,20 +374,21 @@ test("save_screenshots over /rpc: only the first export may be forgiven", async 
     return send(type, ids, params, fileKey, agent, origin, options);
   };
   try {
-    await new Follower(`http://127.0.0.1:${port}`).sendWithParams(
-      "save_screenshots",
-      undefined,
-      {
-        items: [
-          { nodeId: "1:1", outputPath: "first.png" },
-          { nodeId: "1:2", outputPath: "second.png" },
-        ],
-      },
-      "stale"
-    );
-    // The caller's key is forgiven once; the second export names the file that answered.
+    const follower = new Follower(`http://127.0.0.1:${port}`);
+    const items = [
+      { nodeId: "1:1", outputPath: "first.png" },
+      { nodeId: "1:2", outputPath: "second.png" },
+    ];
+    // A supplied key is never forgiven, even on an RPC that does not ask for exact routing:
+    // the exports are written to disk. Nothing reaches the only open file.
+    await follower.sendWithParams("save_screenshots", undefined, { items }, "stale");
+    expect(routed).toEqual([["stale", true]]);
+
+    // With no key the only connected file is used, and the second export names it exactly.
+    routed.length = 0;
+    await follower.sendWithParams("save_screenshots", undefined, { items });
     expect(routed).toEqual([
-      ["stale", false],
+      [undefined, false],
       ["k-b", true],
     ]);
   } finally {

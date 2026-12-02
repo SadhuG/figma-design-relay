@@ -2,7 +2,14 @@ import { getLayoutTree } from "./layout-tree";
 import { CHECKPOINTS_PER_NODE, serializeNode, type SerializeOptions } from "./serializer";
 import { countNodes, progressReporter, type Countable } from "./read-progress";
 import { addLayersToFrame } from "../html-figma/figma";
-import { partialImportWarning, type RetryTally } from "../html-figma/figma/images";
+import {
+  findImportParent,
+  newImportTally,
+  partialImportWarning,
+  placeImportWrapper,
+  type ImportParent,
+  type RetryTally,
+} from "../html-figma/figma/images";
 import { runScript } from "./script-runner";
 import { FontCatalogue, listFonts, runScriptWithFonts } from "./fonts";
 import {
@@ -1757,6 +1764,9 @@ const handleRequest = async (request: ServerRequest): Promise<PluginResponse> =>
         };
       }
       case "import_html_layers": {
+        // The import's deadline and retry budget start now, as the request arrives and before
+        // any await: a slow parent lookup counts against the deadline too.
+        const tally: RetryTally = newImportTally();
         const params = request.params ?? {};
         const root = params.layers as
           { type?: unknown; width?: unknown; height?: unknown } | undefined;
@@ -1766,20 +1776,40 @@ const handleRequest = async (request: ServerRequest): Promise<PluginResponse> =>
           );
         }
 
-        const wrapper = figma.createFrame();
-        wrapper.name =
-          typeof params.name === "string" && params.name.length > 0
-            ? params.name
-            : "imported layers";
-        const rootWidth = typeof root.width === "number" ? root.width : 100;
-        const rootHeight = typeof root.height === "number" ? root.height : 100;
-        wrapper.resize(Math.max(rootWidth, 1), Math.max(rootHeight, 1));
-        wrapper.fills = [];
-        wrapper.clipsContent = true;
-        // Same contract as the create_* tools: when parentId is given the
-        // wrapper is appended into it and x/y are relative to that parent.
-        await appendToParentIfProvided(wrapper, params.parentId);
-        positionNode(wrapper, params.x, params.y);
+        // Same contract as the create_* tools: when parentId is given the wrapper is appended
+        // into it and x/y are relative to that parent. The parent is found first, and the
+        // wrapper is created only if the deadline has not passed meanwhile.
+        const wrapper = await placeImportWrapper(
+          tally,
+          // The node lookup and a page's load are each raced against the deadline, and a page
+          // found late is never loaded (findImportParent).
+          async () =>
+            typeof params.parentId === "string"
+              ? await findImportParent<BaseNode & ChildrenMixin & ImportParent>(
+                  params.parentId,
+                  {
+                    getNodeByIdAsync: (id) => figma.getNodeByIdAsync(id),
+                    supportsChildren: (node: BaseNode) => supportsChildren(node),
+                  },
+                  tally
+                )
+              : undefined,
+          () => {
+            const frame = figma.createFrame();
+            frame.name =
+              typeof params.name === "string" && params.name.length > 0
+                ? params.name
+                : "imported layers";
+            const rootWidth = typeof root.width === "number" ? root.width : 100;
+            const rootHeight = typeof root.height === "number" ? root.height : 100;
+            frame.resize(Math.max(rootWidth, 1), Math.max(rootHeight, 1));
+            frame.fills = [];
+            frame.clipsContent = true;
+            return frame;
+          },
+          // Positioned in the same deadline-checked step that creates and appends it.
+          (frame) => positionNode(frame, params.x, params.y)
+        );
 
         // html-figma catches per-layer render errors internally and keeps
         // going, so a failed layer would otherwise be silent. Count the tree
@@ -1799,7 +1829,7 @@ const handleRequest = async (request: ServerRequest): Promise<PluginResponse> =>
         // html-figma renderer: walks the tree, creates frames/text/rects/SVG
         // vectors, matches installed fonts (including weights carried by the
         // serialization), and resolves image fills.
-        const tally: RetryTally = { imageRetries: 0 };
+        // `tally` carries the import's deadline and its one retry budget (started above).
         await addLayersToFrame(
           [root as never],
           wrapper,

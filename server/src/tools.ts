@@ -46,7 +46,13 @@ import {
   toolInputSchemas,
 } from "./schema.js";
 import { fileOfError, LOOPBACK_HOST } from "./types.js";
-import type { BridgeResponse, ConnectedFile, ListedFile, SendOptions } from "./types.js";
+import type {
+  BridgeResponse,
+  ConnectedFile,
+  FileIdentity,
+  ListedFile,
+  SendOptions,
+} from "./types.js";
 import { Follower } from "./follower.js";
 import { searchAcrossFiles } from "./search/index.js";
 import {
@@ -71,6 +77,7 @@ import {
   mappingsForFile,
   mappingsForTree,
   answeringCodeConnectKey,
+  answeringCodeConnectScope,
   codeConnectFilter,
   type CodeConnectFilter,
   selectMappings,
@@ -202,6 +209,8 @@ export const followUpBlocker = (first: {
  * "Not sent" error saying why, rather than be looked up again. Keeps the first notice.
  * @param send - Sends one request to the bridge, or through a follower.
  * @param fileKey - The key the caller passed, if any.
+ * @param firstExact - The caller asked for exact routing (an exact RPC): the first request is
+ * exact too, so a missing key is refused rather than forgiven onto another file.
  */
 export function sameFileSender(
   send: (
@@ -211,7 +220,8 @@ export function sameFileSender(
     fileKey?: string,
     options?: SendOptions
   ) => Promise<BridgeResponse>,
-  fileKey?: string
+  fileKey?: string,
+  firstExact = false
 ): ScreenshotSender & { readonly notice: string | undefined } {
   let pinned = fileKey;
   let pinnedSession = "";
@@ -241,7 +251,9 @@ export function sameFileSender(
           nodeIds,
           params,
           pinned,
-          first ? {} : exactTo(pinnedSession)
+          // The first is exact only when the caller asked; every later one is pinned to the
+          // answering key and session.
+          first ? (firstExact ? { exact: true } : {}) : exactTo(pinnedSession)
         );
       } catch (err) {
         if (first) {
@@ -723,12 +735,22 @@ export function registerTools(
         let mappings: Record<string, Mapping> = {};
         try {
           const index = await buildCodeConnectIndex(process.cwd());
-          // Keyed by the file that gave the tree, not a connection list read separately.
-          mappings = mappingsForTree(
-            tree,
+          // Keyed by the file that gave the tree, not a connection list read separately. A name
+          // rejected as a key skips the lookup: by id alone it could claim another file's mapping.
+          const scope = answeringCodeConnectScope(
+            answered,
+            fileKey,
             index,
-            answeringCodeConnectKey(answered, fileKey, index, response.fileName, response.matchedBy)
+            response.fileName,
+            response.matchedBy
           );
+          if (scope.rejected) {
+            notes.push(
+              `Code Connect mappings were not looked up: ${JSON.stringify(fileKey)} is this file's name, and the relay knows the file only by a session key. Pass the key from the file's URL as fileKey to match mappings.`
+            );
+          } else {
+            mappings = mappingsForTree(tree, index, scope.key);
+          }
           if (index.errors.length > 0) {
             notes.push(
               `Some Code Connect mappings could not be read, so a component below may be mapped without saying so:\n${index.errors.join("\n")}`
@@ -1369,14 +1391,17 @@ export function registerTools(
 
   server.tool(
     "save_screenshots",
-    "Export screenshots for multiple nodes and save them directly to the local filesystem. Returns metadata only (no base64). When multiple files are connected, specify fileKey.",
+    "Export screenshots for multiple nodes and save them directly to the local filesystem. Returns metadata only (no base64). When multiple files are connected, specify fileKey; because the exports are written to disk, a fileKey that is not connected right now is refused rather than matched to another file.",
     toolInputSchemas.save_screenshots.shape,
     async ({ items, format, scale, clip, fileKey }): Promise<ToolResult> => {
       try {
+        // It writes files from the plugin's answer, so a supplied key is exact from the first
+        // export on; with no key the only connected file is used.
         const sender = sameFileSender(
           (requestType, nodeIds, params, key, options) =>
             node.sendWithParams(requestType, nodeIds, params, key, options),
-          fileKey
+          fileKey,
+          fileKey !== undefined
         );
         const result = await executeSaveScreenshots(sender, items, format, scale, clip);
         return {
@@ -1598,27 +1623,66 @@ export function registerTools(
           files.length > 0
             ? `Connected files: ${files.map((f) => `"${f.fileName}" (fileKey: ${f.fileKey})`).join(", ")}.`
             : "No files are connected.";
+        // A filter that scopes nothing answers in the same JSON envelope callers parse (empty
+        // mappings, plus why in `filter`), with the guidance as a second, plain block. It never
+        // widens to every mapping.
+        const scopesNothing = (
+          filterStatus: {
+            status: "no-match" | "needs-url-key" | "unknown-session";
+            file?: ConnectedFile;
+          },
+          guidance: string
+        ): ToolResult => ({
+          content: [
+            textBlock(
+              JSON.stringify(
+                {
+                  mappings: [],
+                  // The same fields a lookup of this form answers: with nodeIds, `unmapped` too.
+                  ...(nodeIds?.length ? { unmapped: [] } : {}),
+                  filter: { ...filterStatus, requested: fileKey },
+                  filesScanned: index.filesScanned,
+                  errors: index.errors,
+                },
+                null,
+                2
+              )
+            ),
+            textBlock(guidance),
+          ],
+        });
         if (filter.unmatched) {
-          return {
-            content: [
-              textBlock(
-                `No file matches ${JSON.stringify(fileKey)}, so no mappings were looked up: it is not a key the workspace's mappings use, a connected file's key or name, or a Figma file key. ${open} Pass a key from list_files, the key from the file's URL, or leave fileKey out to list every mapping.`
-              ),
-            ],
-          };
+          return scopesNothing(
+            { status: "no-match" },
+            `No file matches ${JSON.stringify(fileKey)}, so no mappings were looked up: it is not a key the workspace's mappings use, a connected file's key or name, or a Figma file key. ${open} Pass a key from list_files, the key from the file's URL, or leave fileKey out to list every mapping.`
+          );
         }
         // A relay-made key (`relay-…`, `…-w…`, `unsaved-…`) names a relay connection, not a
         // Figma file, so it cannot scope the lookup; reading it as "no filter" would list every
         // file's mappings.
         if (filter.session) {
           const file = `"${filter.session.fileName}" (fileKey: ${filter.session.fileKey})`;
-          return {
-            content: [
-              textBlock(
-                `${JSON.stringify(fileKey)} reaches ${file}, which the relay knows only by a session key, not a Figma file key, so no mappings were looked up. Pass the key from the file's URL (the part after /design/, from Share → Copy link) to scope the lookup, or leave fileKey out to list every mapping. ${open}`
-              ),
-            ],
-          };
+          return scopesNothing(
+            {
+              status: "needs-url-key",
+              file: { fileKey: filter.session.fileKey, fileName: filter.session.fileName },
+            },
+            `${JSON.stringify(fileKey)} reaches ${file}, which the relay knows only by a session key, not a Figma file key, so no mappings were looked up. Pass the key from the file's URL (the part after /design/, from Share → Copy link) to scope the lookup, or leave fileKey out to list every mapping. ${open}`
+          );
+        }
+        if (filter.goneSession) {
+          return scopesNothing(
+            { status: "needs-url-key" },
+            `${JSON.stringify(fileKey)} is the relay's key (a session, relay- or -w key) for a file that is no longer connected, and such a key is not a Figma file key, so no mappings were looked up. Pass the key from the file's URL (the part after /design/, from Share → Copy link), or leave fileKey out to list every mapping. ${open}`
+          );
+        }
+        // Session-shaped, but not open and not a departure the relay knows of: it cannot tell a
+        // closed session from a file that is not open, so it says so and guesses nothing.
+        if (filter.unknownSession) {
+          return scopesNothing(
+            { status: "unknown-session" },
+            `${JSON.stringify(fileKey)} looks like a relay session key, but no open file has that key or name and the relay has no record of it closing: it may be a session that has closed, or a file that is not open. No mappings were looked up. Pass the key from the file's URL (the part after /design/), or check list_files for the file's current key. ${open}`
+          );
         }
         const key = filter.key;
         const result = nodeIds?.length
@@ -1662,31 +1726,42 @@ export function registerTools(
             node.sendWithParams(requestType, ids, params, key, options),
           fileKey
         );
+        // The mapping scope comes from the FIRST request, answer or error, and holds for the
+        // whole batch. Later requests go exactly to that file, so they report `matchedBy: key`,
+        // and the file may have been renamed by then: re-deriving the scope from them could turn
+        // a rejected name into a lookup by node id alone.
+        let scope: ReturnType<typeof answeringCodeConnectScope> | undefined;
+        const decideScope = (file: Partial<FileIdentity> | undefined): void => {
+          scope ??= answeringCodeConnectScope(
+            file?.fileKey,
+            fileKey,
+            index,
+            file?.fileName,
+            file?.matchedBy
+          );
+        };
         const results: Array<Record<string, unknown>> = [];
+        let answeredNodes = 0;
         for (const id of nodeIds) {
           let response: BridgeResponse;
           try {
             response = await sender.sendWithParams("get_context_for_code_connect", [id]);
           } catch (err) {
+            decideScope(fileOfError(err));
             results.push({ nodeId: id, error: err instanceof Error ? err.message : String(err) });
             continue;
           }
+          decideScope(response);
           if (response.error) {
             results.push({ nodeId: id, error: response.error });
             continue;
           }
+          answeredNodes += 1;
           const component = response.data as { id: string; name?: string };
           const name = component.name ?? "";
-          const existing = index.lookup(
-            component.id,
-            answeringCodeConnectKey(
-              response.fileKey,
-              fileKey,
-              index,
-              response.fileName,
-              response.matchedBy
-            )
-          );
+          // A name rejected as a key skips the lookup: by id alone it could claim another
+          // file's mapping.
+          const existing = scope?.rejected ? undefined : index.lookup(component.id, scope?.key);
           results.push(
             existing
               ? { nodeId: id, target: component.id, name, mappedTo: existing }
@@ -1712,6 +1787,8 @@ export function registerTools(
             ],
             sender.notice
           ),
+          // Every node failed: an error, still with each node's reason. Partial success is not.
+          ...(answeredNodes === 0 && nodeIds.length > 0 ? { isError: true } : {}),
         };
       } catch (err) {
         return {
@@ -1823,14 +1900,22 @@ async function resolveCodeConnectFilter(
   index: Pick<CodeConnectIndex, "mappings">
 ): Promise<{ filter: CodeConnectFilter; files: ConnectedFile[] }> {
   let files: ConnectedFile[] = [];
+  // The bridge's own departure record: the same one it refuses a departed key with.
+  let departed: string[] = [];
   try {
-    files =
-      node.listConnectedFiles() ??
-      (await new Follower(`http://${LOOPBACK_HOST}:${port}`).listConnectedFiles());
+    const local = node.listConnectedFiles();
+    if (local) {
+      files = local;
+      departed = node.departedKeys() ?? [];
+    } else {
+      const listed = await new Follower(`http://${LOOPBACK_HOST}:${port}`).listFiles();
+      files = listed.files;
+      departed = listed.departedKeys ?? [];
+    }
   } catch {
     // No connection list: the filter can still match the index or a key's shape.
   }
-  return { filter: codeConnectFilter(fileKey, files, index), files };
+  return { filter: codeConnectFilter(fileKey, files, index, new Set(departed)), files };
 }
 
 /**

@@ -32,12 +32,18 @@ afterEach(async () => {
 type Answer = (type: string, nodeIds?: string[]) => Omit<BridgeResponse, "requestId" | "type">;
 
 /** A registered tool handler, over a fake node whose plugin answers from file `answeredBy`. */
-function tool(name: string, connected: ConnectedFile[], answer: Answer = () => ({})) {
+function tool(
+  name: string,
+  connected: ConnectedFile[],
+  answer: Answer = () => ({}),
+  departed: string[] = []
+) {
   const handlers = new Map<string, (...args: any[]) => Promise<any>>();
   registerTools(
     { tool: (tool: string, ...args: any[]) => handlers.set(tool, args.at(-1)) } as any,
     {
       listConnectedFiles: () => connected,
+      departedKeys: () => departed,
       sendWithParams: async (
         type: string,
         nodeIds?: string[],
@@ -159,6 +165,110 @@ describe("get_code_connect_map with a filter that matches no file", () => {
     }
   });
 
+  test("a known departed session key never lists the only open file's mappings", async () => {
+    const result = await tool(
+      "get_code_connect_map",
+      [{ fileKey: KEY_B, fileName: "App" }],
+      undefined,
+      ["unsaved-mfx2k8q1-a1b2c3d4"]
+    )({ fileKey: "unsaved-mfx2k8q1-a1b2c3d4" });
+    expect(text(result)).not.toContain("AppButton");
+    expect(text(result)).toContain("key from the file's URL");
+  });
+
+  test("an unknown session-shaped key says it may be closed or not open, and lists nothing", async () => {
+    const result = await tool("get_code_connect_map", [{ fileKey: KEY_B, fileName: "App" }])({
+      fileKey: "unsaved-mfx2k8q1-a1b2c3d4",
+    });
+    expect(text(result)).not.toContain("AppButton");
+    expect(text(result)).toContain("may be a session that has closed, or a file that is not open");
+    expect(text(result)).toContain("list_files");
+  });
+
+  // File A (no mappings) closed; B, still open with mappings, is displayed under A's real key.
+  // A's key must never bring back B's mappings.
+  for (const nodeIds of [undefined, ["1:2"]]) {
+    test(`a departed real key never returns a same-named open file's mappings (${nodeIds ? "with" : "without"} nodeIds)`, async () => {
+      const aKey = "AaaaClosedAaaaClosedA1";
+      const result = await tool(
+        "get_code_connect_map",
+        [{ fileKey: KEY_B, fileName: aKey }],
+        undefined,
+        [aKey]
+      )({ fileKey: aKey, ...(nodeIds ? { nodeIds } : {}) });
+      expect(text(result)).not.toContain("AppButton");
+      expect(text(result)).not.toContain("WebButton");
+      expect(JSON.parse(result.content[0].text).mappings).toEqual([]);
+    });
+  }
+
+  test("an open file named like a session key is looked up by name", async () => {
+    const result = await tool("get_code_connect_map", [
+      { fileKey: KEY_B, fileName: "unsaved-template-v2" },
+      { fileKey: KEY_A, fileName: "Web" },
+    ])({ nodeIds: ["1:2"], fileKey: "unsaved-template-v2" });
+    expect(text(result)).toContain("AppButton");
+    expect(text(result)).not.toContain("WebButton");
+  });
+
+  // Callers parse the first block as JSON (R-X-01). A filter that scopes nothing keeps that
+  // envelope, says why in a status field, and puts the guidance in a second block.
+  describe("the first block stays JSON when the filter scopes nothing", () => {
+    const draft = { fileKey: "unsaved-1-1", fileName: "Draft" };
+    const cases = [
+      { name: "no file matches", files: connected, fileKey: "nope", status: "no-match" },
+      {
+        name: "a connected session-key file",
+        files: [draft],
+        fileKey: "Draft",
+        status: "needs-url-key",
+        file: draft,
+      },
+      {
+        name: "a known departed session key",
+        files: [{ fileKey: KEY_B, fileName: "App" }],
+        fileKey: "unsaved-mfx2k8q1-a1b2c3d4",
+        status: "needs-url-key",
+        departed: ["unsaved-mfx2k8q1-a1b2c3d4"],
+      },
+      {
+        name: "an unknown session-shaped key",
+        files: [{ fileKey: KEY_B, fileName: "App" }],
+        fileKey: "unsaved-mfx2k8q1-a1b2c3d4",
+        status: "unknown-session",
+      },
+    ];
+    for (const each of cases as Array<(typeof cases)[number] & { departed?: string[] }>) {
+      for (const nodeIds of [undefined, ["1:2"]]) {
+        test(`${each.name}, ${nodeIds ? "with" : "without"} nodeIds`, async () => {
+          const result = await tool(
+            "get_code_connect_map",
+            each.files,
+            undefined,
+            each.departed
+          )({
+            fileKey: each.fileKey,
+            ...(nodeIds ? { nodeIds } : {}),
+          });
+          // The exact shape of a normal answer of that form (R-X-01): with nodeIds a lookup
+          // answers `unmapped` too, so a refusal does as well, empty.
+          expect(JSON.parse(result.content[0].text)).toEqual({
+            mappings: [],
+            ...(nodeIds ? { unmapped: [] } : {}),
+            filter: {
+              status: each.status,
+              requested: each.fileKey,
+              ...(each.file ? { file: each.file } : {}),
+            },
+            filesScanned: 1,
+            errors: [],
+          });
+          expect(result.content[1].text.length).toBeGreaterThan(0);
+        });
+      }
+    }
+  });
+
   test("an omitted filter still lists every mapping", async () => {
     const result = await tool("get_code_connect_map", connected)({});
     expect(text(result)).toContain("WebButton");
@@ -171,6 +281,29 @@ describe("get_code_connect_map with a filter that matches no file", () => {
     ])({ nodeIds: ["1:2"], fileKey: "MarketingDesignSystem" });
     expect(text(result)).toContain("AppButton");
     expect(text(result)).not.toContain("WebButton");
+  });
+});
+
+describe("get_code_connect_suggestions results", () => {
+  test("is an error when every node failed, keeping each node's reason", async () => {
+    const result = await tool("get_code_connect_suggestions", [], () => ({
+      error: "Component not found",
+      fileKey: KEY_A,
+      fileName: "Web",
+    }))({ nodeIds: ["1:1", "1:2"] });
+    expect(result.isError).toBe(true);
+    expect(text(result)).toContain('"nodeId": "1:1"');
+    expect(text(result)).toContain("Component not found");
+  });
+
+  test("is a success when at least one node answered", async () => {
+    let calls = 0;
+    const result = await tool("get_code_connect_suggestions", [], () =>
+      ++calls === 1
+        ? { error: "Component not found", fileKey: KEY_A, fileName: "Web", session: "s1" }
+        : { data: { id: "1:2", name: "Button" }, fileKey: KEY_A, fileName: "Web", session: "s1" }
+    )({ nodeIds: ["1:1", "1:2"] });
+    expect(result.isError).toBeUndefined();
   });
 });
 
@@ -210,6 +343,82 @@ describe("plugin-backed Code Connect keys come from the file that answered", () 
       matchedBy: "name",
     }))({ nodeId: "1:2", fileKey: "App" });
     expect(text(result)).not.toContain("NamedButton");
+  });
+
+  // With ONE mapping for the id, a lookup with no key would find it by id alone. A rejected
+  // name must skip the lookup, not fall back to an unscoped one.
+  describe("a name rejected as a key skips the lookup, even with one mapping for the id", () => {
+    beforeEach(async () => {
+      await writeFile(
+        path.join(workspace, "Only.figma.tsx"),
+        'figma.connect(OnlyButton, "https://figma.com/design/App/DS?node-id=5-5");'
+      );
+    });
+    const byName: Answer = (type, nodeIds) => ({
+      data:
+        type === "get_design_context"
+          ? { context: [{ id: "5:5", name: "Button", type: "COMPONENT" }] }
+          : type === "get_screenshot"
+            ? { exports: [] }
+            : { id: nodeIds?.[0] ?? "5:5", name: "Button" },
+      fileKey: "unsaved-1-1",
+      fileName: "App",
+      session: "s1",
+      matchedBy: "name",
+    });
+
+    test("get_design_context", async () => {
+      const result = await tool(
+        "get_design_context",
+        [],
+        byName
+      )({ nodeId: "5:5", fileKey: "App" });
+      expect(text(result)).not.toContain("OnlyButton");
+    });
+
+    // The first answer found the file by name. A later one goes exactly to that key, so it says
+    // "key", and by then the file reports another name. The scope must not be re-derived.
+    test("get_code_connect_suggestions keeps the first answer's scope for the batch", async () => {
+      let calls = 0;
+      const result = await tool("get_code_connect_suggestions", [], (type, nodeIds) =>
+        ++calls === 1
+          ? byName(type, nodeIds)
+          : { ...byName(type, nodeIds), fileName: "Renamed", matchedBy: "key" }
+      )({ nodeIds: ["5:5", "5:5"], fileKey: "App" });
+      expect(calls).toBe(2);
+      expect(text(result)).not.toContain("OnlyButton");
+    });
+
+    test("get_code_connect_suggestions takes its scope from a first answer that failed", async () => {
+      let calls = 0;
+      const result = await tool("get_code_connect_suggestions", [], (type, nodeIds) =>
+        ++calls === 1
+          ? { ...byName(type, nodeIds), data: undefined, error: "Component not found" }
+          : { ...byName(type, nodeIds), fileName: "Renamed", matchedBy: "key" }
+      )({ nodeIds: ["9:9", "5:5"], fileKey: "App" });
+      expect(text(result)).not.toContain("OnlyButton");
+    });
+
+    test("get_code_connect_suggestions", async () => {
+      const result = await tool(
+        "get_code_connect_suggestions",
+        [],
+        byName
+      )({
+        nodeIds: ["5:5"],
+        fileKey: "App",
+      });
+      expect(text(result)).not.toContain("OnlyButton");
+    });
+
+    test("with no key at all, the single mapping is still found by id", async () => {
+      const unnamed: Answer = (type, ids) => ({
+        ...byName(type, ids),
+        matchedBy: undefined,
+      });
+      const result = await tool("get_design_context", [], unnamed)({ nodeId: "5:5" });
+      expect(text(result)).toContain("OnlyButton");
+    });
   });
 
   test("get_design_context on an unsaved file uses the caller's real key", async () => {
