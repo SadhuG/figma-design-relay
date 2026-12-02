@@ -75,9 +75,16 @@ daily friction.
   does not name it, they are not sent, and the reply says why. `add_code_connect_map` writes
   only an answer that names its file and session, from exactly the `fileKey` given.
 - A second window's `…-w…` key is never rerouted to another file, even after a relay restart.
-- An image over 40 million pixels is refused from its header before anything decodes it;
-  `get_design_context` then keeps its tree and notes the screenshot was too large to shrink.
-- `check_layout` on a selected frame reports what a clipping frame above the selection cuts.
+- An image over 40 million pixels, or over 32,767 px on a side, is refused from its header
+  before anything decodes it; `get_design_context` then keeps its tree and notes the screenshot
+  was too large to shrink. A very tall frame's tiles are planned within 32,767 px.
+- `check_layout` on a selected frame reports what a clipping frame above the selection cuts,
+  and no longer calls a selected spacer in an auto-layout frame empty.
+- A follow-up request pinned to a plugin session is never answered by an older relay leader
+  that ignores the pin, and every pinned answer is checked before use.
+- Code Connect never forgives an unknown `relay-…` or `…-w…` key onto the only open file, and
+  `get_design_context` maps its tree by the answering file's key even behind an older relay.
+- A window re-keyed twice keeps one `-w…` suffix.
 
 ## [0.12.0] - 2026-11-20
 

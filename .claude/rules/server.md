@@ -85,7 +85,9 @@ Adding a tool? Use the `add-mcp-tool` skill — it is a checklist across both pa
   sets `matchedBy`, the notice and the session, never the plugin. Text matched as a `name` is
   never a Figma file key. `list_files` over `/rpc` carries `departedKeys` beside `data`, so Code
   Connect can tell a departed key (an `unsaved-` session key by `SESSION_KEY_PATTERN`, or a
-  `relay-…`/`-w…` key, asks for the URL key; a real key scopes to itself) from an unknown one.
+  `relay-…`/`-w…` key, asks for the URL key; a real key scopes to itself) from an unknown one;
+  an unknown relay-made key (`isRelayMadeKey` in `src/types.ts`) is `unknownSession`, never the
+  only open file. A durable `relay-…` key is not a session key.
   **Only a tool's first request may be
   forgiven.** Every later one goes to the answering key with `{ exact: true }` (`SendOptions`;
   `exact` rides beside the params on `/rpc`, never to the plugin), which refuses before any
@@ -95,16 +97,23 @@ Adding a tool? Use the `add-mcp-tool` skill — it is a checklist across both pa
   error replies), so a failed first request still pins. Answers and errors also carry the
   answering connection's plugin `session`, and a follow-up pins it (`exactTo(session)`; `session`
   rides beside the params on `/rpc` like `exact`): a key that passed to another session since
-  (the original closed, a copy holding the same id connected) is refused. **A follow-up needs
-  both the key and the session** (`followUpBlocker`): if the first answer lacks either (a 0.11
-  leader names no file, a 0.12 one no session), the rest are not sent ("Not sent: …"), and
-  `get_design_context` returns the tree without its screenshot or assets. Search's fan-out
+  (the original closed, a copy holding the same id connected) is refused. A follower sends a
+  pinned request to `PINNED_RPC_PATH` (`/rpc/pinned`, exact + session only), never `/rpc`: an
+  older leader elected mid-batch has no such route (404) and would ignore `session` on `/rpc`.
+  Every pinned answer is also checked for its key and session before use (`pinMismatch`: in the
+  follower, `sameFileSender` and search's fan-out). **A follow-up needs both the key and the
+  session** (`followUpBlocker`): if the first answer lacks either (a 0.11 leader names no file,
+  a 0.12 one no session), the rest are not sent ("Not sent: …"), and `get_design_context`
+  returns the tree without its screenshot or assets (its Code Connect mapping still uses the
+  answer's key). Search's fan-out
   dispatches against the internal listing (`listConnectedFiles(true)`, `list_files` with
   `sessions: true` on `/rpc`; `list_files` the tool never shows sessions), each file exact to its
   listed session; one listed without a session is skipped. `add_code_connect_map` writes only an
   answer that names its key and session and, for a given `fileKey`, `matchedBy: "key"` on that
-  same key (`unconfirmedAnswer`). A second window's generated key (`isWindowKey`: a relay id or
-  Figma key, `-w`, four base36 characters) is exact-only even with no departure record. Never
+  same key (`unconfirmedAnswer`). A second window's generated key (`isWindowKey`,
+  `WINDOW_KEY_PATTERN` in `src/types.ts`: a relay id or Figma key, then one or more `-w` plus
+  four base36 characters, since an older plugin piled them on repeated re-keys) is exact-only
+  even with no departure record. Never
   re-resolve a key client-side with `matchFile` before sending: only the bridge knows which keys
   departed.
 - **An image is checked against the decode limit from its header before any decode**
