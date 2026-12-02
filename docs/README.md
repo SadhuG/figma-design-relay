@@ -8,6 +8,7 @@
 
 ## Guides
 
+- [`agent-guide.md`](guides/agent-guide.md) — tips for agents working through the relay, by task: layouts, text and fonts, images, screenshots, HTML import, plans. Each is marked still needed or fixed.
 - [`run-script.md`](guides/run-script.md) — `run_script`, the Plugin API escape hatch: contract, limits, why it is not atomic.
 - [`design-context.md`](guides/design-context.md) — `get_design_context`: reference code, tokens, exported assets and the screenshot.
 - [`code-connect.md`](guides/code-connect.md) — local Code Connect: reading, suggesting and writing `*.figma.tsx` mappings.

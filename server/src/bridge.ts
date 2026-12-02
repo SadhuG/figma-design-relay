@@ -1,10 +1,35 @@
 import { WebSocketServer, WebSocket } from "ws";
 import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
-import { EDITOR_TYPES } from "./types.js";
+import { BLANK_FILE_KEY, EDITOR_TYPES, isBlankFileKey, withFile } from "./types.js";
 import { ActivityLog } from "./activity.js";
+import { isReadRequest } from "./reads.js";
 import type { CallOrigin } from "./activity.js";
-import type { BridgeRequest, BridgeResponse, ConnectedFile, EditorType } from "./types.js";
+import type {
+  BridgeRequest,
+  BridgeResponse,
+  ConnectedFile,
+  EditorType,
+  MatchedBy,
+  SendOptions,
+} from "./types.js";
+
+/** How long a request may wait for the plugin before the relay stops waiting. */
+export const REQUEST_TIMEOUT_MS = 180_000;
+
+/**
+ * The error for a request the relay stopped waiting on. The plugin is not told, so the work may
+ * still finish: say so, to keep agents from re-running a script and duplicating its output.
+ */
+export function timeoutMessage(requestType: string, requestId: string): string {
+  const id = requestType === "run_script" ? ` Request id: ${requestId}.` : "";
+  return (
+    "Request timed out (3 minutes). Figma may still be running it, and its edits may continue " +
+    "to appear. Do not re-run the same call blindly: inspect the result first (the ids you " +
+    "planned to create, or the page) before retrying." +
+    id
+  );
+}
 
 interface PendingRequest {
   resolve: (resp: BridgeResponse) => void;
@@ -18,11 +43,94 @@ interface ConnectionEntry {
   fileKey: string;
   fileName: string;
   editorType?: EditorType;
+  pluginVersion?: string;
+  build?: string;
   isAlive: boolean;
   /** Dialled with `relayStatus=1`: the plugin understands `relay-status` frames. */
   wantsStatus: boolean;
   connectedAt: number;
+  /** Its place in the bridge's event order (see `Bridge.events`). */
+  connectSeq: number;
   lastCallAt?: number;
+}
+
+const MAX_LABEL_LENGTH = 64;
+
+const LABEL_PATTERN = new RegExp(String.raw`^[\w.:+-]{1,${MAX_LABEL_LENGTH}}$`);
+
+/** A version or build label from the socket URL: untrusted, so anything but a plain token is dropped. */
+function cleanLabel(value: string | undefined): string | undefined {
+  return value !== undefined && LABEL_PATTERN.test(value) ? value : undefined;
+}
+
+/** How many disconnected files the bridge remembers, and for how long. */
+export const MAX_DEPARTED = 64;
+export const DEPARTED_TTL_MS = 60 * 60 * 1000;
+/** How many file keys' first-connection places the bridge keeps (`Bridge.firstSeen`). */
+export const MAX_FIRST_SEEN = 1024;
+
+/**
+ * Files that disconnected recently, by key, with their names. A tool that makes several
+ * requests (a tree, then its assets, then a screenshot) must not have its later requests
+ * answered by another file after the first one closes; this is how the bridge tells such a
+ * key from one it has never seen.
+ */
+export interface DepartedFile {
+  fileName: string;
+  /** When its connection was opened. */
+  connectedAt: number;
+  /** When it disconnected. */
+  at: number;
+  /** Its editor, when the plugin said; a relaunch must be in the same one. */
+  editorType?: EditorType;
+  /**
+   * Its departure's place in the bridge's event order. Only a connection made after it can be
+   * the file relaunched: one that opened while this file was still open is a second file.
+   */
+  departSeq?: number;
+}
+
+export class DepartedFiles {
+  private files = new Map<string, DepartedFile>();
+
+  constructor(private now: () => number = Date.now) {}
+
+  remember(
+    fileKey: string,
+    fileName: string,
+    connectedAt = 0,
+    editorType?: EditorType,
+    departSeq?: number
+  ): void {
+    this.files.delete(fileKey);
+    this.files.set(fileKey, { fileName, connectedAt, at: this.now(), editorType, departSeq });
+    // A Map iterates in insertion order, so the first key is the oldest.
+    while (this.files.size > MAX_DEPARTED) {
+      this.files.delete(this.files.keys().next().value!);
+    }
+  }
+
+  forget(fileKey: string): void {
+    this.files.delete(fileKey);
+  }
+
+  /** The keys still remembered as departed (within the hour), oldest first. */
+  keys(): string[] {
+    return [...this.files.keys()].filter((key) => this.get(key) !== undefined);
+  }
+
+  get(fileKey: string): DepartedFile | undefined {
+    const file = this.files.get(fileKey);
+    if (file && this.now() - file.at > DEPARTED_TTL_MS) {
+      this.files.delete(fileKey);
+      return undefined;
+    }
+    return file;
+  }
+
+  get size(): number {
+    return this.files.size;
+  }
 }
 
 export class Bridge {
@@ -32,8 +140,39 @@ export class Bridge {
   private counter = 0;
   private pingTimer: ReturnType<typeof setInterval> | null = null;
   private followerCount = 0;
+  private departed = new DepartedFiles();
+  /**
+   * Counts connects and departures in the order the bridge saw them. Clock times can tie or
+   * step backwards; this cannot, so it decides whether a file opened after another closed.
+   */
+  private events = 0;
+  /**
+   * Each file key's FIRST connection's place in that order, kept across socket replacements and
+   * reconnects of the same key: a file open before another left stays older than that departure
+   * however often it reconnects, so only a key first seen afterwards can be a relaunch. Bounded;
+   * the oldest keys not connected now are forgotten first.
+   */
+  private firstSeen = new Map<string, number>();
+  /**
+   * Each eviction from `firstSeen`: the key's first-connection place (`orig`) and when it was
+   * evicted (`at`), in event order. A key evicted then reconnected looks new, so a same-named
+   * file first seen after an eviction of an older key may really be that old file. Bounded:
+   * once records are dropped, nothing is known about them, so `evictionsForgottenFrom` keeps
+   * the EARLIEST dropped `at` (set once, never moved): every candidate first seen after it is
+   * treated as uncertain. Keeping the latest instead would let churn drop a newer record and
+   * clear a candidate an earlier dropped record still made uncertain.
+   */
+  private evictions: Array<{ orig: number; at: number }> = [];
+  private evictionsForgottenFrom = 0;
 
-  constructor(private activity: ActivityLog = new ActivityLog()) {
+  /**
+   * @param activity - The call log the dashboard reads.
+   * @param maxFirstSeen - The first-connection cache's cap; small only in tests.
+   */
+  constructor(
+    private activity: ActivityLog = new ActivityLog(),
+    private maxFirstSeen: number = MAX_FIRST_SEEN
+  ) {
     this.wss = new WebSocketServer({ noServer: true });
     this.wss.on("error", (err) => {
       console.error("WebSocketServer error:", err);
@@ -43,7 +182,7 @@ export class Bridge {
       for (const [fileKey, entry] of this.connections) {
         if (!entry.isAlive) {
           entry.ws.terminate();
-          this.connections.delete(fileKey);
+          this.dropConnection(fileKey, entry.ws);
           console.error(`Plugin dead (no pong): ${entry.fileName} (${fileKey})`);
           continue;
         }
@@ -66,6 +205,8 @@ export class Bridge {
       fileName = "Unknown",
       editorType,
       relayStatus,
+      pluginVersion,
+      build,
     } = Object.fromEntries(url.searchParams);
     const editor = EDITOR_TYPES.find((known) => known === editorType);
 
@@ -76,7 +217,10 @@ export class Bridge {
     }
 
     this.wss.handleUpgrade(request, socket, head, (ws) => {
-      this.handleConnection(ws, fileKey, fileName, editor, relayStatus === "1");
+      this.handleConnection(ws, fileKey, fileName, editor, relayStatus === "1", {
+        pluginVersion: cleanLabel(pluginVersion),
+        build: cleanLabel(build),
+      });
     });
   }
 
@@ -85,21 +229,25 @@ export class Bridge {
     fileKey: string,
     fileName: string,
     editorType: EditorType | undefined,
-    wantsStatus: boolean
+    wantsStatus: boolean,
+    versions: { pluginVersion?: string; build?: string } = {}
   ): void {
     // Replace existing connection for the same file
     const existing = this.connections.get(fileKey);
     if (existing) {
       existing.ws.close();
     }
+    this.departed.forget(fileKey);
     this.connections.set(fileKey, {
       ws,
       fileKey,
       fileName,
       editorType,
+      ...versions,
       isAlive: true,
       wantsStatus,
       connectedAt: Date.now(),
+      connectSeq: this.firstSeenSeq(fileKey),
     });
     console.error(`Plugin connected: ${fileName} (${fileKey})`);
     if (wantsStatus) this.sendStatus(ws);
@@ -133,9 +281,7 @@ export class Bridge {
     });
 
     ws.on("close", () => {
-      const current = this.connections.get(fileKey);
-      if (current?.ws === ws) {
-        this.connections.delete(fileKey);
+      if (this.dropConnection(fileKey, ws)) {
         console.error(`Plugin disconnected: ${fileName} (${fileKey})`);
       }
       this.rejectPendingForSocket(ws, `Plugin disconnected: ${fileName} (${fileKey})`);
@@ -143,12 +289,71 @@ export class Bridge {
 
     ws.on("error", (err) => {
       console.error("WebSocket error:", err.message);
-      const current = this.connections.get(fileKey);
-      if (current?.ws === ws) {
-        this.connections.delete(fileKey);
-      }
+      this.dropConnection(fileKey, ws);
       this.rejectPendingForSocket(ws, `Plugin connection error (${fileName}): ${err.message}`);
     });
+  }
+
+  /** A file key's first connection's place in the event order, recorded on first sight. */
+  private firstSeenSeq(fileKey: string): number {
+    const seen = this.firstSeen.get(fileKey);
+    if (seen !== undefined) return seen;
+    const seq = ++this.events;
+    this.firstSeen.set(fileKey, seq);
+    this.pruneFirstSeen(fileKey);
+    return seq;
+  }
+
+  /**
+   * Brings the first-connection cache back to its cap, forgetting the oldest keys that are not
+   * connected now. Run on connect and on disconnect: while every key is connected none can go,
+   * so a burst that closes must prune too.
+   * @param keep - A key just recorded, kept even before its connection is registered.
+   */
+  private pruneFirstSeen(keep?: string): void {
+    // A Map iterates in insertion order, so the first keys are the oldest.
+    for (const [key, orig] of this.firstSeen) {
+      if (this.firstSeen.size <= this.maxFirstSeen) break;
+      if (this.connections.has(key) || key === keep) continue;
+      this.firstSeen.delete(key);
+      this.evictions.push({ orig, at: ++this.events });
+      if (this.evictions.length > this.maxFirstSeen) {
+        const dropped = this.evictions.shift()!;
+        if (this.evictionsForgottenFrom === 0) this.evictionsForgottenFrom = dropped.at;
+      }
+    }
+  }
+
+  /**
+   * Whether eviction leaves it unknown if a file first seen at `candidateSeq` opened after a
+   * departure at `departSeq`: a key older than the departure was evicted before the candidate
+   * was first seen, so the candidate may be that key reconnecting, not a relaunch.
+   */
+  private orderUncertain(departSeq: number, candidateSeq: number): boolean {
+    if (this.evictionsForgottenFrom > 0 && this.evictionsForgottenFrom < candidateSeq) {
+      return true;
+    }
+    return this.evictions.some((e) => e.orig < departSeq && e.at < candidateSeq);
+  }
+
+  /**
+   * Removes a file's connection when `ws` is still the one serving it, and remembers the file
+   * as disconnected. A socket that a newer connection already replaced changes nothing.
+   * @returns Whether the connection was removed.
+   */
+  private dropConnection(fileKey: string, ws: WebSocket): boolean {
+    const current = this.connections.get(fileKey);
+    if (current?.ws !== ws) return false;
+    this.connections.delete(fileKey);
+    this.departed.remember(
+      fileKey,
+      current.fileName,
+      current.connectedAt,
+      current.editorType,
+      ++this.events
+    );
+    this.pruneFirstSeen();
+    return true;
   }
 
   private rejectPendingForSocket(ws: WebSocket, reason: string): void {
@@ -163,22 +368,110 @@ export class Bridge {
 
   /**
    * Resolve which connection to use.
-   * - If fileKey is provided, use that specific connection.
-   * - If only one file is connected and no fileKey given, use it (backward compat).
-   * - If multiple files connected and no fileKey, throw with a helpful message.
+   * - A known fileKey selects that connection.
+   * - With `exact`, any other key is refused: a tool's follow-up requests name the file that
+   *   answered its first one, and must never reach a different file.
+   * - Any other key is forgiven only for a read (`isReadRequest`): a request that changes the
+   *   file or the editor is refused, listing the connected files.
+   * - For a read, the key of a file that disconnected selects the one file with its name and
+   *   editor that connected since (assumed to be it, relaunched); no single such file refuses.
+   * - For a read, any other unknown fileKey falls back to the only connected file, or to the
+   *   one file whose name matches (see matchFile); the notice says which file was used.
+   * - With no fileKey, one connected file is used; several throw with a helpful message.
    */
-  private resolveConnection(fileKey?: string): ConnectionEntry {
+  private resolveConnection(
+    requestType: string,
+    fileKey?: string,
+    options: SendOptions = {}
+  ): { entry: ConnectionEntry; notice?: string; matchedBy?: MatchedBy } {
+    // Present but blank names no file; read as omitted it would reach the only open file.
+    if (isBlankFileKey(fileKey)) throw new Error(BLANK_FILE_KEY);
+    // Exact means "this file, by key": with no key, the sole-file default would be a guess.
+    if (options.exact && !fileKey) {
+      throw new Error(
+        "Exact routing needs a fileKey, and none was given, so this request was not sent to a guessed file. Call the tool again; pass a fileKey from list_files if several files are open."
+      );
+    }
     if (fileKey) {
-      const entry = this.connections.get(fileKey);
-      if (!entry) {
-        const available = this.listConnectedFiles();
-        const hint =
-          available.length > 0
-            ? ` Connected files: ${available.map((f) => `"${f.fileName}" (fileKey: ${f.fileKey})`).join(", ")}`
-            : " No files are currently connected.";
-        throw new Error(`No plugin connected for fileKey "${fileKey}".${hint}`);
+      const exact = this.connections.get(fileKey);
+      if (exact) return { entry: exact, matchedBy: "key" };
+      const available = this.listConnectedFiles();
+      const listing = available.map((f) => `"${f.fileName}" (fileKey: ${f.fileKey})`).join(", ");
+      const departed = this.departed.get(fileKey);
+      if (options.exact) {
+        const file = departed
+          ? `${JSON.stringify(departed.fileName)} (fileKey: ${fileKey})`
+          : `The file with fileKey "${fileKey}"`;
+        throw new Error(
+          `${file} is no longer connected, so this request was not sent to another file. Relaunch the relay plugin in that file, then call the tool again. ${
+            available.length > 0
+              ? `Connected files: ${listing}.`
+              : "No files are currently connected."
+          }`
+        );
       }
-      return entry;
+      // Forgiveness is for reads alone. A request that changes the file or the editor (an edit,
+      // the selection, the viewport) is never sent to a file the relay only guessed.
+      if (!isReadRequest(requestType)) {
+        const gone = departed
+          ? `${JSON.stringify(departed.fileName)} (fileKey: ${fileKey}) disconnected. `
+          : "";
+        throw new Error(
+          `${gone}No file is connected with fileKey "${fileKey}" right now, and ${requestType} changes the file or the editor, so the relay will not guess which file you meant (a stale key, a file's name or the only open file are forgiven for reads only). ${
+            available.length > 0
+              ? `Call list_files and pass the exact fileKey of the file to change. Connected files: ${listing}.`
+              : "No files are currently connected. Open the relay plugin in the target file, then pass the exact fileKey from list_files."
+          }`
+        );
+      }
+      if (departed) {
+        // A relaunch connects after the file it replaces has gone, in the same editor; a
+        // same-named file that opened while it was still open (two "Untitled" files), or in
+        // another editor, is a different file. Even a match is only assumed to be the same
+        // file, which is why only reads come this far.
+        const departSeq = departed.departSeq ?? Number.POSITIVE_INFINITY;
+        const relaunched = [...this.connections.values()].filter(
+          (entry) =>
+            entry.fileName === departed.fileName &&
+            entry.editorType === departed.editorType &&
+            entry.connectSeq > departSeq
+        );
+        const name = JSON.stringify(departed.fileName);
+        // After evictions from the first-connection cache, a candidate that looks new may be an
+        // old file reconnecting. Then the order is unknown, and the guess is declined.
+        const uncertain = relaunched.some((entry) =>
+          this.orderUncertain(departSeq, entry.connectSeq)
+        );
+        if (relaunched.length === 1 && !uncertain) {
+          const [entry] = relaunched;
+          return {
+            entry,
+            matchedBy: "relaunch",
+            notice: `Note: ${name} (fileKey: ${fileKey}) disconnected. ${name} (fileKey: ${entry.fileKey}) connected since, in the same editor, and is assumed to be the same file relaunched, so this read used it. Pass fileKey "${entry.fileKey}" next time if it is.`,
+          };
+        }
+        const which =
+          relaunched.length > 1
+            ? ` Several connected files are named ${name}, so the relay cannot tell which one it is; call list_files and pass the right fileKey.`
+            : uncertain
+              ? ` The relay cannot tell whether the connected file named ${name} opened after it left; call list_files and pass the right fileKey.`
+              : "";
+        throw new Error(
+          `${JSON.stringify(departed.fileName)} (fileKey: ${fileKey}) disconnected, so this call was not sent to another file. Relaunch the relay plugin in ${JSON.stringify(departed.fileName)}, then retry.${which} ${
+            available.length > 0
+              ? `Connected files: ${listing}.`
+              : "No files are currently connected."
+          }`
+        );
+      }
+      const { file, notice, by } = matchFile(available, fileKey);
+      const matched = file && this.connections.get(file.fileKey);
+      if (matched) return { entry: matched, notice, matchedBy: by };
+      const hint =
+        available.length > 0
+          ? ` Connected files: ${listing}. Call list_files and pass one of these fileKeys.`
+          : " No files are currently connected. Open the relay plugin in the target file and retry.";
+      throw new Error(`No plugin connected for fileKey "${fileKey}".${hint}`);
     }
 
     if (this.connections.size === 0) {
@@ -186,8 +479,7 @@ export class Bridge {
     }
 
     if (this.connections.size === 1) {
-      const entry = this.connections.values().next().value!;
-      return entry;
+      return { entry: this.connections.values().next().value! };
     }
 
     const files = this.listConnectedFiles();
@@ -226,12 +518,22 @@ export class Bridge {
     }));
   }
 
+  /**
+   * The keys of files the bridge saw disconnect (within the hour): the same record it refuses a
+   * departed key with. Code Connect reads it to tell a closed session from an unknown key.
+   */
+  departedKeys(): string[] {
+    return this.departed.keys();
+  }
+
   /** Return public file identities and editor types, omitting dashboard timing fields. */
   listConnectedFiles(): ConnectedFile[] {
     return [...this.connections.values()].map((entry) => ({
       fileKey: entry.fileKey,
       fileName: entry.fileName,
       ...(entry.editorType ? { editorType: entry.editorType } : {}),
+      ...(entry.pluginVersion ? { pluginVersion: entry.pluginVersion } : {}),
+      ...(entry.build ? { build: entry.build } : {}),
     }));
   }
 
@@ -250,12 +552,15 @@ export class Bridge {
     params?: Record<string, unknown>,
     fileKey?: string,
     agent?: string,
-    origin: CallOrigin = { kind: "local" }
+    origin: CallOrigin = { kind: "local" },
+    options: SendOptions = {}
   ): Promise<BridgeResponse> {
     return new Promise((resolveCall, rejectCall) => {
       let entry: ConnectionEntry;
+      let notice: string | undefined;
+      let matchedBy: MatchedBy | undefined;
       try {
-        entry = this.resolveConnection(fileKey);
+        ({ entry, notice, matchedBy } = this.resolveConnection(requestType, fileKey, options));
       } catch (err) {
         this.activity.start(requestType, origin, null)((err as Error).message);
         rejectCall(err);
@@ -268,13 +573,49 @@ export class Bridge {
         fileKey: entry.fileKey,
         fileName: entry.fileName,
       });
-      const resolve = (resp: BridgeResponse): void => {
-        finish(resp.error);
-        resolveCall(resp);
+      const resolve = (plugin: BridgeResponse): void => {
+        finish(plugin.error);
+        // Named by the bridge, not the plugin: the file this request was actually sent to, and
+        // how the request's fileKey found it.
+        // Routing metadata comes only from the bridge's own decision: a plugin reply's notice or
+        // matchedBy is dropped, never passed on. Its data and error are kept.
+        const {
+          notice: _pluginNotice,
+          matchedBy: _pluginMatchedBy,
+          ...fromPlugin
+        } = plugin as BridgeResponse & Record<string, unknown>;
+        const resp: BridgeResponse = {
+          ...fromPlugin,
+          type: plugin.type,
+          requestId: plugin.requestId,
+          fileKey: entry.fileKey,
+          fileName: entry.fileName,
+          ...(matchedBy ? { matchedBy } : {}),
+        };
+        if (!notice) return resolveCall(resp);
+        // The error text survives the follower hop, so the notice rides in it too.
+        resolveCall({
+          ...resp,
+          notice,
+          ...(resp.error
+            ? {
+                error: `${resp.error}
+
+${notice}`,
+              }
+            : {}),
+        });
       };
+      // A failure after the file was chosen still names it, so a tool can stay on that file.
       const reject = (err: Error): void => {
         finish(err.message);
-        rejectCall(err);
+        const file = { fileKey: entry.fileKey, fileName: entry.fileName, matchedBy };
+        if (!notice) return rejectCall(withFile(err, file));
+        const withNotice = new Error(`${err.message}
+
+${notice}`);
+        withNotice.cause = err;
+        rejectCall(withFile(withNotice, file));
       };
       const conn = entry.ws;
 
@@ -304,8 +645,8 @@ export class Bridge {
 
       const timeout = setTimeout(() => {
         this.pending.delete(requestId);
-        reject(new Error("Request timed out (3 minutes)"));
-      }, 180_000);
+        reject(new Error(timeoutMessage(requestType, requestId)));
+      }, REQUEST_TIMEOUT_MS);
 
       this.pending.set(requestId, { resolve, reject, timeout, ws: conn });
 
@@ -347,4 +688,52 @@ export class Bridge {
     this.connections.clear();
     this.wss.close();
   }
+}
+
+/**
+ * Pick the connected file a call meant when its fileKey is not connected.
+ * An exact key wins silently. Otherwise the only connected file, or the one file whose name
+ * matches (any case), is used with a notice. Two or more candidates pick nothing.
+ */
+/**
+ * The one connected file a name means, by the relay's one precedence (shared with Code
+ * Connect's filter): the name exactly as displayed first; then names compared trimmed and in
+ * any case on both sides. Two files that still tie are `"ambiguous"`; no match is undefined.
+ */
+export function matchFileName(
+  files: readonly ConnectedFile[],
+  requested: string
+): ConnectedFile | "ambiguous" | undefined {
+  const wanted = requested.trim().toLowerCase();
+  if (!wanted) return undefined;
+  const displayed = files.filter((f) => f.fileName === requested);
+  if (displayed.length === 1) return displayed[0];
+  const named = files.filter((f) => f.fileName.trim().toLowerCase() === wanted);
+  if (named.length === 1) return named[0];
+  return named.length > 1 ? "ambiguous" : undefined;
+}
+
+export function matchFile(
+  files: ConnectedFile[],
+  requested: string
+): { file?: ConnectedFile; notice?: string; by?: MatchedBy } {
+  const exact = files.find((f) => f.fileKey === requested);
+  if (exact) return { file: exact, by: "key" };
+  const used = (
+    f: ConnectedFile,
+    why: string,
+    by: MatchedBy
+  ): { file: ConnectedFile; notice: string; by: MatchedBy } => ({
+    file: f,
+    by,
+    notice: `Note: ${JSON.stringify(requested)} is not a connected fileKey, so this call used ${JSON.stringify(f.fileName)} (fileKey: ${f.fileKey}) ${why}. Pass fileKey "${f.fileKey}" next time.`,
+  });
+  // A name match is said as one even with a single file open: the caller's text was a name.
+  const named = matchFileName(files, requested);
+  if (named === "ambiguous") return {};
+  if (named) return used(named, "because its name matches", "name");
+  if (files.length === 1) {
+    return used(files[0], "because it is the only connected file", "only-file");
+  }
+  return {};
 }

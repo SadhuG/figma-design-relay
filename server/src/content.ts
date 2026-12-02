@@ -46,3 +46,24 @@ export const imageBlock = (base64: string, format: ExportFormat): ContentBlock |
   if (!mimeType || base64 === "") return null;
   return { type: "image", data: base64, mimeType };
 };
+
+/** Append the file-lookup notice, when the relay used a different file than the key named. */
+export const appendNotice = (content: ContentBlock[], notice?: string): ContentBlock[] =>
+  notice ? [...content, textBlock(notice)] : content;
+
+/** Remembers the first notice among several calls to one tool, for `appendNotice`. */
+export const noticeCollector = (): {
+  note: <T extends { notice?: string }>(resp: T) => T;
+  readonly notice: string | undefined;
+} => {
+  let first: string | undefined;
+  return {
+    note: (resp) => {
+      first ??= resp.notice;
+      return resp;
+    },
+    get notice() {
+      return first;
+    },
+  };
+};

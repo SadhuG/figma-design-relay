@@ -82,8 +82,38 @@ An id that is mapped in more than one Figma file cannot be resolved without a
 real key, but it is not unmapped either. Such ids are listed under `ambiguous`,
 each with its candidate mappings, and never under `unmapped`. Pass the file key
 from the file's URL to pick one. The field is present only when non-empty.
-Listing every mapping for a `fileKey` works the same way: a session key filters
-nothing out, so it returns all the mappings rather than none.
+
+`fileKey` on `get_code_connect_map` is resolved in this order, with or without
+`nodeIds`: a key your workspace's mappings use, a connected file's exact key, a
+key the relay saw disconnect (a real key then means that file's own mappings, a
+session key asks for the URL key), a connected file's name (exactly as displayed
+first), any other string shaped like a session key, a string shaped like a Figma
+file key, then the only open file. A recorded disconnect comes before names, so
+another open file displayed under that exact string never takes its place, and a
+session-shaped key is never matched to the
+only open file. What you get depends on whether you passed one:
+
+- **No `fileKey`, no `nodeIds`:** every mapping in the workspace is listed.
+- **No `fileKey`, with `nodeIds`:** each id is looked up across every mapping,
+  unless exactly one file is connected and it has a real Figma key: then the
+  lookup is scoped to that file. With one file connected under a session key,
+  the lookup stays across every mapping.
+- **A `fileKey` that reaches a file known only by its session key, or a session
+  key the relay saw disconnect:** nothing is looked up, and the answer asks for
+  the key from the file's URL (the part after `/design/`), since a session key
+  cannot say which mappings are that file's.
+- **A session-shaped `fileKey` that is neither open nor a disconnect the relay
+  knows of** (its record lasts an hour): nothing is looked up, and the answer
+  says it may be a session that has closed or a file that is not open, and to
+  pass the file's URL key or check `list_files`.
+- **A `fileKey` that matches no file at all:** nothing is looked up, and the
+  answer says no file matches and lists the connected files.
+
+In the last three cases the first text block is still the usual JSON, with
+`mappings: []` (and `unmapped: []` when you passed `nodeIds`) and a `filter`
+field saying why: `status` (`needs-url-key`, `unknown-session` or `no-match`), the
+`requested` filter, and the `file` it reached when there was one. The guidance
+follows in a second text block. None of them ever widens to every mapping.
 
 ### `get_context_for_code_connect`
 

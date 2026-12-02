@@ -1,0 +1,216 @@
+# Working through the relay: an agent guide
+
+Tips that cost time the first time round, grouped by the job you are doing. The relay tells you
+the essentials when you connect (`RELAY_INSTRUCTIONS`); this page holds the detail and the
+workarounds. Per-tool contracts live in the other guides, linked where they apply.
+
+Every tip carries a mark:
+
+- **fixed in v0.12.0**: the relay now does the right thing or says what to do. The tip explains
+  the behaviour so you can rely on it.
+- **still needed**: the relay does not cover this yet. The tip gives today's workaround. Each
+  release that changes a tip updates its mark.
+
+## Start of every session
+
+- **Call `list_files` first.** It shows each open file, its editor type (design, FigJam, Slides)
+  and the relay's version and each file's plugin version, with a warning when they differ.
+  _fixed in v0.12.0_
+- **File keys are not stable.** An unsaved file is known by a random `unsaved-…` key that changes
+  when the plugin reconnects, and a key copied from a figma.com link does not match it. Call
+  `list_files` again whenever a key stops working. _still needed_ for keys surviving a restart.
+  _fixed in v0.12.0_ for the common slip, **for reads only**: an unknown `fileKey` is routed to
+  the only open file, or to the one whose name matches, and the reply carries a notice saying so.
+  The key of a file that disconnected in the last hour reads from the one file with the same name
+  and editor that opened since, assumed to be the same file relaunched, and the notice says so.
+  Anything that changes the file or the editor (an edit, `run_script`, `set_selection`,
+  `scroll_and_zoom_into_view`, `add_code_connect_map`) is never sent on a guess: pass a `fileKey`
+  that `list_files` shows right now, or leave `fileKey` out when one file is open. A wrong key is
+  refused with the connected files listed. A call never mixes one file's answers with another's.
+- **Use whichever Figma server is connected this session.** The upstream bridge and this relay
+  expose most of the same tool names, but not all of them: the relay adds tools the upstream
+  server lacks (for example `create_svg`, `import_html_layers` and `search_design_system`
+  across several files), and some tools differ in detail. Check the tool list before you rely
+  on one. _still needed_ (a fact about
+  setup, not a bug)
+- **Write tools do not run in Dev Mode.** See the capability notes in [`layout.md`](layout.md)
+  and [`slides.md`](slides.md) for each editor. _still needed_
+
+## Building layouts
+
+- **Use a dedicated tool when one exists** (`create_frame`, `set_auto_layout`,
+  `set_node_properties`, the placement helpers in [`layout.md`](layout.md)). Reach for
+  `run_script` only for what they cannot do. _fixed in v0.12.0_ (the instructions say so)
+- **Each editing call is one undo step.** A designer can undo a whole call with one Ctrl+Z, so
+  prefer one batched call over many small ones. _fixed in v0.12.0_ This holds while one agent
+  edits at a time. Two agents editing the same file at once can split each other's undo steps
+  until call queueing ships. _still needed_
+- **Scripts are not atomic.** If one throws or times out halfway, its earlier edits stay. Return
+  the ids of everything you create, and clean up by id. See [`run-script.md`](run-script.md).
+  _fixed in v0.12.0_ (documented; no rollback exists in Figma)
+- **Style setters must be async.** Under dynamic-page access the sync setters throw. Use
+  `setFillStyleIdAsync` and the other `…Async` variants. _fixed in v0.12.0_ (the error now ends with a
+  "Next step:" hint)
+- **"object is not extensible"** means that property does not exist on that node type. For
+  example, text nodes have no `paddingTop`: put the text in an auto-layout frame and pad the
+  frame. _fixed in v0.12.0_ (the error says so)
+- **An absolutely positioned child of an auto-layout frame keeps a stale size** if the frame
+  grows later. Resize it after layout has settled. _still needed_
+- **Keep helpers on `globalThis`.** It persists between `run_script` calls, so define a helper
+  prelude (auto-layout frame, text, image-from-node) once and call it from later scripts instead
+  of pasting it each time. Storing the helpers in `figma.root` plugin data so they survive a
+  plugin restart is not shipped (a named, saved helper library is planned as R-SCRIPT-04);
+  until then use this `globalThis` tip, or paste the helpers again after a restart.
+  _still needed_
+- **Do not spend awaits.** Fetch the nodes you need in one batch, then edit them with
+  synchronous code. A loop that awaits once per node can stall behind Figma's re-render and run
+  into the 3-minute limit. _fixed in v0.12.0_ (in the instructions and the `run_script`
+  description)
+
+## Text and fonts
+
+- **Load each font once, up front.** Collect every family and style the script uses, dedupe, and
+  load them with one `Promise.all` before any edit. Never load per segment or per node: a font
+  that is already loaded can still cost a long wait on each `await`, and a text-heavy script
+  times out. _fixed in v0.12.0_ (guidance). A `fonts` option on `run_script` that preloads for
+  you is planned. _still needed_
+- **An unloaded font** produces an error that now says to load it first. _fixed in v0.12.0_
+- **Match weights explicitly.** If you build text from a source that records weights, set the
+  style (for example Medium or Semi Bold) per text node rather than trusting a default.
+  _still needed_
+- **Give single-line text about 6% extra width** when porting from a browser; Figma sets text
+  wider than Chrome. _still needed_
+
+## Images
+
+- **Use `create_image` for any image,** including web URLs. The server downloads the file; the
+  plugin cannot. `figma.createImageAsync(url)` inside `run_script` is blocked by the manifest's
+  `allowedDomains`, and the error now points you to `create_image`. _fixed in v0.12.0_
+- **Local files work.** Pass a local path to `create_image`. Check for 0-byte files first: they
+  fail with "String must contain at least 1 character(s)". _still needed_
+- **Upload each photo once.** Put uploads in an `_assets` frame, then copy the image hash onto
+  other nodes by name from a script (`{ type: 'IMAGE', imageHash, scaleMode: 'FILL' }`). Keep
+  imported photos in that library frame and reuse them rather than importing the same photo
+  again. A per-file cache and a fill-an-existing-node option are planned. _still needed_
+- **Resize large photos before upload.** An "Image is too large" error means over about
+  4096 px on a side; the error now says to resize the image to 4096 px or less on its longest
+  side and call `create_image` again. Downscaling inside the relay is planned, so resize
+  locally for now. _fixed in v0.12.0_ for the message; _still needed_ for auto-resize
+- **"Unable to establish connection to Figma"** during an upload is transient. The relay now
+  retries it. If it still fails, call once more rather than changing the input. _fixed in v0.12.0_
+- **Keep image fills on rectangles,** not on frames, so the artwork can be swapped without
+  touching layout. _still needed_ (habit, not a relay rule)
+- **No gradient scrims over photos** unless the design asks for them: they wash the photo out.
+  Get legibility from layout (text beside or under the image, solid chips). Design preference,
+  not a relay fact, kept here because it shapes how images are placed. _still needed_
+
+## Screenshots
+
+- **A large `get_screenshot` floods the reply.** A big frame at scale 1.5 or more can return
+  millions of characters of base64 inside JSON, which the client truncates or saves to a file.
+  Real image blocks, automatic downscaling and tiling are planned. _still needed_
+- **Today: use `save_screenshots`.** It writes the PNGs to files inside the working directory;
+  read only the file you need. _fixed in v0.12.0_ (the instructions say so)
+- **If you already have the JSON dump,** decode it instead of re-requesting. Parse the saved
+  JSON, take `exports[0].base64`, decode to bytes and write a PNG (PowerShell:
+  `ConvertFrom-Json`, then `[Convert]::FromBase64String`, then `[IO.File]::WriteAllBytes`). Delete
+  the file afterwards. _still needed_
+- **Long frames:** screenshot a shorter frame instead. Clone the tall frame into clipped
+  temporary frames about 2,200 px high, screenshot each, and delete the clones. _still needed_
+- **Contact sheets and resizing** are quicker with ImageMagick (`magick`) than with PowerShell
+  detours; install status is tracked on the machine, not in the relay. _still needed_
+
+## Importing HTML (`import_html_layers`)
+
+The importer is a vendored `html-figma`. Several fidelity problems were seen on an earlier
+build; the plan is to re-test them on the current build and add a preflight that lists
+unsupported CSS. None is fixed in v0.12.0; each item is marked _still needed_ below:
+
+- **Bundle the library yourself.** It ships unbundled ESM with extensionless imports; bundle it
+  (for example with esbuild, `--format=iife --global-name=htmlFigma`) and run `htmlToFigma()` in
+  a browser to produce the JSON. _still needed_
+- **The `source` path is relative to the MCP server's working directory,** the folder the
+  agent session started in. _still needed_
+- **Image fills (data URLs) can arrive as grey solids.** Name each image rectangle
+  `img:<path>`, upload each unique file once with `create_image`, then set the fill from a
+  script by name. _still needed_
+- **Stacking order can invert:** later siblings end up under earlier ones. Sort children by
+  z-index, then by reverse DOM index, before exporting. _still needed_
+- **Font weights collapse to Regular.** Record each text node's computed weight in the browser,
+  match nodes by characters and position afterwards, and set the weight in Figma. _still needed_
+- **SVG `<polygon fill="rgb(...)">` imports with no fill.** Set those vector fills afterwards.
+  Stroke icons are fine once `currentColor` is replaced with a real colour. _still needed_
+- **Not imported:** CSS gradients, `::before` and `::after`, transforms, clip-path. Flatten
+  photo-plus-gradient blocks by screenshotting the element with its text hidden; turn
+  pseudo-elements into real spans; replace rotated squares with SVG diamonds; flatten
+  wrapped paragraphs that mix text and inline spans. _still needed_
+- **Limit and prep:** the JSON is capped at 16 MB. Hide scrollbars and make sticky headers
+  static before exporting. _still needed_
+- **Headless-browser scripts often have no `require` or `fs`.** POST the data to a small local
+  server that writes the file. _still needed_
+- **Often simpler:** skip HTML and build the layout directly with `run_script` and a helper
+  prelude (see _Building layouts_). It avoids every item above. _still needed_
+
+## Variables and plans
+
+- **Some plans allow only one variable mode per collection.** `addMode` fails with
+  "Limited to 1 modes". The error now says so and suggests the workaround. _fixed in v0.12.0_
+  for the message. A check in `whoami` or `list_files` before a script starts is planned.
+  _still needed_
+- **Workaround: a twin collection.** _still needed_ Make a second collection with the same variable names (for
+  example `Roles` and `Roles dark`) aliased to the alternate palette, and bind the alternate
+  design to the twin. If the plan is upgraded, fold the twin into a mode on the original.
+- **Do bulk paint edits as one loop with no awaits.** Load fonts first, then loop. Awaiting
+  inside the loop stalls behind Figma's re-render and times out. _fixed in v0.12.0_ (the
+  instructions and the `run_script` description say so)
+- **Dev Mode cannot be tried by hand on a free plan.** Verify Dev Mode behaviour by unit-testing
+  the editor gate with the editor type passed in. _still needed_ (applies to contributors)
+- **Libraries and permissions:** see [`libraries.md`](libraries.md) for `whoami`,
+  `get_libraries`, plan limits and permission refusals. _fixed in v0.12.0_ (that guide covers
+  them)
+
+## Timeouts and duplicates
+
+- **The relay stops waiting after 3 minutes, but the script may keep running in Figma.** Edits
+  can keep appearing. Do not re-run it straight away: inspect first (`get_node` on the ids you
+  planned to create, or `get_screenshot` of the page), then continue from there. The timeout
+  message now says this. _fixed in v0.12.0_
+- **If a script did run twice,** find duplicates by name or by the ids you returned and delete
+  them with `delete_nodes`. _still needed_ (no change record yet)
+- **Script jobs** (a job id on timeout, `get_job`, cancel, deadline extended by progress) are
+  planned. Until they ship, a script cannot be stopped from outside. _still needed_
+- **Script length is not the cause; awaits and font loads are.** A long script with no awaits
+  in a loop runs fine, and a short one that awaits per node can time out. _fixed in v0.12.0_
+  (the instructions say so)
+
+## Figma in the background
+
+Figma may throttle work when its window is not in front. The timings below are for the same
+60-second script run three ways.
+
+| Figma window          | Time for the same script |
+| --------------------- | ------------------------ |
+| Focused, in front     | 60.079 s                 |
+| Behind another window | 60.028 s                 |
+| Minimised             | 92.540 s (1.54× slower)  |
+
+Minimised is 1.54× slower, over the 25% threshold. Behind another window is fine. So for long
+scripts, ask the user to keep Figma restored, not minimised. _still needed_ (agents get this advice on connect through `RELAY_INSTRUCTIONS`). Measured 2026-11-13; see
+`docs/reference/2026-11-13-relay-quick-wins-live-check.md`, Case 8.
+
+## Dropped notes
+
+Each source note was checked. These parts were left out:
+
+- A note about keeping two Figma servers configured and choosing one per session: a personal
+  setup preference, not a relay tip. Only the portable part (check which tools are connected) is
+  kept under _Start of every session_.
+- A note about a free plan lacking Dev Mode: kept only as the contributor line above; the
+  account detail is dropped as personal.
+- Notes recording a client's logo choice, palette, type pairings and sitemap decisions: project
+  content and design choices, not relay tips.
+- Notes recording rounds of homepage wireframe concepts and which were liked or rejected: project
+  content and taste, not relay tips. The generic lessons (look for duplicates after a timeout,
+  image reuse, helper prelude on `globalThis`) are in the sections above.
+- A note about a hiring-app assignment's scope, stack and visual direction: project context, not
+  a relay tip.

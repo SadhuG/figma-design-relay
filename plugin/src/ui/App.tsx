@@ -19,7 +19,9 @@ import {
   agentDisplayName,
   agentTooltip,
   chipState,
+  buildLabel,
   relayAddress,
+  relaySocketUrl,
   relayPort,
   relayRowText,
   retryDelayMs,
@@ -104,6 +106,8 @@ const RELAY_PORT = relayPort(WS_BASE_URL);
 const VERSION = import.meta.env.VITE_FIGMA_DESIGN_RELAY_VERSION ?? "";
 /** Set only in a dev slot's build; it switches on the Dev app icon and the Dev pill. */
 const DEV_SLOT = import.meta.env.VITE_FIGMA_DESIGN_RELAY_SLOT;
+/** Sent to the relay so list_files can say which build this panel is. */
+const BUILD = buildLabel(DEV_SLOT, RELAY_PORT);
 
 /** The sun is up only while the relay answers; connecting and lost both show it set. */
 function AppIcon({ size, live }: { size: number; live: boolean }) {
@@ -394,7 +398,13 @@ export default function App() {
       }
       forgetRequests();
 
-      const wsUrl = `${WS_BASE_URL}?fileKey=${encodeURIComponent(status.fileKey)}&fileName=${encodeURIComponent(status.fileName)}&editorType=${encodeURIComponent(status.editorType ?? "")}&relayStatus=1`;
+      const wsUrl = relaySocketUrl(WS_BASE_URL, {
+        fileKey: status.fileKey,
+        fileName: status.fileName,
+        editorType: status.editorType,
+        pluginVersion: VERSION,
+        build: BUILD,
+      });
       const ws = new WebSocket(wsUrl);
       socketRef.current = ws;
 

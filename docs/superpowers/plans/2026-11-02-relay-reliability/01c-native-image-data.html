@@ -1,0 +1,1684 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>1c Built-in image and data tools · Figma Design Relay</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link
+      href="https://fonts.googleapis.com/css2?family=M+PLUS+1+Code:wght@400;500&family=Zen+Kaku+Gothic+New:wght@400;500;700&display=swap"
+      rel="stylesheet"
+    />
+    <style>
+      :root {
+        --paper: #f7f4ee;
+        --well: #ede7db;
+        --raised: #fff;
+        --ink: #1a1a1a;
+        --muted: #635c4e;
+        --sun: #bc002d;
+        --set: #7a7364;
+        --line: #dcd4c4;
+        --ok: #446c33;
+        --ui: "Zen Kaku Gothic New", system-ui, sans-serif;
+        --mono: "M PLUS 1 Code", ui-monospace, Consolas, monospace;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html {
+        scroll-behavior: smooth;
+      }
+      body {
+        margin: 0;
+        background: var(--paper);
+        color: var(--ink);
+        font: 400 16px/1.65 var(--ui);
+      }
+      .wrap {
+        max-width: 1240px;
+        margin: 0 auto;
+        padding: 56px 32px 96px;
+        display: grid;
+        grid-template-columns: 230px minmax(0, 1fr);
+        gap: 56px;
+      }
+      nav {
+        position: sticky;
+        top: 28px;
+        align-self: start;
+        font-size: 13px;
+        max-height: calc(100vh - 56px);
+        overflow: auto;
+      }
+      nav b {
+        display: block;
+        font: 500 11px var(--mono);
+        letter-spacing: 0.14em;
+        text-transform: uppercase;
+        color: var(--sun);
+        margin: 18px 0 6px;
+      }
+      nav a {
+        display: flex;
+        gap: 8px;
+        justify-content: space-between;
+        color: var(--muted);
+        text-decoration: none;
+        padding: 5px 0 5px 12px;
+        border-left: 2px solid var(--line);
+      }
+      nav a:hover {
+        color: var(--ink);
+        border-color: var(--ink);
+      }
+      nav a.cur {
+        color: var(--ink);
+        border-color: var(--sun);
+        font-weight: 700;
+      }
+      nav a small {
+        font: 400 11px var(--mono);
+        color: var(--set);
+      }
+      .hero {
+        position: relative;
+        border-bottom: 2px solid var(--ink);
+        padding-bottom: 32px;
+        margin-bottom: 36px;
+      }
+      .sun {
+        position: absolute;
+        right: 0;
+        bottom: -2px;
+        width: 140px;
+        height: 70px;
+        border-radius: 140px 140px 0 0;
+        background: var(--sun);
+      }
+      .sun.half {
+        clip-path: inset(0 50% 0 0);
+      }
+      .sun.todo {
+        background: transparent;
+        box-shadow: inset 0 0 0 2px var(--sun);
+      }
+      .eyebrow {
+        font: 500 12px var(--mono);
+        letter-spacing: 0.14em;
+        text-transform: uppercase;
+        color: var(--sun);
+      }
+      h1 {
+        font-size: 40px;
+        line-height: 1.12;
+        margin: 12px 0;
+        max-width: 720px;
+      }
+      .hero p {
+        color: var(--muted);
+        max-width: 640px;
+        margin: 0 0 12px;
+      }
+      .meta {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        max-width: 700px;
+      }
+      .chip {
+        font: 400 11px var(--mono);
+        border: 1px solid var(--line);
+        padding: 2px 8px;
+        color: var(--muted);
+        background: var(--raised);
+      }
+      .chip.s-done {
+        background: var(--ok);
+        border-color: var(--ok);
+        color: #fff;
+      }
+      .chip.s-prog {
+        background: var(--ink);
+        border-color: var(--ink);
+        color: var(--paper);
+      }
+      h2 {
+        font-size: 24px;
+        margin: 56px 0 14px;
+        padding-top: 12px;
+        border-top: 1px solid var(--line);
+      }
+      h3 {
+        font-size: 18px;
+        margin: 26px 0 8px;
+      }
+      p,
+      li {
+        max-width: 780px;
+      }
+      ul,
+      ol {
+        padding-left: 22px;
+      }
+      li {
+        margin: 4px 0;
+      }
+      code {
+        font: 500 0.84em var(--mono);
+        background: var(--well);
+        padding: 1px 5px;
+        overflow-wrap: anywhere;
+      }
+      pre {
+        background: var(--well);
+        padding: 14px;
+        overflow: auto;
+      }
+      pre code {
+        background: none;
+        padding: 0;
+      }
+      a {
+        color: var(--sun);
+      }
+      a.rq {
+        font: 500 0.8em var(--mono);
+        text-decoration: none;
+        padding: 1px 6px;
+        border-radius: 999px;
+        white-space: nowrap;
+        color: var(--paper);
+        background: var(--ink);
+      }
+      a.rq.p-must {
+        background: var(--sun);
+      }
+      a.rq.p-could {
+        background: transparent;
+        color: var(--set);
+        box-shadow: inset 0 0 0 1px var(--set);
+      }
+      .tablewrap {
+        overflow-x: auto;
+        margin: 12px 0 20px;
+      }
+      table {
+        border-collapse: collapse;
+        width: 100%;
+        font-size: 14px;
+        background: var(--raised);
+      }
+      th {
+        text-align: left;
+        font: 500 11px var(--mono);
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: var(--set);
+        border-bottom: 2px solid var(--ink);
+        padding: 10px 12px;
+      }
+      td {
+        border-bottom: 1px solid var(--line);
+        padding: 9px 12px;
+        vertical-align: top;
+      }
+      aside.note {
+        border-left: 3px solid var(--set);
+        padding: 8px 14px;
+        color: var(--muted);
+        background: var(--well);
+        font-size: 14px;
+      }
+      .foryou {
+        background: var(--raised);
+        border: 1px solid var(--line);
+        border-top: 4px solid var(--sun);
+        padding: 20px 26px;
+        margin: 0 0 8px;
+      }
+      .foryou h2 {
+        border: 0;
+        margin: 0 0 8px;
+        padding: 0;
+        font-size: 20px;
+      }
+      .foryou li {
+        margin: 8px 0;
+      }
+      .task {
+        background: var(--raised);
+        border: 1px solid var(--line);
+        border-left: 5px solid var(--ink);
+        padding: 18px 24px 10px;
+        margin: 18px 0;
+      }
+      .task.complete {
+        border-left-color: var(--ok);
+      }
+      .task header {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: baseline;
+        gap: 10px;
+        margin-bottom: 6px;
+      }
+      .task .tn {
+        font: 500 12px var(--mono);
+        color: var(--sun);
+        letter-spacing: 0.06em;
+      }
+      .task h3 {
+        margin: 0;
+        font-size: 19px;
+        flex: 1 1 300px;
+      }
+      .task .count {
+        font: 400 12px var(--mono);
+        color: var(--set);
+      }
+      h4.lab {
+        font: 500 10px var(--mono);
+        letter-spacing: 0.14em;
+        text-transform: uppercase;
+        color: var(--set);
+        margin: 14px 0 2px;
+      }
+      li.step {
+        list-style: none;
+        display: flex;
+        gap: 10px;
+        margin: 10px 0 10px -22px;
+      }
+      li.step .box {
+        flex: 0 0 14px;
+        height: 14px;
+        margin-top: 5px;
+        border: 1.5px solid var(--ink);
+        background: var(--raised);
+      }
+      li.step.done .box {
+        background: var(--ok);
+        border-color: var(--ok);
+      }
+      li.step.done > div {
+        color: var(--muted);
+      }
+      li.step ul {
+        padding-left: 18px;
+      }
+      li.run,
+      li.expected {
+        list-style: none;
+        margin: 4px 0 4px -18px;
+        display: flex;
+        gap: 10px;
+        font-size: 14px;
+      }
+      li.run .k,
+      li.expected .k {
+        flex: 0 0 72px;
+        font: 500 10px/2.2 var(--mono);
+        letter-spacing: 0.12em;
+        text-transform: uppercase;
+        color: var(--set);
+      }
+      li.expected .k {
+        color: var(--ok);
+      }
+      .viz {
+        background: var(--raised);
+        border: 1px solid var(--line);
+        padding: 20px 22px;
+        margin: 0 0 28px;
+      }
+      .viz h4 {
+        margin: 0 0 2px;
+        font-size: 15px;
+      }
+      .viz .k {
+        font: 400 12px var(--mono);
+        color: var(--set);
+        margin: 0 0 16px;
+      }
+      .lanes {
+        display: grid;
+        grid-template-columns: repeat(6, 1fr);
+        gap: 8px;
+      }
+      .lane {
+        border: 1.5px solid var(--ink);
+        padding: 10px 10px 8px;
+        min-height: 92px;
+        position: relative;
+      }
+      .lane.off {
+        border-color: var(--line);
+        color: var(--set);
+      }
+      .lane b {
+        display: block;
+        font-size: 13px;
+        line-height: 1.25;
+      }
+      .lane .n {
+        font: 500 26px var(--mono);
+        color: var(--sun);
+      }
+      .lane.off .n {
+        color: var(--line);
+      }
+      .lane small {
+        display: block;
+        font: 400 11px var(--mono);
+        color: var(--set);
+      }
+      .lane:not(:last-child)::after {
+        content: "";
+        position: absolute;
+        right: -9px;
+        top: 50%;
+        width: 10px;
+        border-top: 1.5px solid var(--line);
+      }
+      .strip {
+        display: flex;
+        gap: 3px;
+        height: 34px;
+        margin-top: 4px;
+      }
+      .seg {
+        position: relative;
+        background: var(--well);
+        text-decoration: none;
+        color: var(--ink);
+        font: 500 11px/34px var(--mono);
+        text-align: center;
+        min-width: 26px;
+        overflow: hidden;
+      }
+      .seg i {
+        position: absolute;
+        inset: 0 auto 0 0;
+        background: var(--ok);
+        opacity: 0.85;
+      }
+      .seg span {
+        position: relative;
+      }
+      .road {
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        border-top: 2px solid var(--ink);
+      }
+      .rel {
+        padding: 14px 12px 4px 0;
+      }
+      .rel > b {
+        display: block;
+        font-size: 15px;
+      }
+      .rel > small {
+        display: block;
+        font: 400 12px var(--mono);
+        color: var(--set);
+        margin-bottom: 10px;
+      }
+      .card {
+        display: block;
+        text-decoration: none;
+        color: var(--ink);
+        background: var(--paper);
+        border: 1px solid var(--line);
+        border-left: 4px solid var(--ink);
+        padding: 10px 12px;
+        margin: 0 0 8px;
+      }
+      .card:hover {
+        border-color: var(--ink);
+      }
+      .card.s-done {
+        border-left-color: var(--ok);
+      }
+      .card.s-prog {
+        border-left-color: var(--sun);
+      }
+      .card .id {
+        font: 500 11px var(--mono);
+        color: var(--sun);
+      }
+      .card b {
+        display: block;
+        font-size: 14px;
+        line-height: 1.3;
+        margin: 2px 0 6px;
+      }
+      .card .bar {
+        height: 6px;
+        background: var(--well);
+        margin: 6px 0;
+      }
+      .card .bar i {
+        display: block;
+        height: 100%;
+        background: var(--ink);
+      }
+      .card .bar i.fill {
+        background: var(--ok);
+      }
+      .card small {
+        display: block;
+        font: 400 11px/1.5 var(--mono);
+        color: var(--set);
+      }
+      .dots {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px;
+        margin-top: 6px;
+      }
+      .dot {
+        width: 10px;
+        height: 10px;
+        border-radius: 50%;
+        background: var(--ink);
+      }
+      .dot.p-must {
+        background: var(--sun);
+      }
+      .dot.p-could {
+        background: transparent;
+        box-shadow: inset 0 0 0 1.5px var(--set);
+      }
+      .cover {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+      }
+      .cover a {
+        font: 500 10px/1 var(--mono);
+        padding: 7px;
+        border-radius: 999px;
+        text-decoration: none;
+        color: var(--paper);
+        background: var(--ink);
+      }
+      .cover a.p-must {
+        background: var(--sun);
+      }
+      .cover a.p-could {
+        background: transparent;
+        color: var(--set);
+        box-shadow: inset 0 0 0 1px var(--set);
+      }
+      .cover a.miss {
+        background: transparent;
+        color: var(--sun);
+        box-shadow: inset 0 0 0 1.5px var(--sun);
+        outline: 2px dashed var(--sun);
+        outline-offset: 2px;
+      }
+      .legend {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 18px;
+        font: 400 12px var(--mono);
+        color: var(--set);
+        padding-top: 12px;
+        margin-top: 14px;
+        border-top: 1px solid var(--line);
+      }
+      .legend i {
+        display: inline-block;
+        width: 10px;
+        height: 10px;
+        border-radius: 50%;
+        margin-right: 6px;
+        vertical-align: -1px;
+      }
+      .pager {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 12px;
+        margin-top: 56px;
+      }
+      .pager a {
+        display: block;
+        border: 1px solid var(--line);
+        background: var(--raised);
+        padding: 14px 16px;
+        text-decoration: none;
+        color: var(--ink);
+      }
+      .pager a:hover {
+        border-color: var(--sun);
+      }
+      .pager small {
+        display: block;
+        font: 400 11px var(--mono);
+        color: var(--set);
+        text-transform: uppercase;
+        letter-spacing: 0.1em;
+      }
+      .pager .next {
+        text-align: right;
+        grid-column: 2;
+      }
+      footer {
+        margin-top: 40px;
+        border-top: 1px solid var(--line);
+        padding-top: 14px;
+        font: 400 12px var(--mono);
+        color: var(--set);
+      }
+      @media (max-width: 960px) {
+        .wrap {
+          grid-template-columns: 1fr;
+        }
+        nav {
+          position: static;
+          max-height: none;
+        }
+        .lanes {
+          grid-template-columns: repeat(3, 1fr);
+        }
+        .road {
+          grid-template-columns: 1fr 1fr;
+        }
+        .lane::after {
+          display: none;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <nav>
+        <b>This plan</b><a class="" href="00-overview.html"><span>Overview</span></a
+        ><a class="" href="01a-guidance-errors.html"
+          ><span>1a · Guidance and errors</span><small>22/23</small></a
+        ><a class="" href="01b-files-versions-guide.html"
+          ><span>1b · Files, versions, guide</span><small>18/21</small></a
+        ><a class="cur" href="01c-native-image-data.html"
+          ><span>1c · Built-in image and data tools</span><small>6/29</small></a
+        ><a class="" href="02a-screenshots.html"
+          ><span>2a · Screenshots that fit</span><small>0/17</small></a
+        ><a class="" href="02b-file-fonts-layout.html"
+          ><span>2b · File key, fonts, layout check</span><small>0/17</small></a
+        ><a class="" href="03a-job-store.html"><span>3a · Job store</span><small>0/21</small></a
+        ><a class="" href="03b-cancel-progress.html"
+          ><span>3b · Cancel and progress</span><small>0/17</small></a
+        ><a class="" href="03c-queue-changes-restarts.html"
+          ><span>3c · Queue, changes, restarts</span><small>0/21</small></a
+        ><a class="" href="03d-live-suite.html"
+          ><span>3d · Live suite and ship</span><small>0/6</small></a
+        ><a class="" href="04a-scripts-images.html"
+          ><span>4a · Scripts and images</span><small>0/16</small></a
+        ><a class="" href="04b-reads-canvas.html"
+          ><span>4b · Reads and canvas</span><small>0/20</small></a
+        ><a class="" href="04c-html-import.html"><span>4c · HTML import</span><small>0/13</small></a
+        ><a class="" href="04d-dashboard.html"
+          ><span>4d · Reliability dashboard and ship</span><small>0/12</small></a
+        ><b>Spec</b
+        ><a href="../../specs/2026-11-02-relay-reliability-requirements.html">Requirements</a
+        ><a href="../../specs/2026-11-02-relay-reliability-backlog.html">Backlog</a>
+      </nav>
+      <main>
+        <div class="hero">
+          <div class="eyebrow">Relay reliability and speed · Phase 1c · Release 2 · 0.13.0</div>
+          <h1>Built-in image and data tools</h1>
+          <p>
+            Image processing on the relay server, plus a field filter on JSON reads. Added on
+            2026-11-08 at the user's request, after the 0.12.0 work. It runs on release 2's branch
+            (<code>feat/relay-daily-friction</code>), before 2a, and ships in 0.13.0.
+          </p>
+          <div class="meta">
+            <span class="chip s-prog">in progress</span><span class="chip">10 tasks</span
+            ><span class="chip">6 of 29 steps done</span>
+          </div>
+          <div class="sun half" aria-hidden="true"></div>
+        </div>
+        <section class="viz">
+          <h4>Where this phase works</h4>
+          <p class="k">
+            Files this phase creates or changes, by part of the relay, from Figma to the agent's
+            side. Hover a box for the list.
+          </p>
+          <div class="lanes">
+            <div
+              class="lane"
+              title="plugin/src/main/ui-tasks.ts
+plugin/src/main/ui-tasks.test.ts
+plugin/src/main/process-image.ts
+plugin/src/main/process-image.test.ts
+plugin/src/main/code.ts
+plugin/src/main/dispatcher.test.ts
+plugin/src/main/capabilities.guard.test.ts"
+            >
+              <span class="n">7</span><b>Plugin in Figma</b><small>7 files</small>
+            </div>
+            <div
+              class="lane"
+              title="plugin/src/ui/image-math.ts
+plugin/src/ui/image-tasks.ts
+plugin/src/ui/
+plugin/src/ui/image-tasks.test.ts
+plugin/src/ui/App.tsx"
+            >
+              <span class="n">5</span><b>Plugin panel</b><small>5 files</small>
+            </div>
+            <div
+              class="lane"
+              title="server/src/image-math.ts
+server/src/image-codecs.ts
+server/src/image-worker.ts
+server/src/image-runner.ts
+server/src/fields.ts
+server/src/image-source.ts
+server/src/image-size.ts
+server/src/schema.ts
+server/src/tools.ts
+server/src/image-fetch.ts
+server/src/image-math.test.ts
+server/src/image-codecs.test.ts
+server/src/image-runner.test.ts"
+            >
+              <span class="n">13</span><b>Relay server</b><small>13 files</small>
+            </div>
+            <div class="lane off" title="">
+              <span class="n">0</span><b>Status page</b><small>untouched</small>
+            </div>
+            <div class="lane off" title="">
+              <span class="n">0</span><b>Live tests</b><small>untouched</small>
+            </div>
+            <div
+              class="lane"
+              title="README.md
+.claude/CLAUDE.md
+docs/reference/&lt;date&gt;-native-image-data-live-check.md"
+            >
+              <span class="n">3</span><b>Docs and rules</b><small>3 files</small>
+            </div>
+          </div>
+        </section>
+        <section class="viz">
+          <h4>Tasks, sized by their steps</h4>
+          <p class="k">
+            Each block is one task; its width is its number of steps and the green fill is how many
+            are ticked. Click to jump.
+          </p>
+          <div class="strip">
+            <a
+              class="seg"
+              href="#task-0"
+              style="flex: 2"
+              title="Task 0: Claim the dev slot · 2/2 steps"
+              ><i style="width: 100%"></i><span>T0</span></a
+            ><a
+              class="seg"
+              href="#task-1"
+              style="flex: 1"
+              title="Task 1: Panel image toolkit [N-01] (replaced by Tasks 5, 6 and 8) · 1/1 steps"
+              ><i style="width: 100%"></i><span>T1</span></a
+            ><a
+              class="seg"
+              href="#task-2"
+              style="flex: 1"
+              title="Task 2: process_image [N-02] (revised by Task 7) · 1/1 steps"
+              ><i style="width: 100%"></i><span>T2</span></a
+            ><a
+              class="seg"
+              href="#task-3"
+              style="flex: 1"
+              title="Task 3: fields on JSON reads · 1/1 steps"
+              ><i style="width: 100%"></i><span>T3</span></a
+            ><a class="seg" href="#task-4" style="flex: 1" title="Task 4: Guide · 1/1 steps"
+              ><i style="width: 100%"></i><span>T4</span></a
+            ><a
+              class="seg"
+              href="#task-5"
+              style="flex: 5"
+              title="Task 5: jSquash dependency and Node spike · 0/5 steps"
+              ><i style="width: 0%"></i><span>T5</span></a
+            ><a
+              class="seg"
+              href="#task-6"
+              style="flex: 6"
+              title="Task 6: Server image toolkit in a helper process · 0/6 steps"
+              ><i style="width: 0%"></i><span>T6</span></a
+            ><a
+              class="seg"
+              href="#task-7"
+              style="flex: 5"
+              title="Task 7: process_image runs on the server · 0/5 steps"
+              ><i style="width: 0%"></i><span>T7</span></a
+            ><a
+              class="seg"
+              href="#task-8"
+              style="flex: 4"
+              title="Task 8: Remove the panel image toolkit · 0/4 steps"
+              ><i style="width: 0%"></i><span>T8</span></a
+            ><a
+              class="seg"
+              href="#task-9"
+              style="flex: 3"
+              title="Task 9: Guide, then the live check · 0/3 steps"
+              ><i style="width: 0%"></i><span>T9</span></a
+            >
+          </div>
+        </section>
+        <section class="foryou">
+          <h2 id="what-changes-for-you">What changes for you</h2>
+          <ul>
+            <li>
+              An agent can check, shrink, crop or convert a picture (say a 6,000 px photo down to
+              2,000 px WebP) with one relay call, even with Figma closed. Nobody has to install
+              ImageMagick, on your PC or anyone else's.
+            </li>
+            <li>
+              A big resize never slows a Figma file's other calls and can't crash the plugin. The
+              work runs in a separate helper process on the relay server, so even a failure there
+              disconnects nothing.
+            </li>
+            <li>
+              An agent can ask a big read for only the parts it needs, such as each layer's
+              <code>id</code>, <code>name</code> and <code>type</code>, and get a reply a fraction
+              of the size. That means fewer &quot;reply too large&quot; failures and less of the
+              agent's memory spent reading. This covers what agents used jq for.
+            </li>
+            <li>
+              The image toolkit built here is the one 2a uses to cut tall screenshots into tiles and
+              4a uses to shrink oversized uploads, so it is built once.
+            </li>
+          </ul>
+        </section>
+        <section>
+          <h2 id="goal-and-scope">Goal and scope</h2>
+          <p>
+            Image processing on the relay server, plus a field filter on JSON reads. Added on
+            2026-11-08 at the user's request, after the 0.12.0 work. It runs on release 2's branch
+            (<code>feat/relay-daily-friction</code>), before 2a, and ships in 0.13.0.
+          </p>
+          <p>
+            <strong>Revised 2026-11-13.</strong> Tasks 1–4 first built the image work in the plugin
+            panel's canvas. The user then moved it to the server: it works with Figma closed, never
+            stalls a file's other calls, and a crash can't drop a file's connection. The server uses
+            jSquash (the codecs behind Google's Squoosh, Apache-2.0) as ordinary dependencies:
+            <code>@jsquash/png</code>, <code>@jsquash/jpeg</code>, <code>@jsquash/webp</code> and
+            <code>@jsquash/resize</code>. AVIF is left out. Tasks 5–8 make the move and remove the
+            panel code; Task 9 is the guide and the live check.
+          </p>
+          <ul>
+            <li><strong>In:</strong> N-01, N-02, N-03 below.</li>
+            <li>
+              <strong>Out:</strong>
+              <ul>
+                <li>
+                  Formats jSquash's four packages do not read: AVIF, HEIC, TIFF, PSD, RAW. Colour
+                  profiles and CMYK.
+                </li>
+                <li>
+                  Changing a GIF. GIFs can be measured (<code>info</code>) only; anything else is
+                  refused with a &quot;convert it to PNG first&quot; step.
+                </li>
+                <li>Filters and effects.</li>
+                <li>
+                  Images over 100 million pixels. jSquash holds the whole decoded picture in memory
+                  (about 400 MB per copy at that size), so larger ones need an image library that
+                  works in strips.
+                </li>
+                <li>A jq language: <code>fields</code> is a list of key names, nothing more.</li>
+                <li>Paged reads (4b).</li>
+              </ul>
+            </li>
+          </ul>
+        </section>
+        <section>
+          <h2 id="requirements">Requirements</h2>
+          <p>
+            These were added after the
+            <a href="../../specs/2026-11-02-relay-reliability-requirements.html">spec</a> was
+            written and are not in it. The spec's cross-cutting rules (R-X-01 result shapes, R-X-05
+            next steps) still apply.
+          </p>
+          <ul>
+            <li>
+              <strong>N-01</strong> A server image toolkit: read size and format, resize, crop, crop
+              into tiles, and convert between PNG, JPEG and WebP. It uses jSquash's PNG, JPEG, WebP
+              and resize packages and runs each task in a helper child process, one task at a time,
+              so running out of memory ends the helper, never the relay. The release archive ships
+              the codecs, so end users install nothing.
+            </li>
+            <li>
+              <strong>N-02</strong> A <code>process_image</code> tool:
+              <ul>
+                <li>
+                  <strong>Sources:</strong> a workspace file or base64 up to 64 MB, or a URL up to
+                  32 MB (fetched DNS-pinned, <code>create_image</code>'s limit).
+                </li>
+                <li>
+                  <strong>Source pixels:</strong> at most 32,767 px on a side and 100 million
+                  pixels, checked from the file's header before anything is decoded.
+                </li>
+                <li><strong>Work:</strong> info, resize, crop and convert.</li>
+                <li>
+                  <strong>Result:</strong> up to 16,384 px on a side, 100 million pixels and 64 MB.
+                </li>
+                <li>
+                  <strong>Over a limit:</strong> refused with the image's size, the limit and a next
+                  step.
+                </li>
+                <li>
+                  <strong>Output:</strong> an image block, or a file inside the working directory.
+                </li>
+                <li>It needs no Figma file and changes nothing in any document.</li>
+              </ul>
+            </li>
+            <li>
+              <strong>N-03</strong> An opt-in <code>fields</code> list on the JSON read tools keeps
+              only those keys on every object, at every depth, plus <code>children</code>. Without
+              <code>fields</code>, the reply is unchanged.
+            </li>
+          </ul>
+        </section>
+        <section>
+          <h2 id="dependencies">Dependencies</h2>
+          <p>1b on the branch: <code>appendNotice</code> and the workspace-path helpers.</p>
+        </section>
+        <section>
+          <h2 id="implementation-notes">Implementation notes</h2>
+          <ul>
+            <li>
+              <strong>Server (after the revision):</strong>
+              <ul>
+                <li>
+                  <code>server/src/image-math.ts</code> (moved from the plugin),
+                  <code>server/src/image-codecs.ts</code>, <code>server/src/image-worker.ts</code>,
+                  <code>server/src/image-runner.ts</code> (all new in Tasks 5–6).
+                </li>
+                <li>
+                  <code>server/src/fields.ts</code>, <code>server/src/image-source.ts</code> and
+                  <code>server/src/image-size.ts</code> (from Tasks 2–3).
+                  <code>image-size.ts</code> is the header reader that 4a reuses for upload
+                  downscaling.
+                </li>
+                <li>
+                  <code>server/src/schema.ts</code>, <code>server/src/tools.ts</code>,
+                  <code>server/src/image-fetch.ts</code> (<code>Accept</code> header).
+                </li>
+              </ul>
+            </li>
+            <li>
+              <strong>Plugin (after the revision):</strong> nothing. Task 8 removes the panel
+              toolkit and the <code>process_image</code> case.
+            </li>
+            <li>
+              <strong>Packaging:</strong> <code>scripts/package-release.mjs</code> already runs a
+              production install into the staged <code>server/</code> and ships
+              <code>server/node_modules</code>, so the four packages and their
+              <code>.wasm</code> files travel in the release archive with no script change. Task 5
+              adds a check that they arrived.
+            </li>
+            <li>
+              <strong>Loading codecs under Node:</strong> jSquash fetches its
+              <code>.wasm</code> files by URL in a browser. On the server,
+              <code>loadCodecs</code> reads each file from the package folder (resolved with
+              <code>createRequire</code>) and passes it to the package's <code>init</code>. Nothing
+              is downloaded at run time.
+            </li>
+            <li>
+              <strong>Why a helper process:</strong> tool handlers run in the agent's own relay
+              process, which may be the leader every file connects through. A child process
+              (<code>child_process.fork</code>, `serialization:
+            </li>
+          </ul>
+          <p>
+            &quot;advanced&quot;<code> so bytes travel as </code>Uint8Array`) keeps an out-of-memory
+            crash away from it.
+          </p>
+          <ul>
+            <li>
+              <strong>Why the limits:</strong> decoded images take 4 bytes a pixel, and a resize
+              holds the source and the result at once. 100 million pixels is about 400 MB per copy,
+              well inside WebAssembly's 4 GB. 16,384 px per side covers A1 print at 300 dpi, 8K and
+              big posters. 64 MB caps the input the agent sends and the file written.
+            </li>
+            <li>
+              <strong>No AVIF from the web:</strong> <code>image-fetch.ts</code> asks for PNG, JPEG,
+              WebP and GIF only, so image hosts that pick a format from the request send one of
+              those instead of AVIF. Figma can't place AVIF either, so
+              <code>create_image</code> gains from the same change.
+            </li>
+            <li>
+              <strong>Docs:</strong> <code>README.md</code> tool row,
+              <code>.claude/CLAUDE.md</code> tool count (64 → 65) and layout, the agent guide.
+            </li>
+          </ul>
+        </section>
+        <section>
+          <h2 id="tasks">Tasks</h2>
+          <p>
+            Tasks 0–4 Step 1 were built on 2026-11-08 (commits <code>995ada4</code> to
+            <code>6073f3b</code>), with the image work in the plugin panel. Tasks 5–8 move it to the
+            server.
+          </p>
+          <article class="task complete" id="task-0">
+            <header>
+              <span class="tn">TASK 0</span>
+              <h3>Claim the dev slot</h3>
+              N-01<span class="count">2/2 steps</span>
+            </header>
+            <ul>
+              <li class="step done">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  <strong>Step 1: Set up the worktree this thread runs in.</strong> Run
+                  <code>bun install</code>, then <code>(cd server &amp;&amp; bun install)</code> and
+                  <code>(cd plugin &amp;&amp; bun install)</code>. Check out
+                  <code>bun.lock</code> if it changed without a dependency change. Then run
+                  <code>bun scripts/dev-slot.mjs daily-friction</code>.
+                </div>
+              </li>
+              <li class="step done">
+                <span class="box" aria-hidden="true"></span>
+                <div><strong>Step 2: Build both and confirm the baseline.</strong></div>
+              </li>
+            </ul>
+          </article>
+          <article class="task complete" id="task-1">
+            <header>
+              <span class="tn">TASK 1</span>
+              <h3>Panel image toolkit [N-01] (replaced by Tasks 5, 6 and 8)</h3>
+              <span class="count">1/1 steps</span>
+            </header>
+            <ul>
+              <li class="step done">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  Built <code>plugin/src/main/ui-tasks.ts</code>,
+                  <code>plugin/src/ui/image-math.ts</code>,
+                  <code>plugin/src/ui/image-tasks.ts</code> and the <code>App.tsx</code> /
+                  <code>code.ts</code> wiring. Task 6 moves <code>image-math.ts</code> and its tests
+                  to the server; Task 8 deletes the rest.
+                </div>
+              </li>
+            </ul>
+          </article>
+          <article class="task complete" id="task-2">
+            <header>
+              <span class="tn">TASK 2</span>
+              <h3><code>process_image</code> [N-02] (revised by Task 7)</h3>
+              <span class="count">1/1 steps</span>
+            </header>
+            <ul>
+              <li class="step done">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  Built <code>server/src/image-size.ts</code>,
+                  <code>server/src/image-source.ts</code>, the schema, the registration and the
+                  plugin's <code>process_image</code> case. Task 7 points the handler at the server
+                  toolkit; Task 8 deletes the plugin case.
+                </div>
+              </li>
+            </ul>
+          </article>
+          <article class="task complete" id="task-3">
+            <header>
+              <span class="tn">TASK 3</span>
+              <h3><code>fields</code> on JSON reads</h3>
+              N-03<span class="count">1/1 steps</span>
+            </header>
+            <ul>
+              <li class="step done">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  Built <code>server/src/fields.ts</code> (<code>pickFields</code>) and wired it
+                  into the JSON read tools. Unchanged by the revision.
+                </div>
+              </li>
+            </ul>
+          </article>
+          <article class="task complete" id="task-4">
+            <header>
+              <span class="tn">TASK 4</span>
+              <h3>Guide</h3>
+              N-01 N-02 N-03<span class="count">1/1 steps</span>
+            </header>
+            <ul>
+              <li class="step done">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  <strong>Step 1: Update the agent guide</strong> for <code>process_image</code> and
+                  <code>fields</code> (<code>c38a190</code> to <code>6073f3b</code>). Task 9 revises
+                  it for the server.
+                </div>
+              </li>
+              <li>Steps 2–3 (live check, mark done) moved to Task 9.</li>
+            </ul>
+          </article>
+          <article class="task" id="task-5">
+            <header>
+              <span class="tn">TASK 5</span>
+              <h3>jSquash dependency and Node spike</h3>
+              N-01<span class="count">0/5 steps</span>
+            </header>
+            <h4 class="lab">Files</h4>
+            <ul>
+              <li>
+                Modify: <code>server/package.json</code>, <code>server/bun.lock</code>,
+                <code>scripts/package-release.mjs</code> (staged-archive check), its test in
+                <code>scripts/</code>
+              </li>
+            </ul>
+            <ul>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  <strong>Step 1: Add the packages.</strong> Pick the newest version of each of
+                  <code>@jsquash/png</code>, <code>@jsquash/jpeg</code>,
+                  <code>@jsquash/webp</code> and <code>@jsquash/resize</code> that is at least two
+                  weeks old, and add them with exact versions:
+                  <code>cd server &amp;&amp; bun add --exact &lt;each&gt;@&lt;version&gt;</code>.
+                </div>
+              </li>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  <strong>Step 2: Spike under plain Node from a staged release.</strong> In a
+                  <code>mkdtemp</code> directory, run
+                  <code>bun scripts/package-release.mjs &lt;tmp&gt;/stage</code> (after both
+                  builds). Write a throwaway <code>.mjs</code> outside the repo that imports the
+                  four packages from <code>&lt;tmp&gt;/stage/server/node_modules</code>, initialises
+                  each from its <code>.wasm</code> file, then decodes a PNG, a JPEG and a WebP,
+                  resizes 6,000×4,000 to 2,000 px wide, and encodes all three formats. Run it with
+                  <code>node</code>, not <code>bun</code>. Repeat with a 14,000×7,000 PNG resized to
+                  12,000 px.
+                  <ul>
+                    <li class="expected">
+                      <span class="k">Expected</span
+                      ><span
+                        >every step works. Record each time and the peak
+                        <code>process.memoryUsage().rss</code> in the ledger.</span
+                      >
+                    </li>
+                    <li>
+                      <strong>Stop and ask the user</strong> if a package won't load under Node, or
+                      the 14,000×7,000 run peaks over 2.5 GB. Say which package or number, and the
+                      options (vendor that codec, wasm-vips, or a lower pixel limit).
+                    </li>
+                  </ul>
+                </div>
+              </li>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  <strong>Step 3: Write the failing test</strong> in the release script's tests:
+                  <code>staging refuses a jSquash package without its .wasm file</code> (fake
+                  install with one package folder missing its <code>.wasm</code>).
+                  <ul>
+                    <li class="run">
+                      <span class="k">Run</span><span><code>bun test ./scripts</code></span>
+                    </li>
+                    <li class="expected"><span class="k">Expected</span><span>FAIL.</span></li>
+                  </ul>
+                </div>
+              </li>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  <strong>Step 4: Implement</strong> the check beside the existing
+                  runtime-dependency check: every <code>@jsquash/*</code> runtime dependency must
+                  have at least one <code>.wasm</code> file staged.
+                  <ul>
+                    <li class="run">
+                      <span class="k">Run</span
+                      ><span
+                        ><code
+                          >bun test ./scripts &amp;&amp; (cd server &amp;&amp; bun test)</code
+                        ></span
+                      >
+                    </li>
+                    <li class="expected"><span class="k">Expected</span><span>PASS.</span></li>
+                  </ul>
+                </div>
+              </li>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  <strong>Step 5: Commit</strong>
+                  <code>build(server): add jSquash PNG, JPEG, WebP and resize</code>.
+                </div>
+              </li>
+            </ul>
+          </article>
+          <article class="task" id="task-6">
+            <header>
+              <span class="tn">TASK 6</span>
+              <h3>Server image toolkit in a helper process</h3>
+              N-01<span class="count">0/6 steps</span>
+            </header>
+            <h4 class="lab">Files</h4>
+            <ul>
+              <li>
+                Create: <code>server/src/image-math.ts</code> and
+                <code>server/src/image-math.test.ts</code> (moved from
+                <code>plugin/src/ui/</code> with <code>git mv</code>, tests unchanged),
+                <code>server/src/image-codecs.ts</code>,
+                <code>server/src/image-codecs.test.ts</code>,
+                <code>server/src/image-worker.ts</code>, <code>server/src/image-runner.ts</code>,
+                <code>server/src/image-runner.test.ts</code>
+              </li>
+            </ul>
+            <h4 class="lab">Interfaces</h4>
+            <ul>
+              <li>
+                Keeps (<code>image-math.ts</code>): <code>CropRect</code>, <code>OutFormat</code>,
+                <code>targetSize</code>, <code>clampCrop</code>, <code>MAX_RESULT_SIDE_PX</code>,
+                <code>MAX_PIXELS</code>, <code>checkResultSize</code>, as in Task 1.
+              </li>
+              <li>
+                Produces (<code>image-codecs.ts</code>):
+                <ul>
+                  <li>
+                    <code
+                      >export type ImageOp = { kind: &quot;info&quot; } | { kind:
+                      &quot;transform&quot;; crop?: CropRect; maxSidePx?: number; width?: number;
+                      height?: number; format?: OutFormat; quality?: number } | { kind:
+                      &quot;tiles&quot;; tiles: CropRect[]; maxBytes?: number }</code
+                    >.
+                  </li>
+                  <li>
+                    <code>export async function loadCodecs(): Promise&lt;void&gt;</code>:
+                    initialises the four packages from their <code>.wasm</code> files; safe to call
+                    twice.
+                  </li>
+                  <li>
+                    <code
+                      >export async function runImageOp(bytes: Uint8Array, op: ImageOp):
+                      Promise&lt;ImageOpResult&gt;</code
+                    >, where <code>info</code> answers <code>{ width, height, format }</code>,
+                    <code>transform</code> answers <code>{ bytes, width, height, format }</code> and
+                    <code>tiles</code> answers
+                    <code>{ tiles: Array&lt;{ bytes, width, height }&gt; }</code>.
+                  </li>
+                  <li>
+                    Rules:
+                    <ul>
+                      <li>
+                        The format is read from the first bytes. A GIF is refused for anything but
+                        <code>info</code>:
+                        <code
+                          >process_image can only measure GIFs. Convert it to PNG first, then resize
+                          or crop.</code
+                        >
+                      </li>
+                      <li>
+                        Crop first, in source pixels (<code>clampCrop</code>), then resize with
+                        <code>@jsquash/resize</code>'s <code>lanczos3</code>, skipped when the size
+                        is unchanged.
+                      </li>
+                      <li><code>checkResultSize</code> runs before resizing.</li>
+                      <li>The output format defaults to the source's.</li>
+                      <li>
+                        <code>quality</code> (0.1–1) becomes jSquash's 10–100 for JPEG and WebP.
+                      </li>
+                      <li>JPEG output is drawn over white first.</li>
+                      <li>
+                        <code>tiles</code> decodes once and encodes each tile as PNG. A tile over
+                        <code>maxBytes</code> is shrunk once by
+                        <code>sqrt(maxBytes / bytes) * 0.9</code> and kept, even if it is still
+                        over.
+                      </li>
+                    </ul>
+                  </li>
+                </ul>
+              </li>
+              <li>
+                Produces (<code>image-worker.ts</code>): the child's entry. On
+                <code>{ id, bytes, op }</code> it calls <code>loadCodecs</code> then
+                <code>runImageOp</code>, and answers <code>{ id, result }</code> or
+                <code>{ id, error }</code>.
+              </li>
+              <li>
+                Produces (<code>image-runner.ts</code>):
+                <code>export const IMAGE_TASK_TIMEOUT_MS = 150_000</code>,
+                <code>export const IMAGE_HELPER_IDLE_MS = 60_000</code> and
+                <code
+                  >export class ImageRunner { constructor(opts?: { spawn?: () =&gt; HelperLike;
+                  timeoutMs?: number; idleMs?: number }); run&lt;T&gt;(bytes: Uint8Array, op:
+                  ImageOp): Promise&lt;T&gt;; close(): void }</code
+                >, plus one shared <code>export const imageRunner</code>.
+                <ul>
+                  <li>
+                    It forks lazily, beside its own module (<code>image-worker.js</code> from
+                    <code>dist/</code>, <code>.ts</code> under <code>bun test</code>), with
+                    <code>serialization: &quot;advanced&quot;</code>.
+                  </li>
+                  <li>It runs one task at a time and keeps the helper for <code>idleMs</code>.</li>
+                  <li>At the timeout, it kills the helper and rejects with the time limit.</li>
+                  <li>
+                    If the helper exits mid-task, it rejects with
+                    <code
+                      >The image helper stopped while working on this image (it may have run out of
+                      memory). Try a smaller size or a crop.</code
+                    >
+                    The next task forks a fresh helper.
+                  </li>
+                </ul>
+              </li>
+            </ul>
+            <ul>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  <strong>Step 1: Move <code>image-math.ts</code></strong> and its test with
+                  <code>git mv</code>; fix imports.
+                </div>
+              </li>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  <strong>Step 2: Write the failing tests.</strong>
+                  <ul>
+                    <li>
+                      <code>image-codecs.test.ts</code> (real codecs, small fixtures made by the
+                      codecs themselves):
+                      <ul>
+                        <li><code>PNG round trip keeps its size</code>.</li>
+                        <li><code>600×400 at maxSidePx 200 gives 200×133</code>.</li>
+                        <li><code>crop then resize works in source pixels</code>.</li>
+                        <li><code>transparent pixels turn white in JPEG</code>.</li>
+                        <li><code>WebP encodes and decodes</code>.</li>
+                        <li>
+                          <code
+                            >GIF info works and a GIF resize is refused with the convert step</code
+                          >.
+                        </li>
+                        <li>
+                          <code
+                            >a 100×700 PNG cut into three bands gives three tiles of the right
+                            heights</code
+                          >.
+                        </li>
+                        <li><code>an oversized tile is shrunk once</code>.</li>
+                      </ul>
+                    </li>
+                    <li>
+                      <code>image-runner.test.ts</code> (fake helper):
+                      <ul>
+                        <li><code>one task at a time</code>.</li>
+                        <li>
+                          <code
+                            >a helper exit rejects with the memory hint, and the next task forks a
+                            new helper</code
+                          >.
+                        </li>
+                        <li><code>a timeout kills the helper</code>.</li>
+                        <li><code>an idle helper is closed after idleMs</code>.</li>
+                        <li>One real fork: <code>the real helper resizes a PNG</code>.</li>
+                      </ul>
+                    </li>
+                  </ul>
+                </div>
+              </li>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  <strong>Step 3: Run them and see them fail.</strong>
+                  <ul>
+                    <li class="run">
+                      <span class="k">Run</span
+                      ><span
+                        ><code
+                          >cd server &amp;&amp; bun test src/image-codecs.test.ts
+                          src/image-runner.test.ts</code
+                        ></span
+                      >
+                    </li>
+                    <li class="expected">
+                      <span class="k">Expected</span><span>FAIL, modules not found.</span>
+                    </li>
+                  </ul>
+                </div>
+              </li>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  <strong>Step 4: Implement</strong> the codecs module, the worker and the runner.
+                </div>
+              </li>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  <strong>Step 5: Run them and see them pass.</strong>
+                  <ul>
+                    <li class="run">
+                      <span class="k">Run</span
+                      ><span
+                        ><code>cd server &amp;&amp; bun test &amp;&amp; bun run build</code>, then
+                        confirm <code>dist/image-worker.js</code> exists.</span
+                      >
+                    </li>
+                    <li class="expected">
+                      <span class="k">Expected</span><span>PASS; no type errors.</span>
+                    </li>
+                  </ul>
+                </div>
+              </li>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  <strong>Step 6: Commit</strong>
+                  <code>feat(server): image toolkit with jSquash in a helper process</code>.
+                </div>
+              </li>
+            </ul>
+          </article>
+          <article class="task" id="task-7">
+            <header>
+              <span class="tn">TASK 7</span>
+              <h3><code>process_image</code> runs on the server</h3>
+              N-02<span class="count">0/5 steps</span>
+            </header>
+            <h4 class="lab">Files</h4>
+            <ul>
+              <li>
+                Modify: <code>server/src/tools.ts</code> (<code>process_image</code> handler and
+                description), <code>server/src/schema.ts</code> (drop <code>fileKey</code> from
+                <code>process_image</code>; drop its relay-to-relay schema if nothing else uses it),
+                <code>server/src/image-fetch.ts</code> (<code>Accept</code>), their tests,
+                <code>README.md</code> tool row
+              </li>
+            </ul>
+            <h4 class="lab">Interfaces</h4>
+            <ul>
+              <li>
+                The handler runs <code>loadImageSource</code>, then
+                <code>imageRunner.run(bytes, op)</code>, then today's result rendering and
+                <code>output.path</code> writer. It never sends a plugin request.
+              </li>
+              <li>Result shape and error texts stay as Task 2 made them.</li>
+              <li>
+                Description, first sentence:
+                <code
+                  >Resize, crop, convert or measure an image on the relay server, with no Figma file
+                  needed — it reads PNG, JPEG and WebP (GIFs for size only), not AVIF, HEIC, TIFF or
+                  PSD.</code
+                >
+              </li>
+              <li>
+                <code>image-fetch.ts</code> sends
+                <code>Accept: image/png,image/jpeg,image/webp,image/gif;q=0.9,*/*;q=0.5</code>.
+              </li>
+            </ul>
+            <ul>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  <strong>Step 1: Write the failing tests:</strong>
+                  <ul>
+                    <li>
+                      <code>process_image never sends a plugin request</code> (a fake node records
+                      zero sends).
+                    </li>
+                    <li><code>process_image works with no file connected</code>.</li>
+                    <li><code>process_image shrinks a real PNG end to end</code> (real runner).</li>
+                    <li><code>image downloads never ask for AVIF</code>.</li>
+                  </ul>
+                </div>
+              </li>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  <strong>Step 2: Run them and see them fail.</strong>
+                  <ul>
+                    <li class="run">
+                      <span class="k">Run</span
+                      ><span><code>cd server &amp;&amp; bun test</code></span>
+                    </li>
+                    <li class="expected">
+                      <span class="k">Expected</span><span>FAIL on the new cases.</span>
+                    </li>
+                  </ul>
+                </div>
+              </li>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div><strong>Step 3: Implement.</strong></div>
+              </li>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  <strong>Step 4: Run them and see them pass.</strong>
+                  <ul>
+                    <li class="run">
+                      <span class="k">Run</span
+                      ><span
+                        ><code>cd server &amp;&amp; bun test &amp;&amp; bun run build</code></span
+                      >
+                    </li>
+                    <li class="expected"><span class="k">Expected</span><span>PASS.</span></li>
+                  </ul>
+                </div>
+              </li>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  <strong>Step 5: Commit</strong>
+                  <code>feat(server): process_image runs on the relay server, Figma not needed</code
+                  >.
+                </div>
+              </li>
+            </ul>
+          </article>
+          <article class="task" id="task-8">
+            <header>
+              <span class="tn">TASK 8</span>
+              <h3>Remove the panel image toolkit</h3>
+              N-01<span class="count">0/4 steps</span>
+            </header>
+            <h4 class="lab">Files</h4>
+            <ul>
+              <li>
+                Delete: <code>plugin/src/main/ui-tasks.ts</code>,
+                <code>plugin/src/main/ui-tasks.test.ts</code>,
+                <code>plugin/src/ui/image-tasks.ts</code>,
+                <code>plugin/src/ui/image-tasks.test.ts</code>,
+                <code>plugin/src/main/process-image.ts</code>,
+                <code>plugin/src/main/process-image.test.ts</code>
+              </li>
+              <li>
+                Modify: <code>plugin/src/ui/App.tsx</code> (no <code>ui-task</code> handling),
+                <code>plugin/src/main/code.ts</code> (no <code>ui-task-result</code> routing, no
+                <code>process_image</code> case),
+                <code>plugin/src/main/dispatcher.test.ts</code> and
+                <code>plugin/src/main/capabilities.guard.test.ts</code> (drop
+                <code>process_image</code>), <code>.claude/CLAUDE.md</code> (layout; tool count
+                stays 65)
+              </li>
+            </ul>
+            <ul>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div><strong>Step 1: Delete and unwire.</strong></div>
+              </li>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  <strong>Step 2: Check nothing is left.</strong>
+                  <ul>
+                    <li class="run">
+                      <span class="k">Run</span
+                      ><span
+                        ><code
+                          >git grep -n -e &quot;ui-task&quot; -e &quot;requestUiTask&quot; -e
+                          &quot;image-tasks&quot; -e &quot;process-image&quot; -- plugin/</code
+                        ></span
+                      >
+                    </li>
+                    <li class="expected"><span class="k">Expected</span><span>no output.</span></li>
+                  </ul>
+                </div>
+              </li>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  <strong>Step 3: Run everything.</strong>
+                  <ul>
+                    <li class="run">
+                      <span class="k">Run</span
+                      ><span
+                        ><code
+                          >(cd plugin &amp;&amp; bun test &amp;&amp; bun run typecheck &amp;&amp;
+                          bun run build)</code
+                        >, then <code>(cd server &amp;&amp; bun test)</code></span
+                      >
+                    </li>
+                    <li class="expected">
+                      <span class="k">Expected</span><span>PASS; zero type errors.</span>
+                    </li>
+                  </ul>
+                </div>
+              </li>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  <strong>Step 4: Commit</strong>
+                  <code>refactor(plugin): remove the panel image toolkit</code>.
+                </div>
+              </li>
+            </ul>
+          </article>
+          <article class="task" id="task-9">
+            <header>
+              <span class="tn">TASK 9</span>
+              <h3>Guide, then the live check</h3>
+              N-01 N-02 N-03<span class="count">0/3 steps</span>
+            </header>
+            <ul>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  <strong>Step 1: Revise the agent guide.</strong> <code>process_image</code> runs
+                  on the relay server and works with Figma closed; it reads PNG, JPEG and WebP and
+                  measures GIFs; it doesn't read AVIF.
+                  <ul>
+                    <li class="run">
+                      <span class="k">Run</span
+                      ><span
+                        ><code
+                          >bun run format &amp;&amp; bunx prettier --check --ignore-unknown
+                          &quot;docs/**/*&quot;</code
+                        ></span
+                      >
+                    </li>
+                    <li class="expected">
+                      <span class="k">Expected</span
+                      ><span
+                        >all pass. Commit
+                        <code>docs: agent guide says process_image runs on the server</code>.</span
+                      >
+                    </li>
+                  </ul>
+                </div>
+              </li>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  <strong>Step 2: Live check through a Codex agent with computer use.</strong> Start
+                  it with <code>delegate_task</code> (<code
+                    >target: { providerInstanceId: &quot;codex&quot;, model: &quot;gpt-6.1-sol&quot;
+                    }</code
+                  >), after asking the user. Base its brief on the 0.12.0 one (<code
+                    >.superpowers/sdd/01b-files-versions-guide/live-check-brief.md</code
+                  >
+                  in the quick-wins worktree). It works only in the scratch files the user has open,
+                  holds this slot's leader with <code>hold-leader.mjs</code>, and calls tools
+                  through followers. The cases:
+                  <ul>
+                    <li>
+                      Shrink a 6,000×4,000 PNG to <code>maxSidePx: 2000</code> as WebP, and check
+                      the reported sizes.
+                    </li>
+                    <li>Crop it, and check the result's size.</li>
+                    <li>
+                      A 14,000×7,000 PNG (98 million pixels) resized to
+                      <code>maxSidePx: 12000</code> succeeds. During it, <code>list_files</code> on
+                      the leader still answers and every file stays connected.
+                    </li>
+                    <li>A 12,000×10,000 PNG is refused before it is decoded, with both numbers.</li>
+                    <li>
+                      <code>info</code> on a JPEG URL; a GIF resize is refused with the convert
+                      step.
+                    </li>
+                    <li>
+                      <code>output.path</code> writes inside the working directory and refuses a
+                      path outside it.
+                    </li>
+                    <li>
+                      <code>process_image</code> works with the Dev plugin closed in every file.
+                    </li>
+                    <li>
+                      The release archive: stage it, unzip it to a <code>mkdtemp</code> folder and
+                      run one <code>process_image</code> there with <code>node</code>.
+                    </li>
+                    <li>
+                      <code>get_document</code> with
+                      <code>fields: [&quot;id&quot;,&quot;name&quot;,&quot;type&quot;]</code> on the
+                      largest scratch page: record both reply lengths.
+                    </li>
+                    <li class="expected">
+                      <span class="k">Expected</span
+                      ><span
+                        >every case PASS, recorded in
+                        <code>docs/reference/&lt;date&gt;-native-image-data-live-check.md</code> and
+                        committed.</span
+                      >
+                    </li>
+                  </ul>
+                </div>
+              </li>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  <strong>Step 3: Mark 1c done</strong> in <code>00-overview.md</code> and rebuild
+                  the pages:
+                  <code
+                    >node docs/superpowers/_src/build-folder-plan.mjs
+                    docs/superpowers/plans/2026-11-02-relay-reliability</code
+                  >, then format. Release 2 ships after 2b, through <code>finish-task</code>.
+                </div>
+              </li>
+            </ul>
+          </article>
+        </section>
+        <section>
+          <h2 id="acceptance-checks">Acceptance checks</h2>
+          <ul>
+            <li>
+              <code>bun test</code> passes in <code>server/</code>, <code>plugin/</code> and
+              <code>./scripts</code>; typecheck zero errors.
+            </li>
+            <li><code>git grep</code> finds no panel image code in <code>plugin/</code>.</li>
+            <li>The live-check record shows every Task 9 case passed, with the tested commit.</li>
+            <li><code>CLAUDE.md</code> says 65 tools.</li>
+          </ul>
+        </section>
+        <div class="pager">
+          <a href="01b-files-versions-guide.html"
+            ><small>← Previous</small>1b · Files, versions, guide</a
+          ><a class="next" href="02a-screenshots.html"
+            ><small>Next →</small>2a · Screenshots that fit</a
+          >
+        </div>
+        <footer>
+          Source of truth: 01c-native-image-data.md · rebuild with
+          <code
+            >node docs/superpowers/_src/build-folder-plan.mjs
+            docs/superpowers/plans/2026-11-02-relay-reliability</code
+          >
+        </footer>
+      </main>
+    </div>
+  </body>
+</html>

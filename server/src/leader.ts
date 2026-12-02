@@ -16,9 +16,9 @@ import {
 } from "./dashboard-http.js";
 import type { RelayStatus } from "./dashboard-http.js";
 import { validateRpc } from "./schema.js";
-import { executeSaveScreenshots } from "./tools.js";
+import { executeSaveScreenshots, sameFileSender } from "./tools.js";
 import type { ExportFormat } from "./tools.js";
-import { LOOPBACK_HOST } from "./types.js";
+import { BLANK_FILE_KEY, fileOfError, isBlankFileKey, LOOPBACK_HOST } from "./types.js";
 import type { RPCRequest, RPCResponse } from "./types.js";
 import { VERSION } from "./version.js";
 
@@ -176,7 +176,17 @@ export class Leader {
         if (rpcReq.tool === "list_files") {
           this.sendJSON(res, 200, {
             data: this.bridge.listConnectedFiles(),
+            serverVersion: VERSION,
+            // Beside `data`, so the file list keeps its shape: what a follower's Code Connect
+            // filter needs to tell a closed session from an unknown key.
+            departedKeys: this.bridge.departedKeys(),
           });
+          return;
+        }
+
+        // A blank fileKey names no file; read as omitted it would reach the only open file.
+        if (isBlankFileKey(rpcReq.fileKey)) {
+          this.sendJSON(res, 400, { error: BLANK_FILE_KEY });
           return;
         }
 
@@ -198,15 +208,23 @@ export class Leader {
         // If more are added we need to refactor to a better abstraction.
         if (rpcReq.tool === "save_screenshots") {
           const params = validatedParams ?? {};
-          // Create a sender bound to the specific fileKey
-          const sender = {
-            sendWithParams: (
-              requestType: string,
-              nodeIds?: string[],
-              sendParams?: Record<string, unknown>
-            ) =>
-              this.bridge.sendWithParams(requestType, nodeIds, sendParams, fileKey, agent, origin),
-          };
+          // Every export after the first goes to the file that answered it (sameFileSender).
+          const sender = sameFileSender(
+            (requestType, nodeIds, sendParams, key, options) =>
+              this.bridge.sendWithParams(
+                requestType,
+                nodeIds,
+                sendParams,
+                key,
+                agent,
+                origin,
+                options
+              ),
+            fileKey,
+            // The exports are written to disk, so a supplied key is exact from the first export
+            // (as in the MCP tool), and so is an exact RPC; with neither, the only file is used.
+            rpcReq.exact === true || fileKey !== undefined
+          );
           const result = await executeSaveScreenshots(
             sender,
             params.items as Parameters<typeof executeSaveScreenshots>[1],
@@ -214,7 +232,8 @@ export class Leader {
             params.scale as number | undefined,
             params.clip as boolean | undefined
           );
-          this.sendJSON(res, 200, { data: result });
+          const notice = sender.notice;
+          this.sendJSON(res, 200, { data: result, ...(notice ? { notice } : {}) });
           return;
         }
 
@@ -224,13 +243,32 @@ export class Leader {
           validatedParams,
           fileKey,
           agent,
-          origin
+          origin,
+          // Read beside the params, never inside them, so the plugin never sees it.
+          { exact: rpcReq.exact === true }
         );
 
-        this.sendJSON(res, 200, resp.error ? { error: resp.error } : { data: resp.data });
+        // The answering file rides on errors too, so a follower's tool can stay on that file.
+        const file = {
+          ...(resp.fileKey ? { fileKey: resp.fileKey } : {}),
+          ...(resp.fileName !== undefined ? { fileName: resp.fileName } : {}),
+          ...(resp.matchedBy ? { matchedBy: resp.matchedBy } : {}),
+        };
+        this.sendJSON(
+          res,
+          200,
+          resp.error
+            ? { error: resp.error, ...file }
+            : {
+                data: resp.data,
+                ...(resp.notice ? { notice: resp.notice } : {}),
+                ...file,
+              }
+        );
       } catch (err) {
         this.sendJSON(res, 200, {
           error: err instanceof Error ? err.message : String(err),
+          ...fileOfError(err),
         });
       }
     });

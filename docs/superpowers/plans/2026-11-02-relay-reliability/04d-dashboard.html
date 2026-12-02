@@ -1,0 +1,1039 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>4d Reliability dashboard and ship · Figma Design Relay</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link
+      href="https://fonts.googleapis.com/css2?family=M+PLUS+1+Code:wght@400;500&family=Zen+Kaku+Gothic+New:wght@400;500;700&display=swap"
+      rel="stylesheet"
+    />
+    <style>
+      :root {
+        --paper: #f7f4ee;
+        --well: #ede7db;
+        --raised: #fff;
+        --ink: #1a1a1a;
+        --muted: #635c4e;
+        --sun: #bc002d;
+        --set: #7a7364;
+        --line: #dcd4c4;
+        --ok: #446c33;
+        --ui: "Zen Kaku Gothic New", system-ui, sans-serif;
+        --mono: "M PLUS 1 Code", ui-monospace, Consolas, monospace;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html {
+        scroll-behavior: smooth;
+      }
+      body {
+        margin: 0;
+        background: var(--paper);
+        color: var(--ink);
+        font: 400 16px/1.65 var(--ui);
+      }
+      .wrap {
+        max-width: 1240px;
+        margin: 0 auto;
+        padding: 56px 32px 96px;
+        display: grid;
+        grid-template-columns: 230px minmax(0, 1fr);
+        gap: 56px;
+      }
+      nav {
+        position: sticky;
+        top: 28px;
+        align-self: start;
+        font-size: 13px;
+        max-height: calc(100vh - 56px);
+        overflow: auto;
+      }
+      nav b {
+        display: block;
+        font: 500 11px var(--mono);
+        letter-spacing: 0.14em;
+        text-transform: uppercase;
+        color: var(--sun);
+        margin: 18px 0 6px;
+      }
+      nav a {
+        display: flex;
+        gap: 8px;
+        justify-content: space-between;
+        color: var(--muted);
+        text-decoration: none;
+        padding: 5px 0 5px 12px;
+        border-left: 2px solid var(--line);
+      }
+      nav a:hover {
+        color: var(--ink);
+        border-color: var(--ink);
+      }
+      nav a.cur {
+        color: var(--ink);
+        border-color: var(--sun);
+        font-weight: 700;
+      }
+      nav a small {
+        font: 400 11px var(--mono);
+        color: var(--set);
+      }
+      .hero {
+        position: relative;
+        border-bottom: 2px solid var(--ink);
+        padding-bottom: 32px;
+        margin-bottom: 36px;
+      }
+      .sun {
+        position: absolute;
+        right: 0;
+        bottom: -2px;
+        width: 140px;
+        height: 70px;
+        border-radius: 140px 140px 0 0;
+        background: var(--sun);
+      }
+      .sun.half {
+        clip-path: inset(0 50% 0 0);
+      }
+      .sun.todo {
+        background: transparent;
+        box-shadow: inset 0 0 0 2px var(--sun);
+      }
+      .eyebrow {
+        font: 500 12px var(--mono);
+        letter-spacing: 0.14em;
+        text-transform: uppercase;
+        color: var(--sun);
+      }
+      h1 {
+        font-size: 40px;
+        line-height: 1.12;
+        margin: 12px 0;
+        max-width: 720px;
+      }
+      .hero p {
+        color: var(--muted);
+        max-width: 640px;
+        margin: 0 0 12px;
+      }
+      .meta {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        max-width: 700px;
+      }
+      .chip {
+        font: 400 11px var(--mono);
+        border: 1px solid var(--line);
+        padding: 2px 8px;
+        color: var(--muted);
+        background: var(--raised);
+      }
+      .chip.s-done {
+        background: var(--ok);
+        border-color: var(--ok);
+        color: #fff;
+      }
+      .chip.s-prog {
+        background: var(--ink);
+        border-color: var(--ink);
+        color: var(--paper);
+      }
+      h2 {
+        font-size: 24px;
+        margin: 56px 0 14px;
+        padding-top: 12px;
+        border-top: 1px solid var(--line);
+      }
+      h3 {
+        font-size: 18px;
+        margin: 26px 0 8px;
+      }
+      p,
+      li {
+        max-width: 780px;
+      }
+      ul,
+      ol {
+        padding-left: 22px;
+      }
+      li {
+        margin: 4px 0;
+      }
+      code {
+        font: 500 0.84em var(--mono);
+        background: var(--well);
+        padding: 1px 5px;
+        overflow-wrap: anywhere;
+      }
+      pre {
+        background: var(--well);
+        padding: 14px;
+        overflow: auto;
+      }
+      pre code {
+        background: none;
+        padding: 0;
+      }
+      a {
+        color: var(--sun);
+      }
+      a.rq {
+        font: 500 0.8em var(--mono);
+        text-decoration: none;
+        padding: 1px 6px;
+        border-radius: 999px;
+        white-space: nowrap;
+        color: var(--paper);
+        background: var(--ink);
+      }
+      a.rq.p-must {
+        background: var(--sun);
+      }
+      a.rq.p-could {
+        background: transparent;
+        color: var(--set);
+        box-shadow: inset 0 0 0 1px var(--set);
+      }
+      .tablewrap {
+        overflow-x: auto;
+        margin: 12px 0 20px;
+      }
+      table {
+        border-collapse: collapse;
+        width: 100%;
+        font-size: 14px;
+        background: var(--raised);
+      }
+      th {
+        text-align: left;
+        font: 500 11px var(--mono);
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: var(--set);
+        border-bottom: 2px solid var(--ink);
+        padding: 10px 12px;
+      }
+      td {
+        border-bottom: 1px solid var(--line);
+        padding: 9px 12px;
+        vertical-align: top;
+      }
+      aside.note {
+        border-left: 3px solid var(--set);
+        padding: 8px 14px;
+        color: var(--muted);
+        background: var(--well);
+        font-size: 14px;
+      }
+      .foryou {
+        background: var(--raised);
+        border: 1px solid var(--line);
+        border-top: 4px solid var(--sun);
+        padding: 20px 26px;
+        margin: 0 0 8px;
+      }
+      .foryou h2 {
+        border: 0;
+        margin: 0 0 8px;
+        padding: 0;
+        font-size: 20px;
+      }
+      .foryou li {
+        margin: 8px 0;
+      }
+      .task {
+        background: var(--raised);
+        border: 1px solid var(--line);
+        border-left: 5px solid var(--ink);
+        padding: 18px 24px 10px;
+        margin: 18px 0;
+      }
+      .task.complete {
+        border-left-color: var(--ok);
+      }
+      .task header {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: baseline;
+        gap: 10px;
+        margin-bottom: 6px;
+      }
+      .task .tn {
+        font: 500 12px var(--mono);
+        color: var(--sun);
+        letter-spacing: 0.06em;
+      }
+      .task h3 {
+        margin: 0;
+        font-size: 19px;
+        flex: 1 1 300px;
+      }
+      .task .count {
+        font: 400 12px var(--mono);
+        color: var(--set);
+      }
+      h4.lab {
+        font: 500 10px var(--mono);
+        letter-spacing: 0.14em;
+        text-transform: uppercase;
+        color: var(--set);
+        margin: 14px 0 2px;
+      }
+      li.step {
+        list-style: none;
+        display: flex;
+        gap: 10px;
+        margin: 10px 0 10px -22px;
+      }
+      li.step .box {
+        flex: 0 0 14px;
+        height: 14px;
+        margin-top: 5px;
+        border: 1.5px solid var(--ink);
+        background: var(--raised);
+      }
+      li.step.done .box {
+        background: var(--ok);
+        border-color: var(--ok);
+      }
+      li.step.done > div {
+        color: var(--muted);
+      }
+      li.step ul {
+        padding-left: 18px;
+      }
+      li.run,
+      li.expected {
+        list-style: none;
+        margin: 4px 0 4px -18px;
+        display: flex;
+        gap: 10px;
+        font-size: 14px;
+      }
+      li.run .k,
+      li.expected .k {
+        flex: 0 0 72px;
+        font: 500 10px/2.2 var(--mono);
+        letter-spacing: 0.12em;
+        text-transform: uppercase;
+        color: var(--set);
+      }
+      li.expected .k {
+        color: var(--ok);
+      }
+      .viz {
+        background: var(--raised);
+        border: 1px solid var(--line);
+        padding: 20px 22px;
+        margin: 0 0 28px;
+      }
+      .viz h4 {
+        margin: 0 0 2px;
+        font-size: 15px;
+      }
+      .viz .k {
+        font: 400 12px var(--mono);
+        color: var(--set);
+        margin: 0 0 16px;
+      }
+      .lanes {
+        display: grid;
+        grid-template-columns: repeat(6, 1fr);
+        gap: 8px;
+      }
+      .lane {
+        border: 1.5px solid var(--ink);
+        padding: 10px 10px 8px;
+        min-height: 92px;
+        position: relative;
+      }
+      .lane.off {
+        border-color: var(--line);
+        color: var(--set);
+      }
+      .lane b {
+        display: block;
+        font-size: 13px;
+        line-height: 1.25;
+      }
+      .lane .n {
+        font: 500 26px var(--mono);
+        color: var(--sun);
+      }
+      .lane.off .n {
+        color: var(--line);
+      }
+      .lane small {
+        display: block;
+        font: 400 11px var(--mono);
+        color: var(--set);
+      }
+      .lane:not(:last-child)::after {
+        content: "";
+        position: absolute;
+        right: -9px;
+        top: 50%;
+        width: 10px;
+        border-top: 1.5px solid var(--line);
+      }
+      .strip {
+        display: flex;
+        gap: 3px;
+        height: 34px;
+        margin-top: 4px;
+      }
+      .seg {
+        position: relative;
+        background: var(--well);
+        text-decoration: none;
+        color: var(--ink);
+        font: 500 11px/34px var(--mono);
+        text-align: center;
+        min-width: 26px;
+        overflow: hidden;
+      }
+      .seg i {
+        position: absolute;
+        inset: 0 auto 0 0;
+        background: var(--ok);
+        opacity: 0.85;
+      }
+      .seg span {
+        position: relative;
+      }
+      .road {
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        border-top: 2px solid var(--ink);
+      }
+      .rel {
+        padding: 14px 12px 4px 0;
+      }
+      .rel > b {
+        display: block;
+        font-size: 15px;
+      }
+      .rel > small {
+        display: block;
+        font: 400 12px var(--mono);
+        color: var(--set);
+        margin-bottom: 10px;
+      }
+      .card {
+        display: block;
+        text-decoration: none;
+        color: var(--ink);
+        background: var(--paper);
+        border: 1px solid var(--line);
+        border-left: 4px solid var(--ink);
+        padding: 10px 12px;
+        margin: 0 0 8px;
+      }
+      .card:hover {
+        border-color: var(--ink);
+      }
+      .card.s-done {
+        border-left-color: var(--ok);
+      }
+      .card.s-prog {
+        border-left-color: var(--sun);
+      }
+      .card .id {
+        font: 500 11px var(--mono);
+        color: var(--sun);
+      }
+      .card b {
+        display: block;
+        font-size: 14px;
+        line-height: 1.3;
+        margin: 2px 0 6px;
+      }
+      .card .bar {
+        height: 6px;
+        background: var(--well);
+        margin: 6px 0;
+      }
+      .card .bar i {
+        display: block;
+        height: 100%;
+        background: var(--ink);
+      }
+      .card .bar i.fill {
+        background: var(--ok);
+      }
+      .card small {
+        display: block;
+        font: 400 11px/1.5 var(--mono);
+        color: var(--set);
+      }
+      .dots {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px;
+        margin-top: 6px;
+      }
+      .dot {
+        width: 10px;
+        height: 10px;
+        border-radius: 50%;
+        background: var(--ink);
+      }
+      .dot.p-must {
+        background: var(--sun);
+      }
+      .dot.p-could {
+        background: transparent;
+        box-shadow: inset 0 0 0 1.5px var(--set);
+      }
+      .cover {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+      }
+      .cover a {
+        font: 500 10px/1 var(--mono);
+        padding: 7px;
+        border-radius: 999px;
+        text-decoration: none;
+        color: var(--paper);
+        background: var(--ink);
+      }
+      .cover a.p-must {
+        background: var(--sun);
+      }
+      .cover a.p-could {
+        background: transparent;
+        color: var(--set);
+        box-shadow: inset 0 0 0 1px var(--set);
+      }
+      .cover a.miss {
+        background: transparent;
+        color: var(--sun);
+        box-shadow: inset 0 0 0 1.5px var(--sun);
+        outline: 2px dashed var(--sun);
+        outline-offset: 2px;
+      }
+      .legend {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 18px;
+        font: 400 12px var(--mono);
+        color: var(--set);
+        padding-top: 12px;
+        margin-top: 14px;
+        border-top: 1px solid var(--line);
+      }
+      .legend i {
+        display: inline-block;
+        width: 10px;
+        height: 10px;
+        border-radius: 50%;
+        margin-right: 6px;
+        vertical-align: -1px;
+      }
+      .pager {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 12px;
+        margin-top: 56px;
+      }
+      .pager a {
+        display: block;
+        border: 1px solid var(--line);
+        background: var(--raised);
+        padding: 14px 16px;
+        text-decoration: none;
+        color: var(--ink);
+      }
+      .pager a:hover {
+        border-color: var(--sun);
+      }
+      .pager small {
+        display: block;
+        font: 400 11px var(--mono);
+        color: var(--set);
+        text-transform: uppercase;
+        letter-spacing: 0.1em;
+      }
+      .pager .next {
+        text-align: right;
+        grid-column: 2;
+      }
+      footer {
+        margin-top: 40px;
+        border-top: 1px solid var(--line);
+        padding-top: 14px;
+        font: 400 12px var(--mono);
+        color: var(--set);
+      }
+      @media (max-width: 960px) {
+        .wrap {
+          grid-template-columns: 1fr;
+        }
+        nav {
+          position: static;
+          max-height: none;
+        }
+        .lanes {
+          grid-template-columns: repeat(3, 1fr);
+        }
+        .road {
+          grid-template-columns: 1fr 1fr;
+        }
+        .lane::after {
+          display: none;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <nav>
+        <b>This plan</b><a class="" href="00-overview.html"><span>Overview</span></a
+        ><a class="" href="01a-guidance-errors.html"
+          ><span>1a · Guidance and errors</span><small>22/23</small></a
+        ><a class="" href="01b-files-versions-guide.html"
+          ><span>1b · Files, versions, guide</span><small>18/21</small></a
+        ><a class="" href="01c-native-image-data.html"
+          ><span>1c · Built-in image and data tools</span><small>6/29</small></a
+        ><a class="" href="02a-screenshots.html"
+          ><span>2a · Screenshots that fit</span><small>0/17</small></a
+        ><a class="" href="02b-file-fonts-layout.html"
+          ><span>2b · File key, fonts, layout check</span><small>0/17</small></a
+        ><a class="" href="03a-job-store.html"><span>3a · Job store</span><small>0/21</small></a
+        ><a class="" href="03b-cancel-progress.html"
+          ><span>3b · Cancel and progress</span><small>0/17</small></a
+        ><a class="" href="03c-queue-changes-restarts.html"
+          ><span>3c · Queue, changes, restarts</span><small>0/21</small></a
+        ><a class="" href="03d-live-suite.html"
+          ><span>3d · Live suite and ship</span><small>0/6</small></a
+        ><a class="" href="04a-scripts-images.html"
+          ><span>4a · Scripts and images</span><small>0/16</small></a
+        ><a class="" href="04b-reads-canvas.html"
+          ><span>4b · Reads and canvas</span><small>0/20</small></a
+        ><a class="" href="04c-html-import.html"><span>4c · HTML import</span><small>0/13</small></a
+        ><a class="cur" href="04d-dashboard.html"
+          ><span>4d · Reliability dashboard and ship</span><small>0/12</small></a
+        ><b>Spec</b
+        ><a href="../../specs/2026-11-02-relay-reliability-requirements.html">Requirements</a
+        ><a href="../../specs/2026-11-02-relay-reliability-backlog.html">Backlog</a>
+      </nav>
+      <main>
+        <div class="hero">
+          <div class="eyebrow">Relay reliability and speed · Phase 4d · Release 4 · 0.15.0</div>
+          <h1>Reliability dashboard and ship</h1>
+          <p>
+            Per-tool reliability on the dashboard for this session and the last 7 days, then release
+            0.15.0. Same branch as 4a.
+          </p>
+          <div class="meta">
+            <span class="chip s-todo">not started</span><span class="chip">3 tasks</span
+            ><span class="chip">0 of 12 steps done</span
+            ><a
+              class="rq p-should"
+              href="../../specs/2026-11-02-relay-reliability-requirements.html#R-OPS-01"
+              title="Reliability panel on the dashboard (should)"
+              >R-OPS-01</a
+            >
+          </div>
+          <div class="sun todo" aria-hidden="true"></div>
+        </div>
+        <section class="viz">
+          <h4>Where this phase works</h4>
+          <p class="k">
+            Files this phase creates or changes, by part of the relay, from Figma to the agent's
+            side. Hover a box for the list.
+          </p>
+          <div class="lanes">
+            <div class="lane off" title="">
+              <span class="n">0</span><b>Plugin in Figma</b><small>untouched</small>
+            </div>
+            <div class="lane off" title="">
+              <span class="n">0</span><b>Plugin panel</b><small>untouched</small>
+            </div>
+            <div
+              class="lane"
+              title="server/src/history.ts
+server/src/activity.ts
+server/src/leader.ts
+server/src/history.test.ts"
+            >
+              <span class="n">4</span><b>Relay server</b><small>4 files</small>
+            </div>
+            <div
+              class="lane"
+              title="server/dashboard/render.js
+server/dashboard/dashboard.js
+server/dashboard/dashboard.css
+server/dashboard/render.test.ts"
+            >
+              <span class="n">4</span><b>Status page</b><small>4 files</small>
+            </div>
+            <div class="lane off" title="">
+              <span class="n">0</span><b>Live tests</b><small>untouched</small>
+            </div>
+            <div class="lane off" title="">
+              <span class="n">0</span><b>Docs and rules</b><small>untouched</small>
+            </div>
+          </div>
+        </section>
+        <section class="viz">
+          <h4>Tasks, sized by their steps</h4>
+          <p class="k">
+            Each block is one task; its width is its number of steps and the green fill is how many
+            are ticked. Click to jump.
+          </p>
+          <div class="strip">
+            <a class="seg" href="#task-1" style="flex: 5" title="Task 1: History file · 0/5 steps"
+              ><i style="width: 0%"></i><span>T1</span></a
+            ><a
+              class="seg"
+              href="#task-2"
+              style="flex: 5"
+              title="Task 2: Dashboard panel · 0/5 steps"
+              ><i style="width: 0%"></i><span>T2</span></a
+            ><a
+              class="seg"
+              href="#task-3"
+              style="flex: 2"
+              title="Task 3: Live check and ship release 4 · 0/2 steps"
+              ><i style="width: 0%"></i><span>T3</span></a
+            >
+          </div>
+        </section>
+        <section class="foryou">
+          <h2 id="what-changes-for-you">What changes for you</h2>
+          <ul>
+            <li>
+              The relay's status page gets a reliability table. For each tool you can see how often
+              it was called, how often it failed and why, how slow it was, and how many duplicate
+              runs were prevented, for today and for the last 7 days.
+            </li>
+            <li>
+              If an update makes something worse, it shows up there right away. Nobody has to dig
+              through old transcripts.
+            </li>
+          </ul>
+        </section>
+        <section>
+          <h2 id="goal-and-scope">Goal and scope</h2>
+          <p>
+            Per-tool reliability on the dashboard for this session and the last 7 days, then release
+            0.15.0. Same branch as 4a.
+          </p>
+          <ul>
+            <li>
+              <strong>In:</strong>
+              <a
+                class="rq p-should"
+                href="../../specs/2026-11-02-relay-reliability-requirements.html#R-OPS-01"
+                title="Reliability panel on the dashboard (should)"
+                >R-OPS-01</a
+              >.
+            </li>
+            <li>
+              <strong>Out:</strong> any charts beyond the table; sending the history anywhere.
+            </li>
+          </ul>
+        </section>
+        <section>
+          <h2 id="requirements">Requirements</h2>
+          <p>
+            From the <a href="../../specs/2026-11-02-relay-reliability-requirements.html">spec</a>:
+          </p>
+          <ul>
+            <li>
+              <strong
+                ><a
+                  class="rq p-should"
+                  href="../../specs/2026-11-02-relay-reliability-requirements.html#R-OPS-01"
+                  title="Reliability panel on the dashboard (should)"
+                  >R-OPS-01</a
+                ></strong
+              >
+              Per tool, this session and the last 7 days: calls, errors by kind (timeout, not
+              connected, plugin error, validation), median and slowest duration, jobs running,
+              queued, stalled and lost, and duplicates prevented. History in a small local file,
+              capped at 5 MB.
+            </li>
+          </ul>
+        </section>
+        <section>
+          <h2 id="dependencies">Dependencies</h2>
+          <p>4a–4c on the branch; 3c's per-file jobs in <code>status()</code>.</p>
+        </section>
+        <section>
+          <h2 id="implementation-notes">Implementation notes</h2>
+          <ul>
+            <li>
+              <strong>Server:</strong> <code>server/src/history.ts</code> (new),
+              <code>server/src/activity.ts</code>, <code>server/src/leader.ts</code>,
+              <code>server/dashboard/render.js</code>, <code>server/dashboard/dashboard.js</code>,
+              <code>server/dashboard/dashboard.css</code>.
+            </li>
+            <li>
+              The history file is <code>~/.figma-design-relay/history.jsonl</code> (overview
+              decision). It is local only, and nothing is sent anywhere.
+            </li>
+          </ul>
+        </section>
+        <section>
+          <h2 id="tasks">Tasks</h2>
+          <article class="task" id="task-1">
+            <header>
+              <span class="tn">TASK 1</span>
+              <h3>History file</h3>
+              <a
+                class="rq p-should"
+                href="../../specs/2026-11-02-relay-reliability-requirements.html#R-OPS-01"
+                title="Reliability panel on the dashboard (should)"
+                >R-OPS-01</a
+              ><span class="count">0/5 steps</span>
+            </header>
+            <h4 class="lab">Files</h4>
+            <ul>
+              <li>
+                Create: <code>server/src/history.ts</code>, <code>server/src/history.test.ts</code>
+              </li>
+              <li>Modify: <code>server/src/activity.ts</code> (append each finished call)</li>
+            </ul>
+            <h4 class="lab">Interfaces</h4>
+            <ul>
+              <li>
+                Produces:
+                <code
+                  >export type ErrorKind = &quot;timeout&quot; | &quot;not-connected&quot; |
+                  &quot;plugin&quot; | &quot;validation&quot;</code
+                >; <code>export function classifyError(message: string): ErrorKind</code>;
+                <code
+                  >export interface ToolStats { tool: string; calls: number; errors:
+                  Record&lt;ErrorKind, number&gt;; medianMs: number; slowestMs: number; duplicates:
+                  number }</code
+                >;
+                <code
+                  >export class CallHistory { constructor(path: string, opts?: { maxBytes?: number;
+                  now?: () =&gt; number }); append(e: { at: number; tool: string; ms: number;
+                  errorKind?: ErrorKind; duplicate?: boolean }): void; summary(sinceMs: number):
+                  ToolStats[] }</code
+                >. The default path is <code>~/.figma-design-relay/history.jsonl</code>;
+                <code>maxBytes</code> is 5,000,000 and the oldest half is dropped when full.
+              </li>
+            </ul>
+            <ul>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  <strong>Step 1: Write the failing tests</strong> (in a
+                  <code>mkdtemp</code> directory only):
+                  <ul>
+                    <li>
+                      <code>appends and summarises per tool</code>;
+                      <code>classifies each kind</code>; <code>trims past maxBytes</code>;
+                      <code>7-day window excludes older</code>.
+                    </li>
+                  </ul>
+                </div>
+              </li>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  <strong>Step 2: Run them and see them fail.</strong>
+                  <ul>
+                    <li class="run">
+                      <span class="k">Run</span
+                      ><span><code>cd server &amp;&amp; bun test src/history.test.ts</code></span>
+                    </li>
+                    <li class="expected">
+                      <span class="k">Expected</span><span>FAIL, module not found.</span>
+                    </li>
+                  </ul>
+                </div>
+              </li>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  <strong>Step 3: Implement</strong> <code>CallHistory</code> and hook it into
+                  <code>activity.ts</code>.
+                </div>
+              </li>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  <strong>Step 4: Run them and see them pass.</strong>
+                  <ul>
+                    <li class="run">
+                      <span class="k">Run</span
+                      ><span><code>cd server &amp;&amp; bun test</code></span>
+                    </li>
+                    <li class="expected"><span class="k">Expected</span><span>PASS.</span></li>
+                  </ul>
+                </div>
+              </li>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div><strong>Step 5: Commit</strong> <code>feat(server): call history</code>.</div>
+              </li>
+            </ul>
+          </article>
+          <article class="task" id="task-2">
+            <header>
+              <span class="tn">TASK 2</span>
+              <h3>Dashboard panel</h3>
+              <a
+                class="rq p-should"
+                href="../../specs/2026-11-02-relay-reliability-requirements.html#R-OPS-01"
+                title="Reliability panel on the dashboard (should)"
+                >R-OPS-01</a
+              ><span class="count">0/5 steps</span>
+            </header>
+            <h4 class="lab">Files</h4>
+            <ul>
+              <li>
+                Modify: <code>server/dashboard/render.js</code>,
+                <code>server/dashboard/render.test.ts</code>,
+                <code>server/dashboard/dashboard.js</code>,
+                <code>server/dashboard/dashboard.css</code>,
+                <code>server/src/leader.ts</code> (<code>status()</code> gains
+                <code>reliability: { session: ToolStats[]; week: ToolStats[] }</code> and job counts
+                by state)
+              </li>
+            </ul>
+            <h4 class="lab">Interfaces</h4>
+            <ul>
+              <li>
+                Consumes: <code>CallHistory.summary</code> (Task 1); per-file <code>jobs</code> (3c
+                Task 4).
+              </li>
+            </ul>
+            <ul>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  <strong>Step 1: Write the failing render tests:</strong>
+                  <ul>
+                    <li>
+                      <code>table lists calls, errors by kind, median and slowest per tool</code>.
+                    </li>
+                    <li><code>job states and duplicates prevented shown</code>.</li>
+                    <li><code>empty history shows &quot;no calls yet&quot;</code>.</li>
+                  </ul>
+                </div>
+              </li>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  <strong>Step 2: Run them and see them fail.</strong>
+                  <ul>
+                    <li class="run">
+                      <span class="k">Run</span
+                      ><span
+                        ><code>cd server &amp;&amp; bun test dashboard/render.test.ts</code></span
+                      >
+                    </li>
+                    <li class="expected">
+                      <span class="k">Expected</span><span>FAIL on the new cases.</span>
+                    </li>
+                  </ul>
+                </div>
+              </li>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  <strong>Step 3: Implement</strong> the panel in the dashboard's existing style.
+                </div>
+              </li>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  <strong>Step 4: Run them and see them pass.</strong>
+                  <ul>
+                    <li class="run">
+                      <span class="k">Run</span
+                      ><span
+                        ><code>cd server &amp;&amp; bun test &amp;&amp; bun run build</code></span
+                      >
+                    </li>
+                    <li class="expected">
+                      <span class="k">Expected</span><span>PASS; no type errors.</span>
+                    </li>
+                  </ul>
+                </div>
+              </li>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  <strong>Step 5: Commit</strong> <code>feat(dashboard): reliability panel</code>.
+                </div>
+              </li>
+            </ul>
+          </article>
+          <article class="task" id="task-3">
+            <header>
+              <span class="tn">TASK 3</span>
+              <h3>Live check and ship release 4</h3>
+              <span class="count">0/2 steps</span>
+            </header>
+            <ul>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  <strong>Step 1: Run <code>live-figma-check</code></strong> and record each case in
+                  <code>live-check.md</code>:
+                  <ul>
+                    <li>A helper is saved and used in two scripts across a plugin restart.</li>
+                    <li>
+                      The same photo placed 20 times uploads once; a 6000 px image is downscaled; a
+                      rectangle and a frame are filled through <code>targetNodeId</code>.
+                    </li>
+                    <li>A paged read of the brand file's biggest page joins up whole.</li>
+                    <li>
+                      Three <code>find_free_space</code> placements on a busy page never overlap.
+                    </li>
+                    <li>Notes written in one session are read in a fresh one.</li>
+                    <li><code>whoami</code> reports 1 mode per collection on the brand file.</li>
+                    <li>The fidelity fixture imports as recorded in 4c.</li>
+                    <li>The dashboard matches a scripted run of known calls.</li>
+                    <li>One follower call for each new tool.</li>
+                  </ul>
+                </div>
+              </li>
+              <li class="step">
+                <span class="box" aria-hidden="true"></span>
+                <div>
+                  <strong>Step 2: Run <code>finish-task</code>.</strong> Bump to 0.15.0 and land it
+                  as in release 1. Mark 4a–4d done in the overview.
+                </div>
+              </li>
+            </ul>
+          </article>
+        </section>
+        <section>
+          <h2 id="acceptance-checks">Acceptance checks</h2>
+          <ul>
+            <li>Server tests green; <code>bun run build</code> clean.</li>
+            <li>
+              <code>live-check.md</code> records every case in Task 3 as passed, with the tested
+              commit.
+            </li>
+            <li>The release-4 PR is merged into <code>dev</code> after its review rounds.</li>
+          </ul>
+        </section>
+        <div class="pager">
+          <a href="04c-html-import.html"><small>← Previous</small>4c · HTML import</a>
+        </div>
+        <footer>
+          Source of truth: 04d-dashboard.md · rebuild with
+          <code
+            >node docs/superpowers/_src/build-folder-plan.mjs
+            docs/superpowers/plans/2026-11-02-relay-reliability</code
+          >
+        </footer>
+      </main>
+    </div>
+  </body>
+</html>

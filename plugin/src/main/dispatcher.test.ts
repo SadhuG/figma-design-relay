@@ -16,6 +16,7 @@ const page = {
     loaded = true;
   },
 };
+const commits: string[] = [];
 const api: any = {
   editorType: "figma",
   fileKey: "test",
@@ -23,6 +24,9 @@ const api: any = {
   currentPage: { selection: [] },
   on() {},
   showUI() {},
+  commitUndo() {
+    commits.push("commit");
+  },
   ui: {
     postMessage(message: any) {
       messages.push(message);
@@ -1378,4 +1382,13 @@ test("show-nodes says so when every node is gone", async () => {
   nodes.set("27:1", null);
   await api.ui.onmessage({ type: "show-nodes", nodeIds: ["27:1"], select: false });
   expect(notes).toEqual(["Those layers are gone."]);
+});
+
+test("an editing request is bracketed by undo commits and a read is not", async () => {
+  commits.length = 0;
+  await dispatch("create_frame", undefined, {});
+  expect(commits).toEqual(["commit", "commit"]);
+  commits.length = 0;
+  await dispatch("get_node", ["2:0"]);
+  expect(commits).toEqual([]);
 });

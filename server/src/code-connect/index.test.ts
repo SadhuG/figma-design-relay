@@ -4,12 +4,17 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import type { SerializedNode } from "../codegen/tokens.js";
 import {
+  answeringCodeConnectKey,
   buildCodeConnectIndex,
+  codeConnectFilter,
+  localCodeConnectKey,
   mappingsForFile,
   mappingsForTree,
+  pickCodeConnectKey,
   pickFigmaFileKey,
   selectMappings,
 } from "./index.js";
+import { isSessionKey } from "../types.js";
 
 let root: string;
 
@@ -166,5 +171,284 @@ describe("mappingsForFile", () => {
   test("returns every mapping for a session key rather than none", async () => {
     const index = await buildCodeConnectIndex(root);
     expect(mappingsForFile(index, "unsaved-abc-123")).toHaveLength(3);
+  });
+});
+
+describe("pickCodeConnectKey", () => {
+  const files = [{ fileKey: "AbCdEfGhIjKlMnOpQrStUv", fileName: "Website" }];
+  const unsaved = [{ fileKey: "unsaved-1-2", fileName: "Draft" }];
+
+  test("a file name is never taken as a Figma key; the connected file's key is", () => {
+    expect(pickCodeConnectKey("Website", files)).toBe("AbCdEfGhIjKlMnOpQrStUv");
+  });
+
+  test("a stale key with one file open resolves to that file's key", () => {
+    expect(pickCodeConnectKey("stale", files)).toBe("AbCdEfGhIjKlMnOpQrStUv");
+  });
+
+  test("a rerouted call to an unsaved file has no key", () => {
+    expect(pickCodeConnectKey("Draft", unsaved)).toBeUndefined();
+    expect(pickCodeConnectKey("stale", unsaved)).toBeUndefined();
+  });
+
+  test("a name with no match is not a key", () => {
+    expect(pickCodeConnectKey("Website", [])).toBeUndefined();
+  });
+
+  test("a real-looking key that is not connected is trusted", () => {
+    expect(pickCodeConnectKey("ZyXwVuTsRqPoNmLkJiHgFe", [])).toBe("ZyXwVuTsRqPoNmLkJiHgFe");
+  });
+
+  test("no explicit key uses the only connected file", () => {
+    expect(pickCodeConnectKey(undefined, files)).toBe("AbCdEfGhIjKlMnOpQrStUv");
+  });
+
+  // The plugin reports a session key, so the caller's key from the file URL is the only real
+  // one: routing goes to the unsaved file, but mapping lookups must use the caller's key.
+  test("a real key the caller passed is used when the connected file is unsaved", () => {
+    expect(pickCodeConnectKey("ZyXwVuTsRqPoNmLkJiHgFe", unsaved)).toBe("ZyXwVuTsRqPoNmLkJiHgFe");
+  });
+});
+
+describe("a node mapped in two files, with the plugin on an unsaved key", () => {
+  const key = (name: string) => name.padEnd(22, "x");
+  let twoFiles: string;
+
+  beforeAll(async () => {
+    twoFiles = await mkdtemp(path.join(tmpdir(), "cc-two-files-"));
+    await writeFile(
+      path.join(twoFiles, "Button.figma.tsx"),
+      `figma.connect(Button, "https://figma.com/design/${key("Web")}/DS?node-id=1-2");\n` +
+        `figma.connect(NativeButton, "https://figma.com/design/${key("App")}/DS?node-id=1-2");`
+    );
+  });
+
+  afterAll(async () => {
+    await rm(twoFiles, { recursive: true, force: true });
+  });
+
+  test("the caller's real key picks that file's mapping, not an ambiguous pair", async () => {
+    const index = await buildCodeConnectIndex(twoFiles);
+    const connected = [{ fileKey: "unsaved-9-9", fileName: "App" }];
+    const fileKey = pickCodeConnectKey(key("App"), connected);
+    expect(selectMappings(index, ["1:2"], fileKey)).toEqual({
+      mappings: [expect.objectContaining({ component: "NativeButton" })],
+      unmapped: [],
+    });
+  });
+
+  // get_code_connect_map reads only the local index: no file answered, so nothing may replace
+  // the real key the caller supplied, even when another real file is the only one open.
+  test("a local lookup honours the caller's real key over the only connected file's", async () => {
+    const index = await buildCodeConnectIndex(twoFiles);
+    const connected = [{ fileKey: key("Web"), fileName: "Web" }];
+    const fileKey = localCodeConnectKey(key("App"), connected);
+    expect(fileKey).toBe(key("App"));
+    expect(selectMappings(index, ["1:2"], fileKey).mappings).toEqual([
+      expect.objectContaining({ component: "NativeButton" }),
+    ]);
+  });
+
+  test("a local lookup still resolves a name or stale key through the connected files", () => {
+    const connected = [{ fileKey: key("Web"), fileName: "Web" }];
+    expect(localCodeConnectKey("Web", connected)).toBe(key("Web"));
+    expect(localCodeConnectKey("stale", connected)).toBe(key("Web"));
+  });
+});
+
+// A key the workspace's own mappings use is a real file key, however short: it wins before a
+// name or stale-key match could swap in a connected file's key.
+describe("a key the local mappings use", () => {
+  test("is used as-is, not matched to the only connected file", async () => {
+    const index = await buildCodeConnectIndex(root);
+    const connected = [{ fileKey: "Zed", fileName: "Other" }];
+    expect(localCodeConnectKey("AbC", connected, index)).toBe("AbC");
+    expect(selectMappings(index, ["1:2"], localCodeConnectKey("AbC", connected, index))).toEqual({
+      mappings: [expect.objectContaining({ component: "Button" })],
+      unmapped: [],
+    });
+  });
+
+  test("is the caller's key when the answering file is unsaved", async () => {
+    const index = await buildCodeConnectIndex(root);
+    expect(answeringCodeConnectKey("unsaved-1-1", "AbC", index)).toBe("AbC");
+  });
+});
+
+describe("answeringCodeConnectKey", () => {
+  const real = "AbCdEfGhIjKlMnOpQrStUv";
+  const caller = "ZyXwVuTsRqPoNmLkJiHgFe";
+
+  test("the file that answered wins when it reports a real key", () => {
+    expect(answeringCodeConnectKey(real, caller)).toBe(real);
+    expect(answeringCodeConnectKey(real, "Website")).toBe(real);
+  });
+
+  test("an unsaved answer falls back to the caller's real key", () => {
+    expect(answeringCodeConnectKey("unsaved-1-2", caller)).toBe(caller);
+  });
+
+  test("an unsaved answer and no real key from the caller is unknown", () => {
+    expect(answeringCodeConnectKey("unsaved-1-2", "Website")).toBeUndefined();
+    expect(answeringCodeConnectKey("unsaved-1-2", undefined)).toBeUndefined();
+  });
+
+  // A long single-word name looks like a key; the answering file's own name says it is not.
+  test("the answering file's name is never taken for a key, however key-shaped", () => {
+    expect(
+      answeringCodeConnectKey(
+        "unsaved-1-2",
+        "MarketingDesignSystem",
+        undefined,
+        "MarketingDesignSystem"
+      )
+    ).toBeUndefined();
+  });
+
+  // The workspace may map a file whose key happens to equal an open file's name. When the
+  // bridge found the file by that name, the text was a name, so the mapping is not this file's.
+  test("an index key equal to the answering file's name is not taken when matched by name", async () => {
+    const index = await buildCodeConnectIndex(root);
+    // "AbC" is a key the index uses; here it is also the open file's name.
+    expect(answeringCodeConnectKey("unsaved-1-2", "AbC", index, "AbC", "name")).toBeUndefined();
+    expect(answeringCodeConnectKey("unsaved-1-2", "abc", index, "AbC")).toBeUndefined();
+  });
+
+  test("an index key is still the caller's key when the bridge forgave a stale key", async () => {
+    const index = await buildCodeConnectIndex(root);
+    expect(answeringCodeConnectKey("unsaved-1-2", "AbC", index, "Draft", "only-file")).toBe("AbC");
+  });
+
+  test("text the bridge matched as a name is never a key, whatever its shape", () => {
+    expect(
+      answeringCodeConnectKey("unsaved-1-2", "ZyXwVuTsRqPoNmLkJiHgFe", undefined, "Other", "name")
+    ).toBeUndefined();
+  });
+});
+
+describe("codeConnectFilter", () => {
+  const marketing = { fileKey: "MktKeyMktKeyMktKeyMkt1", fileName: "MarketingDesignSystem" };
+  const web = { fileKey: "WebKeyWebKeyWebKeyWeb1", fileName: "Web" };
+
+  // The same precedence as the bridge's matchFile: the name exactly as displayed first, then
+  // trimmed and case-insensitive; a tie matches nothing.
+  test("a name follows the bridge's precedence: the exact displayed name wins a tie", () => {
+    const exact = { fileKey: "ExactKeyExactKeyExact1", fileName: "Components" };
+    const spaced = { fileKey: "SpaceKeySpaceKeySpace1", fileName: " components " };
+    expect(codeConnectFilter("Components", [exact, spaced])).toEqual({ key: exact.fileKey });
+    expect(codeConnectFilter(" components ", [exact, spaced])).toEqual({ key: spaced.fileKey });
+    expect(codeConnectFilter("COMPONENTS", [exact, spaced])).toEqual({ unmatched: true });
+  });
+
+  test("a unique connected name resolves before the key-shape guess", () => {
+    expect(codeConnectFilter("MarketingDesignSystem", [marketing, web])).toEqual({
+      key: marketing.fileKey,
+    });
+    expect(codeConnectFilter("marketingdesignsystem", [marketing, web])).toEqual({
+      key: marketing.fileKey,
+    });
+  });
+
+  test("a key the local mappings use wins first, then an exact connected key", async () => {
+    const index = await buildCodeConnectIndex(root);
+    expect(codeConnectFilter("AbC", [web], index)).toEqual({ key: "AbC" });
+    expect(codeConnectFilter(web.fileKey, [marketing, web], index)).toEqual({ key: web.fileKey });
+  });
+
+  test("a key-shaped string that names no connected file is taken as a key", () => {
+    expect(codeConnectFilter("ZyXwVuTsRqPoNmLkJiHgFe", [marketing, web])).toEqual({
+      key: "ZyXwVuTsRqPoNmLkJiHgFe",
+    });
+  });
+
+  test("a filter that resolves to nothing says so, unlike an omitted one", () => {
+    expect(codeConnectFilter("nope", [marketing, web])).toEqual({ unmatched: true });
+    expect(codeConnectFilter(undefined, [marketing, web])).toEqual({});
+  });
+
+  // A file known only by its session key cannot scope a lookup; it must not read as "no filter".
+  test("a filter that reaches a file with only a session key says so", () => {
+    const draft = { fileKey: "unsaved-1-1", fileName: "Draft" };
+    expect(codeConnectFilter("unsaved-1-1", [draft])).toEqual({ session: draft });
+    expect(codeConnectFilter("Draft", [draft, { fileKey: "K", fileName: "Other" }])).toEqual({
+      session: draft,
+    });
+    expect(codeConnectFilter("nope", [draft])).toEqual({ session: draft });
+  });
+
+  test("an omitted filter with one unsaved file open is no filter", () => {
+    expect(codeConnectFilter(undefined, [{ fileKey: "unsaved-1-1", fileName: "D" }])).toEqual({});
+  });
+
+  // A session key that is not connected names a file that has gone. It is not a stale key to
+  // forgive: the only open file is someone else's, with its own mappings.
+  // Only a key the relay KNOWS departed (the bridge's own record) is a departed session.
+  test("a known departed session key asks for the URL key, never the only open file", () => {
+    const b = { fileKey: "BbbbbbbbbbbbbbbbbbbbbB", fileName: "B" };
+    const gone = "unsaved-mfx2k8q1-a1b2c3d4";
+    const departed = new Set([gone]);
+    expect(codeConnectFilter(gone, [b], undefined, departed)).toEqual({ goneSession: gone });
+    expect(codeConnectFilter(gone, [], undefined, departed)).toEqual({ goneSession: gone });
+  });
+
+  // Session-shaped but neither open nor a known departure: a closed session, or a file not open.
+  // The relay cannot tell, so it says so, and never falls back to an unrelated open file.
+  test("an unknown session-shaped key is ambiguous, not the only open file", () => {
+    const b = { fileKey: "BbbbbbbbbbbbbbbbbbbbbB", fileName: "B" };
+    const unknown = "unsaved-mfx2k8q1-a1b2c3d4";
+    expect(codeConnectFilter(unknown, [b], undefined, new Set())).toEqual({
+      unknownSession: unknown,
+    });
+    expect(codeConnectFilter(unknown, [b])).toEqual({ unknownSession: unknown });
+  });
+
+  // A recorded departure is the relay's own fact about that key; a different open file that
+  // happens to be displayed under exactly that string must not take its place.
+  test("a recorded departed session key wins over an open file displayed under that name", () => {
+    const gone = "unsaved-mfx2k8q1-a1b2c3d4";
+    const impostor = { fileKey: "IiiiiiiiiiiiiiiiiiiiiI", fileName: gone };
+    expect(codeConnectFilter(gone, [impostor], undefined, new Set([gone]))).toEqual({
+      goneSession: gone,
+    });
+  });
+
+  // The same for a REAL key: file A closed, and B, still open, is displayed under A's key. A's
+  // key scopes the lookup to A's own mappings, never B's.
+  test("a recorded departed real key is scoped to itself, not a same-named open file", () => {
+    const aKey = "AaaaClosedAaaaClosedA1";
+    const b = { fileKey: "BbbbOpenBbbbOpenBbbb1", fileName: aKey };
+    expect(codeConnectFilter(aKey, [b], undefined, new Set([aKey]))).toEqual({ key: aKey });
+  });
+
+  // A real open file whose NAME happens to look like a session key resolves by name, as the
+  // bridge resolves it.
+  test("an open file named like a session key resolves by name", () => {
+    const template = { fileKey: "TtttttttttttttttttttttT", fileName: "unsaved-template-v2" };
+    const other = { fileKey: "OooooooooooooooooooooO", fileName: "Other" };
+    expect(isSessionKey("unsaved-template-v2")).toBe(true);
+    expect(codeConnectFilter("unsaved-template-v2", [template, other])).toEqual({
+      key: template.fileKey,
+    });
+  });
+
+  // Only the relay's own generated format is a session key. A file someone named
+  // "unsaved-draft" is a name, and matches as the bridge matches it.
+  test("a file displayed as 'unsaved-draft' is a name, not a departed session", () => {
+    const draft = { fileKey: "DdddddddddddddddddddddD", fileName: "unsaved-draft" };
+    const other = { fileKey: "OooooooooooooooooooooO", fileName: "Other" };
+    expect(codeConnectFilter("unsaved-draft", [draft, other])).toEqual({ key: draft.fileKey });
+  });
+});
+
+describe("isSessionKey", () => {
+  test("matches the plugin's generated session keys", () => {
+    expect(isSessionKey("unsaved-mfx2k8q1-a1b2c3d4")).toBe(true);
+    expect(isSessionKey("unsaved-mfx2k8q1-a1b")).toBe(true);
+  });
+
+  test("does not match names that merely start with unsaved-", () => {
+    expect(isSessionKey("unsaved-draft")).toBe(false);
+    expect(isSessionKey("unsaved-my-draft")).toBe(false);
+    expect(isSessionKey("Unsaved-MFX2K8Q1-A1B2C3D4")).toBe(false);
   });
 });

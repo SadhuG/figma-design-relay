@@ -27,6 +27,33 @@ export function relayPort(wsUrl: string): string {
   }
 }
 
+/** `stable`, or `dev:<slot>:<port>` for a Dev slot build; the relay's list_files shows it. */
+export function buildLabel(slot: string | undefined, port: string): string {
+  return slot ? `dev:${slot}:${port}` : "stable";
+}
+
+export interface SocketIdentity {
+  fileKey: string;
+  fileName: string;
+  editorType?: string;
+  pluginVersion: string;
+  build: string;
+}
+
+/** The WebSocket URL: the file's identity plus the plugin's version and build. */
+export function relaySocketUrl(base: string, identity: SocketIdentity): string {
+  const query = new URLSearchParams({
+    fileKey: identity.fileKey,
+    fileName: identity.fileName,
+    editorType: identity.editorType ?? "",
+    relayStatus: "1",
+    build: identity.build,
+  });
+  // An unset build-time version is left out, not sent empty.
+  if (identity.pluginVersion) query.set("pluginVersion", identity.pluginVersion);
+  return `${base}?${query.toString()}`;
+}
+
 export function relayRowText(address: string, connected: boolean): string {
   return connected ? address : `${address} (no answer)`;
 }

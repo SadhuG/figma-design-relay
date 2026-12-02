@@ -30,8 +30,17 @@ plan.
 
 Plans written since 2026-10-18 are folders (`plans/YYYY-MM-DD-<slug>/00-overview.md` plus one file
 per phase), following the user's rule for small plan files. The generator reads only single-file
-plans, so a folder plan has **no HTML twin and no `index.html` card**. Its entry in
-`docs/superpowers/README.md` is the index. Don't add it to `build-plans.mjs`.
+plans, so a folder plan has **no `index.html` card**. Its entry in `docs/superpowers/README.md` is
+the index. Don't add it to `build-plans.mjs`.
+
+Folder plans from 2026-11-02 on also get one HTML page per markdown file, linked to each other
+and to the spec, built by `node docs/superpowers/_src/build-folder-plan.mjs <plan folder>`. It
+reads phase ids, releases and status from the overview's `## Phases` table (columns `#`, linked
+phase, summary, `Release`, status), requirement priorities from the `…requirements.md` spec the
+overview links, and each phase's requirement ids from bold `**R-…**` items under
+`## Requirements`. Never hand-edit those pages: edit the markdown, run Prettier on it, rebuild,
+then format the HTML. The script prints each page's task and step count; check it against the
+markdown. Older folder plans stay markdown-only.
 
 ## Moving or renaming a doc
 

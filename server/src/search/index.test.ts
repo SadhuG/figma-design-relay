@@ -23,15 +23,61 @@ const empty = { results: [], searched: ["components and component instances on t
 
 const stub = (files: ConnectedFile[], reply: (fileKey: string) => Promise<BridgeResponse>) => {
   const sent: Array<{ fileKey: string; params: Record<string, unknown> }> = [];
+  /** Whether each request asked for exact routing, in send order. */
+  const exact: boolean[] = [];
   const io: SearchIo = {
     listFiles: async () => files,
-    send: (params, fileKey) => {
+    send: (params, fileKey, options) => {
       sent.push({ fileKey, params });
+      exact.push(options?.exact === true);
       return reply(fileKey);
     },
   };
-  return { io, sent };
+  return { io, sent, exact };
 };
+
+describe("searchAcrossFiles routing", () => {
+  // The fan-out searches the files it listed, by their keys: the bridge must never forgive one
+  // of them onto another file, or that file is searched twice and listed in its own alsoIn.
+  test("each listed file is searched exactly by its own key", async () => {
+    const { io, exact } = stub([system, checkout], async () => ok(empty));
+    await searchAcrossFiles(io, { query: "button" });
+    expect(exact).toEqual([true, true]);
+  });
+
+  test("a blank fileKey is refused before anything is sent", async () => {
+    const { io, sent } = stub([system], async () => ok(empty));
+    for (const fileKey of ["", " \t "]) {
+      await expect(searchAcrossFiles(io, { query: "button", fileKey })).rejects.toThrow(
+        /fileKey is empty/
+      );
+    }
+    expect(sent).toEqual([]);
+  });
+
+  test("the caller's own fileKey is the one request the bridge may forgive", async () => {
+    const { io, exact } = stub([system], async () => ({ ...ok(empty), fileKey: "k-sys" }));
+    await searchAcrossFiles(io, { query: "button", fileKey: "stale" });
+    expect(exact).toEqual([false]);
+  });
+
+  test("a listed file that closed before its search is skipped, never substituted", async () => {
+    const { io } = stub([system, checkout], async (fileKey) => {
+      if (fileKey === "k-co") {
+        throw new Error(
+          'The file with fileKey "k-co" is no longer connected, so this request was not sent ' +
+            "to another file. Relaunch the relay plugin in that file, then call the tool again."
+        );
+      }
+      return { ...ok(empty), fileKey, fileName: "Acme Design System" };
+    });
+    const result = await searchAcrossFiles(io, { query: "button" });
+    expect(result.files.searched.map((file) => file.fileKey)).toEqual(["k-sys"]);
+    expect(result.files.skipped).toEqual([
+      { fileKey: "k-co", fileName: "Checkout Screens", reason: expect.stringContaining("k-co") },
+    ]);
+  });
+});
 
 describe("searchAcrossFiles", () => {
   test("sends today's single-file request to every selected file", async () => {
@@ -78,5 +124,111 @@ describe("searchAcrossFiles", () => {
     await expect(searchAcrossFiles(io, { query: "button" })).rejects.toThrow(
       /Q3 Brainstorm.*FigJam board/
     );
+  });
+
+  // The bridge resolves a key that is not connected, and refuses a disconnected file's key, so
+  // a fileKey search goes out under the caller's key and is labelled with the file that answered.
+  test("a stale fileKey goes to the bridge as given, and keeps the bridge's notice", async () => {
+    const notice =
+      'Note: "stale" is not a connected fileKey, so this call used "Acme Design System".';
+    const { io, sent } = stub([system], async () => ({
+      ...ok(empty),
+      fileKey: "k-sys",
+      fileName: "Acme Design System",
+      notice,
+    }));
+    const result = await searchAcrossFiles(io, { query: "button", fileKey: "stale" });
+    expect(sent.map((s) => s.fileKey)).toEqual(["stale"]);
+    expect(result.notice).toBe(notice);
+    expect(result.files.searched).toEqual([{ fileKey: "k-sys", fileName: "Acme Design System" }]);
+    expect(result.files.skipped).toEqual([]);
+  });
+
+  test("a fileKey searches exactly that file, whatever its editor", async () => {
+    const { io, sent } = stub([system, board], async () => ({
+      ...ok(empty),
+      fileKey: "k-fj",
+      fileName: "Q3 Brainstorm",
+    }));
+    const result = await searchAcrossFiles(io, { query: "button", fileKey: "k-fj" });
+    expect(sent.map((s) => s.fileKey)).toEqual(["k-fj"]);
+    expect(result.files.searched).toEqual([{ fileKey: "k-fj", fileName: "Q3 Brainstorm" }]);
+    expect(result.notice).toBeUndefined();
+  });
+
+  // A failure that reached a file names it; the caller's stale key is not a file to show.
+  test("a failed search is labelled with the file it reached, not the stale key", async () => {
+    const { io } = stub([system], async () => {
+      throw Object.assign(new Error("Plugin disconnected: Acme Design System (k-sys)"), {
+        fileKey: "k-sys",
+        fileName: "Acme Design System",
+      });
+    });
+    const err = await searchAcrossFiles(io, { query: "button", fileKey: "stale" }).catch(
+      (e: Error) => e
+    );
+    expect((err as Error).message).toContain('"Acme Design System": Plugin disconnected');
+    expect((err as Error).message).not.toContain('"stale":');
+  });
+
+  // An older leader answers without naming the file: an exact key still has a name to show.
+  test("an answer without file identity is labelled from the connection list", async () => {
+    const { io } = stub([system, checkout], async () => ok(empty));
+    const result = await searchAcrossFiles(io, { query: "button", fileKey: "k-co" });
+    expect(result.files.searched).toEqual([{ fileKey: "k-co", fileName: "Checkout Screens" }]);
+  });
+
+  test("a fileKey the bridge refuses fails the search with the bridge's reason", async () => {
+    const refusal =
+      '"Acme Design System" (fileKey: k-old) disconnected, so this call was not sent to another ' +
+      'file. Relaunch the relay plugin in "Acme Design System", then retry.';
+    const { io } = stub([checkout], async () => {
+      throw new Error(refusal);
+    });
+    await expect(searchAcrossFiles(io, { query: "button", fileKey: "k-old" })).rejects.toThrow(
+      refusal
+    );
+  });
+
+  test("labels each hit with the file the bridge actually used, and keeps its notice", async () => {
+    const notice =
+      'Note: "Checkout Screens" (fileKey: k-co) disconnected and reconnected as fileKey k-co-2.';
+    const hit = { id: "4:4", name: "Button", kind: "component", score: 10 };
+    const { io } = stub([system, checkout], async (fileKey) =>
+      fileKey === "k-co"
+        ? {
+            ...ok({ results: [hit], searched: empty.searched }),
+            fileKey: "k-co-2",
+            fileName: "Checkout Screens",
+            notice,
+          }
+        : { ...ok(empty), fileKey, fileName: "Acme Design System" }
+    );
+    const result = await searchAcrossFiles(io, { query: "button" });
+    expect(result.results[0]).toMatchObject({ id: "4:4", fileKey: "k-co-2" });
+    expect(result.files.searched.map((file) => file.fileKey)).toEqual(["k-sys", "k-co-2"]);
+    expect(result.notice).toBe(notice);
+  });
+
+  test("a search where no file answered still carries the file-lookup notice", async () => {
+    const notice =
+      'Note: "stale" is not a connected fileKey, so this call used "Checkout Screens".';
+    const { io } = stub([checkout], async () => ({
+      ...ok({ unreadable: true }),
+      fileKey: "k-co",
+      fileName: "Checkout Screens",
+      notice,
+    }));
+    const err = await searchAcrossFiles(io, { query: "button", fileKey: "stale" }).catch(
+      (e: Error) => e
+    );
+    expect((err as Error).message).toContain("No file could be searched");
+    expect((err as Error).message).toContain(notice);
+  });
+
+  test("a connected fileKey adds no notice", async () => {
+    const { io } = stub([system, checkout], async () => ok(empty));
+    const result = await searchAcrossFiles(io, { query: "button", fileKey: "k-co" });
+    expect(result.notice).toBeUndefined();
   });
 });

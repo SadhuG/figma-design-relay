@@ -44,11 +44,18 @@ import {
   duplicateWithOffsetInput,
   toolInputSchemas,
 } from "./schema.js";
-import { LOOPBACK_HOST } from "./types.js";
-import type { BridgeResponse, ConnectedFile } from "./types.js";
+import { fileOfError, LOOPBACK_HOST } from "./types.js";
+import type { BridgeResponse, ConnectedFile, FileIdentity, SendOptions } from "./types.js";
 import { Follower } from "./follower.js";
 import { searchAcrossFiles } from "./search/index.js";
-import { imageBlock, textBlock, type ContentBlock, type ToolResult } from "./content.js";
+import {
+  appendNotice,
+  imageBlock,
+  noticeCollector,
+  textBlock,
+  type ContentBlock,
+  type ToolResult,
+} from "./content.js";
 import { generateCode, type CodeFormat } from "./codegen/index.js";
 import { collectTokens, type SerializedNode, type TokenUse } from "./codegen/tokens.js";
 import {
@@ -59,9 +66,13 @@ import {
 } from "./assets.js";
 import {
   buildCodeConnectIndex,
+  type CodeConnectIndex,
   mappingsForFile,
   mappingsForTree,
-  pickFigmaFileKey,
+  answeringCodeConnectKey,
+  answeringCodeConnectScope,
+  codeConnectFilter,
+  type CodeConnectFilter,
   selectMappings,
 } from "./code-connect/index.js";
 import type { Mapping } from "./code-connect/parse.js";
@@ -72,18 +83,22 @@ import { parseMermaid } from "./mermaid/parse.js";
 import { fetchImageBytes, MAX_IMAGE_BYTES } from "./image-fetch.js";
 import { isInsideWorkspace, resolveWorkspacePath } from "./workspace-path.js";
 import { loadSvgSource } from "./svg.js";
+import { VERSION } from "./version.js";
+import { versionSummary } from "./versions.js";
 
-const RUN_SCRIPT_DESCRIPTION = `Execute JavaScript against the Figma Plugin API inside the connected file. This is the escape hatch: anything the Plugin API can do — components, variants, instances, variables and modes, styles, boolean operations, vector edits, prototyping, per-segment text styling, arbitrary reads — is reachable here, and nowhere else in this server.
+export const RUN_SCRIPT_DESCRIPTION = `Execute JavaScript in the connected file within this plugin's restricted Plugin API scope: dynamic-page document access (synchronous lookups throw), no network (fetch and figma.createImageAsync are blocked), team libraries only on an Organization or Enterprise plan, and no rollback. Within it, this is the escape hatch for what no dedicated tool covers: components, variants, variables, styles, boolean ops, vector edits, prototyping, per-segment text styles.
 
 Prefer a dedicated tool when one exists (create_frame, set_auto_layout, get_screenshot, ...); reach for run_script when none does.
 
 RULES — violating these is the usual cause of confusing failures:
 - \`return\` is your only output channel. console.log is discarded. Always return the ids of every node you create or mutate, e.g. \`return { createdNodeIds: [...], mutatedNodeIds: [...] }\`.
 - Top-level \`await\` and \`return\` are supported. Do NOT wrap your code in an async IIFE, and do NOT call figma.closePlugin().
-- The plugin runs with \`documentAccess: "dynamic-page"\`, so the SYNCHRONOUS lookups throw. Use \`await figma.getNodeByIdAsync(id)\`, \`await instance.getMainComponentAsync()\`, \`await figma.getStyleByIdAsync(id)\`, \`await figma.variables.getVariableByIdAsync(id)\`, and \`await page.loadAsync()\` before reading a page other than the current one.
+- Lookups are async: use \`await figma.getNodeByIdAsync(id)\`, \`await instance.getMainComponentAsync()\`, \`await figma.getStyleByIdAsync(id)\`, \`await figma.variables.getVariableByIdAsync(id)\`, and \`await page.loadAsync()\` before reading a page other than the current one.
 - Colors are 0-1, not 0-255: \`{ r: 1, g: 0, b: 0 }\` is red.
 - \`fills\`/\`strokes\` are read-only arrays — clone, modify, then reassign the whole array.
-- Before touching a text node (characters, appendChild, setBoundVariable), load its fonts: read \`node.getStyledTextSegments(['fontName'])\` and \`await figma.loadFontAsync(...)\` each one. Skipping this throws "Cannot write to node with unloaded font".
+- FONTS: before editing any text (characters, appendChild, setBoundVariable), collect every font the script needs (\`getStyledTextSegments(['fontName'])\`), dedupe by \`family|style\`, and load fonts once, before any edit: \`await Promise.all(fonts.map((f) => figma.loadFontAsync(f)))\`. Skipping this throws "Cannot write to node with unloaded font".
+- SPEED: do not await inside a loop over many nodes. Batch the lookups first (\`await Promise.all(ids.map((id) => figma.getNodeByIdAsync(id)))\`), then edit synchronously.
+- IMAGES: use the create_image tool for web images.
 - Switch pages with \`await figma.setCurrentPageAsync(page)\`. The sync setter throws. The switch PERSISTS: the plugin is one long-lived session, so the page you leave current stays current for every later call — including get_document, get_selection and get_screenshot — and it moves the user's viewport. Switch back when you are done, or read other pages with \`await page.loadAsync()\` and leave the current page alone.
 - \`await\` every promise. An unawaited \`loadFontAsync\` or \`setCurrentPageAsync\` fails silently.
 - Work incrementally: several small scripts that you validate between beat one large one.
@@ -91,7 +106,7 @@ RULES — violating these is the usual cause of confusing failures:
 
 RESULT SHAPE: \`{ ok: true, value }\` on success, or \`{ ok: true, truncated: true, valuePreview }\` when the serialised value exceeds 200000 characters. Figma nodes in the returned value collapse to \`{ id, name, type }\`; \`figma.mixed\` serialises as "mixed"; cycles become "[circular]". Return ids and read them back rather than returning whole node objects.
 
-LIMITS: 100000 characters of source; results capped at depth 12 and 500 items per array; the relay times out after 3 minutes. Runs in design files, FigJam boards and Slides decks, whose APIs differ — figma.createPage() exists only in design files, figma.createSticky() only in FigJam — so check figma.editorType (list_files shows it too) before using an editor-specific call.`;
+LIMITS: 100000 characters of source; results capped at depth 12 and 500 items per array; the relay stops waiting after 3 minutes, but the script still runs in Figma. Inspect the file (get_node, get_screenshot) before re-running. Runs in design files, FigJam boards and Slides decks, whose APIs differ — figma.createPage() exists only in design files, figma.createSticky() only in FigJam — so check figma.editorType (list_files shows it too) before using an editor-specific call.`;
 
 export type ExportFormat = "PNG" | "SVG" | "JPG" | "PDF";
 
@@ -106,6 +121,82 @@ export interface ScreenshotSender {
     params?: Record<string, unknown>,
     fileKey?: string
   ): Promise<BridgeResponse>;
+}
+
+/**
+ * A sender for a tool that makes several requests to one file (save_screenshots, the Code
+ * Connect suggestions loop). Only the first request may use the forgiving file lookup. Its
+ * answer, or its error, names the file it reached, and every later request goes exactly to that
+ * file (`exact`), so the bridge refuses them rather than ask another file if that one
+ * disconnects. When the first request leaves the file unknown (it failed before reaching one,
+ * or an older relay answered without naming it), the rest are not sent at all: each throws a
+ * "Not sent" error saying why, rather than be looked up again. Keeps the first notice.
+ * @param send - Sends one request to the bridge, or through a follower.
+ * @param fileKey - The key the caller passed, if any.
+ * @param firstExact - The caller asked for exact routing (an exact RPC): the first request is
+ * exact too, so a missing key is refused rather than forgiven onto another file.
+ */
+export function sameFileSender(
+  send: (
+    requestType: string,
+    nodeIds?: string[],
+    params?: Record<string, unknown>,
+    fileKey?: string,
+    options?: SendOptions
+  ) => Promise<BridgeResponse>,
+  fileKey?: string,
+  firstExact = false
+): ScreenshotSender & { readonly notice: string | undefined } {
+  let pinned = fileKey;
+  let state: "first" | "pinned" | "unknown" = "first";
+  let unknownBecause = "";
+  let notice: string | undefined;
+  const pin = (key: string): void => {
+    pinned = key;
+    state = "pinned";
+  };
+  return {
+    sendWithParams: async (requestType, nodeIds, params) => {
+      if (state === "unknown") throw new Error(`Not sent: ${unknownBecause}`);
+      const first = state === "first";
+      let resp: BridgeResponse;
+      try {
+        resp = await send(
+          requestType,
+          nodeIds,
+          params,
+          pinned,
+          first && !firstExact ? {} : { exact: true }
+        );
+      } catch (err) {
+        if (first) {
+          const file = fileOfError(err);
+          if (file) {
+            pin(file.fileKey);
+          } else {
+            state = "unknown";
+            const reason = err instanceof Error ? err.message : String(err);
+            unknownBecause = `the first request failed before reaching a file (${reason}), so this one was not sent rather than risk reaching a different file. Fix that, then call the tool again.`;
+          }
+        }
+        throw err;
+      }
+      if (first) {
+        if (resp.fileKey) {
+          pin(resp.fileKey);
+        } else {
+          state = "unknown";
+          unknownBecause =
+            "the relay did not say which file answered the first request, so this one was not sent rather than risk reaching a different file. It is probably an older relay (before 0.12.0): restart it, then call the tool again.";
+        }
+      }
+      notice ??= resp.notice;
+      return resp;
+    },
+    get notice() {
+      return notice;
+    },
+  };
 }
 
 interface ScreenshotExport {
@@ -287,18 +378,25 @@ export function composeDesignContext(input: DesignContextInput): ContentBlock[] 
  */
 export function registerTools(server: McpServer, node: Node, port: number): void {
   // The leader knows its files; a follower asks the leader.
-  const connectedFiles = async (): Promise<ConnectedFile[]> =>
-    node.listConnectedFiles() ??
-    new Follower(`http://${LOOPBACK_HOST}:${port}`).listConnectedFiles();
+  // Plugins connect to the leader, so its version is the relay server's version.
+  const connectedFiles = async (): Promise<{ files: ConnectedFile[]; serverVersion?: string }> => {
+    const local = node.listConnectedFiles();
+    if (local) return { files: local, serverVersion: VERSION };
+    return new Follower(`http://${LOOPBACK_HOST}:${port}`).listFiles();
+  };
 
   server.tool(
     "list_files",
-    "List all currently connected Figma files. Returns fileKey, fileName and editorType (figma, figjam or slides) for each — which tools work depends on the editor, so check it before picking one. Use the fileKey to target a specific file in other tools.",
+    "List all currently connected Figma files. Returns fileKey, fileName and editorType (figma, figjam or slides) for each — which tools work depends on the editor, so check it before picking one. Also pluginVersion and build (stable, or dev:<slot>:<port>), with the relay server version and any version mismatch warning in a second text block. Use the fileKey to target a specific file in other tools.",
     async (): Promise<ToolResult> => {
       try {
-        const files = await connectedFiles();
+        const { files, serverVersion } = await connectedFiles();
+        const summary = versionSummary(VERSION, serverVersion, files);
         return {
-          content: [{ type: "text", text: JSON.stringify(files) }],
+          content: [
+            { type: "text", text: JSON.stringify(files) },
+            { type: "text", text: summary.join("\n") },
+          ],
         };
       } catch (err) {
         return {
@@ -400,16 +498,19 @@ export function registerTools(server: McpServer, node: Node, port: number): void
     toolInputSchemas.get_design_context.shape,
     async ({ nodeId, depth, format, assetDir, fileKey }): Promise<ToolResult> => {
       try {
+        const lookup = noticeCollector();
         const params: Record<string, unknown> = {};
         if (depth !== undefined && depth > 0) params.depth = depth;
 
         // The node id rides on the transport-level nodeIds, not inside params:
         // validateRpc strips `nodeId` from params on the follower → leader hop.
-        const response = await node.sendWithParams(
-          "get_design_context",
-          nodeId ? [nodeId] : undefined,
-          params,
-          fileKey
+        const response = lookup.note(
+          await node.sendWithParams(
+            "get_design_context",
+            nodeId ? [nodeId] : undefined,
+            params,
+            fileKey
+          )
         );
         if (response.error) {
           return { content: [textBlock(response.error)], isError: true };
@@ -419,10 +520,21 @@ export function registerTools(server: McpServer, node: Node, port: number): void
         const tree = context.context?.[0];
         if (!tree) {
           return {
-            content: [textBlock("Nothing to describe — select a node in Figma, or pass nodeId.")],
+            content: appendNotice(
+              [textBlock("Nothing to describe — select a node in Figma, or pass nodeId.")],
+              lookup.notice
+            ),
             isError: true,
           };
         }
+
+        // The assets and the screenshot must come from the file that gave the tree. They go
+        // exactly to it, so the bridge refuses them, rather than ask another file, if it closes.
+        const answered = response.fileKey;
+        const sameFile: ScreenshotSender = {
+          sendWithParams: (requestType, nodeIds, sendParams) =>
+            node.sendWithParams(requestType, nodeIds, sendParams, answered, { exact: true }),
+        };
 
         const notes: string[] = [];
         const selected = context.context?.length ?? 0;
@@ -431,21 +543,45 @@ export function registerTools(server: McpServer, node: Node, port: number): void
             `${selected} nodes are selected; only ${tree.name} (${tree.id}) is described. Pass nodeId for the others.`
           );
         }
+        // An older relay (before 0.12.0) answers without naming the file. Nothing then proves a
+        // later request would reach the file that gave the tree, so none is sent.
+        if (!answered) {
+          notes.push(
+            "Screenshot and assets skipped: the relay did not say which file sent this tree, so a screenshot could have come from a different file. It is probably an older relay (before 0.12.0); restart the older relay to get them."
+          );
+        }
 
-        const assets = assetDir
-          ? await exportAssets(node, findExportableNodes(tree), assetDir, fileKey)
-          : [];
+        // Like the screenshot below: a failed export costs the assets, never the tree.
+        let assets: AssetRecord[] = [];
+        if (assetDir && answered) {
+          try {
+            assets = await exportAssets(sameFile, findExportableNodes(tree), assetDir);
+          } catch (err) {
+            notes.push(`Assets unavailable: ${err instanceof Error ? err.message : String(err)}.`);
+          }
+        }
 
         // get_screenshot refuses page nodes, so only ask for one when the root is a scene node.
-        const shot =
-          tree.type === "PAGE"
-            ? undefined
-            : await node.sendWithParams(
-                "get_screenshot",
-                [tree.id],
-                { format: "PNG", scale: 2, clip: true },
-                fileKey
-              );
+        // A screenshot that fails once the tree has arrived (the file closed, or a plugin error
+        // thrown across the follower hop) costs only the screenshot, never the tree.
+        let shot: BridgeResponse | undefined;
+        if (tree.type !== "PAGE" && answered) {
+          try {
+            shot = lookup.note(
+              await sameFile.sendWithParams("get_screenshot", [tree.id], {
+                format: "PNG",
+                scale: 2,
+                clip: true,
+              })
+            );
+          } catch (err) {
+            shot = {
+              type: "get_screenshot",
+              requestId: "",
+              error: err instanceof Error ? err.message : String(err),
+            };
+          }
+        }
         const first = (shot?.data as { exports?: Array<{ base64: string }> } | undefined)
           ?.exports?.[0];
         if (shot && !first) {
@@ -457,7 +593,22 @@ export function registerTools(server: McpServer, node: Node, port: number): void
         let mappings: Record<string, Mapping> = {};
         try {
           const index = await buildCodeConnectIndex(process.cwd());
-          mappings = mappingsForTree(tree, index, await resolveFileKey(node, port, fileKey));
+          // Keyed by the file that gave the tree, not a connection list read separately. A name
+          // rejected as a key skips the lookup: by id alone it could claim another file's mapping.
+          const scope = answeringCodeConnectScope(
+            answered,
+            fileKey,
+            index,
+            response.fileName,
+            response.matchedBy
+          );
+          if (scope.rejected) {
+            notes.push(
+              `Code Connect mappings were not looked up: ${JSON.stringify(fileKey)} is this file's name, and the relay knows the file only by a session key. Pass the key from the file's URL as fileKey to match mappings.`
+            );
+          } else {
+            mappings = mappingsForTree(tree, index, scope.key);
+          }
           if (index.errors.length > 0) {
             notes.push(
               `Some Code Connect mappings could not be read, so a component below may be mapped without saying so:\n${index.errors.join("\n")}`
@@ -470,15 +621,18 @@ export function registerTools(server: McpServer, node: Node, port: number): void
         }
 
         return {
-          content: composeDesignContext({
-            tree,
-            format: format ?? "react",
-            assets,
-            screenshot: first ? { base64: first.base64, format: "PNG" } : undefined,
-            notes,
-            assetDir,
-            mappings,
-          }),
+          content: appendNotice(
+            composeDesignContext({
+              tree,
+              format: format ?? "react",
+              assets,
+              screenshot: first ? { base64: first.base64, format: "PNG" } : undefined,
+              notes,
+              assetDir,
+              mappings,
+            }),
+            lookup.notice
+          ),
         };
       } catch (err) {
         return {
@@ -990,18 +1144,21 @@ export function registerTools(server: McpServer, node: Node, port: number): void
 
   server.tool(
     "save_screenshots",
-    "Export screenshots for multiple nodes and save them directly to the local filesystem. Returns metadata only (no base64). When multiple files are connected, specify fileKey.",
+    "Export screenshots for multiple nodes and save them directly to the local filesystem. Returns metadata only (no base64). When multiple files are connected, specify fileKey; because the exports are written to disk, a fileKey that is not connected right now is refused rather than matched to another file.",
     toolInputSchemas.save_screenshots.shape,
     async ({ items, format, scale, clip, fileKey }): Promise<ToolResult> => {
       try {
-        // Create a sender bound to the specific fileKey
-        const sender: ScreenshotSender = {
-          sendWithParams: (requestType, nodeIds, params) =>
-            node.sendWithParams(requestType, nodeIds, params, fileKey),
-        };
+        // It writes files from the plugin's answer, so a supplied key is exact from the first
+        // export on; with no key the only connected file is used.
+        const sender = sameFileSender(
+          (requestType, nodeIds, params, key, options) =>
+            node.sendWithParams(requestType, nodeIds, params, key, options),
+          fileKey,
+          fileKey !== undefined
+        );
         const result = await executeSaveScreenshots(sender, items, format, scale, clip);
         return {
-          content: [{ type: "text", text: JSON.stringify(result) }],
+          content: appendNotice([textBlock(JSON.stringify(result))], sender.notice),
         };
       } catch (err) {
         return {
@@ -1076,9 +1233,9 @@ export function registerTools(server: McpServer, node: Node, port: number): void
       try {
         const result = await searchAcrossFiles(
           {
-            listFiles: connectedFiles,
-            send: (params, key) =>
-              node.sendWithParams("search_design_system", undefined, params, key),
+            listFiles: async () => (await connectedFiles()).files,
+            send: (params, key, options) =>
+              node.sendWithParams("search_design_system", undefined, params, key, options),
           },
           { query, limit, allPages, fileKey, files }
         );
@@ -1179,9 +1336,80 @@ export function registerTools(server: McpServer, node: Node, port: number): void
     async ({ nodeIds, fileKey }): Promise<ToolResult> => {
       try {
         const index = await buildCodeConnectIndex(process.cwd());
+        // One filter for both forms (codeConnectFilter's order). With no fileKey, the listing
+        // keeps every mapping; a fileKey that matches no file says so and lists nothing.
+        const { filter, files } =
+          fileKey === undefined && !nodeIds?.length
+            ? { filter: {} as CodeConnectFilter, files: [] as ConnectedFile[] }
+            : await resolveCodeConnectFilter(node, port, fileKey, index);
+        const open =
+          files.length > 0
+            ? `Connected files: ${files.map((f) => `"${f.fileName}" (fileKey: ${f.fileKey})`).join(", ")}.`
+            : "No files are connected.";
+        // A filter that scopes nothing answers in the same JSON envelope callers parse (empty
+        // mappings, plus why in `filter`), with the guidance as a second, plain block. It never
+        // widens to every mapping.
+        const scopesNothing = (
+          filterStatus: {
+            status: "no-match" | "needs-url-key" | "unknown-session";
+            file?: ConnectedFile;
+          },
+          guidance: string
+        ): ToolResult => ({
+          content: [
+            textBlock(
+              JSON.stringify(
+                {
+                  mappings: [],
+                  // The same fields a lookup of this form answers: with nodeIds, `unmapped` too.
+                  ...(nodeIds?.length ? { unmapped: [] } : {}),
+                  filter: { ...filterStatus, requested: fileKey },
+                  filesScanned: index.filesScanned,
+                  errors: index.errors,
+                },
+                null,
+                2
+              )
+            ),
+            textBlock(guidance),
+          ],
+        });
+        if (filter.unmatched) {
+          return scopesNothing(
+            { status: "no-match" },
+            `No file matches ${JSON.stringify(fileKey)}, so no mappings were looked up: it is not a key the workspace's mappings use, a connected file's key or name, or a Figma file key. ${open} Pass a key from list_files, the key from the file's URL, or leave fileKey out to list every mapping.`
+          );
+        }
+        // A session key names a relay connection, not a Figma file, so it cannot scope the
+        // lookup; reading it as "no filter" would list every file's mappings.
+        if (filter.session) {
+          const file = `"${filter.session.fileName}" (fileKey: ${filter.session.fileKey})`;
+          return scopesNothing(
+            {
+              status: "needs-url-key",
+              file: { fileKey: filter.session.fileKey, fileName: filter.session.fileName },
+            },
+            `${JSON.stringify(fileKey)} reaches ${file}, which the relay knows only by a session key, not a Figma file key, so no mappings were looked up. Pass the key from the file's URL (the part after /design/, from Share → Copy link) to scope the lookup, or leave fileKey out to list every mapping. ${open}`
+          );
+        }
+        if (filter.goneSession) {
+          return scopesNothing(
+            { status: "needs-url-key" },
+            `${JSON.stringify(fileKey)} is a session key of a file that is no longer connected, and a session key is not a Figma file key, so no mappings were looked up. Pass the key from the file's URL (the part after /design/, from Share → Copy link), or leave fileKey out to list every mapping. ${open}`
+          );
+        }
+        // Session-shaped, but not open and not a departure the relay knows of: it cannot tell a
+        // closed session from a file that is not open, so it says so and guesses nothing.
+        if (filter.unknownSession) {
+          return scopesNothing(
+            { status: "unknown-session" },
+            `${JSON.stringify(fileKey)} looks like a relay session key, but no open file has that key or name and the relay has no record of it closing: it may be a session that has closed, or a file that is not open. No mappings were looked up. Pass the key from the file's URL (the part after /design/), or check list_files for the file's current key. ${open}`
+          );
+        }
+        const key = filter.key;
         const result = nodeIds?.length
-          ? selectMappings(index, nodeIds, await resolveFileKey(node, port, fileKey))
-          : { mappings: mappingsForFile(index, fileKey) };
+          ? selectMappings(index, nodeIds, key)
+          : { mappings: mappingsForFile(index, key) };
         return {
           content: [
             textBlock(
@@ -1209,27 +1437,53 @@ export function registerTools(server: McpServer, node: Node, port: number): void
     async ({ nodeIds, fileKey }): Promise<ToolResult> => {
       try {
         const root = process.cwd();
-        const [index, exported, key] = await Promise.all([
+        const [index, exported] = await Promise.all([
           buildCodeConnectIndex(root),
           findExportedComponents(root),
-          resolveFileKey(node, port, fileKey),
         ]);
 
-        const results: Array<Record<string, unknown>> = [];
-        for (const id of nodeIds) {
-          const response = await node.sendWithParams(
-            "get_context_for_code_connect",
-            [id],
-            undefined,
-            fileKey
+        // Every node after the first goes exactly to the file that answered the first.
+        const sender = sameFileSender(
+          (requestType, ids, params, key, options) =>
+            node.sendWithParams(requestType, ids, params, key, options),
+          fileKey
+        );
+        // The mapping scope comes from the FIRST request, answer or error, and holds for the
+        // whole batch. Later requests go exactly to that file, so they report `matchedBy: key`,
+        // and the file may have been renamed by then: re-deriving the scope from them could turn
+        // a rejected name into a lookup by node id alone.
+        let scope: ReturnType<typeof answeringCodeConnectScope> | undefined;
+        const decideScope = (file: Partial<FileIdentity> | undefined): void => {
+          scope ??= answeringCodeConnectScope(
+            file?.fileKey,
+            fileKey,
+            index,
+            file?.fileName,
+            file?.matchedBy
           );
+        };
+        const results: Array<Record<string, unknown>> = [];
+        let answeredNodes = 0;
+        for (const id of nodeIds) {
+          let response: BridgeResponse;
+          try {
+            response = await sender.sendWithParams("get_context_for_code_connect", [id]);
+          } catch (err) {
+            decideScope(fileOfError(err));
+            results.push({ nodeId: id, error: err instanceof Error ? err.message : String(err) });
+            continue;
+          }
+          decideScope(response);
           if (response.error) {
             results.push({ nodeId: id, error: response.error });
             continue;
           }
+          answeredNodes += 1;
           const component = response.data as { id: string; name?: string };
           const name = component.name ?? "";
-          const existing = index.lookup(component.id, key);
+          // A name rejected as a key skips the lookup: by id alone it could claim another
+          // file's mapping.
+          const existing = scope?.rejected ? undefined : index.lookup(component.id, scope?.key);
           results.push(
             existing
               ? { nodeId: id, target: component.id, name, mappedTo: existing }
@@ -1243,15 +1497,20 @@ export function registerTools(server: McpServer, node: Node, port: number): void
         }
 
         return {
-          content: [
-            textBlock(
-              JSON.stringify(
-                { suggestions: results, exportsScanned: exported.length, errors: index.errors },
-                null,
-                2
-              )
-            ),
-          ],
+          content: appendNotice(
+            [
+              textBlock(
+                JSON.stringify(
+                  { suggestions: results, exportsScanned: exported.length, errors: index.errors },
+                  null,
+                  2
+                )
+              ),
+            ],
+            sender.notice
+          ),
+          // Every node failed: an error, still with each node's reason. Partial success is not.
+          ...(answeredNodes === 0 && nodeIds.length > 0 ? { isError: true } : {}),
         };
       } catch (err) {
         return {
@@ -1264,7 +1523,7 @@ export function registerTools(server: McpServer, node: Node, port: number): void
 
   server.tool(
     "add_code_connect_map",
-    "Write a Code Connect mapping between a Figma component and a component in this workspace. This writes a local *.figma.tsx FILE — it publishes nothing to Figma, unlike Figma's own server; commit the file to share the mapping. Creates the file or extends an existing one, and refuses a node that is already mapped anywhere in the workspace. Props are stubbed as figma.string(...) for you to refine. The file must live inside the MCP server working directory. Needs the plugin open in the file, to confirm the node is a component, and the Figma file key — pass figmaFileKey when list_files shows an unsaved-… key. When multiple files are connected, specify fileKey.",
+    "Write a Code Connect mapping between a Figma component and a component in this workspace. This writes a local *.figma.tsx FILE — it publishes nothing to Figma, unlike Figma's own server; commit the file to share the mapping. Creates the file or extends an existing one, and refuses a node that is already mapped anywhere in the workspace. Props are stubbed as figma.string(...) for you to refine. The file must live inside the MCP server working directory. Needs the plugin open in the file, to confirm the node is a component, and the Figma file key — pass figmaFileKey when list_files shows an unsaved-… key. When multiple files are connected, specify fileKey exactly as list_files shows it now; a stale key or a file name is refused.",
     toolInputSchemas.add_code_connect_map.shape,
     async ({
       nodeId,
@@ -1276,23 +1535,36 @@ export function registerTools(server: McpServer, node: Node, port: number): void
       fileKey,
     }): Promise<ToolResult> => {
       try {
-        const key = figmaFileKey ?? (await resolveFileKey(node, port, fileKey));
+        // Map the component the plugin confirms — the set, for a variant. The answer becomes a
+        // workspace file, so a fileKey must name a file connected right now: a guessed relaunch
+        // could pair another file's component with this figmaFileKey.
+        const response = await node.sendWithParams(
+          "get_context_for_code_connect",
+          [nodeId],
+          undefined,
+          fileKey,
+          fileKey ? { exact: true } : {}
+        );
+        if (response.error) throw new Error(response.error);
+        const lookupNotice = response.notice;
+        const target = response.data as { id: string; name?: string };
+
+        // Picked after the plugin confirmed the component, from the file that answered.
+        const key =
+          figmaFileKey ??
+          answeringCodeConnectKey(
+            response.fileKey,
+            fileKey,
+            await buildCodeConnectIndex(process.cwd()),
+            response.fileName,
+            response.matchedBy
+          );
         if (!key) {
           throw new Error(
             "The mapping URL needs the Figma file key, and the plugin cannot read it (Figma only exposes it to private plugins). " +
               "Pass figmaFileKey — the part after /design/ in the file's URL (Share → Copy link)."
           );
         }
-
-        // Map the component the plugin confirms — the set, for a variant.
-        const response = await node.sendWithParams(
-          "get_context_for_code_connect",
-          [nodeId],
-          undefined,
-          fileKey
-        );
-        if (response.error) throw new Error(response.error);
-        const target = response.data as { id: string; name?: string };
 
         const slug = encodeURIComponent((target.name ?? "").replace(/\s+/g, "-"));
         const url = `https://www.figma.com/design/${key}/${slug}?node-id=${target.id.replace(":", "-")}`;
@@ -1304,16 +1576,19 @@ export function registerTools(server: McpServer, node: Node, port: number): void
           file,
         });
         return {
-          content: [
-            textBlock(
-              JSON.stringify({
-                ...result,
-                nodeId: target.id,
-                url,
-                note: "Local file only — commit it to share the mapping.",
-              })
-            ),
-          ],
+          content: appendNotice(
+            [
+              textBlock(
+                JSON.stringify({
+                  ...result,
+                  nodeId: target.id,
+                  url,
+                  note: "Local file only — commit it to share the mapping.",
+                })
+              ),
+            ],
+            lookupNotice
+          ),
         };
       } catch (err) {
         return {
@@ -1326,31 +1601,37 @@ export function registerTools(server: McpServer, node: Node, port: number): void
 }
 
 /**
- * The Figma file key a Code Connect lookup should match against: the caller's,
- * or the only connected file's, and never a session `unsaved-` key (see
- * `pickFigmaFileKey`). Undefined when none is known, in which case a lookup
- * falls back to node ids that are unique across every mapping.
+ * What `get_code_connect_map`'s fileKey filter resolves to, reading only the local index (see
+ * `codeConnectFilter` for the order), with the connected files it was resolved against.
+ * Plugin-backed tools use the answering file's key instead (`answeringCodeConnectKey`).
  * @param node - The node coordinator, for the connected-file list.
  * @param port - The port used for follower-to-leader HTTP calls.
  * @param fileKey - The key the caller passed, if any.
+ * @param index - The workspace's mappings: a key they use wins before any name match.
  */
-async function resolveFileKey(
+async function resolveCodeConnectFilter(
   node: Node,
   port: number,
-  fileKey?: string
-): Promise<string | undefined> {
-  if (fileKey) return pickFigmaFileKey(fileKey, []);
+  fileKey: string | undefined,
+  index: Pick<CodeConnectIndex, "mappings">
+): Promise<{ filter: CodeConnectFilter; files: ConnectedFile[] }> {
+  let files: ConnectedFile[] = [];
+  // The bridge's own departure record: the same one it refuses a departed key with.
+  let departed: string[] = [];
   try {
-    const files =
-      node.listConnectedFiles() ??
-      (await new Follower(`http://${LOOPBACK_HOST}:${port}`).listConnectedFiles());
-    return pickFigmaFileKey(
-      undefined,
-      files.map((file) => file.fileKey)
-    );
+    const local = node.listConnectedFiles();
+    if (local) {
+      files = local;
+      departed = node.departedKeys() ?? [];
+    } else {
+      const listed = await new Follower(`http://${LOOPBACK_HOST}:${port}`).listFiles();
+      files = listed.files;
+      departed = listed.departedKeys ?? [];
+    }
   } catch {
-    return undefined;
+    // No connection list: the filter can still match the index or a key's shape.
   }
+  return { filter: codeConnectFilter(fileKey, files, index, new Set(departed)), files };
 }
 
 /**
@@ -1416,9 +1697,7 @@ async function renderResponse(fn: () => Promise<BridgeResponse>): Promise<ToolRe
         isError: true,
       };
     }
-    return {
-      content: [{ type: "text", text: JSON.stringify(resp.data) }],
-    };
+    return { content: appendNotice([textBlock(JSON.stringify(resp.data))], resp.notice) };
   } catch (err) {
     return {
       content: [
