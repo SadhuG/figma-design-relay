@@ -1144,14 +1144,17 @@ export function registerTools(server: McpServer, node: Node, port: number): void
 
   server.tool(
     "save_screenshots",
-    "Export screenshots for multiple nodes and save them directly to the local filesystem. Returns metadata only (no base64). When multiple files are connected, specify fileKey.",
+    "Export screenshots for multiple nodes and save them directly to the local filesystem. Returns metadata only (no base64). When multiple files are connected, specify fileKey; because the PNGs are written to disk, a fileKey that is not connected right now is refused rather than matched to another file.",
     toolInputSchemas.save_screenshots.shape,
     async ({ items, format, scale, clip, fileKey }): Promise<ToolResult> => {
       try {
+        // It writes files from the plugin's answer, so a supplied key is exact from the first
+        // export on; with no key the only connected file is used.
         const sender = sameFileSender(
           (requestType, nodeIds, params, key, options) =>
             node.sendWithParams(requestType, nodeIds, params, key, options),
-          fileKey
+          fileKey,
+          fileKey !== undefined
         );
         const result = await executeSaveScreenshots(sender, items, format, scale, clip);
         return {

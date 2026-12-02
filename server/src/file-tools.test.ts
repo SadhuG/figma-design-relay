@@ -189,12 +189,50 @@ test("get_design_context and save_screenshots carry the file-lookup notice", asy
   expect(context.isError).toBeUndefined();
   expect(context.content.at(-1)).toEqual({ type: "text", text: notice });
 
+  // save_screenshots never forgives a supplied key, so its notice comes from an omitted one.
   const shots = await local.get("save_screenshots")!({
     items: [{ nodeId: "1:1", outputPath: "a.png" }],
-    fileKey: "stale",
   });
   expect(shots.content.at(-1)).toEqual({ type: "text", text: notice });
   expect(shots.content.filter((block: any) => block.text === notice)).toHaveLength(1);
+});
+
+// save_screenshots writes files from the plugin's answer, so a supplied key is never forgiven:
+// its first export is exact. With no key it still uses the only connected file.
+test("save_screenshots sends its first export exact when a fileKey is given", async () => {
+  const sent: Array<[string | undefined, boolean]> = [];
+  const recording = {
+    async sendWithParams(
+      type: string,
+      _ids?: string[],
+      _params?: Record<string, unknown>,
+      fileKey?: string,
+      options?: { exact?: boolean }
+    ) {
+      sent.push([fileKey, options?.exact === true]);
+      return { type, requestId: "r", fileKey: "solo", fileName: "Solo", data: { exports: [] } };
+    },
+    async listConnectedFiles() {
+      return [{ fileKey: "solo", fileName: "Solo" }];
+    },
+  };
+  const local = new Map<string, (...args: any[]) => Promise<any>>();
+  registerTools(
+    {
+      tool(name: string, ...args: any[]) {
+        local.set(name, args.at(-1));
+      },
+    } as any,
+    recording as any,
+    0
+  );
+  const items = [{ nodeId: "1:1", outputPath: "a.png" }];
+  await local.get("save_screenshots")!({ items, fileKey: "stale" });
+  await local.get("save_screenshots")!({ items });
+  expect(sent).toEqual([
+    ["stale", true],
+    [undefined, false],
+  ]);
 });
 
 // A batch must not mix files: once the first export has resolved the key, every later one

@@ -62,7 +62,8 @@ Adding a tool? Use the `add-mcp-tool` skill — it is a checklist across both pa
   still open never qualifies, and once cache eviction leaves that order unknown the guess is
   declined), with an "assumed to be the same file
   relaunched" notice. Tools that write workspace files from a plugin answer
-  (`add_code_connect_map`) send with `exact`. Every bridge response carries the
+  (`add_code_connect_map`, and `save_screenshots` whenever a `fileKey` is given) send with
+  `exact`. Every bridge response carries the
   `fileKey`/`fileName` that answered, across `/rpc` too. **Only a tool's first request may be
   forgiven.** Every later one goes to the answering key with `{ exact: true }` (`SendOptions`;
   `exact` rides beside the params on `/rpc`, never to the plugin), which refuses rather than

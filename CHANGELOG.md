@@ -45,7 +45,8 @@ quick wins.
   and the answer says which file was used. The key of a file that just disconnected reads from
   the one file with the same name and editor that opened since, assumed to be it relaunched.
   Anything that changes the file or the editor (edits, selection, viewport, `run_script`,
-  `add_code_connect_map`) is never sent on such a guess: it needs a `fileKey` that is connected
+  `add_code_connect_map`), or saves screenshots to disk (`save_screenshots` with a `fileKey`), is
+  never sent on such a guess: it needs a `fileKey` that is connected
   right now, or no `fileKey` with one file open, and is otherwise refused with the connected
   files listed. A call that makes several requests never mixes two files.
 - Image uploads retry twice on Figma's "Unable to establish connection" blips, and report the
