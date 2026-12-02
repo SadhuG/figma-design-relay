@@ -174,8 +174,9 @@ Every tip carries a mark:
   wide board as a grid of tiles, labelled "tile 2 of 5" in reading order and made at scale 1 at
   most. **A tall JPG comes back as one image, fitted to 2,000 px on its long side**, so ask for
   PNG when you need to read the detail. Up to 5 images or 6 MB fit in one reply; past that the
-  images are saved as files with one preview. A frame that would be over 40 million pixels even
-  at half scale is **refused before anything is exported or saved**: screenshot a child frame
+  images are saved as files with one preview. A frame that would be over 40 million pixels, or
+  over 32,767 px on a side (the most Figma decodes), even at half scale is **refused before
+  anything is exported or saved**: screenshot a child frame
   or section instead. An image that still comes out over 1.5 MB or 2,000 px (the export's one
   retry overshot, or an older plugin sent it) is never inlined: it is saved as a file, and the
   reply carries a preview. The preview is the first image, shrunk to fit if needed; if the first
@@ -193,8 +194,9 @@ Every tip carries a mark:
   `ConvertFrom-Json`, then `[Convert]::FromBase64String`, then `[IO.File]::WriteAllBytes`). Delete
   the file afterwards. _still needed_
 - **Long frames:** no cloning needed. `get_screenshot` tiles them itself, in PNG only (a JPG
-  comes back as one fitted image). Screenshot a child frame or section when the frame would be
-  over 40 million pixels even at half scale: that call is refused. _fixed in v0.13.0_
+  comes back as one fitted image). A very tall frame is scaled down so its export stays within
+  32,767 px. Screenshot a child frame or section when the frame would be over 40 million pixels
+  or 32,767 px on a side even at half scale: that call is refused. _fixed in v0.13.0_
 - **Resizing, cropping and converting** an image no longer needs ImageMagick: use
   `process_image` (`maxSidePx`, `crop`, `format`, or `info: true` to just measure). See the
   resize tip under Images for its limits. _fixed in v0.13.0_. **Contact sheets** (combining

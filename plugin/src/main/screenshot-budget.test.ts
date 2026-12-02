@@ -3,6 +3,7 @@ import {
   DEFAULT_BUDGET,
   MAX_TILED_EXPORT_BYTES,
   MAX_TILED_PIXELS,
+  MAX_TILED_SIDE_PX,
   bandTiles,
   createTotalGuard,
   gridTiles,
@@ -20,6 +21,30 @@ describe("fitScale", () => {
 
   test("1440x900 at 2 drops to 2000/1440", () => {
     expect(fitScale(1440, 900, 2, DEFAULT_BUDGET)).toBeCloseTo(2000 / 1440, 10);
+  });
+});
+
+// The relay decodes an export to cut its tiles, and it decodes nothing over 32,767 px on a side
+// (Figma's own decode limit) as well as 40 million pixels. A plan must fit both.
+describe("planTiles and the 32,767 px side limit", () => {
+  test("a very tall frame is scaled so its export is at most 32,767 px tall", () => {
+    // 1,000×60,000 is 60 MP: the pixel cap alone allows 48,990 px of height.
+    const { scale, tiles } = planTiles(1000, 60000, 1, DEFAULT_BUDGET);
+    expect(Math.round(60000 * scale)).toBeLessThanOrEqual(MAX_TILED_SIDE_PX);
+    expect(Math.round(1000 * scale) * Math.round(60000 * scale)).toBeLessThanOrEqual(
+      MAX_TILED_PIXELS
+    );
+    const bottom = Math.max(...tiles.map((tile) => tile.y + tile.height));
+    expect(bottom).toBeLessThanOrEqual(MAX_TILED_SIDE_PX);
+  });
+
+  test("a frame that would drop under half size to fit the side limit is refused, naming it", () => {
+    // 400×200,000 is only 80 MP, but 200,000 px tall: half size is still 100,000 px.
+    expect(() => planTiles(400, 200000, 1, DEFAULT_BUDGET, "Feed (1:2)")).toThrow(/32,767 px/);
+  });
+
+  test("the side limit is 32,767 px", () => {
+    expect(MAX_TILED_SIDE_PX).toBe(32_767);
   });
 });
 
@@ -71,7 +96,7 @@ describe("planTiles", () => {
 
   test("1440x120000 is refused with the child-frame step", () => {
     expect(() => planTiles(1440, 120000, 2, DEFAULT_BUDGET)).toThrow(
-      "This frame is 1440×120000. Even at half size it is over 40 million pixels, too large to cut into tiles. Screenshot a child frame or section instead."
+      "This frame is 1440×120000. Even at half size it is over 32,767 px on a side (the most Figma and the relay decode) and 40 million pixels, too large to cut into tiles. Screenshot a child frame or section instead."
     );
   });
 

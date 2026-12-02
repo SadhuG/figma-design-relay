@@ -182,6 +182,17 @@ test("fitImage never asks to shrink an image over 40 million pixels", async () =
   expect(shrinks).toBe(0);
 });
 
+// Under 40 million pixels but over Figma's 32,767 px decode limit on a side: refused from the
+// header too, and the reply names that limit rather than only the pixel count.
+test("a PNG over 32,767 px on a side is refused, naming the side limit", async () => {
+  const data = single({ base64: b64(pngHeader(1000, 40000)) });
+  const result = await screenshotResult(data, { raw: false, dir, write, cutTiles });
+  expect(result.isError).toBe(true);
+  const text = result.content.map((block: { text?: string }) => block.text ?? "").join("\n");
+  expect(text).toContain("32,767 px on a side");
+  expect(cutCalls).toBe(0);
+});
+
 test("an untiled PNG over 40 million pixels is refused too", async () => {
   const side = Math.ceil(Math.sqrt(MAX_SOURCE_PIXELS)) + 1;
   const data = single({ base64: b64(pngHeader(side, side)) });

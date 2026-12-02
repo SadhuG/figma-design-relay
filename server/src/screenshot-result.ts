@@ -141,7 +141,7 @@ export async function screenshotResult(
           ? "Relaunch the Figma Design Relay plugin in that file; it is older than the relay."
           : "Export a child frame, or pass a smaller scale.";
       return fail(
-        `${item.nodeId} "${item.nodeName}" exports at ${size.width}×${size.height} px (${millions(size.width * size.height)} million pixels); the relay handles up to 40 million. ${advice}`
+        `${item.nodeId} "${item.nodeName}" exports at ${size.width}×${size.height} px (${millions(size.width * size.height)} million pixels); the relay decodes up to 32,767 px on a side (Figma's own limit) and 40 million pixels. ${advice}`
       );
     }
     const base = { nodeId: item.nodeId, nodeName: item.nodeName, scale: item.scaleUsed };

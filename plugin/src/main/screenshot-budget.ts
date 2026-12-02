@@ -21,6 +21,12 @@ export interface TileRect {
 /** The server's `MAX_SOURCE_PIXELS`: the most export pixels it will cut into tiles. */
 export const MAX_TILED_PIXELS = 40_000_000;
 
+/**
+ * The server's `MAX_SOURCE_SIDE_PX`: the longest side it decodes to cut tiles, Figma's own
+ * 32,767 px decode limit. A tall band plan can be under 40 MP and still over it.
+ */
+export const MAX_TILED_SIDE_PX = 32_767;
+
 /** Below this scale a tiled export is refused rather than made blurry. */
 export const MIN_TILED_SCALE = 0.5;
 
@@ -37,7 +43,11 @@ export function fitScale(
 /** Tiled exports never go above this scale: agents read 1x fine, and 2x only multiplies the tiles. */
 export const MAX_TILED_SCALE = 1;
 
-/** The scale a tiled plan settles on, or a refusal when only the pixel cap pushes it under the floor. */
+/**
+ * The scale a tiled plan settles on, within both decode limits (40 million pixels and 32,767 px
+ * on a side), or a refusal when only those limits push it under the floor, naming the one that
+ * did.
+ */
 function tiledScale(
   width: number,
   height: number,
@@ -45,17 +55,31 @@ function tiledScale(
   capScale: number,
   subject: string
 ): number {
-  let scale = Math.min(wanted, capScale);
-  // Only the pixel cap can force a refusal; a caller's own small scale is always honoured.
-  let capForced = capScale < wanted;
-  // Rounding the export size up can push it a few thousand pixels over the cap; nudge the scale down.
-  while (Math.round(width * scale) * Math.round(height * scale) > MAX_TILED_PIXELS) {
+  const sideScale = MAX_TILED_SIDE_PX / Math.max(width, height);
+  const limit = Math.min(capScale, sideScale);
+  let scale = Math.min(wanted, limit);
+  // Only the decode limits can force a refusal; a caller's own small scale is always honoured.
+  let capForced = limit < wanted;
+  const over = (s: number) =>
+    Math.round(width * s) * Math.round(height * s) > MAX_TILED_PIXELS ||
+    Math.max(Math.round(width * s), Math.round(height * s)) > MAX_TILED_SIDE_PX;
+  // Rounding the export size up can push it just over a limit; nudge the scale down.
+  while (over(scale)) {
     scale *= 0.999;
     capForced = true;
   }
   if (capForced && scale < MIN_TILED_SCALE) {
+    // Name every limit the half-size export would still break.
+    const halfW = Math.round(width / 2);
+    const halfH = Math.round(height / 2);
+    const broken = [
+      ...(Math.max(halfW, halfH) > MAX_TILED_SIDE_PX
+        ? ["32,767 px on a side (the most Figma and the relay decode)"]
+        : []),
+      ...(halfW * halfH > MAX_TILED_PIXELS ? ["40 million pixels"] : []),
+    ];
     throw new Error(
-      `${subject} is ${Math.round(width)}×${Math.round(height)}. Even at half size it is over 40 million pixels, too large to cut into tiles. Screenshot a child frame or section instead.`
+      `${subject} is ${Math.round(width)}×${Math.round(height)}. Even at half size it is over ${broken.join(" and ") || "40 million pixels"}, too large to cut into tiles. Screenshot a child frame or section instead.`
     );
   }
   return scale;
