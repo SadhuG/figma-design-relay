@@ -386,13 +386,31 @@ describe("ImageRunner with fake helpers", () => {
     expect(f.helpers.slice(1).every((h) => h !== f.helpers[0])).toBe(true);
   });
 
+  // A job here is two 40 ms steps (decode, encode): 80 ms fits a fresh 120 ms limit, but not the
+  // 40 ms left after waiting 80 ms behind the first.
   test("a call waiting in line counts its wait against its own time limit", async () => {
-    const f = fakes({ delayMs: 60 });
-    const runner = new ImageRunner({ spawn: f.spawn, timeoutMs: 100 });
-    const first = runner.run(new Uint8Array(8), { kind: "transform", width: 50 });
-    const second = runner.run(new Uint8Array(8), { kind: "transform", width: 50 });
-    first.catch(() => {});
+    const f = fakes({ delayMs: 40 });
+    const runner = new ImageRunner({ spawn: f.spawn, timeoutMs: 120 });
+    const alone = await runner.run<{ width: number }>(new Uint8Array(8), { kind: "transform" });
+    expect(alone.width).toBe(100);
+    expect(steps(f.messages)).toEqual(["decode", "encode"]);
+
+    const first = runner.run(new Uint8Array(8), { kind: "transform" });
+    const second = runner.run(new Uint8Array(8), { kind: "transform" });
+    await expect(first).resolves.toMatchObject({ width: 100 });
     await expect(second).rejects.toThrow(/took longer than/);
+  });
+
+  test("reserve hands out a limited number of places, then refuses with a busy error", () => {
+    const runner = new ImageRunner({ spawn: fakes().spawn, maxJobs: 2 });
+    const a = runner.reserve();
+    runner.reserve();
+    expect(() => runner.reserve()).toThrow(/busy with 2 other images.*try again/i);
+    a.release();
+    a.release(); // a second release frees nothing more
+    const c = runner.reserve();
+    expect(() => runner.reserve()).toThrow(/busy/);
+    c.release();
   });
 
   test("close kills the running helper", async () => {

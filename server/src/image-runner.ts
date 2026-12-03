@@ -40,6 +40,21 @@ export type ImageOp =
 
 export const IMAGE_TASK_TIMEOUT_MS = 150_000;
 
+/**
+ * How many process_image transforms may hold a place at once: the one running and the ones
+ * waiting. Each holds its whole source (up to 64 MB) in the relay while it waits, so a burst past
+ * this is refused before its source is loaded.
+ */
+export const MAX_IMAGE_JOBS = 3;
+
+/** A held place in the runner's line; release it once the call is done, however it ended. */
+export interface ImageSlot {
+  release(): void;
+}
+
+export const imageBusy = (others: number) =>
+  `The relay is busy with ${others} other images. Try again in a moment, once they finish.`;
+
 /** The parts of a child process the runner uses; tests pass a fake. */
 export interface HelperLike {
   send(message: unknown, callback?: (error: Error | null) => void): unknown;
@@ -82,10 +97,30 @@ export class ImageRunner {
   private readonly timeoutMs: number;
   private tail: Promise<unknown> = Promise.resolve();
   private abortCurrent: ((error: Error) => void) | undefined;
+  private readonly maxJobs: number;
+  private held = 0;
 
-  constructor(opts: { spawn?: () => HelperLike; timeoutMs?: number } = {}) {
+  constructor(opts: { spawn?: () => HelperLike; timeoutMs?: number; maxJobs?: number } = {}) {
     this.spawn = opts.spawn ?? realSpawn;
     this.timeoutMs = opts.timeoutMs ?? IMAGE_TASK_TIMEOUT_MS;
+    this.maxJobs = opts.maxJobs ?? MAX_IMAGE_JOBS;
+  }
+
+  /**
+   * Takes one of the limited places for a transform, before its source is loaded; throws a
+   * retryable busy error when all are held. Releasing twice frees only one place.
+   */
+  reserve(): ImageSlot {
+    if (this.held >= this.maxJobs) throw new Error(imageBusy(this.held));
+    this.held++;
+    let released = false;
+    return {
+      release: () => {
+        if (released) return;
+        released = true;
+        this.held--;
+      },
+    };
   }
 
   /** One call at a time; the time limit counts from now, so a wait in line is part of it. */

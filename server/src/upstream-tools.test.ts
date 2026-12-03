@@ -2,7 +2,9 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { EventEmitter } from "node:events";
 import { encodePixels } from "./image-codecs.js";
+import { ImageRunner } from "./image-runner.js";
 import { validateRpc } from "./schema.js";
 import { registerTools } from "./tools.js";
 
@@ -46,6 +48,7 @@ const runnerCalls: { bytes: Uint8Array; op: any }[] = [];
 let runnerResult: Record<string, unknown> = {};
 let runnerError: Error | undefined;
 const fakeRunner = {
+  reserve: () => ({ release() {} }),
   async run(bytes: Uint8Array, op: any) {
     runnerCalls.push({ bytes, op });
     if (runnerError) throw runnerError;
@@ -525,6 +528,43 @@ describe("process_image", () => {
     const result = await call("process_image", { source: { base64: pngBase64 }, width: 5 });
     expect(result.isError).toBe(true);
     expect(result.content[0].text).toContain("Try a smaller size");
+  });
+
+  // Every queued transform holds its whole source in the relay, so a burst past the runner's
+  // places is refused before anything is loaded; a header-only info call takes no place.
+  test("a burst past the image places is refused as busy before its source is loaded", async () => {
+    const hanging = () =>
+      Object.assign(new EventEmitter(), {
+        send: () => true,
+        kill() {
+          setTimeout(() => (this as unknown as EventEmitter).emit("disconnect"), 0);
+          return true;
+        },
+      });
+    const runner = new ImageRunner({ spawn: hanging as any, timeoutMs: 150, maxJobs: 2 });
+    const burst = new Map<string, (...args: any[]) => Promise<any>>();
+    registerTools(
+      { tool: (name: string, ...a: any[]) => burst.set(name, a.at(-1)) } as any,
+      node as any,
+      0,
+      { imageRunner: runner }
+    );
+    const run = burst.get("process_image")!;
+    const busy = [
+      run({ source: { base64: pngBase64 }, width: 5 }),
+      run({ source: { base64: pngBase64 }, width: 5 }),
+    ];
+    // This path does not exist: reading it would fail with "not found", not "busy".
+    const third = await run({ source: { path: "no-such-image.png" }, width: 5 });
+    expect(third.isError).toBe(true);
+    expect(third.content[0].text).toMatch(/busy with 2 other images.*try again/i);
+    const info = await run({ source: { base64: pngBase64 }, info: true });
+    expect(info.isError).toBeUndefined();
+
+    // Both places come back when their calls fail (here, on the time limit).
+    for (const result of await Promise.all(busy)) expect(result.isError).toBe(true);
+    const after = await run({ source: { path: "no-such-image.png" }, width: 5 });
+    expect(after.content[0].text).not.toMatch(/busy/);
   });
 
   test("process_image shrinks a real PNG end to end", async () => {

@@ -479,7 +479,7 @@ export function registerTools(
   server: McpServer,
   node: Node,
   port: number,
-  deps: { imageRunner?: Pick<ImageRunner, "run"> } = {}
+  deps: { imageRunner?: Pick<ImageRunner, "run" | "reserve"> } = {}
 ): void {
   const runner = deps.imageRunner ?? imageRunner;
   /** One re-encode in the image helper, in the same format, longer side at most `maxSidePx`. */
@@ -1080,9 +1080,13 @@ export function registerTools(
       const parsed = parseToolInput(processImageInput, args);
       if (!parsed.success) return parsed.error;
       const { source, output, ...settings } = parsed.data;
+      let slot: { release(): void } | undefined;
       try {
         const workspaceRoot = process.cwd();
         const op = buildProcessOp({ ...settings, output });
+        // A transform takes its place in line before its source is loaded, so a burst cannot
+        // hold every source in memory; measuring reads only a header and takes no place.
+        if (!isInfoOnly(op)) slot = runner.reserve();
         const outputPath = output
           ? await resolveAndValidateOutputPath(output.path, workspaceRoot, "output.path")
           : undefined;
@@ -1142,6 +1146,8 @@ export function registerTools(
           content: [textBlock(err instanceof Error ? err.message : String(err))],
           isError: true,
         };
+      } finally {
+        slot?.release();
       }
     }
   );
