@@ -40,6 +40,11 @@ Adding a tool? Use the `add-mcp-tool` skill — it is a checklist across both pa
   `request.nodeIds`. Ids of other roles (`parentId`, `relativeToId`, connector endpoints) stay in
   params. `src/upstream-tools.test.ts` runs every new handler through `validateRpc` to simulate the
   hop, but a new node-addressed tool still needs one live probe through a follower.
+- **A new option an older peer would silently ignore gets its own wire request type.** A
+  `run_script` with `fonts` is sent as `RUN_SCRIPT_FONTS` (`run_script_fonts`): an older plugin
+  refuses it ("Unknown request type", with the older-plugin advice) before running anything,
+  and an older leader forwards it untouched. `validateRpc` checks it with `run_script`'s schema
+  (`RPC_SCHEMA_ALIASES`); `reads.ts` and the plugin's capability table list it.
 - **Handlers that rewrite their payload validate a wire schema.** `create_image`, `import_html_layers`
   and `create_svg` resolve `source` on the server and send `imageBase64` / `layers` / `svgText`;
   `rpcInputSchemas` checks that shape. `create_svg` goes through `src/svg.ts`: workspace-contained,
@@ -87,7 +92,8 @@ Adding a tool? Use the `add-mcp-tool` skill — it is a checklist across both pa
   Connect can tell a departed key (an `unsaved-` session key by `SESSION_KEY_PATTERN`, or a
   `relay-…`/`-w…` key, asks for the URL key; a real key scopes to itself) from an unknown one;
   an unknown relay-made key (`isRelayMadeKey` in `src/types.ts`) is `unknownSession`, never the
-  only open file. A durable `relay-…` key is not a session key.
+  only open file. A durable `relay-…` key is not a session key. The filter classifies and looks
+  up a key trimmed, as the bridge does; names keep the caller's text (exact display first).
   **Only a tool's first request may be
   forgiven.** Every later one goes to the answering key with `{ exact: true }` (`SendOptions`;
   `exact` rides beside the params on `/rpc`, never to the plugin), which refuses before any
@@ -101,7 +107,8 @@ Adding a tool? Use the `add-mcp-tool` skill — it is a checklist across both pa
   pinned request to `PINNED_RPC_PATH` (`/rpc/pinned`, exact + session only), never `/rpc`: an
   older leader elected mid-batch has no such route (404) and would ignore `session` on `/rpc`.
   Every pinned answer is also checked for its key and session before use (`pinMismatch`: in the
-  follower, `sameFileSender` and search's fan-out). **A follow-up needs both the key and the
+  follower, `sameFileSender` and search's fan-out). A `save_screenshots` on `/rpc/pinned` holds
+  the request's session from its first export (`sameFileSender`'s `firstSession`). **A follow-up needs both the key and the
   session** (`followUpBlocker`): if the first answer lacks either (a 0.11 leader names no file,
   a 0.12 one no session), the rest are not sent ("Not sent: …"), and `get_design_context`
   returns the tree without its screenshot or assets (its Code Connect mapping still uses the
@@ -113,7 +120,8 @@ Adding a tool? Use the `add-mcp-tool` skill — it is a checklist across both pa
   same key (`unconfirmedAnswer`). A second window's generated key (`isWindowKey`,
   `WINDOW_KEY_PATTERN` in `src/types.ts`: a relay id or Figma key, then one or more `-w` plus
   four base36 characters, since an older plugin piled them on repeated re-keys) is exact-only
-  even with no departure record. Never
+  even with no departure record, and a departed one is exact-only by its shape even when its
+  connection reported no durability. Never
   re-resolve a key client-side with `matchFile` before sending: only the bridge knows which keys
   departed.
 - **An image is checked against the decode limit from its header before any decode**

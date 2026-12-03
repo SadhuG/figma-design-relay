@@ -5,7 +5,7 @@ All notable changes to Figma Design Relay. The format follows
 [Semantic Versioning](https://semver.org/).
 
 **How versions move.** Finishing a phase of the
-[parity plan set](docs/superpowers/specs/2026-09-01-official-figma-mcp-parity.md) bumps the minor
+[parity plan set](https://github.com/SadhuG/figma-design-relay/blob/main/docs/superpowers/specs/2026-09-01-official-figma-mcp-parity.md) bumps the minor
 version. A fix, hardening or tooling change that lands between phases bumps the patch. The server
 and the plugin always carry the same version, and `bun scripts/check-version.mjs` (run in CI) fails
 if they drift apart or if this file has no entry for them. Work that has landed but not yet been
@@ -20,7 +20,7 @@ with its tag.
 
 ## [0.13.0] - 2026-11-20
 
-Release 2 of the [relay reliability plan](docs/superpowers/plans/2026-11-02-relay-reliability/00-overview.md):
+Release 2 of the [relay reliability plan](https://github.com/SadhuG/figma-design-relay/blob/main/docs/superpowers/plans/2026-11-02-relay-reliability/00-overview.md):
 daily friction.
 
 ### Added
@@ -85,10 +85,13 @@ daily friction.
 - Code Connect never forgives an unknown `relay-…` or `…-w…` key onto the only open file, and
   `get_design_context` maps its tree by the answering file's key even behind an older relay.
 - A window re-keyed twice keeps one `-w…` suffix.
+- A `run_script` that names `fonts` is refused by an older plugin before it runs, instead of
+  running without its fonts; a pinned `save_screenshots` keeps its plugin session from the first
+  export; Code Connect reads a padded key trimmed, as the relay routes it.
 
 ## [0.12.0] - 2026-11-20
 
-Release 1 of the [relay reliability plan](docs/superpowers/plans/2026-11-02-relay-reliability/00-overview.md):
+Release 1 of the [relay reliability plan](https://github.com/SadhuG/figma-design-relay/blob/main/docs/superpowers/plans/2026-11-02-relay-reliability/00-overview.md):
 quick wins.
 
 ### Added
@@ -99,7 +102,7 @@ quick wins.
 - Common Figma errors end with a plain "Next step:" (frozen layers, plan mode limits, dynamic
   pages, blocked domains, oversized images, unloaded fonts).
 - `list_files` shows the relay's version and each plugin's, and warns when they differ.
-- [Agent guide](docs/guides/agent-guide.md): every tip for working through the relay, each marked
+- [Agent guide](https://github.com/SadhuG/figma-design-relay/blob/main/docs/guides/agent-guide.md): every tip for working through the relay, each marked
   still needed or fixed.
 
 ### Changed
