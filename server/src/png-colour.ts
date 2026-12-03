@@ -2,8 +2,10 @@
  * Carries a PNG's colour description (an embedded ICC profile, or the sRGB / gamma / chromaticity
  * chunks) over to a re-encoded PNG. The codecs decode to raw pixels and encode without any colour
  * chunk, so a Display P3 screenshot would otherwise come back read as sRGB. Only PNG to PNG keeps
- * it: JPEG and WebP outputs carry no profile, which is why screenshot tiles stay PNG.
+ * it: JPEG and WebP outputs carry no profile, which is why screenshot tiles stay PNG. A greyscale
+ * source's GRAY profile is dropped too, since the encoder writes RGBA.
  */
+import { inflateSync } from "node:zlib";
 
 const SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 
@@ -68,6 +70,41 @@ export function readColourChunks(source: Uint8Array): Uint8Array[] {
   return found;
 }
 
+/** Larger than any real ICC profile; a bigger one is dropped rather than inflated. */
+const MAX_PROFILE_BYTES = 16 * 1024 * 1024;
+
+/**
+ * The data colour space an iCCP chunk's profile declares (ICC header bytes 16–19, such as
+ * "RGB " or "GRAY"), or null when the chunk or its profile cannot be read.
+ */
+function profileSpace(chunk: Uint8Array): string | null {
+  const data = chunk.subarray(8, chunk.length - 4);
+  const nameEnd = data.indexOf(0);
+  // A 1–79 byte name, its null separator, then compression method 0 (deflate).
+  if (nameEnd < 1 || nameEnd > 79 || data[nameEnd + 1] !== 0) return null;
+  let profile: Uint8Array;
+  try {
+    profile = inflateSync(data.subarray(nameEnd + 2), { maxOutputLength: MAX_PROFILE_BYTES });
+  } catch {
+    return null;
+  }
+  if (profile.length < 20) return null;
+  return String.fromCharCode(...profile.subarray(16, 20));
+}
+
+/**
+ * True when a colour chunk may describe an image of this PNG colour type. The PNG spec allows a
+ * GRAY profile only in a greyscale image (types 0 and 4) and an RGB profile only in a colour one
+ * (2, 3 and 6); a profile it cannot read, or of any other space, is never copied. sRGB, gAMA,
+ * cHRM and cICP describe any colour type, so they always go along.
+ */
+function fitsColourType(type: string, chunk: Uint8Array, colourType: number): boolean {
+  if (type !== "iCCP") return true;
+  const grey = colourType === 0 || colourType === 4;
+  const space = profileSpace(chunk);
+  return grey ? space === "GRAY" : space === "RGB ";
+}
+
 /** A copy of the chunk with its CRC computed afresh over its type and data. */
 function withFreshCrc(chunk: Uint8Array): Uint8Array {
   const out = chunk.slice();
@@ -78,14 +115,22 @@ function withFreshCrc(chunk: Uint8Array): Uint8Array {
 
 /**
  * The encoded PNG with the given colour chunks right after IHDR, replacing any colour chunk the
- * encoder wrote. Returns the input itself when there is nothing to add or it is not a PNG.
+ * encoder wrote. A profile that does not fit the output's colour type (a grey source's GRAY
+ * profile in the RGBA output the encoder writes) is dropped, so that output has no profile.
+ * Returns the input itself when there is nothing to add or it is not a PNG.
  */
 export function withColourChunks(encoded: Uint8Array, colour: Uint8Array[]): Uint8Array {
   if (colour.length === 0 || !isPng(encoded)) return encoded;
   const chunks = chunksOf(encoded);
-  if (chunks[0]?.type !== "IHDR") return encoded;
-  const parts: Uint8Array[] = [encoded.subarray(0, 8), chunks[0].bytes];
-  for (const chunk of colour) parts.push(withFreshCrc(chunk));
+  const header = chunks[0];
+  if (header?.type !== "IHDR" || header.bytes.length < 25) return encoded;
+  // IHDR data: width (4), height (4), bit depth (1), then the colour type.
+  const colourType = header.bytes[8 + 9];
+  const parts: Uint8Array[] = [encoded.subarray(0, 8), header.bytes];
+  for (const chunk of colour) {
+    const type = String.fromCharCode(...chunk.subarray(4, 8));
+    if (fitsColourType(type, chunk, colourType)) parts.push(withFreshCrc(chunk));
+  }
   for (const chunk of chunks.slice(1)) if (!COLOUR_TYPES.has(chunk.type)) parts.push(chunk.bytes);
   const out = new Uint8Array(parts.reduce((sum, p) => sum + p.length, 0));
   let at = 0;

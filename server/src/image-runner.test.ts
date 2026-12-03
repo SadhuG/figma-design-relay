@@ -114,6 +114,29 @@ function pngHeader(width: number, height: number): Uint8Array {
 
 const steps = (messages: Msg[]) => messages.map((m) => m.step);
 
+/** One PNG chunk: length, type, data, CRC over type and data. */
+function pngChunk(type: string, data: Uint8Array | number[]): Uint8Array {
+  const body = Uint8Array.from([...new TextEncoder().encode(type), ...data]);
+  const out = new Uint8Array(body.length + 8);
+  new DataView(out.buffer).setUint32(0, body.length - 4);
+  out.set(body, 4);
+  new DataView(out.buffer).setUint32(out.length - 4, crc32(body));
+  return out;
+}
+
+/** An iCCP chunk holding a minimal ICC profile (header only, no tags) of the given space. */
+function iccpChunk(name: string, space: "RGB " | "GRAY"): Uint8Array {
+  const icc = new Uint8Array(132);
+  new DataView(icc.buffer).setUint32(0, icc.length);
+  new DataView(icc.buffer).setUint32(8, 0x04300000);
+  icc.set(new TextEncoder().encode("mntr"), 12);
+  icc.set(new TextEncoder().encode(space), 16);
+  icc.set(new TextEncoder().encode("XYZ "), 20);
+  icc.set(new TextEncoder().encode("acsp"), 36);
+  // Name, separator, compression method 0, then the deflated profile (the decoder inflates it).
+  return pngChunk("iCCP", [...new TextEncoder().encode(name), 0, 0, ...deflateSync(icc)]);
+}
+
 describe("ImageRunner with fake helpers", () => {
   test("info reads the header and starts no helper", async () => {
     const f = fakes();
@@ -567,14 +590,7 @@ describe("ImageRunner with real helpers", () => {
   // Figma exports a Display P3 file's screenshot with its profile; re-encoding must not drop it.
   test("an ICC profile survives screenshot tiles and process_image crop and resize", async () => {
     const plain = await encodePixels(new Uint8Array(60 * 40 * 4).fill(200), 60, 40, "png");
-    // Name, separator, compression method 0, then the profile deflated (the decoder inflates it).
-    const icc = deflateSync(new Uint8Array(132).fill(7));
-    const profile = [...new TextEncoder().encode("Display P3"), 0, 0, ...icc];
-    const body = Uint8Array.from([...new TextEncoder().encode("iCCP"), ...profile]);
-    const iccp = new Uint8Array(body.length + 8);
-    new DataView(iccp.buffer).setUint32(0, profile.length);
-    iccp.set(body, 4);
-    new DataView(iccp.buffer).setUint32(iccp.length - 4, crc32(body));
+    const iccp = iccpChunk("Display P3", "RGB ");
     const ihdrEnd = 8 + 25;
     const tagged = Uint8Array.from([
       ...plain.subarray(0, ihdrEnd),
@@ -621,6 +637,50 @@ describe("ImageRunner with real helpers", () => {
       );
       expect(tiles[0].width).toBeLessThan(80);
       expect(readColourChunks(tiles[0].bytes).map((c) => [...c])).toEqual([[...srgb]]);
+    } finally {
+      runner.close();
+    }
+  }, 60_000);
+
+  // A grey PNG with a GRAY profile (Windows' ewgray22.icm, say): the encoder writes RGBA, where
+  // the PNG spec forbids a GRAY profile, so the output carries none.
+  test("a greyscale source's GRAY profile is dropped from the RGBA output", async () => {
+    const width = 20;
+    const height = 10;
+    const rows: number[] = [];
+    for (let y = 0; y < height; y++) rows.push(0, ...new Array(width).fill(y * 20));
+    const ihdr = new Uint8Array(13);
+    new DataView(ihdr.buffer).setUint32(0, width);
+    new DataView(ihdr.buffer).setUint32(4, height);
+    ihdr.set([8, 0, 0, 0, 0], 8); // 8-bit greyscale
+    const gama = pngChunk("gAMA", [0, 0, 0xb1, 0x8f]);
+    const grey = Uint8Array.from([
+      ...[0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a],
+      ...pngChunk("IHDR", ihdr),
+      ...iccpChunk("Gray Gamma 2.2", "GRAY"),
+      ...gama,
+      ...pngChunk("IDAT", deflateSync(Uint8Array.from(rows))),
+      ...pngChunk("IEND", []),
+    ]);
+    const kept = (bytes: Uint8Array) =>
+      readColourChunks(bytes).map((c) => String.fromCharCode(...c.subarray(4, 8)));
+    expect(kept(grey)).toEqual(["iCCP", "gAMA"]);
+
+    const runner = new ImageRunner();
+    try {
+      const out = await runner.run<{ bytes: Uint8Array; width: number }>(grey, {
+        kind: "transform",
+        width: 10,
+      });
+      expect(out.bytes[25]).toBe(6); // the encoder's output is RGBA
+      expect(kept(out.bytes)).toEqual(["gAMA"]);
+      expect((await decodeImage(out.bytes)).width).toBe(10);
+
+      const { tiles } = await runner.run<{ tiles: Array<{ bytes: Uint8Array }> }>(grey, {
+        kind: "tiles",
+        tiles: [{ x: 0, y: 0, width: 10, height: 10 }],
+      });
+      expect(kept(tiles[0].bytes)).toEqual(["gAMA"]);
     } finally {
       runner.close();
     }
