@@ -54,8 +54,9 @@ Adding a tool? Use the `add-mcp-tool` skill — it is a checklist across both pa
   re-check of the path after the read (dev/ino, size, mtime). Node has no openat/O_BENEATH, so a
   directory swapped and swapped back around the read is the residual, accepted race.
 - **The relay's `fileKey` is usually not a Figma file key.** `figma.fileKey` is exposed only to
-  private plugins, so this plugin connects under a document key starting `relay-` (a second window adds a session-only `-w…` suffix). The id is stored with the file's name and
-  replaced when the name differs or is missing, so a duplicate or a rename gets a new key; a copy
+  private plugins, so this plugin connects under a document key starting `relay-` (a second
+  window adds a session-only `-w…` suffix). The id is stored with the file's name and replaced
+  when the name differs or is missing, so a duplicate or a rename gets a new key; a copy
   renamed to exactly the original's name, opened while the original is closed, still takes the
   original's key — no public plugin API can tell them apart. Anything needing
   the real key (a Code Connect URL, matching a mapping) treats `relay-…` as unknown
@@ -133,6 +134,11 @@ Adding a tool? Use the `add-mcp-tool` skill — it is a checklist across both pa
   (`isOverSourceLimit` in `src/image-math.ts`: 32,767 px on a side, 40 million pixels): by the
   image runner's transform and tiles, `fitImage` before it shrinks, `screenshotResult` for every
   format, and `process_image`'s loader.
+- **A transform takes an `ImageRunner.reserve()` place before its source is loaded**, and
+  releases it in a `finally` (`process_image` does). Each queued call holds its whole source in
+  the relay, so the places (`MAX_IMAGE_JOBS`) bound that memory; past them the call is refused
+  as busy. `info` reads only a header and takes none. A step forks its helper only after the
+  previous helper's process exits (`HELPER_EXIT_GRACE_MS` at most).
 - **Every PNG the image runner encodes keeps the source PNG's colour chunks**
   (`withColourChunks(out, readColourChunks(source))` from `src/png-colour.ts`): the codecs write
   none, so dropping them reads a Display P3 export as sRGB. A new encode path must do the same.

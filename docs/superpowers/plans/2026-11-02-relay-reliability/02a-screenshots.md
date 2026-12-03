@@ -60,8 +60,10 @@ From the [spec](../../specs/2026-11-02-relay-reliability-requirements.md):
       Figma, so it runs as the first case of release 2's live check (2b's last task): return a
       2,000 px and a 3,000 px PNG image block to Claude Code and to Codex, and record which
       display.
-  - Expected: 2,000 px displays in both. If it does not, lower `DEFAULT_BUDGET.maxSidePx` to the
-    largest size that did, and re-run Task 1's tests.
+  - Expected: 2,000 px displays in both. If it does not, lower both budgets to the largest size
+    that did: the plugin's `DEFAULT_BUDGET.maxSidePx` (`plugin/src/main/screenshot-budget.ts`)
+    and the server's `IMAGE_SIDE_BUDGET` (`server/src/screenshot-result.ts`), which must agree.
+    Then re-run Task 1's tests.
 
 ### Task 1: Screenshot budget [R-VIS-01]
 

@@ -857,8 +857,12 @@ server/src/screenshot-result.test.ts"
                     <li class="expected">
                       <span class="k">Expected</span
                       ><span
-                        >2,000 px displays in both. If it does not, lower
-                        <code>DEFAULT_BUDGET.maxSidePx</code> to the largest size that did, and
+                        >2,000 px displays in both. If it does not, lower both budgets to the
+                        largest size that did: the plugin's
+                        <code>DEFAULT_BUDGET.maxSidePx</code>
+                        (<code>plugin/src/main/screenshot-budget.ts</code>) and the server's
+                        <code>IMAGE_SIDE_BUDGET</code>
+                        (<code>server/src/screenshot-result.ts</code>), which must agree. Then
                         re-run Task 1's tests.</span
                       >
                     </li>
