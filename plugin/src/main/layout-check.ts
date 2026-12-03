@@ -73,6 +73,8 @@ export interface CheckNode {
   underInstance?: boolean;
   /** Set on a requested root only: its parent's layout mode, to tell a spacer. */
   parentLayout?: string;
+  /** Its absolute transform and own size, when Figma gave them: rotated clips need them. */
+  frame?: LocalFrame;
   children: CheckNode[];
 }
 
@@ -149,10 +151,87 @@ function textSpill(box: Box, render: Box): { x: number; y: number } {
 
 const AUTO_LAYOUT = new Set(["HORIZONTAL", "VERTICAL", "GRID"]);
 
+/** Figma's `absoluteTransform`: local (x, y) maps to (a·x + c·y + e, b·x + d·y + f). */
+export type Affine = readonly [
+  readonly [number, number, number],
+  readonly [number, number, number],
+];
+
+interface Point {
+  x: number;
+  y: number;
+}
+
+/** A layer's own frame: its absolute transform and its size in its own coordinates. */
+interface LocalFrame {
+  transform: Affine;
+  w: number;
+  h: number;
+}
+
 /** An ancestor frame that clips its content. */
 interface ClipFrame {
   box: Box;
   name: string;
+  /**
+   * Set when the frame is rotated (or skewed): its axis-aligned `box` is then larger than the
+   * clip, so a layer is measured in the frame's own coordinates against `0..w × 0..h`.
+   */
+  local?: { inverse: (p: Point) => Point; w: number; h: number };
+}
+
+/** The four absolute corners of a layer: from its own frame when known, else its box. */
+function cornersOf(box: Box, frame?: LocalFrame): Point[] {
+  if (!frame) {
+    return [
+      { x: box.x, y: box.y },
+      { x: box.x + box.w, y: box.y },
+      { x: box.x, y: box.y + box.h },
+      { x: box.x + box.w, y: box.y + box.h },
+    ];
+  }
+  const [[a, c, e], [b, d, f]] = frame.transform;
+  return [
+    [0, 0],
+    [frame.w, 0],
+    [0, frame.h],
+    [frame.w, frame.h],
+  ].map(([x, y]) => ({ x: a * x + c * y + e, y: b * x + d * y + f }));
+}
+
+/** The clip for a frame: its local geometry too when it is rotated or skewed. */
+function clipFrameOf(box: Box, name: string, frame?: LocalFrame): ClipFrame {
+  if (!frame) return { box, name };
+  const [[a, c, e], [b, d, f]] = frame.transform;
+  const det = a * d - b * c;
+  const rotated = Math.abs(b) > 1e-6 || Math.abs(c) > 1e-6;
+  if (!rotated || Math.abs(det) < 1e-9) return { box, name };
+  const inverse = (p: Point): Point => ({
+    x: (d * (p.x - e) - c * (p.y - f)) / det,
+    y: (-b * (p.x - e) + a * (p.y - f)) / det,
+  });
+  return { box, name, local: { inverse, w: frame.w, h: frame.h } };
+}
+
+/**
+ * A layer and its clip as boxes in one space: absolute for an axis-aligned clip, the clip's own
+ * coordinates (the layer's corners mapped in, then bounded) for a rotated one.
+ */
+function inClipSpace(
+  clip: ClipFrame,
+  box: Box,
+  frame?: LocalFrame
+): { clipBox: Box; layerBox: Box } {
+  if (!clip.local) return { clipBox: clip.box, layerBox: box };
+  const points = cornersOf(box, frame).map(clip.local.inverse);
+  const xs = points.map((p) => p.x);
+  const ys = points.map((p) => p.y);
+  const x = Math.min(...xs);
+  const y = Math.min(...ys);
+  return {
+    clipBox: { x: 0, y: 0, w: clip.local.w, h: clip.local.h },
+    layerBox: { x, y, w: Math.max(...xs) - x, h: Math.max(...ys) - y },
+  };
 }
 
 /**
@@ -162,13 +241,15 @@ interface ClipFrame {
  */
 function clipHit(
   clips: ClipFrame[],
-  box: Box
+  box: Box,
+  frame?: LocalFrame
 ): { clip: ClipFrame; name: string; cut: number; gone: boolean } | null {
   let hit: { clip: ClipFrame; name: string; cut: number; gone: boolean } | null = null;
   for (const clip of clips) {
-    const cut = overflowOf(clip.box, box);
+    const { clipBox, layerBox } = inClipSpace(clip, box, frame);
+    const cut = overflowOf(clipBox, layerBox);
     if (cut <= TOLERANCE) continue;
-    const gone = intersectionArea(clip.box, box) === 0;
+    const gone = intersectionArea(clipBox, layerBox) === 0;
     if (!hit || (gone && !hit.gone) || (gone === hit.gone && cut > hit.cut)) {
       hit = { clip, name: clip.name, cut, gone };
     }
@@ -180,6 +261,7 @@ function clipHit(
 interface ReportedCut {
   clip: ClipFrame;
   box: Box;
+  frame?: LocalFrame;
 }
 
 /**
@@ -374,7 +456,7 @@ export function checkLayout(root: CheckNode, opts: CheckOptions = {}): CheckResu
       inInstance || isInstance
         ? []
         : node.clipsContent && !structural && !node.boxless
-          ? [{ box: node.box, name: node.name }, ...clips]
+          ? [clipFrameOf(node.box, node.name, node.frame), ...clips]
           : clips;
     // A requested root brings its own clipping ancestors (and instance state) from above the
     // walk; every other child takes its parent's.
@@ -385,17 +467,26 @@ export function checkLayout(root: CheckNode, opts: CheckOptions = {}): CheckResu
       const childClipFrames = clipsFor(child);
       if (childClipFrames.length === 0) continue;
       if (!child.visible || child.boxless || area(child.box) === 0) continue;
-      const cutting = childClipFrames.filter((clip) => overflowOf(clip.box, child.box) > TOLERANCE);
+      // Measured in each clip's own space: a rotated clip is smaller than its axis-aligned box.
+      const cutting = childClipFrames.filter((clip) => {
+        const { clipBox, layerBox } = inClipSpace(clip, child.box, child.frame);
+        return overflowOf(clipBox, layerBox) > TOLERANCE;
+      });
       if (cutting.length === 0) continue;
       // A spill past a clip is accounted for only by an ancestor's reported finding against that
       // same clip whose own spill holds it; any other cut is this layer's own finding.
       const unexplained = cutting.filter(
         (clip) =>
-          !reported.some((cut) => cut.clip === clip && spillInside(child.box, clip.box, cut.box))
+          !reported.some((cut) => {
+            if (cut.clip !== clip) return false;
+            const { clipBox, layerBox } = inClipSpace(clip, child.box, child.frame);
+            const holder = inClipSpace(clip, cut.box, cut.frame).layerBox;
+            return spillInside(layerBox, clipBox, holder);
+          })
       );
-      const hit = clipHit(unexplained, child.box);
+      const hit = clipHit(unexplained, child.box, child.frame);
       if (!hit) continue;
-      childReported.set(child, { clip: hit.clip, box: child.box });
+      childReported.set(child, { clip: hit.clip, box: child.box, frame: child.frame });
       add(
         child,
         "outside-clip",
@@ -579,6 +670,8 @@ export interface SourceNode {
   height?: number;
   absoluteBoundingBox?: Box2 | null;
   absoluteRenderBounds?: Box2 | null;
+  /** Figma's 2×3 absolute transform; read to measure against a rotated clipping frame. */
+  absoluteTransform?: Affine;
   clipsContent?: boolean;
   layoutMode?: string;
   textAutoResize?: string;
@@ -621,7 +714,7 @@ function clipsAbove(root: SourceNode): {
   for (; up && up.type !== "PAGE" && up.type !== "DOCUMENT"; up = up.parent) {
     if (up.type === "INSTANCE") return { clips: [], underInstance: true };
     if (up.clipsContent && up.visible !== false && up.absoluteBoundingBox) {
-      clips.push({ box: fromRect(up.absoluteBoundingBox), name: up.name });
+      clips.push(clipFrameOf(fromRect(up.absoluteBoundingBox), up.name, localFrameOf(up)));
     }
   }
   return { clips, underInstance: false, ...(parentLayout ? { parentLayout } : {}) };
@@ -635,6 +728,18 @@ interface Box2 {
 }
 
 const fromRect = (r: Box2): Box => ({ x: r.x, y: r.y, w: r.width, h: r.height });
+
+/** A layer's own frame (absolute transform and size), when Figma gives both; else undefined. */
+function localFrameOf(source: SourceNode): LocalFrame | undefined {
+  try {
+    const t = source.absoluteTransform;
+    if (!t || typeof source.width !== "number" || typeof source.height !== "number") return;
+    const ok = t.length === 2 && t.every((row) => row.length === 3 && row.every(Number.isFinite));
+    return ok ? { transform: t, w: source.width, h: source.height } : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 const visiblePaints = (paints: unknown): Record<string, unknown>[] =>
   Array.isArray(paints)
@@ -715,6 +820,8 @@ export async function walkSnapshot(
       children: [],
     };
     if (!rect) node.boxless = true;
+    const frame = localFrameOf(source);
+    if (frame) node.frame = frame;
     if (source.exportSettings && source.exportSettings.length > 0) {
       node.exportSettings = source.exportSettings.length;
     }

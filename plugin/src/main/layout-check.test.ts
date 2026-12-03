@@ -410,6 +410,52 @@ describe("checkLayout rules", () => {
   });
 });
 
+// Round 9: a 45°-rotated clipping frame's axis-aligned box is much larger than the clip, so a
+// child in a corner of that box, wholly outside the diamond, was never flagged. The child is
+// now measured in the clipping frame's own coordinates.
+describe("outside-clip under a rotated clipping frame", () => {
+  const fonts = { has: async () => true };
+  const s = Math.SQRT1_2;
+  // A 100 × 100 frame rotated 45° about its top-left corner, placed so its AABB starts at 0,0:
+  // its corners are (70.7, 0), (141.4, 70.7), (70.7, 141.4) and (0, 70.7).
+  const rotatedFrame = (children: SourceNode[]) =>
+    source("diamond", {
+      type: "FRAME",
+      clipsContent: true,
+      layoutMode: "NONE",
+      width: 100,
+      height: 100,
+      absoluteTransform: [
+        [s, -s, 70.71],
+        [s, s, 0],
+      ],
+      absoluteBoundingBox: { x: 0, y: 0, width: 141.42, height: 141.42 },
+      children,
+    });
+  const square = (id: string, x: number, y: number) =>
+    source(id, {
+      width: 10,
+      height: 10,
+      absoluteTransform: [
+        [1, 0, x],
+        [0, 1, y],
+      ],
+      absoluteBoundingBox: { x, y, width: 10, height: 10 },
+    });
+
+  test("a child in the AABB's corner but outside the rotated clip is invisible", async () => {
+    const result = await runLayoutCheck([rotatedFrame([square("corner", 2, 2)])], { fonts });
+    const finding = result.findings.find((f) => f.nodeId === "corner");
+    expect(finding?.kind).toBe("outside-clip");
+    expect(finding?.message).toContain("entirely outside");
+  });
+
+  test("a child near the rotated clip's centre is not flagged", async () => {
+    const result = await runLayoutCheck([rotatedFrame([square("centre", 66, 66)])], { fonts });
+    expect(result.findings.filter((f) => f.kind === "outside-clip")).toEqual([]);
+  });
+});
+
 // Round 9: an opaque green rectangle was told to apply a 10%-opacity green style, because only
 // the RGB was compared. Opacity counts too, and a style (which replaces the whole fill stack) is
 // recommended only for a layer whose fill stack is that one paint.
