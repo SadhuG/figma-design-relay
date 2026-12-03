@@ -497,6 +497,52 @@ describe("outside-clip under a rotated clipping frame", () => {
     const result = await runLayoutCheck([rotatedFrame([square("centre", 66, 66)])], { fonts });
     expect(result.findings.filter((f) => f.kind === "outside-clip")).toEqual([]);
   });
+
+  // Round 10: in the clip's own space an upright square is a diamond. Its bounding box can
+  // overlap the clip at a corner while the diamond itself misses it, so the polygons decide.
+  test("a square just beyond the rotated clip's corner reads as entirely outside", async () => {
+    // In the clip's space: a diamond centred at (-3, -3) with half-diagonal 5, which stays out
+    // of the clip although its bounding box covers the clip's corner.
+    const beyond = square("beyond", 67.17, -7.78);
+    (beyond as { width: number }).width = 7.07;
+    (beyond as { height: number }).height = 7.07;
+    (beyond as { absoluteBoundingBox: unknown }).absoluteBoundingBox = {
+      x: 67.17,
+      y: -7.78,
+      width: 7.07,
+      height: 7.07,
+    };
+    const result = await runLayoutCheck([rotatedFrame([beyond])], { fonts });
+    const finding = result.findings.find((f) => f.nodeId === "beyond");
+    expect(finding?.message).toContain("entirely outside");
+  });
+
+  // A parent's reported spill explains a child's only where the parent actually is: its
+  // footprint in the clip's space is a diamond, not its bounding box.
+  test("a child's spill outside the parent's actual footprint is still reported", async () => {
+    const box = (id: string, x: number, y: number, size: number, children: SourceNode[] = []) =>
+      source(id, {
+        type: children.length ? "FRAME" : "RECTANGLE",
+        layoutMode: "NONE",
+        clipsContent: false,
+        width: size,
+        height: size,
+        absoluteTransform: [
+          [1, 0, x],
+          [0, 1, y],
+        ],
+        absoluteBoundingBox: { x, y, width: size, height: size },
+        children,
+      });
+    // The grandchild lies past the clip, inside the parent's bounding box in the clip's space
+    // but outside the parent's diamond there.
+    const grandchild = box("grandchild", 121.62, 97.58, 4.24);
+    const parent = box("parent", 91.93, 91.93, 28.28, [grandchild]);
+    const result = await runLayoutCheck([rotatedFrame([parent])], { fonts });
+    const flagged = result.findings.filter((f) => f.kind === "outside-clip").map((f) => f.nodeId);
+    expect(flagged).toContain("parent");
+    expect(flagged).toContain("grandchild");
+  });
 });
 
 // Rounds 9-10: style and variable recommendations are conservative. A paint style is offered

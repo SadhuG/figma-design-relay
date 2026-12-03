@@ -212,22 +212,70 @@ interface ClipFrame {
 
 /** The four absolute corners of a layer: from its own frame when known, else its box. */
 function cornersOf(box: Box, frame?: LocalFrame): Point[] {
+  // In ring order (top-left, top-right, bottom-right, bottom-left): a polygon.
   if (!frame) {
     return [
       { x: box.x, y: box.y },
       { x: box.x + box.w, y: box.y },
-      { x: box.x, y: box.y + box.h },
       { x: box.x + box.w, y: box.y + box.h },
+      { x: box.x, y: box.y + box.h },
     ];
   }
   const [[a, c, e], [b, d, f]] = frame.transform;
   return [
     [0, 0],
     [frame.w, 0],
-    [0, frame.h],
     [frame.w, frame.h],
+    [0, frame.h],
   ].map(([x, y]) => ({ x: a * x + c * y + e, y: b * x + d * y + f }));
 }
+
+/** A polygon's signed area (shoelace): positive when its points run counter-clockwise. */
+function signedArea(points: Point[]): number {
+  let sum = 0;
+  for (let i = 0; i < points.length; i++) {
+    const p = points[i];
+    const q = points[(i + 1) % points.length];
+    sum += p.x * q.y - q.x * p.y;
+  }
+  return sum / 2;
+}
+
+const polygonArea = (points: Point[]): number => Math.abs(signedArea(points));
+
+/**
+ * The part of `subject` inside the convex polygon `clipper` (Sutherland–Hodgman). Both are
+ * convex quadrilaterals here (a layer's footprint, a clip's rectangle), so the result is exact.
+ */
+function intersectPolygons(subject: Point[], clipper: Point[]): Point[] {
+  const ring = signedArea(clipper) < 0 ? [...clipper].reverse() : clipper;
+  let output = subject;
+  for (let i = 0; i < ring.length && output.length > 0; i++) {
+    const a = ring[i];
+    const b = ring[(i + 1) % ring.length];
+    const side = (p: Point) => (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
+    const input = output;
+    output = [];
+    for (let j = 0; j < input.length; j++) {
+      const p = input[j];
+      const q = input[(j + 1) % input.length];
+      const sp = side(p);
+      const sq = side(q);
+      if (sp >= 0) output.push(p);
+      if (sp >= 0 !== sq >= 0) {
+        const t = sp / (sp - sq);
+        output.push({ x: p.x + t * (q.x - p.x), y: p.y + t * (q.y - p.y) });
+      }
+    }
+  }
+  return output;
+}
+
+const overlapArea = (a: Point[], b: Point[]): number =>
+  a.length && b.length ? polygonArea(intersectPolygons(a, b)) : 0;
+
+/** Below this, an overlap in px² counts as none: floating-point noise, not a visible part. */
+const AREA_EPSILON = 1e-6;
 
 /** The clip for a frame: its local geometry too when it is rotated or skewed. */
 function clipFrameOf(box: Box, name: string, frame?: LocalFrame): ClipFrame {
@@ -243,25 +291,67 @@ function clipFrameOf(box: Box, name: string, frame?: LocalFrame): ClipFrame {
   return { box, name, local: { inverse, w: frame.w, h: frame.h } };
 }
 
-/**
- * A layer and its clip as boxes in one space: absolute for an axis-aligned clip, the clip's own
- * coordinates (the layer's corners mapped in, then bounded) for a rotated one.
- */
+/** A layer's footprint and its clip's rectangle as polygons in the rotated clip's own space. */
 function inClipSpace(
+  clip: ClipFrame & { local: NonNullable<ClipFrame["local"]> },
+  box: Box,
+  frame?: LocalFrame
+): { clipPoly: Point[]; layerPoly: Point[] } {
+  const { w, h, inverse } = clip.local;
+  return {
+    clipPoly: [
+      { x: 0, y: 0 },
+      { x: w, y: 0 },
+      { x: w, y: h },
+      { x: 0, y: h },
+    ],
+    layerPoly: cornersOf(box, frame).map(inverse),
+  };
+}
+
+/**
+ * How far a layer reaches past a clip, and whether the clip hides it entirely. An axis-aligned
+ * clip compares boxes; a rotated one compares the layer's transformed footprint (a polygon)
+ * with the clip's rectangle, in the clip's own coordinates.
+ */
+function measureAgainst(
   clip: ClipFrame,
   box: Box,
   frame?: LocalFrame
-): { clipBox: Box; layerBox: Box } {
-  if (!clip.local) return { clipBox: clip.box, layerBox: box };
-  const points = cornersOf(box, frame).map(clip.local.inverse);
-  const xs = points.map((p) => p.x);
-  const ys = points.map((p) => p.y);
-  const x = Math.min(...xs);
-  const y = Math.min(...ys);
-  return {
-    clipBox: { x: 0, y: 0, w: clip.local.w, h: clip.local.h },
-    layerBox: { x, y, w: Math.max(...xs) - x, h: Math.max(...ys) - y },
-  };
+): { cut: number; gone: boolean } {
+  if (!clip.local) {
+    return {
+      cut: overflowOf(clip.box, box),
+      gone: intersectionArea(clip.box, box) === 0,
+    };
+  }
+  const { clipPoly, layerPoly } = inClipSpace(
+    clip as ClipFrame & { local: NonNullable<ClipFrame["local"]> },
+    box,
+    frame
+  );
+  const { w, h } = clip.local;
+  const cut = Math.max(0, ...layerPoly.map((p) => Math.max(-p.x, p.x - w, -p.y, p.y - h)));
+  return { cut, gone: overlapArea(layerPoly, clipPoly) <= AREA_EPSILON };
+}
+
+/**
+ * True when every part of `box` (with its own frame) outside `clip` lies inside the holder's
+ * footprint, so the holder's own reported spill past that clip already covers it. A rotated
+ * clip compares the actual polygons: area outside the clip and outside the holder is nil.
+ */
+function spillCovered(clip: ClipFrame, child: ReportedCut, holder: ReportedCut): boolean {
+  if (!clip.local) return spillInside(child.box, clip.box, holder.box);
+  const local = clip as ClipFrame & { local: NonNullable<ClipFrame["local"]> };
+  const { clipPoly, layerPoly } = inClipSpace(local, child.box, child.frame);
+  const holderPoly = inClipSpace(local, holder.box, holder.frame).layerPoly;
+  const outside = polygonArea(layerPoly) - overlapArea(layerPoly, clipPoly);
+  const insideHolder =
+    overlapArea(layerPoly, holderPoly) -
+    overlapArea(intersectPolygons(layerPoly, clipPoly), holderPoly);
+  // A sliver along an edge (sub-pixel rounding) is allowed, scaled to the layer's size.
+  const slack = TOLERANCE * Math.sqrt(Math.max(1, polygonArea(layerPoly)));
+  return outside - insideHolder <= slack;
 }
 
 /**
@@ -276,10 +366,8 @@ function clipHit(
 ): { clip: ClipFrame; name: string; cut: number; gone: boolean } | null {
   let hit: { clip: ClipFrame; name: string; cut: number; gone: boolean } | null = null;
   for (const clip of clips) {
-    const { clipBox, layerBox } = inClipSpace(clip, box, frame);
-    const cut = overflowOf(clipBox, layerBox);
+    const { cut, gone } = measureAgainst(clip, box, frame);
     if (cut <= TOLERANCE) continue;
-    const gone = intersectionArea(clipBox, layerBox) === 0;
     if (!hit || (gone && !hit.gone) || (gone === hit.gone && cut > hit.cut)) {
       hit = { clip, name: clip.name, cut, gone };
     }
@@ -513,22 +601,17 @@ export function checkLayout(root: CheckNode, opts: CheckOptions = {}): CheckResu
       const childClipFrames = clipsFor(child);
       if (childClipFrames.length === 0) continue;
       if (!child.visible || child.boxless || area(child.box) === 0) continue;
-      // Measured in each clip's own space: a rotated clip is smaller than its axis-aligned box.
-      const cutting = childClipFrames.filter((clip) => {
-        const { clipBox, layerBox } = inClipSpace(clip, child.box, child.frame);
-        return overflowOf(clipBox, layerBox) > TOLERANCE;
-      });
+      // Measured in each clip's own space: a rotated clip is smaller than its axis-aligned box,
+      // and a layer's footprint there is a polygon, not a box.
+      const cutting = childClipFrames.filter(
+        (clip) => measureAgainst(clip, child.box, child.frame).cut > TOLERANCE
+      );
       if (cutting.length === 0) continue;
       // A spill past a clip is accounted for only by an ancestor's reported finding against that
       // same clip whose own spill holds it; any other cut is this layer's own finding.
+      const self: ReportedCut = { clip: cutting[0], box: child.box, frame: child.frame };
       const unexplained = cutting.filter(
-        (clip) =>
-          !reported.some((cut) => {
-            if (cut.clip !== clip) return false;
-            const { clipBox, layerBox } = inClipSpace(clip, child.box, child.frame);
-            const holder = inClipSpace(clip, cut.box, cut.frame).layerBox;
-            return spillInside(layerBox, clipBox, holder);
-          })
+        (clip) => !reported.some((cut) => cut.clip === clip && spillCovered(clip, self, cut))
       );
       const hit = clipHit(unexplained, child.box, child.frame);
       if (!hit) continue;
