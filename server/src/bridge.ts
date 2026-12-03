@@ -1,7 +1,14 @@
 import { WebSocketServer, WebSocket } from "ws";
 import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
-import { BLANK_FILE_KEY, EDITOR_TYPES, isBlankFileKey, isWindowKey, withFile } from "./types.js";
+import {
+  BLANK_FILE_KEY,
+  EDITOR_TYPES,
+  isBlankFileKey,
+  isWindowKey,
+  RUN_SCRIPT_FONTS,
+  withFile,
+} from "./types.js";
 import { ActivityLog } from "./activity.js";
 import { isReadRequest } from "./reads.js";
 import type { CallOrigin } from "./activity.js";
@@ -23,7 +30,10 @@ export const REQUEST_TIMEOUT_MS = 180_000;
  * still finish: say so, to keep agents from re-running a script and duplicating its output.
  */
 export function timeoutMessage(requestType: string, requestId: string): string {
-  const id = requestType === "run_script" ? ` Request id: ${requestId}.` : "";
+  const id =
+    requestType === "run_script" || requestType === RUN_SCRIPT_FONTS
+      ? ` Request id: ${requestId}.`
+      : "";
   return (
     "Request timed out (3 minutes). Figma may still be running it, and its edits may continue " +
     "to appear. Do not re-run the same call blindly: inspect the result first (the ids you " +

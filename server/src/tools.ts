@@ -45,7 +45,7 @@ import {
   duplicateWithOffsetInput,
   toolInputSchemas,
 } from "./schema.js";
-import { fileOfError, LOOPBACK_HOST, pinMismatch } from "./types.js";
+import { fileOfError, LOOPBACK_HOST, pinMismatch, RUN_SCRIPT_FONTS } from "./types.js";
 import type {
   BridgeResponse,
   ConnectedFile,
@@ -133,6 +133,8 @@ RESULT SHAPE: \`{ ok: true, value }\` on success, or \`{ ok: true, truncated: tr
 LIMITS: 100000 characters of source; results capped at depth 12 and 500 items per array; the relay stops waiting after 3 minutes, but the script still runs in Figma. Inspect the file (get_node, get_screenshot) before re-running. Runs in design files, FigJam boards and Slides decks, whose APIs differ — figma.createPage() exists only in design files, figma.createSticky() only in FigJam — so check figma.editorType before using an editor-specific call.`;
 
 export type ExportFormat = "PNG" | "SVG" | "JPG" | "PDF";
+
+export { RUN_SCRIPT_FONTS };
 
 export interface ScreenshotSender {
   /**
@@ -1435,8 +1437,11 @@ export function registerTools(
     RUN_SCRIPT_DESCRIPTION,
     toolInputSchemas.run_script.shape,
     async ({ code, fonts, fontsOptional, fileKey }): Promise<ToolResult> => {
+      // Fonts to preload travel under their own request type: a plugin or leader that predates
+      // them refuses it ("Unknown request type") rather than run the script without them.
+      const type = fonts && fonts.length > 0 ? RUN_SCRIPT_FONTS : "run_script";
       return renderResponse(() =>
-        node.sendWithParams("run_script", undefined, { code, fonts, fontsOptional }, fileKey)
+        node.sendWithParams(type, undefined, { code, fonts, fontsOptional }, fileKey)
       );
     }
   );

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { BLANK_FILE_KEY } from "./types.js";
+import { BLANK_FILE_KEY, RUN_SCRIPT_FONTS } from "./types.js";
 import type { ShapeWithTextNode } from "@figma/plugin-typings/plugin-api-standalone.js";
 
 export const MAX_SVG_BYTES = 2 * 1024 * 1024;
@@ -1764,6 +1764,11 @@ export interface RpcValidation {
  * Tools that run in the MCP server process and never reach Figma, so the leader's `/rpc` must
  * not forward them to a plugin. A follower runs them itself; `/rpc` answers with what to do.
  */
+/** Wire request types that are not tools, by the tool whose schema validates them. */
+const RPC_SCHEMA_ALIASES: Readonly<Record<string, ToolName>> = {
+  [RUN_SCRIPT_FONTS]: "run_script",
+};
+
 export const SERVER_ONLY_RPC_REFUSALS: Readonly<Record<string, string>> = {
   process_image:
     "process_image runs in the MCP server process, not in Figma, so the relay's /rpc does not forward it to the plugin. Call process_image over MCP stdio, through the figma-design-relay server your client started.",
@@ -1782,9 +1787,11 @@ export function validateRpc(
 ): RpcValidation {
   const serverOnly = SERVER_ONLY_RPC_REFUSALS[tool];
   if (serverOnly) return { error: serverOnly };
-  if (!(tool in rpcInputSchemas)) return { error: null };
+  // A wire-only request type is validated with the tool schema it stands for.
+  const schemaTool = RPC_SCHEMA_ALIASES[tool] ?? tool;
+  if (!(schemaTool in rpcInputSchemas)) return { error: null };
 
-  const name = tool as ToolName;
+  const name = schemaTool as ToolName;
   const result = rpcInputSchemas[name].safeParse(rpcToArgs[name](nodeIds, params));
   if (!result.success) {
     return { error: result.error.issues[0].message };

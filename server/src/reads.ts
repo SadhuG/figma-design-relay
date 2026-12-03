@@ -66,6 +66,7 @@ export const CHANGING_REQUESTS: ReadonlySet<string> = new Set([
   "render_diagram",
   "reparent_nodes",
   "run_script",
+  "run_script_fonts",
   "scroll_and_zoom_into_view",
   "set_auto_layout",
   "set_effects",

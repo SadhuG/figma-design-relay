@@ -36,6 +36,13 @@ describe("capability guard", () => {
     expect(cases).toContain("run_script");
   });
 
+  // A script that names fonts arrives as its own request type, so a plugin that does not know
+  // it refuses before running the script; this one runs it exactly like run_script.
+  test("run_script_fonts is dispatched and gated like run_script", () => {
+    expect(cases).toContain("run_script_fonts");
+    expect(CAPABILITIES.run_script_fonts).toEqual(CAPABILITIES.run_script);
+  });
+
   test("every writing case has a capability entry that excludes Dev Mode", () => {
     const ungated = cases.filter((c) => {
       if (READ_ONLY_CASES.has(c)) return false;

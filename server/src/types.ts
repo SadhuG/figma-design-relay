@@ -139,6 +139,15 @@ export function fileOfError(error: unknown): FileIdentity | undefined {
   };
 }
 
+/**
+ * The wire request type for a `run_script` call that names fonts to preload. A plugin before
+ * 0.13.0 runs `run_script` without reading `fonts`, and a 0.12 leader's validation strips them,
+ * so a script that needs its fonts could edit with them missing. Under this type an older plugin
+ * refuses before running anything ("Unknown request type"), and an older leader forwards it
+ * untouched. A current leader validates it with `run_script`'s schema.
+ */
+export const RUN_SCRIPT_FONTS = "run_script_fonts";
+
 /** How the relay picks the file for one request. */
 export interface SendOptions {
   /**

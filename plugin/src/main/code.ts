@@ -123,6 +123,7 @@ export type RequestType =
   | "remove_manual_keyframe_track"
   | "set_timeline_duration"
   | "run_script"
+  | "run_script_fonts"
   | "get_context_for_code_connect"
   | "whoami"
   | "list_fonts"
@@ -2230,7 +2231,11 @@ const handleRequest = async (request: ServerRequest): Promise<PluginResponse> =>
           },
         };
       }
-      case "run_script": {
+      // run_script_fonts is run_script with fonts to preload. The relay sends a font-bearing
+      // script under that type so a plugin that predates font preloading refuses it ("Unknown
+      // request type") instead of running it without the fonts.
+      case "run_script":
+      case "run_script_fonts": {
         const code = request.params?.code;
         if (typeof code !== "string") {
           throw new Error("run_script requires a `code` string parameter.");
