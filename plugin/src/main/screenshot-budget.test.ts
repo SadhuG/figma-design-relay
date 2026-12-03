@@ -43,6 +43,28 @@ describe("planTiles and the 32,767 px side limit", () => {
     expect(() => planTiles(400, 200000, 1, DEFAULT_BUDGET, "Feed (1:2)")).toThrow(/32,767 px/);
   });
 
+  // Round 6: 100 × 65,534.8 at half scale rounds to 50 × 32,767, inside both limits, but the
+  // unrounded side cap (just under 0.5) refused it and blamed the 40 MP limit.
+  test("a fractional size that fits at half scale once rounded is planned, not refused", () => {
+    const plan = planTiles(100, 65534.8, 1, DEFAULT_BUDGET);
+    expect(plan.scale).toBeGreaterThanOrEqual(0.5);
+    expect(Math.round(65534.8 * plan.scale)).toBeLessThanOrEqual(MAX_TILED_SIDE_PX);
+    const bottom = Math.max(...plan.tiles.map((tile) => tile.y + tile.height));
+    expect(bottom).toBeLessThanOrEqual(MAX_TILED_SIDE_PX);
+  });
+
+  test("a refusal names only the limit the rounded half-size export breaks", () => {
+    // 100 × 65,540 at half scale is 50 × 32,770: over the side limit, far under 40 MP.
+    let message = "";
+    try {
+      planTiles(100, 65540, 1, DEFAULT_BUDGET);
+    } catch (err) {
+      message = (err as Error).message;
+    }
+    expect(message).toContain("32,767 px on a side");
+    expect(message).not.toContain("40 million");
+  });
+
   test("the side limit is 32,767 px", () => {
     expect(MAX_TILED_SIDE_PX).toBe(32_767);
   });

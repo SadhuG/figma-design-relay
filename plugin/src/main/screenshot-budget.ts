@@ -68,10 +68,14 @@ function tiledScale(
     scale *= 0.999;
     capForced = true;
   }
-  if (capForced && scale < MIN_TILED_SCALE) {
+  // A caller's own scale under the floor is honoured, only nudged under the limits.
+  if (capForced && scale < MIN_TILED_SCALE && wanted >= MIN_TILED_SCALE) {
+    // The cutoff and the reason use the same rounded-pixel test as the export: a fractional size
+    // whose half-size export rounds inside both limits is planned at half size, not refused.
+    if (!over(MIN_TILED_SCALE)) return MIN_TILED_SCALE;
+    const halfW = Math.round(width * MIN_TILED_SCALE);
+    const halfH = Math.round(height * MIN_TILED_SCALE);
     // Name every limit the half-size export would still break.
-    const halfW = Math.round(width / 2);
-    const halfH = Math.round(height / 2);
     const broken = [
       ...(Math.max(halfW, halfH) > MAX_TILED_SIDE_PX
         ? ["32,767 px on a side (the most Figma and the relay decode)"]
@@ -79,7 +83,7 @@ function tiledScale(
       ...(halfW * halfH > MAX_TILED_PIXELS ? ["40 million pixels"] : []),
     ];
     throw new Error(
-      `${subject} is ${Math.round(width)}×${Math.round(height)}. Even at half size it is over ${broken.join(" and ") || "40 million pixels"}, too large to cut into tiles. Screenshot a child frame or section instead.`
+      `${subject} is ${Math.round(width)}×${Math.round(height)}. Even at half size it is over ${broken.join(" and ")}, too large to cut into tiles. Screenshot a child frame or section instead.`
     );
   }
   return scale;
