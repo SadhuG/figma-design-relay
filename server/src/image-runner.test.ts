@@ -36,16 +36,36 @@ interface FakeOptions {
   encodedSize?: (width: number, height: number) => number;
   /** Decides what the nth helper (0-based) does with its message. */
   behave?: (n: number, msg: Msg) => "answer" | "die" | "hang";
+  /** How long a helper takes to exit after it answers or is killed. */
+  exitDelayMs?: number;
 }
 
 function fakes(options: FakeOptions = {}) {
   const messages: Msg[] = [];
   const helpers: Fake[] = [];
+  /** Spawns and exits in the order they happened, as "spawn 0", "exit 0", ... */
+  const timeline: string[] = [];
   let live = 0;
   let maxLive = 0;
   const spawn = (): HelperLike => {
     const n = helpers.length;
+    timeline.push(`spawn ${n}`);
     const emitter = new EventEmitter();
+    const emit = emitter.emit.bind(emitter);
+    let exited = false;
+    // An exit is recorded once, and arrives after `exitDelayMs` when that is set.
+    emitter.emit = ((event: string, ...args: unknown[]) => {
+      if (event !== "exit") return emit(event, ...args);
+      if (exited) return false;
+      exited = true;
+      const go = () => {
+        timeline.push(`exit ${n}`);
+        emit("exit", ...args);
+      };
+      if (options.exitDelayMs) setTimeout(go, options.exitDelayMs);
+      else go();
+      return true;
+    }) as typeof emitter.emit;
     const helper = Object.assign(emitter, {
       killed: false,
       send(msg: unknown) {
@@ -101,7 +121,7 @@ function fakes(options: FakeOptions = {}) {
     const size = options.encodedSize ?? ((w: number, h: number) => w * h);
     return m.images!.map((image) => new Uint8Array(size(image.width, image.height)));
   };
-  return { spawn, messages, helpers, maxLive: () => maxLive };
+  return { spawn, messages, helpers, timeline, maxLive: () => maxLive };
 }
 
 function pngHeader(width: number, height: number): Uint8Array {
@@ -399,6 +419,37 @@ describe("ImageRunner with fake helpers", () => {
     const second = runner.run(new Uint8Array(8), { kind: "transform" });
     await expect(first).resolves.toMatchObject({ width: 100 });
     await expect(second).rejects.toThrow(/took longer than/);
+  });
+
+  // A helper frees its codec memory only when its process ends, so two must never overlap.
+  test("the next helper starts only after the previous one has exited", async () => {
+    const f = fakes({ exitDelayMs: 30 });
+    const runner = new ImageRunner({ spawn: f.spawn });
+    await runner.run(new Uint8Array(8), { kind: "transform", width: 50 });
+    await runner.run(new Uint8Array(8), { kind: "transform", width: 50 });
+    expect(f.timeline.slice(0, 6)).toEqual([
+      "spawn 0",
+      "exit 0",
+      "spawn 1",
+      "exit 1",
+      "spawn 2",
+      "exit 2",
+    ]);
+    expect(f.timeline).toContain("spawn 5");
+    for (let n = 1; n <= 5; n++) {
+      expect(f.timeline.indexOf(`spawn ${n}`)).toBeGreaterThan(f.timeline.indexOf(`exit ${n - 1}`));
+    }
+  });
+
+  test("after a timeout, the next helper waits for the killed one to exit", async () => {
+    const f = fakes({ exitDelayMs: 15, behave: (n) => (n === 0 ? "hang" : "answer") });
+    const runner = new ImageRunner({ spawn: f.spawn, timeoutMs: 80 });
+    await expect(runner.run(new Uint8Array(8), { kind: "transform" })).rejects.toThrow(
+      /took longer than/
+    );
+    await runner.run(new Uint8Array(8), { kind: "transform" });
+    expect(f.timeline).toContain("exit 0");
+    expect(f.timeline.indexOf("spawn 1")).toBeGreaterThan(f.timeline.indexOf("exit 0"));
   });
 
   test("reserve hands out a limited number of places, then refuses with a busy error", () => {

@@ -537,7 +537,11 @@ describe("process_image", () => {
       Object.assign(new EventEmitter(), {
         send: () => true,
         kill() {
-          setTimeout(() => (this as unknown as EventEmitter).emit("disconnect"), 0);
+          const self = this as unknown as EventEmitter;
+          setTimeout(() => {
+            self.emit("exit", null);
+            self.emit("disconnect");
+          }, 0);
           return true;
         },
       });

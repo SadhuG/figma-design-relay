@@ -60,9 +60,13 @@ export interface HelperLike {
   send(message: unknown, callback?: (error: Error | null) => void): unknown;
   on(event: "message", listener: (message: any) => void): unknown;
   on(event: "disconnect", listener: () => void): unknown;
+  on(event: "exit", listener: () => void): unknown;
   on(event: "error", listener: (error: Error) => void): unknown;
   kill(): unknown;
 }
+
+/** The longest the runner waits for a finished or killed helper to exit before forking another. */
+export const HELPER_EXIT_GRACE_MS = 5_000;
 
 const HELPER_STOPPED =
   "The image helper stopped while working on this image (it may have run out of memory). Try a smaller size or a crop.";
@@ -99,6 +103,8 @@ export class ImageRunner {
   private abortCurrent: ((error: Error) => void) | undefined;
   private readonly maxJobs: number;
   private held = 0;
+  /** Settles when the last forked helper's process has exited. */
+  private lastExit: Promise<void> = Promise.resolve();
 
   constructor(opts: { spawn?: () => HelperLike; timeoutMs?: number; maxJobs?: number } = {}) {
     this.spawn = opts.spawn ?? realSpawn;
@@ -288,14 +294,33 @@ export class ImageRunner {
     return { tiles };
   }
 
-  /** Forks a fresh helper, sends one message and waits for its answer. */
-  private step<T>(message: WorkerRequest, deadline: number): Promise<T> {
-    const remaining = deadline - Date.now();
+  /**
+   * Waits for the last helper's process to exit, within the call's time limit and at most
+   * `HELPER_EXIT_GRACE_MS`: a process that never reports its exit must not stop all image work.
+   */
+  private async previousExited(deadline: number, timeoutError: () => Error): Promise<void> {
+    const wait = Math.min(deadline - Date.now(), HELPER_EXIT_GRACE_MS);
+    if (wait <= 0) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<"late">((done) => (timer = setTimeout(() => done("late"), wait)));
+    const outcome = await Promise.race([this.lastExit.then(() => "exited" as const), late]);
+    clearTimeout(timer);
+    if (outcome === "late" && deadline - Date.now() <= 0) throw timeoutError();
+  }
+
+  /**
+   * Forks a fresh helper, sends one message and waits for its answer. It forks only once the
+   * previous helper's process has exited: a helper hands its codec memory back only when it ends,
+   * so two must never be alive at once.
+   */
+  private async step<T>(message: WorkerRequest, deadline: number): Promise<T> {
     const timeoutError = () =>
       new Error(
         `Image processing took longer than ${Math.max(1, Math.round(this.timeoutMs / 1000))} seconds and was stopped. Try a smaller size, a crop, or a smaller image.`
       );
-    if (remaining <= 0) return Promise.reject(timeoutError());
+    await this.previousExited(deadline, timeoutError);
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) throw timeoutError();
 
     return new Promise<T>((resolve, reject) => {
       let helper: HelperLike;
@@ -305,6 +330,9 @@ export class ImageRunner {
         reject(startError(error));
         return;
       }
+      let markExited!: () => void;
+      this.lastExit = new Promise<void>((done) => (markExited = done));
+      helper.on("exit", () => markExited());
       let settled = false;
       const finish = (action: () => void, kill: boolean) => {
         if (settled) return;
@@ -334,7 +362,11 @@ export class ImageRunner {
       });
       // An exit can arrive before the last message is read; the closed channel is the end.
       helper.on("disconnect", () => finish(() => reject(new Error(HELPER_STOPPED)), false));
-      helper.on("error", (error) => finish(() => reject(startError(error)), true));
+      helper.on("error", (error) => {
+        // A helper that failed to start never sends "exit", so an error ends the wait for it.
+        markExited();
+        finish(() => reject(startError(error)), true);
+      });
       try {
         helper.send(message, (error) => {
           if (error) finish(() => reject(startError(error)), true);
