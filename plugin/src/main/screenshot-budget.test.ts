@@ -45,6 +45,20 @@ describe("planTiles and the 32,767 px side limit", () => {
 
   // Round 6: 100 × 65,534.8 at half scale rounds to 50 × 32,767, inside both limits, but the
   // unrounded side cap (just under 0.5) refused it and blamed the 40 MP limit.
+  // Round 7: the band width lowered the scale to 0.4 and the 40 MP cap then forced 0.283; a
+  // check on the lowered scale took that for the caller's own choice and planned it silently.
+  test("a default request the limits force under half scale is refused (5000 × 100000)", () => {
+    expect(() => planTiles(5000, 100000, 1, DEFAULT_BUDGET)).toThrow(/Even at half size/);
+  });
+
+  test("a caller's explicit sub-half scale is still honoured", () => {
+    // 0.25 keeps 5000 × 100000 at 1250 × 25000: inside both limits, so nothing is forced.
+    const plan = planTiles(5000, 100000, 0.25, DEFAULT_BUDGET);
+    expect(plan.scale).toBeCloseTo(0.25, 10);
+    // And when the caller asked for under half, a further nudge by the limits is not a refusal.
+    expect(planTiles(5000, 100000, 0.3, DEFAULT_BUDGET).scale).toBeLessThan(0.3);
+  });
+
   test("a fractional size that fits at half scale once rounded is planned, not refused", () => {
     const plan = planTiles(100, 65534.8, 1, DEFAULT_BUDGET);
     expect(plan.scale).toBeGreaterThanOrEqual(0.5);

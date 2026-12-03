@@ -53,7 +53,8 @@ function tiledScale(
   height: number,
   wanted: number,
   capScale: number,
-  subject: string
+  subject: string,
+  requested: number
 ): number {
   const sideScale = MAX_TILED_SIDE_PX / Math.max(width, height);
   const limit = Math.min(capScale, sideScale);
@@ -68,11 +69,13 @@ function tiledScale(
     scale *= 0.999;
     capForced = true;
   }
-  // A caller's own scale under the floor is honoured, only nudged under the limits.
-  if (capForced && scale < MIN_TILED_SCALE && wanted >= MIN_TILED_SCALE) {
+  // Only the caller's ORIGINAL request opts in to sub-half output: `wanted` may already be under
+  // half because the band width lowered it, which is no reason to let the limits go lower still.
+  if (capForced && scale < MIN_TILED_SCALE && requested >= MIN_TILED_SCALE) {
     // The cutoff and the reason use the same rounded-pixel test as the export: a fractional size
-    // whose half-size export rounds inside both limits is planned at half size, not refused.
-    if (!over(MIN_TILED_SCALE)) return MIN_TILED_SCALE;
+    // whose export at the planned floor rounds inside both limits is planned there, not refused.
+    const floor = Math.min(wanted, MIN_TILED_SCALE);
+    if (!over(floor)) return floor;
     const halfW = Math.round(width * MIN_TILED_SCALE);
     const halfH = Math.round(height * MIN_TILED_SCALE);
     // Name every limit the half-size export would still break.
@@ -104,7 +107,7 @@ export function planTiles(
   const capScale = Math.sqrt(MAX_TILED_PIXELS / (width * height));
   if (height > 3 * width) {
     const wanted = Math.min(requested, MAX_TILED_SCALE, budget.maxSidePx / width);
-    const scale = tiledScale(width, height, wanted, capScale, subject);
+    const scale = tiledScale(width, height, wanted, capScale, subject, requested);
     const tiles = bandTiles(
       Math.round(width * scale),
       Math.round(height * scale),
@@ -115,7 +118,7 @@ export function planTiles(
 
   if (budget.maxSidePx / Math.max(width, height) < MIN_TILED_SCALE) {
     const wanted = Math.min(requested, MIN_TILED_SCALE);
-    const scale = tiledScale(width, height, wanted, capScale, subject);
+    const scale = tiledScale(width, height, wanted, capScale, subject, requested);
     const tiles = gridTiles(
       Math.round(width * scale),
       Math.round(height * scale),
