@@ -1727,6 +1727,54 @@ describe("departed files with relay keys", () => {
     expect((err as Error).message).toContain('"Website" (fileKey: relay-b-2)');
   });
 
+  // Round 8: the bridge compared the untrimmed key with the connected keys, then refused the
+  // padded key as an unknown relay- key. Every key lookup now uses the trimmed key.
+  test("a padded key for an open relay file reads that file, directly and through a follower", async () => {
+    const open = await connectWith("fileKey=relay-a-1&fileName=Kit&session=s1&durable=1");
+    await connectWith("fileKey=relay-b-2&fileName=Other&session=s2&durable=1");
+    open.on("message", (raw) => {
+      const request = JSON.parse(raw.toString());
+      open.send(JSON.stringify({ ...request, data: "kit" }));
+    });
+    const direct = await leader.getBridge().send("get_node", ["1:1"], "  relay-a-1 ");
+    expect(direct).toMatchObject({ data: "kit", fileKey: "relay-a-1", matchedBy: "key" });
+    expect(direct.notice).toBeUndefined();
+    const follower = new Follower(`http://127.0.0.1:${leader.address()!.port}`);
+    const remote = await follower.sendWithParams("get_node", ["1:1"], undefined, "relay-a-1\t");
+    expect(remote).toMatchObject({ data: "kit", fileKey: "relay-a-1", matchedBy: "key" });
+    // An edit by the padded key is the same exact key, so it is not refused as a guess.
+    const edit = await leader
+      .getBridge()
+      .sendWithParams("set_text_content", ["1:1"], { text: "x" }, " relay-a-1 ");
+    expect(edit.fileKey).toBe("relay-a-1");
+  });
+
+  test("a padded exact follow-up reaches its pinned session", async () => {
+    const open = await connectWith("fileKey=relay-a-1&fileName=Kit&session=s1&durable=1");
+    open.on("message", (raw) => {
+      const request = JSON.parse(raw.toString());
+      open.send(JSON.stringify({ ...request, data: "pinned" }));
+    });
+    const resp = await leader
+      .getBridge()
+      .sendWithParams("get_screenshot", ["1:1"], undefined, " relay-a-1 ", undefined, undefined, {
+        exact: true,
+        session: "s1",
+      });
+    expect(resp.data).toBe("pinned");
+  });
+
+  test("a padded departed key is still refused by its record", async () => {
+    const first = await connectWith("fileKey=relay-a-1&fileName=Kit&session=s1&durable=1");
+    await drop(first, "relay-a-1");
+    await connectWith("fileKey=relay-c-3&fileName=Kit&session=s2&durable=1");
+    const err = await leader
+      .getBridge()
+      .send("get_node", ["1:1"], " relay-a-1 ")
+      .catch((e: Error) => e);
+    expect((err as Error).message).toContain('"Kit" (fileKey: relay-a-1) disconnected');
+  });
+
   test("a relay- key the bridge never saw stays refused", async () => {
     const first = await connectWith("fileKey=relay-a-1&fileName=Kit&session=s1&durable=1");
     await drop(first, "relay-a-1");

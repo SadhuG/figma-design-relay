@@ -583,6 +583,10 @@ export class Bridge {
         "Exact routing needs a fileKey, and none was given, so this request was not sent to a guessed file. Call the tool again; pass a fileKey from list_files if several files are open."
       );
     }
+    // Every key lookup (connected, departed, relaunch, exactness) uses the trimmed key, as Code
+    // Connect does; only the name match keeps the caller's own text (`requested`).
+    const requested = fileKey;
+    fileKey = fileKey?.trim();
     if (fileKey) {
       const exact = this.connections.get(fileKey);
       if (exact && options.exact && options.session !== undefined) {
@@ -659,7 +663,8 @@ export class Bridge {
         );
       }
       // Never seen (or forgotten): an unknown relay- key is refused, others may fall back.
-      const { file, notice, error, by } = matchFile(available, fileKey);
+      // The caller's own text, so an exact displayed name still matches first.
+      const { file, notice, error, by } = matchFile(available, requested!);
       if (error) throw new Error(error);
       const matched = file && this.connections.get(file.fileKey);
       if (matched) return { entry: matched, notice, ...(by ? { matchedBy: by } : {}) };
