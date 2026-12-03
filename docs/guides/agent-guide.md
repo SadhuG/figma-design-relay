@@ -186,8 +186,10 @@ Every tip carries a mark:
   directly and reports clipped or overflowing text, overlaps, missing fonts and hard-coded
   colours, which is faster than judging a picture. Checking one selected frame still counts the
   clipping frames above it. A hard-coded colour comes with a style or variable to use only when
-  that one is provably the same paint for that layer; otherwise it names none, so check before
-  swapping. Screenshot only for how it looks. _fixed in v0.13.0_
+  the layer's fill is a single opaque, unblended, unbound solid paint and that style or variable
+  is exactly the same colour for that layer. Any other fill (several paints, transparency, a
+  blend mode) names none, at most noting that a similar one exists, so check before swapping.
+  Screenshot only for how it looks. _fixed in v0.13.0_
 - **Use `save_screenshots` for files.** It keeps full resolution and writes PNGs inside the
   working directory; read only the file you need. Pass `raw: true` to `get_screenshot` only for
   the old base64 JSON. _fixed in v0.12.0_
@@ -201,7 +203,9 @@ Every tip carries a mark:
   or 32,767 px on a side even at half scale: that call is refused. _fixed in v0.13.0_
 - **Resizing, cropping and converting** an image no longer needs ImageMagick: use
   `process_image` (`maxSidePx`, `crop`, `format`, or `info: true` to just measure). See the
-  resize tip under Images for its limits. _fixed in v0.13.0_. **Contact sheets** (combining
+  resize tip under Images for its limits. A PNG kept as PNG keeps its colour profile (Display
+  P3, say); converting to JPEG or WebP drops it, so stay in PNG when colour accuracy matters.
+  _fixed in v0.13.0_. **Contact sheets** (combining
   images into one) are not a relay feature; use ImageMagick (`magick`) or a script. Install
   status is tracked on the machine, not in the relay. _still needed_
 

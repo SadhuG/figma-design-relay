@@ -133,6 +133,10 @@ Adding a tool? Use the `add-mcp-tool` skill — it is a checklist across both pa
   (`isOverSourceLimit` in `src/image-math.ts`: 32,767 px on a side, 40 million pixels): by the
   image runner's transform and tiles, `fitImage` before it shrinks, `screenshotResult` for every
   format, and `process_image`'s loader.
+- **Every PNG the image runner encodes keeps the source PNG's colour chunks**
+  (`withColourChunks(out, readColourChunks(source))` from `src/png-colour.ts`): the codecs write
+  none, so dropping them reads a Display P3 export as sRGB. A new encode path must do the same.
+  JPEG and WebP outputs carry no profile, so screenshot tiles stay PNG.
 - **The dashboard is read-only and same-origin.** `GET /` and `/api/status` (`src/dashboard-http.ts`)
   refuse any `Host` but `127.0.0.1:<port>`/`localhost:<port>` (DNS rebinding), the API refuses
   foreign `Origin` and cross-site `Sec-Fetch-Site`, and every reply carries a strict CSP. Never add
