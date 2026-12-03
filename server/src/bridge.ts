@@ -49,6 +49,8 @@ interface PendingRequest {
   reject: (err: Error) => void;
   timeout: ReturnType<typeof setTimeout>;
   ws: WebSocket;
+  /** The request type sent, so a refusal can be matched to it. */
+  type: string;
 }
 
 interface ConnectionEntry {
@@ -260,6 +262,8 @@ export class Bridge {
   private wss: WebSocketServer;
   private connections = new Map<string, ConnectionEntry>();
   private pending = new Map<string, PendingRequest>();
+  /** Newcomers held, unlisted, while a duplicate-key probe of the incumbent runs. */
+  private held = new Set<WebSocket>();
   private counter = 0;
   private pingTimer: ReturnType<typeof setInterval> | null = null;
   private followerCount = 0;
@@ -387,7 +391,13 @@ export class Bridge {
       // is held, unlisted, while the old socket answers or times out.
       const old = existing!;
       ws.on("error", () => {});
-      void probeAlive(old.ws, REKEY_PROBE_MS).then((alive) => {
+      this.held.add(ws);
+      ws.once("close", () => this.held.delete(ws));
+      void probeAlive(old.ws, REKEY_PROBE_MS).then((answered) => {
+        this.held.delete(ws);
+        // An answer from a socket that is closing (it pongs, then sends its close) is no live
+        // duplicate: the relaunch must not be pushed off its durable key.
+        const alive = answered && old.ws.readyState === WebSocket.OPEN;
         if (!alive) {
           // The old socket is dead, whether or not the newcomer is still here to take its key.
           this.dropConnection(fileKey, old.ws);
@@ -451,7 +461,11 @@ export class Bridge {
         if (pending && pending.ws === ws) {
           clearTimeout(pending.timeout);
           this.pending.delete(resp.requestId);
-          if (resp.error?.includes(UNKNOWN_REQUEST) && !resp.error.includes(OLD_PLUGIN_ADVICE)) {
+          if (
+            resp.error !== undefined &&
+            isDispatcherRefusal(resp.error, pending.type) &&
+            !resp.error.includes(OLD_PLUGIN_ADVICE)
+          ) {
             // "Unknown request type: list_fonts" has no full stop of its own.
             const sentence = /[.!?]$/.test(resp.error.trimEnd()) ? "" : ".";
             resp.error = `${resp.error.trimEnd()}${sentence} ${OLD_PLUGIN_ADVICE}`;
@@ -866,7 +880,7 @@ ${notice}`);
         reject(new Error(timeoutMessage(requestType, requestId)));
       }, REQUEST_TIMEOUT_MS);
 
-      this.pending.set(requestId, { resolve, reject, timeout, ws: conn });
+      this.pending.set(requestId, { resolve, reject, timeout, ws: conn, type: requestType });
 
       conn.send(JSON.stringify(request), (err) => {
         if (err) {
@@ -904,6 +918,8 @@ ${notice}`);
       entry.ws.close();
     }
     this.connections.clear();
+    for (const ws of this.held) ws.close();
+    this.held.clear();
     this.wss.close();
   }
 }
@@ -912,6 +928,19 @@ ${notice}`);
 const UNKNOWN_REQUEST = "Unknown request type";
 const OLD_PLUGIN_ADVICE =
   "This file's relay plugin is older than the relay server. Relaunch it in Figma; list_files shows its version.";
+
+/**
+ * True when the error is the plugin dispatcher's own refusal of this request type
+ * ("Unknown request type: check_layout", perhaps with a full stop or a hint after it), not any
+ * error that happens to contain the phrase, such as a font of that name.
+ */
+function isDispatcherRefusal(error: string, type: string): boolean {
+  const text = error.trim();
+  const refusal = `${UNKNOWN_REQUEST}: ${type}`;
+  if (!text.startsWith(refusal)) return false;
+  const rest = text.slice(refusal.length);
+  return rest === "" || /^[.\s]/.test(rest);
+}
 
 /** A second window's generated key (defined beside the other key shapes in types.ts). */
 export { isWindowKey };

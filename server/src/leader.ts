@@ -190,6 +190,14 @@ export class Leader {
       try {
         const rpcReq: RPCRequest = JSON.parse(body);
 
+        // A listing targets no plugin session, so the pinned route has nothing to hold it to.
+        if (pinned && rpcReq.tool === "list_files") {
+          this.sendJSON(res, 400, {
+            error: `list_files names no plugin session, so it is not sent on ${PINNED_RPC_PATH}. Ask for it on /rpc.`,
+          });
+          return;
+        }
+
         // Handle list_files as a special RPC (not forwarded to plugin)
         if (rpcReq.tool === "list_files") {
           this.sendJSON(res, 200, {

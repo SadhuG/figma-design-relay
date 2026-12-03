@@ -129,3 +129,24 @@ test("the pinned route refuses a request without exact and a session", async () 
   expect(response.status).toBe(400);
   expect(((await response.json()) as { error: string }).error).toContain("session");
 });
+
+// A listing names no file and no session, so nothing on the pinned route could hold it to one.
+test("the pinned route refuses list_files, even with exact and a session", async () => {
+  const leader = new Leader(0);
+  await leader.start();
+  closers.push(() => leader.stop());
+  for (const body of [
+    { tool: "list_files" },
+    { tool: "list_files", exact: true, session: "s1", sessions: true },
+  ]) {
+    const response = await fetch(`http://127.0.0.1:${leader.address()!.port}${PINNED_RPC_PATH}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    expect(response.status).toBe(400);
+    const json = (await response.json()) as { error?: string; data?: unknown };
+    expect(json.data).toBeUndefined();
+    expect(json.error).toContain("list_files");
+  }
+});
