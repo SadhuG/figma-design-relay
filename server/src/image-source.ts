@@ -125,7 +125,7 @@ export async function loadImageHeader(
     const encoded = base64Body(src.base64);
     total = base64Size(encoded);
     tooBigCheck(total);
-    head = Buffer.from(encoded.slice(0, Math.ceil(IMAGE_HEADER_BYTES / 3) * 4), "base64");
+    head = Buffer.from(base64Prefix(encoded, IMAGE_HEADER_BYTES), "base64");
   } else {
     return null;
   }
@@ -148,20 +148,35 @@ function base64Size(encoded: string): number {
   for (let i = 0; i < encoded.length; i++) {
     const c = encoded.charCodeAt(i);
     if (c === 61) break; // "="
-    if (
-      (c >= 65 && c <= 90) || // A-Z
-      (c >= 97 && c <= 122) || // a-z
-      (c >= 48 && c <= 57) || // 0-9
-      c === 43 || // +
-      c === 47 || // /
-      c === 45 || // -
-      c === 95 // _
-    ) {
-      data++;
-    }
+    if (isBase64Data(c)) data++;
   }
   return Math.floor((data * 3) / 4);
 }
+
+/**
+ * The start of a base64 string that decodes to at least `bytes` bytes (or all of it): counted in
+ * alphabet characters, so line breaks and spaces in a wrapped string do not shrink the window.
+ */
+function base64Prefix(encoded: string, bytes: number): string {
+  const wanted = Math.ceil(bytes / 3) * 4;
+  let data = 0;
+  for (let i = 0; i < encoded.length; i++) {
+    const c = encoded.charCodeAt(i);
+    if (c === 61) return encoded.slice(0, i); // "=": the data has ended
+    if (isBase64Data(c) && ++data === wanted) return encoded.slice(0, i + 1);
+  }
+  return encoded;
+}
+
+/** A character that carries data in base64 or base64url. */
+const isBase64Data = (c: number): boolean =>
+  (c >= 65 && c <= 90) || // A-Z
+  (c >= 97 && c <= 122) || // a-z
+  (c >= 48 && c <= 57) || // 0-9
+  c === 43 || // +
+  c === 47 || // /
+  c === 45 || // -
+  c === 95; // _
 
 function checkSourceLimit(width: number, height: number): void {
   if (isOverSourceLimit(width, height)) {

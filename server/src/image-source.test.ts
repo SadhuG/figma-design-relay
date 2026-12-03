@@ -481,3 +481,25 @@ test("loadImageHeader counts wrapped base64 as the decoder does", async () => {
   const head = await loadImageHeader({ base64: ` ${wrapped}\n` }, deps());
   expect(head).toEqual({ width: 12, height: 8, format: "png", bytes: 68 });
 });
+
+// The header window is the same decoded bytes however the base64 is wrapped: line breaks take
+// encoded characters but carry no data.
+test("a wrapped JPEG whose frame header is near the window's end is still measured from it", async () => {
+  const sof = 259_010;
+  const jpeg = new Uint8Array(sof + 32);
+  jpeg.set([0xff, 0xd8]);
+  // APP1 segments up to the frame header: three full ones, then one that ends at `sof`.
+  let at = 2;
+  for (const total of [65_537, 65_537, 65_537, sof - 2 - 3 * 65_537]) {
+    jpeg.set([0xff, 0xe1, ((total - 2) >> 8) & 0xff, (total - 2) & 0xff], at);
+    at += total;
+  }
+  expect(at).toBe(sof);
+  // SOF0: length 17, precision 8, height 480, width 640.
+  jpeg.set([0xff, 0xc0, 0x00, 0x11, 0x08, 0x01, 0xe0, 0x02, 0x80], sof);
+  const oneLine = Buffer.from(jpeg).toString("base64");
+  const wrapped = (oneLine.match(/.{1,76}/g) ?? []).join("\r\n");
+  const want = { width: 640, height: 480, format: "jpeg", bytes: jpeg.length };
+  expect(await loadImageHeader({ base64: oneLine }, deps())).toEqual(want);
+  expect(await loadImageHeader({ base64: wrapped }, deps())).toEqual(want);
+});
