@@ -46,6 +46,8 @@ test("a font lookup pending past the deadline creates no text node", async () =>
   clearFontCaches();
   let created = 0;
   let loads = 0;
+  // Whether the slow lookup had finished when the call gave up: order, not wall-clock time.
+  let listed = false;
   globalThis.figma = {
     createText: () => {
       created += 1;
@@ -53,7 +55,10 @@ test("a font lookup pending past the deadline creates no text node", async () =>
     },
     listAvailableFontsAsync: () =>
       new Promise((resolve) =>
-        setTimeout(() => resolve([{ fontName: { family: "Inter", style: "Regular" } }]), 150)
+        setTimeout(() => {
+          listed = true;
+          resolve([{ fontName: { family: "Inter", style: "Regular" } }]);
+        }, 150)
       ),
     loadFontAsync: async () => {
       loads += 1;
@@ -61,7 +66,6 @@ test("a font lookup pending past the deadline creates no text node", async () =>
   } as any;
   const tally = newImportTally();
   tally.deadline = { at: Date.now() + 30, now: Date.now };
-  const started = Date.now();
   await expect(
     processLayer(
       { type: "TEXT", x: 0, y: 0, width: 10, height: 10, fontFamily: "Inter" } as any,
@@ -70,7 +74,7 @@ test("a font lookup pending past the deadline creates no text node", async () =>
       tally
     )
   ).rejects.toThrow("import deadline");
-  expect(Date.now() - started).toBeLessThan(140);
+  expect(listed).toBe(false);
   await new Promise((resolve) => setTimeout(resolve, 200));
   expect(created).toBe(0);
   expect(loads).toBe(0);

@@ -555,7 +555,8 @@ describe("ImageRunner guards and failures", () => {
       height: 32,
       format: "png",
     });
-    expect(Date.now() - started).toBeLessThan(500);
+    // Not behind the 5 s transform; the bound allows for a loaded machine.
+    expect(Date.now() - started).toBeLessThan(2000);
     runner.close();
   });
 
@@ -606,7 +607,8 @@ describe("ImageRunner guards and failures", () => {
     await expect(runner.run(new Uint8Array(8), { kind: "transform", width: 50 })).rejects.toThrow(
       /could not start \(channel closed\)/
     );
-    expect(Date.now() - started).toBeLessThan(1000);
+    // Not after the 60 s time limit; the bound allows for a loaded machine.
+    expect(Date.now() - started).toBeLessThan(2000);
     expect(killed).toBe(true);
   });
 

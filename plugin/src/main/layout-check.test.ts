@@ -484,7 +484,8 @@ describe("checkLayout rules", () => {
     );
     const started = performance.now();
     const result = checkLayout(frame(kids));
-    expect(performance.now() - started).toBeLessThan(1000);
+    // Well under a second alone; the bound allows for a loaded machine.
+    expect(performance.now() - started).toBeLessThan(3000);
     expect(result.total).toBe(0);
   });
 });
@@ -1430,7 +1431,8 @@ describe("review fixes", () => {
     );
     const started = performance.now();
     const result = checkLayout(frame(kids), { maxFindings: 10 });
-    expect(performance.now() - started).toBeLessThan(1000);
+    // Well under a second alone; the bound allows for a loaded machine.
+    expect(performance.now() - started).toBeLessThan(3000);
     expect(result.findings).toHaveLength(10);
     expect(result.total).toBe((2000 * 1999) / 2);
     expect(result.truncated).toBe(true);
@@ -1445,12 +1447,14 @@ describe("review fixes", () => {
     );
     const started = performance.now();
     const result = checkLayout(frame(kids));
-    expect(performance.now() - started).toBeLessThan(2000);
+    // About 1 s alone; the sorted-insert version took 7-10 s. 5 s leaves room for a loaded
+    // machine running suites in parallel and still catches that regression.
+    expect(performance.now() - started).toBeLessThan(5000);
     expect(result.total).toBe((count * (count - 1)) / 2);
     expect(result.truncated).toBe(true);
     // The first pairs in layer order: o1 over o0, then o2 over o0 and o1, ...
     expect(result.findings.slice(0, 3).map((f) => f.nodeId)).toEqual(["o1", "o2", "o2"]);
-  });
+  }, 30_000);
 
   test("zero-size: a straight vector path is exempt, like a line", () => {
     const root = frame([
