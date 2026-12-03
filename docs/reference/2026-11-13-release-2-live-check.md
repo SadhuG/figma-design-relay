@@ -4,7 +4,7 @@ Overall: **PASS**, with the user's three recorded exceptions: Dev Mode, a real v
 
 - **First run (2026-11-13):** see the results table below. Case 5 was partial, and cases 8–11 and 20 were deferred to the shipping pass. Four bugs found then were fixed (25d9060, f910cd8, c5f781c, 09f744b, 7203c1d) and re-verified live.
 - **Shipping pass (2026-11-20):** cases 5, 8, 9, 11, 18 and 20 passed. Case 10 can't be reproduced in Figma desktop.
-- **Shipping pass, part 2 (2026-12-03):** these checks ran during review rounds 5–14, on three builds after the 0.12.0 merge: `655368a` (routing, keys, duplicates, undo, leader hand-off, screenshots, fonts, old plugin), `70ea4f6` and the final candidate `6287d6b` (`check_layout` and screenshots). All passed.
+- **Shipping pass, part 2 (2026-12-03):** these checks ran during review rounds 5–14, on three builds after the 0.12.0 merge: `655368a` (routing, keys, duplicates, undo, leader hand-off, screenshots, fonts, old plugin), `70ea4f6` (`check_layout`) and the final candidate `6287d6b` (`check_layout` and a tall screenshot). All passed.
 
 ## Candidate and setup
 
@@ -310,7 +310,7 @@ computer-use agent did the Figma clicks. Scratch files only.
 - **`process_image` over `/rpc`:** HTTP 400, "process_image runs in the MCP server process, not in
   Figma… Call process_image over MCP stdio".
 
-## Shipping pass, part 2: after merging 0.12.0 and review rounds 5–14, 2026-12-03
+## Shipping pass, part 2: after merging 0.12.0, during review rounds 5–14, 2026-12-03
 
 ### Setup
 
