@@ -128,7 +128,7 @@ daily friction.
   another open file. A 0.12 plugin behind this relay gets a connection token from the leader,
   so `search_design_system`, screenshot batches and Code Connect writes reach its file again.
   Base64 images are measured as the decoder reads them (line breaks and padding are not data),
-  wrapped or not. The panel shows Live once the relay has filed the plugin, not on connect.
+  wrapped or not, and one with a non-ASCII character is refused. The panel shows Live once the relay has filed the plugin, not on connect.
 - `run_script` refused in the wrong editor names `run_script`, and with `fontsOptional` a script
   that fails keeps the fonts that did not load in its error.
 - `check_layout` keeps the first overlaps in layer order when it caps findings; measures a
