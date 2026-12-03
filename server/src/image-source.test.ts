@@ -9,6 +9,8 @@ import {
   buildProcessOp,
   loadImageSource,
   checkProcessResult,
+  IMAGE_HEADER_BYTES,
+  loadImageHeader,
 } from "./image-source.js";
 
 const be32 = (n: number) => [(n >>> 24) & 255, (n >>> 16) & 255, (n >>> 8) & 255, n & 255];
@@ -420,5 +422,46 @@ describe("checkProcessResult", () => {
     expect(checkProcessResult({ ...facts, format: "webp", bytes: 4 }, true).mimeType).toBe(
       "image/webp"
     );
+  });
+});
+
+// Measuring needs only the header, so it reads a bounded window: a large file is never held.
+describe("loadImageHeader", () => {
+  const bigPng = () => {
+    const bytes = new Uint8Array(5 * 1024 * 1024);
+    bytes.set(png(4000, 3000));
+    return bytes;
+  };
+
+  test("reads a large file's size from its first bytes only", async () => {
+    await writeFile(path.join(root, "big.png"), bigPng());
+    const { fs, seen } = countingFs();
+    const head = await loadImageHeader({ path: "big.png" }, { ...deps(), fs });
+    expect(head).toEqual({ width: 4000, height: 3000, format: "png", bytes: 5 * 1024 * 1024 });
+    expect(seen.opens).toHaveLength(1);
+    expect(seen.buffer).toBeLessThanOrEqual(IMAGE_HEADER_BYTES);
+  });
+
+  test("base64 decodes only the header's window, and still reports the whole size", async () => {
+    const b64 = Buffer.from(bigPng()).toString("base64");
+    const head = await loadImageHeader({ base64: `data:image/png;base64,${b64}` }, deps());
+    expect(head).toEqual({ width: 4000, height: 3000, format: "png", bytes: 5 * 1024 * 1024 });
+  });
+
+  test("a size not in the window, or a URL, gives null so the caller reads it whole", async () => {
+    // A JPEG whose frame header sits past the window, behind one long APP1 segment run.
+    const jpeg = new Uint8Array(IMAGE_HEADER_BYTES + 4096);
+    jpeg.set([0xff, 0xd8]);
+    for (let at = 2; at + 65_539 < jpeg.length; at += 65_537) {
+      jpeg.set([0xff, 0xe1, 0xff, 0xff], at);
+    }
+    await writeFile(path.join(root, "late.jpg"), jpeg);
+    expect(await loadImageHeader({ path: "late.jpg" }, deps())).toBeNull();
+    expect(await loadImageHeader({ url: "https://example.com/a.png" }, deps())).toBeNull();
+  });
+
+  test("a header over the decode limit is refused, as a full read would be", async () => {
+    const b64 = Buffer.from(png(40_000, 100)).toString("base64");
+    await expect(loadImageHeader({ base64: b64 }, deps())).rejects.toThrow(/40000×100 px/);
   });
 });

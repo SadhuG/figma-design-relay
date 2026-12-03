@@ -229,9 +229,18 @@ describe("get_design_context's screenshot budget", () => {
   };
   const b64 = (bytes: Uint8Array) => Buffer.from(bytes).toString("base64");
 
-  function toolWith(shot: Uint8Array, run: (bytes: Uint8Array, op: any) => Promise<unknown>) {
+  function toolWith(
+    shot: Uint8Array,
+    run: (bytes: Uint8Array, op: any) => Promise<unknown>,
+    reserve: () => { release(): void } = () => ({ release() {} }),
+    asked: string[] = []
+  ) {
     const handlers = new Map<string, (...args: any[]) => Promise<any>>();
-    const send: Send = async (type) => ({
+    const send: Send = async (type) => {
+      asked.push(type);
+      return reply(type);
+    };
+    const reply = (type: string) => ({
       type,
       requestId: "r",
       data:
@@ -246,10 +255,51 @@ describe("get_design_context's screenshot budget", () => {
       { tool: (name: string, ...args: any[]) => handlers.set(name, args.at(-1)) } as any,
       { sendWithParams: send, listConnectedFiles: () => [] } as any,
       0,
-      { imageRunner: { run: run as any } }
+      { imageRunner: { run: run as any, reserve } }
     );
     return handlers.get("get_design_context")!;
   }
+
+  // The screenshot would sit in relay memory while it waits for the image helper, so it takes a
+  // place first; with none free it is left out, and the tree still comes back.
+  test("with every image place taken, the screenshot is left out and never asked for", async () => {
+    const asked: string[] = [];
+    let runs = 0;
+    const tool = toolWith(
+      pngHeader(3000, 1500),
+      async () => {
+        runs += 1;
+        return {};
+      },
+      () => {
+        throw new Error("The relay is busy with 3 other images. Try again in a moment.");
+      },
+      asked
+    );
+    const result = await tool({ nodeId: "1:1" });
+    expect(result.isError).toBeUndefined();
+    expect(asked).toEqual(["get_design_context"]);
+    expect(runs).toBe(0);
+    expect(text(result)).toContain("## Reference code");
+    expect(text(result)).toContain("Screenshot left out: the relay is busy");
+  });
+
+  test("the screenshot's place is released once it is fitted", async () => {
+    let held = 0;
+    let taken = 0;
+    const tool = toolWith(
+      pngHeader(3000, 1500),
+      async () => ({ bytes: pngHeader(2000, 1000), width: 2000, height: 1000 }),
+      () => {
+        held++;
+        taken++;
+        return { release: () => held-- };
+      }
+    );
+    await tool({ nodeId: "1:1" });
+    expect(taken).toBe(1);
+    expect(held).toBe(0);
+  });
   const images = (result: { content: Array<{ type: string; data?: string }> }) =>
     result.content.filter((block) => block.type === "image");
   const text = (result: { content: Array<{ text?: string }> }) =>

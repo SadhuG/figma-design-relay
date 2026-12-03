@@ -94,6 +94,7 @@ import {
   buildProcessOp,
   checkProcessResult,
   isInfoOnly,
+  loadImageHeader,
   loadImageSource,
   toTransformOp,
 } from "./image-source.js";
@@ -697,56 +698,72 @@ export function registerTools(
         // A screenshot that fails once the tree has arrived (the file closed, or a plugin error
         // thrown across the follower hop) costs only the screenshot, never the tree.
         let shot: BridgeResponse | undefined;
+        // The screenshot sits in relay memory while the image helper fits it, so it takes a
+        // place first; with none free it is left out and the tree still comes back.
+        let shotSlot: { release(): void } | undefined;
         if (tree.type !== "PAGE" && answered) {
           try {
-            shot = lookup.note(
-              await sameFile.sendWithParams("get_screenshot", [tree.id], {
-                format: "PNG",
-                scale: 2,
-                clip: true,
-                fit: "single",
-              })
+            shotSlot = runner.reserve();
+          } catch {
+            notes.push(
+              `Screenshot left out: the relay is busy with other images. Call get_screenshot for ${tree.id} in a moment.`
             );
-          } catch (err) {
-            shot = {
-              type: "get_screenshot",
-              requestId: "",
-              error: err instanceof Error ? err.message : String(err),
-            };
           }
         }
-        const exported = (shot?.data as { exports?: Array<{ base64: string }> } | undefined)
-          ?.exports?.[0];
-        if (shot && !exported) {
-          notes.push(`Screenshot unavailable: ${shot.error ?? "the export returned nothing"}.`);
-        }
-        // The same final check get_screenshot makes: an older plugin ignores `fit`, and a
-        // current one's single retry can still overshoot.
         let first: { base64: string } | undefined;
-        if (exported) {
-          const bytes = new Uint8Array(Buffer.from(exported.base64, "base64"));
-          const size = readImageSize(bytes);
-          const fitted = await fitImage(
-            { bytes, format: "PNG", width: size?.width, height: size?.height },
-            shrinkImage
-          );
-          if (!fitted) {
-            // fitImage never decodes a source over the decode limit, so say that apart.
-            notes.push(
-              size && isOverSourceLimit(size.width, size.height)
-                ? `Screenshot left out: too large to shrink (${size.width}×${size.height} px, over the relay's 40 million pixel limit for decoding). Call save_screenshots for ${tree.id} at a smaller scale, or screenshot a child frame.`
-                : `Screenshot left out: it is over the per-image limit (1.5 MB and 2,000 px on a side) and could not be shrunk. Call get_screenshot or save_screenshots for ${tree.id} to see it.`
-            );
-          } else {
-            first = fitted.shrunk
-              ? { base64: Buffer.from(fitted.bytes).toString("base64") }
-              : exported;
-            if (fitted.shrunk) {
-              notes.push(
-                `The screenshot was shrunk to ${fitted.width}×${fitted.height} to fit the per-image limit.`
+        try {
+          if (shotSlot) {
+            try {
+              shot = lookup.note(
+                await sameFile.sendWithParams("get_screenshot", [tree.id], {
+                  format: "PNG",
+                  scale: 2,
+                  clip: true,
+                  fit: "single",
+                })
               );
+            } catch (err) {
+              shot = {
+                type: "get_screenshot",
+                requestId: "",
+                error: err instanceof Error ? err.message : String(err),
+              };
             }
           }
+          const exported = (shot?.data as { exports?: Array<{ base64: string }> } | undefined)
+            ?.exports?.[0];
+          if (shot && !exported) {
+            notes.push(`Screenshot unavailable: ${shot.error ?? "the export returned nothing"}.`);
+          }
+          // The same final check get_screenshot makes: an older plugin ignores `fit`, and a
+          // current one's single retry can still overshoot.
+          if (exported) {
+            const bytes = new Uint8Array(Buffer.from(exported.base64, "base64"));
+            const size = readImageSize(bytes);
+            const fitted = await fitImage(
+              { bytes, format: "PNG", width: size?.width, height: size?.height },
+              shrinkImage
+            );
+            if (!fitted) {
+              // fitImage never decodes a source over the decode limit, so say that apart.
+              notes.push(
+                size && isOverSourceLimit(size.width, size.height)
+                  ? `Screenshot left out: too large to shrink (${size.width}×${size.height} px, over the relay's 40 million pixel limit for decoding). Call save_screenshots for ${tree.id} at a smaller scale, or screenshot a child frame.`
+                  : `Screenshot left out: it is over the per-image limit (1.5 MB and 2,000 px on a side) and could not be shrunk. Call get_screenshot or save_screenshots for ${tree.id} to see it.`
+              );
+            } else {
+              first = fitted.shrunk
+                ? { base64: Buffer.from(fitted.bytes).toString("base64") }
+                : exported;
+              if (fitted.shrunk) {
+                notes.push(
+                  `The screenshot was shrunk to ${fitted.width}×${fitted.height} to fit the per-image limit.`
+                );
+              }
+            }
+          }
+        } finally {
+          shotSlot?.release();
         }
 
         // A broken mapping file must not cost the agent the design, but it must
@@ -830,7 +847,11 @@ export function registerTools(
         );
       }
       params.fit = "tiles";
+      let slot: { release(): void } | undefined;
       try {
+        // The export sits in relay memory while it waits for the image helper (tiles, a
+        // shrink), so it takes a place before the plugin is asked, like process_image does.
+        slot = runner.reserve();
         const resp = await node.sendWithParams("get_screenshot", nodeIds, params, fileKey);
         if (resp.error) return { content: [textBlock(resp.error)], isError: true };
         const result = await screenshotResult(resp.data as ScreenshotData, {
@@ -855,6 +876,8 @@ export function registerTools(
           content: [textBlock(err instanceof Error ? err.message : String(err))],
           isError: true,
         };
+      } finally {
+        slot?.release();
       }
     }
   );
@@ -1084,17 +1107,24 @@ export function registerTools(
       try {
         const workspaceRoot = process.cwd();
         const op = buildProcessOp({ ...settings, output });
-        // A transform takes its place in line before its source is loaded, so a burst cannot
-        // hold every source in memory; measuring reads only a header and takes no place.
-        if (!isInfoOnly(op)) slot = runner.reserve();
+        const sourceDeps = { cwd: workspaceRoot, fetchImage: fetchImageBytes };
+        // Measuring a path or base64 source reads only its header, so it holds no large source
+        // and takes no place.
+        if (isInfoOnly(op)) {
+          const head = await loadImageHeader(source, sourceDeps);
+          if (head) {
+            const original = { ...head };
+            return { content: [textBlock(JSON.stringify({ ...original, original }))] };
+          }
+        }
+        // Anything read whole (a transform, a URL, a header too short to measure) takes its
+        // place in line before its source is loaded, so a burst cannot hold every source.
+        slot = runner.reserve();
         const outputPath = output
           ? await resolveAndValidateOutputPath(output.path, workspaceRoot, "output.path")
           : undefined;
         if (outputPath !== undefined) await assertOutputPathFree(outputPath, "output.path");
-        const image = await loadImageSource(source, {
-          cwd: workspaceRoot,
-          fetchImage: fetchImageBytes,
-        });
+        const image = await loadImageSource(source, sourceDeps);
         const original = {
           width: image.width,
           height: image.height,

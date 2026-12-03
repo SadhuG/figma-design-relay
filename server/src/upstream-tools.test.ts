@@ -343,12 +343,14 @@ describe("process_image", () => {
       },
     });
     expect(result.content).toHaveLength(1);
-    expect(runnerCalls[0].op).toEqual({ kind: "info" });
+    // Measuring reads the header in the relay; no image helper is involved.
+    expect(runnerCalls).toEqual([]);
   });
 
   test("asking for nothing measures the image", async () => {
-    await call("process_image", { source: { base64: pngBase64 } });
-    expect(runnerCalls.map((c) => c.op)).toEqual([{ kind: "info" }]);
+    const result = await call("process_image", { source: { base64: pngBase64 } });
+    expect(JSON.parse(result.content[0].text)).toMatchObject({ width: 20, height: 10 });
+    expect(runnerCalls).toEqual([]);
   });
 
   test("a transform result reports both sizes and carries the image block", async () => {
@@ -569,6 +571,103 @@ describe("process_image", () => {
     for (const result of await Promise.all(busy)) expect(result.isError).toBe(true);
     const after = await run({ source: { path: "no-such-image.png" }, width: 5 });
     expect(after.content[0].text).not.toMatch(/busy/);
+  });
+
+  // Screenshots take a place too, before the plugin is asked: a mixed burst never holds more
+  // images in the relay than there are places.
+  test("a mixed burst of screenshots and transforms never holds more than the places", async () => {
+    const hanging = () =>
+      Object.assign(new EventEmitter(), {
+        pid: 1,
+        send: () => true,
+        kill() {
+          const self = this as unknown as EventEmitter;
+          setTimeout(() => {
+            self.emit("exit", null);
+            self.emit("disconnect");
+          }, 0);
+          return true;
+        },
+      });
+    const runner = new ImageRunner({ spawn: hanging as any, timeoutMs: 150, maxJobs: 2 });
+    let held = 0;
+    let most = 0;
+    const counted = {
+      run: runner.run.bind(runner),
+      reserve: () => {
+        const slot = runner.reserve();
+        most = Math.max(most, ++held);
+        return {
+          release: () => {
+            held--;
+            slot.release();
+          },
+        };
+      },
+    };
+    const tools = new Map<string, (...args: any[]) => Promise<any>>();
+    registerTools(
+      { tool: (name: string, ...a: any[]) => tools.set(name, a.at(-1)) } as any,
+      node as any,
+      0,
+      { imageRunner: counted as any }
+    );
+    // A tall export the relay must cut into tiles, so the screenshot waits on the helper.
+    nextData = {
+      exports: [
+        {
+          nodeId: "1:1",
+          nodeName: "Tall",
+          format: "PNG",
+          base64: Buffer.from(pngHeader(400, 1600), "base64").toString("base64"),
+          width: 400,
+          height: 1600,
+          tiles: [0, 1, 2, 3].map((i) => ({ x: 0, y: i * 400, width: 400, height: 400 })),
+        },
+      ],
+    };
+    const shot = tools.get("get_screenshot")!({ nodeIds: ["1:1"] });
+    const transform = tools.get("process_image")!({ source: { base64: pngBase64 }, width: 5 });
+    sent.length = 0;
+    const refused = await tools.get("get_screenshot")!({ nodeIds: ["1:2"] });
+    expect(refused.isError).toBe(true);
+    expect(refused.content[0].text).toMatch(/busy with 2 other images/);
+    // The refused screenshot was never asked of the plugin.
+    expect(sent).toEqual([]);
+    const refusedTransform = await tools.get("process_image")!({
+      source: { path: "no-such-image.png" },
+      width: 5,
+    });
+    expect(refusedTransform.content[0].text).toMatch(/busy/);
+    await Promise.all([shot, transform]);
+    expect(most).toBe(2);
+    expect(held).toBe(0);
+  });
+
+  // Measuring reads only the header, so it takes no place and works while every place is held.
+  test("info on a path or base64 source works while every place is held", async () => {
+    const runner = {
+      run: fakeRunner.run,
+      reserve: () => {
+        throw new Error("The relay is busy with 3 other images. Try again in a moment.");
+      },
+    };
+    const tools = new Map<string, (...args: any[]) => Promise<any>>();
+    registerTools(
+      { tool: (name: string, ...a: any[]) => tools.set(name, a.at(-1)) } as any,
+      node as any,
+      0,
+      { imageRunner: runner as any }
+    );
+    const info = await tools.get("process_image")!({ source: { base64: pngBase64 }, info: true });
+    expect(info.isError).toBeUndefined();
+    expect(JSON.parse(info.content[0].text)).toMatchObject({ width: 20, height: 10 });
+    // A URL is downloaded whole, so it needs a place.
+    const url = await tools.get("process_image")!({
+      source: { url: "https://example.com/a.png" },
+      info: true,
+    });
+    expect(url.content[0].text).toMatch(/busy/);
   });
 
   test("process_image shrinks a real PNG end to end", async () => {

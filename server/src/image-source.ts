@@ -61,7 +61,7 @@ export async function loadImageSource(
 
   let bytes: Uint8Array;
   if (src.path !== undefined) {
-    bytes = await readImageFile(src.path, deps.cwd, deps.fs ?? nodeFs);
+    bytes = (await readImageFile(src.path, deps.cwd, deps.fs ?? nodeFs)).bytes;
   } else if (src.url !== undefined) {
     if (!/^https?:\/\//i.test(src.url)) {
       throw new Error("source.url must start with http:// or https://. Use source.path for files.");
@@ -79,10 +79,8 @@ export async function loadImageSource(
       );
     }
   } else {
-    const encoded = src.base64!.replace(/^data:[^,]*;base64,/i, "");
-    // Up to two trailing "=" are padding, not data.
-    const padding = encoded.endsWith("==") ? 2 : encoded.endsWith("=") ? 1 : 0;
-    tooBigCheck(Math.floor(((encoded.length - padding) * 3) / 4));
+    const encoded = base64Body(src.base64!);
+    tooBigCheck(base64Size(encoded));
     bytes = Buffer.from(encoded, "base64");
   }
   tooBigCheck(bytes.length);
@@ -93,22 +91,80 @@ export async function loadImageSource(
       "Could not read this image's size. process_image reads PNG, JPEG, WebP and GIF files; check the file or convert it first."
     );
   }
-  const pixels = size.width * size.height;
-  if (isOverSourceLimit(size.width, size.height)) {
+  checkSourceLimit(size.width, size.height);
+  return { bytes, ...size };
+}
+
+/**
+ * How much of a source `loadImageHeader` reads: enough for the size in a PNG, GIF or WebP header
+ * and a JPEG's frame header behind its usual metadata.
+ */
+export const IMAGE_HEADER_BYTES = 256 * 1024;
+
+/**
+ * The size and format of a path or base64 source, read from its first `IMAGE_HEADER_BYTES`
+ * only, with the whole source's byte count: measuring never holds a large file in memory. Null
+ * for a URL (it is downloaded whole) or when the size is not within that window; the caller then
+ * reads the source whole.
+ */
+export async function loadImageHeader(
+  src: ImageSourceInput,
+  deps: ImageSourceDeps
+): Promise<{ width: number; height: number; format: string; bytes: number } | null> {
+  const given = [src.path, src.url, src.base64].filter((v) => v !== undefined && v !== "");
+  if (given.length !== 1) {
+    throw new Error("Pass exactly one of source.path, source.url or source.base64.");
+  }
+  let head: Uint8Array;
+  let total: number;
+  if (src.path !== undefined) {
+    const read = await readImageFile(src.path, deps.cwd, deps.fs ?? nodeFs, IMAGE_HEADER_BYTES);
+    head = read.bytes;
+    total = read.size;
+  } else if (src.base64 !== undefined) {
+    const encoded = base64Body(src.base64);
+    total = base64Size(encoded);
+    tooBigCheck(total);
+    head = Buffer.from(encoded.slice(0, Math.ceil(IMAGE_HEADER_BYTES / 3) * 4), "base64");
+  } else {
+    return null;
+  }
+  const size = readImageSize(head);
+  if (!size) return null;
+  checkSourceLimit(size.width, size.height);
+  return { ...size, bytes: total };
+}
+
+/** A base64 source without its data URI prefix. */
+const base64Body = (source: string) => source.replace(/^data:[^,]*;base64,/i, "");
+
+/** The bytes a base64 string decodes to; up to two trailing "=" are padding, not data. */
+function base64Size(encoded: string): number {
+  const padding = encoded.endsWith("==") ? 2 : encoded.endsWith("=") ? 1 : 0;
+  return Math.floor(((encoded.length - padding) * 3) / 4);
+}
+
+function checkSourceLimit(width: number, height: number): void {
+  if (isOverSourceLimit(width, height)) {
     throw new Error(
-      `This image is ${size.width}×${size.height} px (${millions(pixels)} million pixels). process_image handles up to 32,767 px on a side and 40 million pixels. Shrink it in an image editor first, or pass a smaller source.`
+      `This image is ${width}×${height} px (${millions(width * height)} million pixels). process_image handles up to 32,767 px on a side and 40 million pixels. Shrink it in an image editor first, or pass a smaller source.`
     );
   }
-  return { bytes, ...size };
 }
 
 /**
  * Reads a workspace image through one descriptor, as create_svg's loader does: links are resolved
  * and checked before the open, the opened file's identity is checked against the path after it,
  * and the read is bounded by the size the descriptor reported (itself under the 64 MiB cap), so
- * a file swapped or grown in between is refused rather than read.
+ * a file swapped or grown in between is refused rather than read. With `headerBytes`, only that
+ * many bytes from the start are read.
  */
-async function readImageFile(input: string, cwd: string, fs: SvgFs): Promise<Uint8Array> {
+async function readImageFile(
+  input: string,
+  cwd: string,
+  fs: SvgFs,
+  headerBytes?: number
+): Promise<{ bytes: Uint8Array; size: number }> {
   const notFound = () =>
     new Error(`Image file not found: ${input}. Check the path, relative to ${cwd}.`);
   const notFile = () =>
@@ -155,8 +211,12 @@ async function readImageFile(input: string, cwd: string, fs: SvgFs): Promise<Uin
     }
     if (!isInsideWorkspace(root, current)) throw outside();
     if (!isSameFile(opened, await fs.stat(current))) throw changed("opened");
-    // One byte past the reported size tells a file that grew during the read.
-    const bytes = await readAtMost(file, opened.size + 1);
+    // One byte past the reported size tells a file that grew during the read; a header read
+    // stops at its window, and the checks after it still catch a change.
+    const bytes = await readAtMost(
+      file,
+      headerBytes === undefined ? opened.size + 1 : Math.min(opened.size, headerBytes)
+    );
     if (bytes.length > opened.size) throw changed("read");
     // Residual limit: Node has no openat/O_BENEATH (none at all on Windows), so a directory
     // renamed inside the workspace between these checks cannot be fully ruled out. Re-checking
@@ -174,7 +234,7 @@ async function readImageFile(input: string, cwd: string, fs: SvgFs): Promise<Uin
     if (!isSameFile(opened, now) || now.size !== opened.size || now.mtimeMs !== opened.mtimeMs) {
       throw changed("read");
     }
-    return bytes;
+    return { bytes, size: opened.size };
   } finally {
     await file.close();
   }
