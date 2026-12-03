@@ -8,6 +8,7 @@ import {
   DepartedFiles,
   MAX_DEPARTED,
   MAX_FIRST_SEEN,
+  REKEY_HOLD_MS,
   REQUEST_TIMEOUT_MS,
   connectionDecision,
   isWindowKey,
@@ -2182,6 +2183,55 @@ describe("the rekey probe", () => {
       { fileKey: "dup", session: "s2", durable: true },
     ]);
   });
+
+  // A quick relaunch: the old window answers, then takes half a second to go. The newcomer is
+  // held for the whole relaunch window, so it still keeps the durable key.
+  test("an incumbent that closes 500 ms after answering leaves the durable key to the relaunch", async () => {
+    const first = await connectWith("fileKey=dup&fileName=A&session=s1&durable=1");
+    first.once("ping", () => setTimeout(() => first.close(), 500));
+    const received: string[] = [];
+    const fresh = new WebSocket(
+      `ws://127.0.0.1:${leader.address()!.port}/ws?fileKey=dup&fileName=A&session=s2&durable=1`
+    );
+    sockets.push(fresh);
+    fresh.on("message", (data) => received.push(data.toString()));
+    await open(fresh);
+    const giveUp = Date.now() + 4000;
+    while (leader.getBridge().listConnectedFiles(true)[0]?.session !== "s2") {
+      if (Date.now() > giveUp || fresh.readyState !== WebSocket.OPEN) break;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    expect(received).not.toContain(JSON.stringify({ type: "relay-rekey" }));
+    expect(leader.getBridge().listConnectedFiles(true)).toMatchObject([
+      { fileKey: "dup", session: "s2", durable: true },
+    ]);
+  }, 10_000);
+
+  test("an incumbent that stays open keeps the key and its requests; the newcomer re-keys after the window", async () => {
+    const first = await connectWith("fileKey=dup&fileName=A&session=s1&durable=1");
+    first.on("message", (raw) => {
+      const request = JSON.parse(raw.toString());
+      first.send(JSON.stringify({ ...request, data: "from the incumbent" }));
+    });
+    const started = Date.now();
+    const fresh = new WebSocket(
+      `ws://127.0.0.1:${leader.address()!.port}/ws?fileKey=dup&fileName=B&session=s2&durable=1`
+    );
+    sockets.push(fresh);
+    const rekeyed = new Promise<string>((resolve) =>
+      fresh.on("message", (data) => resolve(data.toString()))
+    );
+    await open(fresh);
+    // While the newcomer is held, the key still answers from the incumbent.
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    const resp = await leader.getBridge().send("get_node", ["1:1"], "dup");
+    expect(resp.data).toBe("from the incumbent");
+    expect(JSON.parse(await rekeyed)).toEqual({ type: "relay-rekey" });
+    expect(Date.now() - started).toBeGreaterThanOrEqual(REKEY_HOLD_MS - 100);
+    expect(leader.getBridge().listConnectedFiles(true)).toMatchObject([
+      { fileKey: "dup", session: "s1" },
+    ]);
+  }, 10_000);
 
   // An incumbent that answers the probe and closes in the same breath is not a live duplicate.
   test("an incumbent closing as it answers the probe lets the relaunch keep its key", async () => {

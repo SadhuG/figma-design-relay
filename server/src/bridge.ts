@@ -106,10 +106,12 @@ export function connectionDecision(
 export const REKEY_PROBE_MS = 2000;
 
 /**
- * After a duplicate's existing socket answers the probe, how long the bridge watches it for a
- * close that follows before it treats it as live and asks the newcomer to re-key.
+ * The quick-relaunch window: a newcomer with a live duplicate's key is held this long from its
+ * arrival, unlisted (nothing is routed to it; the key keeps answering from the incumbent). If
+ * the incumbent closes within it, the newcomer is a relaunch and takes the key at once; if the
+ * incumbent is still open when it ends, the newcomer is a second copy and is asked to re-key.
  */
-export const REKEY_SETTLE_MS = 250;
+export const REKEY_HOLD_MS = 2000;
 
 /** Settles when the socket closes or `ms` pass, whichever comes first. */
 function closedWithin(ws: WebSocket, ms: number): Promise<void> {
@@ -412,13 +414,14 @@ export class Bridge {
       const old = existing!;
       ws.on("error", () => {});
       this.held.add(ws);
+      const heldSince = Date.now();
       ws.once("close", () => this.held.delete(ws));
       void probeAlive(old.ws, REKEY_PROBE_MS).then(async (answered) => {
-        // A socket that answers and then closes (ws pongs on its own, then the plugin goes) is
-        // no live duplicate: wait a moment for a close to follow before pushing the relaunch off
-        // its durable key.
+        // A socket that answers and then closes (ws pongs on its own, then the old window goes)
+        // is no live duplicate: hold the newcomer for the rest of the relaunch window, taking
+        // the key at once if the incumbent closes, before pushing it off the durable key.
         if (answered && old.ws.readyState === WebSocket.OPEN) {
-          await closedWithin(old.ws, REKEY_SETTLE_MS);
+          await closedWithin(old.ws, Math.max(0, heldSince + REKEY_HOLD_MS - Date.now()));
         }
         this.held.delete(ws);
         const alive = answered && old.ws.readyState === WebSocket.OPEN;
