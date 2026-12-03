@@ -148,6 +148,10 @@ export function fileOfError(error: unknown): FileIdentity | undefined {
  */
 export const RUN_SCRIPT_FONTS = "run_script_fonts";
 
+/** The MCP tool a wire request type belongs to, as the dashboard should name it. */
+export const publicToolName = (requestType: string): string =>
+  requestType === RUN_SCRIPT_FONTS ? "run_script" : requestType;
+
 /** How the relay picks the file for one request. */
 export interface SendOptions {
   /**

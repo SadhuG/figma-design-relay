@@ -109,6 +109,37 @@ test("an older plugin refuses a font-bearing script before running it, locally a
   expect(ran).toEqual([]);
 });
 
+// The dashboard lists tools by their public names: run_script_fonts is how run_script travels,
+// not a tool of its own. Successes and routing failures are both logged as run_script.
+test("the activity log records a font-bearing script as run_script", async () => {
+  const leader = new Leader(0);
+  await leader.start();
+  closers.push(() => leader.stop());
+  const port = leader.address()!.port;
+  const plugin = new WebSocket(`ws://127.0.0.1:${port}/ws?fileKey=real&fileName=Real&session=s1`);
+  closers.push(() => plugin.terminate());
+  await new Promise<void>((resolve, reject) => {
+    plugin.once("open", resolve);
+    plugin.once("error", reject);
+  });
+  const types: string[] = [];
+  plugin.on("message", (raw) => {
+    const request = JSON.parse(raw.toString());
+    types.push(request.type);
+    plugin.send(JSON.stringify({ ...request, data: { ok: true } }));
+  });
+  const bridge = leader.getBridge();
+  await bridge.sendWithParams(RUN_SCRIPT_FONTS, undefined, { code: "1", fonts: [font] }, "real");
+  await bridge
+    .sendWithParams(RUN_SCRIPT_FONTS, undefined, { code: "1", fonts: [font] }, "not-open")
+    .catch(() => undefined);
+  // Dispatch keeps the wire name; the log shows the tool.
+  expect(types).toEqual([RUN_SCRIPT_FONTS]);
+  const [failed, passed] = bridge.getActivity().recent();
+  expect(passed).toMatchObject({ tool: "run_script", ok: true });
+  expect(failed).toMatchObject({ tool: "run_script", ok: false });
+});
+
 test("a font-bearing script keeps its fonts through the follower hop", async () => {
   const leader = new Leader(0);
   await leader.start();

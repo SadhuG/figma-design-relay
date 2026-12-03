@@ -6,6 +6,7 @@ import {
   EDITOR_TYPES,
   isBlankFileKey,
   isWindowKey,
+  publicToolName,
   RUN_SCRIPT_FONTS,
   withFile,
 } from "./types.js";
@@ -757,6 +758,8 @@ export class Bridge {
     origin: CallOrigin = { kind: "local" },
     options: SendOptions = {}
   ): Promise<BridgeResponse> {
+    // The activity log (the dashboard) names the public tool; dispatch keeps the wire name.
+    const logged = publicToolName(requestType);
     return new Promise((resolveCall, rejectCall) => {
       let entry: ConnectionEntry;
       let notice: string | undefined;
@@ -764,14 +767,14 @@ export class Bridge {
       try {
         ({ entry, notice, matchedBy } = this.resolveConnection(requestType, fileKey, options));
       } catch (err) {
-        this.activity.start(requestType, origin, null)((err as Error).message);
+        this.activity.start(logged, origin, null)((err as Error).message);
         rejectCall(err);
         return;
       }
 
       // Every way this promise settles goes through these two, so each call is
       // logged exactly once, timeouts and disconnects included.
-      const finish = this.activity.start(requestType, origin, {
+      const finish = this.activity.start(logged, origin, {
         fileKey: entry.fileKey,
         fileName: entry.fileName,
       });
