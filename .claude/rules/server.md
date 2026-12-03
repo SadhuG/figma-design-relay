@@ -142,11 +142,20 @@ Adding a tool? Use the `add-mcp-tool` skill — it is a checklist across both pa
   `process_image` info reads a path or base64 header only (`loadImageHeader`, 256 KB) and takes
   no place. A step forks its helper only after the previous helper's process exits; only a
   helper with no pid (it never started) ends that wait early (`HELPER_EXIT_GRACE_MS` at most).
-- **The "relaunch the plugin" advice follows the plugin's error `code`.** A plugin from 0.13.0
-  on marks its dispatcher's refusal `unknown-request-type` and every other error `tool-error`.
-  A reply with no code is from an older plugin, and its refusal text counts only for a type in
-  `TYPES_OLDER_PLUGINS_LACK`; add a new request type there when an older plugin cannot know it.
-  A duplicate-key probe that is answered waits `REKEY_SETTLE_MS` for a close before re-keying.
+- **The "relaunch the plugin" advice follows the plugin's error `code`** (`src/older-plugin.ts`,
+  used by the bridge and by followers). A plugin from 0.13.0 on marks its dispatcher's refusal
+  `unknown-request-type` and every other error `tool-error`; the leader passes the code on
+  `/rpc` replies. A reply with no code is from an older plugin or leader, and its refusal text
+  counts only for a type in `TYPES_OLDER_PLUGINS_LACK`; add a new request type there when an
+  older plugin cannot know it.
+- **A duplicate-key newcomer is held for `REKEY_HOLD_MS` (2 s) from its arrival**, unlisted:
+  it takes the key at once if the incumbent closes in that time, and is re-keyed only if the
+  incumbent is still open at the end.
+- **A plugin's `relay-…` key arrives as `relayKey`; its `fileKey` is a session key**
+  (`unsaved-…`) meant for 0.12 leaders, which route by `fileKey` alone and cannot keep two
+  copies with one stored key apart. The bridge files the plugin under `relayKey`. A follower
+  sends a reserved key (`isReservedRelayKey`) with `exact: true`, so an older leader refuses it
+  rather than forgiving it onto the only open file.
 - **Every PNG the image runner encodes keeps the source PNG's colour chunks**
   (`withColourChunks(out, readColourChunks(source))` from `src/png-colour.ts`): the codecs write
   none, so dropping them reads a Display P3 export as sRGB. A new encode path must do the same.

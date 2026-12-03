@@ -114,11 +114,18 @@ daily friction.
   says the install may be incomplete.
 - When screenshots fall back to files, a tiled screenshot's preview names its tile and layer
   ("Tile 1 of 5 of 1:9 …") instead of calling it the first image.
-- A relaunched file keeps its key when the copy it replaces is closing, even when that copy
-  answers the relay's check a moment before it goes; closing the relay also closes a plugin
-  still waiting on that check; the "relaunch the plugin" advice is added only when the plugin
-  itself refuses the request type (the plugin now marks that refusal), never to a script's own
-  error; `/rpc/pinned` refuses `list_files`.
+- A relaunched file keeps its key when the copy it replaces closes within two seconds, even
+  after answering the relay's check; a copy still open after that keeps the key and its
+  requests, and the newcomer takes a window key. Closing the relay also closes a plugin still
+  waiting on that check. The "relaunch the plugin" advice is added only when the plugin itself
+  refuses the request type (the plugin now marks that refusal), never to a script's own error,
+  and reaches calls made through a follower, even behind an older leader. `/rpc/pinned`
+  refuses `list_files`.
+- Behind a 0.12 relay leader, the plugin connects under a session key, as 0.12 plugins did:
+  the file's stored key is sent only to a leader that keeps two open copies apart. A follower
+  sends a `relay-…` or window key exactly, so an older leader refuses it instead of reading
+  another open file. Base64 images are measured as the decoder reads them (line breaks and
+  padding are not data).
 - `run_script` refused in the wrong editor names `run_script`, and with `fontsOptional` a script
   that fails keeps the fonts that did not load in its error.
 - `check_layout` keeps the first overlaps in layer order when it caps findings; measures a
