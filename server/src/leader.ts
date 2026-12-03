@@ -267,7 +267,8 @@ export class Leader {
             // A pinned batch answers for the key and session it was held to, which the follower
             // checks; every export was sent and checked against them.
             ...(pinned && fileKey !== undefined
-              ? { fileKey, session: rpcSession(rpcReq.session) }
+              ? // The canonical key, as the bridge routed every export: trimmed.
+                { fileKey: fileKey.trim(), session: rpcSession(rpcReq.session) }
               : {}),
           });
           return;

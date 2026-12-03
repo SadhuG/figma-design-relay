@@ -317,6 +317,41 @@ test("sameFileSender pins the answering plugin session, from an answer or an err
 // Round 6: on /rpc/pinned the leader ran save_screenshots exact by key only, so its first
 // export could reach a replacement session and pin the rest to it. The pinned session now
 // holds from the first export.
+// Round 10: the batch reply echoed the padded request key, so the follower's check refused a
+// batch whose files were already written. The reply names the canonical, trimmed key.
+test("a pinned save_screenshots with a padded key is acknowledged through a follower", async () => {
+  const { Leader } = await import("./leader.js");
+  const { WebSocket } = await import("ws");
+  const { Follower } = await import("./follower.js");
+  const leader = new Leader(0);
+  await leader.start();
+  const port = leader.address()!.port;
+  const plugin = await new Promise<InstanceType<typeof WebSocket>>((resolve, reject) => {
+    const socket = new WebSocket(`ws://127.0.0.1:${port}/ws?fileKey=k-a&fileName=A&session=s1`);
+    socket.once("open", () => resolve(socket));
+    socket.once("error", reject);
+  });
+  plugin.on("message", (raw) => {
+    const request = JSON.parse(raw.toString());
+    plugin.send(JSON.stringify({ ...request, data: { exports: [] } }));
+  });
+  try {
+    const resp = await new Follower(`http://127.0.0.1:${port}`).sendWithParams(
+      "save_screenshots",
+      undefined,
+      { items: [{ nodeId: "1:1", outputPath: "one.png" }] },
+      " k-a ",
+      undefined,
+      { exact: true, session: "s1" }
+    );
+    expect(resp.fileKey).toBe("k-a");
+    expect(resp.session).toBe("s1");
+  } finally {
+    plugin.terminate();
+    leader.stop();
+  }
+});
+
 test("a pinned save_screenshots never exports from a replacement session", async () => {
   const { Leader } = await import("./leader.js");
   const { WebSocket } = await import("ws");
