@@ -1,4 +1,5 @@
 import { WebSocketServer, WebSocket } from "ws";
+import { randomUUID } from "node:crypto";
 import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
 import {
@@ -62,8 +63,13 @@ interface ConnectionEntry {
   pluginVersion?: string;
   build?: string;
   isAlive: boolean;
-  /** Per-plugin-run id; tells a reconnect from a second copy of the file. Absent on older plugins. */
+  /**
+   * Per-plugin-run id; tells a reconnect from a second copy of the file. A plugin before 0.13.0
+   * sends none, and gets a token the leader made for this connection (`legacySession`).
+   */
   session?: string;
+  /** The session is a leader-made token: the plugin sent none, so it is replaced as before. */
+  legacySession?: boolean;
   /** False when the key lasts only this plugin run. Absent on older plugins. */
   durable?: boolean;
   keyReason?: "duplicate" | "readonly";
@@ -405,7 +411,7 @@ export class Bridge {
     const existing = this.connections.get(fileKey);
     // An older plugin sends no session: keep replacing, as before.
     const decision =
-      existing && session !== undefined && existing.session !== undefined
+      existing && session !== undefined && existing.session !== undefined && !existing.legacySession
         ? connectionDecision(
             { session: existing.session, open: existing.ws.readyState === WebSocket.OPEN },
             session
@@ -461,7 +467,11 @@ export class Bridge {
       fileName,
       editorType,
       ...labels,
-      ...(session === undefined ? {} : { session }),
+      // A plugin before 0.13.0 sends no session. Pinned follow-ups (the search fan-out, a
+      // screenshot batch, Code Connect writes) need one, so the leader makes a token for this
+      // connection; a socket that replaces it gets a new one, so a pin to the old is refused.
+      session: session ?? `conn-${randomUUID()}`,
+      ...(session === undefined ? { legacySession: true } : {}),
       ...(durable === undefined ? {} : { durable }),
       ...(durable === false && keyReason ? { keyReason } : {}),
       isAlive: true,

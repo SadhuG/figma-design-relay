@@ -344,12 +344,14 @@ describe("the calling agent's name", () => {
     const plugin = await connect("target");
     const received = nextRequest(plugin);
     const res = await rpc({ tool: "get_selection", fileKey: "target", agent: "cursor-vscode" });
-    // The leader names the file that answered, so a follower can label and pin by it.
+    // The leader names the file that answered, so a follower can label and pin by it. This
+    // socket sent no session (an older plugin), so the session is the leader's own token.
     expect(await res.json()).toEqual({
       data: "ok",
       fileKey: "target",
       fileName: "Unknown",
       matchedBy: "key",
+      session: expect.stringMatching(/^conn-/),
     });
     expect((await received).agent).toBe("cursor-vscode");
     expect(leader.getBridge().getActivity().recent()[0]).toMatchObject({
