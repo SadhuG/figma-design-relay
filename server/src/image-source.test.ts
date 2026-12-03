@@ -103,12 +103,15 @@ describe("loadImageSource", () => {
   test("a file swapped for another after it was opened is refused before any read", async () => {
     const other = await stat(path.join(outside, "b.png"));
     let opened = false;
-    const { fs, seen } = countingFs({
+    // The descriptor the loader gets is the counted one, so a read through it would show.
+    const counted = countingFs();
+    const { fs } = countingFs({
       open: async (p) => {
         opened = true;
-        return countingFs().fs.open(p);
+        return counted.fs.open(p);
       },
     });
+    const seen = counted.seen;
     // After the open, the path names a different file (another inode).
     fs.stat = async (p) => (opened ? other : stat(p));
     await expect(loadImageSource({ path: "a.png" }, { ...deps(), fs })).rejects.toThrow(
@@ -323,6 +326,20 @@ describe("loadImageSource", () => {
     const error = await loadImageSource({ base64: padded }, deps()).catch((e: Error) => e);
     expect((error as Error).message).toContain("over the 64 MB limit");
     expect((error as Error).message).not.toContain("Could not read");
+  });
+
+  // 64 MiB is not a multiple of 3, so its base64 ends in "==": the padding is not data.
+  test("base64 of exactly 64 MiB passes the size check, and one byte more does not", async () => {
+    const exact = "A".repeat(Math.floor(MAX_IMAGE_INPUT_BYTES / 3) * 4 + 2) + "==";
+    expect(Buffer.from(exact, "base64").length).toBe(MAX_IMAGE_INPUT_BYTES);
+    // All zero bytes: past the size check, the header cannot be read.
+    const passed = await loadImageSource({ base64: exact }, deps()).catch((e: Error) => e);
+    expect((passed as Error).message).toContain("Could not read");
+
+    const over = "A".repeat(Math.floor(MAX_IMAGE_INPUT_BYTES / 3) * 4 + 3) + "=";
+    expect(Buffer.from(over, "base64").length).toBe(MAX_IMAGE_INPUT_BYTES + 1);
+    const refused = await loadImageSource({ base64: over }, deps()).catch((e: Error) => e);
+    expect((refused as Error).message).toContain("over the 64 MB limit");
   });
 
   test("a 40,000 px wide header is refused", async () => {

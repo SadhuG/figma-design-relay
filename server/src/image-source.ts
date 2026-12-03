@@ -80,7 +80,9 @@ export async function loadImageSource(
     }
   } else {
     const encoded = src.base64!.replace(/^data:[^,]*;base64,/i, "");
-    tooBigCheck(Math.floor((encoded.length * 3) / 4));
+    // Up to two trailing "=" are padding, not data.
+    const padding = encoded.endsWith("==") ? 2 : encoded.endsWith("=") ? 1 : 0;
+    tooBigCheck(Math.floor(((encoded.length - padding) * 3) / 4));
     bytes = Buffer.from(encoded, "base64");
   }
   tooBigCheck(bytes.length);
