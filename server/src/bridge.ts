@@ -237,8 +237,10 @@ export function relaunchCandidates<
     editorType?: EditorType;
     connectSeq?: number;
   },
->(_departedKey: string, departed: DepartedFile, connected: T[]): T[] {
-  const keyed = departed.durable === true || departed.keyReason === "duplicate";
+>(departedKey: string, departed: DepartedFile, connected: T[]): T[] {
+  // A window key is exact-only by its shape too, even when its connection reported no make.
+  const keyed =
+    departed.durable === true || departed.keyReason === "duplicate" || isWindowKey(departedKey);
   if (keyed) return [];
   const connectedSince = (file: T): boolean =>
     file.connectSeq !== undefined && departed.departSeq !== undefined

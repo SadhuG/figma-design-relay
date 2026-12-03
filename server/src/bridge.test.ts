@@ -1506,6 +1506,15 @@ describe("relaunchCandidates", () => {
     expect(relaunchCandidates("relay-a-1-waaaa", departed, [original])).toEqual([]);
   });
 
+  // Round 6: a window key whose connection reported no durable/keyReason metadata was treated
+  // as a key of unknown make and forgiven to a later same-named file. Its shape alone is enough.
+  test("a window key with no recorded make is still exact-only", () => {
+    const later = file("AbCdEfGhIjKlMnOpQrStUv", 30);
+    for (const key of ["AbCdEfGhIjKlMnOpQrStUv-wq7z0", "relay-mhx2k3-ab12cd34-wab12-wcd34"]) {
+      expect(relaunchCandidates(key, gone(), [later])).toEqual([]);
+    }
+  });
+
   test("a key of unknown make needs the same editor", () => {
     const design = { ...file("k-2", 30), editorType: "figma" as const };
     const board = { ...file("k-3", 30), editorType: "figjam" as const };
