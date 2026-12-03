@@ -2,9 +2,9 @@
 
 Overall: **PASS**, with the user's three recorded exceptions: Dev Mode, a real view-only file, and two windows of one file. The final candidate `6287d6b` is covered in "Shipping pass, part 2" at the end.
 
-- **First run (2026-11-13):** 14 of 21 cases passed. Four bugs found then were fixed (25d9060, f910cd8, c5f781c, 09f744b, 7203c1d) and re-verified live.
+- **First run (2026-11-13):** see the results table below. Case 5 was partial, and cases 8–11 and 20 were deferred to the shipping pass. Four bugs found then were fixed (25d9060, f910cd8, c5f781c, 09f744b, 7203c1d) and re-verified live.
 - **Shipping pass (2026-11-20):** cases 5, 8, 9, 11, 18 and 20 passed. Case 10 can't be reproduced in Figma desktop.
-- **Shipping pass, part 2 (2026-12-03):** after merging 0.12.0 and review rounds 5–14, the routing, keys, duplicates, undo, leader hand-off, screenshots, fonts, old-plugin and `check_layout` cases all passed again.
+- **Shipping pass, part 2 (2026-12-03):** these checks ran during review rounds 5–14, on three builds after the 0.12.0 merge: `655368a` (routing, keys, duplicates, undo, leader hand-off, screenshots, fonts, old plugin), `70ea4f6` and the final candidate `6287d6b` (`check_layout` and screenshots). All passed.
 
 ## Candidate and setup
 
@@ -351,7 +351,7 @@ Notes on the bold cases:
 - **Leader hand-off:**
   - All three files reconnected under the same keys, including the `-w` copy.
   - Edits to DS and to the copy succeeded.
-  - An edit with a stale `-w` key was refused with the reads-only explanation, and a read with it answered "That file is not open in Figma".
+  - An edit with an unknown `-w` key (a made-up suffix, `-wzzzz`) was refused with the reads-only explanation, and a read with it answered "That file is not open in Figma".
 - **Cleanup:** Screen's identity was restored to `relay-mwf1ytev-b42yncbe` / "Screen".
 
 ### At `70ea4f6`
@@ -360,15 +360,15 @@ Plugin `code.js` `1ef6148b…`. Plugin launched in DS by the user.
 
 `check_layout` with `deep` on a fixture frame:
 
-| Fixture                                                                                | Result                                                                          |
-| -------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
-| A solid #00FF00 fill                                                                   | Offered the paint style "green 100": "has exactly this layer's fills; apply it" |
-| A 10% green fill                                                                       | Offered "green 10" ("#00FF00 at 10%")                                           |
-| A Multiply fill                                                                        | "similar colour but not the same paint… none is recommended"                    |
-| A 99.6% fill                                                                           | "similar colour but not the same paint… none is recommended"                    |
-| The frame's white fill                                                                 | Offered the file's variable "surface/default", which resolves to the same paint |
-| A child placed in the corner of a 45°-rotated clip's bounding box, outside the diamond | "entirely outside \"rotated clip\""                                             |
-| A centred child                                                                        | No finding                                                                      |
+| Fixture                                                                                  | Result                                                                          |
+| ---------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| A solid #00FF00 fill                                                                     | Offered the paint style "green 100": "has exactly this layer's fills; apply it" |
+| A 10% green fill                                                                         | Offered "green 10" ("#00FF00 at 10%")                                           |
+| A Multiply fill                                                                          | "similar colour but not the same paint… none is recommended"                    |
+| A 99.6% fill                                                                             | "similar colour but not the same paint… none is recommended"                    |
+| The frame's white fill                                                                   | Offered the file's variable "surface/default", which resolves to the same paint |
+| A child overlapping the corner of a 45°-rotated clip's bounding box, outside the diamond | "entirely outside \"rotated clip\""                                             |
+| A centred child                                                                          | No finding                                                                      |
 
 The Dark-mode variable case can't be built live: the Starter plan allows one mode per collection. Unit tests cover it. Fixtures and styles were removed.
 
