@@ -6,6 +6,8 @@ import {
   chipState,
   formatSelection,
   buildLabel,
+  isRelayLive,
+  LIVE_FALLBACK_MS,
   relayAddress,
   relaySocketUrl,
   relayPort,
@@ -182,6 +184,25 @@ describe("buildLabel", () => {
   test("stable with an empty slot", () => expect(buildLabel("", "1994")).toBe("stable"));
   test("dev carries slot and port", () =>
     expect(buildLabel("quick-wins", "1996")).toBe("dev:quick-wins:1996"));
+});
+
+// A leader can accept a socket and hold it unlisted (a duplicate key's newcomer, up to 2 s):
+// the panel is Live once the leader has filed it, which its first relay-status frame says.
+describe("isRelayLive", () => {
+  test("an open socket is not Live until the leader's first relay-status", () => {
+    expect(isRelayLive({ open: true, statusSeen: false, openForMs: 0 })).toBe(false);
+    expect(isRelayLive({ open: true, statusSeen: false, openForMs: 2500 })).toBe(false);
+    expect(isRelayLive({ open: true, statusSeen: true, openForMs: 10 })).toBe(true);
+  });
+
+  test("a leader that never sends relay-status counts as Live once the hold could be over", () => {
+    expect(isRelayLive({ open: true, statusSeen: false, openForMs: LIVE_FALLBACK_MS })).toBe(true);
+    expect(LIVE_FALLBACK_MS).toBeGreaterThan(2000);
+  });
+
+  test("a closed socket is never Live", () => {
+    expect(isRelayLive({ open: false, statusSeen: true, openForMs: 10_000 })).toBe(false);
+  });
 });
 
 describe("relaySocketUrl", () => {

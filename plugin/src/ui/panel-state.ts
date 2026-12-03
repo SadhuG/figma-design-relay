@@ -255,6 +255,27 @@ export function agentTooltip(agents: (string | null)[]): string | null {
 /** How long one connection attempt may take before it counts as failed. */
 export const CONNECT_TIMEOUT_MS = 5000;
 
+/**
+ * How long an open socket waits for the leader's first `relay-status` before it counts as Live
+ * anyway: past the 2 s a leader may hold a duplicate key's newcomer, for leaders before 0.11
+ * that never send the frame.
+ */
+export const LIVE_FALLBACK_MS = 3000;
+
+/**
+ * Whether the panel shows Live. A leader can accept a socket and still hold it unlisted (a
+ * duplicate key's newcomer, up to 2 s), so an open socket is Live only once the leader's first
+ * `relay-status` frame says it has filed it, or after `LIVE_FALLBACK_MS` with no frame at all.
+ */
+export function isRelayLive(socket: {
+  open: boolean;
+  statusSeen: boolean;
+  openForMs: number;
+}): boolean {
+  if (!socket.open) return false;
+  return socket.statusSeen || socket.openForMs >= LIVE_FALLBACK_MS;
+}
+
 /** Selection sent: shown once the working state ends, for this long. */
 export const SENT_WINDOW_MS = 10_000;
 /** Diagram drawn: shown for this long unless another request starts first. */

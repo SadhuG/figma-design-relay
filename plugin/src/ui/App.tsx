@@ -14,6 +14,8 @@ import {
 import {
   ActivityLog,
   CONNECT_TIMEOUT_MS,
+  isRelayLive,
+  LIVE_FALLBACK_MS,
   NoticeBoard,
   ReadProgressLog,
   agentDisplayName,
@@ -429,12 +431,30 @@ export default function App() {
         if (socketRef.current === ws && ws.readyState === WebSocket.CONNECTING) ws.close();
       }, CONNECT_TIMEOUT_MS);
 
+      // Open is not Live: the leader may hold this socket unlisted for up to 2 s (a duplicate
+      // key's newcomer). Its first relay-status says it filed it; a leader too old to send one
+      // counts as Live after LIVE_FALLBACK_MS.
+      let openedAt = 0;
+      let statusSeen = false;
+      const showLive = () =>
+        setConnected(
+          isRelayLive({
+            open: ws.readyState === WebSocket.OPEN,
+            statusSeen,
+            openForMs: Date.now() - openedAt,
+          })
+        );
+
       ws.onopen = () => {
         clearConnectTimer();
         retryAttempt.current = 0;
         retryDeadline.current = null;
         setRetryInSeconds(null);
-        setConnected(true);
+        openedAt = Date.now();
+        connectTimer.current = window.setTimeout(() => {
+          connectTimer.current = null;
+          if (socketRef.current === ws) showLive();
+        }, LIVE_FALLBACK_MS);
         parent.postMessage({ pluginMessage: { type: "ui-ready" } }, "*");
       };
 
@@ -473,6 +493,11 @@ export default function App() {
         }
         if (payload.type === "relay-status") {
           setFollowers(typeof payload.followers === "number" ? payload.followers : 0);
+          if (!statusSeen) {
+            statusSeen = true;
+            clearConnectTimer();
+            showLive();
+          }
           return;
         }
         const agent = typeof payload.agent === "string" && payload.agent ? payload.agent : null;
