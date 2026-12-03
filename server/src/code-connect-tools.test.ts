@@ -505,6 +505,35 @@ describe("plugin-backed Code Connect keys come from the file that answered", () 
     }
   });
 
+  // Round 8: a padded URL key fell back to the node id alone, so the one mapping for 1:2 (in
+  // another Figma file) was attached to this relay-keyed file.
+  test("a padded URL key never claims another file's mapping for a colliding node id", async () => {
+    await writeFile(
+      path.join(workspace, "Button.figma.tsx"),
+      `figma.connect(WebButton, "https://figma.com/design/${KEY_A}/DS?node-id=1-2");\n`
+    );
+    const padded = `  ${KEY_B} `;
+    const context = await tool(
+      "get_design_context",
+      [],
+      component("relay-mhx2k3-ab12cd34")
+    )({ nodeId: "1:2", fileKey: padded });
+    expect(text(context)).not.toContain("WebButton");
+    const suggestions = await tool(
+      "get_code_connect_suggestions",
+      [],
+      component("relay-mhx2k3-ab12cd34")
+    )({ nodeIds: ["1:2"], fileKey: padded });
+    expect(text(suggestions)).not.toContain("WebButton");
+    // The same key unpadded scopes the same way.
+    const bare = await tool(
+      "get_design_context",
+      [],
+      component("relay-mhx2k3-ab12cd34")
+    )({ nodeId: "1:2", fileKey: KEY_B });
+    expect(text(bare)).not.toContain("WebButton");
+  });
+
   test("add_code_connect_map never writes a relay key into the URL", async () => {
     const result = await tool(
       "add_code_connect_map",
@@ -591,6 +620,17 @@ describe("add_code_connect_map needs the answering file's identity", () => {
     expect(result.isError).toBeUndefined();
     const written = await readFile(path.join(workspace, "Card.figma.tsx"), "utf8");
     expect(written).toContain(`/design/${KEY_A}/`);
+  });
+
+  // The bridge routes a padded key by its trimmed value and answers with that key, so the
+  // confirmation compares against the trimmed key too.
+  test("a padded exact key, confirmed by its trimmed answer, is written", async () => {
+    const result = await tool(
+      "add_code_connect_map",
+      [],
+      answering({ fileKey: "relay-a-1", fileName: "Kit", session: "s1", matchedBy: "key" })
+    )(write(" relay-a-1 "));
+    expect(result.isError).toBeUndefined();
   });
 });
 

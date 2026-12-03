@@ -172,7 +172,8 @@ export const unconfirmedAnswer = (
   if (answer.matchedBy === "name") {
     return `fileKey ${JSON.stringify(fileKey)} matched a file by its name, not exactly, so it is not a Figma file key and the answer may not be the file you meant. Pass the exact fileKey from list_files, and figmaFileKey (the part after /design/ in the file's URL) when it shows a relay-… key.`;
   }
-  if (answer.matchedBy !== "key" || answer.fileKey !== fileKey) {
+  // The bridge routes a key by its trimmed text and answers with that key.
+  if (answer.matchedBy !== "key" || answer.fileKey !== fileKey.trim()) {
     return `fileKey ${JSON.stringify(fileKey)} was not confirmed as the file that answered: the relay reported ${JSON.stringify(answer.fileKey)}${answer.matchedBy ? `, found by ${answer.matchedBy}` : ", without saying how it found it"}. It is probably an older relay that ignores exact routing: restart it, check list_files, then call the tool again.`;
   }
   return undefined;

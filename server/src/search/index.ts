@@ -94,7 +94,7 @@ export const searchAcrossFiles = async (
       : [];
   const label = (file: ConnectedFile, reached: FileIdentity | undefined): ConnectedFile => {
     if (reached) return { fileKey: reached.fileKey, fileName: reached.fileName || file.fileName };
-    const exact = listed.find((open) => open.fileKey === file.fileKey);
+    const exact = listed.find((open) => open.fileKey === file.fileKey.trim());
     return exact ? { fileKey: exact.fileKey, fileName: exact.fileName } : file;
   };
 

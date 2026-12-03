@@ -193,8 +193,10 @@ export const pickCodeConnectKey = (
   index?: Pick<CodeConnectIndex, "mappings">
 ): string | undefined => {
   if (!explicit) return files.length === 1 ? realKey(files[0].fileKey, index) : undefined;
-  const callerKey = realKey(explicit, index);
-  if (files.some((file) => file.fileKey === explicit)) return callerKey;
+  // Key comparisons use the trimmed text; the name match below keeps the caller's own.
+  const trimmed = explicit.trim();
+  const callerKey = realKey(trimmed, index);
+  if (files.some((file) => file.fileKey === trimmed)) return callerKey;
   const { file, by } = matchFile([...files], explicit);
   // Text that matched the file's name is a name, even when shaped like a key.
   if (file) return realKey(file.fileKey, index) ?? (by === "name" ? undefined : callerKey);
@@ -386,6 +388,9 @@ export const answeringCodeConnectScope = (
       answeredName !== undefined &&
       explicit.trim().toLowerCase() === answeredName.trim().toLowerCase());
   if (isName) return { rejected: "name" };
-  const key = usedLocally(explicit, index) ? explicit : realKey(explicit, index);
+  // Compared as a key, the caller's text is trimmed, as the bridge and codeConnectFilter do: a
+  // padded URL key must scope like the bare one, never fall back to node ids alone.
+  const trimmed = explicit?.trim();
+  const key = usedLocally(trimmed, index) ? trimmed : realKey(trimmed, index);
   return key ? { key } : {};
 };

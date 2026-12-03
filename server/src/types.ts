@@ -183,7 +183,7 @@ export const pinMismatch = (
   fileKey: string,
   session: string
 ): string | undefined =>
-  answer.fileKey === fileKey && answer.session === session
+  answer.fileKey === fileKey.trim() && answer.session === session
     ? undefined
     : `The answer came from ${answer.fileKey === undefined ? "an unnamed file" : `fileKey ${JSON.stringify(answer.fileKey)}`}${answer.session === undefined ? " without a plugin session" : ` (plugin session ${JSON.stringify(answer.session)})`}, not the plugin session of ${JSON.stringify(fileKey)} that answered this call's first request, so it was not used. The file may have been closed and a copy taken its key, or an older relay ignored the pin: check list_files, then call the tool again.`;
 

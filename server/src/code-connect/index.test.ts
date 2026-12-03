@@ -356,6 +356,17 @@ describe("answeringCodeConnectKey", () => {
     expect(answeringCodeConnectKey("unsaved-1-2", undefined)).toBeUndefined();
   });
 
+  test("pickCodeConnectKey trims a padded caller key too", () => {
+    const relay = [{ fileKey: "relay-mhx2k3-ab12cd34", fileName: "Draft" }];
+    expect(pickCodeConnectKey(`  ${caller} `, relay)).toBe(caller);
+  });
+
+  test("a padded caller key is trimmed after the name check", () => {
+    expect(answeringCodeConnectKey("relay-mhx2k3-ab12cd34", `  ${caller} `)).toBe(caller);
+    const index = { mappings: [{ fileKey: "AbC" }] } as never;
+    expect(answeringCodeConnectKey("relay-mhx2k3-ab12cd34", " AbC ", index, "Draft")).toBe("AbC");
+  });
+
   test("a relay- or second-window answer is treated like an unsaved one", () => {
     for (const answered of ["relay-mhx2k3-ab12cd34", "relay-mhx2k3-ab12cd34-w1a2b"]) {
       expect(answeringCodeConnectKey(answered, caller)).toBe(caller);
