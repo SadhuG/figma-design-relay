@@ -135,8 +135,22 @@ export async function loadImageHeader(
   return { ...size, bytes: total };
 }
 
-/** A base64 source without its data URI prefix. */
-const base64Body = (source: string) => source.replace(/^data:[^,]*;base64,/i, "");
+/**
+ * A base64 source without its data URI prefix. Base64 is ASCII; a character beyond it is
+ * refused, since Node's decoder reads only its low 8 bits (decoding it as some letter) while the
+ * size count would skip it, letting a source past the 64 MB check unmeasured.
+ */
+function base64Body(source: string): string {
+  const body = source.replace(/^data:[^,]*;base64,/i, "");
+  for (let i = 0; i < body.length; i++) {
+    if (body.charCodeAt(i) > 127) {
+      throw new Error(
+        `source.base64 has a character that is not base64 (at position ${i}). Pass plain base64 or base64url text: letters, digits, + / or - _, with optional = padding and line breaks.`
+      );
+    }
+  }
+  return body;
+}
 
 /**
  * The bytes a base64 string decodes to, by the decoder's own rules, without decoding it: only

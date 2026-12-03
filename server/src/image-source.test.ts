@@ -503,3 +503,39 @@ test("a wrapped JPEG whose frame header is near the window's end is still measur
   expect(await loadImageHeader({ base64: oneLine }, deps())).toEqual(want);
   expect(await loadImageHeader({ base64: wrapped }, deps())).toEqual(want);
 });
+
+// Node's decoder reads only the low 8 bits of each character, so "A" + 256 decodes as "A" while
+// the size count skips it: a source with such characters could pass the 64 MB check unmeasured.
+// Base64 is ASCII, so anything else is refused before it is counted or decoded.
+test("a base64 source with a non-ASCII character is refused, on both paths", async () => {
+  const b64 = Buffer.from(png(12, 8)).toString("base64");
+  const shifted = String.fromCharCode(b64.charCodeAt(0) + 256) + b64.slice(1);
+  expect(Buffer.from(shifted, "base64")).toEqual(Buffer.from(b64, "base64"));
+  for (const load of [loadImageHeader, loadImageSource]) {
+    await expect(load({ base64: shifted }, deps())).rejects.toThrow(
+      /source\.base64 has a character that is not base64 \(at position 0\)/
+    );
+  }
+});
+
+test("plain, wrapped, padded and base64url sources are still read on both paths", async () => {
+  const bytes = new Uint8Array(70);
+  bytes.set(png(12, 8));
+  bytes.set([0xfb, 0xff, 0xfe], 40); // encodes to "+" and "/" in base64, "-" and "_" in base64url
+  const plain = Buffer.from(bytes).toString("base64");
+  const url = Buffer.from(bytes).toString("base64url");
+  expect(plain).toMatch(/[+/]/);
+  expect(url).toMatch(/[-_]/);
+  const wrapped = (plain.match(/.{1,76}/g) ?? []).join("\r\n");
+  for (const source of [plain, url, ` ${wrapped}\n`, `data:image/png;base64,${plain}`]) {
+    expect(await loadImageHeader({ base64: source }, deps())).toMatchObject({
+      width: 12,
+      height: 8,
+      bytes: 70,
+    });
+    expect(await loadImageSource({ base64: source }, deps())).toMatchObject({
+      width: 12,
+      height: 8,
+    });
+  }
+});
