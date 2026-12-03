@@ -410,6 +410,70 @@ describe("checkLayout rules", () => {
   });
 });
 
+// Round 9: an opaque green rectangle was told to apply a 10%-opacity green style, because only
+// the RGB was compared. Opacity counts too, and a style (which replaces the whole fill stack) is
+// recommended only for a layer whose fill stack is that one paint.
+describe("hard-coded colour compares opacity and the whole fill stack", () => {
+  const green = { r: 0, g: 1, b: 0 };
+  const fonts = { has: async () => true };
+  const rect = (fills: unknown[]) =>
+    source("g", {
+      type: "RECTANGLE",
+      fills,
+      absoluteBoundingBox: { x: 0, y: 0, width: 10, height: 10 },
+    });
+
+  test("an opaque fill is never matched to a translucent style of the same RGB", async () => {
+    const styleColors = styleColorMap([
+      { name: "Green 10%", paints: [{ type: "SOLID", color: green, opacity: 0.1 }] },
+    ]);
+    const result = await runLayoutCheck([rect([{ type: "SOLID", color: green }])], {
+      fonts,
+      deep: true,
+      styleColors,
+    });
+    expect(result.findings.filter((f) => f.kind === "hardcoded-color")).toEqual([]);
+  });
+
+  test("a fill matching a style's colour and opacity is flagged, naming the opacity", async () => {
+    const styleColors = styleColorMap([
+      { name: "Green 10%", paints: [{ type: "SOLID", color: green, opacity: 0.1 }] },
+    ]);
+    const result = await runLayoutCheck([rect([{ type: "SOLID", color: green, opacity: 0.1 }])], {
+      fonts,
+      deep: true,
+      styleColors,
+    });
+    const [finding] = result.findings.filter((f) => f.kind === "hardcoded-color");
+    expect(finding.message).toContain('"Green 10%"');
+    expect(finding.message).toContain("10%");
+  });
+
+  test("a color's own alpha counts like paint opacity", async () => {
+    const colorVariables = colorVariableMap([
+      { name: "green/faint", defaultValue: { ...green, a: 0.1 } },
+    ]);
+    const opaque = await runLayoutCheck([rect([{ type: "SOLID", color: green }])], {
+      fonts,
+      deep: true,
+      colorVariables,
+    });
+    expect(opaque.findings.filter((f) => f.kind === "hardcoded-color")).toEqual([]);
+  });
+
+  test("a layer with several fills gets no style recommendation, which would replace them all", async () => {
+    const styleColors = styleColorMap([
+      { name: "Green", paints: [{ type: "SOLID", color: green }] },
+    ]);
+    const stacked = rect([
+      { type: "SOLID", color: green },
+      { type: "SOLID", color: { r: 0, g: 0, b: 1 }, opacity: 0.5 },
+    ]);
+    const result = await runLayoutCheck([stacked], { fonts, deep: true, styleColors });
+    expect(result.findings.filter((f) => f.kind === "hardcoded-color")).toEqual([]);
+  });
+});
+
 describe("styleColorMap", () => {
   test("maps a style with one visible solid paint, first style wins", () => {
     const red = { type: "SOLID", color: { r: 1, g: 0, b: 0 } };

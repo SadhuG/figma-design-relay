@@ -47,8 +47,13 @@ export interface CheckNode {
   exportSettings?: number;
   /** Fonts a text layer uses, as `fontKey` strings (family|style). */
   fontNames?: string[];
-  /** Visible solid fills not bound to a variable, as #RRGGBB. Only read in a deep check. */
+  /**
+   * Visible solid fills not bound to a variable, as colour keys (`#RRGGBB`, or `#RRGGBB at N%`
+   * when translucent). Only read in a deep check.
+   */
   fills?: string[];
+  /** How many visible fills the layer has, of any kind; absent means `fills.length`. */
+  fillStack?: number;
   /** The layer's fills come from a style or variable. */
   boundFill?: boolean;
   /** It has a visible fill or stroke. */
@@ -346,11 +351,14 @@ export function checkLayout(root: CheckNode, opts: CheckOptions = {}): CheckResu
     }
 
     if (opts.deep && !inInstance && node.fills && node.fills.length > 0 && !node.boundFill) {
-      // Only a fill that a local variable or style already holds is a fix worth making.
+      // Only a fill that a local variable or style already holds, at the same opacity, is a
+      // fix worth making. A variable binds one paint; a style replaces the whole fill stack, so
+      // it is offered only when that stack is this one paint.
       const list = [...new Set(node.fills)];
+      const wholeStack = (node.fillStack ?? node.fills.length) === 1;
       for (const hex of list) {
         const variable = opts.colorVariables?.get(hex);
-        const style = opts.styleColors?.get(hex);
+        const style = wholeStack ? opts.styleColors?.get(hex) : undefined;
         if (!variable && !style) continue;
         const fix = variable
           ? `The variable "${variable}" has the same value; bind it.`
@@ -441,6 +449,23 @@ const toHex = (c: { r: number; g: number; b: number }): string =>
     .join("")
     .toUpperCase();
 
+/**
+ * A colour as the rule compares it: `#RRGGBB` when it paints fully opaque, else `#RRGGBB at N%`.
+ * `alpha` is the paint's opacity times the colour's own alpha, so a translucent style never
+ * matches an opaque fill of the same RGB.
+ */
+const colorKey = (c: { r: number; g: number; b: number }, alpha: number): string => {
+  const percent = Math.round(Math.min(1, Math.max(0, alpha)) * 100);
+  return percent >= 100 ? toHex(c) : `${toHex(c)} at ${percent}%`;
+};
+
+/** The alpha a solid paint draws with: its opacity times its colour's alpha, each default 1. */
+const paintAlpha = (paint: Record<string, unknown>): number => {
+  const opacity = typeof paint.opacity === "number" ? paint.opacity : 1;
+  const a = (paint.color as { a?: unknown } | undefined)?.a;
+  return opacity * (typeof a === "number" ? a : 1);
+};
+
 const isRgb = (v: unknown): v is { r: number; g: number; b: number } =>
   typeof v === "object" &&
   v !== null &&
@@ -448,20 +473,27 @@ const isRgb = (v: unknown): v is { r: number; g: number; b: number } =>
   typeof (v as { g?: unknown }).g === "number" &&
   typeof (v as { b?: unknown }).b === "number";
 
-/** #RRGGBB to the first colour variable holding it, from each variable's default-mode value. */
+/**
+ * A colour key (`colorKey`, its alpha included) to the first colour variable holding it, from
+ * each variable's default-mode value.
+ */
 export function colorVariableMap(
   variables: { name: string; defaultValue: unknown }[]
 ): Map<string, string> {
   const map = new Map<string, string>();
   for (const v of variables) {
     if (!isRgb(v.defaultValue)) continue;
-    const hex = toHex(v.defaultValue);
-    if (!map.has(hex)) map.set(hex, v.name);
+    const a = (v.defaultValue as { a?: unknown }).a;
+    const key = colorKey(v.defaultValue, typeof a === "number" ? a : 1);
+    if (!map.has(key)) map.set(key, v.name);
   }
   return map;
 }
 
-/** #RRGGBB to the first local paint style whose only paint is that solid colour. */
+/**
+ * A colour key (`colorKey`: RGB and the alpha it paints with) to the first local paint style
+ * whose only paint is that solid colour.
+ */
 export function styleColorMap(
   styles: { name: string; paints: readonly unknown[] }[]
 ): Map<string, string> {
@@ -471,8 +503,8 @@ export function styleColorMap(
     if (paints.length !== 1) continue;
     const [paint] = paints;
     if (paint.type !== "SOLID" || !isRgb(paint.color)) continue;
-    const hex = toHex(paint.color);
-    if (!map.has(hex)) map.set(hex, style.name);
+    const key = colorKey(paint.color, paintAlpha(paint));
+    if (!map.has(key)) map.set(key, style.name);
   }
   return map;
 }
@@ -709,7 +741,9 @@ export async function walkSnapshot(
       node.fills = fills
         .filter((p) => p.type === "SOLID" && isRgb(p.color))
         .filter((p) => !(p.boundVariables as { color?: unknown } | undefined)?.color)
-        .map((p) => toHex(p.color as { r: number; g: number; b: number }));
+        .map((p) => colorKey(p.color as { r: number; g: number; b: number }, paintAlpha(p)));
+      // A paint style replaces the whole stack, so the rule needs to know how many there are.
+      node.fillStack = fills.length;
     }
 
     for (const child of source.children ?? []) {
