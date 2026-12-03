@@ -314,6 +314,64 @@ test("sameFileSender pins the answering plugin session, from an answer or an err
 
 // An exact save_screenshots RPC names its file by key from the first export on: a missing
 // key A must never export from the only open file B.
+// Round 6: on /rpc/pinned the leader ran save_screenshots exact by key only, so its first
+// export could reach a replacement session and pin the rest to it. The pinned session now
+// holds from the first export.
+test("a pinned save_screenshots never exports from a replacement session", async () => {
+  const { Leader } = await import("./leader.js");
+  const { WebSocket } = await import("ws");
+  const { Follower } = await import("./follower.js");
+  const leader = new Leader(0);
+  await leader.start();
+  const port = leader.address()!.port;
+  // The key's original session closed; a replacement holds it now.
+  const replacement = await new Promise<InstanceType<typeof WebSocket>>((resolve, reject) => {
+    const socket = new WebSocket(
+      `ws://127.0.0.1:${port}/ws?fileKey=k-a&fileName=A&session=replacement`
+    );
+    socket.once("open", () => resolve(socket));
+    socket.once("error", reject);
+  });
+  let received = 0;
+  replacement.on("message", (raw) => {
+    received += 1;
+    const request = JSON.parse(raw.toString());
+    replacement.send(JSON.stringify({ ...request, data: { exports: [] } }));
+  });
+  try {
+    const resp = await new Follower(`http://127.0.0.1:${port}`).sendWithParams(
+      "save_screenshots",
+      undefined,
+      {
+        items: [
+          { nodeId: "1:1", outputPath: "one.png" },
+          { nodeId: "1:2", outputPath: "two.png" },
+        ],
+      },
+      "k-a",
+      undefined,
+      { exact: true, session: "original" }
+    );
+    expect(received).toBe(0);
+    expect(resp.data).toMatchObject({ failed: 2 });
+    expect(JSON.stringify(resp.data)).toContain("another plugin session");
+
+    // Pinned to the session that holds the key, every export reaches it.
+    await new Follower(`http://127.0.0.1:${port}`).sendWithParams(
+      "save_screenshots",
+      undefined,
+      { items: [{ nodeId: "1:1", outputPath: "one.png" }] },
+      "k-a",
+      undefined,
+      { exact: true, session: "replacement" }
+    );
+    expect(received).toBe(1);
+  } finally {
+    replacement.terminate();
+    leader.stop();
+  }
+});
+
 test("an exact save_screenshots over /rpc never exports from another file", async () => {
   const { Leader } = await import("./leader.js");
   const { WebSocket } = await import("ws");

@@ -248,7 +248,10 @@ export class Leader {
             fileKey,
             // The exports are written to disk, so a supplied key is exact from the first export
             // (as in the MCP tool), and so is an exact RPC; with neither, the only file is used.
-            rpcReq.exact === true || fileKey !== undefined
+            rpcReq.exact === true || fileKey !== undefined,
+            // On /rpc/pinned the call's session holds from the first export, never a
+            // replacement session that took the key since.
+            pinned ? rpcSession(rpcReq.session) : undefined
           );
           const result = await executeSaveScreenshots(
             sender,
@@ -258,7 +261,15 @@ export class Leader {
             params.clip as boolean | undefined
           );
           const notice = sender.notice;
-          this.sendJSON(res, 200, { data: result, ...(notice ? { notice } : {}) });
+          this.sendJSON(res, 200, {
+            data: result,
+            ...(notice ? { notice } : {}),
+            // A pinned batch answers for the key and session it was held to, which the follower
+            // checks; every export was sent and checked against them.
+            ...(pinned && fileKey !== undefined
+              ? { fileKey, session: rpcSession(rpcReq.session) }
+              : {}),
+          });
           return;
         }
 

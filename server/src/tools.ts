@@ -213,6 +213,8 @@ export const followUpBlocker = (first: {
  * @param fileKey - The key the caller passed, if any.
  * @param firstExact - The caller asked for exact routing (an exact RPC): the first request is
  * exact too, so a missing key is refused rather than forgiven onto another file.
+ * @param firstSession - The caller pinned the call to a plugin session (`/rpc/pinned`): every
+ * request, the first included, is held to `fileKey` and that session.
  */
 export function sameFileSender(
   send: (
@@ -223,11 +225,18 @@ export function sameFileSender(
     options?: SendOptions
   ) => Promise<BridgeResponse>,
   fileKey?: string,
-  firstExact = false
+  firstExact = false,
+  firstSession?: string
 ): ScreenshotSender & { readonly notice: string | undefined } {
   let pinned = fileKey;
   let pinnedSession = "";
   let state: "first" | "pinned" | "unknown" = "first";
+  // Pinned from the start (a request on /rpc/pinned): every request, the first included, goes
+  // exactly to that key and session, and every answer is checked against them.
+  if (firstSession !== undefined && fileKey !== undefined) {
+    pinnedSession = firstSession;
+    state = "pinned";
+  }
   let unknownBecause = "";
   let notice: string | undefined;
   /** Pins the file the first request reached, or stops the rest when it is not fully named. */
