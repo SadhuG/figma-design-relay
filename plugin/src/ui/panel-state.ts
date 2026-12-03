@@ -46,15 +46,45 @@ export interface SocketIdentity {
   keyReason?: "duplicate" | "readonly";
 }
 
-/** The WebSocket URL: the file's identity plus the plugin's version and build. */
+/** A random run of base36 characters. */
+const base36 = (length: number): string => {
+  let out = "";
+  while (out.length < length) out += Math.random().toString(36).slice(2);
+  return out.slice(0, length);
+};
+
+/** One per panel, used when the plugin gives no session id. */
+let fallbackSessionKey: string | undefined;
+
+/**
+ * A session key (`unsaved-<time>-<random>`, the shape 0.12 plugins used) for this run: built from
+ * the session id (`relay-<time>-<random>`), so a reconnect sends the same one.
+ */
+function sessionKeyFor(session: string | undefined): string {
+  if (session?.startsWith("relay-")) return `unsaved-${session.slice("relay-".length)}`;
+  fallbackSessionKey ??= `unsaved-${Date.now().toString(36)}-${base36(8)}`;
+  return fallbackSessionKey;
+}
+
+/**
+ * The WebSocket URL: the file's identity plus the plugin's version and build.
+ *
+ * A `relay-…` key (stored in the document, or a second window's) goes in `relayKey`, which only a
+ * leader from 0.13.0 on reads, and it then files the plugin under that key with its duplicate-key
+ * checks. `fileKey` carries a session key instead, so a 0.12 leader, which routes by `fileKey`
+ * alone and would let two copies holding one stored key displace each other, never sees the
+ * stored key at all.
+ */
 export function relaySocketUrl(base: string, identity: SocketIdentity): string {
+  const relayKey = identity.fileKey.startsWith("relay-") ? identity.fileKey : undefined;
   const query = new URLSearchParams({
-    fileKey: identity.fileKey,
+    fileKey: relayKey ? sessionKeyFor(identity.session) : identity.fileKey,
     fileName: identity.fileName,
     editorType: identity.editorType ?? "",
     relayStatus: "1",
     build: identity.build,
   });
+  if (relayKey) query.set("relayKey", relayKey);
   if (identity.session) query.set("session", identity.session);
   if (identity.durable !== undefined) query.set("durable", identity.durable ? "1" : "0");
   if (identity.durable === false && identity.keyReason) {

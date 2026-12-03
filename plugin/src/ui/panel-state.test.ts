@@ -200,6 +200,58 @@ describe("relaySocketUrl", () => {
     expect(new URL(relaySocketUrl("ws://x/ws", base)).searchParams.has("session")).toBe(false);
   });
 
+  // A 0.12 leader routes by fileKey alone and cannot tell two copies holding one stored key
+  // apart, so a relay- key goes in relayKey, which only a current leader reads; fileKey is a
+  // session key, as 0.12 plugins sent.
+  test("a relay- key rides in relayKey; a leader reading only fileKey gets a session key", () => {
+    const session = "relay-mabc1234-k9x2p7q1";
+    for (const [fileKey, durable] of [
+      ["relay-lz0a1b2c-abcd1234", true],
+      ["relay-lz0a1b2c-abcd1234-wq7r2", false],
+    ] as const) {
+      const url = new URL(
+        relaySocketUrl("ws://x/ws", {
+          fileKey,
+          fileName: "F",
+          pluginVersion: "",
+          build: "stable",
+          session,
+          durable,
+        })
+      );
+      expect(url.searchParams.get("relayKey")).toBe(fileKey);
+      // What an older leader reads: a session key, never the stored one.
+      expect(url.searchParams.get("fileKey")).toBe("unsaved-mabc1234-k9x2p7q1");
+      expect(url.toString()).not.toContain("fileKey=relay-");
+    }
+  });
+
+  test("a relay- key with no session still never goes in fileKey", () => {
+    const url = new URL(
+      relaySocketUrl("ws://x/ws", {
+        fileKey: "relay-lz0a1b2c-abcd1234",
+        fileName: "F",
+        pluginVersion: "",
+        build: "stable",
+      })
+    );
+    expect(url.searchParams.get("fileKey")).toMatch(/^unsaved-[0-9a-z]{8,9}-[0-9a-z]{1,8}$/);
+    expect(url.searchParams.get("relayKey")).toBe("relay-lz0a1b2c-abcd1234");
+  });
+
+  test("a Figma file key is sent as it is, with no relayKey", () => {
+    const url = new URL(
+      relaySocketUrl("ws://x/ws", {
+        fileKey: "AbC123",
+        fileName: "F",
+        pluginVersion: "",
+        build: "stable",
+      })
+    );
+    expect(url.searchParams.get("fileKey")).toBe("AbC123");
+    expect(url.searchParams.has("relayKey")).toBe(false);
+  });
+
   test("carries file identity, editor, version and build", () => {
     const url = new URL(
       relaySocketUrl("ws://localhost:1996/ws", {

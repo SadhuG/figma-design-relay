@@ -2071,6 +2071,24 @@ describe("duplicate file keys", () => {
     ]);
   });
 
+  // A current plugin sends its relay- key as relayKey and a session key as fileKey (all a 0.12
+  // leader reads); this leader files it under the relay- key.
+  test("a relayKey is the key the plugin is filed under; fileKey is only for older leaders", async () => {
+    await connectWith(
+      "fileKey=unsaved-mabc1234-k9x2p7q1&relayKey=relay-abc-12345678&fileName=A&session=s1&durable=1"
+    );
+    expect(leader.getBridge().listConnectedFiles()).toEqual([
+      { fileKey: "relay-abc-12345678", fileName: "A", durable: true },
+    ]);
+  });
+
+  test("a relayKey that is not a relay- key is ignored", async () => {
+    await connectWith("fileKey=k-real&relayKey=other&fileName=A&session=s1&durable=1");
+    expect(leader.getBridge().listConnectedFiles()).toEqual([
+      { fileKey: "k-real", fileName: "A", durable: true },
+    ]);
+  });
+
   test("durable=0 is listed as non-durable", async () => {
     await connectWith("fileKey=k&session=s1&durable=0");
     expect(leader.getBridge().listConnectedFiles()).toEqual([

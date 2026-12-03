@@ -353,7 +353,8 @@ export class Bridge {
 
     const url = new URL(request.url, "http://localhost");
     const {
-      fileKey,
+      fileKey: sentKey,
+      relayKey,
       fileName = "Unknown",
       editorType,
       relayStatus,
@@ -363,6 +364,10 @@ export class Bridge {
       pluginVersion,
       build,
     } = Object.fromEntries(url.searchParams);
+    // A plugin from 0.13.0 on sends its relay- key here and a session key as fileKey, which is
+    // all a 0.12 leader reads: such a leader cannot keep two copies with one stored key apart.
+    // This leader can, so it files the plugin under the relay- key.
+    const fileKey = relayKey?.startsWith("relay-") ? relayKey : sentKey;
     const editor = EDITOR_TYPES.find((known) => known === editorType);
 
     if (!fileKey) {
