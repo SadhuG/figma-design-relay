@@ -672,6 +672,60 @@ describe("ImageRunner guards and failures", () => {
     expect(timeline.slice(0, 3)).toEqual(["spawn 0", "exit 0", "spawn 1"]);
   });
 
+  // A helper that outlives the grace must still never overlap the next one: the waiting call is
+  // refused, and the barrier stays until the old process really exits.
+  test("a helper that exits after the grace refuses the waiting call and is still waited for", async () => {
+    const timeline: string[] = [];
+    let n = 0;
+    const spawn = (): HelperLike => {
+      const id = n++;
+      timeline.push(`spawn ${id}`);
+      const emitter = new EventEmitter();
+      let exited = false;
+      const exit = () => {
+        if (exited) return;
+        exited = true;
+        timeline.push(`exit ${id}`);
+        emitter.emit("exit", 0);
+        emitter.emit("disconnect");
+      };
+      return Object.assign(emitter, {
+        pid: 2000 + id,
+        send(msg: { step: string }) {
+          setTimeout(() => {
+            if (id === 0) {
+              emitter.emit("error", new Error("channel closed"));
+              return;
+            }
+            const result =
+              msg.step === "decode"
+                ? { width: 4, height: 4, format: "png", rgba: new Uint8Array(64), hasAlpha: false }
+                : [new Uint8Array(4)];
+            emitter.emit("message", { result });
+            exit();
+          }, 0);
+          return true;
+        },
+        // The first helper takes 200 ms to end once killed, past the 50 ms grace.
+        kill() {
+          setTimeout(exit, id === 0 ? 200 : 0);
+          return true;
+        },
+      }) as unknown as HelperLike;
+    };
+    const runner = new ImageRunner({ spawn, exitGraceMs: 50, timeoutMs: 5_000 });
+    await expect(runner.run(new Uint8Array(8), { kind: "transform" })).rejects.toThrow(
+      /channel closed/
+    );
+    await expect(runner.run(new Uint8Array(8), { kind: "transform" })).rejects.toThrow(
+      /previous image helper has not exited/
+    );
+    expect(timeline).toEqual(["spawn 0"]);
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    await runner.run(new Uint8Array(8), { kind: "transform" });
+    expect(timeline.slice(0, 3)).toEqual(["spawn 0", "exit 0", "spawn 1"]);
+  });
+
   test("an error event rejects with the start error", async () => {
     const emitter = new EventEmitter();
     const helper = Object.assign(emitter, {

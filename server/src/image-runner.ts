@@ -67,7 +67,10 @@ export interface HelperLike {
   kill(): unknown;
 }
 
-/** The longest the runner waits for a finished or killed helper to exit before forking another. */
+/**
+ * The longest a step waits for a finished or killed helper to exit; past it the step fails, and
+ * no helper is forked until that process has exited.
+ */
 export const HELPER_EXIT_GRACE_MS = 5_000;
 
 const HELPER_STOPPED =
@@ -104,14 +107,24 @@ export class ImageRunner {
   private tail: Promise<unknown> = Promise.resolve();
   private abortCurrent: ((error: Error) => void) | undefined;
   private readonly maxJobs: number;
+  private readonly exitGraceMs: number;
   private held = 0;
   /** Settles when the last forked helper's process has exited. */
   private lastExit: Promise<void> = Promise.resolve();
 
-  constructor(opts: { spawn?: () => HelperLike; timeoutMs?: number; maxJobs?: number } = {}) {
+  constructor(
+    opts: {
+      spawn?: () => HelperLike;
+      timeoutMs?: number;
+      maxJobs?: number;
+      /** How long a step waits for the previous helper to exit; short only in tests. */
+      exitGraceMs?: number;
+    } = {}
+  ) {
     this.spawn = opts.spawn ?? realSpawn;
     this.timeoutMs = opts.timeoutMs ?? IMAGE_TASK_TIMEOUT_MS;
     this.maxJobs = opts.maxJobs ?? MAX_IMAGE_JOBS;
+    this.exitGraceMs = opts.exitGraceMs ?? HELPER_EXIT_GRACE_MS;
   }
 
   /**
@@ -297,17 +310,24 @@ export class ImageRunner {
   }
 
   /**
-   * Waits for the last helper's process to exit, within the call's time limit and at most
-   * `HELPER_EXIT_GRACE_MS`: a process that never reports its exit must not stop all image work.
+   * Waits for the last helper's process to exit, within the call's time limit and at most the
+   * exit grace (`HELPER_EXIT_GRACE_MS`). Past the grace this call fails rather than fork beside a
+   * process that may still live; the barrier stays, so each later call waits for it again.
    */
   private async previousExited(deadline: number, timeoutError: () => Error): Promise<void> {
-    const wait = Math.min(deadline - Date.now(), HELPER_EXIT_GRACE_MS);
-    if (wait <= 0) return;
+    const wait = Math.min(deadline - Date.now(), this.exitGraceMs);
+    if (wait <= 0) throw timeoutError();
     let timer: ReturnType<typeof setTimeout> | undefined;
     const late = new Promise<"late">((done) => (timer = setTimeout(() => done("late"), wait)));
     const outcome = await Promise.race([this.lastExit.then(() => "exited" as const), late]);
     clearTimeout(timer);
-    if (outcome === "late" && deadline - Date.now() <= 0) throw timeoutError();
+    if (outcome === "exited") return;
+    if (deadline - Date.now() <= 0) throw timeoutError();
+    // Never fork while the old process may live: this call fails, and the barrier (lastExit)
+    // stays until that process really exits, so later calls wait for it too.
+    throw new Error(
+      `The previous image helper has not exited after ${Math.max(1, Math.round(this.exitGraceMs / 1000))} seconds, so this image was not started: two would hold their memory at once. Try again in a moment; if this keeps happening, restart the relay.`
+    );
   }
 
   /**
