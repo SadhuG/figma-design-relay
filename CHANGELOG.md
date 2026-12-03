@@ -80,8 +80,9 @@ daily friction.
   was too large to shrink. A very tall frame's tiles are planned within 32,767 px.
 - `check_layout` on a selected frame reports what a clipping frame above the selection cuts,
   and no longer calls a selected spacer in an auto-layout frame empty. It measures layers in a
-  rotated clipping frame's own coordinates, as polygons, and a line crossing any clipping
-  frame (a horizontal or vertical one included) reads as partly cut. A colour style or variable is recommended only for a layer whose whole fill is
+  rotated clipping frame's own coordinates, as polygons. A line, at any angle, is measured along
+  its own segment: crossing a clipping frame reads as partly cut, passing beside one (even
+  within its bounding box) as entirely outside. A colour style or variable is recommended only for a layer whose whole fill is
   one visible, fully opaque, normally blended, unbound solid paint: a style made of exactly one
   such paint of the same colour, or a variable that resolves to exactly that colour, fully
   opaque, for the layer in its own mode. Any other fill is reported as hard-coded with no
