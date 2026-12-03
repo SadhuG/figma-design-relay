@@ -389,10 +389,16 @@ function measureAgainst(
   frame?: LocalFrame
 ): { cut: number; gone: boolean } {
   if (!clip.local) {
-    return {
-      cut: overflowOf(clip.box, box),
-      gone: intersectionArea(clip.box, box) === 0,
-    };
+    // A horizontal or vertical line's box has no area: it meets the clip along its segment.
+    const gone =
+      area(box) > 0
+        ? intersectionArea(clip.box, box) === 0
+        : clipSegment(
+            { x: box.x, y: box.y },
+            { x: box.x + box.w, y: box.y + box.h },
+            cornersOf(clip.box)
+          ) === null;
+    return { cut: overflowOf(clip.box, box), gone };
   }
   const { clipPoly, layerPoly } = inClipSpace(
     clip as ClipFrame & { local: NonNullable<ClipFrame["local"]> },
@@ -702,7 +708,9 @@ export function checkLayout(root: CheckNode, opts: CheckOptions = {}): CheckResu
     for (const child of node.children) {
       const childClipFrames = clipsFor(child);
       if (childClipFrames.length === 0) continue;
-      if (!child.visible || child.boxless || area(child.box) === 0) continue;
+      // A horizontal or vertical line has a zero-height or zero-width box but still a length;
+      // only a point (or a box with no size at all) has nothing to cut.
+      if (!child.visible || child.boxless || (child.box.w <= 0 && child.box.h <= 0)) continue;
       // Measured in each clip's own space: a rotated clip is smaller than its axis-aligned box,
       // and a layer's footprint there is a polygon, not a box.
       const cutting = childClipFrames.filter(

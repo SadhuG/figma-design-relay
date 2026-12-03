@@ -612,6 +612,80 @@ describe("outside-clip under a rotated clipping frame", () => {
     expect(finding?.message).not.toContain("entirely outside");
   });
 
+  // Round 12: a horizontal or vertical line has a zero-width or zero-height box, and still meets
+  // the clip along its length.
+  const hLine = (id: string, x: number, y: number, length: number) =>
+    source(id, {
+      type: "LINE",
+      width: length,
+      height: 0,
+      absoluteTransform: [
+        [1, 0, x],
+        [0, 1, y],
+      ],
+      absoluteBoundingBox: { x, y, width: length, height: 0 },
+    });
+  // A vertical line is a line turned 90°: its own width runs down the page.
+  const vLine = (id: string, x: number, y: number, length: number) =>
+    source(id, {
+      type: "LINE",
+      width: length,
+      height: 0,
+      absoluteTransform: [
+        [0, -1, x],
+        [1, 0, y],
+      ],
+      absoluteBoundingBox: { x, y, width: 0, height: length },
+    });
+  const plainClip = (children: SourceNode[]) =>
+    source("clip", {
+      type: "FRAME",
+      clipsContent: true,
+      layoutMode: "NONE",
+      width: 100,
+      height: 100,
+      absoluteTransform: [
+        [1, 0, 0],
+        [0, 1, 0],
+      ],
+      absoluteBoundingBox: { x: 0, y: 0, width: 100, height: 100 },
+      children,
+    });
+  const outsideClip = async (frame: SourceNode, id: string) =>
+    (await runLayoutCheck([frame], { fonts })).findings.find(
+      (f) => f.nodeId === id && f.kind === "outside-clip"
+    )?.message;
+
+  test("horizontal and vertical lines crossing the rotated clip read as partly cut", async () => {
+    // Through the diamond's middle, starting 20 px left of / above its corner.
+    for (const line of [hLine("h", -20, 70.71, 120), vLine("v", 70.71, -20, 120)]) {
+      const message = await outsideClip(rotatedFrame([line]), line.id);
+      expect(message).toContain("cut off");
+      expect(message).not.toContain("entirely outside");
+    }
+  });
+
+  test("horizontal and vertical lines crossing an unrotated clip read as partly cut", async () => {
+    for (const line of [hLine("h", 50, 50, 100), vLine("v", 50, 50, 100)]) {
+      const message = await outsideClip(plainClip([line]), line.id);
+      expect(message).toContain("50 px of the layer is cut off");
+    }
+  });
+
+  test("a horizontal line beyond either clip reads as entirely outside", async () => {
+    expect(await outsideClip(rotatedFrame([hLine("h", -50, 70.71, 40)]), "h")).toContain(
+      "entirely outside"
+    );
+    expect(await outsideClip(plainClip([hLine("h", 120, 50, 40)]), "h")).toContain(
+      "entirely outside"
+    );
+  });
+
+  test("a line inside the clip is not reported", async () => {
+    expect(await outsideClip(plainClip([hLine("h", 10, 50, 80)]), "h")).toBeUndefined();
+    expect(await outsideClip(rotatedFrame([vLine("v", 70.71, 30, 80)]), "v")).toBeUndefined();
+  });
+
   // A parent's reported spill explains a child's only where the parent actually is: its
   // footprint in the clip's space is a diamond, not its bounding box.
   test("a child's spill outside the parent's actual footprint is still reported", async () => {
