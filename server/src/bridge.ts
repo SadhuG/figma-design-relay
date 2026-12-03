@@ -5,6 +5,7 @@ import {
   BLANK_FILE_KEY,
   EDITOR_TYPES,
   isBlankFileKey,
+  isReservedRelayKey,
   isWindowKey,
   publicToolName,
   RUN_SCRIPT_FONTS,
@@ -948,7 +949,7 @@ export function matchFile(
   if (exact) return { file: exact, by: "key" };
   // A durable relay key names one document, and a second window's key one window of it: never
   // route either to some other open file, not even for a read.
-  if (/^relay-/.test(requested.trim()) || isWindowKey(requested.trim())) {
+  if (isReservedRelayKey(requested.trim())) {
     const list = files.length
       ? files.map((f) => `${f.fileName} (${f.fileKey})`).join(", ")
       : "none";

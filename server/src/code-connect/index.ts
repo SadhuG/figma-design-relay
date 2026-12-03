@@ -3,7 +3,7 @@ import path from "node:path";
 import { discoverCodeConnectFiles } from "./discover.js";
 import type { SerializedNode } from "../codegen/tokens.js";
 import { matchFile, matchFileName } from "../bridge.js";
-import { isRelayMadeKey } from "../types.js";
+import { isRelayMadeKey, isReservedRelayKey } from "../types.js";
 import type { ConnectedFile, MatchedBy } from "../types.js";
 import { parseCodeConnect, type Mapping } from "./parse.js";
 
@@ -312,6 +312,9 @@ export const codeConnectFilter = (
   if (departed.has(trimmed)) {
     return realKey(trimmed, index) ? { key: trimmed } : { goneSession: trimmed };
   }
+  // A reserved relay key (`relay-…`, `…-w…`) is never a name, as in the bridge: once its
+  // departure record has expired, another file may be displayed under exactly that text.
+  if (isReservedRelayKey(trimmed)) return { unknownSession: trimmed };
   // The bridge's own name precedence (matchFileName), so a read and a mapping lookup agree on
   // which file a name means; two files that tie match nothing.
   const named = matchFileName(files, explicit);

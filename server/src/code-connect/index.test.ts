@@ -535,10 +535,25 @@ describe("codeConnectFilter", () => {
     });
   });
 
-  test("an open file displayed exactly as the padded text still wins by name", () => {
-    const padded = " relay-mhx2k3-ab12cd34 ";
-    const odd = { fileKey: "OooooooooooooooooooooO", fileName: padded };
+  // Round 9: a relay key whose departure record expired was read as another open file's
+  // display name, and scoped to that file's mappings, while the bridge refuses it. Like the
+  // bridge, a reserved relay key (`relay-…`, `…-w…`) is never taken as a name, padded or not.
+  test("an expired relay- or -w key is never read as another file's display name", () => {
     const b = { fileKey: "BbbbbbbbbbbbbbbbbbbbbB", fileName: "B" };
+    for (const key of ["relay-mhx2k3-ab12cd34", "AbCdEfGhIjKlMnOpQrStUv-wq7z0"]) {
+      for (const text of [key, ` ${key} `]) {
+        const impostor = { fileKey: "OooooooooooooooooooooO", fileName: text };
+        expect(codeConnectFilter(text, [impostor, b], undefined, new Set())).toEqual({
+          unknownSession: key,
+        });
+      }
+    }
+  });
+
+  test("an exact displayed name that is not a reserved key still wins by name", () => {
+    const padded = " Brand Kit ";
+    const odd = { fileKey: "OooooooooooooooooooooO", fileName: padded };
+    const b = { fileKey: "BbbbbbbbbbbbbbbbbbbbbB", fileName: "Brand Kit" };
     expect(codeConnectFilter(padded, [odd, b], undefined, new Set())).toEqual({
       key: odd.fileKey,
     });

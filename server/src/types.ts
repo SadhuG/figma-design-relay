@@ -75,6 +75,15 @@ export const WINDOW_KEY_PATTERN =
 export const isWindowKey = (key: string): boolean => WINDOW_KEY_PATTERN.test(key);
 
 /**
+ * Whether a key is reserved to name one relay document or window: a `relay-…` key or a second
+ * window's `…-w…` key. Never forgiven onto another file and never read as a file's name, even
+ * when an open file is displayed under exactly that text (the bridge's `matchFile` and Code
+ * Connect's filter both check this before any name match). An `unsaved-` session key is not
+ * reserved this way: an open file may be named like one.
+ */
+export const isReservedRelayKey = (key: string): boolean => /^relay-/.test(key) || isWindowKey(key);
+
+/**
  * Whether a key is one the relay made rather than a Figma file key: an `unsaved-` session key,
  * a stored `relay-…` id (durable or view-only), or a second window's `…-w…` key. None names a
  * figma.com file, so none is ever a Code Connect mapping key or forgiven onto another file.
