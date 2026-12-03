@@ -48,14 +48,12 @@ export interface CheckNode {
   /** Fonts a text layer uses, as `fontKey` strings (family|style). */
   fontNames?: string[];
   /**
-   * Visible solid fills not bound to a variable, as colour keys (`#RRGGBB`, or `#RRGGBB at N%`
-   * when translucent). Only read in a deep check.
+   * The layer's whole fill stack, in order, hidden paints included, as the colour rule compares
+   * it. Only read in a deep check.
    */
-  fills?: string[];
-  /** How many visible fills the layer has, of any kind; absent means `fills.length`. */
-  fillStack?: number;
-  /** The layer's fills come from a style or variable. */
-  boundFill?: boolean;
+  paints?: PaintInfo[];
+  /** A paint style is applied to the layer's fills: the colour rule leaves the layer alone. */
+  fillStyled?: boolean;
   /** It has a visible fill or stroke. */
   painted?: boolean;
   /** Visible effects or strokes widen the render bounds, so text overflow cannot be judged. */
@@ -85,10 +83,42 @@ export interface CheckOptions {
   missingFonts?: Set<string>;
   /** Share of the smaller layer's area two siblings must overlap by to be flagged. */
   overlapThreshold?: number;
-  /** #RRGGBB to the name of a local colour variable that holds it. */
-  colorVariables?: Map<string, string>;
-  /** #RRGGBB to the name of a local paint style whose solid colour it is. */
-  styleColors?: Map<string, string>;
+  /** The local paint styles, each with its whole paint stack (`paintStyleEntries`). */
+  paintStyles?: PaintStyleEntry[];
+}
+
+/** One paint as the colour rule compares it. */
+export interface PaintInfo {
+  /** `SOLID`, `GRADIENT_LINEAR`, `IMAGE`, … */
+  type: string;
+  visible: boolean;
+  /** A solid paint's RGB, 0-1 per channel. */
+  color?: { r: number; g: number; b: number };
+  /** The opacity it paints with: the paint's opacity times its colour's alpha. */
+  opacity: number;
+  blendMode: string;
+  /** Its colour is bound to a variable. */
+  bound: boolean;
+  /** A colour variable that resolves, for this very layer, to exactly this paint. */
+  variable?: string;
+  /** Some colour variable has this RGB in a mode, but it is not provably this paint here. */
+  near?: boolean;
+}
+
+/** A local paint style and its whole paint stack, hidden paints included. */
+export interface PaintStyleEntry {
+  name: string;
+  paints: PaintInfo[];
+}
+
+/**
+ * A local colour variable: every mode's value (to find candidates) and, when the API has it,
+ * `resolveForConsumer`, which gives the value for one layer in that layer's own mode.
+ */
+export interface VariableCandidate {
+  name: string;
+  values: unknown[];
+  resolveForConsumer?: (node: unknown) => { value: unknown };
 }
 
 export interface CheckResult {
@@ -432,20 +462,36 @@ export function checkLayout(root: CheckNode, opts: CheckOptions = {}): CheckResu
       }
     }
 
-    if (opts.deep && !inInstance && node.fills && node.fills.length > 0 && !node.boundFill) {
-      // Only a fill that a local variable or style already holds, at the same opacity, is a
-      // fix worth making. A variable binds one paint; a style replaces the whole fill stack, so
-      // it is offered only when that stack is this one paint.
-      const list = [...new Set(node.fills)];
-      const wholeStack = (node.fillStack ?? node.fills.length) === 1;
-      for (const hex of list) {
-        const variable = opts.colorVariables?.get(hex);
-        const style = wholeStack ? opts.styleColors?.get(hex) : undefined;
-        if (!variable && !style) continue;
-        const fix = variable
-          ? `The variable "${variable}" has the same value; bind it.`
-          : `The paint style "${style}" has the same value; apply it.`;
-        add(node, "hardcoded-color", `Fill ${hex} is hard-coded. ${fix}`);
+    if (opts.deep && !inInstance && node.paints && !node.fillStyled) {
+      // Conservative: a style or variable is recommended only when provably identical. A style
+      // replaces the whole stack, so the whole stack must match it paint for paint; a variable
+      // binds one paint and was resolved for this very layer in the walk. A fill that some
+      // style or variable comes near, unproven, is reported with no recommendation; one nothing
+      // comes near is left alone.
+      const style = opts.paintStyles?.find((entry) => sameStack(node.paints!, entry.paints));
+      const seen = new Set<string>();
+      for (const paint of node.paints) {
+        if (paint.type !== "SOLID" || !paint.visible || paint.bound || !paint.color) continue;
+        const key = colorKey(paint.color, paint.opacity);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const nearStyle = opts.paintStyles?.some((entry) =>
+          entry.paints.some((p) => p.color && sameRgb(p.color, paint.color!))
+        );
+        let fix: string;
+        if (style) {
+          fix = `The paint style "${style.name}" has exactly this layer's fills; apply it.`;
+        } else if (paint.variable) {
+          fix = `The variable "${paint.variable}" resolves to the same paint here; bind it.`;
+        } else if (paint.near || nearStyle) {
+          fix =
+            "A local colour style or variable has a similar colour but not the same paint here, so none is recommended.";
+        } else {
+          continue;
+        }
+        add(node, "hardcoded-color", `Fill ${key} is hard-coded. ${fix}`);
+        // A style answers for the whole stack: one finding says it.
+        if (style) break;
       }
     }
 
@@ -564,50 +610,114 @@ const isRgb = (v: unknown): v is { r: number; g: number; b: number } =>
   typeof (v as { g?: unknown }).g === "number" &&
   typeof (v as { b?: unknown }).b === "number";
 
-/**
- * A colour key (`colorKey`, its alpha included) to the first colour variable holding it, from
- * each variable's default-mode value.
- */
-export function colorVariableMap(
-  variables: { name: string; defaultValue: unknown }[]
-): Map<string, string> {
-  const map = new Map<string, string>();
-  for (const v of variables) {
-    if (!isRgb(v.defaultValue)) continue;
-    const a = (v.defaultValue as { a?: unknown }).a;
-    const key = colorKey(v.defaultValue, typeof a === "number" ? a : 1);
-    if (!map.has(key)) map.set(key, v.name);
+/** Two paints' opacities are the same when within this, compared as numbers, unrounded. */
+const OPACITY_EPSILON = 1 / 512;
+/** RGB channels must match exactly; this only absorbs floating-point noise. */
+const RGB_EPSILON = 1e-6;
+
+const sameRgb = (
+  a: { r: number; g: number; b: number },
+  b: { r: number; g: number; b: number }
+): boolean =>
+  Math.abs(a.r - b.r) <= RGB_EPSILON &&
+  Math.abs(a.g - b.g) <= RGB_EPSILON &&
+  Math.abs(a.b - b.b) <= RGB_EPSILON;
+
+/** A raw Figma paint as the colour rule compares it. */
+export function paintInfoOf(raw: unknown, bound = false): PaintInfo {
+  const paint = (typeof raw === "object" && raw !== null ? raw : {}) as Record<string, unknown>;
+  const info: PaintInfo = {
+    type: typeof paint.type === "string" ? paint.type : "UNKNOWN",
+    visible: paint.visible !== false,
+    opacity: paintAlpha(paint),
+    blendMode: typeof paint.blendMode === "string" ? paint.blendMode : "NORMAL",
+    bound,
+  };
+  if (info.type === "SOLID" && isRgb(paint.color)) {
+    info.color = { r: paint.color.r, g: paint.color.g, b: paint.color.b };
   }
-  return map;
+  return info;
 }
 
 /**
- * A colour key (`colorKey`: RGB and the alpha it paints with) to the first local paint style
- * whose only paint is that solid colour.
+ * Whether two paints are provably the same: both solid and visible, exact RGB, the same
+ * effective opacity (within `OPACITY_EPSILON`, as numbers) and the same blend mode.
  */
-export function styleColorMap(
+const samePaint = (a: PaintInfo, b: PaintInfo): boolean =>
+  a.type === "SOLID" &&
+  b.type === "SOLID" &&
+  a.visible &&
+  b.visible &&
+  !!a.color &&
+  !!b.color &&
+  sameRgb(a.color, b.color) &&
+  Math.abs(a.opacity - b.opacity) <= OPACITY_EPSILON &&
+  a.blendMode === b.blendMode;
+
+/** A style replaces the whole fill stack: the stacks must match paint for paint. */
+const sameStack = (layer: PaintInfo[], style: PaintInfo[]): boolean =>
+  layer.length > 0 &&
+  layer.length === style.length &&
+  layer.every((paint, i) => samePaint(paint, style[i]));
+
+/** The local paint styles with their whole paint stacks, hidden paints included. */
+export function paintStyleEntries(
   styles: { name: string; paints: readonly unknown[] }[]
-): Map<string, string> {
-  const map = new Map<string, string>();
-  for (const style of styles) {
-    const paints = visiblePaints(style.paints);
-    if (paints.length !== 1) continue;
-    const [paint] = paints;
-    if (paint.type !== "SOLID" || !isRgb(paint.color)) continue;
-    const key = colorKey(paint.color, paintAlpha(paint));
-    if (!map.has(key)) map.set(key, style.name);
+): PaintStyleEntry[] {
+  return styles.map((style) => ({
+    name: style.name,
+    paints: [...style.paints].map((paint) => paintInfoOf(paint)),
+  }));
+}
+
+/**
+ * Decides, for one unbound solid paint on `consumer`, which variable (if any) resolves to
+ * exactly that paint there. A candidate has the paint's RGB in some mode; it is proven only by
+ * `resolveForConsumer(consumer)` (the layer's own mode) giving the same RGB, with an alpha equal
+ * to the paint's opacity while the paint itself is fully opaque (so binding changes nothing).
+ * A candidate that cannot be resolved, or resolves otherwise, only marks the paint `near`.
+ */
+function resolveVariableFor(
+  paint: PaintInfo,
+  rawOpacity: number,
+  consumer: unknown,
+  variables: readonly VariableCandidate[]
+): void {
+  const color = paint.color!;
+  const candidates = variables.filter((v) =>
+    v.values.some((value) => isRgb(value) && sameRgb(value, color))
+  );
+  if (candidates.length === 0) return;
+  paint.near = true;
+  if (Math.abs(rawOpacity - 1) > OPACITY_EPSILON) return;
+  for (const candidate of candidates) {
+    let resolved: unknown;
+    try {
+      resolved = candidate.resolveForConsumer?.(consumer)?.value;
+    } catch {
+      continue;
+    }
+    if (!isRgb(resolved) || !sameRgb(resolved, color)) continue;
+    const a = (resolved as { a?: unknown }).a;
+    const alpha = typeof a === "number" ? a : 1;
+    if (Math.abs(alpha - paint.opacity) > OPACITY_EPSILON) continue;
+    paint.variable = candidate.name;
+    return;
   }
-  return map;
+}
+
+/** A local Figma variable as `getLocalVariablesAsync` gives it. */
+interface LocalVariable {
+  name: string;
+  variableCollectionId: string;
+  valuesByMode: Record<string, unknown>;
+  resolveForConsumer?: (node: never) => { value: unknown };
 }
 
 /** The slice of Figma's API the colour sources come from; FigJam has neither. */
 export interface ColourSourceEnv {
   variables?: {
-    getLocalVariablesAsync: (
-      type: "COLOR"
-    ) => Promise<
-      { name: string; variableCollectionId: string; valuesByMode: Record<string, unknown> }[]
-    >;
+    getLocalVariablesAsync: (type: "COLOR") => Promise<LocalVariable[]>;
     getLocalVariableCollectionsAsync: () => Promise<{ id: string; defaultModeId: string }[]>;
   };
   getLocalPaintStylesAsync?: () => Promise<{ name: string; paints: readonly unknown[] }[]>;
@@ -618,29 +728,30 @@ export interface ColourSourceEnv {
  * skipped and named in `notes`, rather than crashing the whole check.
  */
 export async function loadColourSources(env: ColourSourceEnv): Promise<{
-  colorVariables?: Map<string, string>;
-  styleColors?: Map<string, string>;
+  variables?: VariableCandidate[];
+  paintStyles?: PaintStyleEntry[];
   notes: string[];
 }> {
   const notes: string[] = [];
-  let colorVariables: Map<string, string> | undefined;
-  let styleColors: Map<string, string> | undefined;
+  let candidates: VariableCandidate[] | undefined;
+  let paintStyles: PaintStyleEntry[] | undefined;
   const { variables, getLocalPaintStylesAsync } = env;
   if (variables) {
-    const [list, collections] = await Promise.all([
-      variables.getLocalVariablesAsync("COLOR"),
-      variables.getLocalVariableCollectionsAsync(),
-    ]);
-    const defaultMode = new Map(collections.map((c) => [c.id, c.defaultModeId]));
-    colorVariables = colorVariableMap(
-      list.map((v) => ({
-        name: v.name,
-        defaultValue: v.valuesByMode[defaultMode.get(v.variableCollectionId) ?? ""],
-      }))
-    );
+    const list = await variables.getLocalVariablesAsync("COLOR");
+    candidates = list.map((v) => ({
+      name: v.name,
+      // Every mode's value: a layer in another mode resolves to that mode's value.
+      values: Object.values(v.valuesByMode),
+      ...(typeof v.resolveForConsumer === "function"
+        ? {
+            resolveForConsumer: (node: unknown) =>
+              (v.resolveForConsumer as (n: unknown) => { value: unknown })(node),
+          }
+        : {}),
+    }));
   }
   if (getLocalPaintStylesAsync) {
-    styleColors = styleColorMap(await getLocalPaintStylesAsync());
+    paintStyles = paintStyleEntries(await getLocalPaintStylesAsync());
   }
   if (!variables && !getLocalPaintStylesAsync) {
     notes.push(
@@ -655,7 +766,7 @@ export async function loadColourSources(env: ColourSourceEnv): Promise<{
       "Colour styles are not available in this editor, so hard-coded colours were only matched against colour variables."
     );
   }
-  return { colorVariables, styleColors, notes };
+  return { variables: candidates, paintStyles, notes };
 }
 
 /** The slice of a Figma node the walker reads. Real SceneNodes satisfy it. */
@@ -787,6 +898,8 @@ export interface WalkOptions {
   deep: boolean;
   /** Called once per node; a returned promise is awaited, so the host can yield to Figma. */
   tick?: () => Promise<void> | undefined;
+  /** Colour variables, resolved per layer in a deep walk (`resolveVariableFor`). */
+  variables?: readonly VariableCandidate[];
 }
 
 export interface Snapshot {
@@ -841,16 +954,25 @@ export async function walkSnapshot(
     if (maxFontSize !== undefined) node.maxFontSize = maxFontSize;
 
     if (opts.deep) {
-      const styled = typeof source.fillStyleId === "string" && source.fillStyleId !== "";
-      const nodeBound =
-        Array.isArray(source.boundVariables?.fills) && source.boundVariables.fills.length > 0;
-      node.boundFill = styled || nodeBound;
-      node.fills = fills
-        .filter((p) => p.type === "SOLID" && isRgb(p.color))
-        .filter((p) => !(p.boundVariables as { color?: unknown } | undefined)?.color)
-        .map((p) => colorKey(p.color as { r: number; g: number; b: number }, paintAlpha(p)));
-      // A paint style replaces the whole stack, so the rule needs to know how many there are.
-      node.fillStack = fills.length;
+      // An applied paint style guards the whole layer; a variable binding guards one paint.
+      node.fillStyled = typeof source.fillStyleId === "string" && source.fillStyleId !== "";
+      const raw = Array.isArray(source.fills) ? (source.fills as unknown[]) : [];
+      const layerBound = Array.isArray(source.boundVariables?.fills)
+        ? (source.boundVariables.fills as unknown[])
+        : [];
+      node.paints = raw.map((paint, i) => {
+        const own = (paint as { boundVariables?: { color?: unknown } } | null)?.boundVariables;
+        const bound = Boolean(own?.color) || Boolean(layerBound[i]);
+        const info = paintInfoOf(paint, bound);
+        if (info.type === "SOLID" && info.visible && !bound && info.color && opts.variables) {
+          const rawOpacity =
+            typeof (paint as { opacity?: unknown }).opacity === "number"
+              ? (paint as { opacity: number }).opacity
+              : 1;
+          resolveVariableFor(info, rawOpacity, source, opts.variables);
+        }
+        return info;
+      });
     }
 
     for (const child of source.children ?? []) {
@@ -899,8 +1021,10 @@ export interface LayoutCheckOptions {
   limit?: number;
   tick?: () => Promise<void> | undefined;
   fonts: { has: (font: { family: string; style: string }) => Promise<boolean> };
-  colorVariables?: Map<string, string>;
-  styleColors?: Map<string, string>;
+  /** Local colour variables (`loadColourSources`), resolved per layer in a deep check. */
+  variables?: readonly VariableCandidate[];
+  /** Local paint styles with their whole paint stacks (`paintStyleEntries`). */
+  paintStyles?: PaintStyleEntry[];
   /** Notes from setting the check up, shown ahead of the walk's own. */
   notes?: string[];
 }
@@ -927,6 +1051,7 @@ export async function runLayoutCheck(
     limit,
     deep: opts.deep === true,
     tick: opts.tick,
+    variables: opts.variables,
   });
   const notes: string[] = [...(opts.notes ?? [])];
 
@@ -951,8 +1076,7 @@ export async function runLayoutCheck(
     maxFindings: opts.maxFindings,
     deep: opts.deep,
     missingFonts,
-    colorVariables: opts.colorVariables,
-    styleColors: opts.styleColors,
+    paintStyles: opts.paintStyles,
   });
   const { skippedText, ...rest } = result;
   const out: LayoutCheckResult = { ...rest, walkedNodes: snapshot.walkedNodes };

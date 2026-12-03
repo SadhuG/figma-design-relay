@@ -2605,8 +2605,8 @@ const handleRequest = async (request: ServerRequest): Promise<PluginResponse> =>
             deep,
             maxFindings: numberParam(request.params?.maxFindings),
             fonts: fontCatalogue,
-            colorVariables: colours?.colorVariables,
-            styleColors: colours?.styleColors,
+            variables: colours?.variables,
+            paintStyles: colours?.paintStyles,
             notes: colours?.notes,
             // No tick: the walk is bounded and short, and in a background tab every pause waits
             // on a throttled timer (about 30 s), so pausing for progress only slows it.

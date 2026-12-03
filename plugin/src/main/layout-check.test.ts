@@ -2,14 +2,15 @@ import { describe, expect, test } from "bun:test";
 import {
   MAX_CHECK_NODES,
   checkLayout,
-  colorVariableMap,
   loadColourSources,
-  styleColorMap,
+  paintStyleEntries,
   loadOwningPage,
   runLayoutCheck,
   type Box,
   type CheckNode,
+  type PaintInfo,
   type SourceNode,
+  type VariableCandidate,
 } from "./layout-check";
 
 const box = (x: number, y: number, w: number, h: number) => ({ x, y, w, h });
@@ -301,42 +302,70 @@ describe("checkLayout rules", () => {
   });
 
   describe("hard-coded colour", () => {
-    const root = frame([
-      node({ id: "r", type: "RECTANGLE", fills: ["#FF0000"], box: box(0, 0, 10, 10) }),
-      node({
-        id: "bound",
-        type: "RECTANGLE",
-        fills: ["#FF0000"],
-        boundFill: true,
-        box: box(20, 0, 10, 10),
-      }),
-    ]);
+    const red = { r: 1, g: 0, b: 0 };
+    const solid = (over: Partial<PaintInfo> = {}): PaintInfo => ({
+      type: "SOLID",
+      visible: true,
+      color: red,
+      opacity: 1,
+      blendMode: "NORMAL",
+      bound: false,
+      ...over,
+    });
+    const rect = (id: string, paints: PaintInfo[], over: Partial<CheckNode> = {}) =>
+      node({ id, type: "RECTANGLE", paints, box: box(0, 0, 10, 10), ...over });
 
     test("not flagged without deep", () => {
-      expect(kinds(root, { colorVariables: new Map([["#FF0000", "brand/red"]]) })).toEqual([]);
+      const root = frame([rect("r", [solid({ variable: "brand/red" })])]);
+      expect(kinds(root)).toEqual([]);
     });
 
-    test("not flagged when no variable or style holds the value", () => {
-      expect(kinds(root, { deep: true })).toEqual([]);
-      expect(kinds(root, { deep: true, colorVariables: new Map([["#00FF00", "g"]]) })).toEqual([]);
+    test("not flagged when no variable or style is anywhere near the value", () => {
+      expect(kinds(frame([rect("r", [solid()])]), { deep: true })).toEqual([]);
     });
 
-    test("flagged with the matching variable's name", () => {
-      const { findings } = checkLayout(root, {
+    test("a variable that resolves to exactly this paint here is recommended", () => {
+      const { findings } = checkLayout(frame([rect("r", [solid({ variable: "brand/red" })])]), {
         deep: true,
-        colorVariables: new Map([["#FF0000", "brand/red"]]),
       });
       expect(findings.map((f) => [f.nodeId, f.kind])).toEqual([["r", "hardcoded-color"]]);
       expect(findings[0].message).toContain('variable "brand/red"');
     });
 
-    test("flagged with the matching paint style's name", () => {
-      const { findings } = checkLayout(root, {
+    test("a style whose whole paint stack is identical is recommended", () => {
+      const { findings } = checkLayout(frame([rect("r", [solid()])]), {
         deep: true,
-        styleColors: new Map([["#FF0000", "Red 500"]]),
+        paintStyles: [{ name: "Red 500", paints: [solid()] }],
       });
       expect(findings.map((f) => [f.nodeId, f.kind])).toEqual([["r", "hardcoded-color"]]);
       expect(findings[0].message).toContain('style "Red 500"');
+    });
+
+    test("a near match is reported with no recommendation", () => {
+      const { findings } = checkLayout(frame([rect("r", [solid({ near: true })])]), {
+        deep: true,
+        paintStyles: [{ name: "Red 50%", paints: [solid({ opacity: 0.5 })] }],
+      });
+      expect(findings.map((f) => f.kind)).toEqual(["hardcoded-color"]);
+      expect(findings[0].message).not.toContain('"Red 50%"');
+      expect(findings[0].message).toContain("none is recommended");
+    });
+
+    test("a layer with a paint style applied is left alone", () => {
+      const root = frame([rect("r", [solid({ variable: "brand/red" })], { fillStyled: true })]);
+      expect(kinds(root, { deep: true })).toEqual([]);
+    });
+
+    test("a bound paint is skipped while the layer's other paints are still checked", () => {
+      const root = frame([
+        rect("r", [
+          solid({ bound: true }),
+          solid({ color: { r: 0, g: 1, b: 0 }, variable: "brand/green" }),
+        ]),
+      ]);
+      const { findings } = checkLayout(root, { deep: true });
+      expect(findings).toHaveLength(1);
+      expect(findings[0].message).toContain('variable "brand/green"');
     });
   });
 
@@ -345,7 +374,22 @@ describe("checkLayout rules", () => {
       const inside = [
         node({ id: "zero", type: "RECTANGLE", box: box(0, 0, 0, 10) }),
         node({ id: "empty", type: "FRAME", box: box(0, 0, 10, 10) }),
-        node({ id: "fill", type: "RECTANGLE", fills: ["#FF0000"], box: box(0, 0, 10, 10) }),
+        node({
+          id: "fill",
+          type: "RECTANGLE",
+          paints: [
+            {
+              type: "SOLID",
+              visible: true,
+              color: { r: 1, g: 0, b: 0 },
+              opacity: 1,
+              blendMode: "NORMAL",
+              bound: false,
+              variable: "brand/red",
+            },
+          ],
+          box: box(0, 0, 10, 10),
+        }),
         node({ id: "a", type: "RECTANGLE", box: box(0, 0, 50, 50) }),
         node({ id: "b", type: "RECTANGLE", box: box(25, 0, 50, 50) }),
         node({
@@ -368,7 +412,6 @@ describe("checkLayout rules", () => {
       ]);
       const result = checkLayout(root, {
         deep: true,
-        colorVariables: new Map([["#FF0000", "brand/red"]]),
         missingFonts: new Set(["Gone|Regular"]),
       });
       expect(result.findings.map((f) => [f.nodeId, f.kind])).toEqual([
@@ -456,92 +499,163 @@ describe("outside-clip under a rotated clipping frame", () => {
   });
 });
 
-// Round 9: an opaque green rectangle was told to apply a 10%-opacity green style, because only
-// the RGB was compared. Opacity counts too, and a style (which replaces the whole fill stack) is
-// recommended only for a layer whose fill stack is that one paint.
-describe("hard-coded colour compares opacity and the whole fill stack", () => {
+// Rounds 9-10: style and variable recommendations are conservative. A paint style is offered
+// only when the layer's WHOLE fill stack (hidden paints included) matches the style's paint for
+// paint: solid, visible, exact RGB, effective opacity within 1/512, same blend mode. A variable
+// is offered only when it resolves, for this very layer (its mode included), to exactly this
+// paint. Anything near but unproven is reported with no recommendation.
+describe("conservative colour recommendations", () => {
   const green = { r: 0, g: 1, b: 0 };
+  const red = { r: 1, g: 0, b: 0 };
   const fonts = { has: async () => true };
-  const rect = (fills: unknown[]) =>
+  const rect = (fills: unknown[], over: Partial<SourceNode> = {}) =>
     source("g", {
       type: "RECTANGLE",
       fills,
       absoluteBoundingBox: { x: 0, y: 0, width: 10, height: 10 },
+      ...over,
     });
+  const colour = async (layer: SourceNode, extra: Parameters<typeof runLayoutCheck>[1]) =>
+    (await runLayoutCheck([layer], extra)).findings.filter((f) => f.kind === "hardcoded-color");
+  const styles = (...list: Array<{ name: string; paints: unknown[] }>) => paintStyleEntries(list);
 
-  test("an opaque fill is never matched to a translucent style of the same RGB", async () => {
-    const styleColors = styleColorMap([
-      { name: "Green 10%", paints: [{ type: "SOLID", color: green, opacity: 0.1 }] },
-    ]);
-    const result = await runLayoutCheck([rect([{ type: "SOLID", color: green }])], {
+  test("an identical one-paint style is recommended", async () => {
+    const paintStyles = styles({ name: "Green", paints: [{ type: "SOLID", color: green }] });
+    const [finding] = await colour(rect([{ type: "SOLID", color: green }]), {
       fonts,
       deep: true,
-      styleColors,
+      paintStyles,
     });
-    expect(result.findings.filter((f) => f.kind === "hardcoded-color")).toEqual([]);
+    expect(finding.message).toContain('style "Green"');
   });
 
-  test("a fill matching a style's colour and opacity is flagged, naming the opacity", async () => {
-    const styleColors = styleColorMap([
-      { name: "Green 10%", paints: [{ type: "SOLID", color: green, opacity: 0.1 }] },
-    ]);
-    const result = await runLayoutCheck([rect([{ type: "SOLID", color: green, opacity: 0.1 }])], {
+  test("a 100% fill is not offered a 99.6% style", async () => {
+    const paintStyles = styles({
+      name: "Green 99.6",
+      paints: [{ type: "SOLID", color: green, opacity: 0.996 }],
+    });
+    const [finding] = await colour(rect([{ type: "SOLID", color: green }]), {
       fonts,
       deep: true,
-      styleColors,
+      paintStyles,
     });
-    const [finding] = result.findings.filter((f) => f.kind === "hardcoded-color");
-    expect(finding.message).toContain('"Green 10%"');
-    expect(finding.message).toContain("10%");
+    expect(finding.message).not.toContain("Green 99.6");
+    expect(finding.message).toContain("none is recommended");
   });
 
-  test("a color's own alpha counts like paint opacity", async () => {
-    const colorVariables = colorVariableMap([
-      { name: "green/faint", defaultValue: { ...green, a: 0.1 } },
-    ]);
-    const opaque = await runLayoutCheck([rect([{ type: "SOLID", color: green }])], {
+  test("a NORMAL fill is not offered a MULTIPLY style", async () => {
+    const paintStyles = styles({
+      name: "Green multiply",
+      paints: [{ type: "SOLID", color: green, blendMode: "MULTIPLY" }],
+    });
+    const [finding] = await colour(rect([{ type: "SOLID", color: green }]), {
       fonts,
       deep: true,
-      colorVariables,
+      paintStyles,
     });
-    expect(opaque.findings.filter((f) => f.kind === "hardcoded-color")).toEqual([]);
+    expect(finding.message).not.toContain("Green multiply");
   });
 
-  test("a layer with several fills gets no style recommendation, which would replace them all", async () => {
-    const styleColors = styleColorMap([
-      { name: "Green", paints: [{ type: "SOLID", color: green }] },
-    ]);
-    const stacked = rect([
+  test("a visible paint over a hidden one is not offered a single-paint style", async () => {
+    const paintStyles = styles({ name: "Green", paints: [{ type: "SOLID", color: green }] });
+    const stack = rect([
+      { type: "SOLID", color: { r: 0, g: 0, b: 1 }, visible: false },
       { type: "SOLID", color: green },
-      { type: "SOLID", color: { r: 0, g: 0, b: 1 }, opacity: 0.5 },
     ]);
-    const result = await runLayoutCheck([stacked], { fonts, deep: true, styleColors });
-    expect(result.findings.filter((f) => f.kind === "hardcoded-color")).toEqual([]);
+    const [finding] = await colour(stack, { fonts, deep: true, paintStyles });
+    expect(finding.message).not.toContain('"Green"');
   });
-});
 
-describe("styleColorMap", () => {
-  test("maps a style with one visible solid paint, first style wins", () => {
-    const red = { type: "SOLID", color: { r: 1, g: 0, b: 0 } };
-    const map = styleColorMap([
-      { name: "Red 500", paints: [red] },
-      { name: "Red copy", paints: [red] },
-      { name: "Gradient", paints: [{ type: "GRADIENT_LINEAR" }] },
-      { name: "Two", paints: [red, red] },
-    ]);
-    expect([...map]).toEqual([["#FF0000", "Red 500"]]);
+  test("an opaque fill is not offered a 10% style, and a 10% fill names its opacity", async () => {
+    const paintStyles = styles({
+      name: "Green 10%",
+      paints: [{ type: "SOLID", color: green, opacity: 0.1 }],
+    });
+    const [opaque] = await colour(rect([{ type: "SOLID", color: green }]), {
+      fonts,
+      deep: true,
+      paintStyles,
+    });
+    expect(opaque.message).not.toContain('"Green 10%"');
+    const [faint] = await colour(rect([{ type: "SOLID", color: green, opacity: 0.1 }]), {
+      fonts,
+      deep: true,
+      paintStyles,
+    });
+    expect(faint.message).toContain('style "Green 10%"');
+    expect(faint.message).toContain("at 10%");
   });
-});
 
-describe("colorVariableMap", () => {
-  test("maps default-mode RGB values to variable names, ignoring aliases", () => {
-    const map = colorVariableMap([
-      { name: "brand/red", defaultValue: { r: 1, g: 0, b: 0 } },
-      { name: "alias", defaultValue: { type: "VARIABLE_ALIAS", id: "V:1" } },
-      { name: "brand/red-2", defaultValue: { r: 1, g: 0, b: 0, a: 1 } },
-    ]);
-    expect(map.get("#FF0000")).toBe("brand/red");
-    expect(map.size).toBe(1);
+  // Round 10: a green fill in Dark mode was told to bind a variable whose Dark value is red.
+  test("a variable is offered only when it resolves to this paint for this very layer", async () => {
+    const themed = (resolved: { r: number; g: number; b: number }): VariableCandidate => ({
+      name: "brand/accent",
+      values: [green, red],
+      resolveForConsumer: () => ({ value: resolved }),
+    });
+    const [dark] = await colour(rect([{ type: "SOLID", color: green }]), {
+      fonts,
+      deep: true,
+      variables: [themed(red)],
+    });
+    expect(dark.message).not.toContain("brand/accent");
+    expect(dark.message).toContain("none is recommended");
+    const [light] = await colour(rect([{ type: "SOLID", color: green }]), {
+      fonts,
+      deep: true,
+      variables: [themed(green)],
+    });
+    expect(light.message).toContain('variable "brand/accent"');
+  });
+
+  test("a variable that cannot be resolved for the layer is not offered", async () => {
+    const [finding] = await colour(rect([{ type: "SOLID", color: green }]), {
+      fonts,
+      deep: true,
+      variables: [{ name: "brand/green", values: [green] }],
+    });
+    expect(finding.message).not.toContain("brand/green");
+  });
+
+  test("a variable's alpha must match the paint's opacity", async () => {
+    const [finding] = await colour(rect([{ type: "SOLID", color: green }]), {
+      fonts,
+      deep: true,
+      variables: [
+        {
+          name: "green/faint",
+          values: [{ ...green, a: 0.1 }],
+          resolveForConsumer: () => ({ value: { ...green, a: 0.1 } }),
+        },
+      ],
+    });
+    expect(finding.message).not.toContain("green/faint");
+  });
+
+  // Round 10: one bound paint hid valid suggestions for the layer's other paints.
+  test("one bound paint does not hide another paint's variable", async () => {
+    const stack = rect(
+      [
+        { type: "SOLID", color: red },
+        { type: "SOLID", color: green },
+      ],
+      { boundVariables: { fills: [{ type: "VARIABLE_ALIAS", id: "V:1" }, undefined] } as never }
+    );
+    const findings = await colour(stack, {
+      fonts,
+      deep: true,
+      variables: [
+        { name: "brand/green", values: [green], resolveForConsumer: () => ({ value: green }) },
+      ],
+    });
+    expect(findings).toHaveLength(1);
+    expect(findings[0].message).toContain('variable "brand/green"');
+  });
+
+  test("a layer with a paint style applied is left alone", async () => {
+    const paintStyles = styles({ name: "Green", paints: [{ type: "SOLID", color: green }] });
+    const styled = rect([{ type: "SOLID", color: green }], { fillStyleId: "S:1" });
+    expect(await colour(styled, { fonts, deep: true, paintStyles })).toEqual([]);
   });
 });
 
@@ -804,10 +918,13 @@ describe("runLayoutCheck (walker)", () => {
     const root = source("f", { type: "FRAME", layoutMode: "NONE", children: [rect, bound] });
     const shallow = await runLayoutCheck([root], { fonts });
     expect(shallow.findings).toEqual([]);
+    const blue = { r: 0, g: 0, b: 1 };
     const deep = await runLayoutCheck([root], {
       fonts,
       deep: true,
-      colorVariables: new Map([["#0000FF", "brand/blue"]]),
+      variables: [
+        { name: "brand/blue", values: [blue], resolveForConsumer: () => ({ value: blue }) },
+      ],
     });
     expect(deep.findings.map((f) => [f.nodeId, f.kind])).toEqual([["r", "hardcoded-color"]]);
   });
@@ -930,8 +1047,8 @@ describe("loadColourSources", () => {
       variables: undefined,
       getLocalPaintStylesAsync: async () => styles,
     });
-    expect(out.colorVariables).toBeUndefined();
-    expect(out.styleColors?.size).toBe(1);
+    expect(out.variables).toBeUndefined();
+    expect(out.paintStyles).toHaveLength(1);
     expect(out.notes).toEqual([
       "Colour variables are not available in this editor, so hard-coded colours were only matched against colour styles.",
     ]);
@@ -939,8 +1056,8 @@ describe("loadColourSources", () => {
 
   test("with neither source the colour check is skipped and a note says so", async () => {
     const out = await loadColourSources({});
-    expect(out.colorVariables).toBeUndefined();
-    expect(out.styleColors).toBeUndefined();
+    expect(out.variables).toBeUndefined();
+    expect(out.paintStyles).toBeUndefined();
     expect(out.notes).toHaveLength(1);
     expect(out.notes[0]).toContain("skipped");
   });
@@ -950,14 +1067,39 @@ describe("loadColourSources", () => {
       variables,
       getLocalPaintStylesAsync: async () => styles,
     });
-    expect(out.colorVariables?.size).toBe(1);
-    expect(out.styleColors?.size).toBe(1);
+    expect(out.variables).toHaveLength(1);
+    expect(out.paintStyles).toHaveLength(1);
     expect(out.notes).toEqual([]);
   });
 
   test("with variables but no paint styles it says what was matched", async () => {
     const out = await loadColourSources({ variables });
-    expect(out.colorVariables?.size).toBe(1);
+    expect(out.variables).toHaveLength(1);
     expect(out.notes[0]).toContain("only matched against colour variables");
+  });
+
+  // Every mode's value is a candidate, and the variable resolves itself for each layer.
+  test("each variable carries every mode's value and resolves for the consuming layer", async () => {
+    const consumers: unknown[] = [];
+    const out = await loadColourSources({
+      variables: {
+        getLocalVariablesAsync: async () => [
+          {
+            name: "accent",
+            variableCollectionId: "c",
+            valuesByMode: { light: { r: 0, g: 1, b: 0 }, dark: { r: 1, g: 0, b: 0 } },
+            resolveForConsumer: (node: unknown) => {
+              consumers.push(node);
+              return { value: { r: 1, g: 0, b: 0 } };
+            },
+          },
+        ],
+        getLocalVariableCollectionsAsync: async () => [{ id: "c", defaultModeId: "light" }],
+      },
+    });
+    const [accent] = out.variables!;
+    expect(accent.values).toHaveLength(2);
+    expect(accent.resolveForConsumer?.("layer")).toEqual({ value: { r: 1, g: 0, b: 0 } });
+    expect(consumers).toEqual(["layer"]);
   });
 });
