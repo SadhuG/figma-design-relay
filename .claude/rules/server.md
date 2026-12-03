@@ -97,7 +97,8 @@ Adding a tool? Use the `add-mcp-tool` skill — it is a checklist across both pa
   lookups, Code Connect's filter and answering scope, `pinMismatch` and `unconfirmedAnswer` —
   while a name match keeps the caller's own text (exact displayed name first). A reserved relay
   key (`isReservedRelayKey`: `relay-…` or `…-w…`) is never read as a name, in the bridge's
-  `matchFile` and Code Connect's filter alike, even after its departure record expires.
+  `matchFile`, Code Connect's filter and `search_design_system`'s `files` alike, even after its
+  departure record expires.
   **Only a tool's first request may be
   forgiven.** Every later one goes to the answering key with `{ exact: true }` (`SendOptions`;
   `exact` rides beside the params on `/rpc`, never to the plugin), which refuses before any

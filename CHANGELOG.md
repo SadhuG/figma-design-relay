@@ -80,11 +80,13 @@ daily friction.
   was too large to shrink. A very tall frame's tiles are planned within 32,767 px.
 - `check_layout` on a selected frame reports what a clipping frame above the selection cuts,
   and no longer calls a selected spacer in an auto-layout frame empty. It measures layers in a
-  rotated clipping frame's own coordinates, and recommends a colour variable or paint style
-  only at the fill's own opacity (a style only for a single-fill layer, since it replaces them
-  all).
-- Code Connect never reads a `relay-…` or `…-w…` key as another open file's name, even after
-  the relay has forgotten that key closed.
+  rotated clipping frame's own coordinates, as polygons. A colour style or variable is
+  recommended only when provably identical: a style when the layer's whole fill stack matches
+  it paint for paint (colour, opacity, blend mode, hidden paints included); a variable when it
+  resolves to exactly that paint for the layer, in the layer's own mode. A near match is
+  reported with no recommendation.
+- Code Connect and `search_design_system`'s `files` never read a `relay-…` or `…-w…` key as
+  another open file's name, even after the relay has forgotten that key closed.
 - A follow-up request pinned to a plugin session is never answered by an older relay leader
   that ignores the pin, and every pinned answer is checked before use.
 - Code Connect never forgives an unknown `relay-…` or `…-w…` key onto the only open file, and

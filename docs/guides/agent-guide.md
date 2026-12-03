@@ -185,7 +185,9 @@ Every tip carries a mark:
 - **Confirm edits with `check_layout`, then take a screenshot.** `check_layout` reads the layout
   directly and reports clipped or overflowing text, overlaps, missing fonts and hard-coded
   colours, which is faster than judging a picture. Checking one selected frame still counts the
-  clipping frames above it. Screenshot only for how it looks. _fixed in v0.13.0_
+  clipping frames above it. A hard-coded colour comes with a style or variable to use only when
+  that one is provably the same paint for that layer; otherwise it names none, so check before
+  swapping. Screenshot only for how it looks. _fixed in v0.13.0_
 - **Use `save_screenshots` for files.** It keeps full resolution and writes PNGs inside the
   working directory; read only the file you need. Pass `raw: true` to `get_screenshot` only for
   the old base64 JSON. _fixed in v0.12.0_
