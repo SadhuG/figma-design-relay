@@ -141,6 +141,23 @@ export function reasonParen(reason: unknown): string {
   return text ? ` (${text})` : "";
 }
 
+/**
+ * Loads the codecs for one worker step. A failed load (a missing or broken .wasm file) gets a
+ * message that says what to do, like every other step failure.
+ */
+export async function prepareCodecs(
+  step: string,
+  load: () => Promise<unknown> = loadCodecs
+): Promise<void> {
+  try {
+    await load();
+  } catch (error) {
+    throw new Error(
+      `The image helper could not load its codecs for the ${step} step${reasonParen(error)}. The relay's install may be incomplete: reinstall or update it, then try again.`
+    );
+  }
+}
+
 /** The message for a failed resize step. */
 export function resizeFailure(reason: unknown): Error {
   return new Error(

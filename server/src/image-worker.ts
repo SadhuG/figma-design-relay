@@ -7,7 +7,7 @@ import {
   decodeImage,
   encodeFailure,
   encodePixels,
-  loadCodecs,
+  prepareCodecs,
   reasonText,
   resizeFailure,
   resizePixels,
@@ -33,7 +33,7 @@ export type WorkerRequest =
     };
 
 async function handle(message: WorkerRequest): Promise<unknown> {
-  await loadCodecs();
+  await prepareCodecs(message.step);
   switch (message.step) {
     case "decode":
       return decodeImage(message.bytes);

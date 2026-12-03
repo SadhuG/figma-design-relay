@@ -4,6 +4,7 @@ import {
   encodeFailure,
   encodePixels,
   loadCodecs,
+  prepareCodecs,
   reasonText,
   resizeFailure,
   resizePixels,
@@ -127,6 +128,18 @@ describe("image codecs", () => {
     expect(encodeFailure("png", {}).message).toBe(
       "The image could not be encoded as png. Try a smaller size or another format."
     );
+  });
+
+  // The worker loads the codecs before every step; a failed load must still say what to do.
+  test("a codec load failure names the step and what to do next", async () => {
+    const failing = () => Promise.reject(new Error("ENOENT: squoosh_png_bg.wasm"));
+    await expect(prepareCodecs("decode", failing)).rejects.toThrow(
+      "The image helper could not load its codecs for the decode step (ENOENT: squoosh_png_bg.wasm). The relay's install may be incomplete: reinstall or update it, then try again."
+    );
+    await expect(prepareCodecs("encode", () => Promise.reject({}))).rejects.toThrow(
+      "The image helper could not load its codecs for the encode step. The relay's install may be incomplete: reinstall or update it, then try again."
+    );
+    await expect(prepareCodecs("resize")).resolves.toBeUndefined();
   });
 
   test("a GIF decode is refused with the convert step", async () => {

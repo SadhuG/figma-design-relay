@@ -96,7 +96,7 @@ export function checkResultSize(width: number, height: number): void {
       pixels > MAX_PIXELS ? Math.ceil(pixels / 100_000) / 10 : pixels / 1_000_000
     ).toFixed(1);
     throw new Error(
-      `The result would be ${width}×${height} px (${millions} million pixels). The limit is 16,384 px on a side and 40 million pixels; ask for a smaller size.`
+      `The result would be ${width}×${height} px (${millions} million pixels). The limit is ${MAX_RESULT_SIDE_PX.toLocaleString("en-US")} px on a side and ${MAX_PIXELS / 1_000_000} million pixels; ask for a smaller size.`
     );
   }
 }
@@ -122,6 +122,21 @@ export function cropPixels(
   height: number,
   rect: CropRect
 ): { rgba: Uint8Array; width: number; height: number } {
+  const whole = [rect.x, rect.y, rect.width, rect.height].every(Number.isInteger);
+  if (
+    !whole ||
+    rect.x < 0 ||
+    rect.y < 0 ||
+    rect.width < 1 ||
+    rect.height < 1 ||
+    rect.x + rect.width > width ||
+    rect.y + rect.height > height
+  ) {
+    // Every caller clamps first (clampCrop); this is a bug, not an image to zero-fill.
+    throw new Error(
+      `The crop ${rect.width}×${rect.height} at (${rect.x}, ${rect.y}) is not inside the ${width}×${height} image.`
+    );
+  }
   const out = new Uint8Array(rect.width * rect.height * 4);
   for (let row = 0; row < rect.height; row++) {
     const from = ((rect.y + row) * width + rect.x) * 4;

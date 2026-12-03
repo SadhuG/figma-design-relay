@@ -1,5 +1,13 @@
 import { describe, expect, test } from "bun:test";
-import { checkResultSize, clampCrop, cropPixels, sniffFormat, targetSize } from "./image-math.js";
+import {
+  checkResultSize,
+  clampCrop,
+  cropPixels,
+  MAX_PIXELS,
+  MAX_RESULT_SIDE_PX,
+  sniffFormat,
+  targetSize,
+} from "./image-math.js";
 
 describe("targetSize", () => {
   test("maxSidePx keeps the aspect ratio", () => {
@@ -67,6 +75,17 @@ describe("checkResultSize", () => {
   test("checkResultSize refuses 16385 px on a side", () => {
     expect(() => checkResultSize(16385, 10)).toThrow(/16385×10 px/);
   });
+  test("checkResultSize's message states the limits it checks", () => {
+    const message = (() => {
+      try {
+        checkResultSize(MAX_RESULT_SIDE_PX + 1, 1);
+      } catch (error) {
+        return (error as Error).message;
+      }
+    })();
+    expect(message).toContain(`${MAX_RESULT_SIDE_PX.toLocaleString("en-US")} px on a side`);
+    expect(message).toContain(`${MAX_PIXELS / 1_000_000} million pixels;`);
+  });
   test("checkResultSize refuses 6325×6325 and names both numbers", () => {
     expect(() => checkResultSize(6325, 6325)).toThrow(
       "The result would be 6325×6325 px (40.1 million pixels). The limit is 16,384 px on a side and 40 million pixels; ask for a smaller size."
@@ -83,5 +102,18 @@ describe("cropPixels", () => {
     expect(out.width).toBe(2);
     expect(out.height).toBe(2);
     expect([...out.rgba].filter((_, i) => i % 4 === 0)).toEqual([5, 6, 9, 10]);
+  });
+  // Callers clamp first (clampCrop); an unclamped rectangle is a bug, not a zero-filled image.
+  test("cropPixels refuses a rectangle that is not inside the image", () => {
+    const rgba = new Uint8Array(4 * 3 * 4);
+    for (const rect of [
+      { x: 3, y: 0, width: 2, height: 1 },
+      { x: 0, y: 2, width: 1, height: 2 },
+      { x: -1, y: 0, width: 1, height: 1 },
+      { x: 0.5, y: 0, width: 1, height: 1 },
+    ]) {
+      expect(() => cropPixels(rgba, 4, 3, rect)).toThrow(/not inside the 4×3 image/);
+    }
+    expect(cropPixels(rgba, 4, 3, { x: 0, y: 0, width: 4, height: 3 }).width).toBe(4);
   });
 });
