@@ -96,7 +96,7 @@ export const CAPABILITIES: Record<string, Capability> = {
   delete_nodes: { editors: EDITABLE },
   run_script: { editors: EDITABLE },
   // run_script with fonts to preload: its own type, so an older plugin refuses it unrun.
-  run_script_fonts: { editors: EDITABLE },
+  run_script_fonts: { editors: EDITABLE, tool: "run_script" },
   import_library_asset: designWrite(),
 
   // Motion, design only.

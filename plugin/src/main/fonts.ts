@@ -181,5 +181,14 @@ export const runScriptWithFonts = async (
     };
   }
   const outcome = await deps.run(code);
+  if (!outcome.ok) {
+    // A failed script reaches the agent through its error alone, so the warnings go in it.
+    return {
+      ok: false,
+      error:
+        `${outcome.error}\n${failures.length} font(s) did not load before the script ran (fontsOptional):\n` +
+        lines.map((l) => `- ${l}`).join("\n"),
+    };
+  }
   return { ...outcome, fontWarnings: lines };
 };
