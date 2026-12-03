@@ -319,15 +319,15 @@ describe("loadImageSource", () => {
     expect(reads).toBe(0);
   });
 
-  test("a base64 string over the cap is refused from its length, without decoding", async () => {
-    // Spaces are skipped by base64 decoding, so this decodes to 0 bytes. Only the length
-    // estimate is over the cap: if the refusal came after decoding, the error would be the
-    // unreadable-header one instead.
-    const padded = " ".repeat(Math.ceil(((MAX_IMAGE_INPUT_BYTES + 1) * 4) / 3) + 4);
-    expect(Buffer.from(padded, "base64").length).toBe(0);
-    const error = await loadImageSource({ base64: padded }, deps()).catch((e: Error) => e);
-    expect((error as Error).message).toContain("over the 64 MB limit");
-    expect((error as Error).message).not.toContain("Could not read");
+  // The count follows the decoder: spaces and line breaks carry no data, so a string of them is
+  // not "over the cap" (it decodes to nothing), while real data over the cap is refused.
+  test("a base64 string over the cap is refused, counting only what decodes", async () => {
+    const spaces = " ".repeat(Math.ceil(((MAX_IMAGE_INPUT_BYTES + 1) * 4) / 3) + 4);
+    const blank = await loadImageSource({ base64: spaces }, deps()).catch((e: Error) => e);
+    expect((blank as Error).message).toContain("Could not read");
+    const data = "A".repeat(Math.ceil(((MAX_IMAGE_INPUT_BYTES + 1) * 4) / 3) + 4);
+    const over = await loadImageSource({ base64: data }, deps()).catch((e: Error) => e);
+    expect((over as Error).message).toContain("over the 64 MB limit");
   });
 
   // 64 MiB is not a multiple of 3, so its base64 ends in "==": the padding is not data.
@@ -464,4 +464,20 @@ describe("loadImageHeader", () => {
     const b64 = Buffer.from(png(40_000, 100)).toString("base64");
     await expect(loadImageHeader({ base64: b64 }, deps())).rejects.toThrow(/40000×100 px/);
   });
+});
+
+// Line-wrapped base64 (76 columns, as many encoders write it) decodes to the same bytes: the
+// line breaks and padding are not data.
+test("loadImageHeader counts wrapped base64 as the decoder does", async () => {
+  const bytes = new Uint8Array(68);
+  bytes.set(png(12, 8));
+  const wrapped = (
+    Buffer.from(bytes)
+      .toString("base64")
+      .match(/.{1,76}/g) ?? []
+  ).join("\r\n");
+  expect(wrapped).toContain("\r\n");
+  expect(Buffer.from(wrapped, "base64").length).toBe(68);
+  const head = await loadImageHeader({ base64: ` ${wrapped}\n` }, deps());
+  expect(head).toEqual({ width: 12, height: 8, format: "png", bytes: 68 });
 });

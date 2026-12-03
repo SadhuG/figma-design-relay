@@ -138,10 +138,29 @@ export async function loadImageHeader(
 /** A base64 source without its data URI prefix. */
 const base64Body = (source: string) => source.replace(/^data:[^,]*;base64,/i, "");
 
-/** The bytes a base64 string decodes to; up to two trailing "=" are padding, not data. */
+/**
+ * The bytes a base64 string decodes to, by the decoder's own rules, without decoding it: only
+ * alphabet characters (base64 and base64url) carry data, up to the first "=" padding; line
+ * breaks, spaces and anything else are skipped.
+ */
 function base64Size(encoded: string): number {
-  const padding = encoded.endsWith("==") ? 2 : encoded.endsWith("=") ? 1 : 0;
-  return Math.floor(((encoded.length - padding) * 3) / 4);
+  let data = 0;
+  for (let i = 0; i < encoded.length; i++) {
+    const c = encoded.charCodeAt(i);
+    if (c === 61) break; // "="
+    if (
+      (c >= 65 && c <= 90) || // A-Z
+      (c >= 97 && c <= 122) || // a-z
+      (c >= 48 && c <= 57) || // 0-9
+      c === 43 || // +
+      c === 47 || // /
+      c === 45 || // -
+      c === 95 // _
+    ) {
+      data++;
+    }
+  }
+  return Math.floor((data * 3) / 4);
 }
 
 function checkSourceLimit(width: number, height: number): void {
