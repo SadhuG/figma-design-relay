@@ -134,11 +134,19 @@ Adding a tool? Use the `add-mcp-tool` skill — it is a checklist across both pa
   (`isOverSourceLimit` in `src/image-math.ts`: 32,767 px on a side, 40 million pixels): by the
   image runner's transform and tiles, `fitImage` before it shrinks, `screenshotResult` for every
   format, and `process_image`'s loader.
-- **A transform takes an `ImageRunner.reserve()` place before its source is loaded**, and
-  releases it in a `finally` (`process_image` does). Each queued call holds its whole source in
-  the relay, so the places (`MAX_IMAGE_JOBS`) bound that memory; past them the call is refused
-  as busy. `info` reads only a header and takes none. A step forks its helper only after the
-  previous helper's process exits (`HELPER_EXIT_GRACE_MS` at most).
+- **Every image-helper call takes an `ImageRunner.reserve()` place before it loads or receives
+  its input**, and releases it in a `finally`: `process_image` before loading the source,
+  `get_screenshot` before asking the plugin, `get_design_context` before its screenshot. Each
+  queued call holds its whole image in the relay, so the places (`MAX_IMAGE_JOBS`) bound that
+  memory; past them the call is refused as busy. A new runner path must do the same.
+  `process_image` info reads a path or base64 header only (`loadImageHeader`, 256 KB) and takes
+  no place. A step forks its helper only after the previous helper's process exits; only a
+  helper with no pid (it never started) ends that wait early (`HELPER_EXIT_GRACE_MS` at most).
+- **The "relaunch the plugin" advice follows the plugin's error `code`.** A plugin from 0.13.0
+  on marks its dispatcher's refusal `unknown-request-type` and every other error `tool-error`.
+  A reply with no code is from an older plugin, and its refusal text counts only for a type in
+  `TYPES_OLDER_PLUGINS_LACK`; add a new request type there when an older plugin cannot know it.
+  A duplicate-key probe that is answered waits `REKEY_SETTLE_MS` for a close before re-keying.
 - **Every PNG the image runner encodes keeps the source PNG's colour chunks**
   (`withColourChunks(out, readColourChunks(source))` from `src/png-colour.ts`): the codecs write
   none, so dropping them reads a Display P3 export as sRGB. A new encode path must do the same.

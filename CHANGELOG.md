@@ -102,18 +102,23 @@ daily friction.
 - A `run_script` that names `fonts` is refused by an older plugin before it runs, instead of
   running without its fonts; a pinned `save_screenshots` keeps its plugin session from the first
   export; Code Connect reads a padded key trimmed, as the relay routes it.
-- `process_image` takes one of three places in line before it loads a source, so a burst of
-  large images cannot hold them all in relay memory: a fourth is refused as busy, to retry in a
-  moment. Measuring (`info: true`) takes no place. Each image helper starts only after the last
-  one has exited, so two never hold their memory at once.
+- Image work takes one of three places in line before it holds an image, so a burst cannot fill
+  relay memory: `process_image` before it loads a source, `get_screenshot` before it asks the
+  plugin, and `get_design_context` before its screenshot. A fourth is refused as busy, to retry
+  in a moment (`get_design_context` leaves the screenshot out and still returns the tree).
+  Measuring (`info: true`) a file or base64 image reads only its first 256 KB and takes no
+  place. Each image helper starts only after the last one has exited, so two never hold their
+  memory at once.
 - A base64 source of exactly 64 MB is accepted (its `=` padding no longer counts), a PNG with a
   zero width or height is refused as unreadable, and an image helper whose codecs fail to load
   says the install may be incomplete.
 - When screenshots fall back to files, a tiled screenshot's preview names its tile and layer
   ("Tile 1 of 5 of 1:9 …") instead of calling it the first image.
-- A relaunched file keeps its key when the copy it replaces is already closing; closing the
-  relay also closes a plugin still waiting on that check; the "relaunch the plugin" advice is
-  added only when the plugin refuses the request type itself; `/rpc/pinned` refuses `list_files`.
+- A relaunched file keeps its key when the copy it replaces is closing, even when that copy
+  answers the relay's check a moment before it goes; closing the relay also closes a plugin
+  still waiting on that check; the "relaunch the plugin" advice is added only when the plugin
+  itself refuses the request type (the plugin now marks that refusal), never to a script's own
+  error; `/rpc/pinned` refuses `list_files`.
 - `run_script` refused in the wrong editor names `run_script`, and with `fontsOptional` a script
   that fails keeps the fonts that did not load in its error.
 - `check_layout` keeps the first overlaps in layer order when it caps findings; measures a
