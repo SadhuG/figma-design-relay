@@ -19,6 +19,7 @@ import {
   type OutFormat,
 } from "./image-math.js";
 import { readImageSize } from "./image-size.js";
+import { readColourChunks, withColourChunks } from "./png-colour.js";
 import type { DecodedImage } from "./image-codecs.js";
 import type { WorkerRequest } from "./image-worker.js";
 
@@ -182,10 +183,12 @@ export class ImageRunner {
       width = target.width;
       height = target.height;
     }
-    const [out] = await this.step<Uint8Array[]>(
+    const [encoded] = await this.step<Uint8Array[]>(
       { step: "encode", images: [{ rgba, width, height }], format, quality: op.quality },
       deadline
     );
+    // Only PNG to PNG keeps the colour profile; the JPEG and WebP encoders write none.
+    const out = format === "png" ? withColourChunks(encoded, readColourChunks(bytes)) : encoded;
     return { bytes: out, width, height, format, sourceWidth, sourceHeight };
   }
 
@@ -202,12 +205,14 @@ export class ImageRunner {
     });
     (decoded as { rgba?: Uint8Array }).rgba = undefined;
 
+    // Tiles stay PNG so they keep the source's colour profile (a Display P3 export's, say).
+    const colour = readColourChunks(bytes);
     const encoded = await this.step<Uint8Array[]>(
       { step: "encode", images, format: "png" },
       deadline
     );
     const tiles = encoded.map((out, i) => ({
-      bytes: out,
+      bytes: withColourChunks(out, colour),
       width: images[i].width,
       height: images[i].height,
     }));
@@ -239,7 +244,11 @@ export class ImageRunner {
         },
         deadline
       );
-      tiles[i] = { bytes: again, width: targetWidth, height: targetHeight };
+      tiles[i] = {
+        bytes: withColourChunks(again, colour),
+        width: targetWidth,
+        height: targetHeight,
+      };
     }
     return { tiles };
   }

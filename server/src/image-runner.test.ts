@@ -2,9 +2,11 @@ import { EventEmitter } from "node:events";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { deflateSync } from "node:zlib";
 import { describe, expect, test } from "bun:test";
 import { decodeImage, encodePixels } from "./image-codecs.js";
 import { HELPER_FORK_OPTIONS, ImageRunner, type HelperLike } from "./image-runner.js";
+import { crc32, readColourChunks } from "./png-colour.js";
 
 type Msg = {
   step: "decode" | "resize" | "encode";
@@ -557,6 +559,82 @@ describe("ImageRunner with real helpers", () => {
       expect([out.width, out.height]).toEqual([30, 20]);
       const back = await decodeImage(out.bytes);
       expect([back.format, back.width, back.height]).toEqual(["webp", 30, 20]);
+    } finally {
+      runner.close();
+    }
+  }, 30_000);
+
+  // Figma exports a Display P3 file's screenshot with its profile; re-encoding must not drop it.
+  test("an ICC profile survives screenshot tiles and process_image crop and resize", async () => {
+    const plain = await encodePixels(new Uint8Array(60 * 40 * 4).fill(200), 60, 40, "png");
+    // Name, separator, compression method 0, then the profile deflated (the decoder inflates it).
+    const icc = deflateSync(new Uint8Array(132).fill(7));
+    const profile = [...new TextEncoder().encode("Display P3"), 0, 0, ...icc];
+    const body = Uint8Array.from([...new TextEncoder().encode("iCCP"), ...profile]);
+    const iccp = new Uint8Array(body.length + 8);
+    new DataView(iccp.buffer).setUint32(0, profile.length);
+    iccp.set(body, 4);
+    new DataView(iccp.buffer).setUint32(iccp.length - 4, crc32(body));
+    const ihdrEnd = 8 + 25;
+    const tagged = Uint8Array.from([
+      ...plain.subarray(0, ihdrEnd),
+      ...iccp,
+      ...plain.subarray(ihdrEnd),
+    ]);
+    const has = (bytes: Uint8Array) => readColourChunks(bytes).map((c) => [...c]);
+
+    const runner = new ImageRunner();
+    try {
+      const { tiles } = await runner.run<{ tiles: Array<{ bytes: Uint8Array }> }>(tagged, {
+        kind: "tiles",
+        tiles: [
+          { x: 0, y: 0, width: 30, height: 40 },
+          { x: 30, y: 0, width: 30, height: 40 },
+        ],
+      });
+      for (const tile of tiles) expect(has(tile.bytes)).toEqual([[...iccp]]);
+
+      const cut = await runner.run<{ bytes: Uint8Array; width: number }>(tagged, {
+        kind: "transform",
+        crop: { x: 10, y: 10, width: 40, height: 20 },
+        width: 20,
+      });
+      expect(cut.width).toBe(20);
+      expect(has(cut.bytes)).toEqual([[...iccp]]);
+      expect((await decodeImage(cut.bytes)).width).toBe(20);
+    } finally {
+      runner.close();
+    }
+  }, 60_000);
+
+  test("a tile shrunk to fit the byte limit keeps the profile too", async () => {
+    const noisy = new Uint8Array(80 * 80 * 4).map((_, i) => (i * 2654435761) >>> 24);
+    const plain = await encodePixels(noisy, 80, 80, "png");
+    const srgb = Uint8Array.from([0, 0, 0, 1, ...new TextEncoder().encode("sRGB"), 0, 0, 0, 0, 0]);
+    new DataView(srgb.buffer).setUint32(srgb.length - 4, crc32(srgb.subarray(4, 9)));
+    const tagged = Uint8Array.from([...plain.subarray(0, 33), ...srgb, ...plain.subarray(33)]);
+    const runner = new ImageRunner();
+    try {
+      const { tiles } = await runner.run<{ tiles: Array<{ bytes: Uint8Array; width: number }> }>(
+        tagged,
+        { kind: "tiles", tiles: [{ x: 0, y: 0, width: 80, height: 80 }], maxBytes: 4000 }
+      );
+      expect(tiles[0].width).toBeLessThan(80);
+      expect(readColourChunks(tiles[0].bytes).map((c) => [...c])).toEqual([[...srgb]]);
+    } finally {
+      runner.close();
+    }
+  }, 60_000);
+
+  test("a JPEG output carries no PNG colour chunk", async () => {
+    const plain = await encodePixels(new Uint8Array(20 * 20 * 4).fill(90), 20, 20, "png");
+    const runner = new ImageRunner();
+    try {
+      const out = await runner.run<{ bytes: Uint8Array }>(plain, {
+        kind: "transform",
+        format: "jpeg",
+      });
+      expect(readColourChunks(out.bytes)).toEqual([]);
     } finally {
       runner.close();
     }
