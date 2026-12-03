@@ -540,7 +540,8 @@ function overlappingPairs(
     .map((node, index) => ({ node, index }))
     .filter(({ node }) => node.visible && !node.boxless && area(node.box) > 0)
     .sort((a, b) => a.node.box.x - b.node.box.x);
-  const pairs: { upper: number; lower: number }[] = [];
+  /** Kept pairs as keys `upper * kids.length + lower`: layer order is numeric order. */
+  const kept: number[] = [];
   let extra = 0;
   for (let i = 0; i < entries.length; i++) {
     const a = entries[i];
@@ -555,29 +556,51 @@ function overlappingPairs(
       // A smaller layer sitting inside a bigger one is layering (a label on a card), not a clash.
       const [outer, inner] = areaA >= areaB ? [a.node, b.node] : [b.node, a.node];
       if (contains(outer.box, inner.box) && area(inner.box) < 0.9 * area(outer.box)) continue;
-      // The scan runs in x order, but the pairs kept are the first `room` in layer order: kept
-      // sorted, a pair that comes earlier pushes out the last one kept.
-      const pair = { upper: Math.max(a.index, b.index), lower: Math.min(a.index, b.index) };
-      let at = pairs.length;
-      while (at > 0 && byLayerOrder(pair, pairs[at - 1]) < 0) at--;
-      if (at >= room) {
+      // The scan runs in x order, but the pairs kept are the first `room` in layer order: a
+      // max-heap of their keys (upper, then lower), whose top an earlier pair replaces.
+      const key = Math.max(a.index, b.index) * kids.length + Math.min(a.index, b.index);
+      if (kept.length < room) {
+        heapPush(kept, key);
+      } else {
         extra++;
-        continue;
-      }
-      pairs.splice(at, 0, pair);
-      if (pairs.length > room) {
-        pairs.pop();
-        extra++;
+        if (room > 0 && key < kept[0]) heapReplaceTop(kept, key);
       }
     }
   }
+  const pairs = kept
+    .sort((p, q) => p - q)
+    .map((key) => ({ upper: Math.floor(key / kids.length), lower: key % kids.length }));
   return { pairs, extra };
 }
 
-const byLayerOrder = (
-  p: { upper: number; lower: number },
-  q: { upper: number; lower: number }
-): number => p.upper - q.upper || p.lower - q.lower;
+/** Adds a key to a max-heap (the largest on top). */
+function heapPush(heap: number[], key: number): void {
+  heap.push(key);
+  let i = heap.length - 1;
+  while (i > 0) {
+    const parent = (i - 1) >> 1;
+    if (heap[parent] >= key) break;
+    heap[i] = heap[parent];
+    i = parent;
+  }
+  heap[i] = key;
+}
+
+/** Replaces a max-heap's top with a smaller key and restores its order. */
+function heapReplaceTop(heap: number[], key: number): void {
+  const n = heap.length;
+  let i = 0;
+  for (;;) {
+    const left = 2 * i + 1;
+    if (left >= n) break;
+    const right = left + 1;
+    const child = right < n && heap[right] > heap[left] ? right : left;
+    if (heap[child] <= key) break;
+    heap[i] = heap[child];
+    i = child;
+  }
+  heap[i] = key;
+}
 
 /** Runs every rule over the snapshot. Findings come in tree order; `total` counts all of them. */
 export function checkLayout(root: CheckNode, opts: CheckOptions = {}): CheckResult {

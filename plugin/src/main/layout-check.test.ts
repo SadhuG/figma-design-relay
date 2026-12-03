@@ -1436,6 +1436,22 @@ describe("review fixes", () => {
     expect(result.truncated).toBe(true);
   });
 
+  // Layer order runs opposite to the left-to-right scan, so every pair found is earlier than
+  // the ones kept: keeping the first in layer order must not cost a pass over the kept ones.
+  test("4,999 overlapping siblings ordered against the scan: fast, capped, honest total", () => {
+    const count = 4999;
+    const kids = Array.from({ length: count }, (_, i) =>
+      node({ id: `o${i}`, type: "RECTANGLE", box: box((count - i) * 0.005, 0, 50, 50) })
+    );
+    const started = performance.now();
+    const result = checkLayout(frame(kids));
+    expect(performance.now() - started).toBeLessThan(2000);
+    expect(result.total).toBe((count * (count - 1)) / 2);
+    expect(result.truncated).toBe(true);
+    // The first pairs in layer order: o1 over o0, then o2 over o0 and o1, ...
+    expect(result.findings.slice(0, 3).map((f) => f.nodeId)).toEqual(["o1", "o2", "o2"]);
+  });
+
   test("zero-size: a straight vector path is exempt, like a line", () => {
     const root = frame([
       node({ id: "v", type: "VECTOR", box: box(0, 0, 40, 0) }),
