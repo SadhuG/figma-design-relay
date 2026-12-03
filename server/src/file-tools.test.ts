@@ -6,6 +6,26 @@ import { executeSaveScreenshots, registerTools, sameFileSender } from "./tools.j
 import { exportAssets } from "./assets.js";
 import type { BridgeResponse } from "./types.js";
 
+/**
+ * Waits for a plugin socket to open. If it never does, stops the socket and the leader before
+ * rethrowing, so a failed handshake leaves no leader holding a port.
+ */
+async function openOrStop<
+  S extends { once(event: string, listener: (...args: any[]) => void): unknown; terminate(): void },
+>(socket: S, leader: { stop(): unknown }): Promise<S> {
+  try {
+    await new Promise<void>((resolve, reject) => {
+      socket.once("open", () => resolve());
+      socket.once("error", reject);
+    });
+    return socket;
+  } catch (error) {
+    socket.terminate();
+    leader.stop();
+    throw error;
+  }
+}
+
 let root: string;
 let workspace: string;
 let outside: string;
@@ -326,11 +346,10 @@ test("a pinned save_screenshots with a padded key is acknowledged through a foll
   const leader = new Leader(0);
   await leader.start();
   const port = leader.address()!.port;
-  const plugin = await new Promise<InstanceType<typeof WebSocket>>((resolve, reject) => {
-    const socket = new WebSocket(`ws://127.0.0.1:${port}/ws?fileKey=k-a&fileName=A&session=s1`);
-    socket.once("open", () => resolve(socket));
-    socket.once("error", reject);
-  });
+  const plugin = await openOrStop(
+    new WebSocket(`ws://127.0.0.1:${port}/ws?fileKey=k-a&fileName=A&session=s1`),
+    leader
+  );
   plugin.on("message", (raw) => {
     const request = JSON.parse(raw.toString());
     plugin.send(JSON.stringify({ ...request, data: { exports: [] } }));
@@ -360,13 +379,10 @@ test("a pinned save_screenshots never exports from a replacement session", async
   await leader.start();
   const port = leader.address()!.port;
   // The key's original session closed; a replacement holds it now.
-  const replacement = await new Promise<InstanceType<typeof WebSocket>>((resolve, reject) => {
-    const socket = new WebSocket(
-      `ws://127.0.0.1:${port}/ws?fileKey=k-a&fileName=A&session=replacement`
-    );
-    socket.once("open", () => resolve(socket));
-    socket.once("error", reject);
-  });
+  const replacement = await openOrStop(
+    new WebSocket(`ws://127.0.0.1:${port}/ws?fileKey=k-a&fileName=A&session=replacement`),
+    leader
+  );
   let received = 0;
   replacement.on("message", (raw) => {
     received += 1;
@@ -414,11 +430,10 @@ test("an exact save_screenshots over /rpc never exports from another file", asyn
   const leader = new Leader(0);
   await leader.start();
   const port = leader.address()!.port;
-  const b = await new Promise<InstanceType<typeof WebSocket>>((resolve, reject) => {
-    const socket = new WebSocket(`ws://127.0.0.1:${port}/ws?fileKey=k-b&fileName=B`);
-    socket.once("open", () => resolve(socket));
-    socket.once("error", reject);
-  });
+  const b = await openOrStop(
+    new WebSocket(`ws://127.0.0.1:${port}/ws?fileKey=k-b&fileName=B`),
+    leader
+  );
   let received = 0;
   b.on("message", (raw) => {
     received += 1;
@@ -474,13 +489,12 @@ test("save_screenshots over /rpc: a supplied key is exact; an omitted one uses t
   await leader.start();
   const port = leader.address()!.port;
   const open = (fileKey: string, fileName: string) =>
-    new Promise<InstanceType<typeof WebSocket>>((resolve, reject) => {
-      const socket = new WebSocket(
+    openOrStop(
+      new WebSocket(
         `ws://127.0.0.1:${port}/ws?fileKey=${fileKey}&fileName=${encodeURIComponent(fileName)}&session=s1`
-      );
-      socket.once("open", () => resolve(socket));
-      socket.once("error", reject);
-    });
+      ),
+      leader
+    );
   const only = await open("k-b", "Brand Kit");
   only.on("message", (raw) => {
     const request = JSON.parse(raw.toString());
@@ -623,11 +637,10 @@ test("Code Connect suggestions over /rpc stay on the file whose plugin reported 
   const leader = new Leader(0);
   await leader.start();
   const port = leader.address()!.port;
-  const plugin = await new Promise<InstanceType<typeof WebSocket>>((resolve, reject) => {
-    const socket = new WebSocket(`ws://127.0.0.1:${port}/ws?fileKey=k-a&fileName=App&session=s1`);
-    socket.once("open", () => resolve(socket));
-    socket.once("error", reject);
-  });
+  const plugin = await openOrStop(
+    new WebSocket(`ws://127.0.0.1:${port}/ws?fileKey=k-a&fileName=App&session=s1`),
+    leader
+  );
   let calls = 0;
   plugin.on("message", (raw) => {
     const request = JSON.parse(raw.toString());

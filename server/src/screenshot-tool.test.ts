@@ -78,18 +78,19 @@ test("fit reaches the plugin through a follower", async () => {
   await leader.start();
   const port = leader.address()!.port;
   const plugin = new WebSocket(`ws://127.0.0.1:${port}/ws?fileKey=real`);
-  await new Promise<void>((resolve, reject) => {
-    plugin.once("open", resolve);
-    plugin.once("error", reject);
-  });
-  const received = new Promise<any>((resolve) =>
-    plugin.once("message", (raw) => {
-      const request = JSON.parse(raw.toString());
-      plugin.send(JSON.stringify({ ...request, data: { exports: [] } }));
-      resolve(request);
-    })
-  );
   try {
+    // Inside the try, so a failed handshake still stops the leader and the socket.
+    await new Promise<void>((resolve, reject) => {
+      plugin.once("open", resolve);
+      plugin.once("error", reject);
+    });
+    const received = new Promise<any>((resolve) =>
+      plugin.once("message", (raw) => {
+        const request = JSON.parse(raw.toString());
+        plugin.send(JSON.stringify({ ...request, data: { exports: [] } }));
+        resolve(request);
+      })
+    );
     const follower = new Node(port); // never became leader, so it proxies over /rpc
     await follower.sendWithParams(
       "get_screenshot",
