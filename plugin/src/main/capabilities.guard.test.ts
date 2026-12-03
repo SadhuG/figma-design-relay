@@ -40,7 +40,9 @@ describe("capability guard", () => {
   // it refuses before running the script; this one runs it exactly like run_script.
   test("run_script_fonts is dispatched and gated like run_script", () => {
     expect(cases).toContain("run_script_fonts");
-    expect(CAPABILITIES.run_script_fonts).toEqual(CAPABILITIES.run_script);
+    expect(CAPABILITIES.run_script_fonts.editors).toEqual(CAPABILITIES.run_script.editors);
+    // Its refusals name the tool the agent called.
+    expect(CAPABILITIES.run_script_fonts.tool).toBe("run_script");
   });
 
   test("every writing case has a capability entry that excludes Dev Mode", () => {
