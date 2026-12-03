@@ -92,8 +92,10 @@ Adding a tool? Use the `add-mcp-tool` skill — it is a checklist across both pa
   Connect can tell a departed key (an `unsaved-` session key by `SESSION_KEY_PATTERN`, or a
   `relay-…`/`-w…` key, asks for the URL key; a real key scopes to itself) from an unknown one;
   an unknown relay-made key (`isRelayMadeKey` in `src/types.ts`) is `unknownSession`, never the
-  only open file. A durable `relay-…` key is not a session key. The filter classifies and looks
-  up a key trimmed, as the bridge does; names keep the caller's text (exact display first).
+  only open file. A durable `relay-…` key is not a session key. **Every key lookup and
+  comparison uses the trimmed key** — the bridge's connected, departed, relaunch and exact
+  lookups, Code Connect's filter and answering scope, `pinMismatch` and `unconfirmedAnswer` —
+  while a name match keeps the caller's own text (exact displayed name first).
   **Only a tool's first request may be
   forgiven.** Every later one goes to the answering key with `{ exact: true }` (`SendOptions`;
   `exact` rides beside the params on `/rpc`, never to the plugin), which refuses before any
