@@ -931,9 +931,17 @@ export async function loadColourSources(env: ColourSourceEnv): Promise<{
   let candidates: VariableCandidate[] | undefined;
   let paintStyles: PaintStyleEntry[] | undefined;
   const { variables, getLocalPaintStylesAsync } = env;
+  // A source that throws is skipped like an absent one: the rest of the deep check still runs.
+  let variablesFailed = false;
+  let stylesFailed = false;
   if (variables) {
-    const list = await variables.getLocalVariablesAsync("COLOR");
-    candidates = list.map((v) => ({
+    let list: Awaited<ReturnType<typeof variables.getLocalVariablesAsync>> | undefined;
+    try {
+      list = await variables.getLocalVariablesAsync("COLOR");
+    } catch {
+      variablesFailed = true;
+    }
+    candidates = list?.map((v) => ({
       name: v.name,
       // Every mode's value: a layer in another mode resolves to that mode's value.
       values: Object.values(v.valuesByMode),
@@ -946,9 +954,23 @@ export async function loadColourSources(env: ColourSourceEnv): Promise<{
     }));
   }
   if (getLocalPaintStylesAsync) {
-    paintStyles = paintStyleEntries(await getLocalPaintStylesAsync());
+    try {
+      paintStyles = paintStyleEntries(await getLocalPaintStylesAsync());
+    } catch {
+      stylesFailed = true;
+    }
   }
-  if (!variables && !getLocalPaintStylesAsync) {
+  if (variablesFailed || stylesFailed) {
+    const haveVariables = candidates !== undefined;
+    const haveStyles = paintStyles !== undefined;
+    notes.push(
+      haveVariables
+        ? "Colour styles could not be read, so hard-coded colours were only matched against colour variables."
+        : haveStyles
+          ? "Colour variables could not be read, so hard-coded colours were only matched against colour styles."
+          : "Colour variables and colour styles could not be read, so the hard-coded colour check was skipped."
+    );
+  } else if (!variables && !getLocalPaintStylesAsync) {
     notes.push(
       "Colour variables and colour styles are not available in this editor, so the hard-coded colour check was skipped."
     );

@@ -1401,6 +1401,52 @@ describe("loadColourSources", () => {
     expect(out.notes[0]).toContain("only matched against colour variables");
   });
 
+  // A source that throws is skipped with a note, like one that is absent: the rest of the deep
+  // check (and the other source) still runs.
+  test("a variables read that fails still reads the styles, with a note", async () => {
+    const out = await loadColourSources({
+      variables: {
+        getLocalVariablesAsync: async () => {
+          throw new Error("variables unavailable");
+        },
+        getLocalVariableCollectionsAsync: async () => [],
+      },
+      getLocalPaintStylesAsync: async () => styles,
+    });
+    expect(out.variables).toBeUndefined();
+    expect(out.paintStyles).toHaveLength(1);
+    expect(out.notes).toEqual([
+      "Colour variables could not be read, so hard-coded colours were only matched against colour styles.",
+    ]);
+  });
+
+  test("a styles read that fails still keeps the variables, with a note", async () => {
+    const out = await loadColourSources({
+      variables,
+      getLocalPaintStylesAsync: async () => {
+        throw new Error("styles unavailable");
+      },
+    });
+    expect(out.variables).toHaveLength(1);
+    expect(out.paintStyles).toBeUndefined();
+    expect(out.notes).toEqual([
+      "Colour styles could not be read, so hard-coded colours were only matched against colour variables.",
+    ]);
+  });
+
+  test("when both reads fail the colour check is skipped and a note says so", async () => {
+    const fail = async (): Promise<never> => {
+      throw new Error("no");
+    };
+    const out = await loadColourSources({
+      variables: { getLocalVariablesAsync: fail, getLocalVariableCollectionsAsync: fail },
+      getLocalPaintStylesAsync: fail,
+    });
+    expect(out.notes).toEqual([
+      "Colour variables and colour styles could not be read, so the hard-coded colour check was skipped.",
+    ]);
+  });
+
   // Every mode's value is a candidate, and the variable resolves itself for each layer.
   test("each variable carries every mode's value and resolves for the consuming layer", async () => {
     const consumers: unknown[] = [];
