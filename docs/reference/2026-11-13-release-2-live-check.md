@@ -1,11 +1,10 @@
 # Release 0.13.0 live check — 2026-11-13
 
-Overall: **IN PROGRESS** — see "Shipping pass, 2026-11-20" at the end for the remaining cases.
+Overall: **PASS**, with the user's three recorded exceptions: Dev Mode, a real view-only file, and two windows of one file. The final candidate `6287d6b` is covered in "Shipping pass, part 2" at the end.
 
-- **Passing:** 14 of 21 cases pass or pass with notes.
-- **Bugs found and fixed:** the check found four bugs. All were fixed (25d9060, f910cd8, c5f781c, 09f744b, 7203c1d), and B1–B4 were re-verified live at 09f744b.
-- **Still to run:** six cases need computer use in Figma (cases 5, 8, 9, 10, 11, 20). They are deferred to the release's shipping pass, at the user's direction: build every phase first, then ship.
-- **Not yet live-checked:** 7203c1d (check_layout no longer pauses).
+- **First run (2026-11-13):** 14 of 21 cases passed. Four bugs found then were fixed (25d9060, f910cd8, c5f781c, 09f744b, 7203c1d) and re-verified live.
+- **Shipping pass (2026-11-20):** cases 5, 8, 9, 11, 18 and 20 passed. Case 10 can't be reproduced in Figma desktop.
+- **Shipping pass, part 2 (2026-12-03):** after merging 0.12.0 and review rounds 5–14, the routing, keys, duplicates, undo, leader hand-off, screenshots, fonts, old-plugin and `check_layout` cases all passed again.
 
 ## Candidate and setup
 
@@ -310,3 +309,84 @@ computer-use agent did the Figma clicks. Scratch files only.
 - **Tall screenshot:** the 1440×9000 frame → 5 tiles of 82–159 KB, each labelled "tile n of 5".
 - **`process_image` over `/rpc`:** HTTP 400, "process_image runs in the MCP server process, not in
   Figma… Call process_image over MCP stdio".
+
+## Shipping pass, part 2: after merging 0.12.0 and review rounds 5–14, 2026-12-03
+
+### Setup
+
+- **Leader:** `hold-leader.mjs` on 127.0.0.1:1997. For the old-plugin case, the same build also ran on 1996.
+- **Plugin launches:** the Dev plugin "Figma Design Relay (Dev: daily-friction, port 1997)" was launched in the scratch files by a GPT-6.2-Sol computer-use agent, and in DS once by the user.
+- **Calls:** every call went through `call.mjs` as a follower.
+- **Files:** scratch files only.
+- **Base:** `origin/dev` at `c9b8b7f` (0.12.0).
+
+### At `655368a`
+
+Plugin `code.js` SHA-256 `d39235cc…`.
+
+| Case                                                                                                                                                                                                                                                                                                      | Result |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------ |
+| `list_files`: DS `relay-mwo6zw6j-hsvoq6bz`, `pluginVersion: "0.13.0"`, `durable: true`, "Relay server v0.13.0"                                                                                                                                                                                            | PASS   |
+| `run_script` with `fonts: [Inter Regular]` runs; one with a missing style is refused before running ("The script did not run: 1 font(s) failed to load", listing Inter's styles)                                                                                                                          | PASS   |
+| The dashboard's activity lists both as `run_script`, not `run_script_fonts`                                                                                                                                                                                                                               | PASS   |
+| 1440×9000 frame → 5 tiles, each labelled "tile n of 5"                                                                                                                                                                                                                                                    | PASS   |
+| 200×40000 frame → scale 0.82 (32,767 px tall), 17 tiles saved as files with one preview                                                                                                                                                                                                                   | PASS   |
+| `check_layout` on a selected 40×10 spacer inside a horizontal auto-layout frame (by selection and by id): no findings                                                                                                                                                                                     | PASS   |
+| `get_design_context` (CSS, `assetDir`) through a follower                                                                                                                                                                                                                                                 | PASS   |
+| `save_screenshots` with DS's key wrote both PNGs; with an unknown `relay-…` key, nothing was exported                                                                                                                                                                                                     | PASS   |
+| Old plugin: the 0.12.0 Dev plugin in the Slides "Untitled", on this build at 1996. `list_files` warns "plugin v0.12.0 but relay server v0.13.0"; `run_script` with `fonts` answers "Unknown request type: run_script_fonts. This file's relay plugin is older than the relay server…" and creates nothing | PASS   |
+| **First id write and Ctrl+Z, design file (Screen) and FigJam (Untitled)**                                                                                                                                                                                                                                 | PASS   |
+| **Renamed copy:** Screen given DS's stored id and name "DS" → minted its own durable key `relay-mx6wzysk-q1cunffn`, never DS's                                                                                                                                                                            | PASS   |
+| **Same-name copy:** Screen given DS's id and its own name → `relay-mwo6zw6j-hsvoq6bz-wfrqj`, `durable: false`, `keyReason: "duplicate"`                                                                                                                                                                   | PASS   |
+| **DS closed, copy still open:** a read with DS's key is refused, not routed to the copy; an edit is refused; the copy's own key reads; the name "DS" matches nothing                                                                                                                                      | PASS   |
+| **DS relaunched with the copy open:** DS reconnects as `relay-mwo6zw6j-hsvoq6bz`, and reads with that key work                                                                                                                                                                                            | PASS   |
+| **Leader hand-off:** stopping the 1997 leader and starting a new one                                                                                                                                                                                                                                      | PASS   |
+
+Notes on the bold cases:
+
+- **First id write and Ctrl+Z:**
+  - **Setup:** Screen's stored id was cleared by script and the plugin relaunched, which wrote `relay-mx6ww87q-iocfks2v`. FigJam's launch had just minted `relay-mx6wt1rg-180hcj93` (its store was a legacy id-only store).
+  - **Undo:** one Ctrl+Z on each canvas undid that id write. Screen's store went back to empty, and FigJam's back to its 2026-11-13 id. Nothing visible changed.
+  - **After relaunch:** each file minted a new key (`relay-mx6wyelu-kbga20yt`, `relay-mx6wy2em-2z8kmx6z`). The undone keys were refused, with "disconnected, so this call was not sent to another file" and the connected files listed, even though a same-named file was open.
+- **Leader hand-off:**
+  - All three files reconnected under the same keys, including the `-w` copy.
+  - Edits to DS and to the copy succeeded.
+  - An edit with a stale `-w` key was refused with the reads-only explanation, and a read with it answered "That file is not open in Figma".
+- **Cleanup:** Screen's identity was restored to `relay-mwf1ytev-b42yncbe` / "Screen".
+
+### At `70ea4f6`
+
+Plugin `code.js` `1ef6148b…`. Plugin launched in DS by the user.
+
+`check_layout` with `deep` on a fixture frame:
+
+| Fixture                                                                                | Result                                                                          |
+| -------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| A solid #00FF00 fill                                                                   | Offered the paint style "green 100": "has exactly this layer's fills; apply it" |
+| A 10% green fill                                                                       | Offered "green 10" ("#00FF00 at 10%")                                           |
+| A Multiply fill                                                                        | "similar colour but not the same paint… none is recommended"                    |
+| A 99.6% fill                                                                           | "similar colour but not the same paint… none is recommended"                    |
+| The frame's white fill                                                                 | Offered the file's variable "surface/default", which resolves to the same paint |
+| A child placed in the corner of a 45°-rotated clip's bounding box, outside the diamond | "entirely outside \"rotated clip\""                                             |
+| A centred child                                                                        | No finding                                                                      |
+
+The Dark-mode variable case can't be built live: the Starter plan allows one mode per collection. Unit tests cover it. Fixtures and styles were removed.
+
+### At `6287d6b` (final candidate)
+
+Plugin `code.js` `e4211922…`, `index.html` `bca867bb…`.
+
+- **Setup:** the plugin was launched in DS by the controller's own clicks, after the user said "take over and do the live checks". The GPT computer-use agent now asks for the user's confirmation directly.
+- **`list_files`:** 0.13.0. PASS.
+- **`check_layout` with `deep`:**
+  - A single plain #00FF00 fill → "The paint style \"r2-live/green\" has exactly this fill; apply it." PASS.
+  - A two-paint stack and a 99.9% fill → "hard-coded … none is recommended: only a single opaque, unblended, unbound fill gets a recommendation". PASS.
+  - A horizontal line crossing a 100×100 clip → "100 px of the layer is cut off". PASS.
+  - A diagonal line beside the clip, (-30, 90)→(10, 130) → "entirely outside". PASS.
+  - A vertical line crossing a 45°-rotated clip → "120 px … cut off". PASS.
+- **`get_screenshot` of a 1440×9000 frame:** five tiles, "tile n of 5". PASS.
+- **Cleanup:** fixtures and the test style were removed.
+
+### Exceptions (unchanged)
+
+The user's earlier exceptions stand: Dev Mode (no seat), a real view-only file (none shared), and two windows of one file (Figma desktop focuses the existing window). Unit tests cover all three.
