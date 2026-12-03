@@ -23,6 +23,9 @@ reviews:
     - "!**/dist/**"
     - "!**/node_modules/**"
     - "!**/coverage/**"
+    # Folder-plan pages are generated from their markdown by build-folder-plan.mjs and never
+    # hand-edited; the markdown is reviewed. Skipping them keeps release PRs under the file limit.
+    - "!docs/superpowers/plans/**/*.html"
 
 chat:
   auto_reply: true
