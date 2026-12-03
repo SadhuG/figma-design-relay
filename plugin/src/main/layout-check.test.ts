@@ -534,6 +534,84 @@ describe("outside-clip under a rotated clipping frame", () => {
     expect(finding?.message).toContain("entirely outside");
   });
 
+  // Round 11: layers turned with the clip are rectangles in its space. `turned` places one at
+  // (u, v) there with size w × h.
+  const turned = (
+    id: string,
+    u: number,
+    v: number,
+    w: number,
+    h: number,
+    kids: SourceNode[] = []
+  ) => {
+    const at = (x: number, y: number) => ({ x: s * (x - y) + 70.71, y: s * (x + y) });
+    const corners = [at(u, v), at(u + w, v), at(u + w, v + h), at(u, v + h)];
+    const xs = corners.map((p) => p.x);
+    const ys = corners.map((p) => p.y);
+    return source(id, {
+      type: kids.length ? "FRAME" : "RECTANGLE",
+      layoutMode: "NONE",
+      clipsContent: false,
+      width: w,
+      height: h,
+      absoluteTransform: [
+        [s, -s, corners[0].x],
+        [s, s, corners[0].y],
+      ],
+      absoluteBoundingBox: {
+        x: Math.min(...xs),
+        y: Math.min(...ys),
+        width: Math.max(...xs) - Math.min(...xs),
+        height: Math.max(...ys) - Math.min(...ys),
+      },
+      children: kids,
+    });
+  };
+
+  test("a 3 × 6 px spill the parent does not cover is reported, however large the child", async () => {
+    // The parent spills past the clip's right edge at v 60-90; the child, at v 40-46, spills
+    // 3 px past it over 6 px, away from the parent.
+    const child = turned("child", 0, 40, 103, 6);
+    const parent = turned("parent", 20, 60, 100, 30, [child]);
+    const result = await runLayoutCheck([rotatedFrame([parent])], { fonts });
+    const flagged = result.findings.filter((f) => f.kind === "outside-clip").map((f) => f.nodeId);
+    expect(flagged).toEqual(["parent", "child"]);
+  });
+
+  test("a spill the parent's footprint covers is still explained by it", async () => {
+    // The child spills past the right edge only where the parent spills too.
+    const child = turned("child", 60, 65, 50, 10);
+    const parent = turned("parent", 20, 60, 100, 30, [child]);
+    const result = await runLayoutCheck([rotatedFrame([parent])], { fonts });
+    const flagged = result.findings.filter((f) => f.kind === "outside-clip").map((f) => f.nodeId);
+    expect(flagged).toEqual(["parent"]);
+  });
+
+  // A line has no area: overlap is decided by its segments, not by polygon area.
+  test("a zero-height line crossing the rotated clip reads as partly cut", async () => {
+    const angle = (10 * Math.PI) / 180;
+    const line = source("line", {
+      type: "LINE",
+      width: 100,
+      height: 0,
+      absoluteTransform: [
+        [Math.cos(angle), -Math.sin(angle), 50],
+        [Math.sin(angle), Math.cos(angle), 70],
+      ],
+      absoluteBoundingBox: {
+        x: 50,
+        y: 70,
+        width: 100 * Math.cos(angle),
+        height: 100 * Math.sin(angle),
+      },
+    });
+    const result = await runLayoutCheck([rotatedFrame([line])], { fonts });
+    const finding = result.findings.find((f) => f.nodeId === "line");
+    expect(finding?.kind).toBe("outside-clip");
+    expect(finding?.message).toContain("cut off");
+    expect(finding?.message).not.toContain("entirely outside");
+  });
+
   // A parent's reported spill explains a child's only where the parent actually is: its
   // footprint in the clip's space is a diamond, not its bounding box.
   test("a child's spill outside the parent's actual footprint is still reported", async () => {

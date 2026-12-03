@@ -277,6 +277,75 @@ const overlapArea = (a: Point[], b: Point[]): number =>
 /** Below this, an overlap in px² counts as none: floating-point noise, not a visible part. */
 const AREA_EPSILON = 1e-6;
 
+/**
+ * A convex polygon pushed out by `d` px on every side (each edge moved along its outward
+ * normal, corners where the moved edges meet). Used for a positional tolerance: a point within
+ * `d` of the polygon is inside the result. A degenerate polygon (under three distinct points)
+ * comes back as it is.
+ */
+function offsetConvex(poly: Point[], d: number): Point[] {
+  const ring = signedArea(poly) < 0 ? [...poly].reverse() : poly;
+  const pts = ring.filter((p, i) => {
+    const q = ring[(i + 1) % ring.length];
+    return Math.hypot(q.x - p.x, q.y - p.y) > 1e-9;
+  });
+  if (pts.length < 3 || polygonArea(pts) <= AREA_EPSILON) return pts;
+  const n = pts.length;
+  const lines = pts.map((p, i) => {
+    const q = pts[(i + 1) % n];
+    const dx = q.x - p.x;
+    const dy = q.y - p.y;
+    const len = Math.hypot(dx, dy);
+    return { p: { x: p.x + (dy / len) * d, y: p.y - (dx / len) * d }, e: { x: dx, y: dy } };
+  });
+  return lines.map((line, i) => {
+    const prev = lines[(i - 1 + n) % n];
+    const cross = prev.e.x * line.e.y - prev.e.y * line.e.x;
+    if (Math.abs(cross) < 1e-12) return line.p;
+    const t = ((line.p.x - prev.p.x) * line.e.y - (line.p.y - prev.p.y) * line.e.x) / cross;
+    return { x: prev.p.x + t * prev.e.x, y: prev.p.y + t * prev.e.y };
+  });
+}
+
+/**
+ * The part of segment a→b inside a convex polygon, as a parameter interval [t0, t1] along it
+ * (Cyrus–Beck), or null when it misses. Lines and other zero-area footprints are segments.
+ */
+function clipSegment(a: Point, b: Point, convex: Point[]): [number, number] | null {
+  const ring = signedArea(convex) < 0 ? [...convex].reverse() : convex;
+  let t0 = 0;
+  let t1 = 1;
+  for (let i = 0; i < ring.length; i++) {
+    const p = ring[i];
+    const q = ring[(i + 1) % ring.length];
+    const side = (x: Point) => (q.x - p.x) * (x.y - p.y) - (q.y - p.y) * (x.x - p.x);
+    const sa = side(a);
+    const sb = side(b);
+    if (sa < 0 && sb < 0) return null;
+    if (sa < 0 || sb < 0) {
+      const t = sa / (sa - sb);
+      if (sa < 0) t0 = Math.max(t0, t);
+      else t1 = Math.min(t1, t);
+    }
+    if (t0 > t1) return null;
+  }
+  return [t0, t1];
+}
+
+/** The distinct edges of a footprint, as segments (a line's one edge, a polygon's four). */
+function edgesOf(poly: Point[]): Array<[Point, Point]> {
+  const edges: Array<[Point, Point]> = [];
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i];
+    const b = poly[(i + 1) % poly.length];
+    if (Math.hypot(b.x - a.x, b.y - a.y) > 1e-9) edges.push([a, b]);
+  }
+  return edges;
+}
+
+const pointInConvex = (p: Point, convex: Point[]): boolean =>
+  convex.length >= 3 && clipSegment(p, p, convex) !== null;
+
 /** The clip for a frame: its local geometry too when it is rotated or skewed. */
 function clipFrameOf(box: Box, name: string, frame?: LocalFrame): ClipFrame {
   if (!frame) return { box, name };
@@ -332,26 +401,54 @@ function measureAgainst(
   );
   const { w, h } = clip.local;
   const cut = Math.max(0, ...layerPoly.map((p) => Math.max(-p.x, p.x - w, -p.y, p.y - h)));
-  return { cut, gone: overlapArea(layerPoly, clipPoly) <= AREA_EPSILON };
+  // A footprint with no area (a line) meets the clip when one of its segments does.
+  const gone =
+    polygonArea(layerPoly) > AREA_EPSILON
+      ? overlapArea(layerPoly, clipPoly) <= AREA_EPSILON
+      : edgesOf(layerPoly).every(([a, b]) => clipSegment(a, b, clipPoly) === null);
+  return { cut, gone };
 }
 
+/** What is left of a footprint's area after the clip and the holder: the uncovered spill. */
+const RESIDUAL_EPSILON = 1e-3;
+
 /**
- * True when every part of `box` (with its own frame) outside `clip` lies inside the holder's
- * footprint, so the holder's own reported spill past that clip already covers it. A rotated
- * clip compares the actual polygons: area outside the clip and outside the holder is nil.
+ * True when every part of `box` (with its own frame) outside `clip` lies within `TOLERANCE` px
+ * of the holder's footprint, so the holder's own reported spill past that clip already covers
+ * it. A rotated clip compares the actual polygons, both pushed out by the tolerance (a
+ * positional allowance, never one that grows with the layer): no uncovered area may remain. A
+ * footprint with no area (a line) is checked segment by segment.
  */
 function spillCovered(clip: ClipFrame, child: ReportedCut, holder: ReportedCut): boolean {
   if (!clip.local) return spillInside(child.box, clip.box, holder.box);
   const local = clip as ClipFrame & { local: NonNullable<ClipFrame["local"]> };
   const { clipPoly, layerPoly } = inClipSpace(local, child.box, child.frame);
   const holderPoly = inClipSpace(local, holder.box, holder.frame).layerPoly;
-  const outside = polygonArea(layerPoly) - overlapArea(layerPoly, clipPoly);
-  const insideHolder =
-    overlapArea(layerPoly, holderPoly) -
-    overlapArea(intersectPolygons(layerPoly, clipPoly), holderPoly);
-  // A sliver along an edge (sub-pixel rounding) is allowed, scaled to the layer's size.
-  const slack = TOLERANCE * Math.sqrt(Math.max(1, polygonArea(layerPoly)));
-  return outside - insideHolder <= slack;
+  const clipNear = offsetConvex(clipPoly, TOLERANCE);
+  const holderNear = offsetConvex(holderPoly, TOLERANCE);
+  if (polygonArea(layerPoly) > AREA_EPSILON) {
+    const residual =
+      polygonArea(layerPoly) -
+      overlapArea(layerPoly, clipNear) -
+      overlapArea(layerPoly, holderNear) +
+      overlapArea(intersectPolygons(layerPoly, clipNear), holderNear);
+    return residual <= RESIDUAL_EPSILON;
+  }
+  // Each segment's parts outside the clip must lie within the holder (both ends, as it is
+  // convex).
+  return edgesOf(layerPoly).every(([a, b]) => {
+    const inside = clipSegment(a, b, clipNear);
+    const at = (t: number): Point => ({ x: a.x + t * (b.x - a.x), y: a.y + t * (b.y - a.y) });
+    const outsideParts: Array<[number, number]> = inside
+      ? [
+          [0, inside[0]],
+          [inside[1], 1],
+        ]
+      : [[0, 1]];
+    return outsideParts
+      .filter(([t0, t1]) => t1 - t0 > 1e-9)
+      .every(([t0, t1]) => pointInConvex(at(t0), holderNear) && pointInConvex(at(t1), holderNear));
+  });
 }
 
 /**
