@@ -356,16 +356,33 @@ describe("checkLayout rules", () => {
       expect(kinds(root, { deep: true })).toEqual([]);
     });
 
-    test("a bound paint is skipped while the layer's other paints are still checked", () => {
+    // Round 11: a recommendation needs a one-paint stack. With a bound paint beside it, the
+    // other paint's colour is reported, but nothing is recommended.
+    test("a layer with a bound paint and another paint gets no recommendation", () => {
       const root = frame([
         rect("r", [
           solid({ bound: true }),
-          solid({ color: { r: 0, g: 1, b: 0 }, variable: "brand/green" }),
+          solid({ color: { r: 0, g: 1, b: 0 }, variable: "brand/green", near: true }),
         ]),
       ]);
       const { findings } = checkLayout(root, { deep: true });
       expect(findings).toHaveLength(1);
-      expect(findings[0].message).toContain('variable "brand/green"');
+      expect(findings[0].message).not.toContain("brand/green");
+      expect(findings[0].message).toContain("none is recommended");
+    });
+
+    test("a translucent or blended single paint gets no recommendation", () => {
+      for (const paint of [
+        solid({ opacity: 0.999, variable: "brand/red", near: true }),
+        solid({ blendMode: "MULTIPLY", variable: "brand/red", near: true }),
+      ]) {
+        const { findings } = checkLayout(frame([rect("r", [paint])]), {
+          deep: true,
+          paintStyles: [{ name: "Red", paints: [solid()] }],
+        });
+        expect(findings[0].message).not.toContain("brand/red");
+        expect(findings[0].message).not.toContain('"Red"');
+      }
     });
   });
 
@@ -628,8 +645,53 @@ describe("conservative colour recommendations", () => {
       deep: true,
       paintStyles,
     });
-    expect(faint.message).toContain('style "Green 10%"');
+    // Round 11: only an opaque single paint gets a recommendation, even from an equal style.
+    expect(faint.message).not.toContain('"Green 10%"');
     expect(faint.message).toContain("at 10%");
+  });
+
+  test("a variable-backed style whose stored RGB matches a static fill is not recommended", async () => {
+    const paintStyles = styles({
+      name: "Green (bound)",
+      paints: [
+        {
+          type: "SOLID",
+          color: green,
+          boundVariables: { color: { type: "VARIABLE_ALIAS", id: "V:9" } },
+        },
+      ],
+    });
+    const [finding] = await colour(rect([{ type: "SOLID", color: green }]), {
+      fonts,
+      deep: true,
+      paintStyles,
+    });
+    expect(finding.message).not.toContain("Green (bound)");
+  });
+
+  test("a static style is not recommended for a two-paint stack with a bound paint", async () => {
+    const paintStyles = styles({ name: "Green", paints: [{ type: "SOLID", color: green }] });
+    const stack = rect([
+      { type: "SOLID", color: green },
+      {
+        type: "SOLID",
+        color: red,
+        boundVariables: { color: { type: "VARIABLE_ALIAS", id: "V:1" } },
+      },
+    ]);
+    const findings = await colour(stack, { fonts, deep: true, paintStyles });
+    expect(findings.some((f) => f.message.includes('"Green"'))).toBe(false);
+  });
+
+  test("a 99.9% fill gets no variable suggestion", async () => {
+    const [finding] = await colour(rect([{ type: "SOLID", color: green, opacity: 0.999 }]), {
+      fonts,
+      deep: true,
+      variables: [
+        { name: "brand/green", values: [green], resolveForConsumer: () => ({ value: green }) },
+      ],
+    });
+    expect(finding.message).not.toContain("brand/green");
   });
 
   // Round 10: a green fill in Dark mode was told to bind a variable whose Dark value is red.
@@ -679,14 +741,17 @@ describe("conservative colour recommendations", () => {
   });
 
   // Round 10: one bound paint hid valid suggestions for the layer's other paints.
-  test("one bound paint does not hide another paint's variable", async () => {
-    const stack = rect(
-      [
-        { type: "SOLID", color: red },
-        { type: "SOLID", color: green },
-      ],
-      { boundVariables: { fills: [{ type: "VARIABLE_ALIAS", id: "V:1" }, undefined] } as never }
-    );
+  // Round 11: a binding is read from the paint's own boundVariables.color, and a bound second
+  // paint leaves nothing recommended (only one-paint stacks get recommendations).
+  test("a bound second paint leaves nothing recommended", async () => {
+    const stack = rect([
+      { type: "SOLID", color: green },
+      {
+        type: "SOLID",
+        color: red,
+        boundVariables: { color: { type: "VARIABLE_ALIAS", id: "V:1" } },
+      },
+    ]);
     const findings = await colour(stack, {
       fonts,
       deep: true,
@@ -695,7 +760,21 @@ describe("conservative colour recommendations", () => {
       ],
     });
     expect(findings).toHaveLength(1);
-    expect(findings[0].message).toContain('variable "brand/green"');
+    expect(findings[0].message).not.toContain("brand/green");
+  });
+
+  test("a single bound paint is not reported at all", async () => {
+    const bound = rect([
+      { type: "SOLID", color: green, boundVariables: { color: { type: "VARIABLE_ALIAS" } } },
+    ]);
+    const findings = await colour(bound, {
+      fonts,
+      deep: true,
+      variables: [
+        { name: "brand/green", values: [green], resolveForConsumer: () => ({ value: green }) },
+      ],
+    });
+    expect(findings).toEqual([]);
   });
 
   test("a layer with a paint style applied is left alone", async () => {
@@ -956,10 +1035,17 @@ describe("runLayoutCheck (walker)", () => {
     const rect = source("r", {
       fills: [{ type: "SOLID", visible: true, color: { r: 0, g: 0, b: 1 } }],
     });
+    // A binding is read from the paint's own boundVariables.color.
     const bound = source("b", {
       x: 20,
-      fills: [{ type: "SOLID", visible: true, color: { r: 0, g: 0, b: 1 } }],
-      boundVariables: { fills: [{ type: "VARIABLE_ALIAS", id: "V:1" }] },
+      fills: [
+        {
+          type: "SOLID",
+          visible: true,
+          color: { r: 0, g: 0, b: 1 },
+          boundVariables: { color: { type: "VARIABLE_ALIAS", id: "V:1" } },
+        },
+      ],
     });
     const root = source("f", { type: "FRAME", layoutMode: "NONE", children: [rect, bound] });
     const shallow = await runLayoutCheck([root], { fonts });

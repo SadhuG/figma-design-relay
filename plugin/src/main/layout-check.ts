@@ -551,35 +551,40 @@ export function checkLayout(root: CheckNode, opts: CheckOptions = {}): CheckResu
     }
 
     if (opts.deep && !inInstance && node.paints && !node.fillStyled) {
-      // Conservative: a style or variable is recommended only when provably identical. A style
-      // replaces the whole stack, so the whole stack must match it paint for paint; a variable
-      // binds one paint and was resolved for this very layer in the walk. A fill that some
-      // style or variable comes near, unproven, is reported with no recommendation; one nothing
-      // comes near is left alone.
-      const style = opts.paintStyles?.find((entry) => sameStack(node.paints!, entry.paints));
-      const seen = new Set<string>();
+      // A style or variable is recommended only in the one provably safe case: the layer's
+      // stack is a single plain paint (`plainPaint`: solid, visible, NORMAL, fully opaque,
+      // unbound), and the style is one plain paint of exactly that RGB, or the variable resolved
+      // for this very layer (in the walk) to exactly that RGB at alpha 1. Every other hard-coded
+      // fill that some style or variable comes near is reported with no recommendation; one
+      // nothing comes near is left alone.
+      const single = node.paints.length === 1 && plainPaint(node.paints[0]);
+      const only = node.paints[0];
+      const style = single
+        ? opts.paintStyles?.find(
+            (entry) =>
+              entry.paints.length === 1 &&
+              plainPaint(entry.paints[0]) &&
+              sameRgb(entry.paints[0].color!, only.color!)
+          )
+        : undefined;
       for (const paint of node.paints) {
         if (paint.type !== "SOLID" || !paint.visible || paint.bound || !paint.color) continue;
         const key = colorKey(paint.color, paint.opacity);
-        if (seen.has(key)) continue;
-        seen.add(key);
         const nearStyle = opts.paintStyles?.some((entry) =>
           entry.paints.some((p) => p.color && sameRgb(p.color, paint.color!))
         );
         let fix: string;
         if (style) {
-          fix = `The paint style "${style.name}" has exactly this layer's fills; apply it.`;
-        } else if (paint.variable) {
-          fix = `The variable "${paint.variable}" resolves to the same paint here; bind it.`;
+          fix = `The paint style "${style.name}" has exactly this fill; apply it.`;
+        } else if (single && paint.variable) {
+          fix = `The variable "${paint.variable}" resolves to exactly this colour here; bind it.`;
         } else if (paint.near || nearStyle) {
           fix =
-            "A local colour style or variable has a similar colour but not the same paint here, so none is recommended.";
+            "A local colour style or variable has a similar colour, but none is recommended: only a single opaque, unblended, unbound fill gets a recommendation.";
         } else {
           continue;
         }
         add(node, "hardcoded-color", `Fill ${key} is hard-coded. ${fix}`);
-        // A style answers for the whole stack: one finding says it.
-        if (style) break;
       }
     }
 
@@ -693,8 +698,12 @@ const isRgb = (v: unknown): v is { r: number; g: number; b: number } =>
   typeof (v as { g?: unknown }).g === "number" &&
   typeof (v as { b?: unknown }).b === "number";
 
-/** Two paints' opacities are the same when within this, compared as numbers, unrounded. */
-const OPACITY_EPSILON = 1 / 512;
+/**
+ * "Fully opaque" (and "alpha 1") allows only floating-point noise, compared as numbers before
+ * any rounding: 1/512 would let a 99.9% fill (0.999) pass, and a binding or style swap would
+ * then visibly change it.
+ */
+const OPAQUE_EPSILON = 1e-4;
 /** RGB channels must match exactly; this only absorbs floating-point noise. */
 const RGB_EPSILON = 1e-6;
 
@@ -723,46 +732,46 @@ export function paintInfoOf(raw: unknown, bound = false): PaintInfo {
 }
 
 /**
- * Whether two paints are provably the same: both solid and visible, exact RGB, the same
- * effective opacity (within `OPACITY_EPSILON`, as numbers) and the same blend mode.
+ * The one kind of paint a recommendation is ever offered for, or matched against: solid,
+ * visible, NORMAL blend, fully opaque (effective opacity within `OPAQUE_EPSILON` of 1, compared
+ * as numbers), and not bound to a variable.
  */
-const samePaint = (a: PaintInfo, b: PaintInfo): boolean =>
-  a.type === "SOLID" &&
-  b.type === "SOLID" &&
-  a.visible &&
-  b.visible &&
-  !!a.color &&
-  !!b.color &&
-  sameRgb(a.color, b.color) &&
-  Math.abs(a.opacity - b.opacity) <= OPACITY_EPSILON &&
-  a.blendMode === b.blendMode;
+const plainPaint = (paint: PaintInfo): boolean =>
+  paint.type === "SOLID" &&
+  paint.visible &&
+  paint.blendMode === "NORMAL" &&
+  Math.abs(paint.opacity - 1) <= OPAQUE_EPSILON &&
+  !paint.bound &&
+  !!paint.color;
 
-/** A style replaces the whole fill stack: the stacks must match paint for paint. */
-const sameStack = (layer: PaintInfo[], style: PaintInfo[]): boolean =>
-  layer.length > 0 &&
-  layer.length === style.length &&
-  layer.every((paint, i) => samePaint(paint, style[i]));
+/** A paint's own variable binding (`boundVariables.color`), the only binding read. */
+const boundColor = (paint: unknown): boolean =>
+  Boolean(
+    (paint as { boundVariables?: { color?: unknown } } | null | undefined)?.boundVariables?.color
+  );
 
-/** The local paint styles with their whole paint stacks, hidden paints included. */
+/**
+ * The local paint styles with their whole paint stacks, hidden paints included; a paint bound
+ * to a variable is marked, so a variable-backed style is never offered as a static one.
+ */
 export function paintStyleEntries(
   styles: { name: string; paints: readonly unknown[] }[]
 ): PaintStyleEntry[] {
   return styles.map((style) => ({
     name: style.name,
-    paints: [...style.paints].map((paint) => paintInfoOf(paint)),
+    paints: [...style.paints].map((paint) => paintInfoOf(paint, boundColor(paint))),
   }));
 }
 
 /**
- * Decides, for one unbound solid paint on `consumer`, which variable (if any) resolves to
- * exactly that paint there. A candidate has the paint's RGB in some mode; it is proven only by
- * `resolveForConsumer(consumer)` (the layer's own mode) giving the same RGB, with an alpha equal
- * to the paint's opacity while the paint itself is fully opaque (so binding changes nothing).
- * A candidate that cannot be resolved, or resolves otherwise, only marks the paint `near`.
+ * For one hard-coded solid paint on `consumer`: marks it `near` when some variable has its RGB
+ * in some mode. When `eligible` (the layer's single plain paint), names the first variable that
+ * `resolveForConsumer(consumer)` (the layer's own mode) resolves to exactly that RGB at alpha 1.
+ * A candidate that cannot be resolved, or resolves otherwise, is never named.
  */
 function resolveVariableFor(
   paint: PaintInfo,
-  rawOpacity: number,
+  eligible: boolean,
   consumer: unknown,
   variables: readonly VariableCandidate[]
 ): void {
@@ -772,7 +781,7 @@ function resolveVariableFor(
   );
   if (candidates.length === 0) return;
   paint.near = true;
-  if (Math.abs(rawOpacity - 1) > OPACITY_EPSILON) return;
+  if (!eligible) return;
   for (const candidate of candidates) {
     let resolved: unknown;
     try {
@@ -782,8 +791,7 @@ function resolveVariableFor(
     }
     if (!isRgb(resolved) || !sameRgb(resolved, color)) continue;
     const a = (resolved as { a?: unknown }).a;
-    const alpha = typeof a === "number" ? a : 1;
-    if (Math.abs(alpha - paint.opacity) > OPACITY_EPSILON) continue;
+    if (Math.abs((typeof a === "number" ? a : 1) - 1) > OPAQUE_EPSILON) continue;
     paint.variable = candidate.name;
     return;
   }
@@ -1037,25 +1045,21 @@ export async function walkSnapshot(
     if (maxFontSize !== undefined) node.maxFontSize = maxFontSize;
 
     if (opts.deep) {
-      // An applied paint style guards the whole layer; a variable binding guards one paint.
+      // An applied paint style guards the whole layer. A paint's binding is read from its own
+      // `boundVariables.color` only: Figma does not document how a node-level list aligns.
       node.fillStyled = typeof source.fillStyleId === "string" && source.fillStyleId !== "";
       const raw = Array.isArray(source.fills) ? (source.fills as unknown[]) : [];
-      const layerBound = Array.isArray(source.boundVariables?.fills)
-        ? (source.boundVariables.fills as unknown[])
-        : [];
-      node.paints = raw.map((paint, i) => {
-        const own = (paint as { boundVariables?: { color?: unknown } } | null)?.boundVariables;
-        const bound = Boolean(own?.color) || Boolean(layerBound[i]);
-        const info = paintInfoOf(paint, bound);
-        if (info.type === "SOLID" && info.visible && !bound && info.color && opts.variables) {
-          const rawOpacity =
-            typeof (paint as { opacity?: unknown }).opacity === "number"
-              ? (paint as { opacity: number }).opacity
-              : 1;
-          resolveVariableFor(info, rawOpacity, source, opts.variables);
+      const paints = raw.map((paint) => paintInfoOf(paint, boundColor(paint)));
+      // Only a single plain paint can be offered a variable; any other is only marked `near`.
+      const eligible = paints.length === 1 && plainPaint(paints[0]);
+      if (opts.variables) {
+        for (const info of paints) {
+          if (info.type === "SOLID" && info.visible && !info.bound && info.color) {
+            resolveVariableFor(info, eligible, source, opts.variables);
+          }
         }
-        return info;
-      });
+      }
+      node.paints = paints;
     }
 
     for (const child of source.children ?? []) {
