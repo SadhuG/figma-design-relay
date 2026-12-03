@@ -46,7 +46,9 @@ paths:
   to one unversioned `figma-design-relay/` folder: `plugin/` (stable `manifest.json` + `dist/`),
   `server/` (`dist/`, `dashboard/` beside it, `package.json`, `bun.lock` and production
   `node_modules/`, so the user needs Node ≥ 20 and no Bun), `VERSION`, `README.md`, `CHANGELOG.md`,
-  `LICENSE.md`. README's Quick Start documents that layout — keep them in step.
+  `LICENSE.md`. README's Quick Start documents that layout — keep them in step. The archive has
+  no `docs/` or `.claude/`, so a link from `README.md` or `CHANGELOG.md` into the repository is
+  absolute (`https://github.com/SadhuG/figma-design-relay/blob/main/<path>`), never relative.
 
 ## CI
 

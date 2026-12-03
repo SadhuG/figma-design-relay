@@ -181,7 +181,7 @@ quick wins.
 ## [0.10.0] - 2026-10-19
 
 The plugin panel's four "Later" states from Board 10, built after the decisions of 2026-10-19
-([plan](docs/superpowers/plans/2026-10-19-panel-later-states/00-overview.md)).
+([plan](https://github.com/SadhuG/figma-design-relay/blob/main/docs/superpowers/plans/2026-10-19-panel-later-states/00-overview.md)).
 
 ### Added
 
@@ -216,9 +216,9 @@ editor gates, follower validation and file safety. Ten new tools: 64 in all.
 
 ### Added
 
-- `get_prototype_connections`, `trace_prototype_flow` and `get_node`'s `includePrototype`: read-only prototype inspection with resolved destinations, variables and modes, bounded scans and breadth-first screen traces. Design files only ([guide](docs/guides/prototypes.md)).
-- `create_svg`: SVG markup or a workspace `.svg` file, up to 2 MiB, as editable vector layers in design files ([guide](docs/guides/svg.md)).
-- `distribute_horizontally`, `distribute_vertically`, `align_to_grid`, `place_below`, `place_right_of`, `duplicate_with_offset` and `fit_to_content` for arranging existing nodes ([guide](docs/guides/layout.md)).
+- `get_prototype_connections`, `trace_prototype_flow` and `get_node`'s `includePrototype`: read-only prototype inspection with resolved destinations, variables and modes, bounded scans and breadth-first screen traces. Design files only ([guide](https://github.com/SadhuG/figma-design-relay/blob/main/docs/guides/prototypes.md)).
+- `create_svg`: SVG markup or a workspace `.svg` file, up to 2 MiB, as editable vector layers in design files ([guide](https://github.com/SadhuG/figma-design-relay/blob/main/docs/guides/svg.md)).
+- `distribute_horizontally`, `distribute_vertically`, `align_to_grid`, `place_below`, `place_right_of`, `duplicate_with_offset` and `fit_to_content` for arranging existing nodes ([guide](https://github.com/SadhuG/figma-design-relay/blob/main/docs/guides/layout.md)).
 - `set_node_properties` takes `nodeIds` to patch several nodes, checking every node and property before writing any.
 - FigJam: `set_text_content` and `set_text_properties` edit sticky and shape-with-text labels; `create_sticky` gains name, parent and wide width; `create_shape_with_text` gains name, parent, rotation, fill, stroke and label font and color; `create_connector` gains free endpoints, chosen sides, name, parent and stroke styling; `create_section` gains parent, background and hidden contents. `characters` is accepted as an alias for `text` on stickies and shapes.
 
@@ -248,7 +248,7 @@ editor gates, follower validation and file safety. Ten new tools: 64 in all.
 
 ### Verification
 
-- See [the integration record](docs/reference/2026-10-18-upstream-relay-live-check.md) for the tested build, automated results and live Figma checks.
+- See [the integration record](https://github.com/SadhuG/figma-design-relay/blob/main/docs/reference/2026-10-18-upstream-relay-live-check.md) for the tested build, automated results and live Figma checks.
 
 ## [0.8.1] - 2026-10-18
 
@@ -302,7 +302,7 @@ editor gates, follower validation and file safety. Ten new tools: 64 in all.
 
 ### Verification
 
-- Automated regression tests and 13 live checks across Design, FigJam and Slides cover the reviewed fixes. File routing, off-page reads, image import, exports and connection recovery were checked against the candidate; see the [project review](docs/reference/2026-10-01-project-review.md) for results and limits.
+- Automated regression tests and 13 live checks across Design, FigJam and Slides cover the reviewed fixes. File routing, off-page reads, image import, exports and connection recovery were checked against the candidate; see the [project review](https://github.com/SadhuG/figma-design-relay/blob/main/docs/reference/2026-10-01-project-review.md) for results and limits.
 
 ## [0.7.7] - 2026-10-01
 
@@ -311,7 +311,7 @@ editor gates, follower validation and file safety. Ten new tools: 64 in all.
 - A Dev plugin's name now carries its port — **Figma Design Relay (Dev: _name_, port _port_)** —
   so Figma's Development menu says which relay each one dials and it can't be mistaken for the
   stable plugin on 1994. See the
-  [live verification report](docs/reference/2026-10-01-dev-name-port-live-check.md).
+  [live verification report](https://github.com/SadhuG/figma-design-relay/blob/main/docs/reference/2026-10-01-dev-name-port-live-check.md).
 
 ## [0.7.6] - 2026-09-30
 
@@ -332,7 +332,7 @@ editor gates, follower validation and file safety. Ten new tools: 64 in all.
 
 - Geometry and follower RPC behavior are covered by automated tests. Design,
   FigJam and Slides paths were also checked live after the merge; see the
-  [live verification report](docs/reference/2026-10-01-upstream-sync-live-check.md)
+  [live verification report](https://github.com/SadhuG/figma-design-relay/blob/main/docs/reference/2026-10-01-upstream-sync-live-check.md)
   for the tested build, cases, results and remaining coverage.
 
 ## [0.7.5] - 2026-09-27
