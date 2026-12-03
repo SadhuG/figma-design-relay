@@ -453,7 +453,8 @@ export class Bridge {
           typeof resp !== "object" ||
           typeof resp.requestId !== "string" ||
           typeof resp.type !== "string" ||
-          (resp.error !== undefined && typeof resp.error !== "string")
+          (resp.error !== undefined && typeof resp.error !== "string") ||
+          (resp.code !== undefined && typeof resp.code !== "string")
         ) {
           throw new Error("Malformed plugin response");
         }
@@ -463,7 +464,7 @@ export class Bridge {
           this.pending.delete(resp.requestId);
           if (
             resp.error !== undefined &&
-            isDispatcherRefusal(resp.error, pending.type) &&
+            isOlderPluginRefusal(resp, pending.type) &&
             !resp.error.includes(OLD_PLUGIN_ADVICE)
           ) {
             // "Unknown request type: list_fonts" has no full stop of its own.
@@ -928,6 +929,23 @@ ${notice}`);
 const UNKNOWN_REQUEST = "Unknown request type";
 const OLD_PLUGIN_ADVICE =
   "This file's relay plugin is older than the relay server. Relaunch it in Figma; list_files shows its version.";
+
+/**
+ * Request types a plugin from before 0.13.0 does not have. A reply without an error `code` comes
+ * from such a plugin, so its refusal text is trusted only for these: for any other type (a
+ * `run_script` that throws those words, say) it is the tool's own error.
+ */
+const TYPES_OLDER_PLUGINS_LACK = new Set(["check_layout", "list_fonts", RUN_SCRIPT_FONTS]);
+
+/**
+ * True when the plugin refused the request type itself, so it is older than the relay. A plugin
+ * from 0.13.0 on says so with `code: "unknown-request-type"` on the reply, and its code decides;
+ * an older one sends no code, and only its dispatcher's text for a type it lacks counts.
+ */
+function isOlderPluginRefusal(resp: BridgeResponse, type: string): boolean {
+  if (resp.code !== undefined) return resp.code === "unknown-request-type";
+  return TYPES_OLDER_PLUGINS_LACK.has(type) && isDispatcherRefusal(resp.error ?? "", type);
+}
 
 /**
  * True when the error is the plugin dispatcher's own refusal of this request type

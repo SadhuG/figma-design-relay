@@ -175,7 +175,16 @@ type PluginResponse = {
   requestId: string;
   data?: unknown;
   error?: string;
+  /** On an error: whether the dispatcher refused the request type or the tool failed. */
+  code?: "unknown-request-type" | "tool-error";
 };
+
+/** The dispatcher's refusal of a request type it does not know. */
+class UnknownRequestType extends Error {
+  constructor(type: string) {
+    super(`Unknown request type: ${type}`);
+  }
+}
 
 const fileIdentity = createFileIdentity({
   figmaFileKey: () => figma.fileKey,
@@ -2664,13 +2673,16 @@ const handleRequest = async (request: ServerRequest): Promise<PluginResponse> =>
           ),
         };
       default:
-        throw new Error(`Unknown request type: ${request.type}`);
+        throw new UnknownRequestType(request.type);
     }
   } catch (error) {
     return {
       type: request.type,
       requestId: request.requestId,
       error: withHint(error instanceof Error ? error.message : String(error)),
+      // The relay trusts this code, not the message, to tell this plugin's own refusal of a
+      // request type (it is older than the relay) from a tool error that uses the same words.
+      code: error instanceof UnknownRequestType ? "unknown-request-type" : "tool-error",
     };
   }
 };

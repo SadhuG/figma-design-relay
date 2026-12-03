@@ -655,6 +655,44 @@ describe("forgiving file lookup", () => {
     );
   });
 
+  // A current plugin codes its errors, and the code decides; a reply with no code is from an
+  // older plugin, which can only lack the types added since.
+  test("the relaunch advice follows the plugin's error code, and old text only for new types", async () => {
+    const old = await connectNamed("old", "Old Plugin");
+    const answer = async (type: string, reply: Record<string, unknown>) => {
+      old.once("message", (raw) => {
+        const request = JSON.parse(raw.toString());
+        old.send(JSON.stringify({ ...request, ...reply }));
+      });
+      return (await leader.getBridge().send(type, [], "old")).error;
+    };
+    const advice = "Relaunch it in Figma";
+    // A script that throws the refusal's words is a tool error.
+    expect(
+      await answer("run_script", { error: "Unknown request type: run_script", code: "tool-error" })
+    ).not.toContain(advice);
+    expect(
+      await answer("check_layout", {
+        error: "Unknown request type: check_layout",
+        code: "tool-error",
+      })
+    ).not.toContain(advice);
+    // The dispatcher's coded refusal gets it, whatever the type.
+    expect(
+      await answer("future_tool", {
+        error: "Unknown request type: future_tool",
+        code: "unknown-request-type",
+      })
+    ).toContain(advice);
+    // No code: only a type older plugins lack.
+    expect(await answer("run_script", { error: "Unknown request type: run_script" })).not.toContain(
+      advice
+    );
+    expect(await answer("list_fonts", { error: "Unknown request type: list_fonts" })).toContain(
+      advice
+    );
+  });
+
   // Only the dispatcher's own refusal of this request's type means an older plugin.
   test("other errors that mention an unknown request type get no relaunch advice", async () => {
     const old = await connectNamed("old", "Old Plugin");

@@ -1549,3 +1549,19 @@ test("check_layout never pauses for progress, so a throttled tab cannot slow it"
     globalThis.setTimeout = realSetTimeout;
   }
 });
+
+// The relay adds "relaunch the plugin" advice only to the dispatcher's own refusal, which it
+// knows by this code: never to a tool error that happens to say the same words.
+test("an unknown request type is refused with a code the relay can trust", async () => {
+  const refused = await dispatch("no_such_tool");
+  expect(refused.error).toContain("Unknown request type: no_such_tool");
+  expect(refused.code).toBe("unknown-request-type");
+});
+
+test("a tool error carries the tool-error code, even when it reads like a refusal", async () => {
+  const thrown = await dispatch("run_script", undefined, {
+    code: 'throw "Unknown request type: run_script"',
+  });
+  expect(thrown.error).toContain("Unknown request type: run_script");
+  expect(thrown.code).toBe("tool-error");
+});
