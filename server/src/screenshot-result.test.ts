@@ -517,6 +517,46 @@ test("the fallback's preview is shrunk to the per-image budget, not just the cal
   expect(Buffer.from(images[0].data, "base64").length).toBeLessThanOrEqual(IMAGE_BYTES_BUDGET);
 });
 
+// The preview of a tiled screenshot is one band of it, not "the first image" of the call.
+test("a tiled screenshot's preview names its tile and node", async () => {
+  const tiles = [0, 1, 2, 3, 4, 5].map((i) => ({ x: 0, y: i * 50, width: 400, height: 50 }));
+  const plain = await screenshotResult(
+    single({ nodeId: "1:9", nodeName: "Long", width: 400, height: 300, tiles }),
+    { raw: false, dir, write, cutTiles }
+  );
+  const text = (plain.content[0] as { text: string }).text;
+  expect(text).toContain('Tile 1 of 6 of 1:9 "Long" follows as a preview');
+  expect(text).not.toContain("The first image");
+
+  const shrunk = await screenshotResult(
+    single({ nodeId: "1:9", nodeName: "Long", width: 1440, height: 10000, tiles: fiveBands }),
+    { raw: false, dir, write, cutTiles: bigCut(IMAGE_BYTES_BUDGET + 1), shrink: shrinkTo(300_000) }
+  );
+  const shrunkText = (shrunk.content[0] as { text: string }).text;
+  expect(shrunkText).toContain('Tile 1 of 5 of 1:9 "Long" follows as a preview, shrunk to');
+  expect(shrunkText).toContain("its file holds that tile at full size");
+  expect(shrunkText).not.toContain("the full image");
+});
+
+test("an untiled screenshot's preview is still called the first image", async () => {
+  const result = await screenshotResult(
+    {
+      exports: ["1:1", "1:2", "1:3", "1:4", "1:5"].map((nodeId) => ({
+        nodeId,
+        nodeName: "N",
+        format: "PNG",
+        base64: b64(pngHeader(400, 300, 1_300_000)),
+        width: 400,
+        height: 300,
+      })),
+    },
+    { raw: false, dir, write, cutTiles }
+  );
+  expect((result.content[0] as { text: string }).text).toContain(
+    "The first image follows as a preview."
+  );
+});
+
 test("scale is rounded to two decimals", async () => {
   const result = await screenshotResult(single({ scaleUsed: 1.388888 }), {
     raw: false,

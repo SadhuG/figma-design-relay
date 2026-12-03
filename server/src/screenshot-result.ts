@@ -293,14 +293,19 @@ async function saveAsFiles(
       .filter((p) => fitsImageBudget(p.bytes.length, p.width, p.height))
       .map((p) => ({ piece: p, shrunk: false }))[0] ??
     null;
-  const which = preview?.piece === pieces[0] || preview?.shrunk ? "The first image" : null;
+  // A tile is one band of its node's screenshot, so it is named as that, not "the first image".
+  const first = pieces[0];
+  const firstName = first.tile
+    ? `Tile ${first.tile.index} of ${first.tile.of} of ${first.nodeId} "${first.nodeName}"`
+    : "The first image";
+  const which = preview?.piece === pieces[0] || preview?.shrunk ? firstName : null;
   const previewLine = !preview
     ? ""
     : preview.shrunk
-      ? ` The first image follows as a preview, shrunk to ${preview.piece.width}×${preview.piece.height}; the file holds the full image.`
+      ? ` ${firstName} follows as a preview, shrunk to ${preview.piece.width}×${preview.piece.height}; ${first.tile ? "its file holds that tile at full size, and each other tile is in its own file" : "the file holds the full image"}.`
       : which
-        ? " The first image follows as a preview."
-        : ` The first image could not be shrunk to fit, so ${describe(preview.piece)} follows as the preview.`;
+        ? ` ${firstName} follows as a preview.`
+        : ` ${firstName} could not be shrunk to fit, so ${describe(preview.piece)} follows as the preview.`;
   const note = preview
     ? ""
     : "\nNo image fits the per-image limit and the first could not be shrunk, so no preview is attached. Read the files you need.";
