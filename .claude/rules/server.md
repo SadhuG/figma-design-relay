@@ -141,7 +141,8 @@ Adding a tool? Use the `add-mcp-tool` skill — it is a checklist across both pa
   memory; past them the call is refused as busy. A new runner path must do the same.
   `process_image` info reads a path or base64 header only (`loadImageHeader`, 256 KB) and takes
   no place. A step forks its helper only after the previous helper's process exits; only a
-  helper with no pid (it never started) ends that wait early (`HELPER_EXIT_GRACE_MS` at most).
+  helper with no pid (it never started) ends that wait early. Past `HELPER_EXIT_GRACE_MS` the
+  waiting step fails, and the barrier stays until that process exits: never fork beside it.
 - **The "relaunch the plugin" advice follows the plugin's error `code`** (`src/older-plugin.ts`,
   used by the bridge and by followers). A plugin from 0.13.0 on marks its dispatcher's refusal
   `unknown-request-type` and every other error `tool-error`; the leader passes the code on
@@ -156,6 +157,10 @@ Adding a tool? Use the `add-mcp-tool` skill — it is a checklist across both pa
   copies with one stored key apart. The bridge files the plugin under `relayKey`. A follower
   sends a reserved key (`isReservedRelayKey`) with `exact: true`, so an older leader refuses it
   rather than forgiving it onto the only open file.
+- **Every connection has a session.** A plugin before 0.13.0 sends none, so the bridge makes a
+  `conn-<uuid>` token for that connection (`legacySession`), which pins follow-ups like any
+  session. Such a connection keeps the old behaviour of being replaced by the next socket with
+  its key, and the replacement gets a new token.
 - **Every PNG the image runner encodes keeps the source PNG's colour chunks**
   (`withColourChunks(out, readColourChunks(source))` from `src/png-colour.ts`): the codecs write
   none, so dropping them reads a Display P3 export as sRGB. A new encode path must do the same.

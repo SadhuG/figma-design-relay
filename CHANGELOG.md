@@ -108,7 +108,8 @@ daily friction.
   in a moment (`get_design_context` leaves the screenshot out and still returns the tree).
   Measuring (`info: true`) a file or base64 image reads only its first 256 KB and takes no
   place. Each image helper starts only after the last one has exited, so two never hold their
-  memory at once.
+  memory at once; if one has not exited after 5 seconds, the waiting image fails with a clear
+  error rather than start beside it.
 - A base64 source of exactly 64 MB is accepted (its `=` padding no longer counts), a PNG with a
   zero width or height is refused as unreadable, and an image helper whose codecs fail to load
   says the install may be incomplete.
@@ -124,8 +125,10 @@ daily friction.
 - Behind a 0.12 relay leader, the plugin connects under a session key, as 0.12 plugins did:
   the file's stored key is sent only to a leader that keeps two open copies apart. A follower
   sends a `relay-…` or window key exactly, so an older leader refuses it instead of reading
-  another open file. Base64 images are measured as the decoder reads them (line breaks and
-  padding are not data).
+  another open file. A 0.12 plugin behind this relay gets a connection token from the leader,
+  so `search_design_system`, screenshot batches and Code Connect writes reach its file again.
+  Base64 images are measured as the decoder reads them (line breaks and padding are not data),
+  wrapped or not. The panel shows Live once the relay has filed the plugin, not on connect.
 - `run_script` refused in the wrong editor names `run_script`, and with `fontsOptional` a script
   that fails keeps the fonts that did not load in its error.
 - `check_layout` keeps the first overlaps in layer order when it caps findings; measures a
