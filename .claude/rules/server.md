@@ -136,7 +136,9 @@ Adding a tool? Use the `add-mcp-tool` skill — it is a checklist across both pa
 - **Every PNG the image runner encodes keeps the source PNG's colour chunks**
   (`withColourChunks(out, readColourChunks(source))` from `src/png-colour.ts`): the codecs write
   none, so dropping them reads a Display P3 export as sRGB. A new encode path must do the same.
-  JPEG and WebP outputs carry no profile, so screenshot tiles stay PNG.
+  JPEG and WebP outputs carry no profile, so screenshot tiles stay PNG. `withColourChunks`
+  copies an iCCP only when its ICC data colour space fits the output's colour type (GRAY into
+  greyscale, RGB into colour): the encoder writes RGBA, so a grey source's profile is dropped.
 - **The dashboard is read-only and same-origin.** `GET /` and `/api/status` (`src/dashboard-http.ts`)
   refuse any `Host` but `127.0.0.1:<port>`/`localhost:<port>` (DNS rebinding), the API refuses
   foreign `Origin` and cross-site `Sec-Fetch-Site`, and every reply carries a strict CSP. Never add

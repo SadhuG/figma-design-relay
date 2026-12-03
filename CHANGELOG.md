@@ -80,15 +80,17 @@ daily friction.
   was too large to shrink. A very tall frame's tiles are planned within 32,767 px.
 - `check_layout` on a selected frame reports what a clipping frame above the selection cuts,
   and no longer calls a selected spacer in an auto-layout frame empty. It measures layers in a
-  rotated clipping frame's own coordinates, as polygons, and a line crossing one reads as
-  partly cut. A colour style or variable is recommended only for a layer whose whole fill is
+  rotated clipping frame's own coordinates, as polygons, and a line crossing any clipping
+  frame (a horizontal or vertical one included) reads as partly cut. A colour style or variable is recommended only for a layer whose whole fill is
   one visible, fully opaque, normally blended, unbound solid paint: a style made of exactly one
   such paint of the same colour, or a variable that resolves to exactly that colour, fully
   opaque, for the layer in its own mode. Any other fill is reported as hard-coded with no
   recommendation, noting a similar style or variable when there is one.
 - Screenshot tiles and `process_image` keep a PNG's colour profile (an embedded ICC profile,
   such as Display P3, or its sRGB and gamma chunks), so the colours read as exported. Only PNG
-  to PNG keeps it: a JPEG or WebP output carries no profile.
+  to PNG keeps it: a JPEG or WebP output carries no profile. A greyscale PNG's grey profile is
+  dropped, since the output is always colour and the PNG format allows a grey profile only in a
+  greyscale image.
 - Code Connect and `search_design_system`'s `files` never read a `relay-…` or `…-w…` key as
   another open file's name, even after the relay has forgotten that key closed.
 - A follow-up request pinned to a plugin session is never answered by an older relay leader

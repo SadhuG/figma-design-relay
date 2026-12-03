@@ -205,6 +205,7 @@ Every tip carries a mark:
   `process_image` (`maxSidePx`, `crop`, `format`, or `info: true` to just measure). See the
   resize tip under Images for its limits. A PNG kept as PNG keeps its colour profile (Display
   P3, say); converting to JPEG or WebP drops it, so stay in PNG when colour accuracy matters.
+  A greyscale PNG's grey profile is dropped too, since the output is always colour.
   _fixed in v0.13.0_. **Contact sheets** (combining
   images into one) are not a relay feature; use ImageMagick (`magick`) or a script. Install
   status is tracked on the machine, not in the relay. _still needed_
