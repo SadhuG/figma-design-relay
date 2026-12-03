@@ -150,3 +150,28 @@ test("the pinned route refuses list_files, even with exact and a session", async
     expect(json.error).toContain("list_files");
   }
 });
+
+// The plugin's error code rides on the /rpc reply, so a follower can tell a dispatcher refusal
+// from a tool error.
+test("a /rpc error reply carries the plugin's error code", async () => {
+  const leader = new Leader(0);
+  await leader.start();
+  closers.push(() => leader.stop());
+  const port = leader.address()!.port;
+  const socket = new WebSocket(`ws://127.0.0.1:${port}/ws?fileKey=k-a&fileName=A&session=s1`);
+  closers.push(() => socket.terminate());
+  await new Promise<void>((resolve, reject) => {
+    socket.once("open", resolve);
+    socket.once("error", reject);
+  });
+  socket.on("message", (raw) => {
+    const request = JSON.parse(raw.toString());
+    socket.send(JSON.stringify({ ...request, error: "boom", code: "tool-error" }));
+  });
+  const response = await fetch(`http://127.0.0.1:${port}/rpc`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ tool: "get_node", nodeIds: ["1:1"], fileKey: "k-a" }),
+  });
+  expect(await response.json()).toMatchObject({ error: "boom", code: "tool-error" });
+});

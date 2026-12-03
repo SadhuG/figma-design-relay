@@ -219,6 +219,8 @@ export interface RPCRequest {
 export interface RPCResponse {
   data?: unknown;
   error?: string;
+  /** The plugin's error code (see `BridgeResponse.code`); absent from an older leader. */
+  code?: string;
   notice?: string;
   /** The file that answered (see `BridgeResponse.fileKey`). */
   fileKey?: string;

@@ -309,7 +309,8 @@ export class Leader {
           res,
           200,
           resp.error
-            ? { error: resp.error, ...file }
+            ? // The plugin's code tells a follower a dispatcher refusal from a tool error.
+              { error: resp.error, ...(resp.code ? { code: resp.code } : {}), ...file }
             : {
                 data: resp.data,
                 ...(resp.notice ? { notice: resp.notice } : {}),

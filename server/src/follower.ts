@@ -1,5 +1,12 @@
 import { INSTANCE_HEADER, INSTANCE_ID } from "./activity.js";
-import { cleanMatchedBy, PINNED_RPC_PATH, pinMismatch, withFile } from "./types.js";
+import { withOlderPluginAdvice } from "./older-plugin.js";
+import {
+  cleanMatchedBy,
+  isReservedRelayKey,
+  PINNED_RPC_PATH,
+  pinMismatch,
+  withFile,
+} from "./types.js";
 import type {
   BridgeResponse,
   ConnectedFile,
@@ -39,7 +46,11 @@ export class Follower {
     // as omitted.
     if (fileKey !== undefined) rpcReq.fileKey = fileKey;
     if (agent) rpcReq.agent = agent;
-    if (options.exact) rpcReq.exact = true;
+    // A reserved key (`relay-…`, `…-w…`) names one document or window. Sent exact, so an older
+    // leader that would forgive an unknown key onto the only open file refuses it instead.
+    if (options.exact || (fileKey !== undefined && isReservedRelayKey(fileKey.trim()))) {
+      rpcReq.exact = true;
+    }
     if (options.session !== undefined) rpcReq.session = options.session;
     // A request pinned to a session goes only to the route that enforces the pin: an older
     // leader (elected mid-batch) ignores `session` on /rpc and could answer from a copy.
@@ -68,8 +79,15 @@ export class Follower {
     const rpcResp = (await response.json()) as RPCResponse;
 
     if (rpcResp.error) {
+      // An older leader adds no relaunch advice and passes no code: the follower adds it here,
+      // by the same rules as the bridge (once, whichever side adds it).
+      const error = withOlderPluginAdvice(
+        rpcResp.error,
+        typeof rpcResp.code === "string" ? rpcResp.code : undefined,
+        requestType
+      );
       // Names the file the request reached, when the leader said, as the bridge does locally.
-      throw withFile(new Error(rpcResp.error), {
+      throw withFile(new Error(error), {
         ...rpcResp,
         matchedBy: cleanMatchedBy(rpcResp.matchedBy),
       });

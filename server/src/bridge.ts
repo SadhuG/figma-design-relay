@@ -13,6 +13,7 @@ import {
 } from "./types.js";
 import { ActivityLog } from "./activity.js";
 import { isReadRequest } from "./reads.js";
+import { withOlderPluginAdvice } from "./older-plugin.js";
 import type { CallOrigin } from "./activity.js";
 import type {
   BridgeRequest,
@@ -485,14 +486,8 @@ export class Bridge {
         if (pending && pending.ws === ws) {
           clearTimeout(pending.timeout);
           this.pending.delete(resp.requestId);
-          if (
-            resp.error !== undefined &&
-            isOlderPluginRefusal(resp, pending.type) &&
-            !resp.error.includes(OLD_PLUGIN_ADVICE)
-          ) {
-            // "Unknown request type: list_fonts" has no full stop of its own.
-            const sentence = /[.!?]$/.test(resp.error.trimEnd()) ? "" : ".";
-            resp.error = `${resp.error.trimEnd()}${sentence} ${OLD_PLUGIN_ADVICE}`;
+          if (resp.error !== undefined) {
+            resp.error = withOlderPluginAdvice(resp.error, resp.code, pending.type);
           }
           pending.resolve(resp);
         }
@@ -946,41 +941,6 @@ ${notice}`);
     this.held.clear();
     this.wss.close();
   }
-}
-
-/** What an older plugin answers for a tool it does not know. */
-const UNKNOWN_REQUEST = "Unknown request type";
-const OLD_PLUGIN_ADVICE =
-  "This file's relay plugin is older than the relay server. Relaunch it in Figma; list_files shows its version.";
-
-/**
- * Request types a plugin from before 0.13.0 does not have. A reply without an error `code` comes
- * from such a plugin, so its refusal text is trusted only for these: for any other type (a
- * `run_script` that throws those words, say) it is the tool's own error.
- */
-const TYPES_OLDER_PLUGINS_LACK = new Set(["check_layout", "list_fonts", RUN_SCRIPT_FONTS]);
-
-/**
- * True when the plugin refused the request type itself, so it is older than the relay. A plugin
- * from 0.13.0 on says so with `code: "unknown-request-type"` on the reply, and its code decides;
- * an older one sends no code, and only its dispatcher's text for a type it lacks counts.
- */
-function isOlderPluginRefusal(resp: BridgeResponse, type: string): boolean {
-  if (resp.code !== undefined) return resp.code === "unknown-request-type";
-  return TYPES_OLDER_PLUGINS_LACK.has(type) && isDispatcherRefusal(resp.error ?? "", type);
-}
-
-/**
- * True when the error is the plugin dispatcher's own refusal of this request type
- * ("Unknown request type: check_layout", perhaps with a full stop or a hint after it), not any
- * error that happens to contain the phrase, such as a font of that name.
- */
-function isDispatcherRefusal(error: string, type: string): boolean {
-  const text = error.trim();
-  const refusal = `${UNKNOWN_REQUEST}: ${type}`;
-  if (!text.startsWith(refusal)) return false;
-  const rest = text.slice(refusal.length);
-  return rest === "" || /^[.\s]/.test(rest);
 }
 
 /** A second window's generated key (defined beside the other key shapes in types.ts). */
