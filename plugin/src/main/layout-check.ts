@@ -346,6 +346,10 @@ function edgesOf(poly: Point[]): Array<[Point, Point]> {
 const pointInConvex = (p: Point, convex: Point[]): boolean =>
   convex.length >= 3 && clipSegment(p, p, convex) !== null;
 
+/** True when a layer's frame is rotated or skewed, so its box is larger than its shape. */
+const isTurned = (frame?: LocalFrame): boolean =>
+  !!frame && (Math.abs(frame.transform[1][0]) > 1e-6 || Math.abs(frame.transform[0][1]) > 1e-6);
+
 /** The clip for a frame: its local geometry too when it is rotated or skewed. */
 function clipFrameOf(box: Box, name: string, frame?: LocalFrame): ClipFrame {
   if (!frame) return { box, name };
@@ -389,14 +393,16 @@ function measureAgainst(
   frame?: LocalFrame
 ): { cut: number; gone: boolean } {
   if (!clip.local) {
-    // A footprint with no area (a line, at any angle) meets the clip only along its segment: a
-    // diagonal line's box can overlap a clip the line itself passes by.
+    // A footprint with no area (a line, at any angle) meets the clip only along its segment, and
+    // a turned layer only where its shape does: either one's box can overlap a clip it misses.
     const footprint = cornersOf(box, frame);
     const clipPoly = cornersOf(clip.box);
     const gone =
-      polygonArea(footprint) > AREA_EPSILON
-        ? intersectionArea(clip.box, box) === 0
-        : edgesOf(footprint).every(([a, b]) => clipSegment(a, b, clipPoly) === null);
+      polygonArea(footprint) <= AREA_EPSILON
+        ? edgesOf(footprint).every(([a, b]) => clipSegment(a, b, clipPoly) === null)
+        : isTurned(frame)
+          ? overlapArea(footprint, clipPoly) <= AREA_EPSILON
+          : intersectionArea(clip.box, box) === 0;
     return { cut: overflowOf(clip.box, box), gone };
   }
   const { clipPoly, layerPoly } = inClipSpace(
@@ -425,10 +431,22 @@ const RESIDUAL_EPSILON = 1e-3;
  * footprint with no area (a line) is checked segment by segment.
  */
 function spillCovered(clip: ClipFrame, child: ReportedCut, holder: ReportedCut): boolean {
-  if (!clip.local) return spillInside(child.box, clip.box, holder.box);
-  const local = clip as ClipFrame & { local: NonNullable<ClipFrame["local"]> };
-  const { clipPoly, layerPoly } = inClipSpace(local, child.box, child.frame);
-  const holderPoly = inClipSpace(local, holder.box, holder.frame).layerPoly;
+  // Boxes are the shapes only when nothing is turned; a turned holder's box would cover spill
+  // its shape does not, so then the polygons decide, in absolute coordinates.
+  const turned = isTurned(child.frame) || isTurned(holder.frame);
+  if (!clip.local && !turned) return spillInside(child.box, clip.box, holder.box);
+  let clipPoly: Point[];
+  let layerPoly: Point[];
+  let holderPoly: Point[];
+  if (clip.local) {
+    const local = clip as ClipFrame & { local: NonNullable<ClipFrame["local"]> };
+    ({ clipPoly, layerPoly } = inClipSpace(local, child.box, child.frame));
+    holderPoly = inClipSpace(local, holder.box, holder.frame).layerPoly;
+  } else {
+    clipPoly = cornersOf(clip.box);
+    layerPoly = cornersOf(child.box, child.frame);
+    holderPoly = cornersOf(holder.box, holder.frame);
+  }
   const clipNear = offsetConvex(clipPoly, TOLERANCE);
   const holderNear = offsetConvex(holderPoly, TOLERANCE);
   if (polygonArea(layerPoly) > AREA_EPSILON) {
@@ -537,15 +555,29 @@ function overlappingPairs(
       // A smaller layer sitting inside a bigger one is layering (a label on a card), not a clash.
       const [outer, inner] = areaA >= areaB ? [a.node, b.node] : [b.node, a.node];
       if (contains(outer.box, inner.box) && area(inner.box) < 0.9 * area(outer.box)) continue;
-      if (pairs.length < room) {
-        pairs.push({ upper: Math.max(a.index, b.index), lower: Math.min(a.index, b.index) });
-      } else {
+      // The scan runs in x order, but the pairs kept are the first `room` in layer order: kept
+      // sorted, a pair that comes earlier pushes out the last one kept.
+      const pair = { upper: Math.max(a.index, b.index), lower: Math.min(a.index, b.index) };
+      let at = pairs.length;
+      while (at > 0 && byLayerOrder(pair, pairs[at - 1]) < 0) at--;
+      if (at >= room) {
+        extra++;
+        continue;
+      }
+      pairs.splice(at, 0, pair);
+      if (pairs.length > room) {
+        pairs.pop();
         extra++;
       }
     }
   }
-  return { pairs: pairs.sort((p, q) => p.upper - q.upper || p.lower - q.lower), extra };
+  return { pairs, extra };
 }
+
+const byLayerOrder = (
+  p: { upper: number; lower: number },
+  q: { upper: number; lower: number }
+): number => p.upper - q.upper || p.lower - q.lower;
 
 /** Runs every rule over the snapshot. Findings come in tree order; `total` counts all of them. */
 export function checkLayout(root: CheckNode, opts: CheckOptions = {}): CheckResult {

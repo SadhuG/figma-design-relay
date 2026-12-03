@@ -119,6 +119,25 @@ describe("checkLayout rules", () => {
     expect(findings[0].message).toContain('"a"');
   });
 
+  // The scan runs left to right, but the findings it keeps under the cap follow layer order.
+  test("overlap: the findings cap keeps the first pairs in layer order, not scan order", () => {
+    const root = frame([
+      node({ id: "a", type: "RECTANGLE", box: box(40, 0, 50, 50) }),
+      node({ id: "b", type: "RECTANGLE", box: box(60, 0, 50, 50) }),
+      node({ id: "c", type: "RECTANGLE", box: box(20, 0, 50, 50) }),
+    ]);
+    const capped = checkLayout(root, { maxFindings: 1 });
+    expect(capped.findings.map((f) => f.nodeId)).toEqual(["b"]);
+    expect(capped.findings[0].message).toContain('"a"');
+    expect(capped.total).toBe(3);
+    const all = checkLayout(root).findings.map((f) => [f.nodeId, f.message.match(/"(.)"/)![1]]);
+    expect(all).toEqual([
+      ["b", "a"],
+      ["c", "a"],
+      ["c", "b"],
+    ]);
+  });
+
   test("overlap: a small layer sitting inside a larger one is layering, not a clash", () => {
     const root = frame([
       node({ id: "bg", type: "RECTANGLE", box: box(0, 0, 100, 100) }),
@@ -720,6 +739,67 @@ describe("outside-clip under a rotated clipping frame", () => {
     expect(await outsideClip(plainClip([dLine("d", 10, 10, 50, 50)]), "d")).toBeUndefined();
   });
 
+  // A turned layer's box is bigger than the layer: against an unrotated clip too, the shape
+  // decides. `diamond` is a square turned 45°, given by its top corner and its half-diagonal.
+  const diamond = (id: string, topX: number, topY: number, half: number, kids: SourceNode[] = []) =>
+    source(id, {
+      type: kids.length ? "FRAME" : "RECTANGLE",
+      layoutMode: "NONE",
+      clipsContent: false,
+      width: half * Math.SQRT2,
+      height: half * Math.SQRT2,
+      absoluteTransform: [
+        [Math.SQRT1_2, -Math.SQRT1_2, topX],
+        [Math.SQRT1_2, Math.SQRT1_2, topY],
+      ],
+      absoluteBoundingBox: { x: topX - half, y: topY, width: 2 * half, height: 2 * half },
+      children: kids,
+    });
+
+  test("a turned square whose box overlaps an unrotated clip, but not its shape, is outside", async () => {
+    // Centred at (-6, -6) with half-diagonal 10: its box reaches (4, 4), the square does not.
+    expect(await outsideClip(plainClip([diamond("d", -6, -16, 10)]), "d")).toContain(
+      "entirely outside"
+    );
+  });
+
+  test("a turned ancestor's box does not explain a child spill its shape misses", async () => {
+    // The ancestor, centred at (105, 60), crosses the clip's right edge; the child, at
+    // 130–135 × 25–30, is inside its box but outside the diamond.
+    const child = source("child", {
+      width: 5,
+      height: 5,
+      absoluteTransform: [
+        [1, 0, 130],
+        [0, 1, 25],
+      ],
+      absoluteBoundingBox: { x: 130, y: 25, width: 5, height: 5 },
+    });
+    const result = await runLayoutCheck([plainClip([diamond("parent", 105, 20, 40, [child])])], {
+      fonts,
+    });
+    const flagged = result.findings.filter((f) => f.kind === "outside-clip").map((f) => f.nodeId);
+    expect(flagged).toEqual(["parent", "child"]);
+  });
+
+  test("a turned ancestor's shape still explains a child spill it covers", async () => {
+    // The child sits inside the diamond, past the clip's right edge.
+    const child = source("child", {
+      width: 5,
+      height: 5,
+      absoluteTransform: [
+        [1, 0, 110],
+        [0, 1, 55],
+      ],
+      absoluteBoundingBox: { x: 110, y: 55, width: 5, height: 5 },
+    });
+    const result = await runLayoutCheck([plainClip([diamond("parent", 105, 20, 40, [child])])], {
+      fonts,
+    });
+    const flagged = result.findings.filter((f) => f.kind === "outside-clip").map((f) => f.nodeId);
+    expect(flagged).toEqual(["parent"]);
+  });
+
   test("a line inside the clip is not reported", async () => {
     expect(await outsideClip(plainClip([hLine("h", 10, 50, 80)]), "h")).toBeUndefined();
     expect(await outsideClip(rotatedFrame([vLine("v", 70.71, 30, 80)]), "v")).toBeUndefined();
@@ -1162,6 +1242,38 @@ describe("runLayoutCheck (walker)", () => {
     });
     expect(ticks).toBe(11);
     expect(awaited).toBe(11);
+  });
+
+  // Calling tick is not enough: the walk must wait for it, reading nothing until it settles.
+  test("the walk reads no layer property while a tick is still pending", async () => {
+    let reads = 0;
+    const counted = (node: SourceNode): SourceNode =>
+      new Proxy(node, {
+        get(target, key, receiver) {
+          reads++;
+          return Reflect.get(target, key, receiver);
+        },
+      });
+    const kids = Array.from({ length: 10 }, (_, i) => counted(source(`n${i}`)));
+    const root = counted(source("f", { type: "FRAME", layoutMode: "NONE", children: kids }));
+    let release!: () => void;
+    let readsAtFirstTick = -1;
+    let ticks = 0;
+    const run = runLayoutCheck([root], {
+      fonts,
+      tick: () => {
+        ticks++;
+        if (ticks > 1) return Promise.resolve();
+        readsAtFirstTick = reads;
+        return new Promise<void>((resolve) => (release = resolve));
+      },
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(ticks).toBe(1);
+    expect(reads).toBe(readsAtFirstTick);
+    release();
+    await run;
+    expect(ticks).toBe(11);
   });
 
   test("a hidden layer is read but its children are not walked", async () => {
