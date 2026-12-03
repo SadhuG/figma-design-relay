@@ -104,6 +104,25 @@ export function connectionDecision(
 /** How long a possible duplicate's existing socket gets to answer before it counts as dead. */
 export const REKEY_PROBE_MS = 2000;
 
+/**
+ * After a duplicate's existing socket answers the probe, how long the bridge watches it for a
+ * close that follows before it treats it as live and asks the newcomer to re-key.
+ */
+export const REKEY_SETTLE_MS = 250;
+
+/** Settles when the socket closes or `ms` pass, whichever comes first. */
+function closedWithin(ws: WebSocket, ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    const done = () => {
+      clearTimeout(timer);
+      ws.off("close", done);
+      resolve();
+    };
+    const timer = setTimeout(done, ms);
+    ws.on("close", done);
+  });
+}
+
 /** Ping a socket: true if it pongs or sends anything in time, false if it closes or stays silent. */
 function probeAlive(ws: WebSocket, timeoutMs: number): Promise<boolean> {
   return new Promise((resolve) => {
@@ -393,10 +412,14 @@ export class Bridge {
       ws.on("error", () => {});
       this.held.add(ws);
       ws.once("close", () => this.held.delete(ws));
-      void probeAlive(old.ws, REKEY_PROBE_MS).then((answered) => {
+      void probeAlive(old.ws, REKEY_PROBE_MS).then(async (answered) => {
+        // A socket that answers and then closes (ws pongs on its own, then the plugin goes) is
+        // no live duplicate: wait a moment for a close to follow before pushing the relaunch off
+        // its durable key.
+        if (answered && old.ws.readyState === WebSocket.OPEN) {
+          await closedWithin(old.ws, REKEY_SETTLE_MS);
+        }
         this.held.delete(ws);
-        // An answer from a socket that is closing (it pongs, then sends its close) is no live
-        // duplicate: the relaunch must not be pushed off its durable key.
         const alive = answered && old.ws.readyState === WebSocket.OPEN;
         if (!alive) {
           // The old socket is dead, whether or not the newcomer is still here to take its key.

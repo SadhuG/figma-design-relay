@@ -2158,6 +2158,31 @@ describe("the rekey probe", () => {
     expect(await closed).toBe(true);
   });
 
+  // The real order: ws answers the probe's ping with an automatic pong, then the incumbent's own
+  // ping handler closes it. The close comes just after the answer, not before. (Node's ws can
+  // deliver it within the same moment; 20 ms later makes the order the same on every runtime.)
+  test("an incumbent that closes right after its automatic pong loses the key to the relaunch", async () => {
+    const first = await connectWith("fileKey=dup&fileName=A&session=s1&durable=1");
+    first.once("ping", () => setTimeout(() => first.close(), 20));
+    const received: string[] = [];
+    const fresh = new WebSocket(
+      `ws://127.0.0.1:${leader.address()!.port}/ws?fileKey=dup&fileName=A&session=s2&durable=1`
+    );
+    sockets.push(fresh);
+    fresh.on("message", (data) => received.push(data.toString()));
+    await open(fresh);
+    const giveUp = Date.now() + 3000;
+    while (leader.getBridge().listConnectedFiles(true)[0]?.session !== "s2") {
+      if (Date.now() > giveUp || fresh.readyState !== WebSocket.OPEN) break;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    expect(received).not.toContain(JSON.stringify({ type: "relay-rekey" }));
+    expect(fresh.readyState).toBe(WebSocket.OPEN);
+    expect(leader.getBridge().listConnectedFiles(true)).toMatchObject([
+      { fileKey: "dup", session: "s2", durable: true },
+    ]);
+  });
+
   // An incumbent that answers the probe and closes in the same breath is not a live duplicate.
   test("an incumbent closing as it answers the probe lets the relaunch keep its key", async () => {
     await connectWith("fileKey=dup&fileName=A&session=s1&durable=1");
