@@ -621,6 +621,55 @@ describe("ImageRunner guards and failures", () => {
     );
   });
 
+  // An error from a helper that did start (an IPC error) is not its exit: the next helper must
+  // wait for the real one, or two would hold their memory at once.
+  test("after a started helper's error, the next helper waits for its exit", async () => {
+    const timeline: string[] = [];
+    let n = 0;
+    const spawn = (): HelperLike => {
+      const id = n++;
+      timeline.push(`spawn ${id}`);
+      const emitter = new EventEmitter();
+      let exited = false;
+      const exit = () => {
+        if (exited) return;
+        exited = true;
+        timeline.push(`exit ${id}`);
+        emitter.emit("exit", 0);
+        emitter.emit("disconnect");
+      };
+      return Object.assign(emitter, {
+        pid: 1000 + id,
+        send(msg: { step: string }) {
+          setTimeout(() => {
+            if (id === 0) {
+              emitter.emit("error", new Error("channel closed"));
+              return;
+            }
+            const result =
+              msg.step === "decode"
+                ? { width: 4, height: 4, format: "png", rgba: new Uint8Array(64), hasAlpha: false }
+                : [new Uint8Array(4)];
+            emitter.emit("message", { result });
+            exit();
+          }, 0);
+          return true;
+        },
+        // Termination is asynchronous: the process ends 30 ms after it is killed.
+        kill() {
+          setTimeout(exit, 30);
+          return true;
+        },
+      }) as unknown as HelperLike;
+    };
+    const runner = new ImageRunner({ spawn });
+    await expect(runner.run(new Uint8Array(8), { kind: "transform" })).rejects.toThrow(
+      /channel closed/
+    );
+    await runner.run(new Uint8Array(8), { kind: "transform" });
+    expect(timeline.slice(0, 3)).toEqual(["spawn 0", "exit 0", "spawn 1"]);
+  });
+
   test("an error event rejects with the start error", async () => {
     const emitter = new EventEmitter();
     const helper = Object.assign(emitter, {

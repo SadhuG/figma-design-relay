@@ -57,6 +57,8 @@ export const imageBusy = (others: number) =>
 
 /** The parts of a child process the runner uses; tests pass a fake. */
 export interface HelperLike {
+  /** The process id; undefined when the process never started. */
+  readonly pid?: number;
   send(message: unknown, callback?: (error: Error | null) => void): unknown;
   on(event: "message", listener: (message: any) => void): unknown;
   on(event: "disconnect", listener: () => void): unknown;
@@ -363,8 +365,10 @@ export class ImageRunner {
       // An exit can arrive before the last message is read; the closed channel is the end.
       helper.on("disconnect", () => finish(() => reject(new Error(HELPER_STOPPED)), false));
       helper.on("error", (error) => {
-        // A helper that failed to start never sends "exit", so an error ends the wait for it.
-        markExited();
+        // Only a helper that never started (no pid) is known to have no process: it sends no
+        // "exit", so its error ends the wait. A started one is killed below, and the next helper
+        // waits for its real exit (within the grace).
+        if (helper.pid === undefined) markExited();
         finish(() => reject(startError(error)), true);
       });
       try {
