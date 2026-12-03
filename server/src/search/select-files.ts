@@ -1,3 +1,4 @@
+import { isReservedRelayKey } from "../types.js";
 import type { ConnectedFile } from "../types.js";
 
 /** A file that was not searched, and why — reported, never thrown. */
@@ -68,9 +69,12 @@ export const selectSearchFiles = <T extends ConnectedFile>(
   const missing = new Set<string>();
   for (const entry of request.files) {
     const wanted = comparable(entry);
-    const matches = connected.filter(
-      (file) => file.fileKey === entry.trim() || comparable(file.fileName) === wanted
-    );
+    const key = entry.trim();
+    // A reserved relay key (relay-…, …-w…) names one document: only that exact connected key,
+    // never a file displayed under that text (as in the bridge and Code Connect).
+    const matches = isReservedRelayKey(key)
+      ? connected.filter((file) => file.fileKey === key)
+      : connected.filter((file) => file.fileKey === key || comparable(file.fileName) === wanted);
     if (matches.length > 0) {
       matches.forEach(take);
     } else if (!missing.has(wanted)) {
