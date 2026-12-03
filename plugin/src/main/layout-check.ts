@@ -389,15 +389,14 @@ function measureAgainst(
   frame?: LocalFrame
 ): { cut: number; gone: boolean } {
   if (!clip.local) {
-    // A horizontal or vertical line's box has no area: it meets the clip along its segment.
+    // A footprint with no area (a line, at any angle) meets the clip only along its segment: a
+    // diagonal line's box can overlap a clip the line itself passes by.
+    const footprint = cornersOf(box, frame);
+    const clipPoly = cornersOf(clip.box);
     const gone =
-      area(box) > 0
+      polygonArea(footprint) > AREA_EPSILON
         ? intersectionArea(clip.box, box) === 0
-        : clipSegment(
-            { x: box.x, y: box.y },
-            { x: box.x + box.w, y: box.y + box.h },
-            cornersOf(clip.box)
-          ) === null;
+        : edgesOf(footprint).every(([a, b]) => clipSegment(a, b, clipPoly) === null);
     return { cut: overflowOf(clip.box, box), gone };
   }
   const { clipPoly, layerPoly } = inClipSpace(

@@ -681,6 +681,45 @@ describe("outside-clip under a rotated clipping frame", () => {
     );
   });
 
+  // Round 13: a diagonal line's bounding box can overlap a clip the line itself misses.
+  const dLine = (id: string, x1: number, y1: number, x2: number, y2: number) => {
+    const length = Math.hypot(x2 - x1, y2 - y1);
+    const cos = (x2 - x1) / length;
+    const sin = (y2 - y1) / length;
+    return source(id, {
+      type: "LINE",
+      width: length,
+      height: 0,
+      absoluteTransform: [
+        [cos, -sin, x1],
+        [sin, cos, y1],
+      ],
+      absoluteBoundingBox: {
+        x: Math.min(x1, x2),
+        y: Math.min(y1, y2),
+        width: Math.abs(x2 - x1),
+        height: Math.abs(y2 - y1),
+      },
+    });
+  };
+
+  test("a diagonal line beside an unrotated clip reads as entirely outside", async () => {
+    // Its box overlaps the frame's bottom-left corner; the line passes below it.
+    expect(await outsideClip(plainClip([dLine("d", -30, 90, 10, 130)]), "d")).toContain(
+      "entirely outside"
+    );
+  });
+
+  test("a diagonal line crossing an unrotated clip reads as partly cut", async () => {
+    const message = await outsideClip(plainClip([dLine("d", -20, 30, 20, 70)]), "d");
+    expect(message).toContain("20 px of the layer is cut off");
+    expect(message).not.toContain("entirely outside");
+  });
+
+  test("a diagonal line inside an unrotated clip is not reported", async () => {
+    expect(await outsideClip(plainClip([dLine("d", 10, 10, 50, 50)]), "d")).toBeUndefined();
+  });
+
   test("a line inside the clip is not reported", async () => {
     expect(await outsideClip(plainClip([hLine("h", 10, 50, 80)]), "h")).toBeUndefined();
     expect(await outsideClip(rotatedFrame([vLine("v", 70.71, 30, 80)]), "v")).toBeUndefined();
