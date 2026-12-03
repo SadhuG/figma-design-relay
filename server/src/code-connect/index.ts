@@ -295,13 +295,14 @@ export const codeConnectFilter = (
     const key = files.length === 1 ? realKey(files[0].fileKey, index) : undefined;
     return key ? { key } : {};
   }
-  if (usedLocally(explicit, index)) return { key: explicit };
-  const connected = files.find((file) => file.fileKey === explicit);
-  if (connected) return fileFilter(connected, index);
-  // A key is classified and looked up trimmed, as the bridge does: padding must not slip a
-  // departed or relay-made key past these checks to the only-file fallback. Names below keep
-  // the caller's text, so an exact displayed name still comes first.
+  // Every key lookup and classification uses the trimmed key, as the bridge does: padding must
+  // not slip a mapping key, an open key, a departed or a relay-made key past these checks to the
+  // only-file fallback. Only the name match below keeps the caller's text, so an exact
+  // displayed name still comes first.
   const trimmed = explicit.trim();
+  if (usedLocally(trimmed, index)) return { key: trimmed };
+  const connected = files.find((file) => file.fileKey === trimmed);
+  if (connected) return fileFilter(connected, index);
   // A key the relay recorded disconnecting is its own fact about that key, so it comes before
   // any name: a different open file displayed under that exact string is not that file. A real
   // key scopes to its own mappings, which may be none. Any other departed key (an `unsaved-`
@@ -319,7 +320,7 @@ export const codeConnectFilter = (
   // window, or a file that is not open. It is never forgiven onto the only open file below:
   // that file is another one.
   if (isRelayMadeKey(trimmed)) return { unknownSession: trimmed };
-  if (FIGMA_KEY.test(explicit)) return { key: explicit };
+  if (FIGMA_KEY.test(trimmed)) return { key: trimmed };
   if (files.length === 1) return fileFilter(files[0], index);
   return { unmatched: true };
 };

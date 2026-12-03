@@ -507,6 +507,23 @@ describe("codeConnectFilter", () => {
     }
   });
 
+  // Round 7: every key lookup uses the trimmed key, not only departures and shapes.
+  test("a padded active relay- key finds its connected file", () => {
+    const relay = { fileKey: "relay-mhx2k3-ab12cd34", fileName: "Draft" };
+    const b = { fileKey: "BbbbbbbbbbbbbbbbbbbbbB", fileName: "B" };
+    expect(codeConnectFilter(`  ${relay.fileKey} `, [relay, b])).toEqual({ session: relay });
+  });
+
+  test("a padded key the local mappings use scopes to itself, not the only other file", () => {
+    const b = { fileKey: "BbbbbbbbbbbbbbbbbbbbbB", fileName: "B" };
+    const index = { mappings: [{ fileKey: "AbC" }, { fileKey: b.fileKey }] } as never;
+    expect(codeConnectFilter(" AbC ", [b], index)).toEqual({ key: "AbC" });
+    // And a padded Figma URL key with no record anywhere is still used as that key.
+    expect(codeConnectFilter(" ZyXwVuTsRqPoNmLkJiHgFe ", [b], index)).toEqual({
+      key: "ZyXwVuTsRqPoNmLkJiHgFe",
+    });
+  });
+
   test("an open file displayed exactly as the padded text still wins by name", () => {
     const padded = " relay-mhx2k3-ab12cd34 ";
     const odd = { fileKey: "OooooooooooooooooooooO", fileName: padded };
