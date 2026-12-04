@@ -100,6 +100,8 @@ type PluginStatus = {
 
 /** The relay found another live copy of this file under our key and closed this socket. */
 type RelayRekey = { type: "relay-rekey" };
+/** The leader is holding this socket unlisted (a duplicate key's newcomer). */
+type RelayPending = { type: "relay-pending" };
 
 /** The leader's follower count, pushed to plugins that dial with `relayStatus=1`. */
 type RelayStatus = { type: "relay-status"; followers: number };
@@ -431,16 +433,18 @@ export default function App() {
         if (socketRef.current === ws && ws.readyState === WebSocket.CONNECTING) ws.close();
       }, CONNECT_TIMEOUT_MS);
 
-      // Open is not Live: the leader may hold this socket unlisted for up to 2 s (a duplicate
-      // key's newcomer). Its first relay-status says it filed it; a leader too old to send one
-      // counts as Live after LIVE_FALLBACK_MS.
+      // Open is not Live: the leader may hold this socket unlisted (a duplicate key's newcomer),
+      // and says so with relay-pending. Its first relay-status says it filed it; a leader too
+      // old to send either counts as Live after LIVE_FALLBACK_MS.
       let openedAt = 0;
       let statusSeen = false;
+      let pendingSeen = false;
       const showLive = () =>
         setConnected(
           isRelayLive({
             open: ws.readyState === WebSocket.OPEN,
             statusSeen,
+            pendingSeen,
             openForMs: Date.now() - openedAt,
           })
         );
@@ -484,7 +488,14 @@ export default function App() {
 
       ws.onmessage = (event) => {
         if (disposed || socketRef.current !== ws) return;
-        const payload = JSON.parse(event.data) as ServerRequest | RelayStatus | RelayRekey;
+        const payload = JSON.parse(event.data) as
+          ServerRequest | RelayStatus | RelayRekey | RelayPending;
+        if (payload.type === "relay-pending") {
+          // Held by the leader: no timer makes this Live, only relay-status (or a re-key).
+          pendingSeen = true;
+          if (!statusSeen) clearConnectTimer();
+          return;
+        }
         if (payload.type === "relay-rekey") {
           // Another live copy of this file holds our key: the plugin takes a session key and
           // re-sends its status, which reconnects this panel.

@@ -200,6 +200,25 @@ describe("isRelayLive", () => {
     expect(LIVE_FALLBACK_MS).toBeGreaterThan(2000);
   });
 
+  // A current leader says when it holds the socket, and a hold can outlast the fallback (the
+  // incumbent reconnecting mid-hold starts a second one): then only relay-status makes it Live.
+  test("after relay-pending, only relay-status makes the panel Live", () => {
+    const held = { open: true, pendingSeen: true, openForMs: 10_000 };
+    expect(isRelayLive({ ...held, statusSeen: false })).toBe(false);
+    expect(isRelayLive({ ...held, statusSeen: true })).toBe(true);
+  });
+
+  test("with no pending frame (an older leader), the fallback still applies", () => {
+    expect(
+      isRelayLive({
+        open: true,
+        pendingSeen: false,
+        statusSeen: false,
+        openForMs: LIVE_FALLBACK_MS,
+      })
+    ).toBe(true);
+  });
+
   test("a closed socket is never Live", () => {
     expect(isRelayLive({ open: false, statusSeen: true, openForMs: 10_000 })).toBe(false);
   });
