@@ -427,6 +427,9 @@ export class Bridge {
       this.held.add(ws);
       const heldSince = Date.now();
       ws.once("close", () => this.held.delete(ws));
+      // Said at once, so the panel waits for relay-status (or the re-key) instead of calling an
+      // open socket Live on its timer while it is held unlisted. Sent on each hold.
+      if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "relay-pending" }));
       void probeAlive(old.ws, REKEY_PROBE_MS).then(async (answered) => {
         // A socket that answers and then closes (ws pongs on its own, then the old window goes)
         // is no live duplicate: hold the newcomer for the rest of the relaunch window, taking
@@ -456,10 +459,6 @@ export class Bridge {
       });
       return;
     }
-    // Replace existing connection for the same file
-    if (existing) {
-      existing.ws.close();
-    }
     this.departed.forget(fileKey);
     this.connections.set(fileKey, {
       ws,
@@ -480,6 +479,11 @@ export class Bridge {
       connectSeq: this.firstSeenSeq(fileKey),
     });
     console.error(`Plugin connected: ${fileName} (${fileKey})`);
+    // Replace the existing connection for the same file only once this one is filed: its close
+    // can run other work at once (a held newcomer's check, on some runtimes), which must see
+    // this connection holding the key, never an empty slot. Its own close handler then drops
+    // nothing, since the key no longer names its socket.
+    if (existing) existing.ws.close();
     if (wantsStatus) this.sendStatus(ws);
 
     ws.on("pong", () => {

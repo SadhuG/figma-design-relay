@@ -2029,13 +2029,26 @@ async function connectWith(query: string): Promise<WebSocket> {
   return socket;
 }
 
+const PENDING = JSON.stringify({ type: "relay-pending" });
+
+/** The socket's next message other than relay-pending, which a held newcomer is sent first. */
+function nextAfterPending(socket: WebSocket): Promise<string> {
+  return new Promise((resolve) => {
+    const listener = (data: unknown) => {
+      const text = String(data);
+      if (text === PENDING) return;
+      socket.off("message", listener);
+      resolve(text);
+    };
+    socket.on("message", listener);
+  });
+}
+
 describe("duplicate file keys", () => {
   test("a live duplicate with another session is told to re-key and never listed", async () => {
     const first = await connectWith("fileKey=dup&fileName=A&session=s1&durable=1");
     const second = await connectWith("fileKey=dup&fileName=B&session=s2&durable=1");
-    const message = await new Promise<string>((resolve) =>
-      second.once("message", (data) => resolve(data.toString()))
-    );
+    const message = await nextAfterPending(second);
     expect(JSON.parse(message)).toEqual({ type: "relay-rekey" });
     await new Promise<void>((resolve) => second.once("close", () => resolve()));
     expect(first.readyState).toBe(WebSocket.OPEN);
@@ -2153,7 +2166,8 @@ describe("the rekey probe", () => {
     ]);
     await new Promise<void>((resolve) => old.once("close", () => resolve()));
     await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(received).toEqual([]);
+    // Told it was held, and nothing else.
+    expect(received).toEqual([PENDING]);
     expect(fresh.readyState).toBe(WebSocket.OPEN);
     const target = new Promise<string>((resolve) =>
       fresh.once("message", (data) => resolve(data.toString()))
@@ -2227,6 +2241,48 @@ describe("the rekey probe", () => {
     ]);
   }, 10_000);
 
+  // A held newcomer is told it is held, so its panel does not call it Live on a timer. Here the
+  // incumbent reconnects mid-hold, which holds the newcomer a second time: it is told each time,
+  // and never listed until it is re-keyed.
+  test("a held newcomer gets relay-pending and is never listed, even when the incumbent reconnects mid-hold", async () => {
+    const first = await connectWith("fileKey=dup&fileName=A&session=s1&durable=1");
+    const messages: string[] = [];
+    const fresh = new WebSocket(
+      `ws://127.0.0.1:${leader.address()!.port}/ws?fileKey=dup&fileName=B&session=s2&durable=1`
+    );
+    sockets.push(fresh);
+    const rekeyed = new Promise<void>((resolve) =>
+      fresh.on("message", (data) => {
+        messages.push(data.toString());
+        if (JSON.parse(data.toString()).type === "relay-rekey") resolve();
+      })
+    );
+    await open(fresh);
+    let listedNewcomer = false;
+    const watch = setInterval(() => {
+      const sessions = leader
+        .getBridge()
+        .listConnectedFiles(true)
+        .map((f) => f.session);
+      if (sessions.includes("s2")) listedNewcomer = true;
+    }, 10);
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      // The same plugin run reconnects: it replaces its own old socket, ending the first hold.
+      await connectWith("fileKey=dup&fileName=A&session=s1&durable=1");
+      await Promise.race([rekeyed, new Promise((resolve) => setTimeout(resolve, 6000))]);
+    } finally {
+      clearInterval(watch);
+    }
+    expect(first.readyState).not.toBe(WebSocket.OPEN);
+    expect(listedNewcomer).toBe(false);
+    const types = messages.map((m) => JSON.parse(m).type);
+    expect(types[0]).toBe("relay-pending");
+    expect(types.filter((t) => t === "relay-pending").length).toBeGreaterThanOrEqual(2);
+    expect(types.at(-1)).toBe("relay-rekey");
+    expect(types).not.toContain("relay-status");
+  }, 15_000);
+
   test("an incumbent that stays open keeps the key and its requests; the newcomer re-keys after the window", async () => {
     const first = await connectWith("fileKey=dup&fileName=A&session=s1&durable=1");
     first.on("message", (raw) => {
@@ -2238,9 +2294,7 @@ describe("the rekey probe", () => {
       `ws://127.0.0.1:${leader.address()!.port}/ws?fileKey=dup&fileName=B&session=s2&durable=1`
     );
     sockets.push(fresh);
-    const rekeyed = new Promise<string>((resolve) =>
-      fresh.on("message", (data) => resolve(data.toString()))
-    );
+    const rekeyed = nextAfterPending(fresh);
     await open(fresh);
     // While the newcomer is held, the key still answers from the incumbent.
     await new Promise((resolve) => setTimeout(resolve, 300));
@@ -2288,9 +2342,7 @@ describe("the rekey probe", () => {
   test("a live duplicate that answers the probe is re-keyed", async () => {
     const first = await connectWith("fileKey=dup&fileName=A&session=s1&durable=1");
     const second = await connectWith("fileKey=dup&fileName=B&session=s2&durable=1");
-    const message = await new Promise<string>((resolve) =>
-      second.once("message", (data) => resolve(data.toString()))
-    );
+    const message = await nextAfterPending(second);
     expect(JSON.parse(message)).toEqual({ type: "relay-rekey" });
     expect(first.readyState).toBe(WebSocket.OPEN);
     expect(
@@ -2322,7 +2374,10 @@ describe("the rekey probe", () => {
         resolve();
       });
     });
-    expect(received.map((text) => JSON.parse(text))).toEqual([{ type: "relay-rekey" }]);
+    expect(received.map((text) => JSON.parse(text))).toEqual([
+      { type: "relay-pending" },
+      { type: "relay-rekey" },
+    ]);
     expect(original.destroyed).toBe(false);
     expect(leader.getBridge().listConnectedFiles()).toEqual([
       { fileKey: "dup", fileName: "A", durable: true },
