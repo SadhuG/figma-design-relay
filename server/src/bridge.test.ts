@@ -12,6 +12,8 @@ import {
   REQUEST_TIMEOUT_MS,
   connectionDecision,
   isWindowKey,
+  leftOpenAt,
+  markLeftOpen,
   matchFile,
   relaunchCandidates,
   timeoutMessage,
@@ -2151,6 +2153,39 @@ describe("the rekey probe", () => {
       socket.once("error", reject);
     });
 
+  // Every hold decision rests on when the key's socket first stopped being OPEN. Node's ws
+  // calls the socket's own close() when a peer's close frame arrives, so wrapping close() and
+  // terminate() stamps both; Bun's never does, and goes straight to CLOSED with 'close', which
+  // the fallback stamps. Only the first departure counts.
+  test("a plugin socket is stamped the first time it stops being OPEN, by either side", async () => {
+    const bridge = leader.getBridge() as any; // internals, reached past TypeScript
+    await connectWith("fileKey=ours&fileName=O&session=s1&durable=1");
+    const ours = bridge.connections.get("ours").ws as WebSocket;
+    const peer = await connectWith("fileKey=peers&fileName=P&session=s2&durable=1");
+    const theirs = bridge.connections.get("peers").ws as WebSocket;
+    expect(leftOpenAt(ours)).toBeUndefined();
+    expect(leftOpenAt(theirs)).toBeUndefined();
+
+    const before = performance.now();
+    ours.close();
+    const stamped = leftOpenAt(ours);
+    expect(stamped).toBeGreaterThanOrEqual(before);
+    ours.terminate(); // A later departure does not move it.
+    expect(leftOpenAt(ours)).toBe(stamped);
+
+    const sent = performance.now();
+    const gone = new Promise<void>((resolve) => theirs.once("close", () => resolve()));
+    peer.close();
+    await gone;
+    expect(leftOpenAt(theirs)).toBeGreaterThanOrEqual(sent);
+
+    // The stamp can be set by hand (tests, and runtimes without the hooks), first one wins.
+    const loose = new EventEmitter() as unknown as WebSocket;
+    markLeftOpen(loose, 5);
+    markLeftOpen(loose, 9);
+    expect(leftOpenAt(loose)).toBe(5);
+  });
+
   test("a relaunch whose old socket no longer answers keeps the key", async () => {
     const old = await connectSilent("fileKey=dup&fileName=A&session=s1&durable=1");
     const received: string[] = [];
@@ -2581,6 +2616,80 @@ describe("the rekey probe", () => {
 
   test("a close after the deadline, run before a silent re-hold's timer, still re-keys the newcomer", async () => {
     await closeAfterDeadlineBeforeTimer(true);
+  }, 15_000);
+
+  // One fact decides every hold: when the key's socket first left OPEN, against the deadline.
+  // Which close callback runs first must not matter. The departure is stamped by hand (the
+  // stamp Node's ws gets from the peer's close frame), the socket forced CLOSING, and the
+  // monotonic clock moved where the case needs it.
+  async function departureAroundDeadline(leftAfterDeadline: boolean) {
+    const bridge = leader.getBridge() as any; // internals, reached past TypeScript
+    await connectWith("fileKey=dup&fileName=A&session=s1&durable=1");
+    const incumbent = bridge.connections.get("dup").ws as WebSocket;
+    const arrived = Date.now();
+    const messages: string[] = [];
+    const fresh = new WebSocket(
+      `ws://127.0.0.1:${leader.address()!.port}/ws?fileKey=dup&fileName=B&session=s2&durable=1&relayStatus=1`
+    );
+    sockets.push(fresh);
+    const settled = new Promise<void>((resolve) =>
+      fresh.on("message", (data) => {
+        messages.push(data.toString());
+        const type = JSON.parse(data.toString()).type;
+        if (type === "relay-rekey" || type === "relay-status") resolve();
+      })
+    );
+    await open(fresh);
+    const forceClosing = () =>
+      Object.defineProperty(incumbent, "readyState", {
+        configurable: true,
+        get: () => WebSocket.CLOSING,
+      });
+    const realNow = performance.now.bind(performance);
+    if (leftAfterDeadline) {
+      // (a) The peer's close frame lands about 55 ms after the deadline, leaving the socket
+      // CLOSING, and the hold's own timer runs after that.
+      await new Promise((resolve) => setTimeout(resolve, 1950 - (Date.now() - arrived)));
+      markLeftOpen(incumbent, realNow() + 105);
+      forceClosing();
+    } else {
+      // (b) The socket starts closing about 290 ms before the deadline and finishes its
+      // handshake after it; that final close runs before the hold's own timer.
+      await new Promise((resolve) => setTimeout(resolve, 1710 - (Date.now() - arrived)));
+      markLeftOpen(incumbent);
+      forceClosing();
+      await new Promise((resolve) => setTimeout(resolve, 1950 - (Date.now() - arrived)));
+      const clock = spyOn(performance, "now").mockImplementation(() => realNow() + 150);
+      try {
+        Object.defineProperty(incumbent, "readyState", {
+          configurable: true,
+          get: () => WebSocket.CLOSED,
+        });
+        incumbent.emit("close", 1000, Buffer.alloc(0));
+      } finally {
+        clock.mockRestore();
+      }
+    }
+    await Promise.race([settled, new Promise((resolve) => setTimeout(resolve, 5000))]);
+    const types = messages.map((m) => JSON.parse(m).type);
+    const listed = bridge
+      .listConnectedFiles(true)
+      .some((f: { session?: string }) => f.session === "s2");
+    return { types, listed };
+  }
+
+  test("a socket that leaves OPEN after the deadline was open then: the copy is re-keyed", async () => {
+    const { types, listed } = await departureAroundDeadline(true);
+    expect(types).not.toContain("relay-status");
+    expect(types.at(-1)).toBe("relay-rekey");
+    expect(listed).toBe(false);
+  }, 15_000);
+
+  test("a socket that left OPEN before the deadline was gone then: the newcomer is filed", async () => {
+    const { types, listed } = await departureAroundDeadline(false);
+    expect(types).not.toContain("relay-rekey");
+    expect(types.at(-1)).toBe("relay-status");
+    expect(listed).toBe(true);
   }, 15_000);
 
   // A held newcomer is told it is held, so its panel does not call it Live on a timer. Here the

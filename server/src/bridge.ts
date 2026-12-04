@@ -119,6 +119,47 @@ export const REKEY_PROBE_MS = 2000;
  */
 export const REKEY_HOLD_MS = 2000;
 
+/** When each plugin socket first stopped being OPEN, on the monotonic clock. */
+const leftOpen = new WeakMap<WebSocket, number>();
+/** Sockets whose departure is already watched (`watchLeavingOpen`). */
+const watchedLeaving = new WeakSet<WebSocket>();
+
+/** Stamp the moment a socket stopped being OPEN; only the first stamp counts. */
+export function markLeftOpen(ws: WebSocket, at = performance.now()): void {
+  if (!leftOpen.has(ws)) leftOpen.set(ws, at);
+}
+
+/** When a socket first stopped being OPEN (`performance.now()`), or undefined while it is. */
+export function leftOpenAt(ws: WebSocket): number | undefined {
+  return leftOpen.get(ws);
+}
+
+/**
+ * Stamp a registered plugin socket the moment it first stops being OPEN, whichever side ends
+ * it. Node's ws (8.19.0) calls the socket's own public `close()` when a peer's close frame
+ * arrives (`receiverOnConclude`, lib/websocket.js lines 1166-1167), before the readyState
+ * leaves OPEN, so wrapping `close()` and `terminate()` stamps both our closes and the peer's.
+ * Bun's server socket never calls `close()` for a peer close: it goes from OPEN straight to
+ * CLOSED and emits 'close', which the fallback stamps, as it does an error or a dropped TCP
+ * connection on either runtime.
+ */
+function watchLeavingOpen(ws: WebSocket): void {
+  if (watchedLeaving.has(ws)) return;
+  watchedLeaving.add(ws);
+  const close = ws.close;
+  const terminate = ws.terminate;
+  ws.close = function (this: WebSocket, ...args: Parameters<WebSocket["close"]>) {
+    markLeftOpen(ws);
+    return close.apply(ws, args);
+  };
+  ws.terminate = function () {
+    markLeftOpen(ws);
+    return terminate.call(ws);
+  };
+  ws.on("close", () => markLeftOpen(ws));
+  ws.on("error", () => markLeftOpen(ws));
+}
+
 /** A duplicate-key newcomer's hold, while it is pending (`Bridge.held`). */
 interface PendingHold {
   fileKey: string;
@@ -126,11 +167,17 @@ interface PendingHold {
   deadline: number;
   /** Aborted when the hold settles early or the bridge closes: its timer and listeners go. */
   cancel: AbortController;
-  /**
-   * Decide the hold as of its deadline, synchronously. `leaving` is a socket whose departure is
-   * being handled right now, after the deadline: it was still open at the deadline.
-   */
-  settle: (leaving?: WebSocket) => void;
+  /** Decide the hold as of its deadline, synchronously (`aliveAtDeadline`). */
+  settle: () => void;
+}
+
+/**
+ * The one fact every hold decision rests on: a socket was alive at a deadline if it had not
+ * left OPEN by then. Which close callback happens to run first does not change it.
+ */
+export function aliveAtDeadline(ws: WebSocket, deadline: number): boolean {
+  const left = leftOpenAt(ws);
+  return left === undefined || left > deadline;
 }
 
 /**
@@ -446,10 +493,9 @@ export class Bridge {
     } = {},
     /**
      * A held newcomer resuming: when it was first held (`performance.now()`; a re-hold keeps
-     * that deadline, never restarts it), whether the hold ended because that deadline came,
-     * and a socket that was still open at the deadline though its close is being handled now.
+     * that deadline, never restarts it), and whether the hold ended because that deadline came.
      */
-    hold?: { since: number; expired: boolean; openAtDeadline?: WebSocket }
+    hold?: { since: number; expired: boolean }
   ): void {
     // A connection about to take or share this key is an event that changes who owns it:
     // overdue holds on the key are settled first, against the key as it stood at their
@@ -463,12 +509,12 @@ export class Bridge {
         ? connectionDecision(
             {
               session: existing.session,
-              // A socket whose close is being handled past a hold's deadline was open at it.
-              // Another socket already CLOSING counts as gone, as before: the relay cannot tell
-              // whether its close began before the deadline or after.
-              open:
-                existing.ws.readyState === WebSocket.OPEN ||
-                (hold?.openAtDeadline !== undefined && existing.ws === hold.openAtDeadline),
+              // A held newcomer is decided by the key's socket as of its deadline: alive if it
+              // had not left OPEN by then, however late its close callbacks run. A fresh
+              // arrival is decided by the socket as it is now.
+              open: hold
+                ? aliveAtDeadline(existing.ws, hold.since + REKEY_HOLD_MS)
+                : existing.ws.readyState === WebSocket.OPEN,
             },
             session
           )
@@ -487,7 +533,7 @@ export class Bridge {
       const deadline = heldSince + REKEY_HOLD_MS;
       const rehold = hold !== undefined;
       // The deadline's one decision point (settleAtDeadline lands here): resumed at or after
-      // the deadline, with another session's socket open on the key right now (decision
+      // the deadline, with another session's socket alive on the key at that deadline (decision
       // "rekey" says so), the newcomer is a second copy. Decide at once: any wait, even a
       // zero-delay one, leaves a gap in which that socket could close and hand the durable key
       // to the duplicate. (Not "rekey": the accept/replace path below files the newcomer.)
@@ -512,29 +558,27 @@ export class Bridge {
         this.held.delete(ws);
         return true;
       };
-      const resume = (expired: boolean, openAtDeadline?: WebSocket) => {
+      const resume = (expired: boolean) => {
         if (ws.readyState !== WebSocket.OPEN) return; // The newcomer gave up meanwhile.
         this.handleConnection(ws, fileKey, fileName, editorType, wantsStatus, versions, {
           since: heldSince,
           expired,
-          ...(openAtDeadline ? { openAtDeadline } : {}),
         });
       };
       // The hold's one deadline decision, synchronous, never behind a timer. It runs from the
       // hold's own timers, or earlier from flushOverdueHolds, when an event that changes the
       // key's owner is handled past the deadline (a busy loop can run that before the timer).
-      const settle = (leaving?: WebSocket) => {
+      // Either way the resume decides by `aliveAtDeadline`: the key's socket re-keys the
+      // newcomer if it had not left OPEN by the deadline, and otherwise the newcomer is filed.
+      const settle = () => {
         if (!finished()) return; // Settled already.
         cancel.abort();
         if (phase === "probe" && !rehold) {
           // Silent until the deadline on the first hold: the incumbent is dead.
           this.dropConnection(fileKey, old.ws);
           old.ws.terminate();
-          return resume(true);
         }
-        // Answered, or a re-hold's just-connected incumbent: open at the deadline, it keeps
-        // the key, and `leaving`, closing only now, was open then.
-        resume(true, leaving);
+        resume(true);
       };
       const pending: PendingHold = { fileKey, deadline, cancel, settle };
       this.held.set(ws, pending);
@@ -574,6 +618,8 @@ export class Bridge {
       });
       return;
     }
+    // First of all its listeners, so the stamp is set before any other close handler runs.
+    watchLeavingOpen(ws);
     this.departed.forget(fileKey);
     this.connections.set(fileKey, {
       ws,
@@ -704,19 +750,19 @@ export class Bridge {
    * Settle every hold on `fileKey` whose deadline has passed, before an event that changes who
    * owns the key is handled. A busy event loop can run such an event (a close, a new
    * connection) before a hold's own timer, though it happened after the deadline; each hold
-   * is decided against the key as it stood before this event, which is how it stood at the
-   * deadline. `leaving` is the socket whose departure is the event: it was open then.
+   * is decided against the key as it stood before this event, by when its socket left OPEN
+   * (`aliveAtDeadline`).
    */
-  private flushOverdueHolds(fileKey: string, leaving?: WebSocket): void {
+  private flushOverdueHolds(fileKey: string): void {
     const now = performance.now();
     for (const pending of [...this.held.values()]) {
-      if (pending.fileKey === fileKey && now >= pending.deadline) pending.settle(leaving);
+      if (pending.fileKey === fileKey && now >= pending.deadline) pending.settle();
     }
   }
 
   private dropConnection(fileKey: string, ws: WebSocket): boolean {
     // Every departure (close, error, heartbeat) passes here before it changes the key's owner.
-    this.flushOverdueHolds(fileKey, ws);
+    this.flushOverdueHolds(fileKey);
     const current = this.connections.get(fileKey);
     if (current?.ws !== ws) return false;
     this.connections.delete(fileKey);

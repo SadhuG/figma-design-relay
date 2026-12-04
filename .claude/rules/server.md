@@ -161,11 +161,16 @@ Adding a tool? Use the `add-mcp-tool` skill — it is a checklist across both pa
   scheduled with zero or less remaining. **Overdue holds are flushed before any event that
   changes a key's owner**: `dropConnection` (every close, error and heartbeat drop) and
   `handleConnection` (every new connection) first settle each hold on that key whose deadline
-  has passed, against the key as it stood before the event, so a busy loop that runs a
-  post-deadline close before the hold's timer still re-keys the copy. The departing socket
-  counts as open at the deadline; another socket already CLOSING counts as gone, since the
-  relay cannot tell when its close began. The hold's own timers remain the fallback when no
-  event comes. `Bridge.close()` aborts each hold's `AbortController`, which clears the
+  has passed, against the key as it stood before the event. The hold's own timers remain the
+  fallback when no event comes. **Every settlement decides by one fact, when the key's socket
+  first left OPEN** (`leftOpenAt`, monotonic): `aliveAtDeadline` is true if it had not left
+  by the deadline, which re-keys the newcomer; otherwise the newcomer is filed. So the order
+  in which close callbacks run cannot change the outcome. A first-hold incumbent that never
+  answered the probe by the deadline still counts as dead. `watchLeavingOpen` stamps a socket
+  at registration: Node's ws 8.19.0 calls the socket's own `close()` when a peer's close frame
+  arrives (`receiverOnConclude`, lib/websocket.js lines 1166-1167), so wrapping `close()` and
+  `terminate()` stamps both sides; Bun's server socket goes from OPEN straight to CLOSED with
+  'close', which the 'close'/'error' fallback stamps. Re-check that line on a ws upgrade. `Bridge.close()` aborts each hold's `AbortController`, which clears the
   probe's timer and listeners at once and never files the newcomer. A hold leaves `held` only
   when it settles, never on the newcomer's close: the probe outlives the newcomer.
   The newcomer is sent `relay-pending` when each hold starts, so its
