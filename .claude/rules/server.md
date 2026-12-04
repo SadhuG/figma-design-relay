@@ -154,15 +154,20 @@ Adding a tool? Use the `add-mcp-tool` skill — it is a checklist across both pa
   it takes the key at once if the incumbent closes in that time, and is re-keyed only if the
   incumbent is still open at the end. An incumbent that reconnects mid-hold holds it again
   against the same deadline: that probe stops at the deadline, and a reconnect still open then
-  keeps the key even if its pong has not come back. Every path that reaches the deadline (the
-  probe's timeout, the post-answer wait, an answer handled at or past it, a resumed re-hold)
-  goes through the hold's `settleAtDeadline`, which decides synchronously from the key's
-  current connection: another session's socket open there re-keys the newcomer, otherwise the
-  newcomer is filed. No timer is ever scheduled with zero or less remaining: any gap there lets
-  that socket close and hand the key to the copy.
-  Each hold has an `AbortController` in `held`; `Bridge.close()` aborts it, which clears the
-  probe's timer and listeners at once and never files the newcomer. It leaves `held` only when
-  the hold settles, never on the newcomer's close: the probe outlives the newcomer.
+  keeps the key even if its pong has not come back. Deadlines run on `performance.now()`.
+  Each pending hold is a `PendingHold` in `held` with one synchronous `settle`, which every
+  path that reaches the deadline calls (the probe's timeout, the post-answer wait, an answer
+  handled at or past it); a resumed re-hold past it re-keys at once. No timer is ever
+  scheduled with zero or less remaining. **Overdue holds are flushed before any event that
+  changes a key's owner**: `dropConnection` (every close, error and heartbeat drop) and
+  `handleConnection` (every new connection) first settle each hold on that key whose deadline
+  has passed, against the key as it stood before the event, so a busy loop that runs a
+  post-deadline close before the hold's timer still re-keys the copy. The departing socket
+  counts as open at the deadline; another socket already CLOSING counts as gone, since the
+  relay cannot tell when its close began. The hold's own timers remain the fallback when no
+  event comes. `Bridge.close()` aborts each hold's `AbortController`, which clears the
+  probe's timer and listeners at once and never files the newcomer. A hold leaves `held` only
+  when it settles, never on the newcomer's close: the probe outlives the newcomer.
   The newcomer is sent `relay-pending` when each hold starts, so its
   panel shows Live only on `relay-status`. A replacing connection is filed before the old
   socket is closed: that close can run a held newcomer's check at once, which must never find

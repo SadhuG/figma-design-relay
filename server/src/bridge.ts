@@ -119,6 +119,20 @@ export const REKEY_PROBE_MS = 2000;
  */
 export const REKEY_HOLD_MS = 2000;
 
+/** A duplicate-key newcomer's hold, while it is pending (`Bridge.held`). */
+interface PendingHold {
+  fileKey: string;
+  /** `performance.now()` at which the hold must be decided. */
+  deadline: number;
+  /** Aborted when the hold settles early or the bridge closes: its timer and listeners go. */
+  cancel: AbortController;
+  /**
+   * Decide the hold as of its deadline, synchronously. `leaving` is a socket whose departure is
+   * being handled right now, after the deadline: it was still open at the deadline.
+   */
+  settle: (leaving?: WebSocket) => void;
+}
+
 /**
  * Settles when the socket closes (true) or `ms` pass (false), whichever comes first. Aborting
  * `signal` clears the timer and the listener at once, and settles false.
@@ -309,10 +323,11 @@ export class Bridge {
   private connections = new Map<string, ConnectionEntry>();
   private pending = new Map<string, PendingRequest>();
   /**
-   * Newcomers held, unlisted, while a duplicate-key probe of the incumbent runs, each with the
-   * controller that cancels its hold on shutdown.
+   * Newcomers held, unlisted, while a duplicate-key probe of the incumbent runs, each with its
+   * hold: the key, the deadline (monotonic, `performance.now()`), the controller that cancels
+   * it, and how to settle it at the deadline.
    */
-  private held = new Map<WebSocket, AbortController>();
+  private held = new Map<WebSocket, PendingHold>();
   /** Held newcomers whose error guard is installed: once per socket, however many holds. */
   private guarded = new WeakSet<WebSocket>();
   private counter = 0;
@@ -430,18 +445,31 @@ export class Bridge {
       keyReason?: "duplicate" | "readonly";
     } = {},
     /**
-     * A held newcomer resuming: when it was first held (a re-hold keeps that deadline, never
-     * restarts it), and whether the hold ended because that deadline came.
+     * A held newcomer resuming: when it was first held (`performance.now()`; a re-hold keeps
+     * that deadline, never restarts it), whether the hold ended because that deadline came,
+     * and a socket that was still open at the deadline though its close is being handled now.
      */
-    hold?: { since: number; expired: boolean }
+    hold?: { since: number; expired: boolean; openAtDeadline?: WebSocket }
   ): void {
+    // A connection about to take or share this key is an event that changes who owns it:
+    // overdue holds on the key are settled first, against the key as it stood at their
+    // deadline. (A resuming newcomer's own hold has already left `held`.)
+    this.flushOverdueHolds(fileKey);
     const { session, durable, keyReason, ...labels } = versions;
     const existing = this.connections.get(fileKey);
     // An older plugin sends no session: keep replacing, as before.
     const decision =
       existing && session !== undefined && existing.session !== undefined && !existing.legacySession
         ? connectionDecision(
-            { session: existing.session, open: existing.ws.readyState === WebSocket.OPEN },
+            {
+              session: existing.session,
+              // A socket whose close is being handled past a hold's deadline was open at it.
+              // Another socket already CLOSING counts as gone, as before: the relay cannot tell
+              // whether its close began before the deadline or after.
+              open:
+                existing.ws.readyState === WebSocket.OPEN ||
+                (hold?.openAtDeadline !== undefined && existing.ws === hold.openAtDeadline),
+            },
             session
           )
         : existing
@@ -453,7 +481,8 @@ export class Bridge {
       const old = existing!;
       // The relaunch window runs from the newcomer's arrival: an incumbent that reconnects
       // mid-hold holds it again, against the same deadline.
-      const now = Date.now();
+      // Monotonic: a wall-clock step must not move a deadline.
+      const now = performance.now();
       const heldSince = hold?.since ?? now;
       const deadline = heldSince + REKEY_HOLD_MS;
       const rehold = hold !== undefined;
@@ -471,26 +500,47 @@ export class Bridge {
         this.guarded.add(ws);
         ws.on("error", () => {});
       }
-      // Shutdown aborts this to cancel the hold: its timer and listeners go at once. It leaves
-      // `held` only when the hold itself settles (`finished`), never when the newcomer closes:
-      // the probe of the incumbent runs on, and shutdown must still be able to stop it.
+      // Shutdown, or an early settle, aborts this: the hold's timer and listeners go at once.
       const cancel = new AbortController();
-      this.held.set(ws, cancel);
-      // Said at once, so the panel waits for relay-status (or the re-key) instead of calling an
-      // open socket Live on its timer while it is held unlisted. Sent on each hold.
-      if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "relay-pending" }));
-      const finished = () => {
-        if (this.held.get(ws) === cancel) this.held.delete(ws);
+      // Which wait the hold is in: probing the incumbent, or (answered) the rest of the window.
+      let phase: "probe" | "wait" = "probe";
+      // The hold leaves `held` only when it settles, never when the newcomer closes: the probe
+      // of the incumbent runs on, and shutdown must still be able to stop it. True for the one
+      // caller that settles it.
+      const finished = (): boolean => {
+        if (this.held.get(ws) !== pending) return false;
+        this.held.delete(ws);
+        return true;
       };
-      // Every path that reaches the deadline ends here, synchronously, never behind a timer.
-      const settleAtDeadline = () => {
-        finished();
+      const resume = (expired: boolean, openAtDeadline?: WebSocket) => {
         if (ws.readyState !== WebSocket.OPEN) return; // The newcomer gave up meanwhile.
         this.handleConnection(ws, fileKey, fileName, editorType, wantsStatus, versions, {
           since: heldSince,
-          expired: true,
+          expired,
+          ...(openAtDeadline ? { openAtDeadline } : {}),
         });
       };
+      // The hold's one deadline decision, synchronous, never behind a timer. It runs from the
+      // hold's own timers, or earlier from flushOverdueHolds, when an event that changes the
+      // key's owner is handled past the deadline (a busy loop can run that before the timer).
+      const settle = (leaving?: WebSocket) => {
+        if (!finished()) return; // Settled already.
+        cancel.abort();
+        if (phase === "probe" && !rehold) {
+          // Silent until the deadline on the first hold: the incumbent is dead.
+          this.dropConnection(fileKey, old.ws);
+          old.ws.terminate();
+          return resume(true);
+        }
+        // Answered, or a re-hold's just-connected incumbent: open at the deadline, it keeps
+        // the key, and `leaving`, closing only now, was open then.
+        resume(true, leaving);
+      };
+      const pending: PendingHold = { fileKey, deadline, cancel, settle };
+      this.held.set(ws, pending);
+      // Said at once, so the panel waits for relay-status (or the re-key) instead of calling an
+      // open socket Live on its timer while it is held unlisted. Sent on each hold.
+      if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "relay-pending" }));
       // A re-hold probes only until the original deadline, so a late reconnect cannot stretch
       // the window: a fresh full probe of a reconnect that pongs late (or never) would outlast
       // it and hand the durable key to the newcomer. Before the deadline (checked above), so
@@ -498,37 +548,29 @@ export class Bridge {
       const probeMs = rehold ? deadline - now : REKEY_PROBE_MS;
       const probeReachesDeadline = rehold || REKEY_PROBE_MS >= REKEY_HOLD_MS;
       void probeAlive(old.ws, probeMs, cancel.signal).then(async (result) => {
-        if (cancel.signal.aborted) return; // The bridge closed: nothing is filed or re-keyed.
+        if (cancel.signal.aborted) return; // Settled early, or the bridge closed.
         if (result === "answered" && old.ws.readyState === WebSocket.OPEN) {
           // A socket that answers and then closes (ws pongs on its own, then the old window
           // goes) is no live duplicate: hold the newcomer for the rest of the relaunch window,
           // taking the key at once if the incumbent closes, before pushing it off the key. An
           // answer handled at or past the deadline is settled now, with the incumbent open.
-          const wait = deadline - Date.now();
-          if (wait <= 0) return settleAtDeadline();
+          phase = "wait";
+          const wait = deadline - performance.now();
+          if (wait <= 0) return settle();
           const closed = await closedWithin(old.ws, wait, cancel.signal);
           if (cancel.signal.aborted) return;
-          if (!closed) return settleAtDeadline();
+          if (!closed) return settle();
         } else if (result === "timeout" && probeReachesDeadline) {
-          // Silent until the deadline. On the first hold that means dead; on a re-hold the
-          // incumbent has just connected, and if it is still open now it holds the key.
-          if (!rehold) {
-            this.dropConnection(fileKey, old.ws);
-            old.ws.terminate();
-          }
-          return settleAtDeadline();
+          return settle();
         }
-        // The incumbent is gone before the deadline: the newcomer is a relaunch and takes the
-        // key, unless another session's socket holds it by now (a reconnect), which holds the
-        // newcomer again until the same deadline.
-        finished();
+        // The incumbent is gone before the deadline (a close past it settles the hold first,
+        // in dropConnection): the newcomer is a relaunch and takes the key, unless another
+        // session's socket holds it by now (a reconnect), which holds it again until the same
+        // deadline.
+        if (!finished()) return;
         this.dropConnection(fileKey, old.ws);
         old.ws.terminate();
-        if (ws.readyState !== WebSocket.OPEN) return; // The newcomer gave up meanwhile.
-        this.handleConnection(ws, fileKey, fileName, editorType, wantsStatus, versions, {
-          since: heldSince,
-          expired: false,
-        });
+        resume(false);
       });
       return;
     }
@@ -658,7 +700,23 @@ export class Bridge {
     ws.send(JSON.stringify({ type: "relay-rekey" }), () => ws.close());
   }
 
+  /**
+   * Settle every hold on `fileKey` whose deadline has passed, before an event that changes who
+   * owns the key is handled. A busy event loop can run such an event (a close, a new
+   * connection) before a hold's own timer, though it happened after the deadline; each hold
+   * is decided against the key as it stood before this event, which is how it stood at the
+   * deadline. `leaving` is the socket whose departure is the event: it was open then.
+   */
+  private flushOverdueHolds(fileKey: string, leaving?: WebSocket): void {
+    const now = performance.now();
+    for (const pending of [...this.held.values()]) {
+      if (pending.fileKey === fileKey && now >= pending.deadline) pending.settle(leaving);
+    }
+  }
+
   private dropConnection(fileKey: string, ws: WebSocket): boolean {
+    // Every departure (close, error, heartbeat) passes here before it changes the key's owner.
+    this.flushOverdueHolds(fileKey, ws);
     const current = this.connections.get(fileKey);
     if (current?.ws !== ws) return false;
     this.connections.delete(fileKey);
@@ -1040,8 +1098,8 @@ ${notice}`);
     this.connections.clear();
     // Cancel every hold first: its timer and probe listeners go now, not when the peer closes
     // or the deadline passes, and its newcomer is never filed.
-    for (const [ws, cancel] of this.held) {
-      cancel.abort();
+    for (const [ws, hold] of this.held) {
+      hold.cancel.abort();
       ws.close();
     }
     this.held.clear();
