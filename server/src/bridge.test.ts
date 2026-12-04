@@ -11,6 +11,7 @@ import {
   REKEY_HOLD_MS,
   REQUEST_TIMEOUT_MS,
   connectionDecision,
+  decideHold,
   isWindowKey,
   leftOpenAt,
   markLeftOpen,
@@ -2503,12 +2504,11 @@ describe("the rekey probe", () => {
     expect(types.at(-1)).toBe("relay-rekey");
   }, 15_000);
 
-  // The pong side of the boundary. The original's pong is handled once the clock has reached
-  // the deadline, while it is still open, and the original closes straight afterwards. The
-  // decision belongs to the deadline, when the original was open: the newcomer is re-keyed.
-  // A zero-delay wait at that point would let the close land first and hand over the key.
-  // The pong and the close are driven by hand, a few microtasks apart, with the clock moved
-  // just past the deadline, so the order is the same on every runtime.
+  // The pong side of the boundary. The original's pong is handled exactly at the deadline,
+  // while it is still open (an answer at the deadline counts; one after it does not, see
+  // decideHold), and the original closes straight afterwards. Both facts are on the right
+  // side of the deadline, so the newcomer is re-keyed. The pong and the close are driven by
+  // hand, a few microtasks apart, with the clock set at and just past the deadline.
   test("a pong handled at the deadline re-keys the newcomer, even if the original closes right after", async () => {
     await connectWith("fileKey=dup&fileName=A&session=s1&durable=1");
     // Bridge internals, reached past TypeScript: the server side of the original socket.
@@ -2520,15 +2520,18 @@ describe("the rekey probe", () => {
     original.ping = () => {
       // The probe's ping. Answer it later, by hand, just before the probe's own timer.
       setTimeout(async () => {
-        clock.mockImplementation(() => realNow() + 100);
+        const holds = (leader.getBridge() as any).held as Map<WebSocket, { deadline: number }>;
+        const deadline = [...holds.values()][0].deadline;
+        clock.mockImplementation(() => deadline);
         original.emit("pong", Buffer.alloc(0));
         for (let i = 0; i < 20; i++) await Promise.resolve();
-        clock.mockImplementation(realNow);
+        clock.mockImplementation(() => deadline + 1);
         Object.defineProperty(original, "readyState", {
           configurable: true,
           get: () => WebSocket.CLOSED,
         });
         original.emit("close", 1006, Buffer.alloc(0));
+        clock.mockImplementation(realNow);
       }, REKEY_HOLD_MS - 50);
     };
     const messages: string[] = [];
@@ -2853,17 +2856,12 @@ describe("the rekey probe", () => {
   // An incumbent that answers the probe and closes in the same breath is not a live duplicate.
   test("an incumbent closing as it answers the probe lets the relaunch keep its key", async () => {
     await connectWith("fileKey=dup&fileName=A&session=s1&durable=1");
-    // The incumbent's server side is closing as its pong arrives (its close frame came in right
-    // behind it): this listener runs before the probe's own, which is added later.
+    // The incumbent's close frame comes in right behind its pong: ws then calls the socket's
+    // own close(), which records when it left OPEN, just after it answered.
     const incumbent = (
       leader.getBridge() as unknown as { connections: Map<string, { ws: WebSocket }> }
     ).connections.get("dup")!.ws;
-    incumbent.once("pong", () =>
-      Object.defineProperty(incumbent, "readyState", {
-        value: WebSocket.CLOSING,
-        configurable: true,
-      })
-    );
+    incumbent.once("pong", () => incumbent.close());
     const received: string[] = [];
     const fresh = new WebSocket(
       `ws://127.0.0.1:${leader.address()!.port}/ws?fileKey=dup&fileName=A&session=s2&durable=1`
@@ -2937,4 +2935,277 @@ describe("the rekey probe", () => {
     // The dead old socket went; the departed newcomer was never listed.
     expect(leader.getBridge().listConnectedFiles()).toEqual([]);
   }, 10_000);
+});
+
+/** A plugin socket the test drives by hand: no network, every event fired explicitly. */
+class FakeSocket extends EventEmitter {
+  readyState: number = WebSocket.OPEN;
+  sent: string[] = [];
+  send(data: unknown, done?: (err?: Error) => void): void {
+    this.sent.push(String(data));
+    done?.();
+  }
+  /** Ours, or (as Node's ws does on a peer's close frame) the peer's: the socket is CLOSING. */
+  close(): void {
+    if (this.readyState === WebSocket.OPEN) this.readyState = WebSocket.CLOSING;
+  }
+  terminate(): void {
+    if (this.readyState !== WebSocket.CLOSED) this.readyState = WebSocket.CLOSING;
+  }
+  ping(): void {}
+  /** The close callback: the socket is CLOSED and says so. */
+  finish(): void {
+    if (this.readyState === WebSocket.CLOSED) return;
+    this.readyState = WebSocket.CLOSED;
+    this.emit("close", 1000, Buffer.alloc(0));
+  }
+  /** The newcomer's verdict: the last relay-rekey or relay-status it was sent. */
+  get outcome(): string | undefined {
+    return this.sent
+      .map((text) => JSON.parse(text).type as string)
+      .filter((type) => type === "relay-rekey" || type === "relay-status")
+      .at(-1);
+  }
+}
+
+/**
+ * A hand-driven event loop for the bridge: the monotonic clock is the test's, every
+ * setTimeout the bridge makes is queued (late by `lateness(due)` ms, as a busy loop would run
+ * it), and test events run at the times given. Each callback runs alone, then its microtasks
+ * drain, as on a real loop.
+ */
+function handDriven(lateness: (due: number) => number = () => 0) {
+  let clock = 10_000;
+  let seq = 0;
+  type Entry = { at: number; seq: number; run: () => void; cleared?: boolean; done?: boolean };
+  const queue: Entry[] = [];
+  const ids = new Map<object, Entry>();
+  const spies = [
+    spyOn(performance, "now").mockImplementation(() => clock),
+    spyOn(globalThis, "setTimeout").mockImplementation(((run: () => void, ms?: number) => {
+      const due = clock + Number(ms ?? 0);
+      const entry: Entry = { at: due + lateness(due), seq: seq++, run };
+      queue.push(entry);
+      const id = {};
+      ids.set(id, entry);
+      return id;
+    }) as unknown as typeof setTimeout),
+    spyOn(globalThis, "clearTimeout").mockImplementation(((id: object) => {
+      const entry = ids.get(id);
+      if (entry) entry.cleared = true;
+    }) as unknown as typeof clearTimeout),
+    spyOn(console, "error").mockImplementation(() => {}),
+  ];
+  const drain = () => new Promise<void>((resolve) => setImmediate(resolve));
+  return {
+    now: () => clock,
+    /** Move the clock forward (never back), inside a callback. */
+    advance(to: number) {
+      clock = Math.max(clock, to);
+    },
+    at(time: number, run: () => void) {
+      queue.push({ at: time, seq: seq++, run });
+    },
+    async run() {
+      await drain();
+      for (;;) {
+        const next = queue
+          .filter((entry) => !entry.cleared && !entry.done)
+          .sort((a, b) => a.at - b.at || a.seq - b.seq)[0];
+        if (!next) return;
+        next.done = true;
+        clock = Math.max(clock, next.at);
+        next.run();
+        await drain();
+      }
+    },
+    restore() {
+      spies.forEach((spy) => spy.mockRestore());
+    },
+  };
+}
+
+/** A plugin connecting on the hand-driven bridge under key "k", asking for relay-status. */
+function handConnect(bridge: Bridge, ws: FakeSocket, session: string): void {
+  (bridge as any).handleConnection(ws, "k", session, undefined, true, { session, durable: true });
+}
+
+describe("hold decisions, driven by hand", () => {
+  // Finding: the incumbent left OPEN 283 ms before the first deadline, and both deadlines
+  // passed before the first hold's timer ran. The earlier copy must take the key and the
+  // later be re-keyed, whichever hold's timer happens to run first.
+  test("two overdue copies, first hold's timer first: the earlier copy takes the key", async () => {
+    const a1 = 10_010;
+    const a2 = 10_060;
+    const d1 = a1 + REKEY_HOLD_MS;
+    const d2 = a2 + REKEY_HOLD_MS;
+    // Every timer runs late: the first deadline's after the second deadline has passed.
+    const loop = handDriven((due) => (due <= d1 + 1 ? d2 + 10 - due : 20));
+    const bridge = new Bridge();
+    try {
+      const incumbent = new FakeSocket();
+      handConnect(bridge, incumbent, "s1");
+      const first = new FakeSocket();
+      const second = new FakeSocket();
+      loop.at(a1, () => handConnect(bridge, first, "s2"));
+      loop.at(a2, () => handConnect(bridge, second, "s3"));
+      loop.at(a2 + 5, () => incumbent.emit("pong", Buffer.alloc(0)));
+      loop.at(d1 - 283, () => incumbent.close());
+      loop.at(d2 + 200, () => incumbent.finish());
+      await loop.run();
+      expect(first.outcome).toBe("relay-status");
+      expect(second.outcome).toBe("relay-rekey");
+      expect((bridge as any).connections.get("k")?.ws).toBe(first);
+    } finally {
+      bridge.close();
+      loop.restore();
+    }
+  });
+
+  // Finding: a pong and a close frame in one read. The pong came 59 ms before the deadline;
+  // a busy callback delayed the close frame to 55 ms after it. The incumbent answered and was
+  // still open at the deadline, so the copy is re-keyed, whichever handler ran last.
+  test("a pong and a close in one read are decided by when each happened", async () => {
+    const loop = handDriven();
+    const bridge = new Bridge();
+    try {
+      const incumbent = new FakeSocket();
+      handConnect(bridge, incumbent, "s1");
+      const copy = new FakeSocket();
+      const arrived = 10_010;
+      const deadline = arrived + REKEY_HOLD_MS;
+      loop.at(arrived, () => handConnect(bridge, copy, "s2"));
+      loop.at(deadline - 59, () => {
+        incumbent.emit("pong", Buffer.alloc(0));
+        loop.advance(deadline + 55);
+        incumbent.close(); // ws calls the socket's own close() on the peer's close frame
+      });
+      loop.at(deadline + 80, () => incumbent.finish());
+      await loop.run();
+      expect(copy.outcome).toBe("relay-rekey");
+      expect((bridge as any).connections.get("k")?.ws).not.toBe(copy);
+    } finally {
+      bridge.close();
+      loop.restore();
+    }
+  });
+
+  /** A small seeded generator (mulberry32), so a failing iteration can be replayed. */
+  function seeded(seed: number): () => number {
+    let state = seed | 0;
+    return () => {
+      state = (state + 0x6d2b79f5) | 0;
+      let t = Math.imul(state ^ (state >>> 15), 1 | state);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  const RANDOM_SEED = 20261205;
+  const RANDOM_ITERATIONS = 1500;
+
+  // Whatever order the callbacks run in (hold timers late by up to 400 ms, the pong, the
+  // departure and the close callback at random times, sometimes a pong and a close frame in
+  // one read), each copy's outcome and the key's final holder are what decideHold gives, in
+  // deadline order, from the facts as they happened. One or two copies; a first hold, or a
+  // re-hold after the incumbent's plugin reconnected mid-hold.
+  test(`randomised callback orders always match decideHold in deadline order (seed ${RANDOM_SEED}, ${RANDOM_ITERATIONS} runs)`, async () => {
+    for (let run = 0; run < RANDOM_ITERATIONS; run++) {
+      const seed = RANDOM_SEED + run;
+      const random = seeded(seed);
+      const between = (low: number, high: number) => low + random() * (high - low);
+      const loop = handDriven(() => random() * 400);
+      const bridge = new Bridge();
+      try {
+        const incumbent = new FakeSocket();
+        handConnect(bridge, incumbent, "s1");
+        const twoCopies = random() < 0.5;
+        const rehold = random() < 0.5;
+        const arrivals = [between(10_001, 10_100)];
+        if (twoCopies) arrivals.push(between(arrivals[0] + 1, arrivals[0] + 100));
+        const copies = arrivals.map(() => new FakeSocket());
+        const deadlines: number[] = [];
+        arrivals.forEach((at, k) =>
+          loop.at(at, () => {
+            deadlines[k] = loop.now() + REKEY_HOLD_MS;
+            handConnect(bridge, copies[k], `c${k}`);
+          })
+        );
+        const lastArrival = arrivals.at(-1)!;
+        const firstDeadline = arrivals[0] + REKEY_HOLD_MS;
+        const lastDeadline = lastArrival + REKEY_HOLD_MS;
+        // The socket the holds are finally against: the incumbent, or its plugin's reconnect.
+        const reconnect = new FakeSocket();
+        const target = rehold ? reconnect : incumbent;
+        let from = lastArrival;
+        if (rehold) {
+          from = between(lastArrival + 1, firstDeadline - 1);
+          loop.at(from, () => handConnect(bridge, reconnect, "s1"));
+          // The replaced socket's own close callback, whenever it comes.
+          loop.at(between(from, from + 400), () => incumbent.finish());
+        }
+        const pongAt = random() < 0.3 ? undefined : between(from + 1, lastDeadline + 400);
+        const leaveAt = random() < 0.3 ? undefined : between(from + 1, lastDeadline + 400);
+        let answeredAt: number | undefined;
+        const pong = () => {
+          answeredAt ??= loop.now();
+          target.emit("pong", Buffer.alloc(0));
+        };
+        // ws calls the socket's own close() when the peer's close frame arrives.
+        const leave = () => target.close();
+        const oneRead = pongAt !== undefined && leaveAt !== undefined && random() < 0.3;
+        if (oneRead) {
+          // One read carries both frames; a busy callback spreads them over the gap.
+          const [first, second] = pongAt! < leaveAt! ? [pong, leave] : [leave, pong];
+          loop.at(Math.min(pongAt!, leaveAt!), () => {
+            first();
+            loop.advance(Math.max(pongAt!, leaveAt!));
+            second();
+          });
+        } else {
+          if (pongAt !== undefined) loop.at(pongAt, pong);
+          if (leaveAt !== undefined) loop.at(leaveAt, leave);
+        }
+        if (leaveAt !== undefined) {
+          loop.at(between(leaveAt, leaveAt + 400), () => target.finish());
+        }
+        await loop.run();
+
+        // What decideHold says, copy by copy in deadline order. A copy is filed only over the
+        // holds' incumbent: once one copy has the key, a later "file" is a re-key.
+        let filed: FakeSocket | undefined;
+        const expected = copies.map((copy, k) => {
+          const decision = decideHold({
+            deadline: deadlines[k],
+            firstHold: !rehold,
+            answeredAt,
+            leftOpenAt: leftOpenAt(target as unknown as WebSocket),
+          });
+          if (decision === "file" && !filed) {
+            filed = copy;
+            return "relay-status";
+          }
+          return "relay-rekey";
+        });
+        const name = (ws: unknown) =>
+          ws === undefined
+            ? "nobody"
+            : ws === incumbent
+              ? "incumbent"
+              : ws === reconnect
+                ? "reconnect"
+                : `c${copies.indexOf(ws as FakeSocket)}`;
+        const expectedHolder = filed ?? (leaveAt !== undefined ? undefined : target);
+        const scenario = { seed, twoCopies, rehold, pongAt, leaveAt, oneRead };
+        expect({
+          ...scenario,
+          outcomes: copies.map((copy) => copy.outcome),
+          holder: name((bridge as any).connections.get("k")?.ws),
+        }).toEqual({ ...scenario, outcomes: expected, holder: name(expectedHolder) });
+      } finally {
+        bridge.close();
+        loop.restore();
+      }
+    }
+  }, 120_000);
 });
