@@ -81,12 +81,20 @@ test("a screenshot batch's follow-ups reach a 0.12 plugin's file", async () => {
   closers.push(() => node.stop());
   const batch = sameFileSender(
     (type, nodeIds, params, fileKey, options) =>
-      node.sendWithParams(type, nodeIds, params, fileKey, undefined, options),
+      node.sendWithParams(type, nodeIds, params, fileKey, options),
     "old-key"
   );
   await batch.sendWithParams("get_screenshot", ["1:1"], {});
   await batch.sendWithParams("get_screenshot", ["1:2"], {});
   expect(seen).toEqual(["get_screenshot", "get_screenshot"]);
+  // The follow-ups are pinned to the token: once another socket takes the key, the next one is
+  // refused rather than sent to it.
+  const replacement: string[] = [];
+  await legacyPlugin(port, "old-key", replacement);
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  const refused = await batch.sendWithParams("get_screenshot", ["1:3"], {}).catch((e: Error) => e);
+  expect((refused as Error).message).toContain("another plugin session");
+  expect(replacement).toEqual([]);
 });
 
 test("a replaced 0.12 socket gets a new session, so a pin to the old one is refused", async () => {
