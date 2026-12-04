@@ -140,7 +140,8 @@ Adding a tool? Use the `add-mcp-tool` skill — it is a checklist across both pa
   queued call holds its whole image in the relay, so the places (`MAX_IMAGE_JOBS`) bound that
   memory; past them the call is refused as busy. A new runner path must do the same.
   `process_image` info reads a path or base64 header only (`loadImageHeader`, 256 KB) and takes
-  no place. A step forks its helper only after the previous helper's process exits; only a
+  no place. Base64 is always decoded from `compactBase64` (its data characters only): Node sizes
+  a decode's buffer from the string it gets, whitespace included. A step forks its helper only after the previous helper's process exits; only a
   helper with no pid (it never started) ends that wait early. Past `HELPER_EXIT_GRACE_MS` the
   waiting step fails, and the barrier stays until that process exits: never fork beside it.
 - **The "relaunch the plugin" advice follows the plugin's error `code`** (`src/older-plugin.ts`,
