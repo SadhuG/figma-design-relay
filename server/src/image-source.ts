@@ -169,15 +169,18 @@ function base64Size(encoded: string): number {
 }
 
 /**
- * Only the data characters of a base64 string, up to the first "=" and to at most `bytes`
- * decoded bytes when given. Node sizes a decode's buffer from the string it is given, whitespace
+ * Only the data characters of a base64 string, up to the first "=" and, when `bytes` is given,
+ * to the whole 4-character groups that decode to at most `bytes` bytes. Node sizes a decode's buffer from the string it is given, whitespace
  * included, so the decoder must only ever see this: a small image behind megabytes of spaces
  * would otherwise allocate megabytes. Returns the string itself when it is already compact;
  * otherwise one pass counts the data and a second copies it into one buffer of exactly that
  * size, so whitespace between every character costs nothing per character.
  */
 export function compactBase64(encoded: string, bytes = Number.POSITIVE_INFINITY): string {
-  const wanted = Number.isFinite(bytes) ? Math.ceil(bytes / 3) * 4 : Number.POSITIVE_INFINITY;
+  // Whole base64 groups inside the window: a group of 4 characters decodes to 3 bytes, so a
+  // rounded-up group would decode past `bytes`.
+  const wanted = Number.isFinite(bytes) ? Math.floor(bytes / 3) * 4 : Number.POSITIVE_INFINITY;
+  if (wanted <= 0) return "";
   // Pass 1: where the data ends, how much there is, and whether anything is skipped.
   let data = 0;
   let end = encoded.length;

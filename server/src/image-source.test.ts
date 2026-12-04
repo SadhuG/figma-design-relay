@@ -554,7 +554,17 @@ describe("compactBase64", () => {
 
   test("a header window stops after the data for that many bytes", () => {
     expect(compactBase64("Q U J D R E V G", 3)).toBe("QUJD");
-    expect(compactBase64("Q U J D R E V G", 4)).toBe("QUJDREVG");
+    expect(compactBase64("Q U J D R E V G", 5)).toBe("QUJD");
+    expect(compactBase64("Q U J D R E V G", 6)).toBe("QUJDREVG");
+  });
+
+  // Whole base64 groups decode 3 bytes per 4 characters: rounding the window up to a group
+  // decoded 262,146 bytes, two past the documented 262,144.
+  test("the header window decodes to at most IMAGE_HEADER_BYTES", () => {
+    const big = Buffer.alloc(IMAGE_HEADER_BYTES + 4096, 9).toString("base64");
+    const decoded = Buffer.from(compactBase64(big, IMAGE_HEADER_BYTES), "base64").length;
+    expect(decoded).toBeLessThanOrEqual(IMAGE_HEADER_BYTES);
+    expect(decoded).toBeGreaterThanOrEqual(IMAGE_HEADER_BYTES - 2);
   });
 
   test("an already compact string comes back as it is", () => {
