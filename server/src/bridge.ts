@@ -233,8 +233,11 @@ interface PendingHold {
   answeredAt?: number;
   /** Takes the answer handlers off `incumbent` (when the hold ends or moves to a reconnect). */
   unlisten: () => void;
-  /** The fallback that flushes the key at the deadline when no other event comes first. */
-  timer: ReturnType<typeof setTimeout>;
+  /**
+   * The fallback that flushes the key at the deadline when no other event comes first. Set only
+   * by `Bridge.armHoldTimer`; live for as long as the hold is registered.
+   */
+  timer: ReturnType<typeof setTimeout> | undefined;
 }
 
 /** What a plugin connected with, beyond its key, name and editor. */
@@ -574,10 +577,10 @@ export class Bridge {
       deadline,
       firstHold: true,
       unlisten: () => {},
-      // The fallback only: any event that changes the key's owner decides first.
-      timer: setTimeout(() => this.flushHolds(fileKey), REKEY_HOLD_MS),
+      timer: undefined,
     };
     this.held.set(ws, hold);
+    this.armHoldTimer(hold);
     this.listenForAnswer(hold);
     // Said at once, so the panel waits for relay-status (or the re-key) instead of calling an
     // open socket Live on its timer while it is held unlisted. Sent on each hold.
@@ -587,6 +590,22 @@ export class Bridge {
     } catch {
       // Unpingable: it will not answer, and its leaving is recorded when it goes.
     }
+  }
+
+  /**
+   * A hold's deadline timer, the fallback that flushes its key when no other event comes first.
+   * The one place a hold's timer is set: while the hold is registered it always has a live
+   * timer. A timer can fire a little before the monotonic deadline (the clocks differ), so a
+   * hold its flush leaves pending is re-armed here for the time left, at least 1 ms.
+   */
+  private armHoldTimer(hold: PendingHold): void {
+    clearTimeout(hold.timer);
+    const left = Math.max(1, hold.deadline - performance.now());
+    hold.timer = setTimeout(() => {
+      hold.timer = undefined;
+      this.flushHolds(hold.fileKey);
+      if (this.held.get(hold.ws) === hold) this.armHoldTimer(hold);
+    }, left);
   }
 
   /** Once per socket: a held newcomer's own errors must not crash the relay. */

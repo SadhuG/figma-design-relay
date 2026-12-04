@@ -3152,6 +3152,28 @@ describe("hold decisions, driven by hand", () => {
     }
   });
 
+  // Finding: a one-shot timer fired 0.02 ms before its monotonic deadline, so the hold was not
+  // yet due, survived the flush with no timer left, and the newcomer sat on relay-pending. A
+  // hold that survives its timer's flush gets a new timer for the time left (at least 1 ms).
+  test("a hold timer firing just before the deadline is re-armed, and the hold is decided", async () => {
+    const loop = handDriven(() => -0.02);
+    const bridge = new Bridge();
+    try {
+      const incumbent = new FakeSocket();
+      handConnect(bridge, incumbent, "s1");
+      const copy = new FakeSocket();
+      loop.at(10_010, () => handConnect(bridge, copy, "s2"));
+      await loop.run();
+      // The incumbent never answered: the newcomer is a relaunch.
+      expect(copy.outcome).toBe("relay-status");
+      expect((bridge as any).connections.get("k")?.ws).toBe(copy);
+      expect((bridge as any).held.size).toBe(0);
+    } finally {
+      bridge.close();
+      loop.restore();
+    }
+  });
+
   /** A small seeded generator (mulberry32), so a failing iteration can be replayed. */
   function seeded(seed: number): () => number {
     let state = seed | 0;
