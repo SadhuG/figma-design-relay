@@ -151,7 +151,10 @@ Adding a tool? Use the `add-mcp-tool` skill — it is a checklist across both pa
   older plugin cannot know it.
 - **A duplicate-key newcomer is held for `REKEY_HOLD_MS` (2 s) from its arrival**, unlisted:
   it takes the key at once if the incumbent closes in that time, and is re-keyed only if the
-  incumbent is still open at the end.
+  incumbent is still open at the end. It is sent `relay-pending` when each hold starts, so its
+  panel shows Live only on `relay-status`. A replacing connection is filed before the old
+  socket is closed: that close can run a held newcomer's check at once, which must never find
+  the key empty.
 - **A plugin's `relay-…` key arrives as `relayKey`; its `fileKey` is a session key**
   (`unsaved-…`) meant for 0.12 leaders, which route by `fileKey` alone and cannot keep two
   copies with one stored key apart. The bridge files the plugin under `relayKey`. A follower
