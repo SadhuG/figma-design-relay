@@ -119,32 +119,45 @@ export const REKEY_PROBE_MS = 2000;
  */
 export const REKEY_HOLD_MS = 2000;
 
-/** Settles when the socket closes (true) or `ms` pass (false), whichever comes first. */
-function closedWithin(ws: WebSocket, ms: number): Promise<boolean> {
+/**
+ * Settles when the socket closes (true) or `ms` pass (false), whichever comes first. Aborting
+ * `signal` clears the timer and the listener at once, and settles false.
+ */
+function closedWithin(ws: WebSocket, ms: number, signal: AbortSignal): Promise<boolean> {
   return new Promise((resolve) => {
+    if (signal.aborted) return resolve(false);
     const done = (closed: boolean) => {
       clearTimeout(timer);
       ws.off("close", onClose);
+      signal.removeEventListener("abort", onAbort);
       resolve(closed);
     };
     const onClose = () => done(true);
+    const onAbort = () => done(false);
     const timer = setTimeout(() => done(false), ms);
     ws.on("close", onClose);
+    signal.addEventListener("abort", onAbort);
   });
 }
 
 /**
  * Ping a socket: "answered" if it pongs or sends anything in time, "closed" if it closes (or
- * cannot be pinged), "timeout" if it stays silent for `timeoutMs`.
+ * cannot be pinged), "timeout" if it stays silent for `timeoutMs`. Aborting `signal` clears the
+ * timer and every listener at once, and settles "closed".
  */
-function probeAlive(ws: WebSocket, timeoutMs: number): Promise<"answered" | "closed" | "timeout"> {
+function probeAlive(
+  ws: WebSocket,
+  timeoutMs: number,
+  signal: AbortSignal
+): Promise<"answered" | "closed" | "timeout"> {
   return new Promise((resolve) => {
-    if (ws.readyState !== WebSocket.OPEN) return resolve("closed");
+    if (signal.aborted || ws.readyState !== WebSocket.OPEN) return resolve("closed");
     const finish = (result: "answered" | "closed" | "timeout") => {
       clearTimeout(timer);
       ws.off("pong", onAlive);
       ws.off("message", onAlive);
       ws.off("close", onDead);
+      signal.removeEventListener("abort", onDead);
       resolve(result);
     };
     const onAlive = () => finish("answered");
@@ -153,6 +166,7 @@ function probeAlive(ws: WebSocket, timeoutMs: number): Promise<"answered" | "clo
     ws.on("pong", onAlive);
     ws.on("message", onAlive);
     ws.on("close", onDead);
+    signal.addEventListener("abort", onDead);
     try {
       ws.ping();
     } catch {
@@ -294,8 +308,11 @@ export class Bridge {
   private wss: WebSocketServer;
   private connections = new Map<string, ConnectionEntry>();
   private pending = new Map<string, PendingRequest>();
-  /** Newcomers held, unlisted, while a duplicate-key probe of the incumbent runs. */
-  private held = new Set<WebSocket>();
+  /**
+   * Newcomers held, unlisted, while a duplicate-key probe of the incumbent runs, each with the
+   * controller that cancels its hold on shutdown.
+   */
+  private held = new Map<WebSocket, AbortController>();
   /** Held newcomers whose own listeners are installed: once per socket, however many holds. */
   private guarded = new WeakSet<WebSocket>();
   private counter = 0;
@@ -454,7 +471,9 @@ export class Bridge {
         ws.on("error", () => {});
         ws.once("close", () => this.held.delete(ws));
       }
-      this.held.add(ws);
+      // Shutdown aborts this to cancel the hold: its timer and listeners go at once.
+      const cancel = new AbortController();
+      this.held.set(ws, cancel);
       // Said at once, so the panel waits for relay-status (or the re-key) instead of calling an
       // open socket Live on its timer while it is held unlisted. Sent on each hold.
       if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "relay-pending" }));
@@ -463,7 +482,8 @@ export class Bridge {
       // it and hand the durable key to the newcomer.
       const probeMs = rehold ? Math.max(0, deadline - Date.now()) : REKEY_PROBE_MS;
       const probeReachesDeadline = rehold || REKEY_PROBE_MS >= REKEY_HOLD_MS;
-      void probeAlive(old.ws, probeMs).then(async (result) => {
+      void probeAlive(old.ws, probeMs, cancel.signal).then(async (result) => {
+        if (cancel.signal.aborted) return; // The bridge closed: nothing is filed or re-keyed.
         const answered = result === "answered";
         // Whether this hold ends because its deadline came, rather than the incumbent closing.
         let expired = result === "timeout" && probeReachesDeadline;
@@ -471,7 +491,9 @@ export class Bridge {
         // is no live duplicate: hold the newcomer for the rest of the relaunch window, taking
         // the key at once if the incumbent closes, before pushing it off the durable key.
         if (answered && old.ws.readyState === WebSocket.OPEN) {
-          expired = !(await closedWithin(old.ws, Math.max(0, deadline - Date.now())));
+          const wait = Math.max(0, deadline - Date.now());
+          expired = !(await closedWithin(old.ws, wait, cancel.signal));
+          if (cancel.signal.aborted) return;
         }
         this.held.delete(ws);
         // On a re-hold the incumbent has just connected: still open at the deadline, it is live
@@ -1002,7 +1024,12 @@ ${notice}`);
       entry.ws.close();
     }
     this.connections.clear();
-    for (const ws of this.held) ws.close();
+    // Cancel every hold first: its timer and probe listeners go now, not when the peer closes
+    // or the deadline passes, and its newcomer is never filed.
+    for (const [ws, cancel] of this.held) {
+      cancel.abort();
+      ws.close();
+    }
     this.held.clear();
     this.wss.close();
   }

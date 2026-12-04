@@ -2193,6 +2193,51 @@ describe("the rekey probe", () => {
     expect(await closed).toBe(true);
   });
 
+  // Shutdown cancels a hold outright: during a re-hold on a silent reconnect, close() clears the
+  // probe's timer and takes its listeners off the incumbent at once, rather than leaving them
+  // until the peer closes or the deadline passes, and the newcomer is never filed.
+  test("closing the bridge cancels a re-hold's probe at once", async () => {
+    const bridge = leader.getBridge() as any; // internals, reached past TypeScript
+    await connectWith("fileKey=other&fileName=O&session=s9&durable=1");
+    const plain = bridge.connections.get("other").ws as WebSocket;
+    await connectWith("fileKey=dup&fileName=A&session=s1&durable=1");
+    const arrived = Date.now();
+    const fresh = new WebSocket(
+      `ws://127.0.0.1:${leader.address()!.port}/ws?fileKey=dup&fileName=B&session=s2&durable=1&relayStatus=1`
+    );
+    sockets.push(fresh);
+    await open(fresh);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    await connectSilent("fileKey=dup&fileName=A&session=s1&durable=1");
+    const silentReplacement = bridge.connections.get("dup").ws as WebSocket;
+    const counts = (ws: WebSocket) =>
+      ["pong", "message", "close", "error"].map((event) => ws.listenerCount(event));
+    // Wait for the re-hold's probe to attach to the silent reconnect.
+    const giveUp = Date.now() + 1000;
+    while (silentReplacement.listenerCount("pong") === plain.listenerCount("pong")) {
+      if (Date.now() > giveUp) throw new Error("The re-hold never probed the reconnect.");
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    // Node's ws leaves a server-side close CLOSING until the peer answers, and this peer never
+    // does; Bun's ends it at once, so that pending handshake is forced here.
+    silentReplacement.close = () => {
+      Object.defineProperty(silentReplacement, "readyState", {
+        configurable: true,
+        get: () => WebSocket.CLOSING,
+      });
+    };
+    const resumed = spyOn(bridge, "handleConnection");
+    bridge.close();
+    // At once, in the same tick: the probe's listeners are gone.
+    expect(counts(silentReplacement)).toEqual(counts(plain));
+    // And nothing from the hold runs later: the newcomer is never filed.
+    await new Promise((resolve) =>
+      setTimeout(resolve, REKEY_HOLD_MS + 300 - (Date.now() - arrived))
+    );
+    expect(resumed).not.toHaveBeenCalled();
+    expect(bridge.connections.size).toBe(0);
+  }, 10_000);
+
   // The real order: ws answers the probe's ping with an automatic pong, then the incumbent's own
   // ping handler closes it. The close comes just after the answer, not before. (Node's ws can
   // deliver it within the same moment; 20 ms later makes the order the same on every runtime.)
@@ -2264,8 +2309,8 @@ describe("the rekey probe", () => {
     };
     // The first hold's frame can arrive after open: count it before any reconnect.
     await pendingsReach(1);
-    const held = (leader.getBridge() as unknown as { held: Set<WebSocket> }).held;
-    const newcomer = [...held][0];
+    const held = (leader.getBridge() as unknown as { held: Map<WebSocket, AbortController> }).held;
+    const newcomer = [...held.keys()][0];
     expect(newcomer).toBeDefined();
     const start = {
       close: newcomer.listenerCount("close"),

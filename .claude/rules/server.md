@@ -157,6 +157,8 @@ Adding a tool? Use the `add-mcp-tool` skill — it is a checklist across both pa
   keeps the key even if its pong has not come back. A hold that resumes at or after the
   deadline with another session's socket open on the key re-keys the newcomer at once, with
   no new probe or timer: any gap there lets that socket close and hand the key to the copy.
+  Each hold has an `AbortController` in `held`; `Bridge.close()` aborts it, which clears the
+  probe's timer and listeners at once and never files the newcomer.
   The newcomer is sent `relay-pending` when each hold starts, so its
   panel shows Live only on `relay-status`. A replacing connection is filed before the old
   socket is closed: that close can run a held newcomer's check at once, which must never find
