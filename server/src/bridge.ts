@@ -164,6 +164,20 @@ function watchLeavingOpen(ws: WebSocket): void {
   ws.on("error", () => markLeftOpen(ws));
 }
 
+/** When each plugin socket's latest frame (a message or a pong) reached it, monotonic. */
+const heardAt = new WeakMap<WebSocket, number>();
+
+/**
+ * Stamp each message and pong as it reaches a registered plugin socket. Installed before the
+ * socket's other 'message' and 'pong' listeners, so the stamp is the arrival, not the moment
+ * a later listener runs: a stall in the response parser cannot make an on-time answer late.
+ */
+function watchHeard(ws: WebSocket): void {
+  const stamp = () => heardAt.set(ws, performance.now());
+  ws.on("message", stamp);
+  ws.on("pong", stamp);
+}
+
 /**
  * The facts a hold is decided by. Each is recorded synchronously, on the monotonic clock
  * (`performance.now()`), by the event handler that saw it happen, never by a timer or a
@@ -638,11 +652,15 @@ export class Bridge {
     stale.close();
   }
 
-  /** Record the incumbent's first answer (a pong, or any message) on the hold, in the handler. */
+  /**
+   * Record the incumbent's first answer (a pong, or any message) on the hold, in the handler.
+   * The time is the frame's arrival (`watchHeard`, which runs before the socket's parser), not
+   * when this listener, installed after it, gets to run.
+   */
   private listenForAnswer(hold: PendingHold): void {
     const incumbent = hold.incumbent;
     const onAnswer = () => {
-      if (hold.answeredAt === undefined) hold.answeredAt = performance.now();
+      hold.answeredAt ??= heardAt.get(incumbent) ?? performance.now();
     };
     incumbent.on("pong", onAnswer);
     incumbent.on("message", onAnswer);
@@ -762,8 +780,9 @@ export class Bridge {
   ): void {
     const { session, durable, keyReason, ...labels } = versions;
     const existing = this.connections.get(fileKey);
-    // First of all its listeners, so the stamp is set before any other close handler runs.
+    // First of all its listeners, so the stamps are set before any other handler runs.
     watchLeavingOpen(ws);
+    watchHeard(ws);
     this.departed.forget(fileKey);
     this.connections.set(fileKey, {
       ws,

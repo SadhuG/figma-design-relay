@@ -3174,6 +3174,74 @@ describe("hold decisions, driven by hand", () => {
     }
   });
 
+  // Finding: the answer was stamped after the response parser had run, so a message that
+  // arrived 10 ms before the deadline, whose parsing stalled past it, counted as late. The
+  // answer is stamped when the message (or pong) reaches the socket, before any decoding.
+  test("an answer is stamped when it arrives, before the response parser runs", async () => {
+    const loop = handDriven();
+    const bridge = new Bridge();
+    try {
+      const incumbent = new FakeSocket();
+      handConnect(bridge, incumbent, "s1");
+      const copy = new FakeSocket();
+      const arrived = 10_010;
+      const deadline = arrived + REKEY_HOLD_MS;
+      loop.at(arrived, () => handConnect(bridge, copy, "s2"));
+      loop.at(deadline - 10, () =>
+        incumbent.emit("message", {
+          toString() {
+            loop.advance(deadline + 50); // a parser stall
+            return "{}";
+          },
+        })
+      );
+      await loop.run();
+      expect(copy.outcome).toBe("relay-rekey");
+      expect((bridge as any).connections.get("k")?.ws).toBe(incumbent);
+    } finally {
+      bridge.close();
+      loop.restore();
+    }
+  });
+
+  // The same for a pong: its stamp is taken before any other pong handler runs.
+  test("a pong is stamped before the heartbeat's pong handler runs", async () => {
+    const loop = handDriven();
+    const bridge = new Bridge();
+    try {
+      const incumbent = new FakeSocket();
+      handConnect(bridge, incumbent, "s1");
+      const copy = new FakeSocket();
+      const arrived = 10_010;
+      const deadline = arrived + REKEY_HOLD_MS;
+      loop.at(arrived, () => {
+        handConnect(bridge, copy, "s2");
+        // Stall the heartbeat's pong handler: the listener installed just before the hold's.
+        const listeners = incumbent.listeners("pong") as Array<(...args: unknown[]) => void>;
+        const heartbeat = listeners.at(-2)!;
+        incumbent.removeAllListeners("pong");
+        for (const listener of listeners) {
+          incumbent.on(
+            "pong",
+            listener === heartbeat
+              ? (...args: unknown[]) => {
+                  loop.advance(deadline + 50);
+                  heartbeat(...args);
+                }
+              : listener
+          );
+        }
+      });
+      loop.at(deadline - 10, () => incumbent.emit("pong", Buffer.alloc(0)));
+      await loop.run();
+      expect(copy.outcome).toBe("relay-rekey");
+      expect((bridge as any).connections.get("k")?.ws).toBe(incumbent);
+    } finally {
+      bridge.close();
+      loop.restore();
+    }
+  });
+
   /** A small seeded generator (mulberry32), so a failing iteration can be replayed. */
   function seeded(seed: number): () => number {
     let state = seed | 0;
