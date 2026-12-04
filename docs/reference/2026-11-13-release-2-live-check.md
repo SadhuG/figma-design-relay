@@ -427,6 +427,19 @@ Plugin `code.js` `8a0f241a…`, `index.html` `8051577c…`. The plugin now sends
 | Same-name copy (Screen given DS's stored id, under its own name): about 1 s after launch the panel read **"Connecting…"**; after the 2 s hold it re-keyed to `relay-mwo6zw6j-hsvoq6bz-wkicb` (`durable: false`, `keyReason: "duplicate"`) and showed Live. Leader log: "Duplicate file key, asking the newcomer to re-key". Screen's identity was then restored                                                                                             | PASS   |
 | 0.12.0 Dev plugin (quick-wins) in the Slides "Untitled", on this build at 1996: listed as `unsaved-mx8ssqvu-ejfn30bd`, with the version warning. A read works. `search_design_system` with its `fileKey` searches it (`files.searched` lists it; without a key the deck is skipped as a Slides file, by design). A two-item `save_screenshots` batch succeeds for both, so the follow-up export reached the same file through the leader's connection token | PASS   |
 
+### At `f44941a` (after review rounds 22–24), 2026-12-05
+
+Server only: the duplicate-key hold now settles every path at its original 2 s deadline. The plugin build is unchanged (`code.js` `8a0f241a…`, `index.html` `8051577c…`). The leader on 1997 was restarted on this build. The user said "take over for live check", and the controller did the clicks. Every call went through a follower.
+
+| Case                                                                                                                                                                                                                                                                                                        | Result |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------ |
+| The open DS plugin reconnects to the restarted leader on its own: `relay-mwo6zw6j-hsvoq6bz`, `durable: true`, panel "Live on port 1997"                                                                                                                                                                     | PASS   |
+| Relaunch in DS with the previous instance open: leader log shows disconnect then connect, same durable key, no re-key                                                                                                                                                                                       | PASS   |
+| Same-name copy (Screen given DS's stored id): about 1 s after launch the panel read "Connecting…"; it then re-keyed to `relay-mwo6zw6j-hsvoq6bz-wwytv` (`durable: false`, `keyReason: "duplicate"`) and connected. Leader log: "Duplicate file key, asking the newcomer to re-key". DS kept its durable key | PASS   |
+| Each key reaches its own file: `figma.root.name` is "DS" for the durable key and "Screen" for the re-keyed one                                                                                                                                                                                              | PASS   |
+
+Screen's identity was restored to `relay-mwf1ytev-b42yncbe` / "Screen", and its plugin was closed.
+
 ### Exceptions (unchanged)
 
 The user's earlier exceptions stand: Dev Mode (no seat), a real view-only file (none shared), and two windows of one file (Figma desktop focuses the existing window). Unit tests cover all three.
