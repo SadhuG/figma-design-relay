@@ -154,9 +154,12 @@ Adding a tool? Use the `add-mcp-tool` skill — it is a checklist across both pa
   it takes the key at once if the incumbent closes in that time, and is re-keyed only if the
   incumbent is still open at the end. An incumbent that reconnects mid-hold holds it again
   against the same deadline: that probe stops at the deadline, and a reconnect still open then
-  keeps the key even if its pong has not come back. A hold that resumes at or after the
-  deadline with another session's socket open on the key re-keys the newcomer at once, with
-  no new probe or timer: any gap there lets that socket close and hand the key to the copy.
+  keeps the key even if its pong has not come back. Every path that reaches the deadline (the
+  probe's timeout, the post-answer wait, an answer handled at or past it, a resumed re-hold)
+  goes through the hold's `settleAtDeadline`, which decides synchronously from the key's
+  current connection: another session's socket open there re-keys the newcomer, otherwise the
+  newcomer is filed. No timer is ever scheduled with zero or less remaining: any gap there lets
+  that socket close and hand the key to the copy.
   Each hold has an `AbortController` in `held`; `Bridge.close()` aborts it, which clears the
   probe's timer and listeners at once and never files the newcomer.
   The newcomer is sent `relay-pending` when each hold starts, so its

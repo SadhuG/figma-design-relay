@@ -453,14 +453,16 @@ export class Bridge {
       const old = existing!;
       // The relaunch window runs from the newcomer's arrival: an incumbent that reconnects
       // mid-hold holds it again, against the same deadline.
-      const heldSince = hold?.since ?? Date.now();
+      const now = Date.now();
+      const heldSince = hold?.since ?? now;
       const deadline = heldSince + REKEY_HOLD_MS;
       const rehold = hold !== undefined;
-      // Resumed at or after the deadline, with another session's socket open on the key right
-      // now (decision "rekey" says so): the newcomer is a second copy. Decide at once: a fresh
-      // probe, even a zero-delay one, leaves a gap in which that socket could close and hand
-      // the durable key to the duplicate.
-      if (rehold && (hold.expired || Date.now() >= deadline)) {
+      // The deadline's one decision point (settleAtDeadline lands here): resumed at or after
+      // the deadline, with another session's socket open on the key right now (decision
+      // "rekey" says so), the newcomer is a second copy. Decide at once: any wait, even a
+      // zero-delay one, leaves a gap in which that socket could close and hand the durable key
+      // to the duplicate. (Not "rekey": the accept/replace path below files the newcomer.)
+      if (rehold && (hold.expired || now >= deadline)) {
         this.held.delete(ws);
         if (ws.readyState === WebSocket.OPEN) this.rekeyNewcomer(ws, fileName, fileKey);
         return;
@@ -477,43 +479,55 @@ export class Bridge {
       // Said at once, so the panel waits for relay-status (or the re-key) instead of calling an
       // open socket Live on its timer while it is held unlisted. Sent on each hold.
       if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "relay-pending" }));
+      const finished = () => {
+        if (this.held.get(ws) === cancel) this.held.delete(ws);
+      };
+      // Every path that reaches the deadline ends here, synchronously, never behind a timer.
+      const settleAtDeadline = () => {
+        finished();
+        if (ws.readyState !== WebSocket.OPEN) return; // The newcomer gave up meanwhile.
+        this.handleConnection(ws, fileKey, fileName, editorType, wantsStatus, versions, {
+          since: heldSince,
+          expired: true,
+        });
+      };
       // A re-hold probes only until the original deadline, so a late reconnect cannot stretch
       // the window: a fresh full probe of a reconnect that pongs late (or never) would outlast
-      // it and hand the durable key to the newcomer.
-      const probeMs = rehold ? Math.max(0, deadline - Date.now()) : REKEY_PROBE_MS;
+      // it and hand the durable key to the newcomer. Before the deadline (checked above), so
+      // never zero.
+      const probeMs = rehold ? deadline - now : REKEY_PROBE_MS;
       const probeReachesDeadline = rehold || REKEY_PROBE_MS >= REKEY_HOLD_MS;
       void probeAlive(old.ws, probeMs, cancel.signal).then(async (result) => {
         if (cancel.signal.aborted) return; // The bridge closed: nothing is filed or re-keyed.
-        const answered = result === "answered";
-        // Whether this hold ends because its deadline came, rather than the incumbent closing.
-        let expired = result === "timeout" && probeReachesDeadline;
-        // A socket that answers and then closes (ws pongs on its own, then the old window goes)
-        // is no live duplicate: hold the newcomer for the rest of the relaunch window, taking
-        // the key at once if the incumbent closes, before pushing it off the durable key.
-        if (answered && old.ws.readyState === WebSocket.OPEN) {
-          const wait = Math.max(0, deadline - Date.now());
-          expired = !(await closedWithin(old.ws, wait, cancel.signal));
+        if (result === "answered" && old.ws.readyState === WebSocket.OPEN) {
+          // A socket that answers and then closes (ws pongs on its own, then the old window
+          // goes) is no live duplicate: hold the newcomer for the rest of the relaunch window,
+          // taking the key at once if the incumbent closes, before pushing it off the key. An
+          // answer handled at or past the deadline is settled now, with the incumbent open.
+          const wait = deadline - Date.now();
+          if (wait <= 0) return settleAtDeadline();
+          const closed = await closedWithin(old.ws, wait, cancel.signal);
           if (cancel.signal.aborted) return;
+          if (!closed) return settleAtDeadline();
+        } else if (result === "timeout" && probeReachesDeadline) {
+          // Silent until the deadline. On the first hold that means dead; on a re-hold the
+          // incumbent has just connected, and if it is still open now it holds the key.
+          if (!rehold) {
+            this.dropConnection(fileKey, old.ws);
+            old.ws.terminate();
+          }
+          return settleAtDeadline();
         }
-        this.held.delete(ws);
-        // On a re-hold the incumbent has just connected: still open at the deadline, it is live
-        // even if its pong has not come back yet. On the first hold, silence means dead.
-        const alive = (answered || rehold) && old.ws.readyState === WebSocket.OPEN;
-        if (!alive) {
-          // The old socket is dead, whether or not the newcomer is still here to take its key.
-          this.dropConnection(fileKey, old.ws);
-          old.ws.terminate();
-        }
+        // The incumbent is gone before the deadline: the newcomer is a relaunch and takes the
+        // key, unless another session's socket holds it by now (a reconnect), which holds the
+        // newcomer again until the same deadline.
+        finished();
+        this.dropConnection(fileKey, old.ws);
+        old.ws.terminate();
         if (ws.readyState !== WebSocket.OPEN) return; // The newcomer gave up meanwhile.
-        // A second copy of the file is open right now. Tell it to take another key; the copy
-        // already connected keeps its socket.
-        if (alive) return this.rekeyNewcomer(ws, fileName, fileKey);
-        // The incumbent is gone: the newcomer is a relaunch and takes the key, unless another
-        // socket of another session holds it by now (a reconnect), which holds it again, or,
-        // at the deadline, re-keys it at once.
         this.handleConnection(ws, fileKey, fileName, editorType, wantsStatus, versions, {
           since: heldSince,
-          expired,
+          expired: false,
         });
       });
       return;

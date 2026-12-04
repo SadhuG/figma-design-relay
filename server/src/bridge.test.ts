@@ -2421,6 +2421,56 @@ describe("the rekey probe", () => {
     expect(types.at(-1)).toBe("relay-rekey");
   }, 15_000);
 
+  // The pong side of the boundary. The original's pong is handled once the clock has reached
+  // the deadline, while it is still open, and the original closes straight afterwards. The
+  // decision belongs to the deadline, when the original was open: the newcomer is re-keyed.
+  // A zero-delay wait at that point would let the close land first and hand over the key.
+  // The pong and the close are driven by hand, a few microtasks apart, with the clock moved
+  // just past the deadline, so the order is the same on every runtime.
+  test("a pong handled at the deadline re-keys the newcomer, even if the original closes right after", async () => {
+    await connectWith("fileKey=dup&fileName=A&session=s1&durable=1");
+    // Bridge internals, reached past TypeScript: the server side of the original socket.
+    const original = (leader.getBridge() as any).connections.get("dup").ws as WebSocket;
+    const realNow = Date.now.bind(Date);
+    const clock = spyOn(Date, "now");
+    clock.mockImplementation(realNow);
+    original.ping = () => {
+      // The probe's ping. Answer it later, by hand, just before the probe's own timer.
+      setTimeout(async () => {
+        clock.mockImplementation(() => realNow() + 100);
+        original.emit("pong", Buffer.alloc(0));
+        for (let i = 0; i < 20; i++) await Promise.resolve();
+        clock.mockImplementation(realNow);
+        Object.defineProperty(original, "readyState", {
+          configurable: true,
+          get: () => WebSocket.CLOSED,
+        });
+        original.emit("close", 1006, Buffer.alloc(0));
+      }, REKEY_HOLD_MS - 50);
+    };
+    const messages: string[] = [];
+    const fresh = new WebSocket(
+      `ws://127.0.0.1:${leader.address()!.port}/ws?fileKey=dup&fileName=B&session=s2&durable=1&relayStatus=1`
+    );
+    sockets.push(fresh);
+    const settled = new Promise<void>((resolve) =>
+      fresh.on("message", (data) => {
+        messages.push(data.toString());
+        const type = JSON.parse(data.toString()).type;
+        if (type === "relay-rekey" || type === "relay-status") resolve();
+      })
+    );
+    try {
+      await open(fresh);
+      await Promise.race([settled, new Promise((resolve) => setTimeout(resolve, 5000))]);
+    } finally {
+      clock.mockRestore();
+    }
+    const types = messages.map((m) => JSON.parse(m).type);
+    expect(types).not.toContain("relay-status");
+    expect(types.at(-1)).toBe("relay-rekey");
+  }, 15_000);
+
   // A held newcomer is told it is held, so its panel does not call it Live on a timer. Here the
   // incumbent reconnects mid-hold, which holds the newcomer a second time: it is told each time,
   // and never listed until it is re-keyed.
