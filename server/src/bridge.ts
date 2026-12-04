@@ -512,6 +512,18 @@ export class Bridge {
       this.flushHolds(fileKey);
       return;
     }
+    const retried =
+      session === undefined
+        ? undefined
+        : [...this.held.values()].find(
+            (hold) => hold.fileKey === fileKey && hold.versions.session === session
+          );
+    if (retried) {
+      // A held newcomer's panel retrying: its latest socket represents it.
+      this.retryHold(retried, ws, fileName, editorType, wantsStatus, versions);
+      this.flushHolds(fileKey);
+      return;
+    }
     this.flushHolds(fileKey);
     const existing = this.connections.get(fileKey);
     // An older plugin sends no session: keep replacing, as before.
@@ -548,11 +560,7 @@ export class Bridge {
     wantsStatus: boolean,
     versions: ConnectionVersions
   ): void {
-    // Once per socket: the newcomer's own errors must not crash the relay while it is held.
-    if (!this.guarded.has(ws)) {
-      this.guarded.add(ws);
-      ws.on("error", () => {});
-    }
+    this.guardHeld(ws);
     // Monotonic: a wall-clock step must not move a deadline.
     const deadline = performance.now() + REKEY_HOLD_MS;
     const hold: PendingHold = {
@@ -579,6 +587,36 @@ export class Bridge {
     } catch {
       // Unpingable: it will not answer, and its leaving is recorded when it goes.
     }
+  }
+
+  /** Once per socket: a held newcomer's own errors must not crash the relay. */
+  private guardHeld(ws: WebSocket): void {
+    if (this.guarded.has(ws)) return;
+    this.guarded.add(ws);
+    ws.on("error", () => {});
+  }
+
+  /**
+   * A held newcomer's plugin connected again (same key, same session) before its hold ended:
+   * the new socket takes the old one's place in the same hold, which keeps its deadline,
+   * incumbent and the facts recorded so far. The superseded socket's hold ends silently: it is
+   * never filed or sent relay-status, only closed.
+   */
+  private retryHold(
+    hold: PendingHold,
+    ws: WebSocket,
+    fileName: string,
+    editorType: EditorType | undefined,
+    wantsStatus: boolean,
+    versions: ConnectionVersions
+  ): void {
+    const stale = hold.ws;
+    this.held.delete(stale);
+    this.guardHeld(ws);
+    Object.assign(hold, { ws, fileName, editorType, wantsStatus, versions });
+    this.held.set(ws, hold);
+    if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "relay-pending" }));
+    stale.close();
   }
 
   /** Record the incumbent's first answer (a pong, or any message) on the hold, in the handler. */

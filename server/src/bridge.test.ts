@@ -3117,6 +3117,41 @@ describe("hold decisions, driven by hand", () => {
     }
   });
 
+  // Finding: a held relaunch's panel retried. Its second socket (same newcomer session) came
+  // while the first's close was still on its way, and each became a hold: at the deadline the
+  // stale first socket was filed and the live retry re-keyed. The retry now takes the stale
+  // socket's place in the one hold, against the first arrival's deadline; the stale socket is
+  // neither filed nor told anything.
+  test("a held newcomer's retry replaces its stale socket in the hold", async () => {
+    const loop = handDriven();
+    const bridge = new Bridge();
+    try {
+      const incumbent = new FakeSocket();
+      handConnect(bridge, incumbent, "s1");
+      const stale = new FakeSocket();
+      const retry = new FakeSocket();
+      const arrived = 10_010;
+      const deadline = arrived + REKEY_HOLD_MS;
+      let decidedAt: number | undefined;
+      loop.at(arrived, () => handConnect(bridge, stale, "s2"));
+      loop.at(10_800, () => handConnect(bridge, retry, "s2"));
+      retry.send = (data: unknown, done?: (err?: Error) => void) => {
+        if (String(data).includes("relay-status")) decidedAt ??= loop.now();
+        FakeSocket.prototype.send.call(retry, data, done);
+      };
+      loop.at(13_000, () => stale.finish());
+      await loop.run();
+      expect(stale.outcome).toBeUndefined();
+      expect(retry.outcome).toBe("relay-status");
+      expect(decidedAt).toBe(deadline);
+      expect((bridge as any).connections.get("k")?.ws).toBe(retry);
+      expect((bridge as any).held.size).toBe(0);
+    } finally {
+      bridge.close();
+      loop.restore();
+    }
+  });
+
   /** A small seeded generator (mulberry32), so a failing iteration can be replayed. */
   function seeded(seed: number): () => number {
     let state = seed | 0;
