@@ -2238,6 +2238,53 @@ describe("the rekey probe", () => {
     expect(bridge.connections.size).toBe(0);
   }, 10_000);
 
+  // A newcomer that leaves mid-probe must not take the hold's cancel handle with it: the probe
+  // of the incumbent is still running, and shutdown must still be able to stop it.
+  test("closing the bridge cancels a probe whose newcomer already left", async () => {
+    const bridge = leader.getBridge() as any; // internals, reached past TypeScript
+    await connectWith("fileKey=other&fileName=O&session=s9&durable=1");
+    const plain = bridge.connections.get("other").ws as WebSocket;
+    await connectSilent("fileKey=dup&fileName=A&session=s1&durable=1");
+    const incumbent = bridge.connections.get("dup").ws as WebSocket;
+    const arrived = Date.now();
+    const fresh = new WebSocket(
+      `ws://127.0.0.1:${leader.address()!.port}/ws?fileKey=dup&fileName=B&session=s2&durable=1`
+    );
+    sockets.push(fresh);
+    await open(fresh);
+    const counts = (ws: WebSocket) =>
+      ["pong", "message", "close", "error"].map((event) => ws.listenerCount(event));
+    const giveUp = Date.now() + 1000;
+    while (incumbent.listenerCount("pong") === plain.listenerCount("pong")) {
+      if (Date.now() > giveUp) throw new Error("The hold never probed the incumbent.");
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    // The newcomer leaves while the probe of the silent incumbent is still running.
+    const left = new Promise<void>((resolve) => fresh.once("close", () => resolve()));
+    fresh.close();
+    await left;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    // Node's ws leaves a server-side close CLOSING until the peer answers, and this peer never
+    // does; Bun's ends it at once, so that pending handshake is forced here.
+    incumbent.close = () => {
+      Object.defineProperty(incumbent, "readyState", {
+        configurable: true,
+        get: () => WebSocket.CLOSING,
+      });
+    };
+    const resumed = spyOn(bridge, "handleConnection");
+    const dropped = spyOn(bridge, "dropConnection");
+    bridge.close();
+    expect(counts(incumbent)).toEqual(counts(plain));
+    // Nothing from the hold runs later, past the probe's own timeout.
+    await new Promise((resolve) =>
+      setTimeout(resolve, REKEY_HOLD_MS + 300 - (Date.now() - arrived))
+    );
+    expect(resumed).not.toHaveBeenCalled();
+    // The other file's own close handler drops it; the hold never touches the incumbent.
+    expect(dropped.mock.calls.filter((call) => call[1] === incumbent)).toEqual([]);
+  }, 10_000);
+
   // The real order: ws answers the probe's ping with an automatic pong, then the incumbent's own
   // ping handler closes it. The close comes just after the answer, not before. (Node's ws can
   // deliver it within the same moment; 20 ms later makes the order the same on every runtime.)

@@ -161,7 +161,8 @@ Adding a tool? Use the `add-mcp-tool` skill — it is a checklist across both pa
   newcomer is filed. No timer is ever scheduled with zero or less remaining: any gap there lets
   that socket close and hand the key to the copy.
   Each hold has an `AbortController` in `held`; `Bridge.close()` aborts it, which clears the
-  probe's timer and listeners at once and never files the newcomer.
+  probe's timer and listeners at once and never files the newcomer. It leaves `held` only when
+  the hold settles, never on the newcomer's close: the probe outlives the newcomer.
   The newcomer is sent `relay-pending` when each hold starts, so its
   panel shows Live only on `relay-status`. A replacing connection is filed before the old
   socket is closed: that close can run a held newcomer's check at once, which must never find

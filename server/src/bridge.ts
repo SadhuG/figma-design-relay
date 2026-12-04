@@ -313,7 +313,7 @@ export class Bridge {
    * controller that cancels its hold on shutdown.
    */
   private held = new Map<WebSocket, AbortController>();
-  /** Held newcomers whose own listeners are installed: once per socket, however many holds. */
+  /** Held newcomers whose error guard is installed: once per socket, however many holds. */
   private guarded = new WeakSet<WebSocket>();
   private counter = 0;
   private pingTimer: ReturnType<typeof setInterval> | null = null;
@@ -463,7 +463,6 @@ export class Bridge {
       // zero-delay one, leaves a gap in which that socket could close and hand the durable key
       // to the duplicate. (Not "rekey": the accept/replace path below files the newcomer.)
       if (rehold && (hold.expired || now >= deadline)) {
-        this.held.delete(ws);
         if (ws.readyState === WebSocket.OPEN) this.rekeyNewcomer(ws, fileName, fileKey);
         return;
       }
@@ -471,9 +470,10 @@ export class Bridge {
       if (!this.guarded.has(ws)) {
         this.guarded.add(ws);
         ws.on("error", () => {});
-        ws.once("close", () => this.held.delete(ws));
       }
-      // Shutdown aborts this to cancel the hold: its timer and listeners go at once.
+      // Shutdown aborts this to cancel the hold: its timer and listeners go at once. It leaves
+      // `held` only when the hold itself settles (`finished`), never when the newcomer closes:
+      // the probe of the incumbent runs on, and shutdown must still be able to stop it.
       const cancel = new AbortController();
       this.held.set(ws, cancel);
       // Said at once, so the panel waits for relay-status (or the re-key) instead of calling an
