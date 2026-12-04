@@ -81,7 +81,8 @@ export async function loadImageSource(
   } else {
     const encoded = base64Body(src.base64!);
     tooBigCheck(base64Size(encoded));
-    bytes = Buffer.from(encoded, "base64");
+    // Decoded from its data alone: whitespace would size the buffer past the cap just checked.
+    bytes = Buffer.from(compactBase64(encoded), "base64");
   }
   tooBigCheck(bytes.length);
 
@@ -125,7 +126,7 @@ export async function loadImageHeader(
     const encoded = base64Body(src.base64);
     total = base64Size(encoded);
     tooBigCheck(total);
-    head = Buffer.from(base64Prefix(encoded, IMAGE_HEADER_BYTES), "base64");
+    head = Buffer.from(compactBase64(encoded, IMAGE_HEADER_BYTES), "base64");
   } else {
     return null;
   }
@@ -168,18 +169,37 @@ function base64Size(encoded: string): number {
 }
 
 /**
- * The start of a base64 string that decodes to at least `bytes` bytes (or all of it): counted in
- * alphabet characters, so line breaks and spaces in a wrapped string do not shrink the window.
+ * Only the data characters of a base64 string, up to the first "=" and to at most `bytes`
+ * decoded bytes when given. Node sizes a decode's buffer from the string it is given, whitespace
+ * included, so the decoder must only ever see this: a small image behind megabytes of spaces
+ * would otherwise allocate megabytes. Copies runs of data, not single characters, and returns
+ * the string itself when it is already compact.
  */
-function base64Prefix(encoded: string, bytes: number): string {
-  const wanted = Math.ceil(bytes / 3) * 4;
+function compactBase64(encoded: string, bytes = Number.POSITIVE_INFINITY): string {
+  const wanted = Number.isFinite(bytes) ? Math.ceil(bytes / 3) * 4 : Number.POSITIVE_INFINITY;
+  const runs: string[] = [];
+  let runStart = 0;
   let data = 0;
+  let end = encoded.length;
   for (let i = 0; i < encoded.length; i++) {
     const c = encoded.charCodeAt(i);
-    if (c === 61) return encoded.slice(0, i); // "=": the data has ended
-    if (isBase64Data(c) && ++data === wanted) return encoded.slice(0, i + 1);
+    if (c === 61) {
+      end = i; // "=": the data has ended
+      break;
+    }
+    if (!isBase64Data(c)) {
+      if (i > runStart) runs.push(encoded.slice(runStart, i));
+      runStart = i + 1;
+      continue;
+    }
+    if (++data === wanted) {
+      end = i + 1;
+      break;
+    }
   }
-  return encoded;
+  if (runStart === 0 && end === encoded.length) return encoded;
+  if (end > runStart) runs.push(encoded.slice(runStart, end));
+  return runs.join("");
 }
 
 /** A character that carries data in base64 or base64url. */

@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { mkdir, mkdtemp, open, realpath, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -537,5 +537,29 @@ test("plain, wrapped, padded and base64url sources are still read on both paths"
       width: 12,
       height: 8,
     });
+  }
+});
+
+// Node sizes a base64 decode's buffer from the encoded length, whitespace included: a small
+// image behind 4 MiB of spaces allocated about 3 MiB (the header read before taking a place,
+// the full load past its 64 MB cap). The decoder only ever sees the compacted data.
+test("the decoder gets only base64 data, never the whitespace around it, on both paths", async () => {
+  const bytes = new Uint8Array(68);
+  bytes.set(png(12, 8));
+  const data = Buffer.from(bytes).toString("base64");
+  const padded = " ".repeat(4 * 1024 * 1024) + data;
+  const spy = spyOn(Buffer, "from");
+  try {
+    const head = await loadImageHeader({ base64: padded }, deps());
+    const full = await loadImageSource({ base64: padded }, deps());
+    expect(head).toMatchObject({ width: 12, height: 8, bytes: 68 });
+    expect(full).toMatchObject({ width: 12, height: 8 });
+    const decoded = spy.mock.calls.filter(([, encoding]) => encoding === "base64");
+    expect(decoded.length).toBeGreaterThanOrEqual(2);
+    for (const [input] of decoded) {
+      expect((input as string).length).toBeLessThanOrEqual(data.length);
+    }
+  } finally {
+    spy.mockRestore();
   }
 });
