@@ -1,0 +1,712 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Relay reliability and speed backlog · Figma Design Relay</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link
+      href="https://fonts.googleapis.com/css2?family=M+PLUS+1+Code:wght@400;500&family=Zen+Kaku+Gothic+New:wght@400;500;700&display=swap"
+      rel="stylesheet"
+    />
+    <style>
+      :root {
+        --paper: #f7f4ee;
+        --well: #ede7db;
+        --raised: #ffffff;
+        --ink: #1a1a1a;
+        --muted: #635c4e;
+        --sun: #bc002d;
+        --set: #7a7364;
+        --line: #dcd4c4;
+        --ok: #446c33;
+        --ui: "Zen Kaku Gothic New", system-ui, sans-serif;
+        --mono: "M PLUS 1 Code", ui-monospace, Consolas, monospace;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: var(--paper);
+        color: var(--ink);
+        font: 400 16px/1.6 var(--ui);
+      }
+      main {
+        max-width: 1080px;
+        margin: 0 auto;
+        padding: 64px 32px 96px;
+      }
+      header {
+        position: relative;
+        padding-bottom: 40px;
+        border-bottom: 2px solid var(--ink);
+        margin-bottom: 48px;
+      }
+      /* The decorative sun belongs to the header only; the "A" badge's .sun colour class must not
+         pick up its absolute positioning. */
+      header > .sun {
+        position: absolute;
+        right: 0;
+        bottom: -2px;
+        width: 168px;
+        height: 84px;
+        border-radius: 168px 168px 0 0;
+        background: var(--sun);
+      }
+      .eyebrow {
+        font: 500 12px/1 var(--mono);
+        letter-spacing: 0.14em;
+        text-transform: uppercase;
+        color: var(--sun);
+      }
+      h1 {
+        font-size: 44px;
+        line-height: 1.1;
+        margin: 14px 0 12px;
+        max-width: 720px;
+        font-weight: 700;
+      }
+      .lede {
+        max-width: 640px;
+        color: var(--muted);
+        margin: 0;
+      }
+      .meta {
+        font: 400 13px var(--mono);
+        color: var(--set);
+        margin-top: 18px;
+      }
+      h2 {
+        font-size: 26px;
+        margin: 64px 0 8px;
+        display: flex;
+        align-items: baseline;
+        gap: 14px;
+      }
+      h2 .tag {
+        font: 500 12px var(--mono);
+        letter-spacing: 0.1em;
+        text-transform: uppercase;
+        color: var(--paper);
+        background: var(--ink);
+        padding: 4px 8px;
+      }
+      h2 .tag.sun {
+        background: var(--sun);
+      }
+      h2 .tag.set {
+        background: var(--set);
+      }
+      .sub {
+        color: var(--muted);
+        margin: 0 0 24px;
+        max-width: 720px;
+      }
+      /* evidence chart */
+      .chart {
+        background: var(--raised);
+        border: 1px solid var(--line);
+        padding: 28px 28px 20px;
+      }
+      .bar {
+        display: grid;
+        grid-template-columns: 300px 1fr 52px;
+        align-items: center;
+        gap: 16px;
+        margin: 10px 0;
+        font-size: 14px;
+      }
+      .track {
+        height: 14px;
+        background: var(--well);
+      }
+      .fill {
+        height: 100%;
+        background: var(--ink);
+      }
+      .fill.hot {
+        background: var(--sun);
+      }
+      .num {
+        font: 500 14px var(--mono);
+        text-align: right;
+      }
+      .fix {
+        font: 400 11px var(--mono);
+        color: var(--set);
+        display: block;
+      }
+      .legend {
+        font: 400 12px var(--mono);
+        color: var(--set);
+        margin-top: 14px;
+        border-top: 1px solid var(--line);
+        padding-top: 12px;
+      }
+      /* roadmap horizon */
+      .horizon {
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        border-top: 2px solid var(--ink);
+        margin-top: 28px;
+      }
+      .stage {
+        padding: 18px 16px 0 0;
+        position: relative;
+      }
+      .stage::before {
+        content: "";
+        position: absolute;
+        top: -9px;
+        left: 0;
+        width: 16px;
+        height: 16px;
+        border-radius: 50%;
+        background: var(--paper);
+        border: 2px solid var(--ink);
+      }
+      .stage.now::before {
+        background: var(--sun);
+        border-color: var(--sun);
+      }
+      .stage b {
+        display: block;
+        font-size: 15px;
+      }
+      .stage span {
+        font-size: 13px;
+        color: var(--muted);
+      }
+      .stage code {
+        font: 500 12px var(--mono);
+        color: var(--sun);
+      }
+      /* item cards */
+      .items {
+        display: grid;
+        gap: 12px;
+      }
+      .item {
+        display: grid;
+        grid-template-columns: 56px 1fr 180px;
+        gap: 20px;
+        background: var(--raised);
+        border: 1px solid var(--line);
+        padding: 18px 20px;
+      }
+      .id {
+        font: 500 18px var(--mono);
+        color: var(--sun);
+      }
+      .item h3 {
+        margin: 0 0 4px;
+        font-size: 17px;
+      }
+      .item p {
+        margin: 0;
+        font-size: 14px;
+        color: var(--muted);
+      }
+      .item .why {
+        margin-top: 6px;
+        color: var(--ink);
+      }
+      .side {
+        font: 400 12px/1.7 var(--mono);
+        color: var(--set);
+        border-left: 1px solid var(--line);
+        padding-left: 16px;
+      }
+      .side .eff {
+        display: inline-block;
+        min-width: 28px;
+        text-align: center;
+        padding: 0 6px;
+        color: var(--paper);
+        background: var(--ink);
+        margin-right: 6px;
+      }
+      .side .who {
+        color: var(--ink);
+      }
+      .flag {
+        border-left: 4px solid var(--sun);
+      }
+      .note {
+        background: var(--well);
+        padding: 20px 24px;
+        margin-top: 16px;
+        font-size: 14px;
+      }
+      .note ul {
+        margin: 6px 0 0;
+        padding-left: 20px;
+      }
+      footer {
+        margin-top: 72px;
+        padding-top: 16px;
+        border-top: 1px solid var(--line);
+        font: 400 12px var(--mono);
+        color: var(--set);
+      }
+      @media (max-width: 760px) {
+        .bar {
+          grid-template-columns: 1fr 44px;
+        }
+        .bar .track {
+          grid-column: 1 / -1;
+          order: 3;
+        }
+        .item {
+          grid-template-columns: 40px 1fr;
+        }
+        .side {
+          grid-column: 2;
+          border: 0;
+          padding: 0;
+        }
+        .horizon {
+          grid-template-columns: 1fr 1fr;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <div class="eyebrow">Figma Design Relay · Spec · Backlog</div>
+        <h1>Relay reliability and speed backlog</h1>
+        <p class="lede">
+          What Claude and Codex each found after reading every past relay session, merged, checked
+          against the current code, and ordered from quick wins to the long-term foundation.
+        </p>
+        <div class="meta">
+          2026-11-02 · checked against main 8dda8db (v0.11.1) · ~3,300 relay calls reviewed
+        </div>
+        <div class="sun" aria-hidden="true"></div>
+      </header>
+
+      <section>
+        <h2>Where the time goes</h2>
+        <p class="sub">
+          Recorded failures in past sessions. Bar length is the real count; red marks the two
+          problems that cost the most work. Under each, the backlog items that fix it.
+        </p>
+        <div class="chart">
+          <div class="bar">
+            <div>Replies too big to read<span class="fix">mostly screenshots · B1 B6</span></div>
+            <div class="track"><div class="fill hot" style="width: 100%"></div></div>
+            <div class="num">196</div>
+          </div>
+          <div class="bar">
+            <div>Scripts timed out at 3 min<span class="fix">A1 A2 B3 C1 C2 C3</span></div>
+            <div class="track"><div class="fill hot" style="width: 33.2%"></div></div>
+            <div class="num">65</div>
+          </div>
+          <div class="bar">
+            <div>Connection / wrong-file errors<span class="fix">A4 A5 B2</span></div>
+            <div class="track"><div class="fill" style="width: 31.1%"></div></div>
+            <div class="num">61</div>
+          </div>
+          <div class="bar">
+            <div>Python commands failed<span class="fix">fixed: Python now via uv</span></div>
+            <div class="track">
+              <div class="fill" style="width: 17.3%; background: var(--ok)"></div>
+            </div>
+            <div class="num">34</div>
+          </div>
+          <div class="bar">
+            <div>Duplicate frames cleaned up<span class="fix">A2 C1 C4</span></div>
+            <div class="track"><div class="fill" style="width: 14.8%"></div></div>
+            <div class="num">29</div>
+          </div>
+          <div class="bar">
+            <div>"Unable to reach Figma" on upload<span class="fix">A4</span></div>
+            <div class="track"><div class="fill" style="width: 11.7%"></div></div>
+            <div class="num">23</div>
+          </div>
+          <div class="bar">
+            <div>
+              Confusing script errors<span class="fix"
+                >not extensible, sync call, mode limit, blocked URL · A3 C5</span
+              >
+            </div>
+            <div class="track"><div class="fill" style="width: 12.2%"></div></div>
+            <div class="num">24</div>
+          </div>
+          <div class="legend">
+            Counts: Codex's deduplicated totals for the first three and the mode limit; Claude's for
+            the rest.
+          </div>
+        </div>
+      </section>
+
+      <section>
+        <h2>The order</h2>
+        <p class="sub">
+          Four releases. Each one goes through its own Dev plugin, a live Figma check, a GPT-6.1-Sol
+          review and a PR into dev.
+        </p>
+        <div class="horizon">
+          <div class="stage now">
+            <b>1 · Quick wins</b
+            ><span>Better instructions, clearer errors, retries, forgiving file lookup.</span
+            ><br /><code>A1–A6</code>
+          </div>
+          <div class="stage">
+            <b>2 · Daily friction</b
+            ><span>Screenshots as images, a file key that lasts, font preload.</span><br /><code
+              >B1 B2 B3</code
+            >
+          </div>
+          <div class="stage">
+            <b>3 · Script jobs</b><span>Status, result after timeout, cancel, no double runs.</span
+            ><br /><code>C1 C2 C3 C4 C8</code>
+          </div>
+          <div class="stage">
+            <b>4 · Polish</b
+            ><span>Helpers, image reuse, paged reads, preflight, import, dashboard.</span
+            ><br /><code>B4–B6 C5–C7</code>
+          </div>
+        </div>
+      </section>
+
+      <section>
+        <h2><span class="tag sun">A</span>Quick wins</h2>
+        <p class="sub">Small, low-risk changes that cut most of the confusion right away.</p>
+        <div class="items">
+          <div class="item flag">
+            <div class="id">A1</div>
+            <div>
+              <h3>Teach agents how to write fast scripts</h3>
+              <p>
+                Rewrite the script tool's instructions: a timed-out script keeps running in Figma,
+                so check before re-running. Load every font once at the start instead of once per
+                piece of text. Don't wait on Figma inside a loop. Use <code>create_image</code> for
+                web images.
+              </p>
+              <p class="why">
+                Length doesn't decide timeouts: a 138-character script timed out and a
+                25,704-character one finished. The slow ones waited on Figma inside loops. Today's
+                instructions actually tell agents to load fonts piece by piece.
+              </p>
+            </div>
+            <div class="side">
+              <span class="eff">S</span><span class="who">both</span><br />server/src/tools.ts
+            </div>
+          </div>
+          <div class="item">
+            <div class="id">A2</div>
+            <div>
+              <h3>A timeout message that says what to do</h3>
+              <p>"Figma may still be running this script. Look at the canvas before you retry."</p>
+              <p class="why">
+                Agents read "timed out" as "failed", ran it again, and made duplicates.
+              </p>
+            </div>
+            <div class="side">
+              <span class="eff">S</span><span class="who">both</span><br />server/src/bridge.ts
+            </div>
+          </div>
+          <div class="item">
+            <div class="id">A3</div>
+            <div>
+              <h3>Plain-language script errors</h3>
+              <p>
+                Turn Figma's cryptic messages into next steps: "not extensible" (that property
+                doesn't exist on this layer type), "Limited to 1 modes" (your plan's limit: use the
+                twin collection), a blocked web image (use <code>create_image</code>), "Image is too
+                large" (shrink it to 4096 px or less).
+              </p>
+            </div>
+            <div class="side">
+              <span class="eff">S</span><span class="who">both</span
+              ><br />script-runner.ts<br />permissions.ts
+            </div>
+          </div>
+          <div class="item">
+            <div class="id">A4</div>
+            <div>
+              <h3>Retry uploads on a network blip</h3>
+              <p>Try image uploads twice more when Figma briefly can't reach its servers.</p>
+              <p class="why">23 failures, mostly while adding photos.</p>
+            </div>
+            <div class="side">
+              <span class="eff">S</span><span class="who">Claude</span><br />plugin/src/main/code.ts
+            </div>
+          </div>
+          <div class="item">
+            <div class="id">A5</div>
+            <div>
+              <h3>Find the right file even with an old key</h3>
+              <p>
+                If the agent passes a key the relay doesn't know but only one file is open, or the
+                key matches a file's name, use that file and say so.
+              </p>
+              <p class="why">21 errors from agents pasting the key from a figma.com link.</p>
+            </div>
+            <div class="side">
+              <span class="eff">S</span><span class="who">both</span><br />server/src/bridge.ts
+            </div>
+          </div>
+          <div class="item">
+            <div class="id">A6</div>
+            <div>
+              <h3>Machine setup: image tools</h3>
+              <p>
+                Install ImageMagick (and jq) with winget, for side-by-side preview sheets and
+                resizing images. Python is already done.
+              </p>
+            </div>
+            <div class="side">
+              <span class="eff">S</span><span class="who">both</span><br />this PC
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section>
+        <h2><span class="tag">B</span>Medium · day-to-day gains</h2>
+        <p class="sub">
+          A few days each. These remove the workarounds agents repeat in almost every session.
+        </p>
+        <div class="items">
+          <div class="item flag">
+            <div class="id">B1</div>
+            <div>
+              <h3>Screenshots come back as pictures</h3>
+              <p>
+                Return a real image instead of thousands of lines of encoded text. Shrink big
+                captures automatically, split very tall frames into tiles, and past a size limit
+                save to a file and send a small preview.
+              </p>
+              <p class="why">
+                The biggest single failure: 176 oversized screenshots, one of them 3.4 million
+                characters.
+              </p>
+            </div>
+            <div class="side">
+              <span class="eff">M</span><span class="who">both</span><br />tools.ts · content.ts
+            </div>
+          </div>
+          <div class="item flag">
+            <div class="id">B2</div>
+            <div>
+              <h3>A file key that survives restarts</h3>
+              <p>
+                Store a relay ID inside the file the first time it connects, so the agent's
+                reference stays valid after the plugin restarts.
+              </p>
+              <p class="why">
+                Saving the file doesn't help (this corrects my earlier advice): Figma only gives the
+                real file key to private plugins, so every file gets a temporary
+                <code>unsaved-…</code> key.
+              </p>
+            </div>
+            <div class="side">
+              <span class="eff">M</span><span class="who">both</span><br />plugin/src/main/code.ts
+            </div>
+          </div>
+          <div class="item">
+            <div class="id">B3</div>
+            <div>
+              <h3>Fonts loaded before the script starts</h3>
+              <p>
+                Agents list the fonts with the script, and the relay loads them all in one go first.
+              </p>
+            </div>
+            <div class="side">
+              <span class="eff">S–M</span><span class="who">Claude</span><br />schema.ts ·
+              script-runner.ts
+            </div>
+          </div>
+          <div class="item">
+            <div class="id">B4</div>
+            <div>
+              <h3>A saved helper library</h3>
+              <p>
+                Save a set of building blocks (frame, text, button) once per file and include them
+                by name, instead of pasting them into every script.
+              </p>
+            </div>
+            <div class="side">
+              <span class="eff">M</span><span class="who">Claude</span><br />script-runner.ts
+            </div>
+          </div>
+          <div class="item">
+            <div class="id">B5</div>
+            <div>
+              <h3>Upload each photo once</h3>
+              <p>
+                Remember images already uploaded to a file, and let <code>create_image</code> fill
+                an existing layer.
+              </p>
+            </div>
+            <div class="side">
+              <span class="eff">M</span><span class="who">both</span><br />tools.ts · code.ts
+            </div>
+          </div>
+          <div class="item">
+            <div class="id">B6</div>
+            <div>
+              <h3>Big reads in pages</h3>
+              <p>Return large design reads in pages instead of one reply too big to open.</p>
+            </div>
+            <div class="side">
+              <span class="eff">M</span><span class="who">Codex</span><br />tools.ts · serializer.ts
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section>
+        <h2><span class="tag set">C</span>Long term · reliability foundation</h2>
+        <p class="sub">
+          The structural fix for timeouts and duplicates, and the tooling that keeps it working.
+        </p>
+        <div class="items">
+          <div class="item flag">
+            <div class="id">C1</div>
+            <div>
+              <h3>Script jobs: a ticket for every script</h3>
+              <p>
+                Every script gets a job number. At three minutes the agent hears "still running, job
+                42" instead of "failed". It can ask whether the job is done, fetch the result later,
+                or cancel it. Sending the same request twice runs it once.
+              </p>
+              <p class="why">
+                65 timeouts and 29 duplicate clean-ups. Today the plugin keeps working after the
+                server gives up, and nothing can stop it.
+              </p>
+            </div>
+            <div class="side">
+              <span class="eff">L</span><span class="who">both</span><br />bridge.ts · node.ts<br />follower.ts
+              · tools.ts<br />script-runner.ts
+            </div>
+          </div>
+          <div class="item">
+            <div class="id">C2</div>
+            <div>
+              <h3>Cancel that actually stops</h3>
+              <p>
+                After a cancel, the script's next request to Figma is refused, so it halts within a
+                step.
+              </p>
+              <p class="why">
+                Figma limit: plugins can't undo a script as a whole, so work already done stays on
+                the canvas. C4 makes the cleanup exact.
+              </p>
+            </div>
+            <div class="side">
+              <span class="eff">M</span><span class="who">both</span><br />script-runner.ts
+            </div>
+          </div>
+          <div class="item">
+            <div class="id">C3</div>
+            <div>
+              <h3>Progress keeps a slow script alive</h3>
+              <p>
+                While a script keeps reporting progress, the server keeps waiting. The panel already
+                shows progress for reads; this sends it to the server too.
+              </p>
+            </div>
+            <div class="side">
+              <span class="eff">M</span><span class="who">both</span><br />read-progress.ts ·
+              bridge.ts
+            </div>
+          </div>
+          <div class="item">
+            <div class="id">C4</div>
+            <div>
+              <h3>A change list for every job</h3>
+              <p>
+                Record which layers each script created or changed, so a failed or cancelled job can
+                be cleaned up exactly.
+              </p>
+            </div>
+            <div class="side">
+              <span class="eff">M</span><span class="who">Claude</span><br />script-runner.ts
+            </div>
+          </div>
+          <div class="item">
+            <div class="id">C5</div>
+            <div>
+              <h3>Know the plan's limits up front</h3>
+              <p>
+                Report limits like "one variable mode per collection" before a script starts
+                editing, not halfway through.
+              </p>
+            </div>
+            <div class="side">
+              <span class="eff">S–M</span><span class="who">Codex</span><br />library.ts ·
+              capabilities.ts
+            </div>
+          </div>
+          <div class="item">
+            <div class="id">C6</div>
+            <div>
+              <h3>Better HTML imports</h3>
+              <p>
+                Re-test the old problems on today's build (grey image fills, layer order, font
+                weights, gradients) and warn about unsupported styles before importing.
+              </p>
+            </div>
+            <div class="side">
+              <span class="eff">M–L</span><span class="who">both</span><br />plugin/src/html-figma/
+            </div>
+          </div>
+          <div class="item">
+            <div class="id">C7</div>
+            <div>
+              <h3>A reliability panel on the dashboard</h3>
+              <p>
+                Count timeouts, error types and slow calls per tool, so a problem shows up the day
+                it starts, not months later.
+              </p>
+            </div>
+            <div class="side">
+              <span class="eff">M</span><span class="who">Claude</span><br />activity.ts · dashboard
+            </div>
+          </div>
+          <div class="item">
+            <div class="id">C8</div>
+            <div>
+              <h3>Live checks for the new paths</h3>
+              <p>
+                Automated checks in real Figma: timeout, then status, then result; cancel; a giant
+                screenshot; a reconnect that keeps the file key.
+              </p>
+            </div>
+            <div class="side">
+              <span class="eff">M</span><span class="who">Claude</span><br />server/.smoke/
+            </div>
+          </div>
+        </div>
+
+        <div class="note">
+          <b>Already done, so not in the list</b>
+          <ul>
+            <li>
+              <code>create_image</code> already downloads web images on the relay's side. Only
+              scripts that fetch images directly are blocked.
+            </li>
+            <li>Python 3.12 is installed through uv.</li>
+            <li>
+              <code>save_screenshots</code> already writes to files. B1 makes the default screenshot
+              path safe too.
+            </li>
+          </ul>
+          <b style="display: block; margin-top: 14px">Looked for, found nothing</b>
+          Script length causing timeouts, CPU or memory exhaustion, antivirus interference, a need
+          for wider network access.
+        </div>
+      </section>
+
+      <footer>
+        Source of truth: 2026-11-02-relay-reliability-backlog.md · Effort: S hours · M a few days ·
+        L a week or more
+      </footer>
+    </main>
+  </body>
+</html>

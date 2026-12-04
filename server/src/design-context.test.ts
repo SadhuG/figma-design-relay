@@ -1,6 +1,170 @@
 import { describe, expect, test } from "bun:test";
-import { composeDesignContext } from "./tools.js";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { composeDesignContext, registerTools } from "./tools.js";
 import type { SerializedNode } from "./codegen/tokens.js";
+import type { BridgeResponse, SendOptions } from "./types.js";
+
+type Send = (
+  type: string,
+  nodeIds?: string[],
+  params?: Record<string, unknown>,
+  fileKey?: string,
+  options?: SendOptions
+) => Promise<BridgeResponse>;
+
+/** A registered tool handler, over a fake node that answers with `send`. */
+function toolOver(name: string, send: Send) {
+  const handlers = new Map<string, (...args: any[]) => Promise<any>>();
+  registerTools(
+    { tool: (tool: string, ...args: any[]) => handlers.set(tool, args.at(-1)) } as any,
+    { sendWithParams: send, listConnectedFiles: () => [] } as any,
+    0
+  );
+  return handlers.get(name)!;
+}
+
+const designContextTool = (send: Send) => toolOver("get_design_context", send);
+
+describe("get_code_connect_suggestions' file lookup", () => {
+  test("each node after the first goes exactly to the file that answered the first", async () => {
+    const routed: Array<[string | undefined, boolean]> = [];
+    const tool = toolOver("get_code_connect_suggestions", async (type, ids, _params, key, opts) => {
+      routed.push([key, opts?.exact === true]);
+      return {
+        type,
+        requestId: "r",
+        data: { id: ids![0], name: "Button" },
+        fileKey: "k-brand",
+        fileName: "Brand Kit",
+      };
+    });
+    await tool({ nodeIds: ["1:1", "1:2", "1:3"], fileKey: "stale" });
+    expect(routed).toEqual([
+      ["stale", false],
+      ["k-brand", true],
+      ["k-brand", true],
+    ]);
+  });
+});
+
+describe("get_design_context's file lookup", () => {
+  const notice = 'Note: "stale" is not a connected fileKey, so this call used "Brand Kit".';
+
+  test("'Nothing to describe' still says which file the relay used", async () => {
+    const tool = designContextTool(async (type) => ({
+      type,
+      requestId: "r",
+      data: { context: [] },
+      fileKey: "k-brand",
+      fileName: "Brand Kit",
+      notice,
+    }));
+    const result = await tool({ fileKey: "stale" });
+    expect(result.isError).toBe(true);
+    const text = result.content.map((block: { text?: string }) => block.text ?? "").join("\n");
+    expect(text).toContain("Nothing to describe");
+    expect(text).toContain(notice);
+  });
+
+  // The tree, assets and screenshot must come from one file: once the first request has
+  // resolved the key, the later ones name that file, so the bridge refuses them if it closes.
+  test("later requests go to the file that answered the first", async () => {
+    const keys: Array<[string, string | undefined, boolean]> = [];
+    const tool = designContextTool(async (type, _ids, _params, fileKey, options) => {
+      keys.push([type, fileKey, options?.exact === true]);
+      return {
+        type,
+        requestId: "r",
+        data: type === "get_design_context" ? { context: [{ ...tree }] } : { exports: [] },
+        fileKey: "k-brand",
+        fileName: "Brand Kit",
+      };
+    });
+    await tool({ fileKey: "stale" });
+    // Exact: refused if that file disconnects, never forgiven onto another file.
+    expect(keys).toEqual([
+      ["get_design_context", "stale", false],
+      ["get_screenshot", "k-brand", true],
+    ]);
+  });
+
+  // The exact screenshot request can fail after the tree arrived: the file closed, or (through
+  // a follower) its plugin error arrives as a thrown error. The tree must still come back.
+  // The SVG asset export is a second request too. Its failure costs the assets, not the tree,
+  // and is reported apart from the screenshot.
+  test("an asset export that fails after the tree arrived keeps the tree and the notice", async () => {
+    const previous = process.cwd();
+    const workspace = await mkdtemp(path.join(tmpdir(), "dc-assets-"));
+    process.chdir(workspace);
+    try {
+      const withIcon = { ...tree, children: [{ id: "1:2", name: "icon/search", type: "VECTOR" }] };
+      const tool = designContextTool(async (type, _ids, params) => {
+        if (type === "get_screenshot" && params?.format === "SVG") {
+          throw new Error("Plugin disconnected: Brand Kit (k-brand)");
+        }
+        return {
+          type,
+          requestId: "r",
+          data: type === "get_design_context" ? { context: [withIcon] } : { exports: [] },
+          fileKey: "k-brand",
+          fileName: "Brand Kit",
+          notice,
+        };
+      });
+      const result = await tool({ fileKey: "stale", assetDir: "assets" });
+      expect(result.isError).toBeUndefined();
+      const text = result.content.map((block: { text?: string }) => block.text ?? "").join("\n");
+      expect(text).toContain("## Reference code");
+      expect(text).toContain("Assets unavailable: Plugin disconnected");
+      expect(text).toContain(notice);
+    } finally {
+      process.chdir(previous);
+      await rm(workspace, { recursive: true, force: true });
+    }
+  });
+
+  test("a screenshot that fails after the tree arrived keeps the tree and the notice", async () => {
+    const tool = designContextTool(async (type) => {
+      if (type === "get_screenshot") {
+        throw new Error('"Brand Kit" (fileKey: k-brand) is no longer connected');
+      }
+      return {
+        type,
+        requestId: "r",
+        data: { context: [{ ...tree }] },
+        fileKey: "k-brand",
+        fileName: "Brand Kit",
+        notice,
+      };
+    });
+    const result = await tool({ fileKey: "stale" });
+    expect(result.isError).toBeUndefined();
+    const text = result.content.map((block: { text?: string }) => block.text ?? "").join("\n");
+    expect(text).toContain("## Reference code");
+    expect(text).toContain("Screenshot unavailable: ");
+    expect(text).toContain("is no longer connected");
+    expect(text).toContain(notice);
+  });
+
+  // An older leader (before 0.12.0) answers without naming the file. Nothing then proves a
+  // screenshot would come from the file that gave the tree, so none is asked for.
+  test("behind an older relay, the tree comes back and the screenshot is skipped", async () => {
+    const sent: string[] = [];
+    const tool = designContextTool(async (type) => {
+      sent.push(type);
+      return { type, requestId: "r", data: { context: [{ ...tree }] } };
+    });
+    const result = await tool({ fileKey: "k-brand", assetDir: "assets" });
+    expect(result.isError).toBeUndefined();
+    expect(sent).toEqual(["get_design_context"]);
+    const text = result.content.map((block: { text?: string }) => block.text ?? "").join("\n");
+    expect(text).toContain("## Reference code");
+    expect(text).toContain("Screenshot and assets skipped");
+    expect(text).toContain("restart the older relay");
+  });
+});
 
 const tree = {
   id: "1:1",

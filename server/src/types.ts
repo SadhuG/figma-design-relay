@@ -21,6 +21,96 @@ export interface BridgeResponse {
   requestId: string;
   data?: unknown;
   error?: string;
+  /** Set when the relay chose a different file than the fileKey named. */
+  notice?: string;
+  /**
+   * The connected file that answered, set by the bridge: what a caller labels the result with,
+   * and the key to pin its later requests to. Absent on a response that never reached a file.
+   */
+  fileKey?: string;
+  fileName?: string;
+  /** How the bridge found that file for the request's fileKey; absent with no fileKey. */
+  matchedBy?: MatchedBy;
+}
+
+/**
+ * The refusal for a `fileKey` that is present but blank. It names no file, so it must not be
+ * read as omitted, which would send the call to whichever file is the only one open.
+ */
+export const BLANK_FILE_KEY =
+  "fileKey is empty. To use the only connected file, omit fileKey; otherwise pass a fileKey from list_files.";
+
+/**
+ * The session keys the plugin generates when Figma hides the real file key
+ * (`generateFallbackFileKey` in `plugin/src/main/code.ts`): `unsaved-`, the time in base 36
+ * (8 characters today, 9 from about 2059), `-`, and up to 8 random base-36 characters. Only
+ * this shape is a session key; a file merely named "unsaved-draft" is a name.
+ */
+export const SESSION_KEY_PATTERN = /^unsaved-[0-9a-z]{8,9}-[0-9a-z]{1,8}$/;
+
+/** Whether a string is one of the plugin's generated session keys. */
+export const isSessionKey = (value: string): boolean => SESSION_KEY_PATTERN.test(value);
+
+/** Whether a fileKey was passed but names nothing: an empty or whitespace-only string. */
+export const isBlankFileKey = (fileKey: unknown): boolean =>
+  fileKey !== undefined && (typeof fileKey !== "string" || fileKey.trim() === "");
+
+/**
+ * How the bridge found the file for a request's fileKey: `key` exactly, a file's `name`, the
+ * `only-file` open for a key it did not know, or the likely `relaunch` of a departed file.
+ * A caller needs it to tell whether its text was a key or a name.
+ */
+export type MatchedBy = "key" | "name" | "only-file" | "relaunch";
+
+/** The connected file a request reached. */
+export interface FileIdentity {
+  fileKey: string;
+  fileName: string;
+  matchedBy?: MatchedBy;
+}
+
+/**
+ * Marks an error with the file its request reached, as the bridge does for a plugin error, a
+ * disconnect or a timeout, so a tool can keep its next requests on that file.
+ */
+export function withFile<E extends Error>(error: E, file?: Partial<FileIdentity>): E {
+  if (file?.fileKey) {
+    Object.assign(error, {
+      fileKey: file.fileKey,
+      fileName: file.fileName ?? "",
+      ...(file.matchedBy ? { matchedBy: file.matchedBy } : {}),
+    });
+  }
+  return error;
+}
+
+const MATCHED_BY: readonly MatchedBy[] = ["key", "name", "only-file", "relaunch"];
+
+/** A `matchedBy` value from the wire, or undefined when it is not one the bridge sends. */
+export const cleanMatchedBy = (value: unknown): MatchedBy | undefined =>
+  MATCHED_BY.find((known) => known === value);
+
+/** The file an error's request reached, when the bridge said; undefined when none was reached. */
+export function fileOfError(error: unknown): FileIdentity | undefined {
+  const file = error as Partial<FileIdentity> | null;
+  if (typeof file !== "object" || file === null || typeof file.fileKey !== "string") {
+    return undefined;
+  }
+  const matchedBy = cleanMatchedBy(file.matchedBy);
+  return {
+    fileKey: file.fileKey,
+    fileName: typeof file.fileName === "string" ? file.fileName : "",
+    ...(matchedBy ? { matchedBy } : {}),
+  };
+}
+
+/** How the relay picks the file for one request. */
+export interface SendOptions {
+  /**
+   * Send only to the connected file with exactly this `fileKey`, else refuse: no forgiving
+   * lookup. For a tool's requests after its first answer, which name the file that gave it.
+   */
+  exact?: boolean;
 }
 
 export interface RPCRequest {
@@ -28,6 +118,8 @@ export interface RPCRequest {
   nodeIds?: string[];
   params?: Record<string, unknown>;
   fileKey?: string;
+  /** `SendOptions.exact`, beside the params so it never reaches the plugin. */
+  exact?: boolean;
   /** The follower's MCP client name. Untrusted: the leader cleans it with cleanAgentName. */
   agent?: unknown;
 }
@@ -35,6 +127,15 @@ export interface RPCRequest {
 export interface RPCResponse {
   data?: unknown;
   error?: string;
+  notice?: string;
+  /** The file that answered (see `BridgeResponse.fileKey`). */
+  fileKey?: string;
+  fileName?: string;
+  matchedBy?: MatchedBy;
+  /** `list_files` only: keys of files the bridge saw disconnect within the hour. */
+  departedKeys?: string[];
+  /** `list_files` only: the leader's version, since plugins are connected to the leader. */
+  serverVersion?: string;
 }
 
 /** The Figma editor a plugin instance runs in, as `figma.editorType` reports it. */
@@ -47,6 +148,10 @@ export interface ConnectedFile {
   fileName: string;
   /** Absent when the plugin predates phase 6 or sent a value this server does not know. */
   editorType?: EditorType;
+  /** Absent when the plugin predates 0.12.0. */
+  pluginVersion?: string;
+  /** `stable`, or `dev:<slot>:<port>` for a Dev slot build. Absent on older plugins. */
+  build?: string;
 }
 
 export enum Role {

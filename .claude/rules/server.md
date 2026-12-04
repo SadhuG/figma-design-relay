@@ -7,12 +7,12 @@ paths:
 
 ## Landmarks
 
-- `server/src/schema.ts:927` — `toolInputSchemas`, the advertised MCP input shapes.
-- `server/src/schema.ts:1477` — `rpcToArgs`, typed `Record<ToolName, …>`. **Adding a key to
+- `server/src/schema.ts:930` — `toolInputSchemas`, the advertised MCP input shapes.
+- `server/src/schema.ts:1480` — `rpcToArgs`, typed `Record<ToolName, …>`. **Adding a key to
   `toolInputSchemas` without its mapper here is a compile error.** That is deliberate; do not work
   around it.
-- `server/src/schema.ts:1578` — `validateRpc`, the follower → leader guard.
-- `server/src/tools.ts:288` — `registerTools`; `:1410` — `renderResponse`, the shared handler
+- `server/src/schema.ts:1581` — `validateRpc`, the follower → leader guard.
+- `server/src/tools.ts:379` — `registerTools`; `:1669` — `renderResponse`, the shared handler
   wrapper that turns a `BridgeResponse.error` into an MCP error result.
 
 Adding a tool? Use the `add-mcp-tool` skill — it is a checklist across both packages.
@@ -50,6 +50,30 @@ Adding a tool? Use the `add-mcp-tool` skill — it is a checklist across both pa
   (`pickFigmaFileKey`) and lets the caller pass the key from the file's URL, as
   `add_code_connect_map`'s `figmaFileKey` does.
 - The bridge times out a request after **180 seconds** (`src/bridge.ts`).
+- **The bridge forgives a wrong key for reads only.** `src/reads.ts` is the read allowlist;
+  `reads.test.ts` fails until every request type the plugin's dispatcher handles is in it or in
+  `CHANGING_REQUESTS`, so classify each new tool. Anything not on the allowlist (edits, selection,
+  viewport, `run_script`) needs a fileKey connected right now, or no fileKey with one file open;
+  any other key is refused with the connected files listed. For a read, an unknown `fileKey`
+  goes to the only connected file or the one whose name matches (`matchFile`), with a notice; the
+  key of a file that disconnected (`DepartedFiles`: last 64, one hour) goes only to the one file
+  with the same name and editor that connected after it left (by the bridge's event counter, not
+  the clock, and each key's first connection counts across reconnects; one opened while it was
+  still open never qualifies, and once cache eviction leaves that order unknown the guess is
+  declined), with an "assumed to be the same file
+  relaunched" notice. Tools that write workspace files from a plugin answer
+  (`add_code_connect_map`, and `save_screenshots` whenever a `fileKey` is given) send with
+  `exact`. Every bridge response carries the
+  `fileKey`/`fileName` that answered, across `/rpc` too. **Only a tool's first request may be
+  forgiven.** Every later one goes to the answering key with `{ exact: true }` (`SendOptions`;
+  `exact` rides beside the params on `/rpc`, never to the plugin), which refuses rather than
+  forgive: `sameFileSender` (save_screenshots, Code Connect suggestions), `get_design_context`'s
+  assets and screenshot, and search's fan-out over the keys it listed. Errors name the file they
+  reached too (`withFile`/`fileOfError`, carried on `/rpc` error replies), so a failed first
+  request still pins. If the first request leaves the file unknown (it failed before reaching
+  one, or an older leader answered without `fileKey`), the rest are not sent ("Not sent: …"),
+  and `get_design_context` returns the tree without its screenshot or assets. Never re-resolve a key
+  client-side with `matchFile` before sending: only the bridge knows which keys departed.
 - **The dashboard is read-only and same-origin.** `GET /` and `/api/status` (`src/dashboard-http.ts`)
   refuse any `Host` but `127.0.0.1:<port>`/`localhost:<port>` (DNS rebinding), the API refuses
   foreign `Origin` and cross-site `Sec-Fetch-Site`, and every reply carries a strict CSP. Never add

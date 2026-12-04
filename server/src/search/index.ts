@@ -1,11 +1,16 @@
-import type { BridgeResponse, ConnectedFile } from "../types.js";
-import { mergeSearchResults, type MergedSearchResult } from "./merge.js";
+import { fileOfError } from "../types.js";
+import type { BridgeResponse, ConnectedFile, FileIdentity, SendOptions } from "../types.js";
+import { mergeSearchResults, type FileOutcome, type MergedSearchResult } from "./merge.js";
 import { selectSearchFiles } from "./select-files.js";
 
 /** The two pieces of I/O a search needs, so the fan-out is testable without a relay. */
 export interface SearchIo {
   listFiles: () => Promise<ConnectedFile[]>;
-  send: (params: Record<string, unknown>, fileKey: string) => Promise<BridgeResponse>;
+  send: (
+    params: Record<string, unknown>,
+    fileKey: string,
+    options?: SendOptions
+  ) => Promise<BridgeResponse>;
 }
 
 /**
@@ -25,21 +30,78 @@ export const searchAcrossFiles = async (
         "across the open files by name or fileKey."
     );
   }
+  // A blank key names no file; sent on, it would reach whichever file happens to be open.
+  if (args.fileKey !== undefined && args.fileKey.trim() === "") {
+    throw new Error(
+      "fileKey is empty. Pass a fileKey from list_files to search one file, or leave fileKey " +
+        "out to search every open design file."
+    );
+  }
 
-  const { selected, skipped } = selectSearchFiles(await io.listFiles(), args);
+  // fileKey searches exactly the file the relay resolves it to, whatever its editor. The key
+  // goes to the bridge as given: only the bridge knows a disconnected file's key from one it has
+  // never seen, and it refuses the first rather than answer from another file.
+  const { selected, skipped } =
+    args.fileKey !== undefined
+      ? { selected: [{ fileKey: args.fileKey, fileName: args.fileKey }], skipped: [] }
+      : selectSearchFiles(await io.listFiles(), { files: args.files });
   // Exactly what a single-file search sends today, so the plugin needs no change.
   const params = { query: args.query, limit: args.limit, allPages: args.allPages };
-  const settled = await Promise.allSettled(selected.map((file) => io.send(params, file.fileKey)));
+  // The caller's fileKey is the one request the bridge may forgive. The fan-out's keys come from
+  // the listing, so each goes exactly to its own file: one that closed since is skipped, never
+  // replaced by another open file.
+  const exact = args.fileKey === undefined;
+  const settled = await Promise.allSettled(
+    selected.map((file) => io.send(params, file.fileKey, exact ? { exact } : {}))
+  );
 
-  const outcomes = selected.map((file, index) => {
+  // Each outcome is labelled with the file it reached, as the bridge names it on answers and on
+  // errors: the caller's stale key is not a file to show. When nothing names the file (an older
+  // leader's answer, or a failure before any file), the caller's key is looked up exactly in the
+  // connection list for its name.
+  const reachedOf = (outcome: PromiseSettledResult<BridgeResponse>): FileIdentity | undefined => {
+    if (outcome.status === "rejected") return fileOfError(outcome.reason);
+    const { fileKey, fileName } = outcome.value;
+    return fileKey ? { fileKey, fileName: fileName ?? "" } : undefined;
+  };
+  const listed =
+    args.fileKey !== undefined && settled.some((outcome) => !reachedOf(outcome))
+      ? await io.listFiles().catch((): ConnectedFile[] => [])
+      : [];
+  const label = (file: ConnectedFile, reached: FileIdentity | undefined): ConnectedFile => {
+    if (reached) return { fileKey: reached.fileKey, fileName: reached.fileName || file.fileName };
+    const exact = listed.find((open) => open.fileKey === file.fileKey);
+    return exact ? { fileKey: exact.fileKey, fileName: exact.fileName } : file;
+  };
+
+  const notices: string[] = [];
+  const outcomes: FileOutcome[] = selected.map((file, index) => {
     const outcome = settled[index];
+    const answered = label(file, reachedOf(outcome));
     if (outcome.status === "rejected") {
       const reason: unknown = outcome.reason;
-      return { file, error: reason instanceof Error ? reason.message : String(reason) };
+      return { file: answered, error: reason instanceof Error ? reason.message : String(reason) };
     }
-    if (outcome.value.error) return { file, error: outcome.value.error };
-    return { file, result: outcome.value.data };
+    const response = outcome.value;
+    if (response.notice && !notices.includes(response.notice)) notices.push(response.notice);
+    if (response.error) return { file: answered, error: response.error };
+    return { file: answered, result: response.data };
   });
+  const notice = notices.length > 0 ? notices.join("\n") : undefined;
 
-  return mergeSearchResults({ outcomes, skipped, limit: args.limit, allPages: args.allPages });
+  let merged: MergedSearchResult;
+  try {
+    merged = mergeSearchResults({
+      outcomes,
+      skipped,
+      limit: args.limit,
+      allPages: args.allPages,
+    });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    // A failed search still says which file the relay used for a key that was not connected.
+    if (!notice || message.includes(notice)) throw err;
+    throw new Error(`${message}\n\n${notice}`, { cause: err });
+  }
+  return notice ? { ...merged, notice } : merged;
 };

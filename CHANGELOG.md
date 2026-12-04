@@ -18,6 +18,54 @@ with its tag.
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-11-20
+
+Release 1 of the [relay reliability plan](docs/superpowers/plans/2026-11-02-relay-reliability/00-overview.md):
+quick wins.
+
+### Added
+
+- Agents receive the relay's working rules when they connect (MCP `instructions`): check
+  `list_files`, upload images with `create_image`, load fonts once, and treat a timeout as work
+  that may still be running.
+- Common Figma errors end with a plain "Next step:" (frozen layers, plan mode limits, dynamic
+  pages, blocked domains, oversized images, unloaded fonts).
+- `list_files` shows the relay's version and each plugin's, and warns when they differ.
+- [Agent guide](docs/guides/agent-guide.md): every tip for working through the relay, each marked
+  still needed or fixed.
+
+### Changed
+
+- Each editing call is one undo step in Figma, so one Ctrl+Z removes one call's changes. This
+  holds when calls run one after another. Two editing calls that overlap in the same file (two
+  agents, or a call sent while a long script is still running) can still share one undo step or
+  split one in two; release 0.14.0 makes such calls take turns. A call the editor refuses never
+  touches the undo history.
+- For a read, a stale `fileKey` or a file's name still finds the file when only one matches,
+  and the answer says which file was used. The key of a file that just disconnected reads from
+  the one file with the same name and editor that opened since, assumed to be it relaunched.
+  Anything that changes the file or the editor (edits, selection, viewport, `run_script`,
+  `add_code_connect_map`), or saves screenshots to disk (`save_screenshots` with a `fileKey`), is
+  never sent on such a guess: it needs a `fileKey` that is connected
+  right now, or no `fileKey` with one file open, and is otherwise refused with the connected
+  files listed. A call that makes several requests never mixes two files.
+- Image uploads retry twice on Figma's "Unable to establish connection" blips, and report the
+  retries. An HTML import has a 150 s deadline, counted by the clock including the time spent
+  inside Figma's own calls (parent lookup, uploads, fonts): it is the cutoff for starting any
+  new Figma step, and no Figma call is waited on past it. A synchronous step already under way
+  finishes, so nothing is left half-made. The 30 s margin to the relay's 3-minute timeout
+  covers normal in-flight steps but cannot bound one. A stopped import says how many layers
+  were made and to re-run on a smaller fragment. Within the deadline, retry waits share one
+  20 s budget; a retry whose wait no longer fits is skipped.
+- A timed-out call says the script may still be running in Figma and to inspect before retrying.
+- `run_script`'s description carries the speed rules: preload fonts once, don't await inside
+  loops, use `create_image` for pictures, keep Figma restored during long scripts.
+
+### Fixed
+
+- Code Connect never writes a file name into a Figma URL.
+- `search_design_system` forgives a stale `fileKey`.
+
 ## [0.11.1] - 2026-10-24
 
 ### Changed

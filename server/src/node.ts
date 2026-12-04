@@ -2,7 +2,7 @@ import { cleanAgentName } from "./agent.js";
 import { Leader } from "./leader.js";
 import { Follower } from "./follower.js";
 import { LOOPBACK_HOST, Role } from "./types.js";
-import type { BridgeResponse, ConnectedFile } from "./types.js";
+import type { BridgeResponse, ConnectedFile, SendOptions } from "./types.js";
 
 /**
  * Node is the dynamic handler that switches between leader and follower roles.
@@ -41,19 +41,35 @@ export class Node {
     requestType: string,
     nodeIds?: string[],
     params?: Record<string, unknown>,
-    fileKey?: string
+    fileKey?: string,
+    options: SendOptions = {}
   ): Promise<BridgeResponse> {
     if (this._role === Role.Leader && this.leader) {
       return this.leader
         .getBridge()
-        .sendWithParams(requestType, nodeIds, params, fileKey, this.agentName);
+        .sendWithParams(requestType, nodeIds, params, fileKey, this.agentName, undefined, options);
     }
-    return this.follower.sendWithParams(requestType, nodeIds, params, fileKey, this.agentName);
+    return this.follower.sendWithParams(
+      requestType,
+      nodeIds,
+      params,
+      fileKey,
+      this.agentName,
+      options
+    );
   }
 
   /** The MCP client's name from `initialize`; every later request carries it to the plugin. */
   setAgentName(raw: unknown): void {
     this.agentName = cleanAgentName(raw);
+  }
+
+  /** The keys the leader's bridge saw disconnect; undefined on a follower (ask over RPC). */
+  departedKeys(): string[] | undefined {
+    if (this._role === Role.Leader && this.leader) {
+      return this.leader.getBridge().departedKeys();
+    }
+    return undefined;
   }
 
   listConnectedFiles(): ConnectedFile[] | undefined {

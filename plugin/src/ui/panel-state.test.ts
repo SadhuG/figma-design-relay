@@ -5,7 +5,9 @@ import {
   agentTooltip,
   chipState,
   formatSelection,
+  buildLabel,
   relayAddress,
+  relaySocketUrl,
   relayPort,
   relayRowText,
   retryDelayMs,
@@ -173,4 +175,43 @@ test("connecting is ignored once connected", () => {
   expect(chipState({ ...live, connecting: true, workingLabel: "Agent working" }).tone).toBe(
     "working"
   );
+});
+
+describe("buildLabel", () => {
+  test("stable without a slot", () => expect(buildLabel(undefined, "1994")).toBe("stable"));
+  test("stable with an empty slot", () => expect(buildLabel("", "1994")).toBe("stable"));
+  test("dev carries slot and port", () =>
+    expect(buildLabel("quick-wins", "1996")).toBe("dev:quick-wins:1996"));
+});
+
+describe("relaySocketUrl", () => {
+  test("carries file identity, editor, version and build", () => {
+    const url = new URL(
+      relaySocketUrl("ws://localhost:1996/ws", {
+        fileKey: "a b",
+        fileName: "Brand & Co",
+        editorType: "figma",
+        pluginVersion: "0.12.0",
+        build: "dev:quick-wins:1996",
+      })
+    );
+    expect(url.searchParams.get("fileKey")).toBe("a b");
+    expect(url.searchParams.get("fileName")).toBe("Brand & Co");
+    expect(url.searchParams.get("editorType")).toBe("figma");
+    expect(url.searchParams.get("relayStatus")).toBe("1");
+    expect(url.searchParams.get("pluginVersion")).toBe("0.12.0");
+    expect(url.searchParams.get("build")).toBe("dev:quick-wins:1996");
+  });
+
+  test("omits pluginVersion when it is empty", () => {
+    const url = new URL(
+      relaySocketUrl("ws://localhost:1994/ws", {
+        fileKey: "k",
+        fileName: "F",
+        pluginVersion: "",
+        build: "stable",
+      })
+    );
+    expect(url.searchParams.has("pluginVersion")).toBe(false);
+  });
 });

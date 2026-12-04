@@ -29,31 +29,18 @@ const openFiles = (connected: readonly ConnectedFile[]): string =>
 const comparable = (name: string): string => name.trim().toLowerCase();
 
 /**
- * Picks the connected files a search covers.
+ * Picks the connected files a search covers. A `fileKey` search does not come here: it goes to
+ * the bridge as given (see `searchAcrossFiles`).
  * @param connected - The files `list_files` reports, in connection order.
- * @param request - `fileKey` for exactly one file, `files` to narrow by name or fileKey, or
- * neither for every design file.
+ * @param request - `files` to narrow by name or fileKey, or nothing for every design file.
  * @returns The files to search, in connection order, and the ones left out with a reason.
  */
 export const selectSearchFiles = (
   connected: readonly ConnectedFile[],
-  request: { fileKey?: string; files?: readonly string[] }
+  request: { files?: readonly string[] }
 ): FileSelection => {
   const selected: ConnectedFile[] = [];
   const skipped: SkippedFile[] = [];
-
-  // fileKey keeps its old meaning — exactly this file — so it bypasses the editor filter.
-  if (request.fileKey !== undefined) {
-    const file = connected.find((entry) => entry.fileKey === request.fileKey);
-    if (file) selected.push(file);
-    else {
-      skipped.push({
-        fileName: request.fileKey,
-        reason: `No plugin connected for fileKey "${request.fileKey}". ${openFiles(connected)}`,
-      });
-    }
-    return { selected, skipped };
-  }
 
   const take = (file: ConnectedFile): void => {
     const seen = [...selected, ...skipped].some((entry) => entry.fileKey === file.fileKey);

@@ -5,6 +5,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { Node } from "./node.js";
 import { Election } from "./election.js";
 import { registerTools } from "./tools.js";
+import { RELAY_INSTRUCTIONS } from "./instructions.js";
 import { VERSION } from "./version.js";
 import { readSlotPort, resolvePort } from "./port.js";
 import { fileURLToPath } from "node:url";
@@ -68,10 +69,13 @@ async function main(): Promise<void> {
     console.error("Unhandled rejection:", reason);
   });
 
-  const server = new McpServer({
-    name: "figma-design-relay",
-    version: VERSION,
-  });
+  const server = new McpServer(
+    {
+      name: "figma-design-relay",
+      version: VERSION,
+    },
+    { instructions: RELAY_INSTRUCTIONS }
+  );
 
   // The client names itself in `initialize`; the plugin panel shows it ("Claude Code is working").
   server.server.oninitialized = () => {

@@ -1,9 +1,10 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { executeSaveScreenshots, registerTools } from "./tools.js";
+import { executeSaveScreenshots, registerTools, sameFileSender } from "./tools.js";
 import { exportAssets } from "./assets.js";
+import type { BridgeResponse } from "./types.js";
 
 let root: string;
 let workspace: string;
@@ -151,4 +152,335 @@ test("create_svg reads a workspace file and sends only its markup", async () => 
   const result = await handlers.get("create_svg")!({ source: "a.svg", name: "Icon" });
   expect(result.isError).toBeUndefined();
   expect(sentTypes).toEqual(["create_svg"]);
+});
+
+test("get_design_context and save_screenshots carry the file-lookup notice", async () => {
+  const notice =
+    'Note: "stale" is not a connected fileKey, so this call used "Solo" (fileKey: solo).';
+  const noticing = {
+    async sendWithParams(type: string, ids?: string[]) {
+      if (type === "get_design_context") {
+        return {
+          type,
+          requestId: "r",
+          notice,
+          data: { context: [{ id: "1:1", name: "Card", type: "FRAME", width: 10, height: 10 }] },
+        };
+      }
+      const resp = await sender.sendWithParams(type, ids);
+      return { ...resp, notice };
+    },
+    async listConnectedFiles() {
+      return [{ fileKey: "solo", fileName: "Solo" }];
+    },
+  };
+  const local = new Map<string, (...args: any[]) => Promise<any>>();
+  registerTools(
+    {
+      tool(name: string, ...args: any[]) {
+        local.set(name, args.at(-1));
+      },
+    } as any,
+    noticing as any,
+    0
+  );
+
+  const context = await local.get("get_design_context")!({ fileKey: "stale" });
+  expect(context.isError).toBeUndefined();
+  expect(context.content.at(-1)).toEqual({ type: "text", text: notice });
+
+  // save_screenshots never forgives a supplied key, so its notice comes from an omitted one.
+  const shots = await local.get("save_screenshots")!({
+    items: [{ nodeId: "1:1", outputPath: "a.png" }],
+  });
+  expect(shots.content.at(-1)).toEqual({ type: "text", text: notice });
+  expect(shots.content.filter((block: any) => block.text === notice)).toHaveLength(1);
+});
+
+// save_screenshots writes files from the plugin's answer, so a supplied key is never forgiven:
+// its first export is exact. With no key it still uses the only connected file.
+test("save_screenshots sends its first export exact when a fileKey is given", async () => {
+  const sent: Array<[string | undefined, boolean]> = [];
+  const recording = {
+    async sendWithParams(
+      type: string,
+      _ids?: string[],
+      _params?: Record<string, unknown>,
+      fileKey?: string,
+      options?: { exact?: boolean }
+    ) {
+      sent.push([fileKey, options?.exact === true]);
+      return { type, requestId: "r", fileKey: "solo", fileName: "Solo", data: { exports: [] } };
+    },
+    async listConnectedFiles() {
+      return [{ fileKey: "solo", fileName: "Solo" }];
+    },
+  };
+  const local = new Map<string, (...args: any[]) => Promise<any>>();
+  registerTools(
+    {
+      tool(name: string, ...args: any[]) {
+        local.set(name, args.at(-1));
+      },
+    } as any,
+    recording as any,
+    0
+  );
+  const items = [{ nodeId: "1:1", outputPath: "a.png" }];
+  await local.get("save_screenshots")!({ items, fileKey: "stale" });
+  await local.get("save_screenshots")!({ items });
+  expect(sent).toEqual([
+    ["stale", true],
+    [undefined, false],
+  ]);
+});
+
+// A batch must not mix files: once the first export has resolved the key, every later one
+// names that file, so the bridge refuses them if it disconnects instead of asking another.
+test("save_screenshots sends every export after the first to the file that answered it", async () => {
+  const notice = 'Note: "stale" is not a connected fileKey, so this call used "Brand Kit".';
+  const keys: Array<[string | undefined, boolean]> = [];
+  const pinned = sameFileSender(async (type, _ids, _params, fileKey, options) => {
+    keys.push([fileKey, options?.exact === true]);
+    return { type, requestId: "r", data: {}, fileKey: "k-brand", fileName: "Brand Kit", notice };
+  }, "stale");
+  await pinned.sendWithParams("get_screenshot", ["1:1"]);
+  await pinned.sendWithParams("get_screenshot", ["1:2"]);
+  // Only the first request may be forgiven; the rest are exact, so they are refused rather
+  // than sent to another file if this one disconnects.
+  expect(keys).toEqual([
+    ["stale", false],
+    ["k-brand", true],
+  ]);
+  expect(pinned.notice).toBe(notice);
+});
+
+// An exact save_screenshots RPC names its file by key from the first export on: a missing
+// key A must never export from the only open file B.
+test("an exact save_screenshots over /rpc never exports from another file", async () => {
+  const { Leader } = await import("./leader.js");
+  const { WebSocket } = await import("ws");
+  const { Follower } = await import("./follower.js");
+  const leader = new Leader(0);
+  await leader.start();
+  const port = leader.address()!.port;
+  const b = await new Promise<InstanceType<typeof WebSocket>>((resolve, reject) => {
+    const socket = new WebSocket(`ws://127.0.0.1:${port}/ws?fileKey=k-b&fileName=B`);
+    socket.once("open", () => resolve(socket));
+    socket.once("error", reject);
+  });
+  let received = 0;
+  b.on("message", (raw) => {
+    received += 1;
+    const request = JSON.parse(raw.toString());
+    b.send(JSON.stringify({ ...request, error: "wrong file" }));
+  });
+  try {
+    const resp = await new Follower(`http://127.0.0.1:${port}`).sendWithParams(
+      "save_screenshots",
+      undefined,
+      {
+        items: [
+          { nodeId: "1:1", outputPath: "one.png" },
+          { nodeId: "1:2", outputPath: "two.png" },
+        ],
+      },
+      "k-a",
+      undefined,
+      { exact: true }
+    );
+    expect(received).toBe(0);
+    expect(resp.data).toMatchObject({ failed: 2 });
+    expect(JSON.stringify(resp.data)).toContain("no longer connected");
+  } finally {
+    b.terminate();
+    leader.stop();
+  }
+});
+
+test("sameFileSender can require the first request to be exact too", async () => {
+  const routed: Array<[string | undefined, boolean]> = [];
+  const pinned = sameFileSender(
+    async (type, _ids, _params, fileKey, options) => {
+      routed.push([fileKey, options?.exact === true]);
+      return { type, requestId: "r", data: {}, fileKey: "k-a", fileName: "A" };
+    },
+    "k-a",
+    true
+  );
+  await pinned.sendWithParams("get_screenshot", ["1:1"]);
+  await pinned.sendWithParams("get_screenshot", ["1:2"]);
+  expect(routed).toEqual([
+    ["k-a", true],
+    ["k-a", true],
+  ]);
+});
+
+test("save_screenshots over /rpc: a supplied key is exact; an omitted one uses the only file", async () => {
+  const { Leader } = await import("./leader.js");
+  const { WebSocket } = await import("ws");
+  const { Follower } = await import("./follower.js");
+  const leader = new Leader(0);
+  await leader.start();
+  const port = leader.address()!.port;
+  const open = (fileKey: string, fileName: string) =>
+    new Promise<InstanceType<typeof WebSocket>>((resolve, reject) => {
+      const socket = new WebSocket(
+        `ws://127.0.0.1:${port}/ws?fileKey=${fileKey}&fileName=${encodeURIComponent(fileName)}`
+      );
+      socket.once("open", () => resolve(socket));
+      socket.once("error", reject);
+    });
+  const only = await open("k-b", "Brand Kit");
+  only.on("message", (raw) => {
+    const request = JSON.parse(raw.toString());
+    only.send(JSON.stringify({ ...request, error: "Export refused" }));
+  });
+  const bridge = leader.getBridge();
+  const routed: Array<[string | undefined, boolean]> = [];
+  const send = bridge.sendWithParams.bind(bridge);
+  bridge.sendWithParams = (type, ids, params, fileKey, agent, origin, options) => {
+    routed.push([fileKey, options?.exact === true]);
+    return send(type, ids, params, fileKey, agent, origin, options);
+  };
+  try {
+    const follower = new Follower(`http://127.0.0.1:${port}`);
+    const items = [
+      { nodeId: "1:1", outputPath: "first.png" },
+      { nodeId: "1:2", outputPath: "second.png" },
+    ];
+    // A supplied key is never forgiven, even on an RPC that does not ask for exact routing:
+    // the exports are written to disk. Nothing reaches the only open file.
+    await follower.sendWithParams("save_screenshots", undefined, { items }, "stale");
+    expect(routed).toEqual([["stale", true]]);
+
+    // With no key the only connected file is used, and the second export names it exactly.
+    routed.length = 0;
+    await follower.sendWithParams("save_screenshots", undefined, { items });
+    expect(routed).toEqual([
+      [undefined, false],
+      ["k-b", true],
+    ]);
+  } finally {
+    only.terminate();
+    leader.stop();
+  }
+});
+
+describe("sameFileSender when the first answer does not name its file", () => {
+  const reply = (fileKey?: string): BridgeResponse => ({
+    type: "get_screenshot",
+    requestId: "r",
+    data: {},
+    ...(fileKey ? { fileKey, fileName: "Brand Kit" } : {}),
+  });
+
+  test("a first request that failed in a known file pins that file", async () => {
+    const routed: Array<[string | undefined, boolean]> = [];
+    let calls = 0;
+    const pinned = sameFileSender(async (_type, _ids, _params, fileKey, options) => {
+      routed.push([fileKey, options?.exact === true]);
+      if (++calls === 1) {
+        throw Object.assign(new Error("Plugin disconnected"), {
+          fileKey: "k-brand",
+          fileName: "Brand Kit",
+        });
+      }
+      return reply("k-brand");
+    }, "stale");
+    await pinned.sendWithParams("get_screenshot", ["1:1"]).catch(() => {});
+    await pinned.sendWithParams("get_screenshot", ["1:2"]);
+    expect(routed).toEqual([
+      ["stale", false],
+      ["k-brand", true],
+    ]);
+  });
+
+  test("a first request that failed before reaching a file stops the rest", async () => {
+    let calls = 0;
+    const pinned = sameFileSender(async () => {
+      calls += 1;
+      throw new Error('No plugin connected for fileKey "stale".');
+    }, "stale");
+    await pinned.sendWithParams("get_screenshot", ["1:1"]).catch(() => {});
+    const err = await pinned.sendWithParams("get_screenshot", ["1:2"]).catch((e: Error) => e);
+    expect(calls).toBe(1);
+    expect((err as Error).message).toMatch(/^Not sent: /);
+    expect((err as Error).message).toContain('No plugin connected for fileKey "stale".');
+  });
+
+  // An older leader answers without naming the file, so nothing proves where a second request
+  // would land; the rest are not sent.
+  test("an answer from an older relay, without a file key, stops the rest", async () => {
+    let calls = 0;
+    const pinned = sameFileSender(async () => {
+      calls += 1;
+      return reply();
+    }, "stale");
+    await pinned.sendWithParams("get_screenshot", ["1:1"]);
+    const err = await pinned.sendWithParams("get_screenshot", ["1:2"]).catch((e: Error) => e);
+    expect(calls).toBe(1);
+    expect((err as Error).message).toMatch(/^Not sent: /);
+    expect((err as Error).message).toContain("older relay");
+  });
+
+  test("save_screenshots reports each item after such a first answer as not sent", async () => {
+    const pinned = sameFileSender(async () => reply(), undefined);
+    const result = await executeSaveScreenshots(pinned, [
+      { nodeId: "1:1", outputPath: "one.png" },
+      { nodeId: "1:2", outputPath: "two.png" },
+    ]);
+    expect(result.results[1]).toMatchObject({ success: false });
+    expect(JSON.stringify(result.results[1])).toContain("Not sent");
+  });
+});
+
+test("Code Connect suggestions over /rpc stay on the file whose plugin reported an error", async () => {
+  const { Leader } = await import("./leader.js");
+  const { Node } = await import("./node.js");
+  const { WebSocket } = await import("ws");
+  const leader = new Leader(0);
+  await leader.start();
+  const port = leader.address()!.port;
+  const plugin = await new Promise<InstanceType<typeof WebSocket>>((resolve, reject) => {
+    const socket = new WebSocket(`ws://127.0.0.1:${port}/ws?fileKey=k-a&fileName=App`);
+    socket.once("open", () => resolve(socket));
+    socket.once("error", reject);
+  });
+  let calls = 0;
+  plugin.on("message", (raw) => {
+    const request = JSON.parse(raw.toString());
+    plugin.send(
+      JSON.stringify(
+        ++calls === 1
+          ? { ...request, error: "Component not found" }
+          : { ...request, data: { id: "1:2", name: "Button" } }
+      )
+    );
+  });
+  const bridge = leader.getBridge();
+  const routed: Array<[string | undefined, boolean]> = [];
+  const send = bridge.sendWithParams.bind(bridge);
+  bridge.sendWithParams = (type, ids, params, fileKey, agent, origin, options) => {
+    routed.push([fileKey, options?.exact === true]);
+    return send(type, ids, params, fileKey, agent, origin, options);
+  };
+  try {
+    const follower = new Node(port); // never became leader, so it proxies over /rpc
+    const tools = new Map<string, (...args: any[]) => Promise<any>>();
+    registerTools(
+      { tool: (name: string, ...args: any[]) => tools.set(name, args.at(-1)) } as any,
+      follower,
+      port
+    );
+    await tools.get("get_code_connect_suggestions")!({ nodeIds: ["1:1", "1:2"], fileKey: "stale" });
+    // The plugin error kept its file across the hop, so the second node is pinned to it.
+    expect(routed).toEqual([
+      ["stale", false],
+      ["k-a", true],
+    ]);
+  } finally {
+    plugin.terminate();
+    leader.stop();
+  }
 });
