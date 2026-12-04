@@ -437,10 +437,15 @@ export class Bridge {
       // The relaunch window runs from the newcomer's arrival: an incumbent that reconnects
       // mid-hold holds it again, against the same deadline.
       const heldSince = firstHeldAt ?? Date.now();
+      const rehold = firstHeldAt !== undefined;
       // Said at once, so the panel waits for relay-status (or the re-key) instead of calling an
       // open socket Live on its timer while it is held unlisted. Sent on each hold.
       if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "relay-pending" }));
-      void probeAlive(old.ws, REKEY_PROBE_MS).then(async (answered) => {
+      // A re-hold probes only until the original deadline, so a late reconnect cannot stretch
+      // the window: a fresh full probe of a reconnect that pongs late (or never) would outlast
+      // it and hand the durable key to the newcomer.
+      const probeMs = rehold ? Math.max(0, heldSince + REKEY_HOLD_MS - Date.now()) : REKEY_PROBE_MS;
+      void probeAlive(old.ws, probeMs).then(async (answered) => {
         // A socket that answers and then closes (ws pongs on its own, then the old window goes)
         // is no live duplicate: hold the newcomer for the rest of the relaunch window, taking
         // the key at once if the incumbent closes, before pushing it off the durable key.
@@ -448,7 +453,9 @@ export class Bridge {
           await closedWithin(old.ws, Math.max(0, heldSince + REKEY_HOLD_MS - Date.now()));
         }
         this.held.delete(ws);
-        const alive = answered && old.ws.readyState === WebSocket.OPEN;
+        // On a re-hold the incumbent has just connected: still open at the deadline, it is live
+        // even if its pong has not come back yet. On the first hold, silence means dead.
+        const alive = (answered || rehold) && old.ws.readyState === WebSocket.OPEN;
         if (!alive) {
           // The old socket is dead, whether or not the newcomer is still here to take its key.
           this.dropConnection(fileKey, old.ws);

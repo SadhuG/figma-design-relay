@@ -2300,6 +2300,40 @@ describe("the rekey probe", () => {
     expect(held).toBeLessThan(REKEY_HOLD_MS + 500);
   }, 10_000);
 
+  // A late reconnect must not stretch the hold. The incumbent comes back at 1.75 s on a socket
+  // that never pongs: a fresh 2 s probe would run to 3.75 s, find it silent, and hand the durable
+  // key to the newcomer. The re-hold keeps the original deadline, and an incumbent still open at
+  // that deadline keeps the key.
+  test("a late reconnect whose pong never comes still re-keys the newcomer at the original deadline", async () => {
+    await connectWith("fileKey=dup&fileName=A&session=s1&durable=1");
+    const arrived = Date.now();
+    const messages: string[] = [];
+    const fresh = new WebSocket(
+      `ws://127.0.0.1:${leader.address()!.port}/ws?fileKey=dup&fileName=B&session=s2&durable=1&relayStatus=1`
+    );
+    sockets.push(fresh);
+    const rekeyed = new Promise<number>((resolve) =>
+      fresh.on("message", (data) => {
+        messages.push(data.toString());
+        if (JSON.parse(data.toString()).type === "relay-rekey") resolve(Date.now() - arrived);
+      })
+    );
+    await open(fresh);
+    await new Promise((resolve) => setTimeout(resolve, 1750 - (Date.now() - arrived)));
+    await connectSilent("fileKey=dup&fileName=A&session=s1&durable=1");
+    const held = await Promise.race([
+      rekeyed,
+      new Promise<number>((resolve) => setTimeout(() => resolve(-1), 6000)),
+    ]);
+    expect(messages.map((m) => JSON.parse(m).type)).not.toContain("relay-status");
+    expect(held).toBeGreaterThanOrEqual(REKEY_HOLD_MS - 100);
+    expect(held).toBeLessThan(REKEY_HOLD_MS + 300);
+    // The reconnected incumbent keeps the durable key.
+    expect(leader.getBridge().listConnectedFiles(true)).toMatchObject([
+      { fileKey: "dup", session: "s1" },
+    ]);
+  }, 15_000);
+
   // A held newcomer is told it is held, so its panel does not call it Live on a timer. Here the
   // incumbent reconnects mid-hold, which holds the newcomer a second time: it is told each time,
   // and never listed until it is re-keyed.

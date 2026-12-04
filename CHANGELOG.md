@@ -130,7 +130,8 @@ daily friction.
   Base64 images are measured as the decoder reads them (line breaks and padding are not data),
   wrapped or not, and one with a non-ASCII character is refused. The panel shows Live once the relay has filed the plugin, not on connect,
   and a relay that is holding a second copy says so (`relay-pending`), so that copy never
-  reads Live before it is re-keyed.
+  reads Live before it is re-keyed. An original that reconnects late in the 2 s hold no longer
+  stretches it: the copy is still re-keyed at 2 s and never takes the original's key.
 - `run_script` refused in the wrong editor names `run_script`, and with `fontsOptional` a script
   that fails keeps the fonts that did not load in its error.
 - `check_layout` keeps the first overlaps in layer order when it caps findings; measures a

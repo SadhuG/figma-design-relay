@@ -152,7 +152,9 @@ Adding a tool? Use the `add-mcp-tool` skill — it is a checklist across both pa
   older plugin cannot know it.
 - **A duplicate-key newcomer is held for `REKEY_HOLD_MS` (2 s) from its arrival**, unlisted:
   it takes the key at once if the incumbent closes in that time, and is re-keyed only if the
-  incumbent is still open at the end. It is sent `relay-pending` when each hold starts, so its
+  incumbent is still open at the end. An incumbent that reconnects mid-hold holds it again
+  against the same deadline: that probe stops at the deadline, and a reconnect still open then
+  keeps the key even if its pong has not come back. The newcomer is sent `relay-pending` when each hold starts, so its
   panel shows Live only on `relay-status`. A replacing connection is filed before the old
   socket is closed: that close can run a held newcomer's check at once, which must never find
   the key empty.
