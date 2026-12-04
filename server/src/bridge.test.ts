@@ -2254,6 +2254,16 @@ describe("the rekey probe", () => {
       if (String(data) === PENDING) pendings.push(String(data));
     });
     await open(fresh);
+    /** Waits (bounded) until `count` relay-pending frames have arrived, then checks exactly that. */
+    const pendingsReach = async (count: number) => {
+      const giveUp = Date.now() + 1000;
+      while (pendings.length < count && Date.now() < giveUp) {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
+      expect(pendings.length).toBe(count);
+    };
+    // The first hold's frame can arrive after open: count it before any reconnect.
+    await pendingsReach(1);
     const held = (leader.getBridge() as unknown as { held: Set<WebSocket> }).held;
     const newcomer = [...held][0];
     expect(newcomer).toBeDefined();
@@ -2261,19 +2271,34 @@ describe("the rekey probe", () => {
       close: newcomer.listenerCount("close"),
       error: newcomer.listenerCount("error"),
     };
-    for (let i = 0; i < 12; i++) {
-      const before = pendings.length;
+    for (let i = 1; i <= 12; i++) {
       await connectWith("fileKey=dup&fileName=A&session=s1&durable=1");
-      // Wait until this reconnect has started the newcomer's next hold.
-      const giveUp = Date.now() + 1000;
-      while (pendings.length === before && Date.now() < giveUp) {
-        await new Promise((resolve) => setTimeout(resolve, 5));
-      }
+      // This reconnect has started the newcomer's next hold.
+      await pendingsReach(1 + i);
     }
-    expect(pendings.length).toBeGreaterThanOrEqual(13);
     expect(newcomer.listenerCount("close")).toBe(start.close);
     expect(newcomer.listenerCount("error")).toBe(start.error);
   }, 20_000);
+
+  // A reconnect mid-hold holds the newcomer again, but against the same deadline: the relaunch
+  // window runs from the newcomer's arrival, not from each reconnect.
+  test("a reconnect 1 s into a hold still ends it about 2 s after the newcomer arrived", async () => {
+    await connectWith("fileKey=dup&fileName=A&session=s1&durable=1");
+    const arrived = Date.now();
+    const fresh = new WebSocket(
+      `ws://127.0.0.1:${leader.address()!.port}/ws?fileKey=dup&fileName=B&session=s2&durable=1`
+    );
+    sockets.push(fresh);
+    const rekeyed = nextAfterPending(fresh);
+    await open(fresh);
+    await new Promise((resolve) => setTimeout(resolve, 1000 - (Date.now() - arrived)));
+    await connectWith("fileKey=dup&fileName=A&session=s1&durable=1");
+    expect(JSON.parse(await rekeyed)).toEqual({ type: "relay-rekey" });
+    const held = Date.now() - arrived;
+    expect(held).toBeGreaterThanOrEqual(REKEY_HOLD_MS - 100);
+    // Restarted at the reconnect, it would end near 3 s.
+    expect(held).toBeLessThan(REKEY_HOLD_MS + 500);
+  }, 10_000);
 
   // A held newcomer is told it is held, so its panel does not call it Live on a timer. Here the
   // incumbent reconnects mid-hold, which holds the newcomer a second time: it is told each time,

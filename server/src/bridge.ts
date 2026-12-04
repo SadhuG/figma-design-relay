@@ -407,7 +407,9 @@ export class Bridge {
       session?: string;
       durable?: boolean;
       keyReason?: "duplicate" | "readonly";
-    } = {}
+    } = {},
+    /** When this newcomer was first held: a re-hold keeps that deadline, never restarts it. */
+    firstHeldAt?: number
   ): void {
     const { session, durable, keyReason, ...labels } = versions;
     const existing = this.connections.get(fileKey);
@@ -432,7 +434,9 @@ export class Bridge {
         ws.once("close", () => this.held.delete(ws));
       }
       this.held.add(ws);
-      const heldSince = Date.now();
+      // The relaunch window runs from the newcomer's arrival: an incumbent that reconnects
+      // mid-hold holds it again, against the same deadline.
+      const heldSince = firstHeldAt ?? Date.now();
       // Said at once, so the panel waits for relay-status (or the re-key) instead of calling an
       // open socket Live on its timer while it is held unlisted. Sent on each hold.
       if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "relay-pending" }));
@@ -461,7 +465,7 @@ export class Bridge {
           return;
         }
         // The newcomer is a relaunch and keeps the key.
-        this.handleConnection(ws, fileKey, fileName, editorType, wantsStatus, versions);
+        this.handleConnection(ws, fileKey, fileName, editorType, wantsStatus, versions, heldSince);
       });
       return;
     }
