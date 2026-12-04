@@ -155,14 +155,21 @@ Adding a tool? Use the `add-mcp-tool` skill — it is a checklist across both pa
   incumbent was still alive at the end. **Facts, recorded synchronously in event handlers on
   the monotonic clock (`performance.now()`), never in timers or promise continuations:** when
   the incumbent first left OPEN (`leftOpenAt`, stamped by `watchLeavingOpen`) and when it
-  first answered the hold's ping (`answeredAt`, a pong or any message, set in the `'pong'`
-  handler). **One pure decision, `decideHold`:** "file" if the incumbent left OPEN by the
+  first answered the hold's ping (`answeredAt`, a pong or any message: the frame's arrival,
+  stamped by `watchHeard`, which is installed before the parser and heartbeat handler, so a
+  parsing stall cannot make an on-time answer late). **One pure decision, `decideHold`:** "file" if the incumbent left OPEN by the
   deadline, or, on a first hold, had not answered by it; otherwise "rekey". `holdDecisionAt`
   is that decision once it can no longer change (due, or the incumbent already left).
   **One exit, `flushHolds(key)`:** a hold ends nowhere else (`close()` only cancels). It runs
   on every event that can change the key's owner (`handleConnection`, `dropConnection` for
   every close, error and heartbeat drop) and on each hold's own deadline timer as the
-  fallback; it decides every decidable hold on the key while all are still registered, then
+  fallback. `handleConnection` first settles only overdue holds; then a verified reconnect
+  of the key's own session takes the key (even while the old socket is CLOSING) and the
+  holds move to it, or a newcomer's retry (same key, same session as a held newcomer) takes
+  the stale socket's place in its hold (`retryHold`: same deadline, incumbent and facts; the
+  stale socket is closed, never filed or told anything); only then does the full flush run.
+  Every registered hold has a live timer, set only by `armHoldTimer`, which re-arms it for
+  the time left (at least 1 ms) when it fires early. The flush decides every decidable hold on the key while all are still registered, then
   ends them and applies the decisions in deadline order (`applyHold`), under a per-key
   `flushing` guard so the filings and drops it causes never start another flush; then it
   looks again. `applyHold`: "file" drops the incumbent if it still holds the key, then files
@@ -182,9 +189,11 @@ Adding a tool? Use the `add-mcp-tool` skill — it is a checklist across both pa
   file a newcomer. A hold leaves `held` only in the flush, never on the newcomer's close.
   The newcomer is sent `relay-pending` when each hold starts or moves, so its panel shows
   Live only on `relay-status`. A replacing connection is filed before the old socket is
-  closed, which must find the holds already moved to it. The hand-driven tests ("hold
-  decisions, driven by hand" in `bridge.test.ts`) check every callback order against
-  `decideHold` with a seeded, randomised run.
+  closed, which must find the holds already moved to it. Accepted limit: two newcomers with
+  different sessions but the same stored identity cannot be told apart, so deadline order
+  decides which is filed. The hand-driven tests ("hold decisions, driven by hand" in
+  `bridge.test.ts`) check callback orders against the hold model stated in the seeded,
+  randomised run (3000 runs), including that every hold always has a live timer.
 - **A plugin's `relay-…` key arrives as `relayKey`; its `fileKey` is a session key**
   (`unsaved-…`) meant for 0.12 leaders, which route by `fileKey` alone and cannot keep two
   copies with one stored key apart. The bridge files the plugin under `relayKey`. A follower
