@@ -2393,8 +2393,10 @@ describe("the rekey probe", () => {
     };
     // The first hold's frame can arrive after open: count it before any reconnect.
     await pendingsReach(1);
-    const held = (leader.getBridge() as unknown as { held: Map<WebSocket, AbortController> }).held;
-    const newcomer = [...held.keys()][0];
+    const held = (
+      leader.getBridge() as unknown as { held: Set<{ candidates: Array<{ ws: WebSocket }> }> }
+    ).held;
+    const newcomer = [...held][0]?.candidates[0].ws;
     expect(newcomer).toBeDefined();
     const start = {
       close: newcomer.listenerCount("close"),
@@ -3375,6 +3377,36 @@ describe("hold decisions, driven by hand", () => {
       expect(retry.outcome).toBe("relay-rekey");
       expect(retry.sent.map((text) => JSON.parse(text).type)).not.toContain("relay-status");
       expect((bridge as any).connections.get("k")).toBeUndefined();
+    } finally {
+      bridge.close();
+      loop.restore();
+    }
+  });
+
+  // Finding (round 29, 3): the panel's older upgrade was delayed until its newer socket was
+  // held; it then replaced the newer socket in the hold (which closed it) and disconnected, so
+  // the key ended with no holder. Every same-session socket is kept as a candidate: the
+  // newest one still open represents the newcomer, so the live newer socket takes over.
+  test("a delayed older upgrade that joins the hold and leaves cannot strand the key", async () => {
+    const loop = handDriven();
+    const bridge = new Bridge();
+    try {
+      const incumbent = new FakeSocket();
+      handConnect(bridge, incumbent, "s1");
+      const newer = new FakeSocket();
+      const older = new FakeSocket();
+      loop.at(10_010, () => handConnect(bridge, newer, "s2"));
+      loop.at(10_500, () => handConnect(bridge, older, "s2"));
+      loop.at(10_600, () => {
+        older.close();
+        older.finish();
+      });
+      await loop.run();
+      // The incumbent never answered: the newcomer is a relaunch, and its live socket files.
+      expect(newer.outcome).toBe("relay-status");
+      expect(older.outcome).toBeUndefined();
+      expect(newer.readyState).toBe(WebSocket.OPEN);
+      expect((bridge as any).connections.get("k")?.ws).toBe(newer);
     } finally {
       bridge.close();
       loop.restore();

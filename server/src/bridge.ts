@@ -240,15 +240,37 @@ function rekeyedSessionKey(fileKey: string, session: string): string {
   return `${fileKey}\n${session}`;
 }
 
-/** A duplicate-key newcomer's hold, while it is pending (`Bridge.held`). */
-interface PendingHold {
-  /** The held newcomer and what it connected with, to file it if it is a relaunch. */
+/** One socket of a held newcomer, and what it connected with. */
+interface HoldCandidate {
   ws: WebSocket;
-  fileKey: string;
   fileName: string;
   editorType: EditorType | undefined;
   wantsStatus: boolean;
   versions: ConnectionVersions;
+}
+
+/**
+ * Which of a hold's candidates speaks for the newcomer: the most recently arrived one that is
+ * still OPEN, or none when every one has gone.
+ */
+function representative(hold: PendingHold): HoldCandidate | undefined {
+  for (let k = hold.candidates.length - 1; k >= 0; k--) {
+    if (hold.candidates[k].ws.readyState === WebSocket.OPEN) return hold.candidates[k];
+  }
+  return undefined;
+}
+
+/** A duplicate-key newcomer's hold, while it is pending (`Bridge.held`). */
+interface PendingHold {
+  fileKey: string;
+  /** The held newcomer's plugin session: every candidate's. */
+  session: string;
+  /**
+   * The newcomer's sockets, in the order they reached the relay: its first, then any retry
+   * of the same session. Each comes with what it connected with, to file it if it is a
+   * relaunch. The representative is the newest one still OPEN (`representative`).
+   */
+  candidates: HoldCandidate[];
   /** The socket on the key the newcomer is held against; a reconnect of it takes over. */
   incumbent: WebSocket;
   deadline: number;
@@ -407,11 +429,12 @@ export class Bridge {
   private connections = new Map<string, ConnectionEntry>();
   private pending = new Map<string, PendingRequest>();
   /**
-   * Newcomers held, unlisted, against a live-looking duplicate's key, each with its hold: the
-   * incumbent, the deadline (monotonic) and the facts recorded so far. A hold ends only in
-   * `flushHolds`, or is cancelled by `close()`.
+   * Holds of newcomers held, unlisted, against a live-looking duplicate's key: each with its
+   * newcomer's sockets, the incumbent, the deadline (monotonic) and the facts recorded so far.
+   * At most one per key and newcomer session. A hold ends only in `flushHolds`, or is
+   * cancelled by `close()`.
    */
-  private held = new Map<WebSocket, PendingHold>();
+  private held = new Set<PendingHold>();
   /** Keys whose holds are being decided right now (`flushHolds`). */
   private flushing = new Set<string>();
   /**
@@ -538,13 +561,13 @@ export class Bridge {
     const { session } = versions;
     const incumbent = this.connections.get(fileKey);
     if (session !== undefined) {
-      const retried = [...this.held.values()].find(
-        (hold) => hold.fileKey === fileKey && hold.versions.session === session
+      const retried = [...this.held].find(
+        (hold) => hold.fileKey === fileKey && hold.session === session
       );
       if (retried) {
         // A held newcomer's panel retrying. The new socket joins its hold before anything is
-        // settled, so a decision already due is delivered to it, not to the obsolete socket.
-        this.retryHold(retried, ws, fileName, editorType, wantsStatus, versions);
+        // settled, so a decision already due is delivered to the live socket, not an obsolete one.
+        this.joinHold(retried, { ws, fileName, editorType, wantsStatus, versions });
         this.flushHolds(fileKey, { cutoff });
         this.flushHolds(fileKey);
         return;
@@ -589,7 +612,14 @@ export class Bridge {
           ? "replace"
           : "accept";
     if (decision === "rekey") {
-      this.holdNewcomer(ws, existing!.ws, fileKey, fileName, editorType, wantsStatus, versions);
+      // `connectionDecision` re-keys only a newcomer with a session.
+      this.holdNewcomer(existing!.ws, fileKey, session!, {
+        ws,
+        fileName,
+        editorType,
+        wantsStatus,
+        versions,
+      });
       return;
     }
     this.registerConnection(ws, fileKey, fileName, editorType, wantsStatus, versions);
@@ -604,31 +634,26 @@ export class Bridge {
    * as a fallback, on this hold's own deadline timer; `close()` cancels it.
    */
   private holdNewcomer(
-    ws: WebSocket,
     incumbent: WebSocket,
     fileKey: string,
-    fileName: string,
-    editorType: EditorType | undefined,
-    wantsStatus: boolean,
-    versions: ConnectionVersions
+    session: string,
+    candidate: HoldCandidate
   ): void {
+    const ws = candidate.ws;
     this.guardHeld(ws);
     // Monotonic: a wall-clock step must not move a deadline.
     const deadline = performance.now() + REKEY_HOLD_MS;
     const hold: PendingHold = {
-      ws,
       fileKey,
-      fileName,
-      editorType,
-      wantsStatus,
-      versions,
+      session,
+      candidates: [candidate],
       incumbent,
       deadline,
       firstHold: true,
       unlisten: () => {},
       timer: undefined,
     };
-    this.held.set(ws, hold);
+    this.held.add(hold);
     this.armHoldTimer(hold);
     this.listenForAnswer(hold);
     // Said at once, so the panel waits for relay-status (or the re-key) instead of calling an
@@ -653,7 +678,7 @@ export class Bridge {
     hold.timer = setTimeout(() => {
       hold.timer = undefined;
       this.flushHolds(hold.fileKey);
-      if (this.held.get(hold.ws) === hold) this.armHoldTimer(hold);
+      if (this.held.has(hold)) this.armHoldTimer(hold);
     }, left);
   }
 
@@ -666,25 +691,20 @@ export class Bridge {
 
   /**
    * A held newcomer's plugin connected again (same key, same session) before its hold ended:
-   * the new socket takes the old one's place in the same hold, which keeps its deadline,
-   * incumbent and the facts recorded so far. The superseded socket's hold ends silently: it is
-   * never filed or sent relay-status, only closed.
+   * the new socket joins the same hold as another candidate, and the hold keeps its deadline,
+   * incumbent and the facts recorded so far. Nothing is closed here. Without a client attempt
+   * number the relay cannot tell which of a panel's sockets is its latest attempt (a delayed
+   * older upgrade can arrive after a newer one), so it keeps every live attempt and never lets
+   * a superseded one strand the key: the newest candidate still OPEN represents the newcomer
+   * when the hold is settled, and if it has gone the next newest open one does. The others
+   * end silently then (`applyHold`).
    */
-  private retryHold(
-    hold: PendingHold,
-    ws: WebSocket,
-    fileName: string,
-    editorType: EditorType | undefined,
-    wantsStatus: boolean,
-    versions: ConnectionVersions
-  ): void {
-    const stale = hold.ws;
-    this.held.delete(stale);
-    this.guardHeld(ws);
-    Object.assign(hold, { ws, fileName, editorType, wantsStatus, versions });
-    this.held.set(ws, hold);
-    if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "relay-pending" }));
-    stale.close();
+  private joinHold(hold: PendingHold, candidate: HoldCandidate): void {
+    this.guardHeld(candidate.ws);
+    hold.candidates.push(candidate);
+    if (candidate.ws.readyState === WebSocket.OPEN) {
+      candidate.ws.send(JSON.stringify({ type: "relay-pending" }));
+    }
   }
 
   /**
@@ -713,16 +733,16 @@ export class Bridge {
    * over a socket that is not its incumbent (`applyHold`).
    */
   private moveHoldsTo(fileKey: string, entry: ConnectionEntry): void {
-    for (const hold of this.held.values()) {
+    for (const hold of this.held) {
       if (hold.fileKey !== fileKey || hold.incumbent === entry.ws) continue;
-      if (entry.legacySession || entry.session === hold.versions.session) continue;
+      if (entry.legacySession || entry.session === hold.session) continue;
       hold.unlisten();
       hold.incumbent = entry.ws;
       hold.firstHold = false;
       hold.answeredAt = undefined;
       this.listenForAnswer(hold);
-      if (hold.ws.readyState === WebSocket.OPEN) {
-        hold.ws.send(JSON.stringify({ type: "relay-pending" }));
+      for (const { ws } of hold.candidates) {
+        if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "relay-pending" }));
       }
     }
   }
@@ -748,7 +768,7 @@ export class Bridge {
       for (;;) {
         const now = cutoff ?? performance.now();
         const decided: Array<[PendingHold, "rekey" | "file"]> = [];
-        for (const hold of [...this.held.values()].sort((a, b) => a.deadline - b.deadline)) {
+        for (const hold of [...this.held].sort((a, b) => a.deadline - b.deadline)) {
           if (hold.fileKey !== fileKey) continue;
           if (cutoff !== undefined && hold.deadline > cutoff) continue;
           const decision = holdDecisionAt(this.holdFacts(hold), now);
@@ -775,7 +795,7 @@ export class Bridge {
 
   /** Take a hold out of `held` and off its incumbent, and stop its timer. */
   private endHold(hold: PendingHold): void {
-    if (this.held.get(hold.ws) === hold) this.held.delete(hold.ws);
+    this.held.delete(hold);
     hold.unlisten();
     clearTimeout(hold.timer);
   }
@@ -785,10 +805,14 @@ export class Bridge {
    * key it is dropped (the newcomer present or not), and the newcomer takes the key; but a key
    * already given to someone else (an earlier copy in this flush, or an older plugin's
    * session-less reconnect) is not taken from them, and the newcomer is re-keyed instead.
-   * "rekey": the newcomer is a second copy of an open file.
+   * "rekey": the newcomer is a second copy of an open file. The decision goes to the
+   * newcomer's representative (`representative`); its other candidates are closed silently,
+   * never filed or sent relay-status.
    */
   private applyHold(hold: PendingHold, decision: "rekey" | "file"): void {
-    const { ws, fileKey, fileName } = hold;
+    const { fileKey } = hold;
+    const chosen = representative(hold);
+    for (const { ws } of hold.candidates) if (ws !== chosen?.ws) ws.close();
     const holder = this.connections.get(fileKey);
     const keyIsIncumbents = holder === undefined || holder.ws === hold.incumbent;
     if (decision === "file" && holder?.ws === hold.incumbent) {
@@ -797,20 +821,12 @@ export class Bridge {
     }
     const rekey = decision === "rekey" || !keyIsIncumbents;
     // Remembered whether or not the newcomer is still here: its retry inherits the re-key.
-    if (rekey && hold.versions.session !== undefined) {
-      this.rememberRekeyed(fileKey, hold.versions.session);
-    }
-    if (ws.readyState !== WebSocket.OPEN) return; // The newcomer gave up meanwhile.
-    if (rekey) return this.rekeyNewcomer(ws, fileName, fileKey);
+    if (rekey) this.rememberRekeyed(fileKey, hold.session);
+    if (!chosen) return; // The newcomer gave up meanwhile: every candidate has gone.
+    if (rekey) return this.rekeyNewcomer(chosen.ws, chosen.fileName, fileKey);
     // The newcomer is a relaunch and keeps the key.
-    this.registerConnection(
-      ws,
-      fileKey,
-      fileName,
-      hold.editorType,
-      hold.wantsStatus,
-      hold.versions
-    );
+    const { ws, fileName, editorType, wantsStatus, versions } = chosen;
+    this.registerConnection(ws, fileKey, fileName, editorType, wantsStatus, versions);
   }
 
   private rememberRekeyed(fileKey: string, session: string): void {
@@ -1347,9 +1363,9 @@ ${notice}`);
 
     // Cancel every hold first: its timer and answer listeners go now, not when the peer closes
     // or the deadline passes, and its newcomer is never filed, even by the closes below.
-    for (const hold of [...this.held.values()]) {
+    for (const hold of [...this.held]) {
       this.endHold(hold);
-      hold.ws.close();
+      for (const { ws } of hold.candidates) ws.close();
     }
     this.held.clear();
     for (const [, entry] of this.connections) {
