@@ -3090,6 +3090,33 @@ describe("hold decisions, driven by hand", () => {
     }
   });
 
+  // Finding: the incumbent's socket was CLOSING (it had left OPEN) when its own plugin's
+  // reconnect arrived, before the hold's deadline. The reconnect is the incumbent, back: it
+  // takes the key, the hold moves to it, and the copy is re-keyed. The copy must never be
+  // filed or sent relay-status on the way.
+  test("a same-session reconnect while the incumbent is CLOSING takes the key from the copy", async () => {
+    const loop = handDriven();
+    const bridge = new Bridge();
+    try {
+      const incumbent = new FakeSocket();
+      handConnect(bridge, incumbent, "s1");
+      const copy = new FakeSocket();
+      const reconnect = new FakeSocket();
+      loop.at(10_010, () => handConnect(bridge, copy, "s2"));
+      loop.at(10_500, () => incumbent.close());
+      loop.at(10_600, () => handConnect(bridge, reconnect, "s1"));
+      loop.at(10_700, () => incumbent.finish());
+      await loop.run();
+      expect(copy.outcome).toBe("relay-rekey");
+      expect(copy.sent.map((text) => JSON.parse(text).type)).not.toContain("relay-status");
+      expect(reconnect.outcome).toBe("relay-status");
+      expect((bridge as any).connections.get("k")?.ws).toBe(reconnect);
+    } finally {
+      bridge.close();
+      loop.restore();
+    }
+  });
+
   /** A small seeded generator (mulberry32), so a failing iteration can be replayed. */
   function seeded(seed: number): () => number {
     let state = seed | 0;
