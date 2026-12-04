@@ -10,6 +10,7 @@ import {
   loadImageSource,
   checkProcessResult,
   IMAGE_HEADER_BYTES,
+  compactBase64,
   loadImageHeader,
 } from "./image-source.js";
 
@@ -538,6 +539,36 @@ test("plain, wrapped, padded and base64url sources are still read on both paths"
       height: 8,
     });
   }
+});
+
+// Whitespace between every data character ("Q U J D") must not cost one stored piece per
+// character: the data is copied into one buffer of exactly its size.
+describe("compactBase64", () => {
+  test("keeps only data characters, base64url included, and stops at padding", () => {
+    expect(compactBase64("Q U\r\nJ\tD")).toBe("QUJD");
+    expect(compactBase64("ab-_cd")).toBe("ab-_cd");
+    expect(compactBase64("QUJD\nRA==")).toBe("QUJDRA");
+    expect(compactBase64("QUJD RA== ignored")).toBe("QUJDRA");
+    expect(compactBase64("  ")).toBe("");
+  });
+
+  test("a header window stops after the data for that many bytes", () => {
+    expect(compactBase64("Q U J D R E V G", 3)).toBe("QUJD");
+    expect(compactBase64("Q U J D R E V G", 4)).toBe("QUJDREVG");
+  });
+
+  test("an already compact string comes back as it is", () => {
+    const plain = "QUJDREVG";
+    expect(compactBase64(plain)).toBe(plain);
+  });
+
+  test("a large source with whitespace between every character compacts correctly", () => {
+    const data = Buffer.alloc(3 * 1024 * 1024, 7).toString("base64");
+    const spaced = data.split("").join(" ");
+    const out = compactBase64(spaced);
+    expect(out.length).toBe(data.length);
+    expect(out).toBe(data);
+  });
 });
 
 // Node sizes a base64 decode's buffer from the encoded length, whitespace included: a small

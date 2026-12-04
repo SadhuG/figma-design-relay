@@ -172,15 +172,16 @@ function base64Size(encoded: string): number {
  * Only the data characters of a base64 string, up to the first "=" and to at most `bytes`
  * decoded bytes when given. Node sizes a decode's buffer from the string it is given, whitespace
  * included, so the decoder must only ever see this: a small image behind megabytes of spaces
- * would otherwise allocate megabytes. Copies runs of data, not single characters, and returns
- * the string itself when it is already compact.
+ * would otherwise allocate megabytes. Returns the string itself when it is already compact;
+ * otherwise one pass counts the data and a second copies it into one buffer of exactly that
+ * size, so whitespace between every character costs nothing per character.
  */
-function compactBase64(encoded: string, bytes = Number.POSITIVE_INFINITY): string {
+export function compactBase64(encoded: string, bytes = Number.POSITIVE_INFINITY): string {
   const wanted = Number.isFinite(bytes) ? Math.ceil(bytes / 3) * 4 : Number.POSITIVE_INFINITY;
-  const runs: string[] = [];
-  let runStart = 0;
+  // Pass 1: where the data ends, how much there is, and whether anything is skipped.
   let data = 0;
   let end = encoded.length;
+  let skips = false;
   for (let i = 0; i < encoded.length; i++) {
     const c = encoded.charCodeAt(i);
     if (c === 61) {
@@ -188,8 +189,7 @@ function compactBase64(encoded: string, bytes = Number.POSITIVE_INFINITY): strin
       break;
     }
     if (!isBase64Data(c)) {
-      if (i > runStart) runs.push(encoded.slice(runStart, i));
-      runStart = i + 1;
+      skips = true;
       continue;
     }
     if (++data === wanted) {
@@ -197,9 +197,16 @@ function compactBase64(encoded: string, bytes = Number.POSITIVE_INFINITY): strin
       break;
     }
   }
-  if (runStart === 0 && end === encoded.length) return encoded;
-  if (end > runStart) runs.push(encoded.slice(runStart, end));
-  return runs.join("");
+  if (!skips && end === encoded.length) return encoded;
+  if (!skips) return encoded.slice(0, end);
+  // Pass 2: copy exactly the data characters (all ASCII) into one buffer of their size.
+  const out = Buffer.allocUnsafe(data);
+  let at = 0;
+  for (let i = 0; i < end; i++) {
+    const c = encoded.charCodeAt(i);
+    if (isBase64Data(c)) out[at++] = c;
+  }
+  return out.toString("latin1");
 }
 
 /** A character that carries data in base64 or base64url. */
