@@ -119,40 +119,44 @@ export const REKEY_PROBE_MS = 2000;
  */
 export const REKEY_HOLD_MS = 2000;
 
-/** Settles when the socket closes or `ms` pass, whichever comes first. */
-function closedWithin(ws: WebSocket, ms: number): Promise<void> {
+/** Settles when the socket closes (true) or `ms` pass (false), whichever comes first. */
+function closedWithin(ws: WebSocket, ms: number): Promise<boolean> {
   return new Promise((resolve) => {
-    const done = () => {
+    const done = (closed: boolean) => {
       clearTimeout(timer);
-      ws.off("close", done);
-      resolve();
+      ws.off("close", onClose);
+      resolve(closed);
     };
-    const timer = setTimeout(done, ms);
-    ws.on("close", done);
+    const onClose = () => done(true);
+    const timer = setTimeout(() => done(false), ms);
+    ws.on("close", onClose);
   });
 }
 
-/** Ping a socket: true if it pongs or sends anything in time, false if it closes or stays silent. */
-function probeAlive(ws: WebSocket, timeoutMs: number): Promise<boolean> {
+/**
+ * Ping a socket: "answered" if it pongs or sends anything in time, "closed" if it closes (or
+ * cannot be pinged), "timeout" if it stays silent for `timeoutMs`.
+ */
+function probeAlive(ws: WebSocket, timeoutMs: number): Promise<"answered" | "closed" | "timeout"> {
   return new Promise((resolve) => {
-    if (ws.readyState !== WebSocket.OPEN) return resolve(false);
-    const finish = (alive: boolean) => {
+    if (ws.readyState !== WebSocket.OPEN) return resolve("closed");
+    const finish = (result: "answered" | "closed" | "timeout") => {
       clearTimeout(timer);
       ws.off("pong", onAlive);
       ws.off("message", onAlive);
       ws.off("close", onDead);
-      resolve(alive);
+      resolve(result);
     };
-    const onAlive = () => finish(true);
-    const onDead = () => finish(false);
-    const timer = setTimeout(onDead, timeoutMs);
+    const onAlive = () => finish("answered");
+    const onDead = () => finish("closed");
+    const timer = setTimeout(() => finish("timeout"), timeoutMs);
     ws.on("pong", onAlive);
     ws.on("message", onAlive);
     ws.on("close", onDead);
     try {
       ws.ping();
     } catch {
-      finish(false);
+      finish("closed");
     }
   });
 }
@@ -408,8 +412,11 @@ export class Bridge {
       durable?: boolean;
       keyReason?: "duplicate" | "readonly";
     } = {},
-    /** When this newcomer was first held: a re-hold keeps that deadline, never restarts it. */
-    firstHeldAt?: number
+    /**
+     * A held newcomer resuming: when it was first held (a re-hold keeps that deadline, never
+     * restarts it), and whether the hold ended because that deadline came.
+     */
+    hold?: { since: number; expired: boolean }
   ): void {
     const { session, durable, keyReason, ...labels } = versions;
     const existing = this.connections.get(fileKey);
@@ -427,6 +434,20 @@ export class Bridge {
       // A relaunch can reach us before the old socket's close does, so probe first. The newcomer
       // is held, unlisted, while the old socket answers or times out.
       const old = existing!;
+      // The relaunch window runs from the newcomer's arrival: an incumbent that reconnects
+      // mid-hold holds it again, against the same deadline.
+      const heldSince = hold?.since ?? Date.now();
+      const deadline = heldSince + REKEY_HOLD_MS;
+      const rehold = hold !== undefined;
+      // Resumed at or after the deadline, with another session's socket open on the key right
+      // now (decision "rekey" says so): the newcomer is a second copy. Decide at once: a fresh
+      // probe, even a zero-delay one, leaves a gap in which that socket could close and hand
+      // the durable key to the duplicate.
+      if (rehold && (hold.expired || Date.now() >= deadline)) {
+        this.held.delete(ws);
+        if (ws.readyState === WebSocket.OPEN) this.rekeyNewcomer(ws, fileName, fileKey);
+        return;
+      }
       // Once per socket: an incumbent that reconnects mid-hold holds the same newcomer again.
       if (!this.guarded.has(ws)) {
         this.guarded.add(ws);
@@ -434,23 +455,23 @@ export class Bridge {
         ws.once("close", () => this.held.delete(ws));
       }
       this.held.add(ws);
-      // The relaunch window runs from the newcomer's arrival: an incumbent that reconnects
-      // mid-hold holds it again, against the same deadline.
-      const heldSince = firstHeldAt ?? Date.now();
-      const rehold = firstHeldAt !== undefined;
       // Said at once, so the panel waits for relay-status (or the re-key) instead of calling an
       // open socket Live on its timer while it is held unlisted. Sent on each hold.
       if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "relay-pending" }));
       // A re-hold probes only until the original deadline, so a late reconnect cannot stretch
       // the window: a fresh full probe of a reconnect that pongs late (or never) would outlast
       // it and hand the durable key to the newcomer.
-      const probeMs = rehold ? Math.max(0, heldSince + REKEY_HOLD_MS - Date.now()) : REKEY_PROBE_MS;
-      void probeAlive(old.ws, probeMs).then(async (answered) => {
+      const probeMs = rehold ? Math.max(0, deadline - Date.now()) : REKEY_PROBE_MS;
+      const probeReachesDeadline = rehold || REKEY_PROBE_MS >= REKEY_HOLD_MS;
+      void probeAlive(old.ws, probeMs).then(async (result) => {
+        const answered = result === "answered";
+        // Whether this hold ends because its deadline came, rather than the incumbent closing.
+        let expired = result === "timeout" && probeReachesDeadline;
         // A socket that answers and then closes (ws pongs on its own, then the old window goes)
         // is no live duplicate: hold the newcomer for the rest of the relaunch window, taking
         // the key at once if the incumbent closes, before pushing it off the durable key.
         if (answered && old.ws.readyState === WebSocket.OPEN) {
-          await closedWithin(old.ws, Math.max(0, heldSince + REKEY_HOLD_MS - Date.now()));
+          expired = !(await closedWithin(old.ws, Math.max(0, deadline - Date.now())));
         }
         this.held.delete(ws);
         // On a re-hold the incumbent has just connected: still open at the deadline, it is live
@@ -462,17 +483,16 @@ export class Bridge {
           old.ws.terminate();
         }
         if (ws.readyState !== WebSocket.OPEN) return; // The newcomer gave up meanwhile.
-        if (alive) {
-          // A second copy of the file is open right now. Tell it to take another key; the copy
-          // already connected keeps its socket.
-          console.error(
-            `Duplicate file key, asking the newcomer to re-key: ${fileName} (${fileKey})`
-          );
-          ws.send(JSON.stringify({ type: "relay-rekey" }), () => ws.close());
-          return;
-        }
-        // The newcomer is a relaunch and keeps the key.
-        this.handleConnection(ws, fileKey, fileName, editorType, wantsStatus, versions, heldSince);
+        // A second copy of the file is open right now. Tell it to take another key; the copy
+        // already connected keeps its socket.
+        if (alive) return this.rekeyNewcomer(ws, fileName, fileKey);
+        // The incumbent is gone: the newcomer is a relaunch and takes the key, unless another
+        // socket of another session holds it by now (a reconnect), which holds it again, or,
+        // at the deadline, re-keys it at once.
+        this.handleConnection(ws, fileKey, fileName, editorType, wantsStatus, versions, {
+          since: heldSince,
+          expired,
+        });
       });
       return;
     }
@@ -596,6 +616,12 @@ export class Bridge {
    * as disconnected. A socket that a newer connection already replaced changes nothing.
    * @returns Whether the connection was removed.
    */
+  /** Ask a held newcomer, a second copy of an open file, to take another key; then close it. */
+  private rekeyNewcomer(ws: WebSocket, fileName: string, fileKey: string): void {
+    console.error(`Duplicate file key, asking the newcomer to re-key: ${fileName} (${fileKey})`);
+    ws.send(JSON.stringify({ type: "relay-rekey" }), () => ws.close());
+  }
+
   private dropConnection(fileKey: string, ws: WebSocket): boolean {
     const current = this.connections.get(fileKey);
     if (current?.ws !== ws) return false;

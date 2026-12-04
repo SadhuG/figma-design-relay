@@ -154,7 +154,10 @@ Adding a tool? Use the `add-mcp-tool` skill — it is a checklist across both pa
   it takes the key at once if the incumbent closes in that time, and is re-keyed only if the
   incumbent is still open at the end. An incumbent that reconnects mid-hold holds it again
   against the same deadline: that probe stops at the deadline, and a reconnect still open then
-  keeps the key even if its pong has not come back. The newcomer is sent `relay-pending` when each hold starts, so its
+  keeps the key even if its pong has not come back. A hold that resumes at or after the
+  deadline with another session's socket open on the key re-keys the newcomer at once, with
+  no new probe or timer: any gap there lets that socket close and hand the key to the copy.
+  The newcomer is sent `relay-pending` when each hold starts, so its
   panel shows Live only on `relay-status`. A replacing connection is filed before the old
   socket is closed: that close can run a held newcomer's check at once, which must never find
   the key empty.

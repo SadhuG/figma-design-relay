@@ -2334,6 +2334,48 @@ describe("the rekey probe", () => {
     ]);
   }, 15_000);
 
+  // The boundary itself. The original answers the probe, then is replaced at 1.5 s by its own
+  // reconnect, but its close handshake never finishes, so it is still CLOSING when the 2 s
+  // deadline arrives. The replacement is open at that moment, so the newcomer is a second copy.
+  // A fresh probe at the deadline would leave a gap for the replacement to close in; here it
+  // closes the instant it is pinged, which drives that gap deterministically. (Bun's ws ends a
+  // server-side close at once, so the pending handshake is forced through readyState, as in the
+  // CLOSING test below.)
+  test("a replacement still open at the deadline re-keys the newcomer, even if it closes right after", async () => {
+    await connectWith("fileKey=dup&fileName=A&session=s1&durable=1");
+    // Bridge internals, reached past TypeScript: the server side of each plugin socket.
+    const original = (leader.getBridge() as any).connections.get("dup").ws as WebSocket;
+    original.close = () => {
+      Object.defineProperty(original, "readyState", {
+        configurable: true,
+        get: () => WebSocket.CLOSING,
+      });
+    };
+    const arrived = Date.now();
+    const messages: string[] = [];
+    const fresh = new WebSocket(
+      `ws://127.0.0.1:${leader.address()!.port}/ws?fileKey=dup&fileName=B&session=s2&durable=1&relayStatus=1`
+    );
+    sockets.push(fresh);
+    const settled = new Promise<void>((resolve) =>
+      fresh.on("message", (data) => {
+        messages.push(data.toString());
+        const type = JSON.parse(data.toString()).type;
+        if (type === "relay-rekey" || type === "relay-status") resolve();
+      })
+    );
+    await open(fresh);
+    await new Promise((resolve) => setTimeout(resolve, 1500 - (Date.now() - arrived)));
+    await connectWith("fileKey=dup&fileName=A&session=s1&durable=1");
+    const replacement = (leader.getBridge() as any).connections.get("dup").ws as WebSocket;
+    expect(replacement).not.toBe(original);
+    replacement.ping = () => replacement.terminate();
+    await Promise.race([settled, new Promise((resolve) => setTimeout(resolve, 5000))]);
+    const types = messages.map((m) => JSON.parse(m).type);
+    expect(types).not.toContain("relay-status");
+    expect(types.at(-1)).toBe("relay-rekey");
+  }, 15_000);
+
   // A held newcomer is told it is held, so its panel does not call it Live on a timer. Here the
   // incumbent reconnects mid-hold, which holds the newcomer a second time: it is told each time,
   // and never listed until it is re-keyed.
