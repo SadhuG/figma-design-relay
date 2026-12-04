@@ -266,9 +266,10 @@ export const LIVE_FALLBACK_MS = 3000;
  * Whether the panel shows Live. A leader can accept a socket and still hold it unlisted (a
  * duplicate key's newcomer, up to 2 s), so an open socket is Live only once the leader's first
  * `relay-status` frame says it has filed it. A leader from 0.13.0 on sends `relay-pending` when
- * it holds a socket, and a hold can outlast any timer (it restarts if the incumbent reconnects),
- * so after that frame only `relay-status` counts. With neither frame (a leader before 0.11),
- * the socket counts as Live after `LIVE_FALLBACK_MS`.
+ * it holds a socket (and again on a re-hold, which keeps the original deadline). That frame
+ * keeps the panel waiting for the leader's decision, `relay-status` or `relay-rekey`, rather
+ * than a timer of its own, so after it only `relay-status` counts. With neither frame (a
+ * leader before 0.11), the socket counts as Live after `LIVE_FALLBACK_MS`.
  */
 export function isRelayLive(socket: {
   open: boolean;
