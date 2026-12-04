@@ -2944,8 +2944,15 @@ describe("the rekey probe", () => {
 class FakeSocket extends EventEmitter {
   readyState: number = WebSocket.OPEN;
   sent: string[] = [];
+  /** A log shared by several sockets: every frame sent to any of them, in order. */
+  log?: Array<{ ws: FakeSocket; type: string }>;
+  /** Runs as a frame is sent, before it counts as sent: a stall while it is delivered. */
+  onSend?: (type: string) => void;
   send(data: unknown, done?: (err?: Error) => void): void {
+    const type = JSON.parse(String(data)).type as string;
+    this.onSend?.(type);
     this.sent.push(String(data));
+    this.log?.push({ ws: this, type });
     done?.();
   }
   /** Ours, or (as Node's ws does on a peer's close frame) the peer's: the socket is CLOSING. */
@@ -2984,14 +2991,24 @@ class FakeSocket extends EventEmitter {
 function handDriven(lateness: (due: number) => number = () => 0) {
   let clock = 10_000;
   let seq = 0;
-  type Entry = { at: number; seq: number; run: () => void; cleared?: boolean; done?: boolean };
+  type Entry = {
+    at: number;
+    seq: number;
+    run: () => void;
+    timer?: boolean;
+    cleared?: boolean;
+    done?: boolean;
+  };
   const queue: Entry[] = [];
   const ids = new Map<object, Entry>();
+  let step = 0;
+  /** Each timer the bridge set that has run: the step it ran as, and the clock then. */
+  const timersRan: Array<{ step: number; at: number }> = [];
   const spies = [
     spyOn(performance, "now").mockImplementation(() => clock),
     spyOn(globalThis, "setTimeout").mockImplementation(((run: () => void, ms?: number) => {
       const due = clock + Number(ms ?? 0);
-      const entry: Entry = { at: due + lateness(due), seq: seq++, run };
+      const entry: Entry = { at: due + lateness(due), seq: seq++, run, timer: true };
       queue.push(entry);
       const id = {};
       ids.set(id, entry);
@@ -3013,6 +3030,9 @@ function handDriven(lateness: (due: number) => number = () => 0) {
     at(time: number, run: () => void) {
       queue.push({ at: time, seq: seq++, run });
     },
+    /** The step running now (each queued callback is one step, counted from 1). */
+    step: () => step,
+    timersRan,
     /** Whether a timer the bridge set is still due to run (not cleared, not run yet). */
     isLive(id: unknown): boolean {
       const entry = ids.get(id as object);
@@ -3029,6 +3049,8 @@ function handDriven(lateness: (due: number) => number = () => 0) {
         if (!next) return;
         next.done = true;
         clock = Math.max(clock, next.at);
+        step++;
+        if (next.timer) timersRan.push({ step, at: clock });
         next.run();
         await drain();
         check();
@@ -3440,7 +3462,7 @@ describe("hold decisions, driven by hand", () => {
   }
 
   const RANDOM_SEED = 20261205;
-  const RANDOM_ITERATIONS = 3000;
+  const RANDOM_ITERATIONS = 5000;
 
   /**
    * How the incumbent's plugin behaves during the holds:
@@ -3449,16 +3471,27 @@ describe("hold decisions, driven by hand", () => {
    * - "closing-early": its old socket leaves OPEN (CLOSING), then it reconnects before any
    *   deadline, while the old socket is still CLOSING.
    * - "closing-late": the same, but it reconnects only after every deadline has passed.
+   * - "closing-between": two copies; its reconnect arrives between their deadlines, before
+   *   any hold timer has run, and the earlier copy may have gone by then. Its old socket may
+   *   answer, and may leave, before the reconnect.
    */
-  type Plugin = "plain" | "rehold" | "closing-early" | "closing-late";
-  const PLUGINS: Plugin[] = ["plain", "rehold", "closing-early", "closing-late"];
+  type Plugin = "plain" | "rehold" | "closing-early" | "closing-late" | "closing-between";
+  const PLUGINS: Plugin[] = ["plain", "rehold", "closing-early", "closing-late", "closing-between"];
+  /**
+   * How copy 0's panel retries, on a second socket of the same session:
+   * - "early": a newer socket, well before the deadline, while the first's close is on its way.
+   * - "overdue": a newer socket after copy 0's deadline, before or after its timer has run.
+   * - "out-of-order": a delayed older upgrade, arriving after the first socket and then
+   *   leaving, before anything is decided.
+   */
+  type Retry = "none" | "early" | "overdue" | "out-of-order";
 
   // Whatever order the callbacks run in, each copy's outcome and the key's final holder follow
   // the model below. The callbacks: hold timers late by up to 400 ms or early by up to 1 ms;
   // the answer (a pong, or a message whose parsing stalls up to 100 ms), the departure and the
   // close callback at random times, sometimes an answer and a close frame in one read; one or
-  // two copies; sometimes copy 0's panel retrying on a second socket while the first's close
-  // is still on its way.
+  // two copies; copy 0's panel retrying (`Retry`); and sometimes a stall of up to 300 ms
+  // while a decision is delivered to a copy.
   //
   // The model:
   // - The incumbent-session reconnect wins. A reconnect before any hold is decided takes the
@@ -3466,27 +3499,54 @@ describe("hold decisions, driven by hand", () => {
   //   to it as a re-hold and is decided by decideHold against the reconnect's facts. A
   //   reconnect after every deadline ("closing-late") arrives once the holds are decided
   //   against the old socket's facts: it takes the key if no copy was filed, and is otherwise
-  //   held against the filed copy, which answers, and re-keyed.
-  // - The latest same-session newcomer socket represents the newcomer: copy 0's retry takes
-  //   the stale socket's place in its hold, with copy 0's original deadline; the stale socket
-  //   is told nothing.
+  //   held against the filed copy, which answers, and re-keyed. A reconnect between two
+  //   deadlines ("closing-between") settles only the earlier hold, by the old socket's facts:
+  //   if that copy is still there and is filed, it has the key and the reconnect is re-keyed;
+  //   otherwise the reconnect takes the key, and the later copy is re-keyed, however long
+  //   delivering the earlier decision stalls.
+  // - The latest same-session newcomer socket represents the newcomer: the newest still open.
+  //   An early or overdue retry gets copy 0's decision, by copy 0's original deadline; the
+  //   stale socket is told nothing, unless the decision reached it before the retry arrived,
+  //   and then the retry inherits it. A delayed older upgrade that leaves is told nothing, and
+  //   the first socket gets the decision.
   // - Holds are decided by decideHold in deadline order, and a copy is filed only over the
   //   holds' incumbent: once one copy has the key, a later "file" is a re-key.
-  // After every step, every registered hold has a live timer. At the end no hold is left, and
-  // if any participant's socket is still open, exactly one is, and it holds the key.
+  // After every step, every registered hold has a live timer. At the end no hold is left; if
+  // any participant's socket is still open, exactly one is, and it holds the key; and no
+  // newcomer session was sent relay-status after one of its sockets was sent relay-rekey.
   test(`randomised callback orders always match the hold model (seed ${RANDOM_SEED}, ${RANDOM_ITERATIONS} runs)`, async () => {
     for (let run = 0; run < RANDOM_ITERATIONS; run++) {
       const seed = RANDOM_SEED + run;
       const random = seeded(seed);
       const between = (low: number, high: number) => low + random() * (high - low);
-      const loop = handDriven(() => (random() < 0.2 ? -random() : random() * 400));
+      // Hold timers that could otherwise run before this (due before it, or up to 1 ms after
+      // it and early) run no earlier than it ("closing-between").
+      let timersNotBefore = 0;
+      const loop = handDriven((due) =>
+        due < timersNotBefore + 1
+          ? timersNotBefore - due + random() * 400
+          : random() < 0.2
+            ? -random()
+            : random() * 400
+      );
       const bridge = new Bridge();
       try {
         const incumbent = new FakeSocket();
         handConnect(bridge, incumbent, "s1");
         const plugin = PLUGINS[Math.floor(random() * PLUGINS.length)];
-        const twoCopies = random() < 0.5;
-        const retried = random() < 0.3;
+        const midway = plugin === "closing-between";
+        const twoCopies = midway || random() < 0.5;
+        const retryRoll = random();
+        // An overdue retry is modelled with the plain incumbent only.
+        const retried: Retry = midway
+          ? "none"
+          : retryRoll < 0.4
+            ? "none"
+            : retryRoll < 0.55
+              ? "early"
+              : retryRoll < 0.85 && plugin === "plain"
+                ? "overdue"
+                : "out-of-order";
         const arrivals = [between(10_001, 10_100)];
         if (twoCopies) arrivals.push(between(arrivals[0] + 1, arrivals[0] + 100));
         const copies = arrivals.map(() => new FakeSocket());
@@ -3500,17 +3560,49 @@ describe("hold decisions, driven by hand", () => {
         const firstDeadline = arrivals[0] + REKEY_HOLD_MS;
         const lastDeadline = arrivals.at(-1)! + REKEY_HOLD_MS;
         let from = arrivals.at(-1)!;
-        // Copy 0's panel retrying: same session, a new socket; the stale one closes later.
+        // Copy 0's panel retrying: same session, another socket.
         const retry = new FakeSocket();
-        const representatives = retried ? [retry, ...copies.slice(1)] : copies;
-        if (retried) {
-          const retryAt = between(arrivals[0] + 1, firstDeadline - 500);
-          from = Math.max(from, retryAt);
-          loop.at(retryAt, () => handConnect(bridge, retry, "c0"));
+        const older = new FakeSocket();
+        const representatives =
+          retried === "early" || retried === "overdue" ? [retry, ...copies.slice(1)] : copies;
+        let retryStep = Infinity;
+        if (retried === "early" || retried === "overdue") {
+          const retryAt =
+            retried === "early"
+              ? between(arrivals[0] + 1, firstDeadline - 500)
+              : between(firstDeadline, firstDeadline + 300);
+          // An early retry comes before anything can be decided; an overdue one may not.
+          if (retried === "early") from = Math.max(from, retryAt);
+          loop.at(retryAt, () => {
+            retryStep = loop.step();
+            handConnect(bridge, retry, "c0");
+          });
+          // The stale socket's close, still on its way when the retry arrives.
           loop.at(between(retryAt, retryAt + 400), () => copies[0].finish());
+        } else if (retried === "out-of-order") {
+          const olderAt = between(arrivals[0] + 1, firstDeadline - 600);
+          const goneAt = between(olderAt + 1, olderAt + 300);
+          from = Math.max(from, goneAt);
+          loop.at(olderAt, () => handConnect(bridge, older, "c0"));
+          loop.at(goneAt, () => {
+            older.close();
+            older.finish();
+          });
         }
-        // A filed copy is a live plugin: it answers a later newcomer's probe.
-        [...copies, retry].forEach((copy) => (copy.answersPings = true));
+        const newcomers = [...copies, retry, older];
+        const session = (ws: FakeSocket) => (copies[1] === ws ? "c1" : "c0");
+        const log: Array<{ ws: FakeSocket; type: string }> = [];
+        const sendStall = random() < 0.3 ? between(0, 300) : 0;
+        for (const ws of newcomers) {
+          // A filed copy is a live plugin: it answers a later newcomer's probe.
+          ws.answersPings = true;
+          ws.log = log;
+          ws.onSend = (type) => {
+            if (type === "relay-rekey" || type === "relay-status") {
+              loop.advance(loop.now() + sendStall);
+            }
+          };
+        }
 
         const reconnect = new FakeSocket();
         let reconnectAt: number | undefined;
@@ -3521,6 +3613,17 @@ describe("hold decisions, driven by hand", () => {
           loop.at(between(from + 1, reconnectAt), () => incumbent.close());
         } else if (plugin === "closing-late") {
           reconnectAt = between(lastDeadline + 1, lastDeadline + 600);
+        } else if (midway) {
+          reconnectAt = between(firstDeadline, lastDeadline);
+          timersNotBefore = reconnectAt;
+        }
+        // "closing-between": the earlier copy has sometimes gone before the reconnect.
+        const firstGone = midway && random() < 0.5;
+        if (firstGone) {
+          loop.at(between(from + 1, firstDeadline - 1), () => {
+            copies[0].close();
+            copies[0].finish();
+          });
         }
         if (reconnectAt !== undefined) {
           const at = reconnectAt;
@@ -3533,23 +3636,26 @@ describe("hold decisions, driven by hand", () => {
         const target = plugin === "rehold" || plugin === "closing-early" ? reconnect : incumbent;
         if (target === reconnect) from = reconnectAt!;
         const late = plugin === "closing-late";
+        // The old socket's own events all come before its reconnect, when it has one.
+        const before = late || midway ? reconnectAt! : undefined;
         const leaveAt = late
-          ? between(from + 1, reconnectAt!)
+          ? between(from + 1, before!)
           : random() < 0.3
             ? undefined
-            : between(from + 1, lastDeadline + 400);
+            : between(from + 1, before ?? lastDeadline + 400);
         const byMessage = random() < 0.4;
         const stall = between(0, 100);
         // A quarter of answers come within a stall before a deadline, where a late stamp counts.
         const aimed = [firstDeadline, lastDeadline][Math.floor(random() * 2)];
-        const aimedBefore = late ? Math.min(aimed, leaveAt!) : aimed;
+        const answerBy = before === undefined ? lastDeadline + 400 : (leaveAt ?? before);
+        const aimedBefore = Math.min(aimed, answerBy);
         const canAim = aimed - stall > from + 1 && aimedBefore > aimed - stall;
         const answerAt =
           random() < 0.3
             ? undefined
             : random() < 0.25 && canAim
               ? between(aimed - stall, aimedBefore)
-              : between(from + 1, late ? leaveAt! : lastDeadline + 400);
+              : between(from + 1, answerBy);
         let answeredAt: number | undefined;
         const answer = () => {
           answeredAt ??= loop.now();
@@ -3578,8 +3684,13 @@ describe("hold decisions, driven by hand", () => {
           if (answerAt !== undefined) loop.at(answerAt, answer);
           if (leaveAt !== undefined) loop.at(leaveAt, leave);
         }
-        if (leaveAt !== undefined && !late) {
-          loop.at(between(leaveAt, leaveAt + 400), () => target.finish());
+        // The old socket's close callback: a drop, so a flush of the key.
+        let finished: { step: number; at: number } | undefined;
+        if (leaveAt !== undefined && before === undefined) {
+          loop.at(between(leaveAt, leaveAt + 400), () => {
+            finished = { step: loop.step(), at: loop.now() };
+            target.finish();
+          });
         }
         const name = (ws: unknown) =>
           ws === undefined
@@ -3590,12 +3701,16 @@ describe("hold decisions, driven by hand", () => {
                 ? "reconnect"
                 : ws === retry
                   ? "c0-retry"
-                  : `c${copies.indexOf(ws as FakeSocket)}`;
+                  : ws === older
+                    ? "c0-older"
+                    : `c${copies.indexOf(ws as FakeSocket)}`;
         const scenario = {
           seed,
           plugin,
           twoCopies,
           retried,
+          firstGone,
+          sendStall,
           answerAt,
           byMessage,
           leaveAt,
@@ -3603,7 +3718,7 @@ describe("hold decisions, driven by hand", () => {
           oneRead,
         };
         await loop.run(() => {
-          const held = [...(bridge as any).held.values()];
+          const held = [...(bridge as any).held];
           expect({
             ...scenario,
             at: loop.now(),
@@ -3611,45 +3726,84 @@ describe("hold decisions, driven by hand", () => {
           }).toEqual({ ...scenario, at: loop.now(), withoutTimer: 0 });
         });
 
-        let filed: FakeSocket | undefined;
-        const expected = representatives.map((copy, k) => {
-          const decision = decideHold({
+        const verdict = (decision: "rekey" | "file") =>
+          decision === "file" ? "relay-status" : "relay-rekey";
+        const decide = (k: number) =>
+          decideHold({
             deadline: deadlines[k],
             firstHold: target === incumbent,
             answeredAt,
             leftOpenAt: leftOpenAt(target as unknown as WebSocket),
           });
-          if (decision === "file" && !filed) {
-            filed = copy;
-            return "relay-status";
-          }
-          return "relay-rekey";
-        });
-        const expectedHolder =
-          filed ?? (late ? reconnect : leaveAt !== undefined ? undefined : target);
-        const reconnectOutcome =
-          reconnectAt === undefined ? undefined : late && filed ? "relay-rekey" : "relay-status";
+        let filed: FakeSocket | undefined;
+        let expected: Array<string | undefined>;
+        let expectedHolder: FakeSocket | undefined;
+        let reconnectOutcome: string | undefined;
+        if (midway) {
+          // Only the earlier hold is settled when the reconnect comes; the later one moves to it.
+          const first = decide(0);
+          if (!firstGone && first === "file") filed = copies[0];
+          expected = [firstGone ? undefined : verdict(first), "relay-rekey"];
+          expectedHolder = filed ?? reconnect;
+          reconnectOutcome = filed ? "relay-rekey" : "relay-status";
+        } else {
+          expected = representatives.map((copy, k) => {
+            if (decide(k) === "file" && !filed) {
+              filed = copy;
+              return "relay-status";
+            }
+            return "relay-rekey";
+          });
+          expectedHolder = filed ?? (late ? reconnect : leaveAt !== undefined ? undefined : target);
+          reconnectOutcome =
+            reconnectAt === undefined ? undefined : late && filed ? "relay-rekey" : "relay-status";
+        }
+        // An overdue retry's stale socket hears copy 0's decision only if a flush of the key
+        // settled that hold before the retry arrived: a hold timer or the old socket's drop,
+        // at a moment when the hold's outcome was fixed (due, or the old socket had left).
+        const left = leftOpenAt(incumbent as unknown as WebSocket);
+        const settledBeforeRetry = [...loop.timersRan, ...(finished ? [finished] : [])].some(
+          ({ step, at }) =>
+            step < retryStep && (at >= deadlines[0] || (left !== undefined && left <= at))
+        );
+        const staleHeard = retried === "overdue" && settledBeforeRetry ? expected[0] : undefined;
         const holder = (bridge as any).connections.get("k")?.ws;
-        const participants = [incumbent, ...copies, ...representatives, ...[reconnect]].filter(
-          (ws, k, all) => all.indexOf(ws) === k && (ws !== reconnect || reconnectAt !== undefined)
+        const participants = [incumbent, ...newcomers, reconnect].filter(
+          (ws) =>
+            (ws !== reconnect || reconnectAt !== undefined) &&
+            (ws !== retry || representatives[0] === retry) &&
+            (ws !== older || retried === "out-of-order")
         );
         const open = participants.filter((ws) => ws.readyState === WebSocket.OPEN);
+        // No newcomer session is sent relay-status after relay-rekey.
+        const rekeyedFirst = (["c0", "c1"] as const).filter((own) => {
+          const sent = log.filter((entry) => session(entry.ws) === own).map((e) => e.type);
+          const rekeyAt = sent.indexOf("relay-rekey");
+          return rekeyAt >= 0 && sent.indexOf("relay-status", rekeyAt) >= 0;
+        });
         expect({
           ...scenario,
           outcomes: representatives.map((copy) => copy.outcome),
-          stale: retried ? copies[0].outcome : undefined,
+          stale:
+            retried === "early" || retried === "overdue"
+              ? copies[0].outcome
+              : retried === "out-of-order"
+                ? older.outcome
+                : undefined,
           reconnect: reconnect.outcome,
           holder: name(holder),
           held: (bridge as any).held.size,
           oneOpenHolder: open.length === 0 || (open.length === 1 && open[0] === holder),
+          statusAfterRekey: rekeyedFirst,
         }).toEqual({
           ...scenario,
           outcomes: expected,
-          stale: undefined,
+          stale: staleHeard,
           reconnect: reconnectOutcome,
           holder: name(expectedHolder),
           held: 0,
           oneOpenHolder: true,
+          statusAfterRekey: [],
         });
       } finally {
         bridge.close();
