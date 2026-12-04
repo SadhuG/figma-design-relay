@@ -2692,6 +2692,98 @@ describe("the rekey probe", () => {
     expect(listed).toBe(true);
   }, 15_000);
 
+  // Two copies held on one key, both past their deadlines when one event arrives (the clock is
+  // moved past both, before either hold's timer runs). One flush settles them in deadline
+  // order against the key as it stood before the event; settling one never starts another.
+  async function twoOverdueCopies(event: "close" | "heartbeat" | "close-after-leaving") {
+    const bridge = leader.getBridge() as any; // internals, reached past TypeScript
+    await connectWith("fileKey=dup&fileName=A&session=s1&durable=1");
+    const incumbent = bridge.connections.get("dup").ws as WebSocket;
+    const arrived = Date.now();
+    const copy = (session: string) => {
+      const socket = new WebSocket(
+        `ws://127.0.0.1:${leader.address()!.port}/ws?fileKey=dup&fileName=B&session=${session}&durable=1&relayStatus=1`
+      );
+      sockets.push(socket);
+      const types: string[] = [];
+      const decided = new Promise<void>((resolve) =>
+        socket.on("message", (data) => {
+          const type = JSON.parse(data.toString()).type;
+          types.push(type);
+          if (type === "relay-rekey" || type === "relay-status") resolve();
+        })
+      );
+      return { socket, types, decided };
+    };
+    const copies = [copy("s2")];
+    await open(copies[0].socket);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    copies.push(copy("s3"));
+    await open(copies[1].socket);
+    // Both holds are in place: the incumbent answered both probes.
+    const giveUp = Date.now() + 1000;
+    while (bridge.held.size < 2) {
+      if (Date.now() > giveUp) throw new Error("Both copies were never held.");
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    if (event === "close-after-leaving") {
+      // The incumbent left OPEN before both deadlines, and its close lands after them.
+      await new Promise((resolve) => setTimeout(resolve, 1500 - (Date.now() - arrived)));
+      markLeftOpen(incumbent);
+      Object.defineProperty(incumbent, "readyState", {
+        configurable: true,
+        get: () => WebSocket.CLOSING,
+      });
+    }
+    await new Promise((resolve) => setTimeout(resolve, 1900 - (Date.now() - arrived)));
+    const realNow = performance.now.bind(performance);
+    const clock = spyOn(performance, "now").mockImplementation(() => realNow() + 400);
+    try {
+      if (event === "heartbeat") {
+        // The incumbent missed a heartbeat; the tick drops it.
+        bridge.connections.get("dup").isAlive = false;
+        bridge.heartbeat();
+      } else {
+        markLeftOpen(incumbent);
+        Object.defineProperty(incumbent, "readyState", {
+          configurable: true,
+          get: () => WebSocket.CLOSED,
+        });
+        incumbent.emit("close", 1000, Buffer.alloc(0));
+      }
+    } finally {
+      clock.mockRestore();
+    }
+    await Promise.race([
+      Promise.all(copies.map((c) => c.decided)),
+      new Promise((resolve) => setTimeout(resolve, 5000)),
+    ]);
+    const sessions = bridge
+      .listConnectedFiles(true)
+      .map((f: { session?: string }) => f.session) as string[];
+    return { first: copies[0].types, second: copies[1].types, sessions };
+  }
+
+  for (const event of ["close", "heartbeat"] as const) {
+    test(`two overdue copies are both re-keyed when the incumbent leaves after the deadline (${event})`, async () => {
+      const { first, second, sessions } = await twoOverdueCopies(event);
+      expect(first.at(-1)).toBe("relay-rekey");
+      expect(second.at(-1)).toBe("relay-rekey");
+      expect([...first, ...second]).not.toContain("relay-status");
+      expect(sessions).not.toContain("s2");
+      expect(sessions).not.toContain("s3");
+    }, 15_000);
+  }
+
+  test("two overdue copies of a departed incumbent: the earlier deadline takes the key, the later is re-keyed", async () => {
+    const { first, second, sessions } = await twoOverdueCopies("close-after-leaving");
+    expect(first.at(-1)).toBe("relay-status");
+    expect(second.at(-1)).toBe("relay-rekey");
+    expect(second).not.toContain("relay-status");
+    expect(sessions).toContain("s2");
+    expect(sessions).not.toContain("s3");
+  }, 15_000);
+
   // A held newcomer is told it is held, so its panel does not call it Live on a timer. Here the
   // incumbent reconnects mid-hold, which holds the newcomer a second time: it is told each time,
   // and never listed until it is re-keyed.

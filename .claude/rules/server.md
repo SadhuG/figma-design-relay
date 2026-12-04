@@ -161,7 +161,9 @@ Adding a tool? Use the `add-mcp-tool` skill — it is a checklist across both pa
   scheduled with zero or less remaining. **Overdue holds are flushed before any event that
   changes a key's owner**: `dropConnection` (every close, error and heartbeat drop) and
   `handleConnection` (every new connection) first settle each hold on that key whose deadline
-  has passed, against the key as it stood before the event. The hold's own timers remain the
+  has passed, against the key as it stood before the event: one flush per key, in deadline
+  order, and the resumes and drops it causes never start another (`flushing`), so a later
+  copy is never decided ahead of an earlier one. The hold's own timers remain the
   fallback when no event comes. **Every settlement decides by one fact, when the key's socket
   first left OPEN** (`leftOpenAt`, monotonic): `aliveAtDeadline` is true if it had not left
   by the deadline, which re-keys the newcomer; otherwise the newcomer is filed. So the order

@@ -375,6 +375,8 @@ export class Bridge {
    * it, and how to settle it at the deadline.
    */
   private held = new Map<WebSocket, PendingHold>();
+  /** Keys whose overdue holds are being settled right now (`flushOverdueHolds`). */
+  private flushing = new Set<string>();
   /** Held newcomers whose error guard is installed: once per socket, however many holds. */
   private guarded = new WeakSet<WebSocket>();
   private counter = 0;
@@ -751,12 +753,23 @@ export class Bridge {
    * owns the key is handled. A busy event loop can run such an event (a close, a new
    * connection) before a hold's own timer, though it happened after the deadline; each hold
    * is decided against the key as it stood before this event, by when its socket left OPEN
-   * (`aliveAtDeadline`).
+   * (`aliveAtDeadline`). One flush per key settles them in deadline order: settling a hold
+   * resumes its newcomer through handleConnection and may drop a socket, and those internal
+   * steps apply their own decisions without starting another flush (`flushing`), so a later
+   * copy is never decided ahead of an earlier one.
    */
   private flushOverdueHolds(fileKey: string): void {
+    if (this.flushing.has(fileKey)) return;
     const now = performance.now();
-    for (const pending of [...this.held.values()]) {
-      if (pending.fileKey === fileKey && now >= pending.deadline) pending.settle();
+    const overdue = [...this.held.values()]
+      .filter((pending) => pending.fileKey === fileKey && now >= pending.deadline)
+      .sort((a, b) => a.deadline - b.deadline);
+    if (overdue.length === 0) return;
+    this.flushing.add(fileKey);
+    try {
+      for (const pending of overdue) pending.settle();
+    } finally {
+      this.flushing.delete(fileKey);
     }
   }
 
