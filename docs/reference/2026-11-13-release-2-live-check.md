@@ -387,6 +387,46 @@ Plugin `code.js` `e4211922…`, `index.html` `bca867bb…`.
 - **`get_screenshot` of a 1440×9000 frame:** five tiles, "tile n of 5". PASS.
 - **Cleanup:** fixtures and the test style were removed.
 
+### At `1f87af9` (after CodeRabbit's review of PR #36), 2026-12-03
+
+Plugin `code.js` `82c48bde…`. Leader restarted. The controller relaunched the Dev plugin in DS (Plugins → Development), and every call went through a follower.
+
+| Case                                                                                                                                                                                                                                      | Result |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------ |
+| `check_layout` with `maxFindings: 1` on three overlapping siblings (A at x 40, B at 60, C at 20) keeps the first pair in layer order (B overlaps A); `total: 3`                                                                           | PASS   |
+| A 45°-rotated square whose bounding box overlaps a clip's corner but whose shape doesn't → "entirely outside \"clip\""                                                                                                                    | PASS   |
+| `run_script` with a missing font, `fontsOptional: true`, and a script that throws → "Error: r2-live boom" plus "1 font(s) did not load before the script ran (fontsOptional)" and Inter's styles                                          | PASS   |
+| `get_screenshot` of a 200×40000 frame → files fallback; the preview line reads "Tile 1 of 17 of 62:124 \"r2-live huge\" follows as a preview"                                                                                             | PASS   |
+| Pinned `save_screenshots` of two nodes with DS's key, through a follower → `succeeded: 2`                                                                                                                                                 | PASS   |
+| `process_image`: four concurrent 6000×6000 → ~1500 px resizes through one MCP client. Three ran; the fourth got "The relay is busy with 3 other images. Try again in a moment, once they finish."; a fifth call after the burst succeeded | PASS   |
+
+Fixtures and outputs were removed.
+
+### At `151fda0` (after review round 17), 2026-12-03
+
+Plugin `code.js` `8a0f241a…`. The leader was restarted, and the controller relaunched the Dev plugin in DS while the old instance was still open.
+
+| Case                                                                                                                                                                                                                                                                                                                                                      | Result |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------ |
+| Relaunch with the previous instance open: DS stays on its durable key `relay-mwo6zw6j-hsvoq6bz`                                                                                                                                                                                                                                                           | PASS   |
+| An ordinary tool error (`get_node` 999:999) reads "Node not found: 999:999", unchanged                                                                                                                                                                                                                                                                    | PASS   |
+| `check_layout` on 1,500 overlapping siblings placed opposite the x scan, with `maxFindings: 5`: the first pairs in layer order (r1/r0, r2/r0, r2/r1, …), `total: 78069`, whole call ≈1.5 s through a follower                                                                                                                                             | PASS   |
+| While three 6000×6000 `process_image` resizes run through one MCP client, `get_screenshot` answers "The relay is busy with 3 other images…", and `get_design_context` returns its tree with "Screenshot left out: the relay is busy with other images." and no image. After the burst a screenshot returns its image                                      | PASS   |
+| Older plugin: the 0.12.0 Dev plugin in the Slides "Untitled", on this build at 1996. `run_script` with `fonts` and `check_layout` get "Unknown request type: … This file's relay plugin is older than the relay server…". A `run_script` that throws the string "Unknown request type: run_script" gets no advice, and an ordinary error gets none either | PASS   |
+
+Fixtures were removed, and the Slides plugin was closed.
+
+### At `a7f3db9` (after review rounds 18–20), 2026-12-04
+
+Plugin `code.js` `8a0f241a…`, `index.html` `8051577c…`. The plugin now sends its durable key as `relayKey`, and the panel waits for `relay-status`. The leader was restarted. Figma was reopened, and the controller launched the Dev plugins through Plugins → Development.
+
+| Case                                                                                                                                                                                                                                                                                                                                                                                                                                                        | Result |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------ |
+| Launch in DS: listed as `relay-mwo6zw6j-hsvoq6bz`, `durable: true` (filed under `relayKey`); the panel showed "Live on port 1997" within about a second                                                                                                                                                                                                                                                                                                     | PASS   |
+| Relaunch in DS with the previous instance open: the same durable key; the leader log shows disconnect then connect, with no re-key                                                                                                                                                                                                                                                                                                                          | PASS   |
+| Same-name copy (Screen given DS's stored id, under its own name): about 1 s after launch the panel read **"Connecting…"**; after the 2 s hold it re-keyed to `relay-mwo6zw6j-hsvoq6bz-wkicb` (`durable: false`, `keyReason: "duplicate"`) and showed Live. Leader log: "Duplicate file key, asking the newcomer to re-key". Screen's identity was then restored                                                                                             | PASS   |
+| 0.12.0 Dev plugin (quick-wins) in the Slides "Untitled", on this build at 1996: listed as `unsaved-mx8ssqvu-ejfn30bd`, with the version warning. A read works. `search_design_system` with its `fileKey` searches it (`files.searched` lists it; without a key the deck is skipped as a Slides file, by design). A two-item `save_screenshots` batch succeeds for both, so the follow-up export reached the same file through the leader's connection token | PASS   |
+
 ### Exceptions (unchanged)
 
 The user's earlier exceptions stand: Dev Mode (no seat), a real view-only file (none shared), and two windows of one file (Figma desktop focuses the existing window). Unit tests cover all three.
