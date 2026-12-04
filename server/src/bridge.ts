@@ -230,6 +230,16 @@ export function holdDecisionAt(facts: HoldFacts, now: number): "rekey" | "file" 
   return undefined;
 }
 
+/**
+ * How many re-keyed newcomer sessions the bridge remembers (`Bridge.rekeyedSessions`), so a
+ * late retry of one is re-keyed again. Only seconds of memory are needed; the cap bounds it.
+ */
+export const MAX_REKEYED_SESSIONS = 256;
+
+function rekeyedSessionKey(fileKey: string, session: string): string {
+  return `${fileKey}\n${session}`;
+}
+
 /** A duplicate-key newcomer's hold, while it is pending (`Bridge.held`). */
 interface PendingHold {
   /** The held newcomer and what it connected with, to file it if it is a relaunch. */
@@ -404,6 +414,13 @@ export class Bridge {
   private held = new Map<WebSocket, PendingHold>();
   /** Keys whose holds are being decided right now (`flushHolds`). */
   private flushing = new Set<string>();
+  /**
+   * Newcomer sessions whose hold on a key ended in a re-key (`rekeyedSessionKey`), oldest
+   * first, bounded by `MAX_REKEYED_SESSIONS`. A session is one plugin run, and a re-keyed run
+   * never asks for that key again, so a socket of it that arrives later is a delayed retry:
+   * it inherits the re-key instead of taking the durable key.
+   */
+  private rekeyedSessions = new Set<string>();
   /** Held newcomers whose error guard is installed: once per socket, however many holds. */
   private guarded = new WeakSet<WebSocket>();
   private counter = 0;
@@ -520,6 +537,26 @@ export class Bridge {
     const cutoff = performance.now();
     const { session } = versions;
     const incumbent = this.connections.get(fileKey);
+    if (session !== undefined) {
+      const retried = [...this.held.values()].find(
+        (hold) => hold.fileKey === fileKey && hold.versions.session === session
+      );
+      if (retried) {
+        // A held newcomer's panel retrying. The new socket joins its hold before anything is
+        // settled, so a decision already due is delivered to it, not to the obsolete socket.
+        this.retryHold(retried, ws, fileName, editorType, wantsStatus, versions);
+        this.flushHolds(fileKey, { cutoff });
+        this.flushHolds(fileKey);
+        return;
+      }
+      if (this.rekeyedSessions.has(rekeyedSessionKey(fileKey, session))) {
+        // Its hold was already decided a re-key: the retry inherits that decision, and can
+        // never fall through to the durable key.
+        this.guardHeld(ws);
+        this.rekeyNewcomer(ws, fileName, fileKey);
+        return;
+      }
+    }
     // A new connection changes who may own this key. Holds already due when it came are
     // decided first, against the key as it stood before this connection.
     this.flushHolds(fileKey, { cutoff });
@@ -536,18 +573,6 @@ export class Bridge {
       // that was not yet due can be decided against the leaving socket, and those holds move
       // to it with their deadlines (`moveHoldsTo`); only then is anything else decided.
       this.registerConnection(ws, fileKey, fileName, editorType, wantsStatus, versions);
-      this.flushHolds(fileKey);
-      return;
-    }
-    const retried =
-      session === undefined
-        ? undefined
-        : [...this.held.values()].find(
-            (hold) => hold.fileKey === fileKey && hold.versions.session === session
-          );
-    if (retried) {
-      // A held newcomer's panel retrying: its latest socket represents it.
-      this.retryHold(retried, ws, fileName, editorType, wantsStatus, versions);
       this.flushHolds(fileKey);
       return;
     }
@@ -770,8 +795,13 @@ export class Bridge {
       this.dropConnection(fileKey, hold.incumbent);
       hold.incumbent.terminate();
     }
+    const rekey = decision === "rekey" || !keyIsIncumbents;
+    // Remembered whether or not the newcomer is still here: its retry inherits the re-key.
+    if (rekey && hold.versions.session !== undefined) {
+      this.rememberRekeyed(fileKey, hold.versions.session);
+    }
     if (ws.readyState !== WebSocket.OPEN) return; // The newcomer gave up meanwhile.
-    if (decision === "rekey" || !keyIsIncumbents) return this.rekeyNewcomer(ws, fileName, fileKey);
+    if (rekey) return this.rekeyNewcomer(ws, fileName, fileKey);
     // The newcomer is a relaunch and keeps the key.
     this.registerConnection(
       ws,
@@ -781,6 +811,17 @@ export class Bridge {
       hold.wantsStatus,
       hold.versions
     );
+  }
+
+  private rememberRekeyed(fileKey: string, session: string): void {
+    const key = rekeyedSessionKey(fileKey, session);
+    this.rekeyedSessions.delete(key);
+    this.rekeyedSessions.add(key);
+    // A Set iterates in insertion order, so the first entries are the oldest.
+    for (const oldest of this.rekeyedSessions) {
+      if (this.rekeyedSessions.size <= MAX_REKEYED_SESSIONS) break;
+      this.rekeyedSessions.delete(oldest);
+    }
   }
 
   /** File a plugin socket under its key, replacing the key's current socket if any. */

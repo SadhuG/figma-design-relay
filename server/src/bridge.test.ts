@@ -9,6 +9,7 @@ import {
   MAX_DEPARTED,
   MAX_FIRST_SEEN,
   REKEY_HOLD_MS,
+  MAX_REKEYED_SESSIONS,
   REQUEST_TIMEOUT_MS,
   connectionDecision,
   decideHold,
@@ -3321,6 +3322,77 @@ describe("hold decisions, driven by hand", () => {
     } finally {
       bridge.close();
       loop.restore();
+    }
+  });
+
+  // Finding (round 29, 2): the incumbent answered on time and began closing just after the
+  // deadline, so the hold was a re-key. The held session's newer socket arrived before the
+  // timer ran: the settlement sent relay-rekey to the obsolete socket, and the retry then got
+  // relay-status and the durable key. The retry joins the hold before anything is settled, so
+  // the re-key reaches it.
+  test("an overdue retry joins its hold before settling, and is re-keyed", async () => {
+    const deadline = 10_010 + REKEY_HOLD_MS;
+    const loop = handDriven((due) => (due < deadline + 100 ? deadline + 100 - due : 0));
+    const bridge = new Bridge();
+    try {
+      const incumbent = new FakeSocket();
+      handConnect(bridge, incumbent, "s1");
+      const stale = new FakeSocket();
+      const retry = new FakeSocket();
+      loop.at(10_010, () => handConnect(bridge, stale, "s2"));
+      loop.at(10_100, () => incumbent.emit("pong", Buffer.alloc(0)));
+      loop.at(deadline + 5, () => incumbent.close());
+      loop.at(deadline + 10, () => handConnect(bridge, retry, "s2"));
+      await loop.run();
+      expect(retry.outcome).toBe("relay-rekey");
+      expect(retry.sent.map((text) => JSON.parse(text).type)).not.toContain("relay-status");
+      expect(stale.outcome).toBeUndefined();
+      expect((bridge as any).connections.get("k")?.ws).toBe(incumbent);
+    } finally {
+      bridge.close();
+      loop.restore();
+    }
+  });
+
+  // The same, but the hold's timer settled it before the retry came: the retry inherits the
+  // re-key, and never falls through to relay-status for the durable key.
+  test("a retry after its hold was re-keyed is re-keyed too", async () => {
+    const deadline = 10_010 + REKEY_HOLD_MS;
+    const loop = handDriven();
+    const bridge = new Bridge();
+    try {
+      const incumbent = new FakeSocket();
+      handConnect(bridge, incumbent, "s1");
+      const stale = new FakeSocket();
+      const retry = new FakeSocket();
+      loop.at(10_010, () => handConnect(bridge, stale, "s2"));
+      loop.at(10_100, () => incumbent.emit("pong", Buffer.alloc(0)));
+      loop.at(deadline + 5, () => incumbent.close());
+      loop.at(deadline + 50, () => handConnect(bridge, retry, "s2"));
+      loop.at(deadline + 100, () => incumbent.finish());
+      await loop.run();
+      expect(stale.outcome).toBe("relay-rekey");
+      expect(retry.outcome).toBe("relay-rekey");
+      expect(retry.sent.map((text) => JSON.parse(text).type)).not.toContain("relay-status");
+      expect((bridge as any).connections.get("k")).toBeUndefined();
+    } finally {
+      bridge.close();
+      loop.restore();
+    }
+  });
+
+  test("the re-keyed session memory is bounded, forgetting the oldest first", () => {
+    const bridge = new Bridge();
+    try {
+      for (let i = 0; i < MAX_REKEYED_SESSIONS + 10; i++) {
+        (bridge as any).rememberRekeyed("k", `s${i}`);
+      }
+      const remembered: Set<string> = (bridge as any).rekeyedSessions;
+      expect(remembered.size).toBe(MAX_REKEYED_SESSIONS);
+      expect(remembered.has("k\ns0")).toBe(false);
+      expect(remembered.has(`k\ns${MAX_REKEYED_SESSIONS + 9}`)).toBe(true);
+    } finally {
+      bridge.close();
     }
   });
 
