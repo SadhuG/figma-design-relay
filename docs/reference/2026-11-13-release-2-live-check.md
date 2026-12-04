@@ -440,6 +440,19 @@ Server only: the duplicate-key hold now settles every path at its original 2 s d
 
 Screen's identity was restored to `relay-mwf1ytev-b42yncbe` / "Screen", and its plugin was closed.
 
+### At `efb5aa1` (after review round 25), 2026-12-05
+
+Server only: overdue holds now settle before any event that changes a key's owner. The plugin build is byte-identical (`code.js` `8a0f241a…`, `index.html` `8051577c…`), but the rebuild closed the open Dev plugin, so the controller relaunched it. The leader on 1997 was restarted on this build. The clicks were made after 5 minutes of user inactivity, and every call went through a follower.
+
+| Case                                                                                                                                                                                                                                                                               | Result |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------ |
+| Launch in DS: `relay-mwo6zw6j-hsvoq6bz`, `durable: true`                                                                                                                                                                                                                           | PASS   |
+| Relaunch in DS with the previous instance open: disconnect then connect, same durable key, no re-key                                                                                                                                                                               | PASS   |
+| Same-name copy (Screen given DS's stored id): the panel read "Connecting…" about 1 s after launch, then re-keyed to `relay-mwo6zw6j-hsvoq6bz-w54ys` (`durable: false`, `keyReason: "duplicate"`). Leader log: "Duplicate file key, asking the newcomer to re-key". DS kept its key | PASS   |
+| Each key reaches its own file ("DS" and "Screen")                                                                                                                                                                                                                                  | PASS   |
+
+Screen's identity was restored to `relay-mwf1ytev-b42yncbe` / "Screen", and its plugin was closed.
+
 ### Exceptions (unchanged)
 
 The user's earlier exceptions stand: Dev Mode (no seat), a real view-only file (none shared), and two windows of one file (Figma desktop focuses the existing window). Unit tests cover all three.
