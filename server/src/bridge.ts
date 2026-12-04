@@ -534,7 +534,7 @@ export class Bridge {
       const heldSince = hold?.since ?? now;
       const deadline = heldSince + REKEY_HOLD_MS;
       const rehold = hold !== undefined;
-      // The deadline's one decision point (settleAtDeadline lands here): resumed at or after
+      // The deadline's one decision point (the hold's `settle` lands here): resumed at or after
       // the deadline, with another session's socket alive on the key at that deadline (decision
       // "rekey" says so), the newcomer is a second copy. Decide at once: any wait, even a
       // zero-delay one, leaves a gap in which that socket could close and hand the durable key
