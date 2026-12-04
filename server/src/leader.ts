@@ -18,12 +18,23 @@ import type { RelayStatus } from "./dashboard-http.js";
 import { validateRpc } from "./schema.js";
 import { executeSaveScreenshots, sameFileSender } from "./tools.js";
 import type { ExportFormat } from "./tools.js";
-import { BLANK_FILE_KEY, fileOfError, isBlankFileKey, LOOPBACK_HOST } from "./types.js";
+import {
+  BLANK_FILE_KEY,
+  fileOfError,
+  isBlankFileKey,
+  LOOPBACK_HOST,
+  PINNED_RPC_PATH,
+} from "./types.js";
 import type { RPCRequest, RPCResponse } from "./types.js";
 import { VERSION } from "./version.js";
 
 /** How often the leader rechecks its follower count for the plugin panel. */
 const FOLLOWER_RECHECK_MS = 5_000;
+
+/** A follower's pinned plugin session: untrusted, so anything but a plain token is dropped. */
+function rpcSession(value: unknown): string | undefined {
+  return typeof value === "string" && /^[\w.:+-]{1,64}$/.test(value) ? value : undefined;
+}
 
 /**
  * Leader owns the WebSocket bridge to Figma and exposes HTTP endpoints for followers.
@@ -31,6 +42,7 @@ const FOLLOWER_RECHECK_MS = 5_000;
  *   /ws   — WebSocket upgrade for the Figma plugin
  *   /ping — Health check
  *   /rpc  — JSON RPC for follower tool calls
+ *   /rpc/pinned — the same, for a call pinned to a plugin session (exact + session only)
  *   /            — read-only status page (server/dashboard/)
  *   /api/status  — the JSON the page renders
  */
@@ -74,7 +86,8 @@ export class Leader {
           return;
         }
 
-        if (req.url === "/rpc" && req.method === "POST") {
+        const rpcRoute = req.url === "/rpc" || req.url === PINNED_RPC_PATH;
+        if (rpcRoute && req.method === "POST") {
           // Only another relay process on this machine may call /rpc. A browser
           // cannot forge either of these: it always attaches Origin to a
           // cross-site POST, and a request that sets application/well-known
@@ -94,7 +107,7 @@ export class Leader {
             });
             return;
           }
-          this.handleRPC(req, res);
+          this.handleRPC(req, res, req.url === PINNED_RPC_PATH);
           return;
         }
 
@@ -158,8 +171,13 @@ export class Leader {
     this.bridge.setFollowerCount(this.followers.active().length);
   }
 
-  /** Validate a follower RPC, attribute its origin and forward its call or return a protocol error. */
-  private handleRPC(req: http.IncomingMessage, res: http.ServerResponse): void {
+  /**
+   * Validate a follower RPC, attribute its origin and forward its call or return a protocol error.
+   * @param pinned - Came on `PINNED_RPC_PATH`: it must be exact and carry a session, which the
+   * bridge then enforces. (A leader without that route answers 404, so the follower never falls
+   * back to `/rpc`, where an older leader would ignore the session.)
+   */
+  private handleRPC(req: http.IncomingMessage, res: http.ServerResponse, pinned = false): void {
     const instance = readInstance(req.headers[INSTANCE_HEADER]);
     this.followers.touch(instance, true);
     this.publishFollowerCount();
@@ -172,14 +190,29 @@ export class Leader {
       try {
         const rpcReq: RPCRequest = JSON.parse(body);
 
+        // A listing targets no plugin session, so the pinned route has nothing to hold it to.
+        if (pinned && rpcReq.tool === "list_files") {
+          this.sendJSON(res, 400, {
+            error: `list_files names no plugin session, so it is not sent on ${PINNED_RPC_PATH}. Ask for it on /rpc.`,
+          });
+          return;
+        }
+
         // Handle list_files as a special RPC (not forwarded to plugin)
         if (rpcReq.tool === "list_files") {
           this.sendJSON(res, 200, {
-            data: this.bridge.listConnectedFiles(),
+            data: this.bridge.listConnectedFiles(rpcReq.sessions === true),
             serverVersion: VERSION,
             // Beside `data`, so the file list keeps its shape: what a follower's Code Connect
             // filter needs to tell a closed session from an unknown key.
             departedKeys: this.bridge.departedKeys(),
+          });
+          return;
+        }
+
+        if (pinned && (rpcReq.exact !== true || rpcSession(rpcReq.session) === undefined)) {
+          this.sendJSON(res, 400, {
+            error: `${PINNED_RPC_PATH} is for a request pinned to a plugin session: it needs exact: true and a session.`,
           });
           return;
         }
@@ -204,8 +237,8 @@ export class Leader {
         // Display-only and untrusted: a bad value is dropped, never a reason to refuse the call.
         const agent = cleanAgentName(rpcReq.agent);
 
-        // Currently the only tool that is not forwarded to the plugin is save_screenshots
-        // If more are added we need to refactor to a better abstraction.
+        // save_screenshots is the only tool the leader runs itself instead of forwarding it.
+        // Server-only tools such as process_image were refused by validateRpc above.
         if (rpcReq.tool === "save_screenshots") {
           const params = validatedParams ?? {};
           // Every export after the first goes to the file that answered it (sameFileSender).
@@ -223,7 +256,10 @@ export class Leader {
             fileKey,
             // The exports are written to disk, so a supplied key is exact from the first export
             // (as in the MCP tool), and so is an exact RPC; with neither, the only file is used.
-            rpcReq.exact === true || fileKey !== undefined
+            rpcReq.exact === true || fileKey !== undefined,
+            // On /rpc/pinned the call's session holds from the first export, never a
+            // replacement session that took the key since.
+            pinned ? rpcSession(rpcReq.session) : undefined
           );
           const result = await executeSaveScreenshots(
             sender,
@@ -233,7 +269,16 @@ export class Leader {
             params.clip as boolean | undefined
           );
           const notice = sender.notice;
-          this.sendJSON(res, 200, { data: result, ...(notice ? { notice } : {}) });
+          this.sendJSON(res, 200, {
+            data: result,
+            ...(notice ? { notice } : {}),
+            // A pinned batch answers for the key and session it was held to, which the follower
+            // checks; every export was sent and checked against them.
+            ...(pinned && fileKey !== undefined
+              ? // The canonical key, as the bridge routed every export: trimmed.
+                { fileKey: fileKey.trim(), session: rpcSession(rpcReq.session) }
+              : {}),
+          });
           return;
         }
 
@@ -245,20 +290,27 @@ export class Leader {
           agent,
           origin,
           // Read beside the params, never inside them, so the plugin never sees it.
-          { exact: rpcReq.exact === true }
+          {
+            exact: rpcReq.exact === true,
+            ...(rpcSession(rpcReq.session) === undefined
+              ? {}
+              : { session: rpcSession(rpcReq.session) }),
+          }
         );
 
         // The answering file rides on errors too, so a follower's tool can stay on that file.
         const file = {
           ...(resp.fileKey ? { fileKey: resp.fileKey } : {}),
           ...(resp.fileName !== undefined ? { fileName: resp.fileName } : {}),
+          ...(resp.session !== undefined ? { session: resp.session } : {}),
           ...(resp.matchedBy ? { matchedBy: resp.matchedBy } : {}),
         };
         this.sendJSON(
           res,
           200,
           resp.error
-            ? { error: resp.error, ...file }
+            ? // The plugin's code tells a follower a dispatcher refusal from a tool error.
+              { error: resp.error, ...(resp.code ? { code: resp.code } : {}), ...file }
             : {
                 data: resp.data,
                 ...(resp.notice ? { notice: resp.notice } : {}),

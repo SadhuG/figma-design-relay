@@ -31,8 +31,8 @@ From the [spec](../../specs/2026-11-02-relay-reliability-requirements.md):
 ## Dependencies
 
 1c on the branch: the server's `imageRunner` and its `tiles` operation
-(`server/src/image-runner.ts`, `server/src/image-codecs.ts`). Release 1 is below it on the branch
-stack.
+(`server/src/image-runner.ts`), `readImageSize` and `MAX_SOURCE_PIXELS` (40 million,
+`server/src/image-source.ts`). Release 1 is below it on the branch stack.
 
 ## Implementation notes
 
@@ -41,6 +41,13 @@ stack.
   `server/src/tools.ts`. Tile cutting uses 1c's `imageRunner`.
 - The plugin decides scale and tiles because only it knows the node's size before exporting. It
   exports a tall frame once, and the server cuts the tiles. Figma can't export part of a node.
+- **Memory limit for tiles.** 1c's runner decodes the whole export in one helper step, and its
+  measured limit is 40 million pixels (2.3 GB at the worst step). So a tiled export stays within
+  40 million pixels: the plugin lowers the scale to fit, and refuses a frame that would need less
+  than half size. At 2,000 px wide that is up to 20,000 px of page, ten tiles.
+- **Time.** The `tiles` operation is one decode step and one encode step for all tiles, plus two
+  steps for each tile still over 1.5 MB. Every step forks a helper (about 1–1.5 s each), and the
+  whole call shares the runner's 150 s limit, including any wait behind another image call.
 - The server's saved-file fallback reuses `save_screenshots`' writer and `isInsideWorkspace`.
 
 ## Tasks
@@ -49,11 +56,14 @@ stack.
 
 - [ ] **Step 1: Continue in 1c's worktree.** Release 2's branch `feat/relay-daily-friction` and
       its dev slot `daily-friction` were set up in 1c Task 0; work there.
-- [ ] **Step 2: Find the image size agents accept (spec open question 3).** Through the Dev
-      relay, return a 2,000 px and a 3,000 px PNG image block to Claude Code and to Codex. Record
-      which display in `live-check.md`.
-  - Expected: 2,000 px displays in both. If it does not, lower `DEFAULT_BUDGET.maxSidePx` in
-    Task 1 to the largest size that did.
+- [ ] **Step 2: Find the image size agents accept (spec open question 3).** This needs real
+      Figma, so it runs as the first case of release 2's live check (2b's last task): return a
+      2,000 px and a 3,000 px PNG image block to Claude Code and to Codex, and record which
+      display.
+  - Expected: 2,000 px displays in both. If it does not, lower both budgets to the largest size
+    that did: the plugin's `DEFAULT_BUDGET.maxSidePx` (`plugin/src/main/screenshot-budget.ts`)
+    and the server's `IMAGE_SIDE_BUDGET` (`server/src/screenshot-result.ts`), which must agree.
+    Then re-run Task 1's tests.
 
 ### Task 1: Screenshot budget [R-VIS-01]
 
@@ -68,15 +78,31 @@ stack.
   `export interface TileRect { x: number; y: number; width: number; height: number }` (export
   pixels; the same shape as the server's `CropRect`), `export function fitScale(width: number, height: number, requested: number, budget: ImageBudget): number`
   and `export function planTiles(width: number, height: number, requested: number, budget: ImageBudget): { scale: number; tiles: TileRect[] }`.
-- Rule: when `height > 3 * width`, scale = `min(requested, maxSidePx / width)` and tiles are
-  full-width bands `maxSidePx` pixels tall, the last one shorter. Otherwise one tile at
-  `fitScale` = `min(requested, maxSidePx / max(width, height))`.
+- Produces: `export const MAX_TILED_PIXELS = 40_000_000` (the server's `MAX_SOURCE_PIXELS`) and
+  `export const MIN_TILED_SCALE = 0.5`.
+- Rule (tiled exports never go above scale 1, R9):
+  - When `height > 3 * width`, scale =
+    `min(requested, 1, maxSidePx / width, sqrt(MAX_TILED_PIXELS / (width * height)))` and tiles are
+    full-width bands `maxSidePx` pixels tall, the last one shorter.
+  - Otherwise, when `maxSidePx / max(width, height) < 0.5` (a single image would drop under half
+    size, R10), scale = `min(requested, 0.5, sqrt(MAX_TILED_PIXELS / (width * height)))` and tiles
+    are a row-major grid of cells at most `maxSidePx` on each side.
+  - In both, if the 40 MP cap alone forces the scale below `MIN_TILED_SCALE`, `planTiles` throws
+    `This frame is <w>×<h>. Even at half size it is over 40 million pixels, too large to cut into tiles. Screenshot a child frame or section instead.`
+    (the plugin names the node instead of "This frame").
+  - Otherwise one tile at `fitScale` = `min(requested, maxSidePx / max(width, height))`.
+  - The per-call budget on the server counts raw image bytes (6,000,000), like the per-image one.
 
 - [ ] **Step 1: Write the failing tests:**
   - `small frame keeps the requested scale` (400×300 at 2 → 2).
   - `1440×900 at 2 drops to 2000/1440`.
-  - `1440×9000 at 2 tiles into ceil(9000 * s / 2000) bands covering every pixel once`.
+  - `1440×9000 at 2 tiles at scale 1 into five bands covering every pixel once`.
   - `tiles are in reading order` (each `y` greater than the last).
+  - `1440×30000 at 2 lowers the scale so the export stays within 40 million pixels`.
+  - `1440×120000 is refused with the child-frame step`.
+  - `20000×2000 board tiles as a grid at 0.5`.
+  - `grid tiles cover every pixel once in reading order`.
+  - `a 1440×900 frame stays one image`.
 - [ ] **Step 2: Run them and see them fail.**
   - Run: `cd plugin && bun test src/main/screenshot-budget.test.ts`
   - Expected: FAIL, module not found.
@@ -143,10 +169,17 @@ stack.
   `export const IMAGE_BYTES_BUDGET = 1_500_000` (matches the plugin's `DEFAULT_BUDGET.maxBytes`) and
   `export async function screenshotResult(data: ScreenshotData, opts: { raw: boolean; dir: string; write: (path: string, bytes: Uint8Array) => Promise<void>; cutTiles: (png: Uint8Array, tiles: TileRect[]) => Promise<Array<{ bytes: Uint8Array; width: number; height: number }>> }): Promise<ToolResult>`.
   The handler passes `cutTiles` backed by `imageRunner`; tests pass a fake.
+- Before calling `cutTiles`, the handler reads the PNG header with `readImageSize` and refuses an
+  export over `MAX_SOURCE_PIXELS` without starting a helper (an older plugin, or a plan that
+  slipped past Task 1's check), with the same child-frame step.
+- A runner failure (time limit, helper stopped) returns the runner's message and the export's
+  size, never the uncut PNG: an uncut tall image is the reply that is too large.
 
 - [ ] **Step 1: Write the failing tests:**
   - `PNG becomes an image block plus a metadata line` (id, name, size, scale).
   - `a tiled export is cut in reading order and labelled "tile 2 of 5"`.
+  - `a tiled export over 40 million pixels is refused before cutTiles runs`.
+  - `a cutTiles failure returns its message, not the uncut image`.
   - `raw: true sends a tiled export uncut`.
   - `SVG stays text`.
   - `raw: true returns today's JSON text` (byte-equal to the current output).

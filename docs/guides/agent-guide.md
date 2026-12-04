@@ -6,8 +6,8 @@ workarounds. Per-tool contracts live in the other guides, linked where they appl
 
 Every tip carries a mark:
 
-- **fixed in v0.12.0**: the relay now does the right thing or says what to do. The tip explains
-  the behaviour so you can rely on it.
+- **fixed in vX.Y.Z**: the relay now does the right thing or says what to do, from that version on.
+  The tip explains the behaviour so you can rely on it.
 - **still needed**: the relay does not cover this yet. The tip gives today's workaround. Each
   release that changes a tip updates its mark.
 
@@ -16,23 +16,55 @@ Every tip carries a mark:
 - **Call `list_files` first.** It shows each open file, its editor type (design, FigJam, Slides)
   and the relay's version and each file's plugin version, with a warning when they differ.
   _fixed in v0.12.0_
-- **File keys are not stable.** An unsaved file is known by a random `unsaved-…` key that changes
-  when the plugin reconnects, and a key copied from a figma.com link does not match it. Call
-  `list_files` again whenever a key stops working. _still needed_ for keys surviving a restart.
-  _fixed in v0.12.0_ for the common slip, **for reads only**: an unknown `fileKey` is routed to
-  the only open file, or to the one whose name matches, and the reply carries a notice saying so.
-  The key of a file that disconnected in the last hour reads from the one file with the same name
-  and editor that opened since, assumed to be the same file relaunched, and the notice says so.
-  Anything that changes the file or the editor (an edit, `run_script`, `set_selection`,
-  `scroll_and_zoom_into_view`, `add_code_connect_map`) is never sent on a guess: pass a `fileKey`
-  that `list_files` shows right now, or leave `fileKey` out when one file is open. A wrong key is
-  refused with the connected files listed. A call never mixes one file's answers with another's.
+- **File keys last across restarts, with limits.** The plugin saves a `relay-…` id inside the
+  document, so the key survives a plugin or Figma restart, and a key copied from a figma.com link
+  does not match it. A view-only file, or a second window or duplicate of a file that is already
+  open, gets a session-only key (the open file's key plus `-w…`); `list_files` marks it and says
+  which. The second window never writes the document, and a key that is session-only stops
+  working when its plugin closes. The plugin also stores the file's name beside the id: Figma
+  copies that data into a duplicate, so a file whose name no longer matches the stored one is
+  treated as a possible copy and gets a new key, even when the original is closed. The trade-off:
+  **renaming a file gives it a new key once**, at the next plugin launch, and a key saved before
+  the rename stops working. **One case cannot be caught:** Figma gives plugins no file id that
+  survives a copy (`figma.fileKey` is only for private plugins), so a copy renamed to exactly
+  the original's name and opened while the original is closed takes the original's key. Before
+  editing by a key you saved a long time ago, confirm the file: check its name in `list_files`
+  and read a node you expect to find. _still needed_ (a platform limit). The plugin's first save
+  of a file's id is its own undo step, so pressing Ctrl+Z right after the very first launch in a file erases it: the file gets a new key
+  at the next launch, and the old key is then refused with the connected files listed. Nothing
+  else is affected. Call `list_files` again whenever a key stops working. _fixed in this release_
+  for keys surviving a restart.
+- **A wrong key is routed only when that is safe.** _fixed in v0.12.0_ for the common slip,
+  **for reads only**: an unknown `fileKey`, a file name, or a figma.com key goes to the only open
+  file, or to the one whose name matches, and the reply carries a notice saying so. Anything that
+  changes the file or the editor (an edit, `run_script`, `set_selection`,
+  `scroll_and_zoom_into_view`, `add_code_connect_map`) is never sent on a guess, not even to the
+  only open file: pass a `fileKey` that `list_files` shows right now, or leave `fileKey` out when
+  one file is open. An empty `fileKey` (`""` or spaces) is refused, never read as left out. A
+  wrong key is refused with the connected files listed. Two kinds of key are
+  never guessed at, even for a read. A `relay-…` key the relay has never seen, or a second
+  window's `-w…` key it has never seen (say after a relay restart), names a document or window
+  that is not open, so the call is refused and lists the connected files. The key of a file that
+  disconnected in the last
+  hour is answered only by that same key coming back: a document's own `relay-…` key, or a
+  second window's `-w…` key, never stands in for the other, because a `-w…` key may belong to a
+  copy of the file rather than another window of it; such a key is never rerouted, not even for
+  a read. Any other key (a view-only file's session key, or an older plugin's `unsaved-…` key) is
+  treated more loosely: a read may go to the one file with the same name and editor that opened
+  since, assumed to be the same file relaunched, and the notice says so. A document's own `relay-…` key comes back unchanged when you relaunch the plugin, so it just
+  works again. Otherwise the call is refused, names the file to relaunch the plugin in and lists
+  the connected files. Only a call's first request is ever routed this way: a tool that asks
+  several times (assets and a screenshot after a tree, a batch of screenshots, a multi-file
+  search) sends the rest only to the file, and the plugin session in it, that answered first. It
+  does not send them if that file closed, a copy took its key, the first request never reached
+  a file, or an older relay did not say which file and session answered; the reply says why. A
+  call never mixes one file's answers with another's. _fixed in this release_ for the `relay-…`
+  rules.
 - **Use whichever Figma server is connected this session.** The upstream bridge and this relay
-  expose most of the same tool names, but not all of them: the relay adds tools the upstream
-  server lacks (for example `create_svg`, `import_html_layers` and `search_design_system`
-  across several files), and some tools differ in detail. Check the tool list before you rely
-  on one. _still needed_ (a fact about
-  setup, not a bug)
+  expose most of the same tool names, but not all of them: the relay adds tools and options the
+  upstream server lacks (for example `process_image`, which runs on the server without Figma, and
+  `search_design_system` across several files), and some tools differ in detail. Check the tool
+  list before you rely on one. _still needed_ (a fact about setup, not a bug)
 - **Write tools do not run in Dev Mode.** See the capability notes in [`layout.md`](layout.md)
   and [`slides.md`](slides.md) for each editor. _still needed_
 
@@ -49,8 +81,8 @@ Every tip carries a mark:
   the ids of everything you create, and clean up by id. See [`run-script.md`](run-script.md).
   _fixed in v0.12.0_ (documented; no rollback exists in Figma)
 - **Style setters must be async.** Under dynamic-page access the sync setters throw. Use
-  `setFillStyleIdAsync` and the other `…Async` variants. _fixed in v0.12.0_ (the error now ends with a
-  "Next step:" hint)
+  `setFillStyleIdAsync` and the other `…Async` variants. _fixed in v0.12.0_ (the error now ends
+  with a "Next step:" hint)
 - **"object is not extensible"** means that property does not exist on that node type. For
   example, text nodes have no `paddingTop`: put the text in an auto-layout frame and pad the
   frame. _fixed in v0.12.0_ (the error says so)
@@ -72,8 +104,8 @@ Every tip carries a mark:
 - **Load each font once, up front.** Collect every family and style the script uses, dedupe, and
   load them with one `Promise.all` before any edit. Never load per segment or per node: a font
   that is already loaded can still cost a long wait on each `await`, and a text-heavy script
-  times out. _fixed in v0.12.0_ (guidance). A `fonts` option on `run_script` that preloads for
-  you is planned. _still needed_
+  times out. _fixed in v0.12.0_ (guidance). Or pass `fonts` to `run_script` and the plugin
+  loads them for you before the script runs. _fixed in v0.13.0_
 - **An unloaded font** produces an error that now says to load it first. _fixed in v0.12.0_
 - **Match weights explicitly.** If you build text from a source that records weights, set the
   style (for example Medium or Semi Bold) per text node rather than trusting a default.
@@ -93,9 +125,22 @@ Every tip carries a mark:
   imported photos in that library frame and reuse them rather than importing the same photo
   again. A per-file cache and a fill-an-existing-node option are planned. _still needed_
 - **Resize large photos before upload.** An "Image is too large" error means over about
-  4096 px on a side; the error now says to resize the image to 4096 px or less on its longest
-  side and call `create_image` again. Downscaling inside the relay is planned, so resize
-  locally for now. _fixed in v0.12.0_ for the message; _still needed_ for auto-resize
+  4096 px on a side; the error says to resize and call `create_image` again (_fixed in v0.12.0_,
+  for the message). Call `process_image` with `maxSidePx: 4096` and `output.path`, then pass that
+  saved path to `create_image`. _fixed in v0.13.0_. It runs on the relay server, so it works with
+  Figma closed or no file open, and it never touches a document. It reads PNG, JPEG and WebP; a GIF
+  can only be measured (`info: true`), and AVIF, HEIC, TIFF and PSD are not read. The source is a
+  working-directory path or base64 (up to 64 MB), or a URL (up to 32 MB; downloads ask for PNG,
+  JPEG, WebP or GIF first, so most image hosts won't send AVIF); at most 32,767 px on a side and
+  40 million pixels. Results are capped at 16,384 px on a side and 40 million pixels. An inline
+  result over 5 MB once base64-encoded (or over 8,000 px on a side) is refused, so pass
+  `output.path`: it writes inside the working directory and never overwrites. A URL that points
+  at a private or internal address is refused, and the fix is a public image URL.
+  `maxSidePx`, `width` and `height` are upper bounds: the image fits inside every size given,
+  keeps its proportions and is never enlarged; `crop` runs first, in source pixels. A 40 MP
+  resize takes roughly 15 to 25 s and a step can use up to about 2.3 GB of memory, and each agent
+  session runs its own helpers, so avoid several huge resizes at once.
+  Resizing inside `create_image` itself is planned. _still needed_ for auto-resize.
 - **"Unable to establish connection to Figma"** during an upload is transient. The relay now
   retries it. If it still fails, call once more rather than changing the input. _fixed in v0.12.0_
 - **Keep image fills on rectangles,** not on frames, so the artwork can be swapped without
@@ -104,21 +149,68 @@ Every tip carries a mark:
   Get legibility from layout (text beside or under the image, solid chips). Design preference,
   not a relay fact, kept here because it shapes how images are placed. _still needed_
 
+## Reading large files
+
+- **Ask only for the keys you need.** `get_document`, `get_node`, `get_selection`,
+  `get_layout_tree`, `get_variable_defs` and `get_styles` take up to 30 key names, such as
+  `fields: ["id","name","type"]`. Each object keeps only those keys, at every depth, plus
+  `children`; list `type` and `color` too or fills come back `{}`. List wrapper keys:
+  `nodes` (`get_layout_tree`), `collections` and `variables` (`get_variable_defs`, whose values
+  are keyed by mode id: read without `fields` for them), `paints`, `text`, `effects`, `grids`
+  (`get_styles`). No match adds a block listing the top-level keys. On a real design page,
+  `["id","name","type"]` cut a `get_document` reply from 7,810 to 575 characters. This replaces
+  piping replies through `jq`. _fixed in v0.13.0_
+
+- **A long read in a background tab no longer stalls**, but its progress bar stops moving when
+  Figma throttles that tab: the read finishes at full speed without further progress updates.
+  `check_layout` never pauses, so it is not slowed. A long `get_document` read can still take
+  about 30 s longer on its first pause. _fixed in v0.13.0_
+
 ## Screenshots
 
-- **A large `get_screenshot` floods the reply.** A big frame at scale 1.5 or more can return
-  millions of characters of base64 inside JSON, which the client truncates or saves to a file.
-  Real image blocks, automatic downscaling and tiling are planned. _still needed_
-- **Today: use `save_screenshots`.** It writes the PNGs to files inside the working directory;
-  read only the file you need. _fixed in v0.12.0_ (the instructions say so)
+- **`get_screenshot` returns images that fit.** PNG and JPG come back as image blocks of about
+  2,000 px and 1.5 MB each, with a text line giving the size and scale. Tiling applies to PNG
+  only: a tall PNG frame (over three times its width) comes back as full-width tiles, and a very
+  wide board as a grid of tiles, labelled "tile 2 of 5" in reading order and made at scale 1 at
+  most. **A tall JPG comes back as one image, fitted to 2,000 px on its long side**, so ask for
+  PNG when you need to read the detail. Up to 5 images or 6 MB fit in one reply; past that the
+  images are saved as files with one preview. A frame that would be over 40 million pixels, or
+  over 32,767 px on a side (the most Figma decodes), even at half scale is **refused before
+  anything is exported or saved**: screenshot a child frame
+  or section instead. An image that still comes out over 1.5 MB or 2,000 px (the export's one
+  retry overshot, or an older plugin sent it) is never inlined: it is saved as a file, and the
+  reply carries a preview. The preview is the first image, shrunk to fit if needed; if the first
+  cannot be shrunk, it is the first later image that already fits, at its own size (the reply
+  names it); and if none fits, no preview is attached and the reply says so. _fixed in v0.13.0_
+- **Confirm edits with `check_layout`, then take a screenshot.** `check_layout` reads the layout
+  directly and reports clipped or overflowing text, overlaps, missing fonts and hard-coded
+  colours, which is faster than judging a picture. Checking one selected frame still counts the
+  clipping frames above it. A hard-coded colour comes with a style or variable to use only when
+  the layer's fill is a single opaque, unblended, unbound solid paint and that style or variable
+  is exactly the same colour for that layer. Any other fill (several paints, transparency, a
+  blend mode) names none, at most noting that a similar one exists, so check before swapping.
+  Screenshot only for how it looks. _fixed in v0.13.0_
+- **Use `save_screenshots` for files.** It keeps full resolution and writes PNGs inside the
+  working directory; read only the file you need. Pass `raw: true` to `get_screenshot` only for
+  the old base64 JSON. _fixed in v0.12.0_
 - **If you already have the JSON dump,** decode it instead of re-requesting. Parse the saved
   JSON, take `exports[0].base64`, decode to bytes and write a PNG (PowerShell:
   `ConvertFrom-Json`, then `[Convert]::FromBase64String`, then `[IO.File]::WriteAllBytes`). Delete
   the file afterwards. _still needed_
-- **Long frames:** screenshot a shorter frame instead. Clone the tall frame into clipped
-  temporary frames about 2,200 px high, screenshot each, and delete the clones. _still needed_
-- **Contact sheets and resizing** are quicker with ImageMagick (`magick`) than with PowerShell
-  detours; install status is tracked on the machine, not in the relay. _still needed_
+- **Long frames:** no cloning needed. `get_screenshot` tiles them itself, in PNG only (a JPG
+  comes back as one fitted image). A very tall frame is scaled down so its export stays within
+  32,767 px. Screenshot a child frame or section when the frame would be over 40 million pixels
+  or 32,767 px on a side even at half scale: that call is refused. _fixed in v0.13.0_
+- **Resizing, cropping and converting** an image no longer needs ImageMagick: use
+  `process_image` (`maxSidePx`, `crop`, `format`, or `info: true` to just measure). See the
+  resize tip under Images for its limits. A PNG kept as PNG keeps its colour profile (Display
+  P3, say); converting to JPEG or WebP drops it, so stay in PNG when colour accuracy matters.
+  A greyscale PNG's grey profile is dropped too, since the output is always colour. Send large
+  images one or two at a time: past three images in flight (screenshots count too), the relay
+  answers "busy", so retry once the others finish. Measuring (`info: true`) a file is cheap: it
+  reads only the header. _fixed in v0.13.0_. **Contact sheets** (combining
+  images into one) are not a relay feature; use ImageMagick (`magick`) or a script. Install
+  status is tracked on the machine, not in the relay. _still needed_
 
 ## Importing HTML (`import_html_layers`)
 

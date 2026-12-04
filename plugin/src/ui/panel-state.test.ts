@@ -6,6 +6,8 @@ import {
   chipState,
   formatSelection,
   buildLabel,
+  isRelayLive,
+  LIVE_FALLBACK_MS,
   relayAddress,
   relaySocketUrl,
   relayPort,
@@ -184,7 +186,112 @@ describe("buildLabel", () => {
     expect(buildLabel("quick-wins", "1996")).toBe("dev:quick-wins:1996"));
 });
 
+// A leader can accept a socket and hold it unlisted (a duplicate key's newcomer, up to 2 s):
+// the panel is Live once the leader has filed it, which its first relay-status frame says.
+describe("isRelayLive", () => {
+  test("an open socket is not Live until the leader's first relay-status", () => {
+    expect(isRelayLive({ open: true, statusSeen: false, openForMs: 0 })).toBe(false);
+    expect(isRelayLive({ open: true, statusSeen: false, openForMs: 2500 })).toBe(false);
+    expect(isRelayLive({ open: true, statusSeen: true, openForMs: 10 })).toBe(true);
+  });
+
+  test("a leader that never sends relay-status counts as Live once the hold could be over", () => {
+    expect(isRelayLive({ open: true, statusSeen: false, openForMs: LIVE_FALLBACK_MS })).toBe(true);
+    expect(LIVE_FALLBACK_MS).toBeGreaterThan(2000);
+  });
+
+  // A current leader says when it holds the socket, and a hold can outlast the fallback (the
+  // incumbent reconnecting mid-hold starts a second one): then only relay-status makes it Live.
+  test("after relay-pending, only relay-status makes the panel Live", () => {
+    const held = { open: true, pendingSeen: true, openForMs: 10_000 };
+    expect(isRelayLive({ ...held, statusSeen: false })).toBe(false);
+    expect(isRelayLive({ ...held, statusSeen: true })).toBe(true);
+  });
+
+  test("with no pending frame (an older leader), the fallback still applies", () => {
+    expect(
+      isRelayLive({
+        open: true,
+        pendingSeen: false,
+        statusSeen: false,
+        openForMs: LIVE_FALLBACK_MS,
+      })
+    ).toBe(true);
+  });
+
+  test("a closed socket is never Live", () => {
+    expect(isRelayLive({ open: false, statusSeen: true, openForMs: 10_000 })).toBe(false);
+  });
+});
+
 describe("relaySocketUrl", () => {
+  test("carries the session id and whether the key is durable", () => {
+    const base = { fileKey: "k", fileName: "F", pluginVersion: "", build: "stable" };
+    const url = new URL(relaySocketUrl("ws://x/ws", { ...base, session: "s1", durable: false }));
+    expect(url.searchParams.get("session")).toBe("s1");
+    expect(url.searchParams.get("durable")).toBe("0");
+    const kept = new URL(relaySocketUrl("ws://x/ws", { ...base, session: "s1", durable: true }));
+    expect(kept.searchParams.get("durable")).toBe("1");
+    expect(kept.searchParams.has("keyReason")).toBe(false);
+    const dup = new URL(
+      relaySocketUrl("ws://x/ws", { ...base, durable: false, keyReason: "duplicate" })
+    );
+    expect(dup.searchParams.get("keyReason")).toBe("duplicate");
+    expect(new URL(relaySocketUrl("ws://x/ws", base)).searchParams.has("session")).toBe(false);
+  });
+
+  // A 0.12 leader routes by fileKey alone and cannot tell two copies holding one stored key
+  // apart, so a relay- key goes in relayKey, which only a current leader reads; fileKey is a
+  // session key, as 0.12 plugins sent.
+  test("a relay- key rides in relayKey; a leader reading only fileKey gets a session key", () => {
+    const session = "relay-mabc1234-k9x2p7q1";
+    for (const [fileKey, durable] of [
+      ["relay-lz0a1b2c-abcd1234", true],
+      ["relay-lz0a1b2c-abcd1234-wq7r2", false],
+    ] as const) {
+      const url = new URL(
+        relaySocketUrl("ws://x/ws", {
+          fileKey,
+          fileName: "F",
+          pluginVersion: "",
+          build: "stable",
+          session,
+          durable,
+        })
+      );
+      expect(url.searchParams.get("relayKey")).toBe(fileKey);
+      // What an older leader reads: a session key, never the stored one.
+      expect(url.searchParams.get("fileKey")).toBe("unsaved-mabc1234-k9x2p7q1");
+      expect(url.toString()).not.toContain("fileKey=relay-");
+    }
+  });
+
+  test("a relay- key with no session still never goes in fileKey", () => {
+    const url = new URL(
+      relaySocketUrl("ws://x/ws", {
+        fileKey: "relay-lz0a1b2c-abcd1234",
+        fileName: "F",
+        pluginVersion: "",
+        build: "stable",
+      })
+    );
+    expect(url.searchParams.get("fileKey")).toMatch(/^unsaved-[0-9a-z]{8,9}-[0-9a-z]{1,8}$/);
+    expect(url.searchParams.get("relayKey")).toBe("relay-lz0a1b2c-abcd1234");
+  });
+
+  test("a Figma file key is sent as it is, with no relayKey", () => {
+    const url = new URL(
+      relaySocketUrl("ws://x/ws", {
+        fileKey: "AbC123",
+        fileName: "F",
+        pluginVersion: "",
+        build: "stable",
+      })
+    );
+    expect(url.searchParams.get("fileKey")).toBe("AbC123");
+    expect(url.searchParams.has("relayKey")).toBe(false);
+  });
+
   test("carries file identity, editor, version and build", () => {
     const url = new URL(
       relaySocketUrl("ws://localhost:1996/ws", {

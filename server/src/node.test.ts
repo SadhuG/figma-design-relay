@@ -4,7 +4,28 @@ import { REQUEST_TIMEOUT_MS, timeoutMessage } from "./bridge.js";
 import { Leader } from "./leader.js";
 import { Node } from "./node.js";
 import { registerTools } from "./tools.js";
+import { RUN_SCRIPT_FONTS } from "./types.js";
 import { VERSION } from "./version.js";
+
+/**
+ * Waits for the plugin socket to open. If it never does, stops the socket and everything given
+ * before rethrowing, so a failed handshake leaves no leader holding a port.
+ */
+async function openOrStop(
+  socket: WebSocket,
+  ...running: Array<{ stop(): unknown } | undefined>
+): Promise<void> {
+  try {
+    await new Promise<void>((resolve, reject) => {
+      socket.once("open", resolve);
+      socket.once("error", reject);
+    });
+  } catch (error) {
+    socket.terminate();
+    for (const item of running) item?.stop();
+    throw error;
+  }
+}
 
 test("failed leader attempts release their heartbeat intervals", async () => {
   const leader = new Leader(0);
@@ -42,10 +63,7 @@ test("follower sees the same timeout message", async () => {
   await leader.start();
   const port = leader.address()!.port;
   const plugin = new WebSocket(`ws://127.0.0.1:${port}/ws?fileKey=silent`);
-  await new Promise<void>((resolve, reject) => {
-    plugin.once("open", resolve);
-    plugin.once("error", reject);
-  });
+  await openOrStop(plugin, leader);
   const received = new Promise<{ requestId: string }>((resolve) =>
     plugin.once("message", (data) => resolve(JSON.parse(data.toString())))
   );
@@ -86,10 +104,7 @@ test("notice survives the follower hop", async () => {
   await leader.start();
   const port = leader.address()!.port;
   const plugin = new WebSocket(`ws://127.0.0.1:${port}/ws?fileKey=real&fileName=Real%20File`);
-  await new Promise<void>((resolve, reject) => {
-    plugin.once("open", resolve);
-    plugin.once("error", reject);
-  });
+  await openOrStop(plugin, leader);
   plugin.once("message", (raw) => {
     const request = JSON.parse(raw.toString());
     plugin.send(JSON.stringify({ ...request, data: { shape: "unchanged" } }));
@@ -100,6 +115,28 @@ test("notice survives the follower hop", async () => {
     expect(resp.data).toEqual({ shape: "unchanged" });
     expect(resp.notice).toContain("Real File");
     expect(resp.notice).toContain("real");
+  } finally {
+    plugin.terminate();
+    leader.stop();
+  }
+});
+
+test("a follower is refused an unknown relay- key", async () => {
+  const leader = new Leader(0);
+  await leader.start();
+  const port = leader.address()!.port;
+  const plugin = new WebSocket(`ws://127.0.0.1:${port}/ws?fileKey=real&fileName=Real%20File`);
+  await openOrStop(plugin, leader);
+  try {
+    const node = new Node(port);
+    const err = await node
+      .sendWithParams("get_node", ["1:1"], undefined, "relay-zzz-1")
+      .catch((e: Error) => e);
+    expect(err).toBeInstanceOf(Error);
+    // A follower sends a reserved key exact, so even an older leader refuses it; the current
+    // one says so and lists what is open.
+    expect((err as Error).message).toContain("was not sent to another file");
+    expect((err as Error).message).toContain('"Real File" (fileKey: real)');
   } finally {
     plugin.terminate();
     leader.stop();
@@ -149,10 +186,7 @@ for (const role of ["leader", "follower"] as const) {
       await node.becomeLeader();
     }
     const plugin = new WebSocket(`ws://127.0.0.1:${port}/ws?fileKey=only&fileName=Only`);
-    await new Promise<void>((resolve, reject) => {
-      plugin.once("open", resolve);
-      plugin.once("error", reject);
-    });
+    await openOrStop(plugin, node, leader);
     let received = false;
     plugin.on("message", () => {
       received = true;
@@ -189,6 +223,73 @@ test("a real leader answers list_files with its own version", async () => {
     });
     expect((await response.json()).serverVersion).toBe(VERSION);
   } finally {
+    leader.stop();
+  }
+});
+
+test("a follower's list_files keeps durable and names a non-durable key", async () => {
+  const leader = new Leader(0);
+  await leader.start();
+  const socket = new WebSocket(
+    `ws://127.0.0.1:${leader.address()!.port}/ws?fileKey=k1&fileName=Brand&session=s1&durable=0`
+  );
+  try {
+    await new Promise<void>((resolve, reject) => {
+      socket.once("open", resolve);
+      socket.once("error", reject);
+    });
+    const handlers = new Map<string, (...args: any[]) => Promise<any>>();
+    registerTools(
+      { tool: (name: string, ...args: any[]) => handlers.set(name, args.at(-1)) } as any,
+      { listConnectedFiles: () => undefined } as any,
+      leader.address()!.port
+    );
+    const result = await handlers.get("list_files")!();
+    expect(JSON.parse(result.content[0].text)).toEqual([
+      { fileKey: "k1", fileName: "Brand", durable: false },
+    ]);
+    expect(result.content[1].text).toContain(
+      "Brand (k1): key lasts only this session (the file is read-only or its id could not be saved)."
+    );
+  } finally {
+    socket.terminate();
+    leader.stop();
+  }
+});
+
+test("fonts, fontsOptional, family and refresh survive the follower hop", async () => {
+  const leader = new Leader(0);
+  await leader.start();
+  const port = leader.address()!.port;
+  const plugin = new WebSocket(`ws://127.0.0.1:${port}/ws?fileKey=real&fileName=Real%20File`);
+  await openOrStop(plugin, leader);
+  const seen: any[] = [];
+  plugin.on("message", (raw) => {
+    const request = JSON.parse(raw.toString());
+    seen.push(request);
+    plugin.send(JSON.stringify({ ...request, data: { ok: true } }));
+  });
+  try {
+    const node = new Node(port); // never became leader, so it proxies over /rpc
+    const fonts = [{ family: "Inter", style: "Bold" }];
+    // A script that names fonts always travels as run_script_fonts, never as plain run_script.
+    await node.sendWithParams(
+      RUN_SCRIPT_FONTS,
+      undefined,
+      { code: "1", fonts, fontsOptional: true },
+      "real"
+    );
+    await node.sendWithParams("list_fonts", undefined, { family: "int", refresh: true }, "real");
+    await node.sendWithParams("check_layout", ["1:2"], { deep: true, maxFindings: 25 }, "real");
+    const script = seen.find((r) => r.type === RUN_SCRIPT_FONTS);
+    expect(script.params).toMatchObject({ code: "1", fonts, fontsOptional: true });
+    const listed = seen.find((r) => r.type === "list_fonts");
+    expect(listed.params).toMatchObject({ family: "int", refresh: true });
+    const checked = seen.find((r) => r.type === "check_layout");
+    expect(checked.nodeIds).toEqual(["1:2"]);
+    expect(checked.params).toMatchObject({ deep: true, maxFindings: 25 });
+  } finally {
+    plugin.terminate();
     leader.stop();
   }
 });

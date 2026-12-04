@@ -1,0 +1,260 @@
+/** Size budget for screenshots: how far to scale a node, and when to cut it into tiles. */
+
+export interface ImageBudget {
+  maxSidePx: number;
+  maxBytes: number;
+}
+
+export const DEFAULT_BUDGET: ImageBudget = {
+  maxSidePx: 2000,
+  maxBytes: 1_500_000,
+};
+
+/** A band of the export, in export pixels. Same shape as the server's `CropRect`. */
+export interface TileRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/** The server's `MAX_SOURCE_PIXELS`: the most export pixels it will cut into tiles. */
+export const MAX_TILED_PIXELS = 40_000_000;
+
+/**
+ * The server's `MAX_SOURCE_SIDE_PX`: the longest side it decodes to cut tiles, Figma's own
+ * 32,767 px decode limit. A tall band plan can be under 40 MP and still over it.
+ */
+export const MAX_TILED_SIDE_PX = 32_767;
+
+/** Below this scale a tiled export is refused rather than made blurry. */
+export const MIN_TILED_SCALE = 0.5;
+
+/** The largest scale at or below `requested` that keeps the longer side within the budget. */
+export function fitScale(
+  width: number,
+  height: number,
+  requested: number,
+  budget: ImageBudget
+): number {
+  return Math.min(requested, budget.maxSidePx / Math.max(width, height));
+}
+
+/** Tiled exports never go above this scale: agents read 1x fine, and 2x only multiplies the tiles. */
+export const MAX_TILED_SCALE = 1;
+
+/**
+ * The scale a tiled plan settles on, within both decode limits (40 million pixels and 32,767 px
+ * on a side), or a refusal when only those limits push it under the floor, naming the one that
+ * did.
+ */
+function tiledScale(
+  width: number,
+  height: number,
+  wanted: number,
+  capScale: number,
+  subject: string,
+  requested: number
+): number {
+  const sideScale = MAX_TILED_SIDE_PX / Math.max(width, height);
+  const limit = Math.min(capScale, sideScale);
+  let scale = Math.min(wanted, limit);
+  // Only the decode limits can force a refusal; a caller's own small scale is always honoured.
+  let capForced = limit < wanted;
+  const over = (s: number) =>
+    Math.round(width * s) * Math.round(height * s) > MAX_TILED_PIXELS ||
+    Math.max(Math.round(width * s), Math.round(height * s)) > MAX_TILED_SIDE_PX;
+  // Rounding the export size up can push it just over a limit; nudge the scale down.
+  while (over(scale)) {
+    scale *= 0.999;
+    capForced = true;
+  }
+  // Only the caller's ORIGINAL request opts in to sub-half output: `wanted` may already be under
+  // half because the band width lowered it, which is no reason to let the limits go lower still.
+  if (capForced && scale < MIN_TILED_SCALE && requested >= MIN_TILED_SCALE) {
+    // The cutoff and the reason use the same rounded-pixel test as the export: a fractional size
+    // whose export at the planned floor rounds inside both limits is planned there, not refused.
+    const floor = Math.min(wanted, MIN_TILED_SCALE);
+    if (!over(floor)) return floor;
+    const halfW = Math.round(width * MIN_TILED_SCALE);
+    const halfH = Math.round(height * MIN_TILED_SCALE);
+    // Name every limit the half-size export would still break.
+    const broken = [
+      ...(Math.max(halfW, halfH) > MAX_TILED_SIDE_PX
+        ? ["32,767 px on a side (the most Figma and the relay decode)"]
+        : []),
+      ...(halfW * halfH > MAX_TILED_PIXELS ? ["40 million pixels"] : []),
+    ];
+    throw new Error(
+      `${subject} is ${Math.round(width)}×${Math.round(height)}. Even at half size it is over ${broken.join(" and ")}, too large to cut into tiles. Screenshot a child frame or section instead.`
+    );
+  }
+  return scale;
+}
+
+/**
+ * Plan one tile (normal frames), full-width bands (frames taller than 3x their width), or a
+ * row-major grid (wide frames that would drop under half size as a single image).
+ * `subject` starts any refusal; callers pass the node's name and id.
+ */
+export function planTiles(
+  width: number,
+  height: number,
+  requested: number,
+  budget: ImageBudget,
+  subject = "This frame"
+): { scale: number; tiles: TileRect[]; kind: "single" | "bands" | "grid" } {
+  const capScale = Math.sqrt(MAX_TILED_PIXELS / (width * height));
+  if (height > 3 * width) {
+    const wanted = Math.min(requested, MAX_TILED_SCALE, budget.maxSidePx / width);
+    const scale = tiledScale(width, height, wanted, capScale, subject, requested);
+    const tiles = bandTiles(
+      Math.round(width * scale),
+      Math.round(height * scale),
+      budget.maxSidePx
+    );
+    return { scale, tiles, kind: "bands" };
+  }
+
+  if (budget.maxSidePx / Math.max(width, height) < MIN_TILED_SCALE) {
+    const wanted = Math.min(requested, MIN_TILED_SCALE);
+    const scale = tiledScale(width, height, wanted, capScale, subject, requested);
+    const tiles = gridTiles(
+      Math.round(width * scale),
+      Math.round(height * scale),
+      budget.maxSidePx
+    );
+    return { scale, tiles, kind: "grid" };
+  }
+
+  const scale = fitScale(width, height, requested, budget);
+  return {
+    scale,
+    tiles: [{ x: 0, y: 0, width: Math.round(width * scale), height: Math.round(height * scale) }],
+    kind: "single",
+  };
+}
+
+/** A tall export plus its base64 must stay under the relay socket's 100 MB message limit. */
+export const MAX_TILED_EXPORT_BYTES = 60_000_000;
+
+/** Export once at `scale`; if the bytes are over budget, export once more, smaller, and keep that. */
+export async function exportWithinBudget(
+  exportAt: (scale: number) => Promise<Uint8Array>,
+  scale: number,
+  budget: ImageBudget
+): Promise<{ bytes: Uint8Array; scaleUsed: number }> {
+  const first = await exportAt(scale);
+  if (first.length <= budget.maxBytes) return { bytes: first, scaleUsed: scale };
+  const reduced = scale * Math.sqrt(budget.maxBytes / first.length) * 0.9;
+  return { bytes: await exportAt(reduced), scaleUsed: reduced };
+}
+
+/** The pixel size a PNG declares in its IHDR header (bytes 16-23, big-endian), or null. */
+export function readPngSize(bytes: Uint8Array): { width: number; height: number } | null {
+  if (bytes.length < 24) return null;
+  const signature = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+  if (signature.some((value, i) => bytes[i] !== value)) return null;
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  return { width: view.getUint32(16), height: view.getUint32(20) };
+}
+
+/** Row-major cells at most `maxSidePx` on each side, the last column and row shorter. */
+export function gridTiles(width: number, height: number, maxSidePx: number): TileRect[] {
+  const tiles: TileRect[] = [];
+  for (let y = 0; y < height; y += maxSidePx) {
+    for (let x = 0; x < width; x += maxSidePx) {
+      tiles.push({
+        x,
+        y,
+        width: Math.min(maxSidePx, width - x),
+        height: Math.min(maxSidePx, height - y),
+      });
+    }
+  }
+  return tiles;
+}
+
+/** Full-width bands `maxSidePx` tall, the last one shorter. */
+export function bandTiles(width: number, height: number, maxSidePx: number): TileRect[] {
+  const tiles: TileRect[] = [];
+  for (let y = 0; y < height; y += maxSidePx) {
+    tiles.push({ x: 0, y, width, height: Math.min(maxSidePx, height - y) });
+  }
+  return tiles;
+}
+
+/**
+ * Tracks the bytes of every export in one call: all nodes travel in one socket message, so the
+ * total, not each node, must stay under the cap.
+ * @param count - How many frames the call exports, for the message.
+ * @returns A function to call with each export's byte length; it throws once the total passes the cap.
+ */
+export function createTotalGuard(count: number): (bytes: number) => void {
+  let total = 0;
+  return (bytes) => {
+    total += bytes;
+    if (total > MAX_TILED_EXPORT_BYTES) {
+      throw new Error(
+        `These ${count} frames export to ${Math.round(total / 1_000_000)} MB together, too large to send at once. Screenshot them in separate calls.`
+      );
+    }
+  };
+}
+
+export interface FittedExport {
+  bytes: Uint8Array;
+  scaleUsed: number;
+  width: number;
+  height: number;
+  tiles?: TileRect[];
+}
+
+/** Export one node within the image budget: a single fitted image, or one tall export plus a tile plan. */
+export async function exportFitted(options: {
+  width: number;
+  height: number;
+  requested: number;
+  format: "PNG" | "JPG";
+  fit: "tiles" | "single";
+  budget: ImageBudget;
+  /** Names the node in refusals, as `"name" (id)`. */
+  subject?: string;
+  exportAt: (scale: number) => Promise<Uint8Array>;
+}): Promise<FittedExport> {
+  const { width, height, requested, format, budget, exportAt } = options;
+  const tiling = options.fit === "tiles" && format === "PNG";
+  const subject = options.subject ?? "This frame";
+  const plan = tiling ? planTiles(width, height, requested, budget, subject) : null;
+
+  if (plan && plan.tiles.length > 1) {
+    const bytes = await exportAt(plan.scale);
+    if (bytes.length > MAX_TILED_EXPORT_BYTES) {
+      throw new Error(
+        `${subject} exports to ${Math.round(bytes.length / 1_000_000)} MB, too large to send. Screenshot a child frame, or pass a smaller scale.`
+      );
+    }
+    const real = readPngSize(bytes) ?? {
+      width: Math.round(width * plan.scale),
+      height: Math.round(height * plan.scale),
+    };
+    return {
+      bytes,
+      scaleUsed: plan.scale,
+      width: real.width,
+      height: real.height,
+      tiles:
+        plan.kind === "grid"
+          ? gridTiles(real.width, real.height, budget.maxSidePx)
+          : bandTiles(real.width, real.height, budget.maxSidePx),
+    };
+  }
+
+  const start = plan ? plan.scale : fitScale(width, height, requested, budget);
+  const { bytes, scaleUsed } = await exportWithinBudget(exportAt, start, budget);
+  const real = (format === "PNG" ? readPngSize(bytes) : null) ?? {
+    width: Math.round(width * scaleUsed),
+    height: Math.round(height * scaleUsed),
+  };
+  return { bytes, scaleUsed, width: real.width, height: real.height };
+}

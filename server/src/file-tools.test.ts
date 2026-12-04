@@ -6,6 +6,26 @@ import { executeSaveScreenshots, registerTools, sameFileSender } from "./tools.j
 import { exportAssets } from "./assets.js";
 import type { BridgeResponse } from "./types.js";
 
+/**
+ * Waits for a plugin socket to open. If it never does, stops the socket and the leader before
+ * rethrowing, so a failed handshake leaves no leader holding a port.
+ */
+async function openOrStop<
+  S extends { once(event: string, listener: (...args: any[]) => void): unknown; terminate(): void },
+>(socket: S, leader: { stop(): unknown }): Promise<S> {
+  try {
+    await new Promise<void>((resolve, reject) => {
+      socket.once("open", () => resolve());
+      socket.once("error", reject);
+    });
+    return socket;
+  } catch (error) {
+    socket.terminate();
+    leader.stop();
+    throw error;
+  }
+}
+
 let root: string;
 let workspace: string;
 let outside: string;
@@ -242,7 +262,15 @@ test("save_screenshots sends every export after the first to the file that answe
   const keys: Array<[string | undefined, boolean]> = [];
   const pinned = sameFileSender(async (type, _ids, _params, fileKey, options) => {
     keys.push([fileKey, options?.exact === true]);
-    return { type, requestId: "r", data: {}, fileKey: "k-brand", fileName: "Brand Kit", notice };
+    return {
+      type,
+      requestId: "r",
+      data: {},
+      fileKey: "k-brand",
+      fileName: "Brand Kit",
+      session: "s1",
+      notice,
+    };
   }, "stale");
   await pinned.sendWithParams("get_screenshot", ["1:1"]);
   await pinned.sendWithParams("get_screenshot", ["1:2"]);
@@ -255,8 +283,146 @@ test("save_screenshots sends every export after the first to the file that answe
   expect(pinned.notice).toBe(notice);
 });
 
+// The pin is checked on the answer too: an older leader that ignores it may answer from a copy.
+test("sameFileSender refuses a follow-up answered by another session or key", async () => {
+  for (const later of [
+    { fileKey: "k-brand", session: "s-copy" },
+    { fileKey: "k-other", session: "s1" },
+  ]) {
+    let calls = 0;
+    const pinned = sameFileSender(async (type) => {
+      calls += 1;
+      return calls === 1
+        ? {
+            type,
+            requestId: "r",
+            data: "first",
+            fileKey: "k-brand",
+            fileName: "Kit",
+            session: "s1",
+          }
+        : { type, requestId: "r", data: "copy", fileName: "Kit", ...later };
+    }, "k-brand");
+    await pinned.sendWithParams("get_screenshot", ["1:1"]);
+    const err = await pinned.sendWithParams("get_screenshot", ["1:2"]).catch((e: Error) => e);
+    expect(err).toBeInstanceOf(Error);
+    expect((err as Error).message).toContain("not the plugin session");
+  }
+});
+
+test("sameFileSender pins the answering plugin session, from an answer or an error", async () => {
+  for (const fails of [false, true]) {
+    const sessions: Array<string | undefined> = [];
+    let calls = 0;
+    const pinned = sameFileSender(async (type, _ids, _params, _key, options) => {
+      sessions.push(options?.session);
+      calls += 1;
+      if (fails && calls === 1) {
+        throw Object.assign(new Error("Export refused"), {
+          fileKey: "k-brand",
+          fileName: "Brand Kit",
+          session: "s1",
+        });
+      }
+      return { type, requestId: "r", data: {}, fileKey: "k-brand", fileName: "Kit", session: "s1" };
+    }, "k-brand");
+    await pinned.sendWithParams("get_screenshot", ["1:1"]).catch(() => undefined);
+    await pinned.sendWithParams("get_screenshot", ["1:2"]);
+    expect(sessions).toEqual([undefined, "s1"]);
+  }
+});
+
 // An exact save_screenshots RPC names its file by key from the first export on: a missing
 // key A must never export from the only open file B.
+// Round 6: on /rpc/pinned the leader ran save_screenshots exact by key only, so its first
+// export could reach a replacement session and pin the rest to it. The pinned session now
+// holds from the first export.
+// Round 10: the batch reply echoed the padded request key, so the follower's check refused a
+// batch whose files were already written. The reply names the canonical, trimmed key.
+test("a pinned save_screenshots with a padded key is acknowledged through a follower", async () => {
+  const { Leader } = await import("./leader.js");
+  const { WebSocket } = await import("ws");
+  const { Follower } = await import("./follower.js");
+  const leader = new Leader(0);
+  await leader.start();
+  const port = leader.address()!.port;
+  const plugin = await openOrStop(
+    new WebSocket(`ws://127.0.0.1:${port}/ws?fileKey=k-a&fileName=A&session=s1`),
+    leader
+  );
+  plugin.on("message", (raw) => {
+    const request = JSON.parse(raw.toString());
+    plugin.send(JSON.stringify({ ...request, data: { exports: [] } }));
+  });
+  try {
+    const resp = await new Follower(`http://127.0.0.1:${port}`).sendWithParams(
+      "save_screenshots",
+      undefined,
+      { items: [{ nodeId: "1:1", outputPath: "one.png" }] },
+      " k-a ",
+      undefined,
+      { exact: true, session: "s1" }
+    );
+    expect(resp.fileKey).toBe("k-a");
+    expect(resp.session).toBe("s1");
+  } finally {
+    plugin.terminate();
+    leader.stop();
+  }
+});
+
+test("a pinned save_screenshots never exports from a replacement session", async () => {
+  const { Leader } = await import("./leader.js");
+  const { WebSocket } = await import("ws");
+  const { Follower } = await import("./follower.js");
+  const leader = new Leader(0);
+  await leader.start();
+  const port = leader.address()!.port;
+  // The key's original session closed; a replacement holds it now.
+  const replacement = await openOrStop(
+    new WebSocket(`ws://127.0.0.1:${port}/ws?fileKey=k-a&fileName=A&session=replacement`),
+    leader
+  );
+  let received = 0;
+  replacement.on("message", (raw) => {
+    received += 1;
+    const request = JSON.parse(raw.toString());
+    replacement.send(JSON.stringify({ ...request, data: { exports: [] } }));
+  });
+  try {
+    const resp = await new Follower(`http://127.0.0.1:${port}`).sendWithParams(
+      "save_screenshots",
+      undefined,
+      {
+        items: [
+          { nodeId: "1:1", outputPath: "one.png" },
+          { nodeId: "1:2", outputPath: "two.png" },
+        ],
+      },
+      "k-a",
+      undefined,
+      { exact: true, session: "original" }
+    );
+    expect(received).toBe(0);
+    expect(resp.data).toMatchObject({ failed: 2 });
+    expect(JSON.stringify(resp.data)).toContain("another plugin session");
+
+    // Pinned to the session that holds the key, every export reaches it.
+    await new Follower(`http://127.0.0.1:${port}`).sendWithParams(
+      "save_screenshots",
+      undefined,
+      { items: [{ nodeId: "1:1", outputPath: "one.png" }] },
+      "k-a",
+      undefined,
+      { exact: true, session: "replacement" }
+    );
+    expect(received).toBe(1);
+  } finally {
+    replacement.terminate();
+    leader.stop();
+  }
+});
+
 test("an exact save_screenshots over /rpc never exports from another file", async () => {
   const { Leader } = await import("./leader.js");
   const { WebSocket } = await import("ws");
@@ -264,11 +430,10 @@ test("an exact save_screenshots over /rpc never exports from another file", asyn
   const leader = new Leader(0);
   await leader.start();
   const port = leader.address()!.port;
-  const b = await new Promise<InstanceType<typeof WebSocket>>((resolve, reject) => {
-    const socket = new WebSocket(`ws://127.0.0.1:${port}/ws?fileKey=k-b&fileName=B`);
-    socket.once("open", () => resolve(socket));
-    socket.once("error", reject);
-  });
+  const b = await openOrStop(
+    new WebSocket(`ws://127.0.0.1:${port}/ws?fileKey=k-b&fileName=B`),
+    leader
+  );
   let received = 0;
   b.on("message", (raw) => {
     received += 1;
@@ -303,7 +468,7 @@ test("sameFileSender can require the first request to be exact too", async () =>
   const pinned = sameFileSender(
     async (type, _ids, _params, fileKey, options) => {
       routed.push([fileKey, options?.exact === true]);
-      return { type, requestId: "r", data: {}, fileKey: "k-a", fileName: "A" };
+      return { type, requestId: "r", data: {}, fileKey: "k-a", fileName: "A", session: "s1" };
     },
     "k-a",
     true
@@ -324,13 +489,12 @@ test("save_screenshots over /rpc: a supplied key is exact; an omitted one uses t
   await leader.start();
   const port = leader.address()!.port;
   const open = (fileKey: string, fileName: string) =>
-    new Promise<InstanceType<typeof WebSocket>>((resolve, reject) => {
-      const socket = new WebSocket(
-        `ws://127.0.0.1:${port}/ws?fileKey=${fileKey}&fileName=${encodeURIComponent(fileName)}`
-      );
-      socket.once("open", () => resolve(socket));
-      socket.once("error", reject);
-    });
+    openOrStop(
+      new WebSocket(
+        `ws://127.0.0.1:${port}/ws?fileKey=${fileKey}&fileName=${encodeURIComponent(fileName)}&session=s1`
+      ),
+      leader
+    );
   const only = await open("k-b", "Brand Kit");
   only.on("message", (raw) => {
     const request = JSON.parse(raw.toString());
@@ -384,9 +548,10 @@ describe("sameFileSender when the first answer does not name its file", () => {
         throw Object.assign(new Error("Plugin disconnected"), {
           fileKey: "k-brand",
           fileName: "Brand Kit",
+          session: "s1",
         });
       }
-      return reply("k-brand");
+      return { ...reply("k-brand"), session: "s1" };
     }, "stale");
     await pinned.sendWithParams("get_screenshot", ["1:1"]).catch(() => {});
     await pinned.sendWithParams("get_screenshot", ["1:2"]);
@@ -424,6 +589,36 @@ describe("sameFileSender when the first answer does not name its file", () => {
     expect((err as Error).message).toContain("older relay");
   });
 
+  // A 0.12 leader names the file but not its plugin session, so a follow-up could reach a
+  // replacement session (a copy that took the key). Without the session, nothing more is sent.
+  test("an answer with a file key but no session (a 0.12 relay) stops the rest", async () => {
+    let calls = 0;
+    const pinned = sameFileSender(async () => {
+      calls += 1;
+      return reply("k-brand");
+    }, "stale");
+    await pinned.sendWithParams("get_screenshot", ["1:1"]);
+    const err = await pinned.sendWithParams("get_screenshot", ["1:2"]).catch((e: Error) => e);
+    expect(calls).toBe(1);
+    expect((err as Error).message).toMatch(/^Not sent: /);
+    expect((err as Error).message).toContain("plugin session");
+  });
+
+  test("an error naming the file but no session stops the rest too", async () => {
+    let calls = 0;
+    const pinned = sameFileSender(async () => {
+      calls += 1;
+      throw Object.assign(new Error("Plugin disconnected"), {
+        fileKey: "k-brand",
+        fileName: "Brand Kit",
+      });
+    }, "stale");
+    await pinned.sendWithParams("get_screenshot", ["1:1"]).catch(() => {});
+    const err = await pinned.sendWithParams("get_screenshot", ["1:2"]).catch((e: Error) => e);
+    expect(calls).toBe(1);
+    expect((err as Error).message).toMatch(/^Not sent: /);
+  });
+
   test("save_screenshots reports each item after such a first answer as not sent", async () => {
     const pinned = sameFileSender(async () => reply(), undefined);
     const result = await executeSaveScreenshots(pinned, [
@@ -442,11 +637,10 @@ test("Code Connect suggestions over /rpc stay on the file whose plugin reported 
   const leader = new Leader(0);
   await leader.start();
   const port = leader.address()!.port;
-  const plugin = await new Promise<InstanceType<typeof WebSocket>>((resolve, reject) => {
-    const socket = new WebSocket(`ws://127.0.0.1:${port}/ws?fileKey=k-a&fileName=App`);
-    socket.once("open", () => resolve(socket));
-    socket.once("error", reject);
-  });
+  const plugin = await openOrStop(
+    new WebSocket(`ws://127.0.0.1:${port}/ws?fileKey=k-a&fileName=App&session=s1`),
+    leader
+  );
   let calls = 0;
   plugin.on("message", (raw) => {
     const request = JSON.parse(raw.toString());

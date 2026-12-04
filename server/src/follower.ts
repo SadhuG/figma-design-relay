@@ -1,8 +1,16 @@
 import { INSTANCE_HEADER, INSTANCE_ID } from "./activity.js";
-import { cleanMatchedBy, withFile } from "./types.js";
+import { withOlderPluginAdvice } from "./older-plugin.js";
+import {
+  cleanMatchedBy,
+  isReservedRelayKey,
+  PINNED_RPC_PATH,
+  pinMismatch,
+  withFile,
+} from "./types.js";
 import type {
   BridgeResponse,
   ConnectedFile,
+  ListedFile,
   RPCRequest,
   RPCResponse,
   SendOptions,
@@ -38,14 +46,28 @@ export class Follower {
     // as omitted.
     if (fileKey !== undefined) rpcReq.fileKey = fileKey;
     if (agent) rpcReq.agent = agent;
-    if (options.exact) rpcReq.exact = true;
+    // A reserved key (`relay-…`, `…-w…`) names one document or window. Sent exact, so an older
+    // leader that would forgive an unknown key onto the only open file refuses it instead.
+    if (options.exact || (fileKey !== undefined && isReservedRelayKey(fileKey.trim()))) {
+      rpcReq.exact = true;
+    }
+    if (options.session !== undefined) rpcReq.session = options.session;
+    // A request pinned to a session goes only to the route that enforces the pin: an older
+    // leader (elected mid-batch) ignores `session` on /rpc and could answer from a copy.
+    const pinned = options.session !== undefined;
 
-    const response = await fetch(`${this.leaderUrl}/rpc`, {
+    const response = await fetch(`${this.leaderUrl}${pinned ? PINNED_RPC_PATH : "/rpc"}`, {
       method: "POST",
       headers: { "Content-Type": "application/json", [INSTANCE_HEADER]: INSTANCE_ID },
       body: JSON.stringify(rpcReq),
       signal: AbortSignal.timeout(210_000),
     });
+
+    if (pinned && response.status === 404) {
+      throw new Error(
+        "Not sent: the relay leader is older and cannot hold this request to the plugin session that answered this call's first request, so it could reach a copy of the file. Restart the relay so a current leader takes over, then call the tool again."
+      );
+    }
 
     if (!response.ok) {
       // The leader answers validation failures with a 400 whose body names the
@@ -57,11 +79,29 @@ export class Follower {
     const rpcResp = (await response.json()) as RPCResponse;
 
     if (rpcResp.error) {
+      // An older leader adds no relaunch advice and passes no code: the follower adds it here,
+      // by the same rules as the bridge (once, whichever side adds it).
+      const error = withOlderPluginAdvice(
+        rpcResp.error,
+        typeof rpcResp.code === "string" ? rpcResp.code : undefined,
+        requestType
+      );
       // Names the file the request reached, when the leader said, as the bridge does locally.
-      throw withFile(new Error(rpcResp.error), {
+      throw withFile(new Error(error), {
         ...rpcResp,
         matchedBy: cleanMatchedBy(rpcResp.matchedBy),
       });
+    }
+
+    // Whatever the leader is, a pinned answer is used only from exactly that key and session.
+    if (pinned) {
+      const session = typeof rpcResp.session === "string" ? rpcResp.session : undefined;
+      const mismatch = pinMismatch(
+        { fileKey: rpcResp.fileKey, session },
+        fileKey ?? "",
+        options.session!
+      );
+      if (mismatch) throw new Error(mismatch);
     }
 
     return {
@@ -71,6 +111,7 @@ export class Follower {
       ...(rpcResp.notice ? { notice: rpcResp.notice } : {}),
       ...(rpcResp.fileKey ? { fileKey: rpcResp.fileKey } : {}),
       ...(rpcResp.fileName !== undefined ? { fileName: rpcResp.fileName } : {}),
+      ...(typeof rpcResp.session === "string" ? { session: rpcResp.session } : {}),
       ...(cleanMatchedBy(rpcResp.matchedBy)
         ? { matchedBy: cleanMatchedBy(rpcResp.matchedBy) }
         : {}),
@@ -82,17 +123,25 @@ export class Follower {
     return (await this.listFiles()).files;
   }
 
-  /** Connected files plus the leader's version (absent from a leader that predates it). */
-  async listFiles(): Promise<{
-    files: ConnectedFile[];
+  /**
+   * Connected files plus the leader's version (absent from a leader that predates it). With
+   * `sessions`, each file also carries its plugin session (an internal listing; an older leader
+   * leaves them out, and a session that is not a string is dropped).
+   */
+  async listFiles(options: { sessions?: boolean } = {}): Promise<{
+    files: ListedFile[];
     serverVersion?: string;
     /** Keys the leader saw disconnect within the hour (absent from an older leader). */
     departedKeys?: string[];
   }> {
+    const request: RPCRequest = {
+      tool: "list_files",
+      ...(options.sessions ? { sessions: true } : {}),
+    };
     const response = await fetch(`${this.leaderUrl}/rpc`, {
       method: "POST",
       headers: { "Content-Type": "application/json", [INSTANCE_HEADER]: INSTANCE_ID },
-      body: JSON.stringify({ tool: "list_files" } as RPCRequest),
+      body: JSON.stringify(request),
       signal: AbortSignal.timeout(5_000),
     });
 
@@ -105,8 +154,12 @@ export class Follower {
       throw new Error(rpcResp.error);
     }
 
+    const files = ((rpcResp.data as ListedFile[]) ?? []).map((file) => {
+      const { session, ...rest } = file;
+      return options.sessions && typeof session === "string" ? { ...rest, session } : rest;
+    });
     return {
-      files: (rpcResp.data as ConnectedFile[]) ?? [],
+      files,
       ...(rpcResp.serverVersion ? { serverVersion: rpcResp.serverVersion } : {}),
       ...(Array.isArray(rpcResp.departedKeys)
         ? {

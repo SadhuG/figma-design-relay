@@ -1,0 +1,77 @@
+import { afterEach, expect, test } from "bun:test";
+import { Follower } from "./follower.js";
+import type { RPCRequest } from "./types.js";
+
+/** A stand-in leader: records each /rpc body and answers with `reply`. */
+function fakeLeader(reply: (request: RPCRequest) => Record<string, unknown>) {
+  const seen: RPCRequest[] = [];
+  const server = Bun.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    async fetch(req) {
+      const body = (await req.json()) as RPCRequest;
+      seen.push(body);
+      return Response.json(reply(body));
+    },
+  });
+  servers.push(server);
+  return { follower: new Follower(`http://127.0.0.1:${server.port}`), seen };
+}
+const servers: Array<{ stop(force?: boolean): unknown }> = [];
+afterEach(() => {
+  servers.splice(0).forEach((server) => server.stop(true));
+});
+
+const errorOf = (promise: Promise<unknown>) =>
+  promise.then(
+    () => "",
+    (e: Error) => e.message
+  );
+const ADVICE = "Relaunch it in Figma";
+
+// An older leader forgives an unknown key onto the only open file unless the request is exact;
+// a relay-made reserved key names one document or window, so it always goes exact.
+test("a reserved relay- or window key is sent exact, other keys as given", async () => {
+  const { follower, seen } = fakeLeader(() => ({ data: "ok" }));
+  await follower.sendWithParams("get_node", ["1:1"], undefined, "relay-abc-123");
+  await follower.sendWithParams("get_node", ["1:1"], undefined, " relay-abc-123-w2 ");
+  await follower.sendWithParams("get_node", ["1:1"], undefined, "AbC123xyz");
+  await follower.sendWithParams("get_node", ["1:1"], undefined, "unsaved-k1");
+  expect(seen.map((r) => r.exact === true)).toEqual([true, true, false, false]);
+});
+
+// The plugin's code rides on the leader's reply, so the follower can tell a dispatcher refusal
+// from a tool error; an older leader sends none, and only a type an older plugin lacks counts.
+test("a coded dispatcher refusal through the leader gets the relaunch advice", async () => {
+  const { follower } = fakeLeader(() => ({
+    error: "Unknown request type: future_tool",
+    code: "unknown-request-type",
+  }));
+  expect(await errorOf(follower.send("future_tool", [], "k"))).toContain(ADVICE);
+});
+
+test("a coded tool error that reads like a refusal gets no advice", async () => {
+  const { follower } = fakeLeader(() => ({
+    error: "Unknown request type: check_layout",
+    code: "tool-error",
+  }));
+  expect(await errorOf(follower.send("check_layout", [], "k"))).not.toContain(ADVICE);
+});
+
+test("with no code (an older leader), only a type older plugins lack gets the advice", async () => {
+  const { follower } = fakeLeader((request) => ({
+    error: `Unknown request type: ${request.tool}`,
+  }));
+  expect(await errorOf(follower.send("list_fonts", [], "k"))).toContain(ADVICE);
+  expect(await errorOf(follower.send("run_script", [], "k"))).not.toContain(ADVICE);
+});
+
+test("advice the leader already added is not repeated", async () => {
+  const { follower } = fakeLeader(() => ({
+    error:
+      "Unknown request type: list_fonts. This file's relay plugin is older than the relay server. Relaunch it in Figma; list_files shows its version.",
+    code: "unknown-request-type",
+  }));
+  const message = await errorOf(follower.send("list_fonts", [], "k"));
+  expect(message.split(ADVICE)).toHaveLength(2);
+});

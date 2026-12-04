@@ -65,3 +65,32 @@ describe("versionSummary", () => {
     expect(warning).not.toContain("x".repeat(65));
   });
 });
+
+describe("durability notes", () => {
+  test("one line per non-durable file, none for durable or unknown", () => {
+    const lines = versionSummary("0.12.0", "0.12.0", [
+      file({ pluginVersion: "0.12.0" }),
+      { ...file({ pluginVersion: "0.12.0" }), fileKey: "k2", fileName: "Sess", durable: false },
+      { ...file({ pluginVersion: "0.12.0" }), fileKey: "k3", fileName: "Kept", durable: true },
+    ]);
+    expect(lines).toContain(
+      "Sess (k2): key lasts only this session (the file is read-only or its id could not be saved)."
+    );
+    expect(lines.filter((line) => line.includes("key lasts only"))).toHaveLength(1);
+  });
+
+  test("a duplicate window names itself as one", () => {
+    const lines = versionSummary("0.12.0", "0.12.0", [
+      {
+        ...file({ pluginVersion: "0.12.0" }),
+        fileKey: "relay-a-wxy12",
+        fileName: "Brand",
+        durable: false,
+        keyReason: "duplicate",
+      },
+    ]);
+    expect(lines).toContain(
+      "Brand (relay-a-wxy12): a second window or a duplicate of an open file; its key lasts this session."
+    );
+  });
+});

@@ -5,6 +5,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { Node } from "./node.js";
 import { Election } from "./election.js";
 import { registerTools } from "./tools.js";
+import { imageRunner } from "./image-runner.js";
 import { RELAY_INSTRUCTIONS } from "./instructions.js";
 import { VERSION } from "./version.js";
 import { readSlotPort, resolvePort } from "./port.js";
@@ -44,6 +45,7 @@ async function main(): Promise<void> {
 
     election.stop();
     node.stop();
+    imageRunner.close();
     if (transport) {
       try {
         await transport.close();

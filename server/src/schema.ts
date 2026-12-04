@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { BLANK_FILE_KEY } from "./types.js";
+import { BLANK_FILE_KEY, RUN_SCRIPT_FONTS } from "./types.js";
 import type { ShapeWithTextNode } from "@figma/plugin-typings/plugin-api-standalone.js";
 
 export const MAX_SVG_BYTES = 2 * 1024 * 1024;
@@ -94,6 +94,26 @@ const fileKeyField = z
   .describe(
     "The fileKey of the Figma file to query. Required when multiple files are connected. Use list_files to see connected files."
   );
+
+/** Wire-free `fields` filter shared by the JSON read tools; the server applies it after the reply. */
+const fieldsListSchema = z
+  .array(
+    z
+      .string()
+      .min(1, "Each field name needs at least 1 character. Remove empty names from fields.")
+      .max(64, "Each field name can be at most 64 characters. Shorten or remove the long name.")
+  )
+  .min(1, "fields needs at least one name. Omit fields to get the full reply.")
+  .max(30, "fields lists at most 30 names. Keep the ones you need.");
+
+function fieldsField(wrapperHint: string) {
+  return fieldsListSchema
+    .optional()
+    .describe(
+      "Optional: keep only these keys (plus children) in the reply, at every depth, to make big reads smaller. Nested values are filtered by the same list, so for fills also list type and color, or each fill comes back empty. " +
+        wrapperHint
+    );
+}
 
 const gradientStop = z.object({
   position: z
@@ -848,6 +868,89 @@ export const createSvgInput = z.object({
   fileKey: fileKeyField,
 });
 
+const imageSidePx = z.number().int().min(1).max(16384);
+
+/** The resize, crop and convert settings; the tool's input shape; the relay turns them into the image runner's op. */
+const processImageOpFields = {
+  maxSidePx: imageSidePx
+    .optional()
+    .describe(
+      "Upper bound for the longer side in px (1-16384), not an exact size. The image fits inside every size given and keeps its proportions. Never enlarges. Results are limited to 40 million pixels."
+    ),
+  width: imageSidePx
+    .optional()
+    .describe(
+      "Upper bound for the width in px (1-16384), not an exact size. The image fits inside every size given and keeps its proportions. Never enlarges. Results are limited to 40 million pixels."
+    ),
+  height: imageSidePx
+    .optional()
+    .describe(
+      "Upper bound for the height in px (1-16384), not an exact size. The image fits inside every size given and keeps its proportions. Never enlarges. Results are limited to 40 million pixels."
+    ),
+  crop: z
+    .object({
+      x: z.number().min(0),
+      y: z.number().min(0),
+      width: z.number().positive(),
+      height: z.number().positive(),
+    })
+    .optional()
+    .describe(
+      "Crop rectangle in source pixels, applied before any resize. Trimmed to the image; refused when nothing is left."
+    ),
+  format: z
+    .enum(["png", "jpeg", "webp"])
+    .optional()
+    .describe(
+      "Output format (png, jpeg or webp). Defaults to output.path's extension, else the source's format. GIFs can only be measured, not converted."
+    ),
+  quality: z
+    .number()
+    .min(0.1)
+    .max(1)
+    .optional()
+    .describe("JPEG or WebP quality, 0.1-1. Ignored for PNG."),
+  info: z
+    .boolean()
+    .optional()
+    .describe(
+      "Report the image's size and format only; nothing is written. Also the result when nothing else is asked. The only option for a GIF."
+    ),
+};
+
+export const processImageInput = z.object({
+  source: z
+    .object({
+      path: z
+        .string()
+        .min(1)
+        .optional()
+        .describe("Local file path, absolute or relative to the MCP server cwd, inside it."),
+      url: z.string().min(1).optional().describe("http or https URL, up to 32 MB."),
+      base64: z
+        .string()
+        .min(1)
+        .optional()
+        .describe("Base64 image bytes, or a data:...;base64, URI."),
+    })
+    .refine(
+      (s) => [s.path, s.url, s.base64].filter((v) => v !== undefined).length === 1,
+      "Pass exactly one of source.path, source.url or source.base64."
+    ),
+  ...processImageOpFields,
+  output: z
+    .object({
+      path: z
+        .string()
+        .min(1)
+        .describe(
+          "File to write, inside the MCP server cwd, ending in .png, .jpg, .jpeg or .webp (or pass format). An existing file is not overwritten."
+        ),
+    })
+    .optional()
+    .describe("Save the result as a file instead of returning the image."),
+});
+
 /**
  * A serialized layer tree produced by html-figma's browser `htmlToFigma()`.
  * The tree is validated loosely here (root must at least carry a node type);
@@ -929,16 +1032,25 @@ export const duplicateWithOffsetInput = z.object({
 
 export const toolInputSchemas = {
   get_document: z.object({
+    fields: fieldsField(
+      "Children are always kept, so list only the per-node keys you want, such as id, name and type."
+    ),
     fileKey: fileKeyField,
   }),
 
   get_selection: z.object({
+    fields: fieldsField(
+      "The reply is a list of nodes; children are always kept, so list only the per-node keys you want, such as id, name and type."
+    ),
     fileKey: fileKeyField,
   }),
 
   get_layout_tree: z.object({
     rootId: createFigmaNodeIdSchema(),
     maxNodes: z.number().int().min(1).max(10000).optional(),
+    fields: fieldsField(
+      "Include nodes (the flat list of layers), and truncated if you want to know whether the list was cut, plus the per-node keys you want."
+    ),
     fileKey: fileKeyField,
   }),
 
@@ -952,6 +1064,9 @@ export const toolInputSchemas = {
       .describe(
         "When true, adds a `prototype` field with the reactions on this node and its descendants (the scan get_prototype_connections returns). Design files and Dev Mode only."
       ),
+    fields: fieldsField(
+      "Children are always kept, so list only the per-node keys you want, such as id, name and type."
+    ),
     fileKey: fileKeyField,
   }),
 
@@ -997,6 +1112,9 @@ export const toolInputSchemas = {
   }),
 
   get_styles: z.object({
+    fields: fieldsField(
+      "Include the categories you want (paints, text, effects, grids), plus the keys you want from each."
+    ),
     fileKey: fileKeyField,
   }),
 
@@ -1028,6 +1146,9 @@ export const toolInputSchemas = {
   }),
 
   get_variable_defs: z.object({
+    fields: fieldsField(
+      "Include collections and variables, plus the keys you want from each. Variable values are keyed by mode id and cannot survive a filter; read without fields to get them."
+    ),
     fileKey: fileKeyField,
   }),
 
@@ -1047,6 +1168,12 @@ export const toolInputSchemas = {
       .optional()
       .describe(
         "When true, export using Figma's absolute node bounds (REST use_absolute_bounds / plugin useAbsoluteBounds) so PNGs are clipped to the node's logical bounds"
+      ),
+    raw: z
+      .boolean()
+      .optional()
+      .describe(
+        "When true, skip fitting: the plugin's exports come back as base64 JSON text, uncut and unresized (large exports can overflow an agent's limits)."
       ),
     fileKey: fileKeyField,
   }),
@@ -1117,6 +1244,8 @@ export const toolInputSchemas = {
   create_image: createImageInput,
 
   create_svg: createSvgInput,
+
+  process_image: processImageInput,
 
   import_html_layers: importHtmlLayersInput,
 
@@ -1280,6 +1409,53 @@ export const toolInputSchemas = {
       .describe(
         "JavaScript executed inside the Figma plugin sandbox with the full Plugin API in scope as `figma`. Top-level `await` and top-level `return` are supported."
       ),
+    fonts: z
+      .array(z.object({ family: z.string().min(1), style: z.string().min(1) }))
+      .max(50)
+      .optional()
+      .describe(
+        "Fonts to load, in parallel, before the script runs. If one is missing the script does not run and the error lists that family's available styles."
+      ),
+    fontsOptional: z
+      .boolean()
+      .optional()
+      .describe(
+        "With fonts: run the script even if some fail to load; the result then carries fontWarnings."
+      ),
+    fileKey: fileKeyField,
+  }),
+
+  list_fonts: z.object({
+    family: z
+      .string()
+      .optional()
+      .describe("Keep only families whose name contains this text (case-insensitive)."),
+    refresh: z
+      .boolean()
+      .optional()
+      .describe("Read Figma's font list again instead of the copy kept since the plugin started."),
+    fileKey: fileKeyField,
+  }),
+
+  check_layout: z.object({
+    nodeId: createFigmaNodeIdSchema()
+      .optional()
+      .describe(
+        "The frame, section or page to check. Omit it to check the selection, or the current page when nothing is selected."
+      ),
+    deep: z
+      .boolean()
+      .optional()
+      .describe(
+        "Also flag fills that are hard-coded colours where a local colour variable or paint style has the same value."
+      ),
+    maxFindings: z
+      .number()
+      .int()
+      .min(1)
+      .max(200)
+      .optional()
+      .describe("Most findings to return (default 200); `total` still counts all of them."),
     fileKey: fileKeyField,
   }),
 
@@ -1335,7 +1511,7 @@ export const toolInputSchemas = {
       .regex(/^[A-Za-z0-9]+$/, "figmaFileKey is the part after /design/ in the file's URL")
       .optional()
       .describe(
-        "The Figma file key for the mapping URL — the part after /design/ in the file's URL. Needed when list_files shows an `unsaved-…` key: Figma only exposes the real key to private plugins."
+        "The Figma file key for the mapping URL — the part after /design/ in the file's URL. Needed when list_files shows a `relay-…` key: Figma only exposes the real key to private plugins."
       ),
     fileKey: fileKeyField,
   }),
@@ -1465,8 +1641,17 @@ const importHtmlLayersRpcInput = importHtmlLayersInput
     layers: htmlLayerTree,
   });
 
+/**
+ * `fit` is set by the get_screenshot and get_design_context handlers, never by the agent, so it
+ * is not on the advertised schema. The follower hop must still carry it to the plugin.
+ */
+const getScreenshotRpcInput = toolInputSchemas.get_screenshot.extend({
+  fit: z.enum(["tiles", "single"]).optional(),
+});
+
 const rpcInputSchemas = {
   ...toolInputSchemas,
+  get_screenshot: getScreenshotRpcInput,
   create_image: createImageRpcInput,
   create_svg: createSvgRpcInput,
   import_html_layers: importHtmlLayersRpcInput,
@@ -1513,6 +1698,7 @@ const rpcToArgs: Record<
   create_shape: (_nodeIds, params) => ({ ...params }),
   create_image: (_nodeIds, params) => ({ ...params }),
   create_svg: (_nodeIds, params) => ({ ...params }),
+  process_image: (_nodeIds, params) => ({ ...params }),
   import_html_layers: (_nodeIds, params) => ({ ...params }),
   duplicate_nodes: (nodeIds, params) => ({ nodeIds, ...params }),
   fit_to_content: (nodeIds, params) => ({ ...params, nodeId: nodeIds?.[0] }),
@@ -1541,6 +1727,8 @@ const rpcToArgs: Record<
   get_context_for_code_connect: (nodeIds, params) => ({ ...params, nodeId: nodeIds?.[0] }),
   get_code_connect_suggestions: (nodeIds, params) => ({ nodeIds, ...params }),
   add_code_connect_map: (nodeIds, params) => ({ ...params, nodeId: nodeIds?.[0] }),
+  list_fonts: (_nodeIds, params) => ({ ...params }),
+  check_layout: (nodeIds, params) => ({ ...params, nodeId: nodeIds?.[0] }),
   whoami: (_nodeIds, params) => ({ ...params }),
   get_libraries: (_nodeIds, params) => ({ ...params }),
   import_library_asset: (_nodeIds, params) => ({ ...params }),
@@ -1573,6 +1761,20 @@ export interface RpcValidation {
 }
 
 /**
+ * Tools that run in the MCP server process and never reach Figma, so the leader's `/rpc` must
+ * not forward them to a plugin. A follower runs them itself; `/rpc` answers with what to do.
+ */
+/** Wire request types that are not tools, by the tool whose schema validates them. */
+const RPC_SCHEMA_ALIASES: Readonly<Record<string, ToolName>> = {
+  [RUN_SCRIPT_FONTS]: "run_script",
+};
+
+export const SERVER_ONLY_RPC_REFUSALS: Readonly<Record<string, string>> = {
+  process_image:
+    "process_image runs in the MCP server process, not in Figma, so the relay's /rpc does not forward it to the plugin. Call process_image over MCP stdio, through the figma-design-relay server your client started.",
+};
+
+/**
  * Validate an RPC request against the corresponding tool's input schema.
  *
  * Tools without a schema are passed through unvalidated, matching the previous
@@ -1583,9 +1785,13 @@ export function validateRpc(
   nodeIds?: string[],
   params?: Record<string, unknown>
 ): RpcValidation {
-  if (!(tool in rpcInputSchemas)) return { error: null };
+  const serverOnly = SERVER_ONLY_RPC_REFUSALS[tool];
+  if (serverOnly) return { error: serverOnly };
+  // A wire-only request type is validated with the tool schema it stands for.
+  const schemaTool = RPC_SCHEMA_ALIASES[tool] ?? tool;
+  if (!(schemaTool in rpcInputSchemas)) return { error: null };
 
-  const name = tool as ToolName;
+  const name = schemaTool as ToolName;
   const result = rpcInputSchemas[name].safeParse(rpcToArgs[name](nodeIds, params));
   if (!result.success) {
     return { error: result.error.issues[0].message };

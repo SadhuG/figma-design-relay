@@ -1,4 +1,10 @@
-import { beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { EventEmitter } from "node:events";
+import { encodePixels } from "./image-codecs.js";
+import { ImageRunner } from "./image-runner.js";
 import { validateRpc } from "./schema.js";
 import { registerTools } from "./tools.js";
 
@@ -17,6 +23,7 @@ interface SentRequest {
 const handlers = new Map<string, (...args: any[]) => Promise<any>>();
 const registrations: string[] = [];
 const sent: SentRequest[] = [];
+let nextData: unknown;
 
 const node = {
   listConnectedFiles: () => [],
@@ -32,7 +39,29 @@ const node = {
     const validation = validateRpc(type, nodeIds, params);
     if (validation.error) return { type, requestId: "r", error: validation.error };
     sent.push({ type, nodeIds, params: validation.params ?? params, fileKey });
-    return { type, requestId: "r", data: { ok: true } };
+    return { type, requestId: "r", data: nextData ?? { ok: true } };
+  },
+};
+
+/** Stands in for the image helper: records each call and answers with a fixed 20×10 image. */
+const runnerCalls: { bytes: Uint8Array; op: any }[] = [];
+let runnerResult: Record<string, unknown> = {};
+let runnerError: Error | undefined;
+const fakeRunner = {
+  reserve: () => ({ release() {} }),
+  async run(bytes: Uint8Array, op: any) {
+    runnerCalls.push({ bytes, op });
+    if (runnerError) throw runnerError;
+    if (op.kind === "info") return { width: 20, height: 10, format: "png" };
+    return {
+      bytes: Uint8Array.from([65, 66, 67]),
+      width: 20,
+      height: 10,
+      format: op.format ?? "png",
+      sourceWidth: 20,
+      sourceHeight: 10,
+      ...runnerResult,
+    };
   },
 };
 
@@ -40,6 +69,10 @@ beforeEach(() => {
   handlers.clear();
   registrations.length = 0;
   sent.length = 0;
+  runnerCalls.length = 0;
+  runnerResult = {};
+  runnerError = undefined;
+  nextData = undefined;
   registerTools(
     {
       tool(name: string, ...args: any[]) {
@@ -48,7 +81,8 @@ beforeEach(() => {
       },
     } as any,
     node as any,
-    0
+    0,
+    { imageRunner: fakeRunner }
   );
 });
 
@@ -62,6 +96,7 @@ const NEW_TOOLS = [
   "get_prototype_connections",
   "trace_prototype_flow",
   "create_svg",
+  "process_image",
   "fit_to_content",
   "distribute_horizontally",
   "distribute_vertically",
@@ -105,6 +140,77 @@ describe("node-addressed requests survive the follower hop", () => {
         nodeIds: ["1:2", "I1:3;4:5"],
         params: { visible: false },
         fileKey: "k",
+      },
+    ]);
+  });
+});
+
+describe("fields on JSON reads", () => {
+  const tree = {
+    id: "1:2",
+    name: "A",
+    fills: [1],
+    children: [{ id: "1:3", name: "B", fills: [2] }],
+  };
+
+  test("tools without fields return exactly today's text", async () => {
+    nextData = tree;
+    const result = await call("get_node", { nodeId: "1:2" });
+    expect(result.content).toEqual([{ type: "text", text: JSON.stringify(tree) }]);
+  });
+
+  test("fields filters the reply and is not forwarded", async () => {
+    nextData = tree;
+    const result = await call("get_node", {
+      nodeId: "1:2",
+      fields: ["id", "name"],
+      includePrototype: true,
+      fileKey: "k",
+    });
+    expect(result.content).toEqual([
+      {
+        type: "text",
+        text: JSON.stringify({ id: "1:2", name: "A", children: [{ id: "1:3", name: "B" }] }),
+      },
+    ]);
+    expect(sent).toEqual([
+      { type: "get_node", nodeIds: ["1:2"], params: { includePrototype: true }, fileKey: "k" },
+    ]);
+  });
+
+  // Each tool filters its reply with fields and never forwards fields to the plugin.
+  const FIELD_TOOLS: Array<{ tool: string; args: Record<string, unknown>; nodeIds?: string[] }> = [
+    { tool: "get_document", args: {} },
+    { tool: "get_node", args: { nodeId: "1:2" }, nodeIds: ["1:2"] },
+    { tool: "get_selection", args: {} },
+    { tool: "get_layout_tree", args: { rootId: "1:2" }, nodeIds: ["1:2"] },
+    { tool: "get_variable_defs", args: {} },
+    { tool: "get_styles", args: {} },
+  ];
+
+  for (const { tool, args, nodeIds } of FIELD_TOOLS) {
+    test(`${tool} filters with fields and does not forward them`, async () => {
+      nextData = tree;
+      const result = await call(tool, { ...args, fields: ["id"] });
+      expect(result.isError).toBeUndefined();
+      expect(result.content).toEqual([
+        { type: "text", text: JSON.stringify({ id: "1:2", children: [{ id: "1:3" }] }) },
+      ]);
+      expect(sent).toHaveLength(1);
+      expect(sent[0].type).toBe(tool);
+      expect(sent[0].nodeIds).toEqual(nodeIds);
+      expect(sent[0].params).not.toHaveProperty("fields");
+    });
+  }
+
+  test("no match adds a second block naming the top-level keys", async () => {
+    nextData = tree;
+    const result = await call("get_node", { nodeId: "1:2", fields: ["bogus"] });
+    expect(result.content).toEqual([
+      { type: "text", text: JSON.stringify({ children: [{}] }) },
+      {
+        type: "text",
+        text: "None of these fields exist here. Keys at the top level: id, name, fills, children.",
       },
     ]);
   });
@@ -171,6 +277,425 @@ describe("create_svg", () => {
     expect(result.isError).toBe(true);
     expect(sent).toEqual([]);
   });
+});
+
+describe("process_image", () => {
+  const be32 = (n: number) => [(n >>> 24) & 255, (n >>> 16) & 255, (n >>> 8) & 255, n & 255];
+  const pngHeader = (width: number, height: number) =>
+    Buffer.from([
+      0x89,
+      0x50,
+      0x4e,
+      0x47,
+      0x0d,
+      0x0a,
+      0x1a,
+      0x0a,
+      ...be32(13),
+      0x49,
+      0x48,
+      0x44,
+      0x52,
+      ...be32(width),
+      ...be32(height),
+      8,
+      6,
+      0,
+      0,
+      0,
+    ]).toString("base64");
+  const pngBase64 = pngHeader(20, 10);
+
+  test("process_image never sends a plugin request", async () => {
+    const result = await call("process_image", {
+      source: { base64: pngBase64 },
+      maxSidePx: 8,
+      format: "webp",
+    });
+    expect(result.isError).toBeUndefined();
+    expect(sent).toEqual([]);
+    expect(runnerCalls).toHaveLength(1);
+    expect(runnerCalls[0].op).toEqual({
+      kind: "transform",
+      maxSidePx: 8,
+      format: "webp",
+      inline: true,
+    });
+    const info = await call("process_image", { source: { base64: pngBase64 }, info: true });
+    expect(info.isError).toBeUndefined();
+    expect(sent).toEqual([]);
+  });
+
+  test("process_image works with no file connected", async () => {
+    expect(node.listConnectedFiles()).toEqual([]);
+    const result = await call("process_image", { source: { base64: pngBase64 }, info: true });
+    expect(result.isError).toBeUndefined();
+    expect(JSON.parse(result.content[0].text)).toEqual({
+      width: 20,
+      height: 10,
+      format: "png",
+      bytes: Buffer.from(pngBase64, "base64").length,
+      original: {
+        width: 20,
+        height: 10,
+        format: "png",
+        bytes: Buffer.from(pngBase64, "base64").length,
+      },
+    });
+    expect(result.content).toHaveLength(1);
+    // Measuring reads the header in the relay; no image helper is involved.
+    expect(runnerCalls).toEqual([]);
+  });
+
+  test("asking for nothing measures the image", async () => {
+    const result = await call("process_image", { source: { base64: pngBase64 } });
+    expect(JSON.parse(result.content[0].text)).toMatchObject({ width: 20, height: 10 });
+    expect(runnerCalls).toEqual([]);
+  });
+
+  test("a transform result reports both sizes and carries the image block", async () => {
+    const result = await call("process_image", {
+      source: { base64: pngBase64 },
+      width: 10,
+      crop: { x: 0, y: 0, width: 5, height: 5 },
+      quality: 0.5,
+    });
+    expect(runnerCalls[0].op).toEqual({
+      kind: "transform",
+      width: 10,
+      crop: { x: 0, y: 0, width: 5, height: 5 },
+      quality: 0.5,
+      inline: true,
+    });
+    const summary = JSON.parse(result.content[0].text);
+    expect(summary).toMatchObject({ width: 20, height: 10, format: "png", bytes: 3 });
+    expect(summary.original).toMatchObject({ width: 20, height: 10, format: "png" });
+    expect(result.content[1]).toEqual({ type: "image", data: "QUJD", mimeType: "image/png" });
+  });
+
+  describe("output.path and inline results", () => {
+    const originalCwd = process.cwd();
+    let dir: string;
+    beforeEach(async () => {
+      dir = await mkdtemp(path.join(os.tmpdir(), "proc-img-"));
+      process.chdir(dir);
+    });
+    afterEach(async () => {
+      process.chdir(originalCwd);
+      await rm(dir, { recursive: true, force: true });
+    });
+
+    test("output.path writes the file, reports savedTo and returns no image block", async () => {
+      const result = await call("process_image", {
+        source: { base64: pngBase64 },
+        output: { path: "out/a.webp" },
+      });
+      expect(result.isError).toBeUndefined();
+      expect(runnerCalls[0].op).toMatchObject({
+        kind: "transform",
+        format: "webp",
+        inline: false,
+      });
+      const summary = JSON.parse(result.content[0].text);
+      expect(summary.savedTo).toEndWith(path.join("out", "a.webp"));
+      expect((await readFile(path.join(dir, "out", "a.webp"))).toString()).toBe("ABC");
+      expect(result.content.some((b: any) => b.type === "image")).toBe(false);
+    });
+
+    test("a second write to the same path is refused with a next step", async () => {
+      const args = { source: { base64: pngBase64 }, output: { path: "a.png" } };
+      expect((await call("process_image", args)).isError).toBeUndefined();
+      const again = await call("process_image", args);
+      expect(again.isError).toBe(true);
+      expect(again.content[0].text).toContain("output.path");
+      expect(again.content[0].text).toMatch(/new file name|delete/);
+    });
+
+    test("an existing output file is refused before the source is loaded", async () => {
+      await writeFile(path.join(dir, "taken.png"), "old");
+      const result = await call("process_image", {
+        source: { base64: pngBase64 },
+        output: { path: "taken.png" },
+      });
+      expect(result.isError).toBe(true);
+      expect(result.content[0].text).toContain("already exists");
+      expect(result.content[0].text).toMatch(/new file name|delete/);
+      expect(runnerCalls).toEqual([]);
+      expect((await readFile(path.join(dir, "taken.png"))).toString()).toBe("old");
+    });
+
+    test("an output path that is a folder is refused with an example file name", async () => {
+      await mkdir(path.join(dir, "out.png"));
+      const result = await call("process_image", {
+        source: { base64: pngBase64 },
+        output: { path: "out.png" },
+      });
+      expect(result.isError).toBe(true);
+      expect(result.content[0].text).toContain("must name a file");
+      expect(result.content[0].text).toContain("out/result.webp");
+      expect(runnerCalls).toEqual([]);
+    });
+
+    test("an extension that names no format is refused before loading, unless format is given", async () => {
+      const refused = await call("process_image", {
+        source: { base64: pngBase64 },
+        output: { path: "a.bin" },
+      });
+      expect(refused.isError).toBe(true);
+      expect(refused.content[0].text).toMatch(/\.png, \.jpg, \.jpeg or \.webp.*format/);
+      expect(runnerCalls).toEqual([]);
+      const ok = await call("process_image", {
+        source: { base64: pngBase64 },
+        format: "png",
+        output: { path: "a.bin" },
+      });
+      expect(ok.isError).toBeUndefined();
+    });
+
+    test("info with output is refused before loading", async () => {
+      const result = await call("process_image", {
+        source: { base64: pngBase64 },
+        info: true,
+        output: { path: "a.png" },
+      });
+      expect(result.isError).toBe(true);
+      expect(result.content[0].text).toContain("info only reports the size");
+      expect(runnerCalls).toEqual([]);
+    });
+
+    test("an inline result carries an image block with the format's mime type", async () => {
+      const result = await call("process_image", {
+        source: { base64: pngBase64 },
+        format: "webp",
+      });
+      expect(result.content[1]).toEqual({ type: "image", data: "QUJD", mimeType: "image/webp" });
+    });
+
+    test("an inline result over 8,000 px on a side is refused, a saved one is not", async () => {
+      runnerResult = { width: 8001, height: 100 };
+      const inline = await call("process_image", { source: { base64: pngBase64 }, format: "png" });
+      expect(inline.isError).toBe(true);
+      expect(inline.content[0].text).toContain("8,000 px");
+      const saved = await call("process_image", {
+        source: { base64: pngBase64 },
+        output: { path: "big.png" },
+      });
+      expect(saved.isError).toBeUndefined();
+    });
+
+    test("an inline result over 5 MB of base64 is refused with a next step", async () => {
+      runnerResult = { bytes: new Uint8Array(4_000_000) };
+      const inline = await call("process_image", { source: { base64: pngBase64 }, format: "png" });
+      expect(inline.isError).toBe(true);
+      expect(inline.content[0].text).toContain("Pass output.path");
+    });
+
+    test("an output path outside the working directory is named output.path", async () => {
+      const result = await call("process_image", {
+        source: { base64: pngBase64 },
+        output: { path: path.join(os.tmpdir(), "elsewhere.png") },
+      });
+      expect(result.isError).toBe(true);
+      expect(result.content[0].text).toContain("output.path");
+      expect(runnerCalls).toEqual([]);
+    });
+  });
+
+  test("a source over the pixel limit never reaches the runner", async () => {
+    const result = await call("process_image", { source: { base64: pngHeader(40000, 10) } });
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toContain("40000×10 px");
+    expect(runnerCalls).toEqual([]);
+  });
+
+  test("a 41 million pixel source is refused and says 40 million", async () => {
+    const result = await call("process_image", { source: { base64: pngHeader(6400, 6400) } });
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toContain("40 million pixels");
+    expect(runnerCalls).toEqual([]);
+  });
+
+  test("a format that contradicts the output extension is refused before loading", async () => {
+    const result = await call("process_image", {
+      source: { base64: pngBase64 },
+      format: "png",
+      output: { path: "out.jpg" },
+    });
+    expect(result.isError).toBe(true);
+    expect(runnerCalls).toEqual([]);
+  });
+
+  test("a runner failure comes back as an error result", async () => {
+    runnerError = new Error("The image helper stopped. Try a smaller size.");
+    const result = await call("process_image", { source: { base64: pngBase64 }, width: 5 });
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toContain("Try a smaller size");
+  });
+
+  // Every queued transform holds its whole source in the relay, so a burst past the runner's
+  // places is refused before anything is loaded; a header-only info call takes no place.
+  test("a burst past the image places is refused as busy before its source is loaded", async () => {
+    const hanging = () =>
+      Object.assign(new EventEmitter(), {
+        send: () => true,
+        kill() {
+          const self = this as unknown as EventEmitter;
+          setTimeout(() => {
+            self.emit("exit", null);
+            self.emit("disconnect");
+          }, 0);
+          return true;
+        },
+      });
+    const runner = new ImageRunner({ spawn: hanging as any, timeoutMs: 150, maxJobs: 2 });
+    const burst = new Map<string, (...args: any[]) => Promise<any>>();
+    registerTools(
+      { tool: (name: string, ...a: any[]) => burst.set(name, a.at(-1)) } as any,
+      node as any,
+      0,
+      { imageRunner: runner }
+    );
+    const run = burst.get("process_image")!;
+    const busy = [
+      run({ source: { base64: pngBase64 }, width: 5 }),
+      run({ source: { base64: pngBase64 }, width: 5 }),
+    ];
+    // This path does not exist: reading it would fail with "not found", not "busy".
+    const third = await run({ source: { path: "no-such-image.png" }, width: 5 });
+    expect(third.isError).toBe(true);
+    expect(third.content[0].text).toMatch(/busy with 2 other images.*try again/i);
+    const info = await run({ source: { base64: pngBase64 }, info: true });
+    expect(info.isError).toBeUndefined();
+
+    // Both places come back when their calls fail (here, on the time limit).
+    for (const result of await Promise.all(busy)) expect(result.isError).toBe(true);
+    const after = await run({ source: { path: "no-such-image.png" }, width: 5 });
+    expect(after.content[0].text).not.toMatch(/busy/);
+  });
+
+  // Screenshots take a place too, before the plugin is asked: a mixed burst never holds more
+  // images in the relay than there are places.
+  test("a mixed burst of screenshots and transforms never holds more than the places", async () => {
+    const hanging = () =>
+      Object.assign(new EventEmitter(), {
+        pid: 1,
+        send: () => true,
+        kill() {
+          const self = this as unknown as EventEmitter;
+          setTimeout(() => {
+            self.emit("exit", null);
+            self.emit("disconnect");
+          }, 0);
+          return true;
+        },
+      });
+    const runner = new ImageRunner({ spawn: hanging as any, timeoutMs: 150, maxJobs: 2 });
+    let held = 0;
+    let most = 0;
+    const counted = {
+      run: runner.run.bind(runner),
+      reserve: () => {
+        const slot = runner.reserve();
+        most = Math.max(most, ++held);
+        return {
+          release: () => {
+            held--;
+            slot.release();
+          },
+        };
+      },
+    };
+    const tools = new Map<string, (...args: any[]) => Promise<any>>();
+    registerTools(
+      { tool: (name: string, ...a: any[]) => tools.set(name, a.at(-1)) } as any,
+      node as any,
+      0,
+      { imageRunner: counted as any }
+    );
+    // A tall export the relay must cut into tiles, so the screenshot waits on the helper.
+    nextData = {
+      exports: [
+        {
+          nodeId: "1:1",
+          nodeName: "Tall",
+          format: "PNG",
+          base64: Buffer.from(pngHeader(400, 1600), "base64").toString("base64"),
+          width: 400,
+          height: 1600,
+          tiles: [0, 1, 2, 3].map((i) => ({ x: 0, y: i * 400, width: 400, height: 400 })),
+        },
+      ],
+    };
+    const shot = tools.get("get_screenshot")!({ nodeIds: ["1:1"] });
+    const transform = tools.get("process_image")!({ source: { base64: pngBase64 }, width: 5 });
+    sent.length = 0;
+    const refused = await tools.get("get_screenshot")!({ nodeIds: ["1:2"] });
+    expect(refused.isError).toBe(true);
+    expect(refused.content[0].text).toMatch(/busy with 2 other images/);
+    // The refused screenshot was never asked of the plugin.
+    expect(sent).toEqual([]);
+    const refusedTransform = await tools.get("process_image")!({
+      source: { path: "no-such-image.png" },
+      width: 5,
+    });
+    expect(refusedTransform.content[0].text).toMatch(/busy/);
+    await Promise.all([shot, transform]);
+    expect(most).toBe(2);
+    expect(held).toBe(0);
+  });
+
+  // Measuring reads only the header, so it takes no place and works while every place is held.
+  test("info on a path or base64 source works while every place is held", async () => {
+    const runner = {
+      run: fakeRunner.run,
+      reserve: () => {
+        throw new Error("The relay is busy with 3 other images. Try again in a moment.");
+      },
+    };
+    const tools = new Map<string, (...args: any[]) => Promise<any>>();
+    registerTools(
+      { tool: (name: string, ...a: any[]) => tools.set(name, a.at(-1)) } as any,
+      node as any,
+      0,
+      { imageRunner: runner as any }
+    );
+    const info = await tools.get("process_image")!({ source: { base64: pngBase64 }, info: true });
+    expect(info.isError).toBeUndefined();
+    expect(JSON.parse(info.content[0].text)).toMatchObject({ width: 20, height: 10 });
+    // A URL is downloaded whole, so it needs a place.
+    const url = await tools.get("process_image")!({
+      source: { url: "https://example.com/a.png" },
+      info: true,
+    });
+    expect(url.content[0].text).toMatch(/busy/);
+  });
+
+  test("process_image shrinks a real PNG end to end", async () => {
+    const rgba = new Uint8Array(60 * 40 * 4).fill(200);
+    const png = await encodePixels(rgba, 60, 40, "png");
+    // The shared registration above injects a fake runner; this one registers the tools a second
+    // time with no runner, so process_image runs through the real helpers.
+    const handlers2 = new Map<string, (...args: any[]) => Promise<any>>();
+    registerTools(
+      { tool: (name: string, ...a: any[]) => handlers2.set(name, a.at(-1)) } as any,
+      node as any,
+      0
+    );
+    const result = await handlers2.get("process_image")!({
+      source: { base64: Buffer.from(png).toString("base64") },
+      maxSidePx: 30,
+      format: "webp",
+    });
+    expect(result.isError).toBeUndefined();
+    const summary = JSON.parse(result.content[0].text);
+    expect(summary).toMatchObject({ width: 30, height: 20, format: "webp" });
+    expect(summary.original).toMatchObject({ width: 60, height: 40, format: "png" });
+    expect(result.content[1].mimeType).toBe("image/webp");
+    const out = Buffer.from(result.content[1].data, "base64");
+    expect(out.subarray(0, 4).toString()).toBe("RIFF");
+    expect(out.length).toBe(summary.bytes);
+    expect(sent).toEqual([]);
+  }, 60_000);
 });
 
 describe("set_node_properties", () => {

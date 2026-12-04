@@ -600,7 +600,7 @@
         ><a class="" href="01b-files-versions-guide.html"
           ><span>1b · Files, versions, guide</span><small>18/21</small></a
         ><a class="" href="01c-native-image-data.html"
-          ><span>1c · Built-in image and data tools</span><small>6/29</small></a
+          ><span>1c · Built-in image and data tools</span><small>29/29</small></a
         ><a class="" href="02a-screenshots.html"
           ><span>2a · Screenshots that fit</span><small>0/17</small></a
         ><a class="cur" href="02b-file-fonts-layout.html"
@@ -629,7 +629,7 @@
           <h1>File key, fonts, layout check</h1>
           <p>The rest of release 0.13.0, on the same branch as 2a, then the live check and ship.</p>
           <div class="meta">
-            <span class="chip s-todo">not started</span><span class="chip">4 tasks</span
+            <span class="chip s-done">done (0.13.0)</span><span class="chip">4 tasks</span
             ><span class="chip">0 of 17 steps done</span
             ><a
               class="rq p-must"
@@ -656,7 +656,7 @@
               >R-VIS-03</a
             >
           </div>
-          <div class="sun todo" aria-hidden="true"></div>
+          <div class="sun" aria-hidden="true"></div>
         </div>
         <section class="viz">
           <h4>Where this phase works</h4>
@@ -872,9 +872,11 @@ server/src/bridge.test.ts"
               <code>.claude/CLAUDE.md</code> tool count (65 → 67).
             </li>
             <li>
-              Spec deviation, recorded in the overview: a duplicate is re-keyed permanently (a fresh
-              id written into its document) rather than given a session suffix. The newcomer is
-              re-keyed before it is listed, so no agent ever holds the key it loses.
+              Spec approach, recorded in the overview: a second window or duplicate takes a
+              per-session key <code>&lt;key&gt;-w&lt;4 random&gt;</code> and writes nothing into the
+              document (the permanent re-key was dropped: two windows share one document). The
+              newcomer takes it before it is listed, so no agent ever holds the key it loses. The
+              socket carries <code>durable=0</code> and <code>keyReason=duplicate|readonly</code>.
             </li>
             <li>
               <code>check_layout</code> works on a plain snapshot (<code>CheckNode</code>) built by
@@ -930,8 +932,9 @@ server/src/bridge.test.ts"
                   } | undefined, session: string): &quot;accept&quot; | &quot;replace&quot; |
                   &quot;rekey&quot;</code
                 >. On <code>rekey</code> the bridge sends
-                <code>{ type: &quot;relay-rekey&quot; }</code> and closes; the plugin writes a fresh
-                id and reconnects.
+                <code>{ type: &quot;relay-rekey&quot; }</code> and closes; the plugin takes a
+                session key (<code>&lt;key&gt;-w&lt;4 random&gt;</code>, nothing written) and
+                reconnects.
               </li>
             </ul>
             <ul>
@@ -1197,13 +1200,18 @@ server/src/bridge.test.ts"
                 >.
               </li>
               <li>
-                Rules: <code>maxFindings</code> defaults to 200. Text overflow means
-                <code>renderBox</code> exceeds <code>box</code> by more than 1 px, or
-                <code>textAutoResize</code> is <code>NONE</code> with clipped content. Overlap
-                counts only among siblings in a frame with
-                <code>layoutMode === &quot;NONE&quot;</code>, above an area share of
-                <code>overlapThreshold</code> (0.1). Hard-coded colours only with
-                <code>deep: true</code>.
+                Rules: <code>maxFindings</code> defaults to 200. Text overflow follows
+                <code>textAutoResize</code>: <code>WIDTH_AND_HEIGHT</code> is skipped,
+                <code>HEIGHT</code> is judged horizontally only, <code>NONE</code> and
+                <code>TRUNCATE</code> on both axes, with 1 px of slack (vertical slack also allows
+                glyph overhang up to 25% of the largest font size). A finding for an auto-resize
+                mismatch (text that would fit if its mode changed) is deferred. Below an
+                <code>INSTANCE</code> only the text and font rules run, and an empty frame in an
+                auto-layout parent is a spacer, not &quot;empty&quot;. Overlap counts only among
+                siblings in a frame with <code>layoutMode === &quot;NONE&quot;</code>, above an area
+                share of <code>overlapThreshold</code> (0.1). Hard-coded colours only with
+                <code>deep: true</code>, and only where a local colour variable, or a local paint
+                style's solid colour, has the same value (the finding names it).
               </li>
             </ul>
             <ul>
@@ -1285,6 +1293,11 @@ server/src/bridge.test.ts"
                       A 1440×9000 frame returns readable tiles; no reply exceeds the call budget.
                     </li>
                     <li>
+                      A 1440×25000 frame reaches the 40 MP cap: confirm the real export matches the
+                      plan and nothing is cropped.
+                    </li>
+                    <li>A wide FigJam board returns grid tiles.</li>
+                    <li>
                       Reconnect, then restart Figma: the key is unchanged. Duplicate the file: both
                       connect with distinct keys.
                     </li>
@@ -1297,6 +1310,65 @@ server/src/bridge.test.ts"
                       and nothing else, on 5,000 nodes in under 10 s.
                     </li>
                     <li>One follower call for each new path.</li>
+                    <li>
+                      The plugin-data write: press Ctrl+Z right after launch and record what it
+                      undoes; whether the id write is its own undo step; whether it marks the file
+                      as edited; and the same in FigJam, Slides, Dev Mode and a view-only file.
+                    </li>
+                    <li>
+                      Two windows of one file: the second takes a <code>-w…</code> session key,
+                      writes nothing, and <code>list_files</code> marks it as a second window.
+                    </li>
+                    <li>
+                      A duplicate opened during a long call: the first window's call finishes and
+                      nothing mixes.
+                    </li>
+                    <li>
+                      A quick relaunch within 2 s: the key is kept, and record what the panel shows
+                      meanwhile.
+                    </li>
+                    <li>
+                      Leader hand-off with an original and a duplicate connected: both reconnect,
+                      the original keeps its key.
+                    </li>
+                    <li>
+                      Code Connect: a mapping shows under a <code>relay-…</code> key, and
+                      <code>figmaFileKey</code> is asked for.
+                    </li>
+                    <li>
+                      The wrong-file guard: an unknown <code>relay-…</code> key is refused with the
+                      connected files listed, while a figma.com-style key or a name still routes.
+                    </li>
+                    <li>
+                      Text overflow across line heights (90%, 100%, 150%), italics,
+                      <code>TRUNCATE</code> and each <code>textAutoResize</code> mode: no false
+                      flags, and a real spill is found.
+                    </li>
+                    <li>
+                      A library-heavy frame (many instances): only text and font rules fire inside
+                      instances.
+                    </li>
+                    <li>
+                      <code>deep</code> in FigJam, Slides and Dev Mode, and in a file with no
+                      variables or paint styles.
+                    </li>
+                    <li>
+                      A page over 20,000 nodes: <code>check_layout</code> stops at 5,000 with
+                      <code>stoppedAt</code>, and progress starts without a long count first.
+                    </li>
+                    <li>
+                      The stable 0.12.x plugin against the new server: an unknown tool says to
+                      relaunch the plugin, and <code>list_files</code> shows its version.
+                    </li>
+                    <li>
+                      Fonts edge cases: a family in the wrong case, a missing style, a font that
+                      fails to load, and <code>fontsOptional</code>.
+                    </li>
+                    <li>
+                      Follower calls for every new path (<code>list_fonts</code>,
+                      <code>check_layout</code>, <code>run_script</code> with <code>fonts</code>, a
+                      refused <code>relay-…</code> key).
+                    </li>
                   </ul>
                 </div>
               </li>
