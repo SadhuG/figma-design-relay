@@ -2241,6 +2241,40 @@ describe("the rekey probe", () => {
     ]);
   }, 10_000);
 
+  // Each incumbent reconnect starts a new hold of the same newcomer; its socket's listeners must
+  // be installed once, not once per hold (11 holds tripped MaxListenersExceededWarning).
+  test("many incumbent reconnects during a hold keep the newcomer's listeners bounded", async () => {
+    await connectWith("fileKey=dup&fileName=A&session=s1&durable=1");
+    const fresh = new WebSocket(
+      `ws://127.0.0.1:${leader.address()!.port}/ws?fileKey=dup&fileName=B&session=s2&durable=1`
+    );
+    sockets.push(fresh);
+    const pendings: string[] = [];
+    fresh.on("message", (data) => {
+      if (String(data) === PENDING) pendings.push(String(data));
+    });
+    await open(fresh);
+    const held = (leader.getBridge() as unknown as { held: Set<WebSocket> }).held;
+    const newcomer = [...held][0];
+    expect(newcomer).toBeDefined();
+    const start = {
+      close: newcomer.listenerCount("close"),
+      error: newcomer.listenerCount("error"),
+    };
+    for (let i = 0; i < 12; i++) {
+      const before = pendings.length;
+      await connectWith("fileKey=dup&fileName=A&session=s1&durable=1");
+      // Wait until this reconnect has started the newcomer's next hold.
+      const giveUp = Date.now() + 1000;
+      while (pendings.length === before && Date.now() < giveUp) {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
+    }
+    expect(pendings.length).toBeGreaterThanOrEqual(13);
+    expect(newcomer.listenerCount("close")).toBe(start.close);
+    expect(newcomer.listenerCount("error")).toBe(start.error);
+  }, 20_000);
+
   // A held newcomer is told it is held, so its panel does not call it Live on a timer. Here the
   // incumbent reconnects mid-hold, which holds the newcomer a second time: it is told each time,
   // and never listed until it is re-keyed.

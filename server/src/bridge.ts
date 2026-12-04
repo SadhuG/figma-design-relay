@@ -292,6 +292,8 @@ export class Bridge {
   private pending = new Map<string, PendingRequest>();
   /** Newcomers held, unlisted, while a duplicate-key probe of the incumbent runs. */
   private held = new Set<WebSocket>();
+  /** Held newcomers whose own listeners are installed: once per socket, however many holds. */
+  private guarded = new WeakSet<WebSocket>();
   private counter = 0;
   private pingTimer: ReturnType<typeof setInterval> | null = null;
   private followerCount = 0;
@@ -423,10 +425,14 @@ export class Bridge {
       // A relaunch can reach us before the old socket's close does, so probe first. The newcomer
       // is held, unlisted, while the old socket answers or times out.
       const old = existing!;
-      ws.on("error", () => {});
+      // Once per socket: an incumbent that reconnects mid-hold holds the same newcomer again.
+      if (!this.guarded.has(ws)) {
+        this.guarded.add(ws);
+        ws.on("error", () => {});
+        ws.once("close", () => this.held.delete(ws));
+      }
       this.held.add(ws);
       const heldSince = Date.now();
-      ws.once("close", () => this.held.delete(ws));
       // Said at once, so the panel waits for relay-status (or the re-key) instead of calling an
       // open socket Live on its timer while it is held unlisted. Sent on each hold.
       if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "relay-pending" }));
