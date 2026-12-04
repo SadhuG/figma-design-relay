@@ -139,6 +139,13 @@ export function leftOpenAt(ws: WebSocket): number | undefined {
  * Bun's server socket never calls `close()` for a peer close: it goes from OPEN straight to
  * CLOSED and emits 'close', which the fallback stamps, as it does an error or a dropped TCP
  * connection on either runtime.
+ *
+ * The TCP fallback is late, and only ever in the safe direction. A FIN or RST without a close
+ * frame (ws sets CLOSING itself, without calling `close()`) is stamped only when Node delivers
+ * 'close' or 'error', and event-loop work can stretch that delay. A stamp pushed past the
+ * deadline makes a socket that really left before it look alive then, so the hold re-keys a
+ * newcomer that was a legitimate relaunch (it reconnects under another key). It can never give
+ * a second copy the durable key: a late stamp only moves the departure later, never earlier.
  */
 function watchLeavingOpen(ws: WebSocket): void {
   if (watchedLeaving.has(ws)) return;

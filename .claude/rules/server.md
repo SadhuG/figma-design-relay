@@ -174,7 +174,10 @@ Adding a tool? Use the `add-mcp-tool` skill — it is a checklist across both pa
   calls the socket's own `close()` when a peer's close frame arrives (`receiverOnConclude`,
   lib/websocket.js lines 1166-1167), so wrapping `close()` and `terminate()` stamps both
   sides; Bun's server socket goes from OPEN straight to CLOSED with 'close', which the
-  'close'/'error' fallback stamps. Re-check that line on a ws upgrade. `Bridge.close()` ends
+  'close'/'error' fallback stamps. Re-check that line on a ws upgrade. The TCP fallback (a
+  FIN/RST without a close frame) stamps only when Node delivers 'close'/'error', which
+  event-loop work can stretch: a stamp delayed past the deadline can only re-key a
+  legitimate relaunch, conservatively, and never give a copy the durable key. `Bridge.close()` ends
   every hold first (timer and answer listeners go at once), so the closes that follow never
   file a newcomer. A hold leaves `held` only in the flush, never on the newcomer's close.
   The newcomer is sent `relay-pending` when each hold starts or moves, so its panel shows
