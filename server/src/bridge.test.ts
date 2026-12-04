@@ -3254,6 +3254,76 @@ describe("hold decisions, driven by hand", () => {
     }
   });
 
+  // Finding (round 29, 1a): the incumbent was CLOSING and the earlier copy had gone when the
+  // incumbent's reconnect arrived between the two deadlines. Settling the earlier hold dropped
+  // the incumbent from the registry, the reconnect lost its same-session priority, and the
+  // later copy took the key before its own deadline. The reconnect's priority is judged by the
+  // key's holder as it was when the reconnect arrived.
+  test("a reconnect between two deadlines keeps the key after the earlier, gone copy settles", async () => {
+    const reconnectAt = 12_030;
+    const loop = handDriven((due) => (due < reconnectAt ? reconnectAt - due + 50 : 0));
+    const bridge = new Bridge();
+    try {
+      const incumbent = new FakeSocket();
+      handConnect(bridge, incumbent, "s1");
+      const first = new FakeSocket();
+      const later = new FakeSocket();
+      const reconnect = new FakeSocket();
+      loop.at(10_010, () => handConnect(bridge, first, "s2"));
+      loop.at(10_060, () => handConnect(bridge, later, "s3"));
+      loop.at(10_500, () => incumbent.close());
+      loop.at(11_000, () => {
+        first.close();
+        first.finish();
+      });
+      loop.at(reconnectAt, () => handConnect(bridge, reconnect, "s1"));
+      loop.at(reconnectAt + 100, () => incumbent.finish());
+      await loop.run();
+      expect(later.outcome).toBe("relay-rekey");
+      expect(later.sent.map((text) => JSON.parse(text).type)).not.toContain("relay-status");
+      expect(reconnect.outcome).toBe("relay-status");
+      expect((bridge as any).connections.get("k")?.ws).toBe(reconnect);
+    } finally {
+      bridge.close();
+      loop.restore();
+    }
+  });
+
+  // Finding (round 29, 1b): the earlier copy was rightly re-keyed when the reconnect arrived
+  // between the deadlines, but sending that re-key stalled past the later deadline, and the
+  // settlement went on to decide the later hold too. A connection settles only the holds due
+  // when it arrived, however long settling takes.
+  test("a stall while settling cannot settle a hold that was not due when the reconnect came", async () => {
+    const reconnectAt = 12_030;
+    const loop = handDriven((due) => (due < reconnectAt ? reconnectAt - due + 50 : 0));
+    const bridge = new Bridge();
+    try {
+      const incumbent = new FakeSocket();
+      handConnect(bridge, incumbent, "s1");
+      const first = new FakeSocket();
+      const later = new FakeSocket();
+      const reconnect = new FakeSocket();
+      first.send = (data: unknown, done?: (err?: Error) => void) => {
+        if (String(data).includes("relay-rekey")) loop.advance(12_100); // past the later deadline
+        FakeSocket.prototype.send.call(first, data, done);
+      };
+      loop.at(10_010, () => handConnect(bridge, first, "s2"));
+      loop.at(10_060, () => handConnect(bridge, later, "s3"));
+      loop.at(10_100, () => incumbent.emit("pong", Buffer.alloc(0)));
+      loop.at(12_020, () => incumbent.close()); // alive at the first deadline, gone by the later
+      loop.at(reconnectAt, () => handConnect(bridge, reconnect, "s1"));
+      loop.at(reconnectAt + 200, () => incumbent.finish());
+      await loop.run();
+      expect(first.outcome).toBe("relay-rekey");
+      expect(later.outcome).toBe("relay-rekey");
+      expect(later.sent.map((text) => JSON.parse(text).type)).not.toContain("relay-status");
+      expect((bridge as any).connections.get("k")?.ws).toBe(reconnect);
+    } finally {
+      bridge.close();
+      loop.restore();
+    }
+  });
+
   /** A small seeded generator (mulberry32), so a failing iteration can be replayed. */
   function seeded(seed: number): () => number {
     let state = seed | 0;

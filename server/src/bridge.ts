@@ -515,16 +515,26 @@ export class Bridge {
     wantsStatus: boolean,
     versions: ConnectionVersions = {}
   ): void {
-    // A new connection changes who may own this key. Holds already past their deadline are
-    // decided first, against the key as it stood before this connection.
-    this.flushHolds(fileKey, { overdueOnly: true });
+    // Taken on arrival, before anything is settled: the moment this connection came, and the
+    // key's holder then. Settling can drop that holder or stall, and must change neither.
+    const cutoff = performance.now();
     const { session } = versions;
+    const incumbent = this.connections.get(fileKey);
+    // A new connection changes who may own this key. Holds already due when it came are
+    // decided first, against the key as it stood before this connection.
+    this.flushHolds(fileKey, { cutoff });
     const holder = this.connections.get(fileKey);
-    if (session !== undefined && holder && !holder.legacySession && holder.session === session) {
+    const ownSession =
+      session !== undefined &&
+      incumbent &&
+      !incumbent.legacySession &&
+      incumbent.session === session;
+    // No copy took the key while the due holds were settled: it is the incumbent's, or empty.
+    if (ownSession && (holder === undefined || holder.ws === incumbent.ws)) {
       // The key's own plugin reconnecting: it is the incumbent, back, even while its old socket
-      // is still CLOSING. It takes the key before a hold that is not yet due can be decided
-      // against the leaving socket, and those holds move to it with their deadlines
-      // (`moveHoldsTo`); only then is anything else decided.
+      // is still CLOSING or a settled hold has just dropped it. It takes the key before a hold
+      // that was not yet due can be decided against the leaving socket, and those holds move
+      // to it with their deadlines (`moveHoldsTo`); only then is anything else decided.
       this.registerConnection(ws, fileKey, fileName, editorType, wantsStatus, versions);
       this.flushHolds(fileKey);
       return;
@@ -700,18 +710,22 @@ export class Bridge {
    * hold's own deadline timer. The steps it applies (filing a newcomer, dropping a dead
    * incumbent) never start another flush of the key (`flushing`); afterwards it looks again,
    * since a filing can move other holds onto the new socket.
-   * @param overdueOnly - Decide only holds past their deadline: a new connection's first step,
-   *   so a reconnect of the incumbent can still take over a hold that is not yet due.
+   * @param cutoff - Decide only holds whose deadline is at or before this time, each by
+   *   `decideHold` (its facts as of its own deadline): a new connection's first step, with
+   *   the time it arrived, so a reconnect of the incumbent can still take over a hold that was
+   *   not yet due then. Fixed for the whole pass: however long settling takes (a stalled
+   *   send, say), a hold due after the cutoff is never settled in it.
    */
-  private flushHolds(fileKey: string, { overdueOnly = false } = {}): void {
+  private flushHolds(fileKey: string, { cutoff }: { cutoff?: number } = {}): void {
     if (this.flushing.has(fileKey)) return;
     this.flushing.add(fileKey);
     try {
       for (;;) {
-        const now = performance.now();
+        const now = cutoff ?? performance.now();
         const decided: Array<[PendingHold, "rekey" | "file"]> = [];
         for (const hold of [...this.held.values()].sort((a, b) => a.deadline - b.deadline)) {
-          if (hold.fileKey !== fileKey || (overdueOnly && now < hold.deadline)) continue;
+          if (hold.fileKey !== fileKey) continue;
+          if (cutoff !== undefined && hold.deadline > cutoff) continue;
           const decision = holdDecisionAt(this.holdFacts(hold), now);
           if (decision) decided.push([hold, decision]);
         }
