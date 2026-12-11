@@ -2100,7 +2100,14 @@ describe("duplicate file keys", () => {
         .map((file) => file.fileKey)
     ).toEqual(["k1", "relay-abc-12345678"]);
     expect((await leader.getBridge().send("get_node", ["1:1"], "k1")).data).toBe("ok");
-    await expect(connectWith("fileKey=%20%20&session=s3")).rejects.toBeDefined();
+    const blank = new WebSocket(
+      `ws://127.0.0.1:${leader.address()!.port}/ws?fileKey=%20%20&session=s3`
+    );
+    const outcome = await new Promise<string>((resolve) => {
+      blank.on("open", () => resolve("open"));
+      blank.on("error", () => resolve("refused"));
+    });
+    expect(outcome).toBe("refused");
   });
 
   test("durable=0 is listed as non-durable", async () => {
