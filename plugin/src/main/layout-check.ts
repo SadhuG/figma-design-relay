@@ -594,6 +594,10 @@ function overlappingPairs(
         } else {
           boxCompared++;
           if (shared / Math.min(a.shapeArea, b.shapeArea) <= threshold) continue;
+          // Inside an upright layer by its box is inside it by shape: layering, as below.
+          const [outer, inner] = a.shapeArea >= b.shapeArea ? [a, b] : [b, a];
+          const inside = !outer.turned && contains(outer.node.box, inner.node.box);
+          if (inside && inner.shapeArea < 0.9 * outer.shapeArea) continue;
         }
       } else {
         const areaA = area(a.node.box);
@@ -1405,7 +1409,7 @@ export async function runLayoutCheck(
   }
   if (boxCompared) {
     notes.push(
-      "A frame has too many rotated layers to compare them all by shape, so some were compared by their bounding boxes: an overlap reported between rotated layers there may not be real. Pass a nodeId for a smaller part of the file."
+      "A frame has too many rotated layers to compare them all by shape, so some were compared by their bounding boxes: an overlap reported there that involves a rotated layer may not be real. Pass a nodeId for a smaller part of the file."
     );
   }
   if (snapshot.stopped) {

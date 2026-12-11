@@ -220,6 +220,18 @@ describe("checkLayout rules", () => {
       expect(crowded.boxCompared).toBeGreaterThan(0);
     });
 
+    // A turned layer whose box is inside an upright one is inside it by shape too.
+    test("past the shape checks, a turned layer inside an upright one is still layering", () => {
+      const decoys = Array.from({ length: 700 }, (_, i) =>
+        turnedRect(`d${i}`, 1000 + i * 2, 0, 1400, 1)
+      );
+      const card = node({ id: "card", type: "RECTANGLE", box: box(9000, 0, 400, 400) });
+      const icon = turnedRect("icon", 9200, 100, 50, 50);
+      const result = checkLayout(frame([card, icon, ...decoys]));
+      expect(result.boxCompared).toBeGreaterThan(0);
+      expect(result.findings.map((f) => f.nodeId)).not.toContain("icon");
+    });
+
     test("thousands of turned layers on one spot stay fast, with an honest total", () => {
       const count = 4999;
       const kids = Array.from({ length: count }, (_, i) => turnedRect(`t${i}`, 100, 0, 50, 50));
