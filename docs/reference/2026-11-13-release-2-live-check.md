@@ -453,6 +453,24 @@ Server only: overdue holds now settle before any event that changes a key's owne
 
 Screen's identity was restored to `relay-mwf1ytev-b42yncbe` / "Screen", and its plugin was closed.
 
+### At `f455081` (final candidate, after review round 35), 2026-12-11
+
+The duplicate-key hold is gone: the leader now accepts, replaces or re-keys a connection the moment it arrives. Plugin `code.js` `dda865bb…`, `index.html` `f3beee61…`. The leader on 1997 was restarted on this build, the controller did the clicks while the user was away, and every call went through a follower.
+
+| Case                                                                                                                                                                                                                                                                | Result |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------ |
+| DS after a week closed: the same durable key `relay-mwo6zw6j-hsvoq6bz` (at `5b43b3e`)                                                                                                                                                                               | PASS   |
+| Relaunch in DS with the previous instance open, five times at `5b43b3e` and again at `f455081`: the leader log always shows disconnect then connect, same durable key, no re-key                                                                                    | PASS   |
+| Same-name copy (Screen given DS's stored id): re-keyed at once to `relay-mwo6zw6j-hsvoq6bz-w1zhj` (`durable: false`, `keyReason: "duplicate"`), the panel showed it connected, and DS kept its key. Leader log: "Duplicate file key, asking the newcomer to re-key" | PASS   |
+| Each key reaches its own file: `figma.root.name` is "DS" for the durable key and "Screen" for the re-keyed one                                                                                                                                                      | PASS   |
+| DS's plugin closed while the copy stayed connected: an edit and a read with DS's key are both refused and name DS as disconnected; neither reaches the copy                                                                                                         | PASS   |
+| `check_layout` on turned layers: two separated rotated bars are not reported, a crossing pair and an upright overlap are (`total: 2`)                                                                                                                               | PASS   |
+| `check_layout` on 700 turned bars in one frame: answers in 5.9 s, with the note that shape checks ran out                                                                                                                                                           | PASS   |
+| `get_screenshot` as SVG, PDF and PNG                                                                                                                                                                                                                                | PASS   |
+| `get_screenshot` of five noise frames (85 MB together): refused with "These 5 frames export to 85 MB together, too large to send at once…", and the plugin stayed connected                                                                                         | PASS   |
+
+The temporary layers in DS were deleted. Screen's identity was restored to `relay-mwf1ytev-b42yncbe` / "Screen", and a relaunch connected under that key.
+
 ### Exceptions (unchanged)
 
 The user's earlier exceptions stand: Dev Mode (no seat), a real view-only file (none shared), and two windows of one file (Figma desktop focuses the existing window). Unit tests cover all three.
