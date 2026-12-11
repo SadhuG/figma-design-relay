@@ -4,14 +4,14 @@ Overall: **PASS**, with the user's three recorded exceptions: Dev Mode, a real v
 
 - **First run (2026-11-13):** see the results table below. Case 5 was partial, and cases 8–11 and 20 were deferred to the shipping pass. Four bugs found then were fixed (25d9060, f910cd8, c5f781c, 09f744b, 7203c1d) and re-verified live.
 - **Shipping pass (2026-11-20):** cases 5, 8, 9, 11, 18 and 20 passed. Case 10 can't be reproduced in Figma desktop.
-- **Shipping pass, part 2 (2026-12-03):** these checks ran during review rounds 5–14, on three builds after the 0.12.0 merge: `655368a` (routing, keys, duplicates, undo, leader hand-off, screenshots, fonts, old plugin), `70ea4f6` (`check_layout`) and `6287d6b` (`check_layout` and a tall screenshot). Later review rounds changed the build again, so the affected checks were repeated on each one, up to the final candidate `f455081` on 2026-12-11. All passed.
+- **Shipping pass, part 2 (2026-12-03):** these checks ran during review rounds 5–14, on three builds after the 0.12.0 merge: `655368a` (routing, keys, duplicates, undo, leader hand-off, screenshots, fonts, old plugin), `70ea4f6` (`check_layout`) and `6287d6b` (`check_layout` and a tall screenshot). Later review rounds changed the build again, so the affected checks were repeated on selected builds, each with its own section below, ending with the final candidate `f455081` on 2026-12-11. Some builds in between were replaced before a live check. All passed.
 
 ## Candidate and setup
 
 - **Branch:** `feat/relay-daily-friction`.
 - **Cases 1–4, 6, 7, 12–19, 21:** run at `056fe70` (code as of `999a4aa`).
 - **Fix verification:** `09f744b`.
-- **Current head:** `7203c1d`, with plugin build `code.js` SHA-256 `ebdc18a1…a762` and `index.html` `6d2456ed…7b08`.
+- **Head at the end of the first run:** `7203c1d`, with plugin build `code.js` SHA-256 `ebdc18a1…a762` and `index.html` `6d2456ed…7b08`.
 - **Relay:** the leader on 127.0.0.1:1997 was held by `server/.smoke/hold-leader.mjs` from this worktree. Every call went through `server/.smoke/call.mjs`, which runs as a follower over `/rpc`, so the follower path was exercised for every case.
 - **Plugin:** "Figma Design Relay (Dev: daily-friction, port 1997)", launched in each tab by a Codex computer-use agent.
 - **Files and keys** (all scratch, confirmed by the user):
@@ -310,7 +310,7 @@ computer-use agent did the Figma clicks. Scratch files only.
 - **`process_image` over `/rpc`:** HTTP 400, "process_image runs in the MCP server process, not in
   Figma… Call process_image over MCP stdio".
 
-## Shipping pass, part 2: after merging 0.12.0, during review rounds 5–14, 2026-12-03
+## Shipping pass, part 2: after merging 0.12.0, during review rounds 5–35, 2026-12-03 to 2026-12-11
 
 ### Setup
 
