@@ -1,10 +1,10 @@
 # Release 0.13.0 live check — 2026-11-13
 
-Overall: **PASS**, with the user's three recorded exceptions: Dev Mode, a real view-only file, and two windows of one file. The final candidate `6287d6b` is covered in "Shipping pass, part 2" at the end.
+Overall: **PASS**, with the user's three recorded exceptions: Dev Mode, a real view-only file, and two windows of one file. The final candidate `f455081` is covered at the end of "Shipping pass, part 2".
 
 - **First run (2026-11-13):** see the results table below. Case 5 was partial, and cases 8–11 and 20 were deferred to the shipping pass. Four bugs found then were fixed (25d9060, f910cd8, c5f781c, 09f744b, 7203c1d) and re-verified live.
 - **Shipping pass (2026-11-20):** cases 5, 8, 9, 11, 18 and 20 passed. Case 10 can't be reproduced in Figma desktop.
-- **Shipping pass, part 2 (2026-12-03):** these checks ran during review rounds 5–14, on three builds after the 0.12.0 merge: `655368a` (routing, keys, duplicates, undo, leader hand-off, screenshots, fonts, old plugin), `70ea4f6` (`check_layout`) and the final candidate `6287d6b` (`check_layout` and a tall screenshot). All passed.
+- **Shipping pass, part 2 (2026-12-03):** these checks ran during review rounds 5–14, on three builds after the 0.12.0 merge: `655368a` (routing, keys, duplicates, undo, leader hand-off, screenshots, fonts, old plugin), `70ea4f6` (`check_layout`) and `6287d6b` (`check_layout` and a tall screenshot). Later review rounds changed the build again, so the affected checks were repeated on each one, up to the final candidate `f455081` on 2026-12-11. All passed.
 
 ## Candidate and setup
 
@@ -372,7 +372,7 @@ Plugin `code.js` `1ef6148b…`. Plugin launched in DS by the user.
 
 The Dark-mode variable case can't be built live: the Starter plan allows one mode per collection. Unit tests cover it. Fixtures and styles were removed.
 
-### At `6287d6b` (final candidate)
+### At `6287d6b`
 
 Plugin `code.js` `e4211922…`, `index.html` `bca867bb…`.
 
