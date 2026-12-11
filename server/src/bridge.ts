@@ -357,7 +357,9 @@ export class Bridge {
     // A plugin from 0.13.0 on sends its relay- key here and a session key as fileKey, which is
     // all a 0.12 leader reads: such a leader cannot keep two copies with one stored key apart.
     // This leader can, so it files the plugin under the relay- key.
-    const fileKey = relayKey?.startsWith("relay-") ? relayKey : sentKey;
+    // Stored trimmed, as every lookup trims the key it is given.
+    const trimmedRelayKey = relayKey?.trim();
+    const fileKey = trimmedRelayKey?.startsWith("relay-") ? trimmedRelayKey : sentKey?.trim();
     const editor = EDITOR_TYPES.find((known) => known === editorType);
 
     if (!fileKey) {
