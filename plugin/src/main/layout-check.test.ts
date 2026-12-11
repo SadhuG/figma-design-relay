@@ -191,6 +191,35 @@ describe("checkLayout rules", () => {
       expect(kinds(root)).toEqual([]);
     });
 
+    test("turned lines have no area, so they neither clash nor use up the shape checks", () => {
+      const lines = Array.from({ length: 700 }, (_, i) => turnedRect(`l${i}`, 100, 0, 200, 0));
+      const bars = [turnedRect("a", 1000, 0, 200, 20), turnedRect("b", 1021.2, 0, 200, 20)];
+      const result = checkLayout(frame([...lines, ...bars]));
+      expect(result.findings.map((f) => f.nodeId)).toEqual(["b"]);
+      expect(result.boxCompared).toBeUndefined();
+    });
+
+    // Past the cap the boxes stand in for the shapes. They may report a pair that does not
+    // touch, but never leave out one that does, and the result says so.
+    test("past the shape checks, a real overlap is still found and the result says so", () => {
+      // Separate parallel bars whose boxes all overlap use up the checks first (left to right).
+      const decoys = Array.from({ length: 700 }, (_, i) =>
+        turnedRect(`d${i}`, 1000 + i * 2, 0, 1400, 1)
+      );
+      // End to end, these two share a quarter of their area but under a tenth of their boxes'.
+      const along = 150 * s;
+      const bars = [
+        turnedRect("a", 9000, 0, 200, 10),
+        turnedRect("b", 9000 + along, along, 200, 10),
+      ];
+      const alone = checkLayout(frame(bars));
+      expect(alone.findings.map((f) => f.nodeId)).toEqual(["b"]);
+      expect(alone.boxCompared).toBeUndefined();
+      const crowded = checkLayout(frame([...bars, ...decoys]), { maxFindings: 200 });
+      expect(crowded.findings[0].nodeId).toBe("b");
+      expect(crowded.boxCompared).toBeGreaterThan(0);
+    });
+
     test("thousands of turned layers on one spot stay fast, with an honest total", () => {
       const count = 4999;
       const kids = Array.from({ length: count }, (_, i) => turnedRect(`t${i}`, 100, 0, 50, 50));
@@ -583,6 +612,28 @@ describe("outside-clip under a rotated clipping frame", () => {
     const finding = result.findings.find((f) => f.nodeId === "corner");
     expect(finding?.kind).toBe("outside-clip");
     expect(finding?.message).toContain("entirely outside");
+  });
+
+  test("a frame with too many turned layers to compare by shape says so in a note", async () => {
+    const bars = Array.from({ length: 700 }, (_, i) =>
+      source(`bar${i}`, {
+        width: 1400,
+        height: 1,
+        absoluteTransform: [
+          [s, -s, i * 2],
+          [s, s, 0],
+        ],
+        absoluteBoundingBox: { x: i * 2 - s, y: 0, width: 1401 * s, height: 1401 * s },
+      })
+    );
+    const holder = (children: SourceNode[]) =>
+      source("holder", { type: "FRAME", layoutMode: "NONE", children });
+    const crowded = await runLayoutCheck([holder(bars)], { fonts });
+    expect(crowded.notes?.join(" ")).toContain("compared by their bounding boxes");
+    expect(crowded).not.toHaveProperty("boxCompared");
+    const few = await runLayoutCheck([holder(bars.slice(0, 20))], { fonts });
+    expect(few.findings.filter((f) => f.kind === "overlap")).toEqual([]);
+    expect(few.notes?.join(" ") ?? "").not.toContain("bounding boxes");
   });
 
   test("a child near the rotated clip's centre is not flagged", async () => {

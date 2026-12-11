@@ -138,7 +138,8 @@ daily friction.
 - `run_script` refused in the wrong editor names `run_script`, and with `fontsOptional` a script
   that fails keeps the fonts that did not load in its error.
 - `check_layout` compares turned layers by their shape, so parallel rotated layers that do not
-  touch are no longer reported as overlapping; keeps the first overlaps in layer order when it
+  touch are no longer reported as overlapping (a note says so when a frame has too many to
+  compare them all that way); keeps the first overlaps in layer order when it
   caps findings; measures a
   rotated layer by its shape against any clipping frame, so one beside the frame reads as
   entirely outside; and a deep check no longer fails when colour variables or styles cannot be

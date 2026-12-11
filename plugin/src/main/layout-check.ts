@@ -127,6 +127,11 @@ export interface CheckResult {
   truncated: boolean;
   /** Text layers left out of the overflow check because of effects or strokes; absent when 0. */
   skippedText?: number;
+  /**
+   * Pairs of layers, at least one turned, judged by their boxes because the frame has too many
+   * to compare by shape: some may be reported that do not touch. Absent when 0.
+   */
+  boxCompared?: number;
 }
 
 export const DEFAULT_MAX_FINDINGS = 200;
@@ -528,8 +533,9 @@ function spillInside(box: Box, clip: Box, holder: Box): boolean {
 }
 
 /**
- * How many pairs with a turned layer one frame compares by shape. Past it the rest are compared
- * by their boxes, which can only over-report, so a frame full of turned layers stays fast.
+ * How many pairs with a turned layer one frame compares by shape, so a frame full of turned
+ * layers stays fast. Past it the rest are judged by how much their boxes share against the
+ * smaller shape: that may report a pair that does not touch, but never leaves out one that does.
  */
 const MAX_SHAPE_CHECKS = 200_000;
 
@@ -541,8 +547,7 @@ function shapesClash(a: Point[], b: Point[], threshold: number): boolean {
   const areaA = polygonArea(a);
   const areaB = polygonArea(b);
   const smaller = Math.min(areaA, areaB);
-  // A turned line has no area of its own, as an upright one has none.
-  if (smaller <= AREA_EPSILON || overlapArea(a, b) / smaller <= threshold) return false;
+  if (overlapArea(a, b) / smaller <= threshold) return false;
   if (smaller >= 0.9 * Math.max(areaA, areaB)) return true;
   const [outer, inner] = areaA >= areaB ? [a, b] : [b, a];
   const near = offsetConvex(outer, TOLERANCE);
@@ -551,21 +556,28 @@ function shapesClash(a: Point[], b: Point[], threshold: number): boolean {
 
 /**
  * Overlapping sibling pairs. Only the first `room` are kept (the findings cap leaves no use for
- * more); `extra` counts the rest so `total` stays honest.
+ * more); `extra` counts the rest so `total` stays honest. `boxCompared` counts the pairs with a
+ * turned layer that were judged by their boxes, past `MAX_SHAPE_CHECKS`.
  */
 function overlappingPairs(
   kids: CheckNode[],
   threshold: number,
   room: number
-): { pairs: { upper: number; lower: number }[]; extra: number } {
+): { pairs: { upper: number; lower: number }[]; extra: number; boxCompared: number } {
   const entries = kids
-    .map((node, index) => ({ node, index, turned: isTurned(node.frame) }))
-    .filter(({ node }) => node.visible && !node.boxless && area(node.box) > 0)
+    .map((node, index) => {
+      const turned = isTurned(node.frame);
+      const shapeArea = turned ? polygonArea(cornersOf(node.box, node.frame)) : area(node.box);
+      return { node, index, turned, shapeArea };
+    })
+    // A line has no area of its own, whichever way it runs: it cannot share any.
+    .filter(({ node, shapeArea }) => node.visible && !node.boxless && shapeArea > AREA_EPSILON)
     .sort((a, b) => a.node.box.x - b.node.box.x);
   /** Kept pairs as keys `upper * kids.length + lower`: layer order is numeric order. */
   const kept: number[] = [];
   let extra = 0;
   let shapeChecks = 0;
+  let boxCompared = 0;
   for (let i = 0; i < entries.length; i++) {
     const a = entries[i];
     const aRight = a.node.box.x + a.node.box.w;
@@ -573,11 +585,16 @@ function overlappingPairs(
       const b = entries[j];
       const shared = intersectionArea(a.node.box, b.node.box);
       if (shared === 0) continue;
-      if ((a.turned || b.turned) && shapeChecks < MAX_SHAPE_CHECKS) {
+      if (a.turned || b.turned) {
         // A turned layer's box is larger than its shape, so the box only finds the pair.
-        shapeChecks++;
-        const shapeA = cornersOf(a.node.box, a.node.frame);
-        if (!shapesClash(shapeA, cornersOf(b.node.box, b.node.frame), threshold)) continue;
+        if (shapeChecks < MAX_SHAPE_CHECKS) {
+          shapeChecks++;
+          const shapeA = cornersOf(a.node.box, a.node.frame);
+          if (!shapesClash(shapeA, cornersOf(b.node.box, b.node.frame), threshold)) continue;
+        } else {
+          boxCompared++;
+          if (shared / Math.min(a.shapeArea, b.shapeArea) <= threshold) continue;
+        }
       } else {
         const areaA = area(a.node.box);
         const areaB = area(b.node.box);
@@ -600,7 +617,7 @@ function overlappingPairs(
   const pairs = kept
     .sort((p, q) => p - q)
     .map((key) => ({ upper: Math.floor(key / kids.length), lower: key % kids.length }));
-  return { pairs, extra };
+  return { pairs, extra, boxCompared };
 }
 
 /** Adds a key to a max-heap (the largest on top). */
@@ -639,6 +656,7 @@ export function checkLayout(root: CheckNode, opts: CheckOptions = {}): CheckResu
   const findings: Finding[] = [];
   let total = 0;
   let skippedText = 0;
+  let boxCompared = 0;
 
   const add = (node: CheckNode, kind: FindingKind, message: string) => {
     total++;
@@ -821,8 +839,9 @@ export function checkLayout(root: CheckNode, opts: CheckOptions = {}): CheckResu
 
     if (!inInstance && !isInstance && node.layoutMode === "NONE") {
       const room = Math.max(0, max - findings.length);
-      const { pairs, extra } = overlappingPairs(node.children, threshold, room);
+      const { pairs, extra, boxCompared: byBox } = overlappingPairs(node.children, threshold, room);
       total += extra;
+      boxCompared += byBox;
       for (const { upper, lower } of pairs) {
         add(
           node.children[upper],
@@ -848,6 +867,7 @@ export function checkLayout(root: CheckNode, opts: CheckOptions = {}): CheckResu
   visit(root);
   const result: CheckResult = { findings, total, truncated: total > findings.length };
   if (skippedText > 0) result.skippedText = skippedText;
+  if (boxCompared > 0) result.boxCompared = boxCompared;
   return result;
 }
 
@@ -1376,11 +1396,16 @@ export async function runLayoutCheck(
     missingFonts,
     paintStyles: opts.paintStyles,
   });
-  const { skippedText, ...rest } = result;
+  const { skippedText, boxCompared, ...rest } = result;
   const out: LayoutCheckResult = { ...rest, walkedNodes: snapshot.walkedNodes };
   if (skippedText) {
     notes.push(
       `${skippedText} text layer${skippedText === 1 ? "" : "s"} with effects or strokes ${skippedText === 1 ? "was" : "were"} not checked for overflow.`
+    );
+  }
+  if (boxCompared) {
+    notes.push(
+      "A frame has too many rotated layers to compare them all by shape, so some were compared by their bounding boxes: an overlap reported between rotated layers there may not be real. Pass a nodeId for a smaller part of the file."
     );
   }
   if (snapshot.stopped) {
