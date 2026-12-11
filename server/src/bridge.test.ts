@@ -2086,6 +2086,23 @@ describe("duplicate file keys", () => {
     ]);
   });
 
+  // Lookups trim the key they are given, so a padded key stored as sent could never be reached.
+  test("a padded key is filed trimmed, and a blank one is refused", async () => {
+    const plugin = await connectWith("fileKey=%20k1%20&fileName=A&session=s1&durable=1");
+    plugin.on("message", (raw) => {
+      plugin.send(JSON.stringify({ ...JSON.parse(raw.toString()), data: "ok" }));
+    });
+    await connectWith("fileKey=x&relayKey=%20relay-abc-12345678%20&fileName=B&session=s2");
+    expect(
+      leader
+        .getBridge()
+        .listConnectedFiles()
+        .map((file) => file.fileKey)
+    ).toEqual(["k1", "relay-abc-12345678"]);
+    expect((await leader.getBridge().send("get_node", ["1:1"], "k1")).data).toBe("ok");
+    await expect(connectWith("fileKey=%20%20&session=s3")).rejects.toBeDefined();
+  });
+
   test("durable=0 is listed as non-durable", async () => {
     await connectWith("fileKey=k&session=s1&durable=0");
     expect(leader.getBridge().listConnectedFiles()).toEqual([
