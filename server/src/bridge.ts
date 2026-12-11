@@ -127,6 +127,12 @@ export function connectionDecision(
   return existing.open ? "rekey" : "replace";
 }
 
+/**
+ * How many re-keyed plugin runs the bridge remembers (`Bridge.rekeyedRuns`). A run that missed
+ * its re-key dials again within seconds, so the cap only bounds the memory.
+ */
+export const MAX_REKEYED_RUNS = 1024;
+
 /** A panel's connection attempt number from the socket URL; anything but digits is dropped. */
 function attemptNumber(value: string | undefined): number | undefined {
   return value !== undefined && /^[0-9]{1,15}$/.test(value) ? Number(value) : undefined;
@@ -275,6 +281,12 @@ export class Bridge {
   private wss: WebSocketServer;
   private connections = new Map<string, ConnectionEntry>();
   private pending = new Map<string, PendingRequest>();
+  /**
+   * Plugin runs told to re-key, as key and session, oldest first, at most `MAX_REKEYED_RUNS`.
+   * A panel can miss the frame (a dropped socket, Retry now) and dial the old key again after
+   * the original has closed. That run was open beside the original, so it is re-keyed again.
+   */
+  private rekeyedRuns = new Set<string>();
   private counter = 0;
   private pingTimer: ReturnType<typeof setInterval> | null = null;
   private followerCount = 0;
@@ -391,8 +403,12 @@ export class Bridge {
     const { session, attempt } = versions;
     const existing = this.connections.get(fileKey);
     // An older plugin sends no session: keep replacing, as before.
-    const decision =
-      existing && session !== undefined && existing.session !== undefined && !existing.legacySession
+    const decision = this.wasRekeyed(fileKey, session)
+      ? "rekey"
+      : existing &&
+          session !== undefined &&
+          existing.session !== undefined &&
+          !existing.legacySession
         ? connectionDecision(
             {
               session: existing.session,
@@ -407,11 +423,24 @@ export class Bridge {
       // Never filed, so it has no error handler yet; its errors must not crash the relay.
       ws.on("error", () => {});
       if (decision === "obsolete") return ws.close();
+      this.rememberRekeyed(fileKey, session!);
       console.error(`Duplicate file key, asking the newcomer to re-key: ${fileName} (${fileKey})`);
       ws.send(JSON.stringify({ type: "relay-rekey" }), () => ws.close());
       return;
     }
     this.registerConnection(ws, fileKey, fileName, editorType, wantsStatus, versions);
+  }
+
+  private wasRekeyed(fileKey: string, session: string | undefined): boolean {
+    return session !== undefined && this.rekeyedRuns.has(`${fileKey}\n${session}`);
+  }
+
+  private rememberRekeyed(fileKey: string, session: string): void {
+    this.rekeyedRuns.add(`${fileKey}\n${session}`);
+    // A Set iterates in insertion order, so the first entry is the oldest.
+    if (this.rekeyedRuns.size > MAX_REKEYED_RUNS) {
+      this.rekeyedRuns.delete(this.rekeyedRuns.values().next().value!);
+    }
   }
 
   /** File a plugin socket under its key, replacing the key's current socket if any. */

@@ -291,7 +291,7 @@ export class Leader {
           origin,
           // Read beside the params, never inside them, so the plugin never sees it.
           {
-            exact: rpcReq.exact === true,
+            exact: rpcReq.exact === true && rpcReq.exactForKey !== true,
             ...(rpcSession(rpcReq.session) === undefined
               ? {}
               : { session: rpcSession(rpcReq.session) }),

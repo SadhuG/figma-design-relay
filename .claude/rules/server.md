@@ -159,16 +159,18 @@ Adding a tool? Use the `add-mcp-tool` skill — it is a checklist across both pa
   original closed inside the wait, and in every logged live relaunch the old socket had
   already closed before the new one connected. An old
   socket that died without a close keeps the key until the heartbeat drops it, and a relaunch
-  meanwhile is re-keyed, which is safe. A panel numbers its connection attempts (`attempt`,
+  meanwhile is re-keyed, which is safe. A run told to re-key is remembered (`rekeyedRuns`) and re-keyed
+  again if it dials that key after missing the frame. A panel numbers its connection attempts (`attempt`,
   going up within a run), so an older attempt that arrives after a newer one is closed
   (`obsolete`) instead of replacing it. Accepted limit, the same as for a copy opened later: a
-  copy with the original's exact name that connects while the original is not connected takes
+  copy with the original's exact name that first connects while the original is not connected takes
   the original's key, since no public plugin API can tell them apart.
 - **A plugin's `relay-…` key arrives as `relayKey`; its `fileKey` is a session key**
   (`unsaved-…`) meant for 0.12 leaders, which route by `fileKey` alone and cannot keep two
   copies with one stored key apart. The bridge files the plugin under `relayKey`. A follower
   sends a reserved key (`isReservedRelayKey`) with `exact: true`, so an older leader refuses it
-  rather than forgiving it onto the only open file.
+  rather than forgiving it onto the only open file, and with `exactForKey: true`, so a current
+  leader applies its own rules instead and both entry points answer alike.
 - **Every connection has a session.** A plugin before 0.13.0 sends none, so the bridge makes a
   `conn-<uuid>` token for that connection (`legacySession`), which pins follow-ups like any
   session. Such a connection keeps the old behaviour of being replaced by the next socket with

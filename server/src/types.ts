@@ -208,6 +208,12 @@ export interface RPCRequest {
   fileKey?: string;
   /** `SendOptions.exact`, beside the params so it never reaches the plugin. */
   exact?: boolean;
+  /**
+   * `exact` was set only because the key is a reserved one (`isReservedRelayKey`), for a leader
+   * before 0.13.0. A current leader routes the request as if it were its own, so a follower's
+   * call and the leader's get the same answer.
+   */
+  exactForKey?: boolean;
   /** `SendOptions.session`, beside the params like `exact`. Untrusted: a plain token or dropped. */
   session?: unknown;
   /** The follower's MCP client name. Untrusted: the leader cleans it with cleanAgentName. */

@@ -850,8 +850,9 @@ export function registerTools(
       let slot: { release(): void } | undefined;
       try {
         // The export sits in relay memory while it waits for the image helper (tiles, a
-        // shrink), so it takes a place before the plugin is asked, like process_image does.
-        slot = runner.reserve();
+        // shrink), so it takes a place before the plugin is asked, like process_image does. An
+        // SVG or PDF never goes to the helper, so it needs none.
+        if (format !== "SVG" && format !== "PDF") slot = runner.reserve();
         const resp = await node.sendWithParams("get_screenshot", nodeIds, params, fileKey);
         if (resp.error) return { content: [textBlock(resp.error)], isError: true };
         const result = await screenshotResult(resp.data as ScreenshotData, {

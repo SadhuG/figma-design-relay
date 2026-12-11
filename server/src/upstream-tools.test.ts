@@ -670,6 +670,31 @@ describe("process_image", () => {
     expect(url.content[0].text).toMatch(/busy/);
   });
 
+  // SVG and PDF exports are passed on as JSON and never reach the helper.
+  test("an SVG or PDF screenshot works while every place is held; a PNG is refused", async () => {
+    const runner = {
+      run: fakeRunner.run,
+      reserve: () => {
+        throw new Error("The relay is busy with 3 other images. Try again in a moment.");
+      },
+    };
+    const tools = new Map<string, (...args: any[]) => Promise<any>>();
+    registerTools(
+      { tool: (name: string, ...a: any[]) => tools.set(name, a.at(-1)) } as any,
+      node as any,
+      0,
+      { imageRunner: runner as any }
+    );
+    for (const format of ["SVG", "PDF"]) {
+      nextData = { exports: [{ nodeId: "1:1", nodeName: "Icon", format, base64: "AQID" }] };
+      const shot = await tools.get("get_screenshot")!({ nodeIds: ["1:1"], format });
+      expect(shot.isError).toBeUndefined();
+      expect(shot.content[0].text).toContain("AQID");
+    }
+    const png = await tools.get("get_screenshot")!({ nodeIds: ["1:1"], format: "PNG" });
+    expect(png.content[0].text).toMatch(/busy/);
+  });
+
   test("process_image shrinks a real PNG end to end", async () => {
     const rgba = new Uint8Array(60 * 40 * 4).fill(200);
     const png = await encodePixels(rgba, 60, 40, "png");

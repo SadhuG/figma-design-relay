@@ -47,9 +47,13 @@ export class Follower {
     if (fileKey !== undefined) rpcReq.fileKey = fileKey;
     if (agent) rpcReq.agent = agent;
     // A reserved key (`relay-…`, `…-w…`) names one document or window. Sent exact, so an older
-    // leader that would forgive an unknown key onto the only open file refuses it instead.
-    if (options.exact || (fileKey !== undefined && isReservedRelayKey(fileKey.trim()))) {
+    // leader that would forgive an unknown key onto the only open file refuses it instead. A
+    // current leader knows these keys, and applies its own rules when `exactForKey` says why.
+    if (options.exact || options.session !== undefined) {
+      if (options.exact) rpcReq.exact = true;
+    } else if (fileKey !== undefined && isReservedRelayKey(fileKey.trim())) {
       rpcReq.exact = true;
+      rpcReq.exactForKey = true;
     }
     if (options.session !== undefined) rpcReq.session = options.session;
     // A request pinned to a session goes only to the route that enforces the pin: an older

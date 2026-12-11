@@ -68,7 +68,12 @@ import {
 } from "./layout-actions";
 import { assertTextPropertiesSupported, getTextTargetById, type TextTarget } from "./text-target";
 import { withHint } from "./error-hints";
-import { DEFAULT_BUDGET, createTotalGuard, exportFitted } from "./screenshot-budget";
+import {
+  DEFAULT_BUDGET,
+  MAX_FULL_EXPORT_BYTES,
+  createTotalGuard,
+  exportFitted,
+} from "./screenshot-budget";
 import { FILE_ID_KEY, FILE_NAME_KEY, createFileIdentity, newRelayId } from "./file-identity";
 import { UI_COLLAPSED_HEIGHT, UI_WIDTH, uiExpandedHeight } from "./panel-size";
 import { createThemeOverrideSaver, loadThemeOverride, type ThemeOverride } from "../theme-override";
@@ -883,6 +888,7 @@ const handleRequest = async (request: ServerRequest): Promise<PluginResponse> =>
         // One at a time: every export travels in one socket message, so a running total of the
         // bytes (not each node's own size) decides when to refuse.
         const countBytes = createTotalGuard(targetNodes.length);
+        const countFullBytes = createTotalGuard(targetNodes.length, MAX_FULL_EXPORT_BYTES);
         const exports: Array<Record<string, unknown>> = [];
         for (const node of targetNodes) {
           exports.push(
@@ -941,6 +947,7 @@ const handleRequest = async (request: ServerRequest): Promise<PluginResponse> =>
               }
 
               const bytes = await node.exportAsync(settings);
+              countFullBytes(bytes.length);
               const base64 = figma.base64Encode(bytes);
               return {
                 nodeId: node.id,

@@ -8,6 +8,7 @@ import {
   DepartedFiles,
   MAX_DEPARTED,
   MAX_FIRST_SEEN,
+  MAX_REKEYED_RUNS,
   REQUEST_TIMEOUT_MS,
   connectionDecision,
   isWindowKey,
@@ -1662,6 +1663,21 @@ describe("departed files with relay keys", () => {
       .sendWithParams("set_text_content", ["1:1"], { text: "x" }, "relay-v-1")
       .catch((e: Error) => e);
     expect((err as Error).message).toContain("forgiven for reads only");
+    // A follower's call gets the same two answers as the leader's own.
+    const follower = new Follower(`http://127.0.0.1:${leader.address()!.port}`);
+    answerOnce(later, "read again");
+    const viaFollower = await follower.send("get_node", ["1:1"], "relay-v-1");
+    expect(viaFollower.data).toBe("read again");
+    expect(viaFollower.fileKey).toBe("relay-v-2");
+    const edit = await follower
+      .sendWithParams("set_text_content", ["1:1"], { text: "x" }, "relay-v-1")
+      .catch((e: Error) => e);
+    expect((edit as Error).message).toContain("forgiven for reads only");
+    // A caller that asks for exact routing keeps it.
+    const exact = await follower
+      .sendWithParams("get_node", ["1:1"], undefined, "relay-v-1", undefined, { exact: true })
+      .catch((e: Error) => e);
+    expect((exact as Error).message).toContain("was not sent to another file");
   });
 
   // Round 3's Critical: an unsaved- key the bridge no longer remembers (expired, or a restarted
@@ -2202,6 +2218,40 @@ describe("a key already in use", () => {
     expect(listed()).toEqual([]);
     // The departed key is refused, not answered by anything else.
     await expect(leader.getBridge().send("get_node", ["1:1"], "dup")).rejects.toThrow();
+  });
+
+  // The copy's panel can miss the re-key (a dropped socket, or Retry now replacing it) and dial
+  // the old key again. It is still the run that was open beside the original.
+  test("a copy that missed its re-key is re-keyed again, even once the original has closed", async () => {
+    const first = await connectWith("fileKey=dup&fileName=A&session=s1&durable=1");
+    await dial("fileName=A&session=s2&attempt=1").closed;
+    first.close();
+    while (listed().length > 0) await new Promise((resolve) => setTimeout(resolve, 5));
+    const retry = dial("fileName=A&session=s2&attempt=2");
+    await retry.closed;
+    expect(retry.types).toEqual(["relay-rekey"]);
+    expect(listed()).toEqual([]);
+    // Only that run, and only that key: a new run takes it, and the copy's own key is free.
+    const own = dial("fileName=A&session=s2&attempt=3&relayKey=relay-abc-12345678-wq7r2");
+    await open(own.socket);
+    const relaunch = dial("fileName=A&session=s3&attempt=1");
+    await open(relaunch.socket);
+    while (listed().length < 2) await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(listed().sort()).toEqual(["s2", "s3"]);
+  });
+
+  test("the memory of re-keyed runs is bounded, forgetting the oldest first", async () => {
+    const bridge = new Bridge() as any; // internals, reached past TypeScript
+    try {
+      for (let i = 0; i <= MAX_REKEYED_RUNS; i++) bridge.rememberRekeyed("k", `s${i}`);
+      expect(bridge.rekeyedRuns.size).toBe(MAX_REKEYED_RUNS);
+      expect(bridge.wasRekeyed("k", "s0")).toBe(false);
+      expect(bridge.wasRekeyed("k", "s1")).toBe(true);
+      expect(bridge.wasRekeyed("k", `s${MAX_REKEYED_RUNS}`)).toBe(true);
+      expect(bridge.wasRekeyed("other", "s1")).toBe(false);
+    } finally {
+      bridge.close();
+    }
   });
 
   test("a relaunch, after the old run has closed, keeps the key", async () => {

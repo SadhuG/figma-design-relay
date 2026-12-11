@@ -38,6 +38,13 @@ test("a reserved relay- or window key is sent exact, other keys as given", async
   await follower.sendWithParams("get_node", ["1:1"], undefined, "AbC123xyz");
   await follower.sendWithParams("get_node", ["1:1"], undefined, "unsaved-k1");
   expect(seen.map((r) => r.exact === true)).toEqual([true, true, false, false]);
+  // Marked as exact for an older leader's sake only, so a current one applies its own rules.
+  expect(seen.map((r) => r.exactForKey === true)).toEqual([true, true, false, false]);
+  await follower.sendWithParams("get_node", ["1:1"], undefined, "relay-abc-123", undefined, {
+    exact: true,
+  });
+  expect(seen.at(-1)).toMatchObject({ exact: true });
+  expect(seen.at(-1)!.exactForKey).toBeUndefined();
 });
 
 // The plugin's code rides on the leader's reply, so the follower can tell a dispatcher refusal

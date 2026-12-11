@@ -133,10 +133,9 @@ test("a follower is refused an unknown relay- key", async () => {
       .sendWithParams("get_node", ["1:1"], undefined, "relay-zzz-1")
       .catch((e: Error) => e);
     expect(err).toBeInstanceOf(Error);
-    // A follower sends a reserved key exact, so even an older leader refuses it; the current
-    // one says so and lists what is open.
-    expect((err as Error).message).toContain("was not sent to another file");
-    expect((err as Error).message).toContain('"Real File" (fileKey: real)');
+    // The same refusal as on the leader itself, listing what is open.
+    expect((err as Error).message).toContain("That file is not open in Figma");
+    expect((err as Error).message).toContain("Real File (real)");
   } finally {
     plugin.terminate();
     leader.stop();

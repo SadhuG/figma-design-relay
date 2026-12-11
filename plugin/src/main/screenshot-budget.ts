@@ -138,6 +138,12 @@ export function planTiles(
 /** A tall export plus its base64 must stay under the relay socket's 100 MB message limit. */
 export const MAX_TILED_EXPORT_BYTES = 60_000_000;
 
+/**
+ * The most full-size exports (save_screenshots, raw, SVG, PDF) one message may carry: their
+ * base64 is a third larger, and the socket refuses a message over 100 MiB by closing.
+ */
+export const MAX_FULL_EXPORT_BYTES = 75_000_000;
+
 /** Export once at `scale`; if the bytes are over budget, export once more, smaller, and keep that. */
 export async function exportWithinBudget(
   exportAt: (scale: number) => Promise<Uint8Array>,
@@ -188,15 +194,22 @@ export function bandTiles(width: number, height: number, maxSidePx: number): Til
  * Tracks the bytes of every export in one call: all nodes travel in one socket message, so the
  * total, not each node, must stay under the cap.
  * @param count - How many frames the call exports, for the message.
+ * @param cap - The most bytes they may add up to.
  * @returns A function to call with each export's byte length; it throws once the total passes the cap.
  */
-export function createTotalGuard(count: number): (bytes: number) => void {
+export function createTotalGuard(
+  count: number,
+  cap = MAX_TILED_EXPORT_BYTES
+): (bytes: number) => void {
   let total = 0;
   return (bytes) => {
     total += bytes;
-    if (total > MAX_TILED_EXPORT_BYTES) {
+    if (total > cap) {
+      const size = `${Math.round(total / 1_000_000)} MB`;
       throw new Error(
-        `These ${count} frames export to ${Math.round(total / 1_000_000)} MB together, too large to send at once. Screenshot them in separate calls.`
+        count === 1
+          ? `This export is ${size}, too large to send. Export a child frame, or pass a smaller scale.`
+          : `These ${count} frames export to ${size} together, too large to send at once. Screenshot them in separate calls.`
       );
     }
   };

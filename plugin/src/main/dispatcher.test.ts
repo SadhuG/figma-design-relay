@@ -1486,6 +1486,36 @@ test("fit tiles refuses when the exports of several nodes together are too large
   );
 });
 
+// An over-limit message would drop the socket and every request on it, so full-size exports
+// (save_screenshots, raw, SVG, PDF) are counted too, before they are encoded.
+test("full-size exports too large for one message are refused before encoding", async () => {
+  const sized = (id: string, megabytes: number) => ({
+    ...exportingFrame(id, 1440, 9000, []),
+    exportAsync: async () => new Uint8Array(megabytes * 1_000_000),
+  });
+  nodes.set("30:7", sized("30:7", 76));
+  nodes.set("30:8", sized("30:8", 70));
+  nodes.set("30:9", sized("30:9", 10));
+  let encoded = 0;
+  stub("base64Encode", () => {
+    encoded++;
+    return "AQID";
+  });
+  for (const format of ["PNG", "SVG", "PDF"]) {
+    encoded = 0;
+    const alone = await dispatch("get_screenshot", ["30:7"], { format });
+    expect(alone.error).toBe(
+      "This export is 76 MB, too large to send. Export a child frame, or pass a smaller scale."
+    );
+    expect(encoded).toBe(0);
+    const together = await dispatch("get_screenshot", ["30:8", "30:9"], { format });
+    expect(together.error).toContain("These 2 frames export to 80 MB together");
+    expect(encoded).toBe(1);
+    const fits = await dispatch("get_screenshot", ["30:8"], { format });
+    expect(fits.error).toBeUndefined();
+  }
+});
+
 test("fit is ignored for SVG", async () => {
   const settingsSeen: any[] = [];
   nodes.set("30:4", {

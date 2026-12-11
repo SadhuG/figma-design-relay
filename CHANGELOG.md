@@ -116,19 +116,25 @@ daily friction.
 - When screenshots fall back to files, a tiled screenshot's preview names its tile and layer
   ("Tile 1 of 5 of 1:9 …") instead of calling it the first image.
 - A second copy or window of an open file takes a window key as soon as it connects, and the
-  original keeps its key and its requests, even when the original closes straight afterwards. A
-  relaunched file keeps its key. The panel numbers its connection attempts, so an old attempt that arrives late
-  never replaces the current connection. The "relaunch the plugin" advice is added only when the plugin itself
-  refuses the request type (the plugin now marks that refusal), never to a script's own error,
-  and reaches calls made through a follower, even behind an older leader. `/rpc/pinned`
-  refuses `list_files`.
+  original keeps its key and its requests, even when it closes straight afterwards or the copy
+  has to connect again. A relaunched file keeps its key. The panel numbers its connection
+  attempts, so an old attempt that arrives late never replaces the current connection.
+- The "relaunch the plugin" advice is added only when the plugin itself refuses the request type
+  (the plugin now marks that refusal), never to a script's own error, and reaches calls made
+  through a follower, even behind an older leader. `/rpc/pinned` refuses `list_files`.
+- A read by the old key of a view-only file reaches its relaunch through a follower too, as it
+  already did on the leader.
+- Full-size exports (`save_screenshots`, `raw: true`, SVG, PDF) too large for one message are
+  refused with the size, instead of dropping the plugin's connection.
+- SVG and PDF screenshots no longer wait for, or are refused by, a busy image helper.
 - Behind a 0.12 relay leader, the plugin connects under a session key, as 0.12 plugins did:
   the file's stored key is sent only to a leader that keeps two open copies apart. A follower
   sends a `relay-…` or window key exactly, so an older leader refuses it instead of reading
   another open file. A 0.12 plugin behind this relay gets a connection token from the leader,
   so `search_design_system`, screenshot batches and Code Connect writes reach its file again.
   Base64 images are measured as the decoder reads them (line breaks and padding are not data),
-  wrapped or not, and one with a non-ASCII character is refused. The panel shows Live once the relay has filed the plugin, not on connect.
+  wrapped or not, and one with a non-ASCII character is refused.
+- The panel shows Live once the relay has filed the plugin, not on connect.
 - `run_script` refused in the wrong editor names `run_script`, and with `fontsOptional` a script
   that fails keeps the fonts that did not load in its error.
 - `check_layout` keeps the first overlaps in layer order when it caps findings; measures a
