@@ -22,6 +22,7 @@ import {
   BLANK_FILE_KEY,
   fileOfError,
   isBlankFileKey,
+  isReservedRelayKey,
   LOOPBACK_HOST,
   PINNED_RPC_PATH,
 } from "./types.js";
@@ -291,7 +292,17 @@ export class Leader {
           origin,
           // Read beside the params, never inside them, so the plugin never sees it.
           {
-            exact: rpcReq.exact === true && rpcReq.exactForKey !== true,
+            // `exactForKey` lifts only the follower's own precaution: an unpinned request for a
+            // reserved key. Anywhere else the caller asked for exact routing, and keeps it.
+            exact:
+              rpcReq.exact === true &&
+              !(
+                rpcReq.exactForKey === true &&
+                !pinned &&
+                rpcReq.session === undefined &&
+                fileKey !== undefined &&
+                isReservedRelayKey(fileKey.trim())
+              ),
             ...(rpcSession(rpcReq.session) === undefined
               ? {}
               : { session: rpcSession(rpcReq.session) }),

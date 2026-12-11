@@ -888,7 +888,11 @@ const handleRequest = async (request: ServerRequest): Promise<PluginResponse> =>
         // One at a time: every export travels in one socket message, so a running total of the
         // bytes (not each node's own size) decides when to refuse.
         const countBytes = createTotalGuard(targetNodes.length);
-        const countFullBytes = createTotalGuard(targetNodes.length, MAX_FULL_EXPORT_BYTES);
+        const countFullBytes = createTotalGuard(
+          targetNodes.length,
+          MAX_FULL_EXPORT_BYTES,
+          format !== "SVG" && format !== "PDF"
+        );
         const exports: Array<Record<string, unknown>> = [];
         for (const node of targetNodes) {
           exports.push(

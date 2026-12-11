@@ -528,6 +528,28 @@ function spillInside(box: Box, clip: Box, holder: Box): boolean {
 }
 
 /**
+ * How many pairs with a turned layer one frame compares by shape. Past it the rest are compared
+ * by their boxes, which can only over-report, so a frame full of turned layers stays fast.
+ */
+const MAX_SHAPE_CHECKS = 200_000;
+
+/**
+ * Whether two layers, at least one of them turned, cover each other by shape. The same rules as
+ * for boxes: more than `threshold` of the smaller one, and not a smaller layer sitting inside.
+ */
+function shapesClash(a: Point[], b: Point[], threshold: number): boolean {
+  const areaA = polygonArea(a);
+  const areaB = polygonArea(b);
+  const smaller = Math.min(areaA, areaB);
+  // A turned line has no area of its own, as an upright one has none.
+  if (smaller <= AREA_EPSILON || overlapArea(a, b) / smaller <= threshold) return false;
+  if (smaller >= 0.9 * Math.max(areaA, areaB)) return true;
+  const [outer, inner] = areaA >= areaB ? [a, b] : [b, a];
+  const near = offsetConvex(outer, TOLERANCE);
+  return !inner.every((corner) => pointInConvex(corner, near));
+}
+
+/**
  * Overlapping sibling pairs. Only the first `room` are kept (the findings cap leaves no use for
  * more); `extra` counts the rest so `total` stays honest.
  */
@@ -537,12 +559,13 @@ function overlappingPairs(
   room: number
 ): { pairs: { upper: number; lower: number }[]; extra: number } {
   const entries = kids
-    .map((node, index) => ({ node, index }))
+    .map((node, index) => ({ node, index, turned: isTurned(node.frame) }))
     .filter(({ node }) => node.visible && !node.boxless && area(node.box) > 0)
     .sort((a, b) => a.node.box.x - b.node.box.x);
   /** Kept pairs as keys `upper * kids.length + lower`: layer order is numeric order. */
   const kept: number[] = [];
   let extra = 0;
+  let shapeChecks = 0;
   for (let i = 0; i < entries.length; i++) {
     const a = entries[i];
     const aRight = a.node.box.x + a.node.box.w;
@@ -550,12 +573,19 @@ function overlappingPairs(
       const b = entries[j];
       const shared = intersectionArea(a.node.box, b.node.box);
       if (shared === 0) continue;
-      const areaA = area(a.node.box);
-      const areaB = area(b.node.box);
-      if (shared / Math.min(areaA, areaB) <= threshold) continue;
-      // A smaller layer sitting inside a bigger one is layering (a label on a card), not a clash.
-      const [outer, inner] = areaA >= areaB ? [a.node, b.node] : [b.node, a.node];
-      if (contains(outer.box, inner.box) && area(inner.box) < 0.9 * area(outer.box)) continue;
+      if ((a.turned || b.turned) && shapeChecks < MAX_SHAPE_CHECKS) {
+        // A turned layer's box is larger than its shape, so the box only finds the pair.
+        shapeChecks++;
+        const shapeA = cornersOf(a.node.box, a.node.frame);
+        if (!shapesClash(shapeA, cornersOf(b.node.box, b.node.frame), threshold)) continue;
+      } else {
+        const areaA = area(a.node.box);
+        const areaB = area(b.node.box);
+        if (shared / Math.min(areaA, areaB) <= threshold) continue;
+        // A smaller layer sitting inside a bigger one is layering (a label on a card), not a clash.
+        const [outer, inner] = areaA >= areaB ? [a.node, b.node] : [b.node, a.node];
+        if (contains(outer.box, inner.box) && area(inner.box) < 0.9 * area(outer.box)) continue;
+      }
       // The scan runs in x order, but the pairs kept are the first `room` in layer order: a
       // max-heap of their keys (upper, then lower), whose top an earlier pair replaces.
       const key = Math.max(a.index, b.index) * kids.length + Math.min(a.index, b.index);

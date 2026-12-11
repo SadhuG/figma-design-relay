@@ -285,6 +285,8 @@ export class Bridge {
    * Plugin runs told to re-key, as key and session, oldest first, at most `MAX_REKEYED_RUNS`.
    * A panel can miss the frame (a dropped socket, Retry now) and dial the old key again after
    * the original has closed. That run was open beside the original, so it is re-keyed again.
+   * In memory only: a relay that takes over in that moment has never seen either run, and
+   * meets the copy as any copy that connects while the original is not connected.
    */
   private rekeyedRuns = new Set<string>();
   private counter = 0;

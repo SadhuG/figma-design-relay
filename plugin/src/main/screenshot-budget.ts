@@ -195,11 +195,13 @@ export function bandTiles(width: number, height: number, maxSidePx: number): Til
  * total, not each node, must stay under the cap.
  * @param count - How many frames the call exports, for the message.
  * @param cap - The most bytes they may add up to.
+ * @param scalable - Whether a smaller scale would help: not for SVG or PDF, which ignore it.
  * @returns A function to call with each export's byte length; it throws once the total passes the cap.
  */
 export function createTotalGuard(
   count: number,
-  cap = MAX_TILED_EXPORT_BYTES
+  cap = MAX_TILED_EXPORT_BYTES,
+  scalable = true
 ): (bytes: number) => void {
   let total = 0;
   return (bytes) => {
@@ -208,7 +210,7 @@ export function createTotalGuard(
       const size = `${Math.round(total / 1_000_000)} MB`;
       throw new Error(
         count === 1
-          ? `This export is ${size}, too large to send. Export a child frame, or pass a smaller scale.`
+          ? `This export is ${size}, too large to send. Export a child frame${scalable ? ", or pass a smaller scale" : ""}.`
           : `These ${count} frames export to ${size} together, too large to send at once. Screenshot them in separate calls.`
       );
     }

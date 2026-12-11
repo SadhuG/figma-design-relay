@@ -1504,8 +1504,11 @@ test("full-size exports too large for one message are refused before encoding", 
   for (const format of ["PNG", "SVG", "PDF"]) {
     encoded = 0;
     const alone = await dispatch("get_screenshot", ["30:7"], { format });
+    // Scale does not apply to a vector format, so the advice leaves it out.
     expect(alone.error).toBe(
-      "This export is 76 MB, too large to send. Export a child frame, or pass a smaller scale."
+      format === "PNG"
+        ? "This export is 76 MB, too large to send. Export a child frame, or pass a smaller scale."
+        : "This export is 76 MB, too large to send. Export a child frame."
     );
     expect(encoded).toBe(0);
     const together = await dispatch("get_screenshot", ["30:8", "30:9"], { format });

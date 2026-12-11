@@ -137,7 +137,9 @@ daily friction.
 - The panel shows Live once the relay has filed the plugin, not on connect.
 - `run_script` refused in the wrong editor names `run_script`, and with `fontsOptional` a script
   that fails keeps the fonts that did not load in its error.
-- `check_layout` keeps the first overlaps in layer order when it caps findings; measures a
+- `check_layout` compares turned layers by their shape, so parallel rotated layers that do not
+  touch are no longer reported as overlapping; keeps the first overlaps in layer order when it
+  caps findings; measures a
   rotated layer by its shape against any clipping frame, so one beside the frame reads as
   entirely outside; and a deep check no longer fails when colour variables or styles cannot be
   read, matching against what it could read and saying so.

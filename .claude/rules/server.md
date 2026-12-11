@@ -160,7 +160,8 @@ Adding a tool? Use the `add-mcp-tool` skill — it is a checklist across both pa
   already closed before the new one connected. An old
   socket that died without a close keeps the key until the heartbeat drops it, and a relaunch
   meanwhile is re-keyed, which is safe. A run told to re-key is remembered (`rekeyedRuns`) and re-keyed
-  again if it dials that key after missing the frame. A panel numbers its connection attempts (`attempt`,
+  again if it dials that key after missing the frame; the memory is the leader's own, so a
+  leader that takes over in that moment falls under the accepted limit below. A panel numbers its connection attempts (`attempt`,
   going up within a run), so an older attempt that arrives after a newer one is closed
   (`obsolete`) instead of replacing it. Accepted limit, the same as for a copy opened later: a
   copy with the original's exact name that first connects while the original is not connected takes

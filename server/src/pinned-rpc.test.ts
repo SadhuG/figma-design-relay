@@ -175,3 +175,40 @@ test("a /rpc error reply carries the plugin's error code", async () => {
   });
   expect(await response.json()).toMatchObject({ error: "boom", code: "tool-error" });
 });
+
+// The follower sets exactForKey only for a reserved key with no routing of its own asked for. A
+// client that adds it elsewhere must not lose the exact routing or the pin it also asked for.
+test("exactForKey never loosens a pinned request or a key that is not reserved", async () => {
+  const leader = new Leader(0);
+  await leader.start();
+  closers.push(() => leader.stop());
+  const port = leader.address()!.port;
+  const plugin = new WebSocket(`ws://127.0.0.1:${port}/ws?fileKey=relay-a-1&fileName=A&session=s2`);
+  closers.push(() => plugin.terminate());
+  let asked = 0;
+  plugin.on("message", (raw) => {
+    const request = JSON.parse(raw.toString());
+    if (!request.requestId) return;
+    asked++;
+    plugin.send(JSON.stringify({ ...request, data: "from the replacement" }));
+  });
+  while (leader.getBridge().listConnectedFiles().length === 0) {
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  const call = async (route: string, body: Record<string, unknown>) =>
+    (await (
+      await fetch(`http://127.0.0.1:${port}${route}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ tool: "get_node", nodeIds: ["1:1"], exact: true, ...body }),
+      })
+    ).json()) as { error?: string; data?: unknown };
+  const marked = { exactForKey: true };
+  const pinned = { ...marked, fileKey: "relay-a-1", session: "s1" };
+  expect((await call(PINNED_RPC_PATH, pinned)).error).toContain("another plugin session");
+  expect((await call("/rpc", pinned)).error).toContain("another plugin session");
+  expect((await call("/rpc", { ...marked, fileKey: "stale" })).error).toContain(
+    "was not sent to another file"
+  );
+  expect(asked).toBe(0);
+});

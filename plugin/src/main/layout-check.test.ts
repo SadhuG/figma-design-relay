@@ -146,6 +146,61 @@ describe("checkLayout rules", () => {
     expect(kinds(root)).toEqual([]);
   });
 
+  // A turned layer's box is larger than its shape, so its shape decides.
+  describe("overlap between turned layers", () => {
+    const s = Math.SQRT1_2;
+    /** A w × h rectangle turned 45° about its top-left corner at (x, y). */
+    const turnedRect = (id: string, x: number, y: number, w: number, h: number) =>
+      node({
+        id,
+        type: "RECTANGLE",
+        box: box(x - h * s, y, (w + h) * s, (w + h) * s),
+        frame: {
+          transform: [
+            [s, -s, x],
+            [s, s, y],
+          ],
+          w,
+          h,
+        },
+      });
+
+    test("parallel bars whose boxes overlap but whose shapes do not are fine", () => {
+      const root = frame([turnedRect("a", 100, 0, 200, 20), turnedRect("b", 160, 0, 200, 20)]);
+      expect(kinds(root)).toEqual([]);
+    });
+
+    test("bars that really cover each other are flagged", () => {
+      const root = frame([turnedRect("a", 100, 0, 200, 20), turnedRect("b", 110, 0, 200, 20)]);
+      expect(kinds(root)).toEqual(["overlap"]);
+    });
+
+    test("an upright layer in the empty corner of a turned one's box is fine", () => {
+      const root = frame([
+        turnedRect("diamond", 100, 0, 100, 100),
+        node({ id: "corner", type: "RECTANGLE", box: box(15, 0, 30, 30) }),
+      ]);
+      expect(kinds(root)).toEqual([]);
+    });
+
+    test("a small layer inside a turned larger one is layering, not a clash", () => {
+      const root = frame([
+        turnedRect("card", 100, 0, 100, 100),
+        node({ id: "label", type: "TEXT", box: box(90, 60, 20, 10) }),
+      ]);
+      expect(kinds(root)).toEqual([]);
+    });
+
+    test("thousands of turned layers on one spot stay fast, with an honest total", () => {
+      const count = 4999;
+      const kids = Array.from({ length: count }, (_, i) => turnedRect(`t${i}`, 100, 0, 50, 50));
+      const started = performance.now();
+      const result = checkLayout(frame(kids));
+      expect(performance.now() - started).toBeLessThan(5000);
+      expect(result.total).toBe((count * (count - 1)) / 2);
+    }, 30_000);
+  });
+
   test("overlap: below the area threshold is ignored", () => {
     const root = frame([
       node({ id: "a", type: "RECTANGLE", box: box(0, 0, 50, 50) }),
