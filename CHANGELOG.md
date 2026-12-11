@@ -5,7 +5,7 @@ All notable changes to Figma Design Relay. The format follows
 [Semantic Versioning](https://semver.org/).
 
 **How versions move.** Finishing a phase of the
-[parity plan set](docs/superpowers/specs/2026-09-01-official-figma-mcp-parity.md) bumps the minor
+[parity plan set](https://github.com/SadhuG/figma-design-relay/blob/main/docs/superpowers/specs/2026-09-01-official-figma-mcp-parity.md) bumps the minor
 version. A fix, hardening or tooling change that lands between phases bumps the patch. The server
 and the plugin always carry the same version, and `bun scripts/check-version.mjs` (run in CI) fails
 if they drift apart or if this file has no entry for them. Work that has landed but not yet been
@@ -18,9 +18,136 @@ with its tag.
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-11-20
+
+Release 2 of the [relay reliability plan](https://github.com/SadhuG/figma-design-relay/blob/main/docs/superpowers/plans/2026-11-02-relay-reliability/00-overview.md):
+daily friction.
+
+### Added
+
+- `process_image` resizes, crops, converts (PNG, JPEG, WebP) and inspects images on the relay
+  server with jSquash, so it works with Figma closed; each step runs in a short-lived helper
+  process, up to 40 million pixels.
+- `fields` on the JSON read tools keeps only the keys an agent asks for.
+- `list_fonts` lists installed font families and styles; `run_script` takes `fonts` to preload
+  them once before the script runs (`fontsOptional` to carry on without a missing one).
+- `check_layout` finds text overflow, overlaps, content outside a clipping frame, missing and
+  mixed fonts, empty or zero-size frames, and (with `deep`) hard-coded colours, on up to 5,000
+  layers, without a screenshot.
+
+### Changed
+
+- **Breaking for clients that parse `get_screenshot`'s JSON:** it now returns image blocks, not
+  the old base64 JSON text. A client or script that reads that JSON must pass `raw: true` to keep
+  getting it unchanged.
+- `get_screenshot` returns real images sized to fit an agent (2,000 px on the long side,
+  1.5 MB each, 5 images or 6 MB per call); tall frames come as labelled tiles and wide FigJam
+  boards as grid tiles; anything over the call budget, and any single image still over 1.5 MB
+  or 2,000 px, is saved as files with one preview: the first image shrunk to fit, else a later
+  image that already fits at its own size, else none (the reply says which). `get_design_context`'s
+  screenshot passes the same limit: shrunk to fit, or left out with a note.
+- `process_image` called through the relay's `/rpc` is refused with a pointer to MCP stdio: it
+  runs in the MCP server process and never reaches Figma.
+- A file keeps one key across plugin relaunches, Figma restarts and reconnects: the relay stores
+  an id in the document, with the file's name beside it. A duplicated file gets a new key, even
+  when the original is closed; a second window of the same file takes a session key and writes
+  nothing. Because the name is how a copy is told apart, **renaming a file gives it a new key
+  once**, at the next plugin launch. One case cannot be caught, because Figma gives plugins no
+  file id that survives a copy: a copy renamed to exactly the original's name and opened while
+  the original is closed takes the original's key, so confirm the file (its name in
+  `list_files` and a read) before editing by a key saved long ago. An unknown `relay-…` key is refused with the connected files
+  listed. A file that disconnected is never answered by another document: its own key works
+  again when it relaunches, and while it is closed a call by its key is refused with the
+  connected files listed, reads included. A `-w…` session key and the key it extends never stand
+  in for each other, since the suffix may mark a copy rather than a second window. 0.12.0's
+  read-only reroute to a likely relaunch now applies only to the other keys (`unsaved-…`, a
+  view-only file's session key, an older plugin's). `check_layout` and `list_fonts` count as
+  reads, so a stale key or a file's name is forgiven for them as for 0.12.0's other reads.
+- Long reads and `check_layout` no longer slow down when Figma's tab is in the background.
+
+### Fixed
+
+- A font family in the wrong case finds its real spelling instead of failing to load.
+- Code Connect refuses a relay-made file key and asks for the real one; a lookup scoped to a
+  file known only by its `relay-…` key asks for the URL key instead of listing every mapping.
+- A tool's later requests (a screenshot after a tree, a batch of screenshots, a multi-file
+  search) go only to the plugin session that answered the first; behind an older relay that
+  does not name it, they are not sent, and the reply says why. `add_code_connect_map` writes
+  only an answer that names its file and session, from exactly the `fileKey` given.
+- A second window's `…-w…` key is never rerouted to another file, even after a relay restart.
+- An image over 40 million pixels, or over 32,767 px on a side, is refused from its header
+  before anything decodes it; `get_design_context` then keeps its tree and notes the screenshot
+  was too large to shrink. A very tall frame's tiles are planned within 32,767 px.
+- `check_layout` on a selected frame reports what a clipping frame above the selection cuts,
+  and no longer calls a selected spacer in an auto-layout frame empty. It measures layers in a
+  rotated clipping frame's own coordinates, as polygons. A line, at any angle, is measured along
+  its own segment: crossing a clipping frame reads as partly cut, passing beside one (even
+  within its bounding box) as entirely outside. A colour style or variable is recommended only for a layer whose whole fill is
+  one visible, fully opaque, normally blended, unbound solid paint: a style made of exactly one
+  such paint of the same colour, or a variable that resolves to exactly that colour, fully
+  opaque, for the layer in its own mode. Any other fill is reported as hard-coded with no
+  recommendation, noting a similar style or variable when there is one.
+- Screenshot tiles and `process_image` keep a PNG's colour profile (an embedded ICC profile,
+  such as Display P3, or its sRGB and gamma chunks), so the colours read as exported. Only PNG
+  to PNG keeps it: a JPEG or WebP output carries no profile. A greyscale PNG's grey profile is
+  dropped, since the output is always colour and the PNG format allows a grey profile only in a
+  greyscale image.
+- Code Connect and `search_design_system`'s `files` never read a `relay-…` or `…-w…` key as
+  another open file's name, even after the relay has forgotten that key closed.
+- A follow-up request pinned to a plugin session is never answered by an older relay leader
+  that ignores the pin, and every pinned answer is checked before use.
+- Code Connect never forgives an unknown `relay-…` or `…-w…` key onto the only open file, and
+  `get_design_context` maps its tree by the answering file's key even behind an older relay.
+- A window re-keyed twice keeps one `-w…` suffix.
+- A `run_script` that names `fonts` is refused by an older plugin before it runs, instead of
+  running without its fonts; a pinned `save_screenshots` keeps its plugin session from the first
+  export; Code Connect reads a padded key trimmed, as the relay routes it.
+- Image work takes one of three places in line before it holds an image, so a burst cannot fill
+  relay memory: `process_image` before it loads a source, `get_screenshot` before it asks the
+  plugin, and `get_design_context` before its screenshot. A fourth is refused as busy, to retry
+  in a moment (`get_design_context` leaves the screenshot out and still returns the tree).
+  Measuring (`info: true`) a file or base64 image reads only its first 256 KB and takes no
+  place. Each image helper starts only after the last one has exited, so two never hold their
+  memory at once; if one has not exited after 5 seconds, the waiting image fails with a clear
+  error rather than start beside it.
+- A base64 source of exactly 64 MB is accepted (its `=` padding no longer counts), a PNG with a
+  zero width or height is refused as unreadable, and an image helper whose codecs fail to load
+  says the install may be incomplete.
+- When screenshots fall back to files, a tiled screenshot's preview names its tile and layer
+  ("Tile 1 of 5 of 1:9 …") instead of calling it the first image.
+- A second copy or window of an open file takes a window key as soon as it connects, and the
+  original keeps its key and its requests, even when it closes straight afterwards or the copy
+  has to connect again. A relaunched file keeps its key. The panel numbers its connection
+  attempts, so an old attempt that arrives late never replaces the current connection.
+- The "relaunch the plugin" advice is added only when the plugin itself refuses the request type
+  (the plugin now marks that refusal), never to a script's own error, and reaches calls made
+  through a follower, even behind an older leader. `/rpc/pinned` refuses `list_files`.
+- A read by the old key of a view-only file reaches its relaunch through a follower too, as it
+  already did on the leader.
+- Full-size exports (`save_screenshots`, `raw: true`, SVG, PDF) too large for one message are
+  refused with the size, instead of dropping the plugin's connection.
+- SVG and PDF screenshots no longer wait for, or are refused by, a busy image helper.
+- Behind a 0.12 relay leader, the plugin connects under a session key, as 0.12 plugins did:
+  the file's stored key is sent only to a leader that keeps two open copies apart. A follower
+  sends a `relay-…` or window key exactly, so an older leader refuses it instead of reading
+  another open file. A 0.12 plugin behind this relay gets a connection token from the leader,
+  so `search_design_system`, screenshot batches and Code Connect writes reach its file again.
+  Base64 images are measured as the decoder reads them (line breaks and padding are not data),
+  wrapped or not, and one with a non-ASCII character is refused.
+- The panel shows Live once the relay has filed the plugin, not on connect.
+- `run_script` refused in the wrong editor names `run_script`, and with `fontsOptional` a script
+  that fails keeps the fonts that did not load in its error.
+- `check_layout` compares turned layers by their shape, so parallel rotated layers that do not
+  touch are no longer reported as overlapping (a note says so when a frame has too many to
+  compare them all that way); keeps the first overlaps in layer order when it
+  caps findings; measures a
+  rotated layer by its shape against any clipping frame, so one beside the frame reads as
+  entirely outside; and a deep check no longer fails when colour variables or styles cannot be
+  read, matching against what it could read and saying so.
+
 ## [0.12.0] - 2026-11-20
 
-Release 1 of the [relay reliability plan](docs/superpowers/plans/2026-11-02-relay-reliability/00-overview.md):
+Release 1 of the [relay reliability plan](https://github.com/SadhuG/figma-design-relay/blob/main/docs/superpowers/plans/2026-11-02-relay-reliability/00-overview.md):
 quick wins.
 
 ### Added
@@ -31,7 +158,7 @@ quick wins.
 - Common Figma errors end with a plain "Next step:" (frozen layers, plan mode limits, dynamic
   pages, blocked domains, oversized images, unloaded fonts).
 - `list_files` shows the relay's version and each plugin's, and warns when they differ.
-- [Agent guide](docs/guides/agent-guide.md): every tip for working through the relay, each marked
+- [Agent guide](https://github.com/SadhuG/figma-design-relay/blob/main/docs/guides/agent-guide.md): every tip for working through the relay, each marked
   still needed or fixed.
 
 ### Changed
@@ -110,7 +237,7 @@ quick wins.
 ## [0.10.0] - 2026-10-19
 
 The plugin panel's four "Later" states from Board 10, built after the decisions of 2026-10-19
-([plan](docs/superpowers/plans/2026-10-19-panel-later-states/00-overview.md)).
+([plan](https://github.com/SadhuG/figma-design-relay/blob/main/docs/superpowers/plans/2026-10-19-panel-later-states/00-overview.md)).
 
 ### Added
 
@@ -145,9 +272,9 @@ editor gates, follower validation and file safety. Ten new tools: 64 in all.
 
 ### Added
 
-- `get_prototype_connections`, `trace_prototype_flow` and `get_node`'s `includePrototype`: read-only prototype inspection with resolved destinations, variables and modes, bounded scans and breadth-first screen traces. Design files only ([guide](docs/guides/prototypes.md)).
-- `create_svg`: SVG markup or a workspace `.svg` file, up to 2 MiB, as editable vector layers in design files ([guide](docs/guides/svg.md)).
-- `distribute_horizontally`, `distribute_vertically`, `align_to_grid`, `place_below`, `place_right_of`, `duplicate_with_offset` and `fit_to_content` for arranging existing nodes ([guide](docs/guides/layout.md)).
+- `get_prototype_connections`, `trace_prototype_flow` and `get_node`'s `includePrototype`: read-only prototype inspection with resolved destinations, variables and modes, bounded scans and breadth-first screen traces. Design files only ([guide](https://github.com/SadhuG/figma-design-relay/blob/main/docs/guides/prototypes.md)).
+- `create_svg`: SVG markup or a workspace `.svg` file, up to 2 MiB, as editable vector layers in design files ([guide](https://github.com/SadhuG/figma-design-relay/blob/main/docs/guides/svg.md)).
+- `distribute_horizontally`, `distribute_vertically`, `align_to_grid`, `place_below`, `place_right_of`, `duplicate_with_offset` and `fit_to_content` for arranging existing nodes ([guide](https://github.com/SadhuG/figma-design-relay/blob/main/docs/guides/layout.md)).
 - `set_node_properties` takes `nodeIds` to patch several nodes, checking every node and property before writing any.
 - FigJam: `set_text_content` and `set_text_properties` edit sticky and shape-with-text labels; `create_sticky` gains name, parent and wide width; `create_shape_with_text` gains name, parent, rotation, fill, stroke and label font and color; `create_connector` gains free endpoints, chosen sides, name, parent and stroke styling; `create_section` gains parent, background and hidden contents. `characters` is accepted as an alias for `text` on stickies and shapes.
 
@@ -177,7 +304,7 @@ editor gates, follower validation and file safety. Ten new tools: 64 in all.
 
 ### Verification
 
-- See [the integration record](docs/reference/2026-10-18-upstream-relay-live-check.md) for the tested build, automated results and live Figma checks.
+- See [the integration record](https://github.com/SadhuG/figma-design-relay/blob/main/docs/reference/2026-10-18-upstream-relay-live-check.md) for the tested build, automated results and live Figma checks.
 
 ## [0.8.1] - 2026-10-18
 
@@ -231,7 +358,7 @@ editor gates, follower validation and file safety. Ten new tools: 64 in all.
 
 ### Verification
 
-- Automated regression tests and 13 live checks across Design, FigJam and Slides cover the reviewed fixes. File routing, off-page reads, image import, exports and connection recovery were checked against the candidate; see the [project review](docs/reference/2026-10-01-project-review.md) for results and limits.
+- Automated regression tests and 13 live checks across Design, FigJam and Slides cover the reviewed fixes. File routing, off-page reads, image import, exports and connection recovery were checked against the candidate; see the [project review](https://github.com/SadhuG/figma-design-relay/blob/main/docs/reference/2026-10-01-project-review.md) for results and limits.
 
 ## [0.7.7] - 2026-10-01
 
@@ -240,7 +367,7 @@ editor gates, follower validation and file safety. Ten new tools: 64 in all.
 - A Dev plugin's name now carries its port — **Figma Design Relay (Dev: _name_, port _port_)** —
   so Figma's Development menu says which relay each one dials and it can't be mistaken for the
   stable plugin on 1994. See the
-  [live verification report](docs/reference/2026-10-01-dev-name-port-live-check.md).
+  [live verification report](https://github.com/SadhuG/figma-design-relay/blob/main/docs/reference/2026-10-01-dev-name-port-live-check.md).
 
 ## [0.7.6] - 2026-09-30
 
@@ -261,7 +388,7 @@ editor gates, follower validation and file safety. Ten new tools: 64 in all.
 
 - Geometry and follower RPC behavior are covered by automated tests. Design,
   FigJam and Slides paths were also checked live after the merge; see the
-  [live verification report](docs/reference/2026-10-01-upstream-sync-live-check.md)
+  [live verification report](https://github.com/SadhuG/figma-design-relay/blob/main/docs/reference/2026-10-01-upstream-sync-live-check.md)
   for the tested build, cases, results and remaining coverage.
 
 ## [0.7.5] - 2026-09-27

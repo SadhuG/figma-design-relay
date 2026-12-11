@@ -39,14 +39,16 @@ paths:
   `gh release` or `gh pr` command.
 - A release only becomes **Latest** when its version is newer than the current latest one, so a
   re-run of an older version cannot move `releases/latest/download/…` backwards.
-- `scripts/package-release.mjs` decides what ships and refuses a dev-slot build, a plugin that
-  dials anything but 1994, a server without its shebang, missing runtime or present dev
-  dependencies. The asset is always `figma-design-relay.zip` (plus `SHA256SUMS.txt`), so
-  `releases/latest/download/figma-design-relay.zip` is permanent. It unpacks to one unversioned
-  `figma-design-relay/` folder: `plugin/` (stable `manifest.json` + `dist/`), `server/` (`dist/`,
-  `dashboard/` beside it, `package.json`, `bun.lock` and production `node_modules/`, so the user
-  needs Node ≥ 20 and no Bun), `VERSION`, `README.md`, `CHANGELOG.md`, `LICENSE.md`. README's
-  Quick Start documents that layout — keep them in step.
+- `scripts/package-release.mjs` decides what ships and refuses a dev-slot build, a plugin that dials
+  anything but 1994, a server without its shebang, missing runtime or present dev dependencies, and
+  a jSquash package without a `.wasm` file. The asset is always `figma-design-relay.zip` (plus
+  `SHA256SUMS.txt`), so `releases/latest/download/figma-design-relay.zip` is permanent. It unpacks
+  to one unversioned `figma-design-relay/` folder: `plugin/` (stable `manifest.json` + `dist/`),
+  `server/` (`dist/`, `dashboard/` beside it, `package.json`, `bun.lock` and production
+  `node_modules/`, so the user needs Node ≥ 20 and no Bun), `VERSION`, `README.md`, `CHANGELOG.md`,
+  `LICENSE.md`. README's Quick Start documents that layout — keep them in step. The archive has
+  no `docs/` or `.claude/`, so a link from `README.md` or `CHANGELOG.md` into the repository is
+  absolute (`https://github.com/SadhuG/figma-design-relay/blob/main/<path>`), never relative.
 
 ## CI
 
@@ -54,6 +56,12 @@ paths:
   **every push to every branch** and on pull requests. Branch pushes validate work early;
   upstream merges are resolved on a feature branch, then land through reviewed PRs into `dev`
   and separately into `main`. CLAUDE.md's PR review and checks gate applies to both promotions.
+- **Both workflows run the built relay under real Node.** Users run the server on Node, and the
+  Bun tests cannot see Node-only bugs. `scripts/node-smoke.mjs <server folder>` starts
+  `dist/index.js` as an MCP stdio server and calls `process_image` through it. `ci.yml` runs it
+  on Node 20 (the `engines` minimum) and 24 after the server build; `release.yml` runs it on
+  Node 20 against the staged `release/figma-design-relay/server` before upload. `bun run smoke`
+  does the same locally and is part of `bun run check`.
 - Every action runs on **node24**. When adding one, check `action.yml`'s `runs.using` at the exact
   ref you pin — a high major version does not imply a current runtime
   (`softprops/action-gh-release@v2` was still node20 after v3 shipped).

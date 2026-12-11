@@ -51,3 +51,12 @@ test("selection and viewport changes are not reads", () => {
   expect(isReadRequest("get_node")).toBe(true);
   expect(isReadRequest("some_future_tool")).toBe(false);
 });
+
+// Release 2's plugin cases: two reads, and one tool that never reaches the plugin.
+test("check_layout and list_fonts are reads; process_image is server-only", () => {
+  expect(isReadRequest("check_layout")).toBe(true);
+  expect(isReadRequest("list_fonts")).toBe(true);
+  expect(pluginRequestTypes()).not.toContain("process_image");
+  expect(isReadRequest("process_image")).toBe(false);
+  expect(CHANGING_REQUESTS.has("process_image")).toBe(false);
+});

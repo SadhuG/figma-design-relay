@@ -7,6 +7,7 @@ import {
   createFrameInput,
   createImageInput,
   createSvgInput,
+  processImageInput,
   createPageInput,
   importHtmlLayersInput,
   createShapeShape,
@@ -44,8 +45,14 @@ import {
   duplicateWithOffsetInput,
   toolInputSchemas,
 } from "./schema.js";
-import { fileOfError, LOOPBACK_HOST } from "./types.js";
-import type { BridgeResponse, ConnectedFile, FileIdentity, SendOptions } from "./types.js";
+import { fileOfError, LOOPBACK_HOST, pinMismatch, RUN_SCRIPT_FONTS } from "./types.js";
+import type {
+  BridgeResponse,
+  ConnectedFile,
+  FileIdentity,
+  ListedFile,
+  SendOptions,
+} from "./types.js";
 import { Follower } from "./follower.js";
 import { searchAcrossFiles } from "./search/index.js";
 import {
@@ -83,6 +90,24 @@ import { parseMermaid } from "./mermaid/parse.js";
 import { fetchImageBytes, MAX_IMAGE_BYTES } from "./image-fetch.js";
 import { isInsideWorkspace, resolveWorkspacePath } from "./workspace-path.js";
 import { loadSvgSource } from "./svg.js";
+import {
+  buildProcessOp,
+  checkProcessResult,
+  isInfoOnly,
+  loadImageHeader,
+  loadImageSource,
+  toTransformOp,
+} from "./image-source.js";
+import { imageRunner, type ImageRunner } from "./image-runner.js";
+import {
+  IMAGE_BYTES_BUDGET,
+  fitImage,
+  screenshotResult,
+  type ScreenshotData,
+} from "./screenshot-result.js";
+import { readImageSize } from "./image-size.js";
+import { isOverSourceLimit } from "./image-math.js";
+import { noMatchHint, pickFields } from "./fields.js";
 import { VERSION } from "./version.js";
 import { versionSummary } from "./versions.js";
 
@@ -96,19 +121,21 @@ RULES — violating these is the usual cause of confusing failures:
 - Lookups are async: use \`await figma.getNodeByIdAsync(id)\`, \`await instance.getMainComponentAsync()\`, \`await figma.getStyleByIdAsync(id)\`, \`await figma.variables.getVariableByIdAsync(id)\`, and \`await page.loadAsync()\` before reading a page other than the current one.
 - Colors are 0-1, not 0-255: \`{ r: 1, g: 0, b: 0 }\` is red.
 - \`fills\`/\`strokes\` are read-only arrays — clone, modify, then reassign the whole array.
-- FONTS: before editing any text (characters, appendChild, setBoundVariable), collect every font the script needs (\`getStyledTextSegments(['fontName'])\`), dedupe by \`family|style\`, and load fonts once, before any edit: \`await Promise.all(fonts.map((f) => figma.loadFontAsync(f)))\`. Skipping this throws "Cannot write to node with unloaded font".
+- FONTS: before editing any text (characters, appendChild, setBoundVariable), collect every font the script needs (\`getStyledTextSegments(['fontName'])\`), dedupe by \`family|style\`, and load fonts once, before any edit: \`await Promise.all(fonts.map((f) => figma.loadFontAsync(f)))\`. Or pass the \`fonts\` parameter: they load in parallel first, and a missing one stops the script with that family's styles (call list_fonts to see them). Skipping this throws "Cannot write to node with unloaded font".
 - SPEED: do not await inside a loop over many nodes. Batch the lookups first (\`await Promise.all(ids.map((id) => figma.getNodeByIdAsync(id)))\`), then edit synchronously.
 - IMAGES: use the create_image tool for web images.
-- Switch pages with \`await figma.setCurrentPageAsync(page)\`. The sync setter throws. The switch PERSISTS: the plugin is one long-lived session, so the page you leave current stays current for every later call — including get_document, get_selection and get_screenshot — and it moves the user's viewport. Switch back when you are done, or read other pages with \`await page.loadAsync()\` and leave the current page alone.
+- Switch pages with \`await figma.setCurrentPageAsync(page)\`. The sync setter throws. The switch PERSISTS across calls and moves the user's viewport. Switch back when you are done, or read other pages with \`await page.loadAsync()\` and leave the current page alone.
 - \`await\` every promise. An unawaited \`loadFontAsync\` or \`setCurrentPageAsync\` fails silently.
-- Work incrementally: several small scripts that you validate between beat one large one.
 - SCRIPTS ARE NOT ATOMIC. The Plugin API has no rollback, so a script that throws halfway leaves its earlier mutations in the file. On an error, read the message, inspect the current state, and clean up before retrying — do not blindly re-run.
+- Work incrementally: several small scripts that you validate between beat one large one.
 
-RESULT SHAPE: \`{ ok: true, value }\` on success, or \`{ ok: true, truncated: true, valuePreview }\` when the serialised value exceeds 200000 characters. Figma nodes in the returned value collapse to \`{ id, name, type }\`; \`figma.mixed\` serialises as "mixed"; cycles become "[circular]". Return ids and read them back rather than returning whole node objects.
+RESULT SHAPE: \`{ ok: true, value }\` on success, or \`{ ok: true, truncated: true, valuePreview }\` when the serialised value exceeds 200000 characters. Figma nodes in the returned value collapse to \`{ id, name, type }\`. Return ids, not whole node objects.
 
-LIMITS: 100000 characters of source; results capped at depth 12 and 500 items per array; the relay stops waiting after 3 minutes, but the script still runs in Figma. Inspect the file (get_node, get_screenshot) before re-running. Runs in design files, FigJam boards and Slides decks, whose APIs differ — figma.createPage() exists only in design files, figma.createSticky() only in FigJam — so check figma.editorType (list_files shows it too) before using an editor-specific call.`;
+LIMITS: 100000 characters of source; results capped at depth 12 and 500 items per array; the relay stops waiting after 3 minutes, but the script still runs in Figma. Inspect the file (get_node, get_screenshot) before re-running. Runs in design files, FigJam boards and Slides decks, whose APIs differ — figma.createPage() exists only in design files, figma.createSticky() only in FigJam — so check figma.editorType before using an editor-specific call.`;
 
 export type ExportFormat = "PNG" | "SVG" | "JPG" | "PDF";
+
+export { RUN_SCRIPT_FONTS };
 
 export interface ScreenshotSender {
   /**
@@ -124,17 +151,72 @@ export interface ScreenshotSender {
 }
 
 /**
+ * Why a plugin answer cannot be written into a workspace file (`add_code_connect_map`);
+ * undefined when it can. The answer must name the file and plugin session that gave it (an
+ * older relay omits them), and, when the caller gave a fileKey, say it reached exactly that
+ * file (`matchedBy: "key"`, the same key): an older leader ignores `exact` and may answer from
+ * the only open file or a name match.
+ * @param fileKey - The key the caller passed, if any.
+ * @param answer - The plugin's answer, as the relay labelled it.
+ */
+export const unconfirmedAnswer = (
+  fileKey: string | undefined,
+  answer: Pick<BridgeResponse, "fileKey" | "session" | "matchedBy">
+): string | undefined => {
+  const blocker = followUpBlocker(answer);
+  if (blocker) {
+    return !answer.fileKey
+      ? "The relay did not say which file answered, so the mapping could pair another file's component with this key. It is probably an older relay (before 0.12.0): restart it, then call the tool again."
+      : `The relay did not say which plugin session of ${answer.fileKey} answered, so the mapping could come from a copy that took its key. It is probably an older relay (0.12) or plugin: restart the relay and relaunch the plugin, then call the tool again.`;
+  }
+  if (fileKey === undefined) return undefined;
+  if (answer.matchedBy === "name") {
+    return `fileKey ${JSON.stringify(fileKey)} matched a file by its name, not exactly, so it is not a Figma file key and the answer may not be the file you meant. Pass the exact fileKey from list_files, and figmaFileKey (the part after /design/ in the file's URL) when it shows a relay-… key.`;
+  }
+  // The bridge routes a key by its trimmed text and answers with that key.
+  if (answer.matchedBy !== "key" || answer.fileKey !== fileKey.trim()) {
+    return `fileKey ${JSON.stringify(fileKey)} was not confirmed as the file that answered: the relay reported ${JSON.stringify(answer.fileKey)}${answer.matchedBy ? `, found by ${answer.matchedBy}` : ", without saying how it found it"}. It is probably an older relay that ignores exact routing: restart it, check list_files, then call the tool again.`;
+  }
+  return undefined;
+};
+
+/** Options for a follow-up request: exactly the answering key and its plugin session. */
+export const exactTo = (session: string): SendOptions => ({ exact: true, session });
+
+/**
+ * Why a tool's follow-up requests cannot be sent, given what its first answer (or error) said
+ * about the file it reached; undefined when they can. A follow-up needs both the answering
+ * key and its plugin session: with the key alone, it could reach a replacement session (a copy
+ * that took the key since). A relay before 0.12.0 names no file; 0.12 names no session.
+ */
+export const followUpBlocker = (first: {
+  fileKey?: string;
+  session?: string;
+}): string | undefined => {
+  if (!first.fileKey) {
+    return "the relay did not say which file answered the first request, so this one was not sent rather than risk reaching a different file. It is probably an older relay (before 0.12.0): restart it, then call the tool again.";
+  }
+  if (first.session === undefined) {
+    return `the relay did not say which plugin session of ${first.fileKey} answered the first request, so this one was not sent: it could reach a copy of the file that took the key since. It is probably an older relay (0.12) or an older plugin: restart the relay and relaunch the plugin, then call the tool again.`;
+  }
+  return undefined;
+};
+
+/**
  * A sender for a tool that makes several requests to one file (save_screenshots, the Code
  * Connect suggestions loop). Only the first request may use the forgiving file lookup. Its
  * answer, or its error, names the file it reached, and every later request goes exactly to that
- * file (`exact`), so the bridge refuses them rather than ask another file if that one
- * disconnects. When the first request leaves the file unknown (it failed before reaching one,
- * or an older relay answered without naming it), the rest are not sent at all: each throws a
+ * file and plugin session (`exactTo`), so the bridge refuses them rather than ask another file
+ * if that one disconnects or a copy takes its key. When the first request leaves the file or
+ * its session unknown (it failed before reaching one, or an older relay or plugin answered
+ * without naming them; see `followUpBlocker`), the rest are not sent at all: each throws a
  * "Not sent" error saying why, rather than be looked up again. Keeps the first notice.
  * @param send - Sends one request to the bridge, or through a follower.
  * @param fileKey - The key the caller passed, if any.
  * @param firstExact - The caller asked for exact routing (an exact RPC): the first request is
  * exact too, so a missing key is refused rather than forgiven onto another file.
+ * @param firstSession - The caller pinned the call to a plugin session (`/rpc/pinned`): every
+ * request, the first included, is held to `fileKey` and that session.
  */
 export function sameFileSender(
   send: (
@@ -145,14 +227,30 @@ export function sameFileSender(
     options?: SendOptions
   ) => Promise<BridgeResponse>,
   fileKey?: string,
-  firstExact = false
+  firstExact = false,
+  firstSession?: string
 ): ScreenshotSender & { readonly notice: string | undefined } {
   let pinned = fileKey;
+  let pinnedSession = "";
   let state: "first" | "pinned" | "unknown" = "first";
+  // Pinned from the start (a request on /rpc/pinned): every request, the first included, goes
+  // exactly to that key and session, and every answer is checked against them.
+  if (firstSession !== undefined && fileKey !== undefined) {
+    pinnedSession = firstSession;
+    state = "pinned";
+  }
   let unknownBecause = "";
   let notice: string | undefined;
-  const pin = (key: string): void => {
-    pinned = key;
+  /** Pins the file the first request reached, or stops the rest when it is not fully named. */
+  const pinOrStop = (first: { fileKey?: string; session?: string }): void => {
+    const blocker = followUpBlocker(first);
+    if (blocker) {
+      state = "unknown";
+      unknownBecause = blocker;
+      return;
+    }
+    pinned = first.fileKey;
+    pinnedSession = first.session!;
     state = "pinned";
   };
   return {
@@ -166,13 +264,15 @@ export function sameFileSender(
           nodeIds,
           params,
           pinned,
-          first && !firstExact ? {} : { exact: true }
+          // The first is exact only when the caller asked; every later one is pinned to the
+          // answering key and session.
+          first ? (firstExact ? { exact: true } : {}) : exactTo(pinnedSession)
         );
       } catch (err) {
         if (first) {
           const file = fileOfError(err);
           if (file) {
-            pin(file.fileKey);
+            pinOrStop(file);
           } else {
             state = "unknown";
             const reason = err instanceof Error ? err.message : String(err);
@@ -182,13 +282,12 @@ export function sameFileSender(
         throw err;
       }
       if (first) {
-        if (resp.fileKey) {
-          pin(resp.fileKey);
-        } else {
-          state = "unknown";
-          unknownBecause =
-            "the relay did not say which file answered the first request, so this one was not sent rather than risk reaching a different file. It is probably an older relay (before 0.12.0): restart it, then call the tool again.";
-        }
+        pinOrStop(resp);
+      } else {
+        // The pin is checked on the answer too: a leader that ignored it may have answered
+        // from a copy that took the key. Such an answer is never handed on.
+        const mismatch = pinMismatch(resp, pinned!, pinnedSession);
+        if (mismatch) throw new Error(mismatch);
       }
       notice ??= resp.notice;
       return resp;
@@ -375,19 +474,36 @@ export function composeDesignContext(input: DesignContextInput): ContentBlock[] 
  * @param server - The MCP server instance.
  * @param node - The node coordinator for leader/follower routing.
  * @param port - The port used for follower-to-leader HTTP calls.
+ * @param deps - Test seam: replaces the image helper runner process_image uses.
  */
-export function registerTools(server: McpServer, node: Node, port: number): void {
+export function registerTools(
+  server: McpServer,
+  node: Node,
+  port: number,
+  deps: { imageRunner?: Pick<ImageRunner, "run" | "reserve"> } = {}
+): void {
+  const runner = deps.imageRunner ?? imageRunner;
+  /** One re-encode in the image helper, in the same format, longer side at most `maxSidePx`. */
+  const shrinkImage = (bytes: Uint8Array, format: "PNG" | "JPG", maxSidePx: number) =>
+    runner.run<{ bytes: Uint8Array; width: number; height: number }>(new Uint8Array(bytes), {
+      kind: "transform",
+      maxSidePx,
+      format: format === "JPG" ? "jpeg" : "png",
+    });
   // The leader knows its files; a follower asks the leader.
   // Plugins connect to the leader, so its version is the relay server's version.
-  const connectedFiles = async (): Promise<{ files: ConnectedFile[]; serverVersion?: string }> => {
-    const local = node.listConnectedFiles();
+  /** The connected files; with `withSessions`, the internal listing with plugin sessions. */
+  const connectedFiles = async (
+    withSessions = false
+  ): Promise<{ files: ListedFile[]; serverVersion?: string }> => {
+    const local = node.listConnectedFiles(withSessions);
     if (local) return { files: local, serverVersion: VERSION };
-    return new Follower(`http://${LOOPBACK_HOST}:${port}`).listFiles();
+    return new Follower(`http://${LOOPBACK_HOST}:${port}`).listFiles({ sessions: withSessions });
   };
 
   server.tool(
     "list_files",
-    "List all currently connected Figma files. Returns fileKey, fileName and editorType (figma, figjam or slides) for each — which tools work depends on the editor, so check it before picking one. Also pluginVersion and build (stable, or dev:<slot>:<port>), with the relay server version and any version mismatch warning in a second text block. Use the fileKey to target a specific file in other tools.",
+    "List all currently connected Figma files. Returns fileKey, fileName and editorType (figma, figjam or slides) for each — which tools work depends on the editor, so check it before picking one. Also pluginVersion and build (stable, or dev:<slot>:<port>), with the relay server version, any version mismatch warning and a line for each file whose key lasts only this session (`durable: false`) in a second text block. Use the fileKey to target a specific file in other tools. A key lasts across restarts, but a duplicated or renamed file gets a new one at its next plugin launch, so call list_files again when a saved key stops working. One limit: Figma gives plugins no file id that survives a copy, so a copy renamed to exactly the original's name and opened while the original is closed takes the original's key. Before editing by a key saved long ago, confirm the file: check its name here and read a node you expect.",
     async (): Promise<ToolResult> => {
       try {
         const { files, serverVersion } = await connectedFiles();
@@ -416,8 +532,8 @@ export function registerTools(server: McpServer, node: Node, port: number): void
     "get_document",
     "Get the current Figma page document tree. When multiple files are connected, specify fileKey.",
     toolInputSchemas.get_document.shape,
-    async ({ fileKey }): Promise<ToolResult> => {
-      return renderResponse(() => node.send("get_document", undefined, fileKey));
+    async ({ fileKey, fields }): Promise<ToolResult> => {
+      return renderResponse(() => node.send("get_document", undefined, fileKey), fields);
     }
   );
 
@@ -425,8 +541,8 @@ export function registerTools(server: McpServer, node: Node, port: number): void
     "get_selection",
     "Get the currently selected nodes in Figma. When multiple files are connected, specify fileKey.",
     toolInputSchemas.get_selection.shape,
-    async ({ fileKey }): Promise<ToolResult> => {
-      return renderResponse(() => node.send("get_selection", undefined, fileKey));
+    async ({ fileKey, fields }): Promise<ToolResult> => {
+      return renderResponse(() => node.send("get_selection", undefined, fileKey), fields);
     }
   );
 
@@ -434,16 +550,22 @@ export function registerTools(server: McpServer, node: Node, port: number): void
     "get_layout_tree",
     "Read absolute layout geometry for a scene root; screenshots are separate and non-atomic, and masks and painted visibility are not evaluated. Returns up to maxNodes (default 2000, maximum 10000), with truncated indicating a node or depth limit. When multiple files are connected, specify fileKey.",
     toolInputSchemas.get_layout_tree.shape,
-    async ({ rootId, maxNodes, fileKey }): Promise<ToolResult> =>
-      renderResponse(() => node.sendWithParams("get_layout_tree", [rootId], { maxNodes }, fileKey))
+    async ({ rootId, maxNodes, fileKey, fields }): Promise<ToolResult> =>
+      renderResponse(
+        () => node.sendWithParams("get_layout_tree", [rootId], { maxNodes }, fileKey),
+        fields
+      )
   );
 
   server.tool(
     "get_node",
     "Get a specific Figma node by ID. Accepts top-level IDs like '4029:12345' and instance-child IDs like 'I12740:17806;12740:17793'. Never use hyphens. Pass includePrototype: true to add a `prototype` field with the reactions on the node and its descendants, as get_prototype_connections returns them — design files only; plain get_node works in every editor. When multiple files are connected, specify fileKey.",
     toolInputSchemas.get_node.shape,
-    async ({ nodeId, fileKey, ...params }): Promise<ToolResult> => {
-      return renderResponse(() => node.sendWithParams("get_node", [nodeId], params, fileKey));
+    async ({ nodeId, fileKey, fields, ...params }): Promise<ToolResult> => {
+      return renderResponse(
+        () => node.sendWithParams("get_node", [nodeId], params, fileKey),
+        fields
+      );
     }
   );
 
@@ -478,8 +600,8 @@ export function registerTools(server: McpServer, node: Node, port: number): void
     "get_styles",
     "Get all local styles in the document. When multiple files are connected, specify fileKey.",
     toolInputSchemas.get_styles.shape,
-    async ({ fileKey }): Promise<ToolResult> => {
-      return renderResponse(() => node.send("get_styles", undefined, fileKey));
+    async ({ fileKey, fields }): Promise<ToolResult> => {
+      return renderResponse(() => node.send("get_styles", undefined, fileKey), fields);
     }
   );
 
@@ -530,10 +652,18 @@ export function registerTools(server: McpServer, node: Node, port: number): void
 
         // The assets and the screenshot must come from the file that gave the tree. They go
         // exactly to it, so the bridge refuses them, rather than ask another file, if it closes.
-        const answered = response.fileKey;
+        // They need the answering file's key and its plugin session (followUpBlocker).
+        const blocker = followUpBlocker(response);
+        const answered = blocker ? undefined : response.fileKey;
         const sameFile: ScreenshotSender = {
           sendWithParams: (requestType, nodeIds, sendParams) =>
-            node.sendWithParams(requestType, nodeIds, sendParams, answered, { exact: true }),
+            node.sendWithParams(
+              requestType,
+              nodeIds,
+              sendParams,
+              answered,
+              exactTo(response.session!)
+            ),
         };
 
         const notes: string[] = [];
@@ -543,11 +673,14 @@ export function registerTools(server: McpServer, node: Node, port: number): void
             `${selected} nodes are selected; only ${tree.name} (${tree.id}) is described. Pass nodeId for the others.`
           );
         }
-        // An older relay (before 0.12.0) answers without naming the file. Nothing then proves a
-        // later request would reach the file that gave the tree, so none is sent.
-        if (!answered) {
+        // An older relay answers without naming the file (before 0.12.0) or its plugin session
+        // (0.12). Nothing then proves a later request would reach the file and session that gave
+        // the tree, so none is sent.
+        if (blocker) {
           notes.push(
-            "Screenshot and assets skipped: the relay did not say which file sent this tree, so a screenshot could have come from a different file. It is probably an older relay (before 0.12.0); restart the older relay to get them."
+            !response.fileKey
+              ? "Screenshot and assets skipped: the relay did not say which file sent this tree, so a screenshot could have come from a different file. It is probably an older relay (before 0.12.0); restart the older relay to get them."
+              : `Screenshot and assets skipped: the relay did not say which plugin session of ${response.fileKey} sent this tree, so a screenshot could have come from a copy that took its key. It is probably an older relay (0.12) or plugin; restart the relay and relaunch the plugin to get them.`
           );
         }
 
@@ -565,27 +698,72 @@ export function registerTools(server: McpServer, node: Node, port: number): void
         // A screenshot that fails once the tree has arrived (the file closed, or a plugin error
         // thrown across the follower hop) costs only the screenshot, never the tree.
         let shot: BridgeResponse | undefined;
+        // The screenshot sits in relay memory while the image helper fits it, so it takes a
+        // place first; with none free it is left out and the tree still comes back.
+        let shotSlot: { release(): void } | undefined;
         if (tree.type !== "PAGE" && answered) {
           try {
-            shot = lookup.note(
-              await sameFile.sendWithParams("get_screenshot", [tree.id], {
-                format: "PNG",
-                scale: 2,
-                clip: true,
-              })
+            shotSlot = runner.reserve();
+          } catch {
+            notes.push(
+              `Screenshot left out: the relay is busy with other images. Call get_screenshot for ${tree.id} in a moment.`
             );
-          } catch (err) {
-            shot = {
-              type: "get_screenshot",
-              requestId: "",
-              error: err instanceof Error ? err.message : String(err),
-            };
           }
         }
-        const first = (shot?.data as { exports?: Array<{ base64: string }> } | undefined)
-          ?.exports?.[0];
-        if (shot && !first) {
-          notes.push(`Screenshot unavailable: ${shot.error ?? "the export returned nothing"}.`);
+        let first: { base64: string } | undefined;
+        try {
+          if (shotSlot) {
+            try {
+              shot = lookup.note(
+                await sameFile.sendWithParams("get_screenshot", [tree.id], {
+                  format: "PNG",
+                  scale: 2,
+                  clip: true,
+                  fit: "single",
+                })
+              );
+            } catch (err) {
+              shot = {
+                type: "get_screenshot",
+                requestId: "",
+                error: err instanceof Error ? err.message : String(err),
+              };
+            }
+          }
+          const exported = (shot?.data as { exports?: Array<{ base64: string }> } | undefined)
+            ?.exports?.[0];
+          if (shot && !exported) {
+            notes.push(`Screenshot unavailable: ${shot.error ?? "the export returned nothing"}.`);
+          }
+          // The same final check get_screenshot makes: an older plugin ignores `fit`, and a
+          // current one's single retry can still overshoot.
+          if (exported) {
+            const bytes = new Uint8Array(Buffer.from(exported.base64, "base64"));
+            const size = readImageSize(bytes);
+            const fitted = await fitImage(
+              { bytes, format: "PNG", width: size?.width, height: size?.height },
+              shrinkImage
+            );
+            if (!fitted) {
+              // fitImage never decodes a source over the decode limit, so say that apart.
+              notes.push(
+                size && isOverSourceLimit(size.width, size.height)
+                  ? `Screenshot left out: too large to shrink (${size.width}×${size.height} px, over the relay's 40 million pixel limit for decoding). Call save_screenshots for ${tree.id} at a smaller scale, or screenshot a child frame.`
+                  : `Screenshot left out: it is over the per-image limit (1.5 MB and 2,000 px on a side) and could not be shrunk. Call get_screenshot or save_screenshots for ${tree.id} to see it.`
+              );
+            } else {
+              first = fitted.shrunk
+                ? { base64: Buffer.from(fitted.bytes).toString("base64") }
+                : exported;
+              if (fitted.shrunk) {
+                notes.push(
+                  `The screenshot was shrunk to ${fitted.width}×${fitted.height} to fit the per-image limit.`
+                );
+              }
+            }
+          }
+        } finally {
+          shotSlot?.release();
         }
 
         // A broken mapping file must not cost the agent the design, but it must
@@ -595,8 +773,10 @@ export function registerTools(server: McpServer, node: Node, port: number): void
           const index = await buildCodeConnectIndex(process.cwd());
           // Keyed by the file that gave the tree, not a connection list read separately. A name
           // rejected as a key skips the lookup: by id alone it could claim another file's mapping.
+          // The tree's own answer names its key even without a session (an older relay): the
+          // mapping reads only that answer, so only the follow-ups above need the session.
           const scope = answeringCodeConnectScope(
-            answered,
+            response.fileKey,
             fileKey,
             index,
             response.fileName,
@@ -647,21 +827,59 @@ export function registerTools(server: McpServer, node: Node, port: number): void
     "get_variable_defs",
     "Get all local variable definitions including variable collections, modes, and variable values. Variables are Figma's system for design tokens (colors, numbers, strings, booleans). When multiple files are connected, specify fileKey.",
     toolInputSchemas.get_variable_defs.shape,
-    async ({ fileKey }): Promise<ToolResult> => {
-      return renderResponse(() => node.send("get_variable_defs", undefined, fileKey));
+    async ({ fileKey, fields }): Promise<ToolResult> => {
+      return renderResponse(() => node.send("get_variable_defs", undefined, fileKey), fields);
     }
   );
 
   server.tool(
     "get_screenshot",
-    "Export a screenshot of the selected nodes or specific nodes by ID. Returns base64-encoded image data. When multiple files are connected, specify fileKey.",
+    "Returns images of the selected nodes or specific nodes by ID, sized to fit (about 2,000 px and 1.5 MB each), instead of the base64 JSON text it returned before 0.13.0: a client that parses that JSON must pass raw: true to keep getting it. Tall frames come back as tiles. When the images are too many or too large for one reply, or one is still over the limit, they are saved as files and one preview comes inline: the first image, shrunk to fit if needed; else a later image that fits as it is, at its own size; and no preview when none fits. When multiple files are connected, specify fileKey.",
     toolInputSchemas.get_screenshot.shape,
-    async ({ nodeIds, format, scale, clip, fileKey }): Promise<ToolResult> => {
+    async ({ nodeIds, format, scale, clip, raw, fileKey }): Promise<ToolResult> => {
       const params: Record<string, unknown> = {};
       if (format) params.format = format;
       if (scale !== undefined && scale > 0) params.scale = scale;
       if (clip !== undefined) params.clip = clip;
-      return renderResponse(() => node.sendWithParams("get_screenshot", nodeIds, params, fileKey));
+      if (raw) {
+        return renderResponse(() =>
+          node.sendWithParams("get_screenshot", nodeIds, params, fileKey)
+        );
+      }
+      params.fit = "tiles";
+      let slot: { release(): void } | undefined;
+      try {
+        // The export sits in relay memory while it waits for the image helper (tiles, a
+        // shrink), so it takes a place before the plugin is asked, like process_image does. An
+        // SVG or PDF never goes to the helper, so it needs none.
+        if (format !== "SVG" && format !== "PDF") slot = runner.reserve();
+        const resp = await node.sendWithParams("get_screenshot", nodeIds, params, fileKey);
+        if (resp.error) return { content: [textBlock(resp.error)], isError: true };
+        const result = await screenshotResult(resp.data as ScreenshotData, {
+          raw: false,
+          dir: path.join(process.cwd(), "figma-screenshots"),
+          write: writeScreenshotFile,
+          cutTiles: async (png, tiles) =>
+            (
+              await runner.run<{
+                tiles: Array<{ bytes: Uint8Array; width: number; height: number }>;
+              }>(
+                // A plain Uint8Array: a Buffer would cross the helper's IPC as a view at an offset.
+                new Uint8Array(png),
+                { kind: "tiles", tiles, maxBytes: IMAGE_BYTES_BUDGET }
+              )
+            ).tiles,
+          shrink: shrinkImage,
+        });
+        return { ...result, content: appendNotice(result.content, resp.notice) };
+      } catch (err) {
+        return {
+          content: [textBlock(err instanceof Error ? err.message : String(err))],
+          isError: true,
+        };
+      } finally {
+        slot?.release();
+      }
     }
   );
 
@@ -874,6 +1092,93 @@ export function registerTools(server: McpServer, node: Node, port: number): void
           ],
           isError: true,
         };
+      }
+    }
+  );
+
+  server.tool(
+    "process_image",
+    "Resize, crop, convert or measure an image on the relay server, with no Figma file needed — it reads PNG, JPEG and WebP (GIFs for size only), not AVIF, HEIC, TIFF or PSD. The source is one of a file path inside the MCP server working directory, an http(s) URL (up to 32 MB) or base64 / a data URI, up to 64 MB, 32,767 px on a side and 40 million pixels. Crop (in source pixels) runs first, then resize: maxSidePx, width and height are upper bounds, and the image fits inside every one given, keeps its proportions and is never enlarged; results are limited to 16,384 px on a side and 40 million pixels. format (png, jpeg, webp) and quality (0.1-1, jpeg and webp) apply to the final encode; format defaults to output.path's extension, and a GIF can only be measured with info: true. Pass info: true, or no changes, to get the size and format only. Returns { width, height, format, bytes, original } and either the image (up to 5 MB once base64-encoded for the reply, and 8,000 px on a side) or, with output.path inside the working directory (ending in .png, .jpg, .jpeg or .webp, or with format given), savedTo (an existing file is never overwritten).",
+    processImageInput.shape,
+    async (args): Promise<ToolResult> => {
+      const parsed = parseToolInput(processImageInput, args);
+      if (!parsed.success) return parsed.error;
+      const { source, output, ...settings } = parsed.data;
+      let slot: { release(): void } | undefined;
+      try {
+        const workspaceRoot = process.cwd();
+        const op = buildProcessOp({ ...settings, output });
+        const sourceDeps = { cwd: workspaceRoot, fetchImage: fetchImageBytes };
+        // Measuring a path or base64 source reads only its header, so it holds no large source
+        // and takes no place.
+        if (isInfoOnly(op)) {
+          const head = await loadImageHeader(source, sourceDeps);
+          if (head) {
+            const original = { ...head };
+            return { content: [textBlock(JSON.stringify({ ...original, original }))] };
+          }
+        }
+        // Anything read whole (a transform, a URL, a header too short to measure) takes its
+        // place in line before its source is loaded, so a burst cannot hold every source.
+        slot = runner.reserve();
+        const outputPath = output
+          ? await resolveAndValidateOutputPath(output.path, workspaceRoot, "output.path")
+          : undefined;
+        if (outputPath !== undefined) await assertOutputPathFree(outputPath, "output.path");
+        const image = await loadImageSource(source, sourceDeps);
+        const original = {
+          width: image.width,
+          height: image.height,
+          format: image.format,
+          bytes: image.bytes.length,
+        };
+
+        if (isInfoOnly(op)) {
+          await runner.run(image.bytes, { kind: "info" });
+          return { content: [textBlock(JSON.stringify({ ...original, original }))] };
+        }
+
+        // A plain Uint8Array: a Buffer would cross the helper's IPC as a view at an offset.
+        const out = await runner.run<{
+          bytes: Uint8Array;
+          width: number;
+          height: number;
+          format: string;
+        }>(new Uint8Array(image.bytes), toTransformOp(op, outputPath === undefined));
+        const summary: Record<string, unknown> = {
+          width: out.width,
+          height: out.height,
+          format: out.format,
+          bytes: out.bytes.length,
+          original,
+        };
+        const { mimeType } = checkProcessResult(
+          { width: out.width, height: out.height, format: out.format, bytes: out.bytes.length },
+          outputPath === undefined
+        );
+        const content: ContentBlock[] = [];
+        if (outputPath !== undefined) {
+          // The helper can take a while; revalidate before writing.
+          await resolveAndValidateOutputPath(outputPath, workspaceRoot, "output.path");
+          await writeBytesToFile(out.bytes, outputPath, "output.path");
+          summary.savedTo = outputPath;
+          content.push(textBlock(JSON.stringify(summary)));
+        } else {
+          content.push(textBlock(JSON.stringify(summary)));
+          content.push({
+            type: "image",
+            data: Buffer.from(out.bytes).toString("base64"),
+            mimeType,
+          });
+        }
+        return { content };
+      } catch (err) {
+        return {
+          content: [textBlock(err instanceof Error ? err.message : String(err))],
+          isError: true,
+        };
+      } finally {
+        slot?.release();
       }
     }
   );
@@ -1178,8 +1483,40 @@ export function registerTools(server: McpServer, node: Node, port: number): void
     "run_script",
     RUN_SCRIPT_DESCRIPTION,
     toolInputSchemas.run_script.shape,
-    async ({ code, fileKey }): Promise<ToolResult> => {
-      return renderResponse(() => node.sendWithParams("run_script", undefined, { code }, fileKey));
+    async ({ code, fonts, fontsOptional, fileKey }): Promise<ToolResult> => {
+      // Fonts to preload travel under their own request type: a plugin or leader that predates
+      // them refuses it ("Unknown request type") rather than run the script without them.
+      const type = fonts && fonts.length > 0 ? RUN_SCRIPT_FONTS : "run_script";
+      return renderResponse(() =>
+        node.sendWithParams(type, undefined, { code, fonts, fontsOptional }, fileKey)
+      );
+    }
+  );
+
+  server.tool(
+    "list_fonts",
+    "List the fonts available to Figma on this computer and in the file's organisation, not web fonts. Returns { families: [{ family, styles }], total, truncated }, sorted by family, at most 500 families. Pass `family` to filter by name (case-insensitive substring); `refresh: true` re-reads Figma's list. Use it to find the exact style names to pass in run_script's `fonts`. When multiple files are connected, specify fileKey.",
+    toolInputSchemas.list_fonts.shape,
+    async ({ family, refresh, fileKey }): Promise<ToolResult> => {
+      return renderResponse(() =>
+        node.sendWithParams("list_fonts", undefined, { family, refresh }, fileKey)
+      );
+    }
+  );
+
+  server.tool(
+    "check_layout",
+    "Check a frame, the selection or the current page for layout problems without changing anything: text that overflows its box, overlapping layers, layers cut off by a clipping frame, missing or mixed fonts, empty or zero-size frames, and hidden layers that still have export settings; pass deep: true to also flag fills whose colour a local variable or paint style already holds. Overlaps are flagged only among siblings in frames without auto layout. Returns { findings: [{ nodeId, name, kind, message }], total, truncated, walkedNodes, notes? }, at most maxFindings (default 200, max 200); notes explain anything skipped, such as text with effects or a failed font lookup. It checks at most 5000 nodes and says so with stoppedAt and a note. Use it to confirm an edit worked without a screenshot. When multiple files are connected, specify fileKey.",
+    toolInputSchemas.check_layout.shape,
+    async ({ nodeId, deep, maxFindings, fileKey }): Promise<ToolResult> => {
+      return renderResponse(() =>
+        node.sendWithParams(
+          "check_layout",
+          nodeId ? [nodeId] : undefined,
+          { deep, maxFindings },
+          fileKey
+        )
+      );
     }
   );
 
@@ -1233,7 +1570,8 @@ export function registerTools(server: McpServer, node: Node, port: number): void
       try {
         const result = await searchAcrossFiles(
           {
-            listFiles: async () => (await connectedFiles()).files,
+            // The fan-out pins each file's request to the session it was listed under.
+            listFiles: async () => (await connectedFiles(true)).files,
             send: (params, key, options) =>
               node.sendWithParams("search_design_system", undefined, params, key, options),
           },
@@ -1380,8 +1718,9 @@ export function registerTools(server: McpServer, node: Node, port: number): void
             `No file matches ${JSON.stringify(fileKey)}, so no mappings were looked up: it is not a key the workspace's mappings use, a connected file's key or name, or a Figma file key. ${open} Pass a key from list_files, the key from the file's URL, or leave fileKey out to list every mapping.`
           );
         }
-        // A session key names a relay connection, not a Figma file, so it cannot scope the
-        // lookup; reading it as "no filter" would list every file's mappings.
+        // A relay-made key (`relay-…`, `…-w…`, `unsaved-…`) names a relay connection, not a
+        // Figma file, so it cannot scope the lookup; reading it as "no filter" would list every
+        // file's mappings.
         if (filter.session) {
           const file = `"${filter.session.fileName}" (fileKey: ${filter.session.fileKey})`;
           return scopesNothing(
@@ -1395,7 +1734,7 @@ export function registerTools(server: McpServer, node: Node, port: number): void
         if (filter.goneSession) {
           return scopesNothing(
             { status: "needs-url-key" },
-            `${JSON.stringify(fileKey)} is a session key of a file that is no longer connected, and a session key is not a Figma file key, so no mappings were looked up. Pass the key from the file's URL (the part after /design/, from Share → Copy link), or leave fileKey out to list every mapping. ${open}`
+            `${JSON.stringify(fileKey)} is the relay's key (a session, relay- or -w key) for a file that is no longer connected, and such a key is not a Figma file key, so no mappings were looked up. Pass the key from the file's URL (the part after /design/, from Share → Copy link), or leave fileKey out to list every mapping. ${open}`
           );
         }
         // Session-shaped, but not open and not a departure the relay knows of: it cannot tell a
@@ -1403,7 +1742,7 @@ export function registerTools(server: McpServer, node: Node, port: number): void
         if (filter.unknownSession) {
           return scopesNothing(
             { status: "unknown-session" },
-            `${JSON.stringify(fileKey)} looks like a relay session key, but no open file has that key or name and the relay has no record of it closing: it may be a session that has closed, or a file that is not open. No mappings were looked up. Pass the key from the file's URL (the part after /design/), or check list_files for the file's current key. ${open}`
+            `${JSON.stringify(fileKey)} looks like a key the relay made (a session, relay- or -w key), but no open file has that key or name and the relay has no record of it closing: it may be a session that has closed, or a file that is not open. No mappings were looked up. Pass the key from the file's URL (the part after /design/), or check list_files for the file's current key. ${open}`
           );
         }
         const key = filter.key;
@@ -1523,7 +1862,7 @@ export function registerTools(server: McpServer, node: Node, port: number): void
 
   server.tool(
     "add_code_connect_map",
-    "Write a Code Connect mapping between a Figma component and a component in this workspace. This writes a local *.figma.tsx FILE — it publishes nothing to Figma, unlike Figma's own server; commit the file to share the mapping. Creates the file or extends an existing one, and refuses a node that is already mapped anywhere in the workspace. Props are stubbed as figma.string(...) for you to refine. The file must live inside the MCP server working directory. Needs the plugin open in the file, to confirm the node is a component, and the Figma file key — pass figmaFileKey when list_files shows an unsaved-… key. When multiple files are connected, specify fileKey exactly as list_files shows it now; a stale key or a file name is refused.",
+    "Writes a local *.figma.tsx file in this workspace that maps a Figma component to a code component — unlike Figma's own server it publishes nothing to Figma, so commit the file to share the mapping. Creates the file or extends an existing one, and refuses a node that is already mapped anywhere in the workspace. Props are stubbed as figma.string(...) for you to refine. The file must live inside the MCP server working directory. Needs the plugin open in the file, to confirm the node is a component, and the Figma file key — pass figmaFileKey when list_files shows a relay-… or unsaved-… key. When multiple files are connected, specify fileKey exactly as list_files shows it now; a stale key or a file name is refused.",
     toolInputSchemas.add_code_connect_map.shape,
     async ({
       nodeId,
@@ -1548,6 +1887,11 @@ export function registerTools(server: McpServer, node: Node, port: number): void
         if (response.error) throw new Error(response.error);
         const lookupNotice = response.notice;
         const target = response.data as { id: string; name?: string };
+
+        // The answer becomes a workspace file, so it must say which file and plugin session
+        // gave it, and, for a fileKey given, that it is exactly that file.
+        const unconfirmed = unconfirmedAnswer(fileKey, response);
+        if (unconfirmed) throw new Error(`${unconfirmed} Nothing was written.`);
 
         // Picked after the plugin confirmed the component, from the file that answered.
         const key =
@@ -1602,8 +1946,9 @@ export function registerTools(server: McpServer, node: Node, port: number): void
 
 /**
  * What `get_code_connect_map`'s fileKey filter resolves to, reading only the local index (see
- * `codeConnectFilter` for the order), with the connected files it was resolved against.
- * Plugin-backed tools use the answering file's key instead (`answeringCodeConnectKey`).
+ * `codeConnectFilter` for the order; never a relay-made key), with the connected files it was
+ * resolved against. Plugin-backed tools use the answering file's key instead
+ * (`answeringCodeConnectKey`).
  * @param node - The node coordinator, for the connected-file list.
  * @param port - The port used for follower-to-leader HTTP calls.
  * @param fileKey - The key the caller passed, if any.
@@ -1686,9 +2031,13 @@ export async function executeSaveScreenshots(
 /**
  * Wraps a bridge call and converts the result into a tool result.
  * @param fn - Bridge call to execute.
+ * @param fields - Optional keys to keep in the reply; applied here, after the plugin answers.
  * @returns Tool result with the bridge response or an error message.
  */
-async function renderResponse(fn: () => Promise<BridgeResponse>): Promise<ToolResult> {
+async function renderResponse(
+  fn: () => Promise<BridgeResponse>,
+  fields?: readonly string[]
+): Promise<ToolResult> {
   try {
     const resp = await fn();
     if (resp.error) {
@@ -1697,7 +2046,13 @@ async function renderResponse(fn: () => Promise<BridgeResponse>): Promise<ToolRe
         isError: true,
       };
     }
-    return { content: appendNotice([textBlock(JSON.stringify(resp.data))], resp.notice) };
+    if (!fields) {
+      return { content: appendNotice([textBlock(JSON.stringify(resp.data))], resp.notice) };
+    }
+    const picked = pickFields(resp.data, fields);
+    const blocks = [textBlock(JSON.stringify(picked.value))];
+    if (!picked.matched) blocks.push(textBlock(noMatchHint(resp.data)));
+    return { content: appendNotice(blocks, resp.notice) };
   } catch (err) {
     return {
       content: [
@@ -1743,8 +2098,29 @@ function parseToolInput<T>(
  * @param workspaceRoot - Root directory that must contain the resolved path.
  * @returns Absolute path inside the workspace root.
  */
-function resolveAndValidateOutputPath(outputPath: string, workspaceRoot: string): Promise<string> {
-  return resolveWorkspacePath(workspaceRoot, outputPath, "outputPath");
+function resolveAndValidateOutputPath(
+  outputPath: string,
+  workspaceRoot: string,
+  label = "outputPath"
+): Promise<string> {
+  return resolveWorkspacePath(workspaceRoot, outputPath, label);
+}
+
+/**
+ * Refuses an output path that already holds a file or folder, before any work is done.
+ * The `wx` write stays the final guard against a race.
+ */
+async function assertOutputPathFree(outputPath: string, label: string): Promise<void> {
+  const existing = await stat(outputPath).catch(() => undefined);
+  if (!existing) return;
+  if (existing.isDirectory()) {
+    throw new Error(
+      `${label} must name a file, such as out/result.webp; ${outputPath} is a folder.`
+    );
+  }
+  throw new Error(
+    `File already exists at ${label}: ${outputPath}. Choose a new file name or delete the old file first.`
+  );
 }
 
 /**
@@ -1978,18 +2354,63 @@ async function saveScreenshotItemToFile(
  * @param outputPath - Destination file path.
  * @returns Number of bytes written.
  */
-async function writeBase64ToFile(base64: string, outputPath: string): Promise<number> {
-  const bytes = Buffer.from(base64, "base64");
+async function writeBase64ToFile(
+  base64: string,
+  outputPath: string,
+  label?: string
+): Promise<number> {
+  return writeBytesToFile(Buffer.from(base64, "base64"), outputPath, label);
+}
+
+/**
+ * Writes bytes to a new file, creating parent directories as needed. An existing file is never
+ * overwritten.
+ * @param bytes - File contents.
+ * @param outputPath - Destination file path.
+ * @param label - Parameter name used in the "already exists" error.
+ * @returns Number of bytes written.
+ */
+async function writeBytesToFile(
+  bytes: Uint8Array,
+  outputPath: string,
+  label?: string
+): Promise<number> {
   await mkdir(path.dirname(outputPath), { recursive: true });
   try {
     await writeFile(outputPath, bytes, { flag: "wx" });
   } catch (err) {
     if (isNodeError(err) && err.code === "EEXIST") {
-      throw new Error(`File already exists at outputPath: ${outputPath}`);
+      throw new Error(
+        label
+          ? `File already exists at ${label}: ${outputPath}. Choose a new file name or delete the old file first.`
+          : `File already exists at outputPath: ${outputPath}`
+      );
     }
     throw err;
   }
   return bytes.length;
+}
+
+/**
+ * Writes one fitted screenshot into the working directory, never over an existing file: a taken
+ * name gets `-2`, `-3` and so on before the extension.
+ * @returns The path actually written.
+ */
+export async function writeScreenshotFile(file: string, bytes: Uint8Array): Promise<string> {
+  const ext = path.extname(file);
+  const stem = file.slice(0, file.length - ext.length);
+  for (let attempt = 1; attempt <= 1000; attempt++) {
+    const candidate = attempt === 1 ? file : `${stem}-${attempt}${ext}`;
+    const safe = await resolveWorkspacePath(process.cwd(), candidate, "screenshot file");
+    await mkdir(path.dirname(safe), { recursive: true });
+    try {
+      await writeFile(safe, bytes, { flag: "wx" });
+      return safe;
+    } catch (err) {
+      if (!(isNodeError(err) && (err as NodeJS.ErrnoException).code === "EEXIST")) throw err;
+    }
+  }
+  throw new Error(`Every numbered name for ${file} is already taken.`);
 }
 
 /**

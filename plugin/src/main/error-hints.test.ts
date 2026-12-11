@@ -43,7 +43,8 @@ describe("withHint", () => {
     const hint = hinted('Cannot write to node with unloaded font "Inter Bold"');
     expect(hint).toContain("Inter Bold");
     expect(hint).toContain("loadFontAsync");
-    expect(hint).not.toContain("in fonts");
+    expect(hint).toContain("`fonts`");
+    expect(hint).toContain("run_script");
   });
 
   test("an unknown message is unchanged", () => {

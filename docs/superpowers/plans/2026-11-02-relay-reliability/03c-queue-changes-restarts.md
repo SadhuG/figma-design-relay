@@ -142,9 +142,13 @@ From the [spec](../../specs/2026-11-02-relay-reliability-requirements.md):
 
 - Consumes: `PluginJobs.running()` (3b); `JobStore.fail`, `JobStore.settle` (3a).
 - Produces: the WebSocket frame `{ type: "relay-hello", running: Array<{ requestId: string; type: string; startedAt: number }> }`.
+- From 2b: a newcomer is accepted or re-keyed the moment it connects (the 2 s wait was removed in
+  review), so an accepted socket has its message listener before any frame arrives, and a re-keyed
+  one is closed and sends `relay-hello` again on its new connection.
 
 - [ ] **Step 1: Write the failing tests:**
   - `closing the socket marks its running jobs lost within one tick`.
+  - `a re-keyed panel's relay-hello on its new connection is not lost`.
   - `relay-hello re-attaches a lost job and its late answer settles it`.
   - `a flushed late response settles a lost job`.
   - `hello for an unknown id is ignored`.

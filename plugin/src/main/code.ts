@@ -11,6 +11,15 @@ import {
   type RetryTally,
 } from "../html-figma/figma/images";
 import { runScript } from "./script-runner";
+import { FontCatalogue, listFonts, runScriptWithFonts } from "./fonts";
+import {
+  loadColourSources,
+  type ColourSourceEnv,
+  loadOwningPage,
+  runLayoutCheck,
+  type PageLinked,
+  type SourceNode,
+} from "./layout-check";
 import { assertEditorSupports, type EditorType } from "./capabilities";
 import { safeCommit, withUndoStep } from "./undo";
 import { newRetrySpend, retryTransient, uploadImage, withSpentRetries } from "./retry";
@@ -59,6 +68,13 @@ import {
 } from "./layout-actions";
 import { assertTextPropertiesSupported, getTextTargetById, type TextTarget } from "./text-target";
 import { withHint } from "./error-hints";
+import {
+  DEFAULT_BUDGET,
+  MAX_FULL_EXPORT_BYTES,
+  createTotalGuard,
+  exportFitted,
+} from "./screenshot-budget";
+import { FILE_ID_KEY, FILE_NAME_KEY, createFileIdentity, newRelayId } from "./file-identity";
 import { UI_COLLAPSED_HEIGHT, UI_WIDTH, uiExpandedHeight } from "./panel-size";
 import { createThemeOverrideSaver, loadThemeOverride, type ThemeOverride } from "../theme-override";
 
@@ -112,8 +128,11 @@ export type RequestType =
   | "remove_manual_keyframe_track"
   | "set_timeline_duration"
   | "run_script"
+  | "run_script_fonts"
   | "get_context_for_code_connect"
   | "whoami"
+  | "list_fonts"
+  | "check_layout"
   | "get_libraries"
   | "import_library_asset"
   | "search_design_system"
@@ -161,44 +180,38 @@ type PluginResponse = {
   requestId: string;
   data?: unknown;
   error?: string;
+  /** On an error: whether the dispatcher refused the request type or the tool failed. */
+  code?: "unknown-request-type" | "tool-error";
 };
 
-let cachedFallbackFileKey: string | null = null;
-
-const generateFallbackFileKey = (): string => {
-  const random = Math.random().toString(36).slice(2, 10);
-  return `unsaved-${Date.now().toString(36)}-${random}`;
-};
-
-const getFileKey = (): string => {
-  // figma.fileKey is available for saved files; otherwise we generate a
-  // session-scoped fallback so unsaved files (and files with duplicate names)
-  // still get a stable, unique identifier for this plugin instance.
-  try {
-    if (typeof figma.fileKey === "string" && figma.fileKey) {
-      return figma.fileKey;
-    }
-  } catch {
-    // fileKey may not be available in all contexts
+/** The dispatcher's refusal of a request type it does not know. */
+class UnknownRequestType extends Error {
+  constructor(type: string) {
+    super(`Unknown request type: ${type}`);
   }
-  if (!cachedFallbackFileKey) {
-    cachedFallbackFileKey = generateFallbackFileKey();
-    console.warn(
-      `[figma-design-relay] figma.fileKey unavailable for "${figma.root.name}". ` +
-        `Using session fallback key "${cachedFallbackFileKey}". ` +
-        `If you encounter this in a built plugin, please report at ` +
-        `https://github.com/SadhuG/figma-design-relay/issues with steps to reproduce.`
-    );
-  }
-  return cachedFallbackFileKey;
-};
+}
+
+const fileIdentity = createFileIdentity({
+  figmaFileKey: () => figma.fileKey,
+  fileName: () => figma.root.name,
+  readStored: () => figma.root.getPluginData(FILE_ID_KEY),
+  readStoredName: () => figma.root.getPluginData(FILE_NAME_KEY),
+  writeStored: (id, name) => {
+    figma.root.setPluginData(FILE_ID_KEY, id);
+    figma.root.setPluginData(FILE_NAME_KEY, name);
+  },
+  newId: newRelayId,
+});
 
 const sendStatus = () => {
   figma.ui.postMessage({
     type: "plugin-status",
     payload: {
       fileName: figma.root.name,
-      fileKey: getFileKey(),
+      fileKey: fileIdentity.current().fileKey,
+      durable: fileIdentity.current().durable,
+      keyReason: fileIdentity.current().keyReason,
+      session: fileIdentity.session,
       editorType: figma.editorType,
       selectionCount: figma.currentPage.selection.length,
       /** Lets the panel tell whether the selection is still the one an agent just read. */
@@ -388,6 +401,9 @@ const loadFontsForTextNode = async (node: TextNode | TextSublayerNode): Promise<
 
   await Promise.all([...fonts.values()].map((font) => figma.loadFontAsync(font)));
 };
+
+/** One catalogue per plugin run: filled on first use, cleared by list_fonts with refresh. */
+const fontCatalogue = new FontCatalogue(() => figma.listAvailableFontsAsync());
 
 const ensureFont = async (family: string, style: string): Promise<FontName> => {
   const font: FontName = { family, style };
@@ -847,6 +863,11 @@ const handleRequest = async (request: ServerRequest): Promise<PluginResponse> =>
             : "PNG";
         const scale = typeof request.params?.scale === "number" ? request.params.scale : 2;
         const clip = request.params?.clip === true;
+        // Budgeting is opt-in: save_screenshots and design context keep their full-size exports.
+        const fit =
+          request.params?.fit === "tiles" || request.params?.fit === "single"
+            ? request.params.fit
+            : undefined;
 
         // Determine which node(s) to export
         let targetNodes: SceneNode[];
@@ -864,38 +885,85 @@ const handleRequest = async (request: ServerRequest): Promise<PluginResponse> =>
           throw new Error("No nodes to export. Select nodes or provide nodeIds.");
         }
 
-        const exports = await Promise.all(
-          targetNodes.map(async (node) => {
-            const commonSettings = clip ? { contentsOnly: true, useAbsoluteBounds: true } : {};
-            const settings: ExportSettings =
-              format === "SVG"
-                ? { format: "SVG", ...commonSettings }
-                : format === "PDF"
-                  ? { format: "PDF", ...commonSettings }
-                  : format === "JPG"
-                    ? {
-                        format: "JPG",
-                        constraint: { type: "SCALE", value: scale },
-                        ...commonSettings,
-                      }
-                    : {
-                        format: "PNG",
-                        constraint: { type: "SCALE", value: scale },
-                        ...commonSettings,
-                      };
-
-            const bytes = await node.exportAsync(settings);
-            const base64 = figma.base64Encode(bytes);
-            return {
-              nodeId: node.id,
-              nodeName: node.name,
-              format,
-              base64,
-              width: node.width,
-              height: node.height,
-            };
-          })
+        // One at a time: every export travels in one socket message, so a running total of the
+        // bytes (not each node's own size) decides when to refuse.
+        const countBytes = createTotalGuard(targetNodes.length);
+        const countFullBytes = createTotalGuard(
+          targetNodes.length,
+          MAX_FULL_EXPORT_BYTES,
+          format !== "SVG" && format !== "PDF"
         );
+        const exports: Array<Record<string, unknown>> = [];
+        for (const node of targetNodes) {
+          exports.push(
+            await (async () => {
+              const commonSettings = clip ? { contentsOnly: true, useAbsoluteBounds: true } : {};
+              const settings: ExportSettings =
+                format === "SVG"
+                  ? { format: "SVG", ...commonSettings }
+                  : format === "PDF"
+                    ? { format: "PDF", ...commonSettings }
+                    : format === "JPG"
+                      ? {
+                          format: "JPG",
+                          constraint: { type: "SCALE", value: scale },
+                          ...commonSettings,
+                        }
+                      : {
+                          format: "PNG",
+                          constraint: { type: "SCALE", value: scale },
+                          ...commonSettings,
+                        };
+
+              if (fit && (format === "PNG" || format === "JPG")) {
+                const bounds = node as Partial<
+                  Pick<FrameNode, "absoluteBoundingBox" | "absoluteRenderBounds">
+                >;
+                const box = clip
+                  ? bounds.absoluteBoundingBox
+                  : (bounds.absoluteRenderBounds ?? bounds.absoluteBoundingBox);
+                const fitted = await exportFitted({
+                  width: box?.width ?? node.width,
+                  height: box?.height ?? node.height,
+                  requested: scale,
+                  format,
+                  fit,
+                  budget: DEFAULT_BUDGET,
+                  subject: `"${node.name}" (${node.id})`,
+                  exportAt: (exportScale) =>
+                    node.exportAsync({
+                      format,
+                      constraint: { type: "SCALE", value: exportScale },
+                      ...commonSettings,
+                    }),
+                });
+                countBytes(fitted.bytes.length);
+                return {
+                  nodeId: node.id,
+                  nodeName: node.name,
+                  format,
+                  base64: figma.base64Encode(fitted.bytes),
+                  scaleUsed: fitted.scaleUsed,
+                  width: fitted.width,
+                  height: fitted.height,
+                  ...(fitted.tiles && fitted.tiles.length > 1 ? { tiles: fitted.tiles } : {}),
+                };
+              }
+
+              const bytes = await node.exportAsync(settings);
+              countFullBytes(bytes.length);
+              const base64 = figma.base64Encode(bytes);
+              return {
+                nodeId: node.id,
+                nodeName: node.name,
+                format,
+                base64,
+                width: node.width,
+                height: node.height,
+              };
+            })()
+          );
+        }
 
         if (!request.nodeIds || request.nodeIds.length === 0) {
           postPanelEvent("selection-sent", request.requestId, targetNodes);
@@ -2183,12 +2251,26 @@ const handleRequest = async (request: ServerRequest): Promise<PluginResponse> =>
           },
         };
       }
-      case "run_script": {
+      // run_script_fonts is run_script with fonts to preload. The relay sends a font-bearing
+      // script under that type so a plugin that predates font preloading refuses it ("Unknown
+      // request type") instead of running it without the fonts.
+      case "run_script":
+      case "run_script_fonts": {
         const code = request.params?.code;
         if (typeof code !== "string") {
           throw new Error("run_script requires a `code` string parameter.");
         }
-        const outcome = await runScript(code);
+        const fontParams = request.params?.fonts;
+        const outcome = await runScriptWithFonts(
+          code,
+          Array.isArray(fontParams) ? (fontParams as FontName[]) : undefined,
+          request.params?.fontsOptional === true,
+          {
+            load: (font) => figma.loadFontAsync(font),
+            catalogue: fontCatalogue,
+            run: (source) => runScript(source),
+          }
+        );
         // Surface failures on the response's `error` channel so the MCP layer
         // marks the tool result as an error instead of a successful payload
         // that happens to contain a failure.
@@ -2499,6 +2581,58 @@ const handleRequest = async (request: ServerRequest): Promise<PluginResponse> =>
           },
         };
       }
+      case "list_fonts":
+        // A read, so absent from CAPABILITIES: it works in every editor.
+        return {
+          type: request.type,
+          requestId: request.requestId,
+          data: await listFonts(fontCatalogue, {
+            family: typeof request.params?.family === "string" ? request.params.family : undefined,
+            refresh: request.params?.refresh === true,
+          }),
+        };
+      case "check_layout": {
+        // A read, so absent from CAPABILITIES: it works in every editor.
+        const nodeId = request.nodeIds?.[0];
+        let roots: (SceneNode | PageNode)[];
+        if (nodeId) {
+          const found = await figma.getNodeByIdAsync(nodeId);
+          if (!found || found.type === "DOCUMENT") {
+            throw new Error(
+              `Node not found: ${nodeId}. Check the id with get_selection or get_metadata.`
+            );
+          }
+          roots = [found as SceneNode | PageNode];
+        } else {
+          roots = figma.currentPage.selection.length
+            ? [...figma.currentPage.selection]
+            : [figma.currentPage];
+        }
+        for (const root of roots) await loadOwningPage(root as unknown as PageLinked);
+        const deep = request.params?.deep === true;
+        const colours = deep
+          ? await loadColourSources({
+              variables: (figma as { variables?: ColourSourceEnv["variables"] }).variables,
+              getLocalPaintStylesAsync: (
+                figma as { getLocalPaintStylesAsync?: () => Promise<PaintStyle[]> }
+              ).getLocalPaintStylesAsync?.bind(figma),
+            })
+          : undefined;
+        return {
+          type: request.type,
+          requestId: request.requestId,
+          data: await runLayoutCheck(roots as unknown as SourceNode[], {
+            deep,
+            maxFindings: numberParam(request.params?.maxFindings),
+            fonts: fontCatalogue,
+            variables: colours?.variables,
+            paintStyles: colours?.paintStyles,
+            notes: colours?.notes,
+            // No tick: the walk is bounded and short, and in a background tab every pause waits
+            // on a throttled timer (about 30 s), so pausing for progress only slows it.
+          }),
+        };
+      }
       case "whoami":
         // A read, so absent from CAPABILITIES: it works in every editor.
         return {
@@ -2550,13 +2684,16 @@ const handleRequest = async (request: ServerRequest): Promise<PluginResponse> =>
           ),
         };
       default:
-        throw new Error(`Unknown request type: ${request.type}`);
+        throw new UnknownRequestType(request.type);
     }
   } catch (error) {
     return {
       type: request.type,
       requestId: request.requestId,
       error: withHint(error instanceof Error ? error.message : String(error)),
+      // The relay trusts this code, not the message, to tell this plugin's own refusal of a
+      // request type (it is older than the relay) from a tool error that uses the same words.
+      code: error instanceof UnknownRequestType ? "unknown-request-type" : "tool-error",
     };
   }
 };
@@ -2649,6 +2786,13 @@ const showNodes = async (nodeIds: unknown, select: boolean) => {
 
 figma.ui.onmessage = async (message) => {
   if (message.type === "ui-ready") {
+    sendStatus();
+    return;
+  }
+
+  if (message.type === "relay-rekey") {
+    // The relay found another live copy of this file under our key: take a session key.
+    fileIdentity.rekey();
     sendStatus();
     return;
   }

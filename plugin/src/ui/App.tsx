@@ -14,6 +14,8 @@ import {
 import {
   ActivityLog,
   CONNECT_TIMEOUT_MS,
+  isRelayLive,
+  LIVE_FALLBACK_MS,
   NoticeBoard,
   ReadProgressLog,
   agentDisplayName,
@@ -83,12 +85,21 @@ type PluginResponse = {
 type PluginStatus = {
   fileName: string;
   fileKey: string;
+  /** One id per plugin run; sent so the relay can tell a reconnect from a second copy. */
+  session?: string;
+  /** False when the key lasts only this plugin run. */
+  durable?: boolean;
+  /** Why a non-durable key lasts only this session. */
+  keyReason?: "duplicate" | "readonly";
   /** Tells the relay which editor this file is open in, so list_files can say. */
   editorType?: string;
   selectionCount: number;
   /** The selection's node ids, to tell whether it is still what an agent just read. */
   selectionIds?: string[];
 };
+
+/** The relay found another live copy of this file under our key and closed this socket. */
+type RelayRekey = { type: "relay-rekey" };
 
 /** The leader's follower count, pushed to plugins that dial with `relayStatus=1`. */
 type RelayStatus = { type: "relay-status"; followers: number };
@@ -196,6 +207,8 @@ export default function App() {
       connectTimer.current = null;
     }
   };
+  /** Connection attempts this plugin run has made; each carries its number to the relay. */
+  const dialCount = useRef(0);
   /** Retries since the last successful connect; picks the next delay. */
   const retryAttempt = useRef(0);
   /** When the pending retry fires, or null while an attempt is under way. */
@@ -402,6 +415,10 @@ export default function App() {
         fileKey: status.fileKey,
         fileName: status.fileName,
         editorType: status.editorType,
+        session: status.session,
+        attempt: ++dialCount.current,
+        durable: status.durable,
+        keyReason: status.keyReason,
         pluginVersion: VERSION,
         build: BUILD,
       });
@@ -417,12 +434,30 @@ export default function App() {
         if (socketRef.current === ws && ws.readyState === WebSocket.CONNECTING) ws.close();
       }, CONNECT_TIMEOUT_MS);
 
+      // Open is not Live: the leader may accept this socket only to re-key it (a second copy of an
+      // open file). Its first relay-status says it filed it; a leader too old to send one counts
+      // as Live after LIVE_FALLBACK_MS.
+      let openedAt = 0;
+      let statusSeen = false;
+      const showLive = () =>
+        setConnected(
+          isRelayLive({
+            open: ws.readyState === WebSocket.OPEN,
+            statusSeen,
+            openForMs: Date.now() - openedAt,
+          })
+        );
+
       ws.onopen = () => {
         clearConnectTimer();
         retryAttempt.current = 0;
         retryDeadline.current = null;
         setRetryInSeconds(null);
-        setConnected(true);
+        openedAt = Date.now();
+        connectTimer.current = window.setTimeout(() => {
+          connectTimer.current = null;
+          if (socketRef.current === ws) showLive();
+        }, LIVE_FALLBACK_MS);
         parent.postMessage({ pluginMessage: { type: "ui-ready" } }, "*");
       };
 
@@ -452,9 +487,20 @@ export default function App() {
 
       ws.onmessage = (event) => {
         if (disposed || socketRef.current !== ws) return;
-        const payload = JSON.parse(event.data) as ServerRequest | RelayStatus;
+        const payload = JSON.parse(event.data) as ServerRequest | RelayStatus | RelayRekey;
+        if (payload.type === "relay-rekey") {
+          // Another live copy of this file holds our key: the plugin takes a session key and
+          // re-sends its status, which reconnects this panel.
+          parent.postMessage({ pluginMessage: { type: "relay-rekey" } }, "*");
+          return;
+        }
         if (payload.type === "relay-status") {
           setFollowers(typeof payload.followers === "number" ? payload.followers : 0);
+          if (!statusSeen) {
+            statusSeen = true;
+            clearConnectTimer();
+            showLive();
+          }
           return;
         }
         const agent = typeof payload.agent === "string" && payload.agent ? payload.agent : null;

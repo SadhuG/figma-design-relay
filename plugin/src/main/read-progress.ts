@@ -6,19 +6,30 @@ export type Countable = { visible?: boolean; children?: readonly Countable[] };
 
 /**
  * How many nodes `serializeNode` will visit for these roots: each root, then visible children
- * only, and no children below a node at `maxDepth`.
+ * only, and no children below a node at `maxDepth`. With a `ceiling` the walk stops once it has
+ * counted that many, so a huge page is not walked in full only to size a progress bar.
  */
-export function countNodes(roots: readonly Countable[], maxDepth?: number): number {
-  const visit = (node: Countable, depth: number): number => {
-    let count = 1;
+export function countNodes(
+  roots: readonly Countable[],
+  maxDepth?: number,
+  ceiling?: number
+): number {
+  let count = 0;
+  const full = () => ceiling !== undefined && count >= ceiling;
+  const visit = (node: Countable, depth: number): void => {
+    count++;
     if (node.children && (maxDepth === undefined || depth < maxDepth)) {
       for (const child of node.children) {
-        if (child.visible !== false) count += visit(child, depth + 1);
+        if (full()) return;
+        if (child.visible !== false) visit(child, depth + 1);
       }
     }
-    return count;
   };
-  return roots.reduce((sum, root) => sum + visit(root, 0), 0);
+  for (const root of roots) {
+    if (full()) break;
+    visit(root, 0);
+  }
+  return count;
 }
 
 /** The panel needs no more than five updates a second. */
@@ -26,6 +37,13 @@ export const PROGRESS_INTERVAL_MS = 200;
 
 /** The fewest steps let through between pauses, so a slow walk still moves. */
 export const MIN_BATCH = 50;
+
+/**
+ * A pause that takes longer than this means Figma's tab is throttled (in the background, timers
+ * can fire about once a minute). The reporter then stops pausing for the rest of the walk, which
+ * finishes at full speed with no more progress posts.
+ */
+export const SLOW_PAUSE_MS = 1000;
 
 /**
  * Returns a tick to call at each serializer checkpoint (a step). A step counts as done once it is
@@ -54,8 +72,10 @@ export function progressReporter(
   let admitted = 0;
   let budget = Infinity;
   let pause: Promise<void> | null = null;
+  let throttled = false;
 
-  const mustPause = () => total > 0 && (budget <= 0 || now() - cycleStart >= PROGRESS_INTERVAL_MS);
+  const mustPause = () =>
+    total > 0 && !throttled && (budget <= 0 || now() - cycleStart >= PROGRESS_INTERVAL_MS);
   const checkpoint = () => {
     const percent = Math.min(100, Math.floor((done / total) * 100));
     const at = now();
@@ -66,9 +86,12 @@ export function progressReporter(
     }
     let end = () => {};
     pause = new Promise<void>((resolve) => (end = resolve));
+    const pausedAt = now();
     wait(() => {
       const at = now();
-      const took = Math.max(1, at - cycleStart);
+      // The pause's own delay is not work: the budget is based on the time before it opened.
+      const took = Math.max(1, pausedAt - cycleStart);
+      if (at - pausedAt > SLOW_PAUSE_MS) throttled = true;
       budget = Math.max(MIN_BATCH, Math.floor((admitted * PROGRESS_INTERVAL_MS) / took));
       cycleStart = at;
       admitted = 0;

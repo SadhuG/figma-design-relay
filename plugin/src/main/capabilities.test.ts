@@ -103,6 +103,11 @@ describe("assertEditorSupports", () => {
     );
   });
 
+  // run_script_fonts is internal: the agent called run_script with fonts.
+  test("a font-bearing script's refusal names run_script", () => {
+    expect(() => assertEditorSupports("run_script_fonts", "dev")).toThrow(/^run_script requires/);
+  });
+
   test("an unknown tool is allowed rather than blocked", () => {
     expect(() => assertEditorSupports("some_future_tool", "figjam")).not.toThrow();
   });

@@ -38,17 +38,64 @@ export interface SocketIdentity {
   editorType?: string;
   pluginVersion: string;
   build: string;
+  /** One id per plugin run: tells a reconnect from a second copy of the file. */
+  session?: string;
+  /**
+   * This connection attempt's number, going up within the run: the relay refuses an older
+   * attempt that reaches it after the one that replaced it.
+   */
+  attempt?: number;
+  /** False when the key lasts only this plugin run. */
+  durable?: boolean;
+  /** Why a non-durable key lasts only this session. */
+  keyReason?: "duplicate" | "readonly";
 }
 
-/** The WebSocket URL: the file's identity plus the plugin's version and build. */
+/** A random run of base36 characters. */
+const base36 = (length: number): string => {
+  let out = "";
+  while (out.length < length) out += Math.random().toString(36).slice(2);
+  return out.slice(0, length);
+};
+
+/** One per panel, used when the plugin gives no session id. */
+let fallbackSessionKey: string | undefined;
+
+/**
+ * A session key (`unsaved-<time>-<random>`, the shape 0.12 plugins used) for this run: built from
+ * the session id (`relay-<time>-<random>`), so a reconnect sends the same one.
+ */
+function sessionKeyFor(session: string | undefined): string {
+  if (session?.startsWith("relay-")) return `unsaved-${session.slice("relay-".length)}`;
+  fallbackSessionKey ??= `unsaved-${Date.now().toString(36)}-${base36(8)}`;
+  return fallbackSessionKey;
+}
+
+/**
+ * The WebSocket URL: the file's identity plus the plugin's version and build.
+ *
+ * A `relay-…` key (stored in the document, or a second window's) goes in `relayKey`, which only a
+ * leader from 0.13.0 on reads, and it then files the plugin under that key with its duplicate-key
+ * checks. `fileKey` carries a session key instead, so a 0.12 leader, which routes by `fileKey`
+ * alone and would let two copies holding one stored key displace each other, never sees the
+ * stored key at all.
+ */
 export function relaySocketUrl(base: string, identity: SocketIdentity): string {
+  const relayKey = identity.fileKey.startsWith("relay-") ? identity.fileKey : undefined;
   const query = new URLSearchParams({
-    fileKey: identity.fileKey,
+    fileKey: relayKey ? sessionKeyFor(identity.session) : identity.fileKey,
     fileName: identity.fileName,
     editorType: identity.editorType ?? "",
     relayStatus: "1",
     build: identity.build,
   });
+  if (relayKey) query.set("relayKey", relayKey);
+  if (identity.session) query.set("session", identity.session);
+  if (identity.attempt !== undefined) query.set("attempt", String(identity.attempt));
+  if (identity.durable !== undefined) query.set("durable", identity.durable ? "1" : "0");
+  if (identity.durable === false && identity.keyReason) {
+    query.set("keyReason", identity.keyReason);
+  }
   // An unset build-time version is left out, not sent empty.
   if (identity.pluginVersion) query.set("pluginVersion", identity.pluginVersion);
   return `${base}?${query.toString()}`;
@@ -213,6 +260,25 @@ export function agentTooltip(agents: (string | null)[]): string | null {
 
 /** How long one connection attempt may take before it counts as failed. */
 export const CONNECT_TIMEOUT_MS = 5000;
+
+/**
+ * How long an open socket waits for the leader's first `relay-status` before it counts as Live
+ * anyway, for leaders before 0.11 that never send the frame.
+ */
+export const LIVE_FALLBACK_MS = 3000;
+
+/**
+ * Whether the panel shows Live. A leader can accept a socket only to re-key it (a second copy of
+ * an open file), so an open socket is Live once the leader's first `relay-status` frame says it
+ * has filed it. Without one (a leader before 0.11) it counts as Live after `LIVE_FALLBACK_MS`.
+ */
+export function isRelayLive(socket: {
+  open: boolean;
+  statusSeen: boolean;
+  openForMs: number;
+}): boolean {
+  return socket.open && (socket.statusSeen || socket.openForMs >= LIVE_FALLBACK_MS);
+}
 
 /** Selection sent: shown once the working state ends, for this long. */
 export const SENT_WINDOW_MS = 10_000;
