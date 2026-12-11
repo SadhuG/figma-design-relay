@@ -163,13 +163,21 @@ Adding a tool? Use the `add-mcp-tool` skill — it is a checklist across both pa
   **One exit, `flushHolds(key)`:** a hold ends nowhere else (`close()` only cancels). It runs
   on every event that can change the key's owner (`handleConnection`, `dropConnection` for
   every close, error and heartbeat drop) and on each hold's own deadline timer as the
-  fallback. `handleConnection` first settles only overdue holds; then a verified reconnect
-  of the key's own session takes the key (even while the old socket is CLOSING) and the
-  holds move to it, or a newcomer's retry (same key, same session as a held newcomer) takes
-  the stale socket's place in its hold (`retryHold`: same deadline, incumbent and facts; the
-  stale socket is closed, never filed or told anything); only then does the full flush run.
+  fallback. `handleConnection` first takes the arrival time (`cutoff`) and the key's holder,
+  before settling anything. A newcomer's retry (same key, same session as a held newcomer)
+  joins its hold first (`joinHold`); a session whose hold already ended in a re-key is
+  re-keyed again (`rekeyedSessions`, bounded by `MAX_REKEYED_SESSIONS`), never filed. Then
+  only holds with deadline ≤ the cutoff are settled, by `decideHold`; the cutoff stays fixed
+  however long settling takes (a stalled send). Then a verified reconnect of the captured
+  holder's session takes the key, unless a copy was filed in that settlement, even if
+  settling dropped the old socket (it may be CLOSING), and the remaining holds move to it;
+  only then does the full flush run. A hold keeps every same-session socket as a candidate:
+  without a client attempt number the relay cannot order a panel's attempts (a delayed older
+  upgrade can arrive last), so it keeps every live attempt. The newest candidate still OPEN
+  represents the newcomer at settlement (`representative`); the others are closed silently.
   Every registered hold has a live timer, set only by `armHoldTimer`, which re-arms it for
-  the time left (at least 1 ms) when it fires early. The flush decides every decidable hold on the key while all are still registered, then
+  the time left (at least 1 ms) when it fires early. The flush decides every decidable hold
+  on the key while all are still registered, then
   ends them and applies the decisions in deadline order (`applyHold`), under a per-key
   `flushing` guard so the filings and drops it causes never start another flush; then it
   looks again. `applyHold`: "file" drops the incumbent if it still holds the key, then files
@@ -193,7 +201,8 @@ Adding a tool? Use the `add-mcp-tool` skill — it is a checklist across both pa
   different sessions but the same stored identity cannot be told apart, so deadline order
   decides which is filed. The hand-driven tests ("hold decisions, driven by hand" in
   `bridge.test.ts`) check callback orders against the hold model stated in the seeded,
-  randomised run (3000 runs), including that every hold always has a live timer.
+  randomised run (5000 runs), including that every hold always has a live timer and that no
+  newcomer session is sent relay-status after relay-rekey.
 - **A plugin's `relay-…` key arrives as `relayKey`; its `fileKey` is a session key**
   (`unsaved-…`) meant for 0.12 leaders, which route by `fileKey` alone and cannot keep two
   copies with one stored key apart. The bridge files the plugin under `relayKey`. A follower
