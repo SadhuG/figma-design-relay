@@ -12,7 +12,7 @@ Overall: **PASS**, with the user's three recorded exceptions: Dev Mode, a real v
 - **Cases 1–4, 6, 7, 12–19, 21:** run at `056fe70` (code as of `999a4aa`).
 - **Fix verification:** `09f744b`.
 - **Head at the end of the first run:** `7203c1d`, with plugin build `code.js` SHA-256 `ebdc18a1…a762` and `index.html` `6d2456ed…7b08`.
-- **Relay:** the leader on 127.0.0.1:1997 was held by `server/.smoke/hold-leader.mjs` from this worktree. Every call went through `server/.smoke/call.mjs`, which runs as a follower over `/rpc`, so the follower path was exercised for every case.
+- **Relay:** the leader on 127.0.0.1:1997 was held by `server/.smoke/hold-leader.mjs` from this worktree. Every tool call to a Figma file went through `server/.smoke/call.mjs`, which runs as a follower over `/rpc`, so the follower path was exercised for every case.
 - **Plugin:** "Figma Design Relay (Dev: daily-friction, port 1997)", launched in each tab by a Codex computer-use agent.
 - **Files and keys** (all scratch, confirmed by the user):
 
@@ -246,7 +246,7 @@ Two Codex attempts at these stopped early:
 
 ## Shipping pass, 2026-11-20
 
-Run by the controller from the shell (every call through `call.mjs` as a follower); a GPT-6.2-Sol
+Run by the controller from the shell (every tool call to a Figma file through `call.mjs` as a follower); a GPT-6.2-Sol
 computer-use agent did the Figma clicks. Scratch files only.
 
 ### Setup
@@ -389,7 +389,7 @@ Plugin `code.js` `e4211922…`, `index.html` `bca867bb…`.
 
 ### At `1f87af9` (after CodeRabbit's review of PR #36), 2026-12-03
 
-Plugin `code.js` `82c48bde…`. Leader restarted. The controller relaunched the Dev plugin in DS (Plugins → Development), and every call went through a follower.
+Plugin `code.js` `82c48bde…`. Leader restarted. The controller relaunched the Dev plugin in DS (Plugins → Development). Every tool call to a Figma file went through a follower; the `process_image` burst ran in the server through one MCP client.
 
 | Case                                                                                                                                                                                                                                      | Result |
 | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------ |

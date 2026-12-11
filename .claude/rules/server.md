@@ -57,8 +57,9 @@ Adding a tool? Use the `add-mcp-tool` skill — it is a checklist across both pa
   private plugins, so this plugin connects under a document key starting `relay-` (a second
   window adds a session-only `-w…` suffix). The id is stored with the file's name and replaced
   when the name differs or is missing, so a duplicate or a rename gets a new key; a copy
-  renamed to exactly the original's name, opened while the original is closed, still takes the
-  original's key — no public plugin API can tell them apart. Anything needing
+  with the same id and exactly the same name still takes the original's key when no open session
+  holds it and the leader does not remember re-keying that run (a replacement leader forgets) —
+  no public plugin API can tell them apart. Anything needing
   the real key (a Code Connect URL, matching a mapping) treats `relay-…` as unknown
   (`pickFigmaFileKey`) and lets the caller pass the key from the file's URL, as
   `add_code_connect_map`'s `figmaFileKey` does.

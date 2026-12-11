@@ -53,8 +53,9 @@ daily friction.
   when the original is closed; a second window of the same file takes a session key and writes
   nothing. Because the name is how a copy is told apart, **renaming a file gives it a new key
   once**, at the next plugin launch. One case cannot be caught, because Figma gives plugins no
-  file id that survives a copy: a copy renamed to exactly the original's name and opened while
-  the original is closed takes the original's key, so confirm the file (its name in
+  file id that survives a copy: a copy that carries the original's id and exactly its name takes
+  the original's key if it connects while no open file holds that key (say, the original is
+  closed), unless the relay remembers giving that run of the plugin its own key. So confirm the file (its name in
   `list_files` and a read) before editing by a key saved long ago. An unknown `relay-…` key is refused with the connected files
   listed. A file that disconnected is never answered by another document: its own key works
   again when it relaunches, and while it is closed a call by its key is refused with the

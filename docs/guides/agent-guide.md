@@ -26,8 +26,10 @@ Every tip carries a mark:
   treated as a possible copy and gets a new key, even when the original is closed. The trade-off:
   **renaming a file gives it a new key once**, at the next plugin launch, and a key saved before
   the rename stops working. **One case cannot be caught:** Figma gives plugins no file id that
-  survives a copy (`figma.fileKey` is only for private plugins), so a copy renamed to exactly
-  the original's name and opened while the original is closed takes the original's key. Before
+  survives a copy (`figma.fileKey` is only for private plugins), so a copy that
+  carries the original's id and exactly its name takes the original's key if it connects while no
+  open file holds that key (say, the original is closed), unless the relay remembers giving that
+  run of the plugin its own key. Before
   editing by a key you saved a long time ago, confirm the file: check its name in `list_files`
   and read a node you expect to find. _still needed_ (a platform limit). The plugin's first save
   of a file's id is its own undo step, so pressing Ctrl+Z right after the very first launch in a file erases it: the file gets a new key
