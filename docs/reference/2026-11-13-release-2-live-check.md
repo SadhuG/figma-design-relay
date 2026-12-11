@@ -226,7 +226,7 @@ Four files were connected.
 
 ## Case 21: Follower calls
 
-Every call in this record went through `call.mjs` as a follower of the held leader, including:
+Every tool call to a Figma file in this run went through `call.mjs` as a follower of the held leader, including:
 
 - `get_screenshot` tiles;
 - `list_fonts`;
@@ -315,8 +315,8 @@ computer-use agent did the Figma clicks. Scratch files only.
 ### Setup
 
 - **Leader:** `hold-leader.mjs` on 127.0.0.1:1997. For the old-plugin case, the same build also ran on 1996.
-- **Plugin launches:** the Dev plugin "Figma Design Relay (Dev: daily-friction, port 1997)" was launched in the scratch files by a GPT-6.2-Sol computer-use agent, and in DS once by the user.
-- **Calls:** every call went through `call.mjs` as a follower.
+- **Plugin launches:** the Dev plugin "Figma Design Relay (Dev: daily-friction, port 1997)" was launched in the scratch files by a GPT-6.2-Sol computer-use agent, in DS once by the user, and later by the controller, as each section says.
+- **Calls:** every tool call to a Figma file went through a follower. `process_image` runs in the server and never reaches Figma; its burst tests used one MCP client. A direct HTTP request was used where a section says so.
 - **Files:** scratch files only.
 - **Base:** `origin/dev` at `c9b8b7f` (0.12.0).
 
@@ -457,17 +457,17 @@ Screen's identity was restored to `relay-mwf1ytev-b42yncbe` / "Screen", and its 
 
 The duplicate-key hold is gone: the leader now accepts, replaces or re-keys a connection the moment it arrives. Plugin `code.js` `dda865bb…`, `index.html` `f3beee61…`. The leader on 1997 was restarted on this build, the controller did the clicks while the user was away, and every call went through a follower.
 
-| Case                                                                                                                                                                                                                                                                | Result |
-| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------ |
-| DS after a week closed: the same durable key `relay-mwo6zw6j-hsvoq6bz` (at `5b43b3e`)                                                                                                                                                                               | PASS   |
-| Relaunch in DS with the previous instance open, five times at `5b43b3e` and again at `f455081`: the leader log always shows disconnect then connect, same durable key, no re-key                                                                                    | PASS   |
-| Same-name copy (Screen given DS's stored id): re-keyed at once to `relay-mwo6zw6j-hsvoq6bz-w1zhj` (`durable: false`, `keyReason: "duplicate"`), the panel showed it connected, and DS kept its key. Leader log: "Duplicate file key, asking the newcomer to re-key" | PASS   |
-| Each key reaches its own file: `figma.root.name` is "DS" for the durable key and "Screen" for the re-keyed one                                                                                                                                                      | PASS   |
-| DS's plugin closed while the copy stayed connected: an edit and a read with DS's key are both refused and name DS as disconnected; neither reaches the copy                                                                                                         | PASS   |
-| `check_layout` on turned layers: two separated rotated bars are not reported, a crossing pair and an upright overlap are (`total: 2`)                                                                                                                               | PASS   |
-| `check_layout` on 700 turned bars in one frame: answers in 5.9 s, with the note that shape checks ran out                                                                                                                                                           | PASS   |
-| `get_screenshot` as SVG, PDF and PNG                                                                                                                                                                                                                                | PASS   |
-| `get_screenshot` of five noise frames (85 MB together): refused with "These 5 frames export to 85 MB together, too large to send at once…", and the plugin stayed connected                                                                                         | PASS   |
+| Case                                                                                                                                                                                                                                                                                                                         | Result |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------ |
+| DS after a week closed: the same durable key `relay-mwo6zw6j-hsvoq6bz` (at `5b43b3e`)                                                                                                                                                                                                                                        | PASS   |
+| Relaunch in DS with the previous instance open, five times at `5b43b3e` and again at `f455081`: the leader log always shows disconnect then connect, same durable key, no re-key                                                                                                                                             | PASS   |
+| Same-name copy, simulated with DS already connected (Screen given DS's stored id, under its own name): re-keyed at once to `relay-mwo6zw6j-hsvoq6bz-w1zhj` (`durable: false`, `keyReason: "duplicate"`), the panel showed it connected, and DS kept its key. Leader log: "Duplicate file key, asking the newcomer to re-key" | PASS   |
+| Each key reaches its own file: `figma.root.name` is "DS" for the durable key and "Screen" for the re-keyed one                                                                                                                                                                                                               | PASS   |
+| DS's plugin closed while the copy stayed connected: an edit and a read with DS's key are both refused and name DS as disconnected; neither reaches the copy                                                                                                                                                                  | PASS   |
+| `check_layout` on turned layers: two separated rotated bars are not reported, a crossing pair and an upright overlap are (`total: 2`)                                                                                                                                                                                        | PASS   |
+| `check_layout` on 700 turned bars in one frame: answers in 5.9 s, with the note that shape checks ran out                                                                                                                                                                                                                    | PASS   |
+| `get_screenshot` as SVG, PDF and PNG                                                                                                                                                                                                                                                                                         | PASS   |
+| `get_screenshot` of five noise frames (85 MB together): refused with "These 5 frames export to 85 MB together, too large to send at once…", and the plugin stayed connected                                                                                                                                                  | PASS   |
 
 The temporary layers in DS were deleted. Screen's identity was restored to `relay-mwf1ytev-b42yncbe` / "Screen", and a relaunch connected under that key.
 
