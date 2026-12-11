@@ -8,14 +8,9 @@ import {
   DepartedFiles,
   MAX_DEPARTED,
   MAX_FIRST_SEEN,
-  REKEY_HOLD_MS,
-  MAX_REKEYED_SESSIONS,
   REQUEST_TIMEOUT_MS,
   connectionDecision,
-  decideHold,
   isWindowKey,
-  leftOpenAt,
-  markLeftOpen,
   matchFile,
   relaunchCandidates,
   timeoutMessage,
@@ -2015,11 +2010,21 @@ describe("connectionDecision", () => {
   test("replaces the same session", () => {
     expect(connectionDecision({ session: "s1", open: true }, "s1")).toBe("replace");
   });
-  test("probes another session on an open socket", () => {
+  test("re-keys another session while the key's socket is open", () => {
     expect(connectionDecision({ session: "s1", open: true }, "s2")).toBe("rekey");
   });
   test("replaces another session whose socket is no longer open", () => {
     expect(connectionDecision({ session: "s1", open: false }, "s2")).toBe("replace");
+  });
+  test("refuses only an older numbered attempt of the same session", () => {
+    const current = { session: "s1", open: true, attempt: 2 };
+    expect(connectionDecision(current, "s1", 1)).toBe("obsolete");
+    expect(connectionDecision({ ...current, open: false }, "s1", 1)).toBe("obsolete");
+    expect(connectionDecision(current, "s1", 2)).toBe("replace");
+    expect(connectionDecision(current, "s1", 3)).toBe("replace");
+    expect(connectionDecision(current, "s1")).toBe("replace");
+    expect(connectionDecision({ session: "s1", open: true }, "s1", 1)).toBe("replace");
+    expect(connectionDecision(current, "s2", 1)).toBe("rekey");
   });
 });
 
@@ -2033,34 +2038,7 @@ async function connectWith(query: string): Promise<WebSocket> {
   return socket;
 }
 
-const PENDING = JSON.stringify({ type: "relay-pending" });
-
-/** The socket's next message other than relay-pending, which a held newcomer is sent first. */
-function nextAfterPending(socket: WebSocket): Promise<string> {
-  return new Promise((resolve) => {
-    const listener = (data: unknown) => {
-      const text = String(data);
-      if (text === PENDING) return;
-      socket.off("message", listener);
-      resolve(text);
-    };
-    socket.on("message", listener);
-  });
-}
-
 describe("duplicate file keys", () => {
-  test("a live duplicate with another session is told to re-key and never listed", async () => {
-    const first = await connectWith("fileKey=dup&fileName=A&session=s1&durable=1");
-    const second = await connectWith("fileKey=dup&fileName=B&session=s2&durable=1");
-    const message = await nextAfterPending(second);
-    expect(JSON.parse(message)).toEqual({ type: "relay-rekey" });
-    await new Promise<void>((resolve) => second.once("close", () => resolve()));
-    expect(first.readyState).toBe(WebSocket.OPEN);
-    expect(leader.getBridge().listConnectedFiles()).toEqual([
-      { fileKey: "dup", fileName: "A", durable: true },
-    ]);
-  });
-
   test("the same session reconnecting replaces its old socket", async () => {
     const first = await connectWith("fileKey=dup&fileName=A&session=s1&durable=1");
     const closed = new Promise<void>((resolve) => first.once("close", () => resolve()));
@@ -2148,1667 +2126,145 @@ async function connectSilent(query: string): Promise<net.Socket> {
   return socket;
 }
 
-describe("the rekey probe", () => {
+describe("a key already in use", () => {
   const open = (socket: WebSocket) =>
     new Promise<void>((resolve, reject) => {
       socket.once("open", resolve);
       socket.once("error", reject);
     });
-
-  // Every hold decision rests on when the key's socket first stopped being OPEN. Node's ws
-  // calls the socket's own close() when a peer's close frame arrives, so wrapping close() and
-  // terminate() stamps both; Bun's never does, and goes straight to CLOSED with 'close', which
-  // the fallback stamps. Only the first departure counts.
-  test("a plugin socket is stamped the first time it stops being OPEN, by either side", async () => {
-    const bridge = leader.getBridge() as any; // internals, reached past TypeScript
-    await connectWith("fileKey=ours&fileName=O&session=s1&durable=1");
-    const ours = bridge.connections.get("ours").ws as WebSocket;
-    const peer = await connectWith("fileKey=peers&fileName=P&session=s2&durable=1");
-    const theirs = bridge.connections.get("peers").ws as WebSocket;
-    expect(leftOpenAt(ours)).toBeUndefined();
-    expect(leftOpenAt(theirs)).toBeUndefined();
-
-    const before = performance.now();
-    ours.close();
-    const stamped = leftOpenAt(ours);
-    expect(stamped).toBeGreaterThanOrEqual(before);
-    ours.terminate(); // A later departure does not move it.
-    expect(leftOpenAt(ours)).toBe(stamped);
-
-    const sent = performance.now();
-    const gone = new Promise<void>((resolve) => theirs.once("close", () => resolve()));
-    peer.close();
-    await gone;
-    expect(leftOpenAt(theirs)).toBeGreaterThanOrEqual(sent);
-
-    // The stamp can be set by hand (tests, and runtimes without the hooks), first one wins.
-    const loose = new EventEmitter() as unknown as WebSocket;
-    markLeftOpen(loose, 5);
-    markLeftOpen(loose, 9);
-    expect(leftOpenAt(loose)).toBe(5);
-  });
-
-  test("a relaunch whose old socket no longer answers keeps the key", async () => {
-    const old = await connectSilent("fileKey=dup&fileName=A&session=s1&durable=1");
-    const received: string[] = [];
-    const fresh = new WebSocket(
-      `ws://127.0.0.1:${leader.address()!.port}/ws?fileKey=dup&fileName=A&session=s2&durable=1`
+  /** A plugin dialling "dup" whose every frame type is recorded from the first one. */
+  function dial(query: string): { socket: WebSocket; types: string[]; closed: Promise<void> } {
+    const socket = new WebSocket(
+      `ws://127.0.0.1:${leader.address()!.port}/ws?fileKey=dup&durable=1&relayStatus=1&${query}`
     );
-    sockets.push(fresh);
-    fresh.on("message", (data) => received.push(data.toString()));
-    await open(fresh);
-    // Held while probing: the old entry, with its own session, is still the listed one.
-    expect(leader.getBridge().listConnectedFiles(true)).toMatchObject([
-      { fileKey: "dup", session: "s1" },
-    ]);
-    await new Promise<void>((resolve) => old.once("close", () => resolve()));
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    // Told it was held, and nothing else.
-    expect(received).toEqual([PENDING]);
-    expect(fresh.readyState).toBe(WebSocket.OPEN);
-    const target = new Promise<string>((resolve) =>
-      fresh.once("message", (data) => resolve(data.toString()))
-    );
-    const result = leader.getBridge().send("get_node", ["1:1"], "dup");
-    const request = JSON.parse(await target);
-    fresh.send(JSON.stringify({ ...request, data: "ok" }));
-    expect((await result).data).toBe("ok");
-  }, 10_000);
-
-  test("closing the bridge also closes a newcomer still held by a probe", async () => {
-    await connectSilent("fileKey=dup&fileName=A&session=s1&durable=1");
-    const fresh = new WebSocket(
-      `ws://127.0.0.1:${leader.address()!.port}/ws?fileKey=dup&fileName=A&session=s2&durable=1`
-    );
-    sockets.push(fresh);
-    await open(fresh);
-    const closed = new Promise<boolean>((resolve) => {
-      fresh.once("close", () => resolve(true));
-      setTimeout(() => resolve(false), 1000);
-    });
-    leader.getBridge().close();
-    expect(await closed).toBe(true);
-  });
-
-  // Shutdown cancels a hold outright: during a re-hold on a silent reconnect, close() clears the
-  // probe's timer and takes its listeners off the incumbent at once, rather than leaving them
-  // until the peer closes or the deadline passes, and the newcomer is never filed.
-  test("closing the bridge cancels a re-hold's probe at once", async () => {
-    const bridge = leader.getBridge() as any; // internals, reached past TypeScript
-    await connectWith("fileKey=other&fileName=O&session=s9&durable=1");
-    const plain = bridge.connections.get("other").ws as WebSocket;
-    await connectWith("fileKey=dup&fileName=A&session=s1&durable=1");
-    const arrived = Date.now();
-    const fresh = new WebSocket(
-      `ws://127.0.0.1:${leader.address()!.port}/ws?fileKey=dup&fileName=B&session=s2&durable=1&relayStatus=1`
-    );
-    sockets.push(fresh);
-    await open(fresh);
-    await new Promise((resolve) => setTimeout(resolve, 300));
-    await connectSilent("fileKey=dup&fileName=A&session=s1&durable=1");
-    const silentReplacement = bridge.connections.get("dup").ws as WebSocket;
-    const counts = (ws: WebSocket) =>
-      ["pong", "message", "close", "error"].map((event) => ws.listenerCount(event));
-    // Wait for the re-hold's probe to attach to the silent reconnect.
-    const giveUp = Date.now() + 1000;
-    while (silentReplacement.listenerCount("pong") === plain.listenerCount("pong")) {
-      if (Date.now() > giveUp) throw new Error("The re-hold never probed the reconnect.");
-      await new Promise((resolve) => setTimeout(resolve, 5));
-    }
-    // Node's ws leaves a server-side close CLOSING until the peer answers, and this peer never
-    // does; Bun's ends it at once, so that pending handshake is forced here.
-    silentReplacement.close = () => {
-      Object.defineProperty(silentReplacement, "readyState", {
-        configurable: true,
-        get: () => WebSocket.CLOSING,
-      });
-    };
-    const resumed = spyOn(bridge, "handleConnection");
-    bridge.close();
-    // At once, in the same tick: the probe's listeners are gone.
-    expect(counts(silentReplacement)).toEqual(counts(plain));
-    // And nothing from the hold runs later: the newcomer is never filed.
-    await new Promise((resolve) =>
-      setTimeout(resolve, REKEY_HOLD_MS + 300 - (Date.now() - arrived))
-    );
-    expect(resumed).not.toHaveBeenCalled();
-    expect(bridge.connections.size).toBe(0);
-  }, 10_000);
-
-  // A newcomer that leaves mid-probe must not take the hold's cancel handle with it: the probe
-  // of the incumbent is still running, and shutdown must still be able to stop it.
-  test("closing the bridge cancels a probe whose newcomer already left", async () => {
-    const bridge = leader.getBridge() as any; // internals, reached past TypeScript
-    await connectWith("fileKey=other&fileName=O&session=s9&durable=1");
-    const plain = bridge.connections.get("other").ws as WebSocket;
-    await connectSilent("fileKey=dup&fileName=A&session=s1&durable=1");
-    const incumbent = bridge.connections.get("dup").ws as WebSocket;
-    const arrived = Date.now();
-    const fresh = new WebSocket(
-      `ws://127.0.0.1:${leader.address()!.port}/ws?fileKey=dup&fileName=B&session=s2&durable=1`
-    );
-    sockets.push(fresh);
-    await open(fresh);
-    const counts = (ws: WebSocket) =>
-      ["pong", "message", "close", "error"].map((event) => ws.listenerCount(event));
-    const giveUp = Date.now() + 1000;
-    while (incumbent.listenerCount("pong") === plain.listenerCount("pong")) {
-      if (Date.now() > giveUp) throw new Error("The hold never probed the incumbent.");
-      await new Promise((resolve) => setTimeout(resolve, 5));
-    }
-    // The newcomer leaves while the probe of the silent incumbent is still running.
-    const left = new Promise<void>((resolve) => fresh.once("close", () => resolve()));
-    fresh.close();
-    await left;
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    // Node's ws leaves a server-side close CLOSING until the peer answers, and this peer never
-    // does; Bun's ends it at once, so that pending handshake is forced here.
-    incumbent.close = () => {
-      Object.defineProperty(incumbent, "readyState", {
-        configurable: true,
-        get: () => WebSocket.CLOSING,
-      });
-    };
-    const resumed = spyOn(bridge, "handleConnection");
-    const dropped = spyOn(bridge, "dropConnection");
-    bridge.close();
-    expect(counts(incumbent)).toEqual(counts(plain));
-    // Nothing from the hold runs later, past the probe's own timeout.
-    await new Promise((resolve) =>
-      setTimeout(resolve, REKEY_HOLD_MS + 300 - (Date.now() - arrived))
-    );
-    expect(resumed).not.toHaveBeenCalled();
-    // The other file's own close handler drops it; the hold never touches the incumbent.
-    expect(dropped.mock.calls.filter((call) => call[1] === incumbent)).toEqual([]);
-  }, 10_000);
-
-  // The real order: ws answers the probe's ping with an automatic pong, then the incumbent's own
-  // ping handler closes it. The close comes just after the answer, not before. (Node's ws can
-  // deliver it within the same moment; 20 ms later makes the order the same on every runtime.)
-  test("an incumbent that closes right after its automatic pong loses the key to the relaunch", async () => {
-    const first = await connectWith("fileKey=dup&fileName=A&session=s1&durable=1");
-    first.once("ping", () => setTimeout(() => first.close(), 20));
-    const received: string[] = [];
-    const fresh = new WebSocket(
-      `ws://127.0.0.1:${leader.address()!.port}/ws?fileKey=dup&fileName=A&session=s2&durable=1`
-    );
-    sockets.push(fresh);
-    fresh.on("message", (data) => received.push(data.toString()));
-    await open(fresh);
-    const giveUp = Date.now() + 3000;
-    while (leader.getBridge().listConnectedFiles(true)[0]?.session !== "s2") {
-      if (Date.now() > giveUp || fresh.readyState !== WebSocket.OPEN) break;
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    }
-    expect(received).not.toContain(JSON.stringify({ type: "relay-rekey" }));
-    expect(fresh.readyState).toBe(WebSocket.OPEN);
-    expect(leader.getBridge().listConnectedFiles(true)).toMatchObject([
-      { fileKey: "dup", session: "s2", durable: true },
-    ]);
-  });
-
-  // A quick relaunch: the old window answers, then takes half a second to go. The newcomer is
-  // held for the whole relaunch window, so it still keeps the durable key.
-  test("an incumbent that closes 500 ms after answering leaves the durable key to the relaunch", async () => {
-    const first = await connectWith("fileKey=dup&fileName=A&session=s1&durable=1");
-    first.once("ping", () => setTimeout(() => first.close(), 500));
-    const received: string[] = [];
-    const fresh = new WebSocket(
-      `ws://127.0.0.1:${leader.address()!.port}/ws?fileKey=dup&fileName=A&session=s2&durable=1`
-    );
-    sockets.push(fresh);
-    fresh.on("message", (data) => received.push(data.toString()));
-    await open(fresh);
-    const giveUp = Date.now() + 4000;
-    while (leader.getBridge().listConnectedFiles(true)[0]?.session !== "s2") {
-      if (Date.now() > giveUp || fresh.readyState !== WebSocket.OPEN) break;
-      await new Promise((resolve) => setTimeout(resolve, 20));
-    }
-    expect(received).not.toContain(JSON.stringify({ type: "relay-rekey" }));
-    expect(leader.getBridge().listConnectedFiles(true)).toMatchObject([
-      { fileKey: "dup", session: "s2", durable: true },
-    ]);
-  }, 10_000);
-
-  // Each incumbent reconnect starts a new hold of the same newcomer; its socket's listeners must
-  // be installed once, not once per hold (11 holds tripped MaxListenersExceededWarning).
-  test("many incumbent reconnects during a hold keep the newcomer's listeners bounded", async () => {
-    await connectWith("fileKey=dup&fileName=A&session=s1&durable=1");
-    const fresh = new WebSocket(
-      `ws://127.0.0.1:${leader.address()!.port}/ws?fileKey=dup&fileName=B&session=s2&durable=1`
-    );
-    sockets.push(fresh);
-    const pendings: string[] = [];
-    fresh.on("message", (data) => {
-      if (String(data) === PENDING) pendings.push(String(data));
-    });
-    await open(fresh);
-    /** Waits (bounded) until `count` relay-pending frames have arrived, then checks exactly that. */
-    const pendingsReach = async (count: number) => {
-      const giveUp = Date.now() + 1000;
-      while (pendings.length < count && Date.now() < giveUp) {
-        await new Promise((resolve) => setTimeout(resolve, 5));
-      }
-      expect(pendings.length).toBe(count);
-    };
-    // The first hold's frame can arrive after open: count it before any reconnect.
-    await pendingsReach(1);
-    const held = (
-      leader.getBridge() as unknown as { held: Set<{ candidates: Array<{ ws: WebSocket }> }> }
-    ).held;
-    const newcomer = [...held][0]?.candidates[0].ws;
-    expect(newcomer).toBeDefined();
-    const start = {
-      close: newcomer.listenerCount("close"),
-      error: newcomer.listenerCount("error"),
-    };
-    for (let i = 1; i <= 12; i++) {
-      await connectWith("fileKey=dup&fileName=A&session=s1&durable=1");
-      // This reconnect has started the newcomer's next hold.
-      await pendingsReach(1 + i);
-    }
-    expect(newcomer.listenerCount("close")).toBe(start.close);
-    expect(newcomer.listenerCount("error")).toBe(start.error);
-  }, 20_000);
-
-  // A reconnect mid-hold holds the newcomer again, but against the same deadline: the relaunch
-  // window runs from the newcomer's arrival, not from each reconnect.
-  test("a reconnect 1 s into a hold still ends it about 2 s after the newcomer arrived", async () => {
-    await connectWith("fileKey=dup&fileName=A&session=s1&durable=1");
-    const arrived = Date.now();
-    const fresh = new WebSocket(
-      `ws://127.0.0.1:${leader.address()!.port}/ws?fileKey=dup&fileName=B&session=s2&durable=1`
-    );
-    sockets.push(fresh);
-    const rekeyed = nextAfterPending(fresh);
-    await open(fresh);
-    await new Promise((resolve) => setTimeout(resolve, 1000 - (Date.now() - arrived)));
-    await connectWith("fileKey=dup&fileName=A&session=s1&durable=1");
-    expect(JSON.parse(await rekeyed)).toEqual({ type: "relay-rekey" });
-    const held = Date.now() - arrived;
-    expect(held).toBeGreaterThanOrEqual(REKEY_HOLD_MS - 100);
-    // Restarted at the reconnect, it would end near 3 s.
-    expect(held).toBeLessThan(REKEY_HOLD_MS + 500);
-  }, 10_000);
-
-  // A late reconnect must not stretch the hold. The incumbent comes back at 1.75 s on a socket
-  // that never pongs: a fresh 2 s probe would run to 3.75 s, find it silent, and hand the durable
-  // key to the newcomer. The re-hold keeps the original deadline, and an incumbent still open at
-  // that deadline keeps the key.
-  test("a late reconnect whose pong never comes still re-keys the newcomer at the original deadline", async () => {
-    await connectWith("fileKey=dup&fileName=A&session=s1&durable=1");
-    const arrived = Date.now();
-    const messages: string[] = [];
-    const fresh = new WebSocket(
-      `ws://127.0.0.1:${leader.address()!.port}/ws?fileKey=dup&fileName=B&session=s2&durable=1&relayStatus=1`
-    );
-    sockets.push(fresh);
-    const rekeyed = new Promise<number>((resolve) =>
-      fresh.on("message", (data) => {
-        messages.push(data.toString());
-        if (JSON.parse(data.toString()).type === "relay-rekey") resolve(Date.now() - arrived);
-      })
-    );
-    await open(fresh);
-    await new Promise((resolve) => setTimeout(resolve, 1750 - (Date.now() - arrived)));
-    await connectSilent("fileKey=dup&fileName=A&session=s1&durable=1");
-    const held = await Promise.race([
-      rekeyed,
-      new Promise<number>((resolve) => setTimeout(() => resolve(-1), 6000)),
-    ]);
-    expect(messages.map((m) => JSON.parse(m).type)).not.toContain("relay-status");
-    expect(held).toBeGreaterThanOrEqual(REKEY_HOLD_MS - 100);
-    expect(held).toBeLessThan(REKEY_HOLD_MS + 300);
-    // The reconnected incumbent keeps the durable key.
-    expect(leader.getBridge().listConnectedFiles(true)).toMatchObject([
-      { fileKey: "dup", session: "s1" },
-    ]);
-  }, 15_000);
-
-  // The boundary itself. The original answers the probe, then is replaced at 1.5 s by its own
-  // reconnect, but its close handshake never finishes, so it is still CLOSING when the 2 s
-  // deadline arrives. The replacement is open at that moment, so the newcomer is a second copy.
-  // A fresh probe at the deadline would leave a gap for the replacement to close in; here it
-  // closes the instant it is pinged, which drives that gap deterministically. (Bun's ws ends a
-  // server-side close at once, so the pending handshake is forced through readyState, as in the
-  // CLOSING test below.)
-  test("a replacement still open at the deadline re-keys the newcomer, even if it closes right after", async () => {
-    await connectWith("fileKey=dup&fileName=A&session=s1&durable=1");
-    // Bridge internals, reached past TypeScript: the server side of each plugin socket.
-    const original = (leader.getBridge() as any).connections.get("dup").ws as WebSocket;
-    original.close = () => {
-      Object.defineProperty(original, "readyState", {
-        configurable: true,
-        get: () => WebSocket.CLOSING,
-      });
-    };
-    const arrived = Date.now();
-    const messages: string[] = [];
-    const fresh = new WebSocket(
-      `ws://127.0.0.1:${leader.address()!.port}/ws?fileKey=dup&fileName=B&session=s2&durable=1&relayStatus=1`
-    );
-    sockets.push(fresh);
-    const settled = new Promise<void>((resolve) =>
-      fresh.on("message", (data) => {
-        messages.push(data.toString());
-        const type = JSON.parse(data.toString()).type;
-        if (type === "relay-rekey" || type === "relay-status") resolve();
-      })
-    );
-    await open(fresh);
-    await new Promise((resolve) => setTimeout(resolve, 1500 - (Date.now() - arrived)));
-    await connectWith("fileKey=dup&fileName=A&session=s1&durable=1");
-    const replacement = (leader.getBridge() as any).connections.get("dup").ws as WebSocket;
-    expect(replacement).not.toBe(original);
-    replacement.ping = () => replacement.terminate();
-    await Promise.race([settled, new Promise((resolve) => setTimeout(resolve, 5000))]);
-    const types = messages.map((m) => JSON.parse(m).type);
-    expect(types).not.toContain("relay-status");
-    expect(types.at(-1)).toBe("relay-rekey");
-  }, 15_000);
-
-  // The pong side of the boundary. The original's pong is handled exactly at the deadline,
-  // while it is still open (an answer at the deadline counts; one after it does not, see
-  // decideHold), and the original closes straight afterwards. Both facts are on the right
-  // side of the deadline, so the newcomer is re-keyed. The pong and the close are driven by
-  // hand, a few microtasks apart, with the clock set at and just past the deadline.
-  test("a pong handled at the deadline re-keys the newcomer, even if the original closes right after", async () => {
-    await connectWith("fileKey=dup&fileName=A&session=s1&durable=1");
-    // Bridge internals, reached past TypeScript: the server side of the original socket.
-    const original = (leader.getBridge() as any).connections.get("dup").ws as WebSocket;
-    // Hold deadlines run on the monotonic clock.
-    const realNow = performance.now.bind(performance);
-    const clock = spyOn(performance, "now");
-    clock.mockImplementation(realNow);
-    original.ping = () => {
-      // The probe's ping. Answer it later, by hand, just before the probe's own timer.
-      setTimeout(async () => {
-        const holds = (leader.getBridge() as any).held as Map<WebSocket, { deadline: number }>;
-        const deadline = [...holds.values()][0].deadline;
-        clock.mockImplementation(() => deadline);
-        original.emit("pong", Buffer.alloc(0));
-        for (let i = 0; i < 20; i++) await Promise.resolve();
-        clock.mockImplementation(() => deadline + 1);
-        Object.defineProperty(original, "readyState", {
-          configurable: true,
-          get: () => WebSocket.CLOSED,
-        });
-        original.emit("close", 1006, Buffer.alloc(0));
-        clock.mockImplementation(realNow);
-      }, REKEY_HOLD_MS - 50);
-    };
-    const messages: string[] = [];
-    const fresh = new WebSocket(
-      `ws://127.0.0.1:${leader.address()!.port}/ws?fileKey=dup&fileName=B&session=s2&durable=1&relayStatus=1`
-    );
-    sockets.push(fresh);
-    const settled = new Promise<void>((resolve) =>
-      fresh.on("message", (data) => {
-        messages.push(data.toString());
-        const type = JSON.parse(data.toString()).type;
-        if (type === "relay-rekey" || type === "relay-status") resolve();
-      })
-    );
-    try {
-      await open(fresh);
-      await Promise.race([settled, new Promise((resolve) => setTimeout(resolve, 5000))]);
-    } finally {
-      clock.mockRestore();
-    }
-    const types = messages.map((m) => JSON.parse(m).type);
-    expect(types).not.toContain("relay-status");
-    expect(types.at(-1)).toBe("relay-rekey");
-  }, 15_000);
-
-  // A busy event loop can run a close that happened after the deadline before the hold's own
-  // timer. The hold is settled first, against the key as it stood at the deadline, when the
-  // incumbent was open: the newcomer is re-keyed and never filed. The close is hand-emitted
-  // with the monotonic clock moved past the deadline, before the hold's timer fires, so the
-  // order is the same on every runtime.
-  async function closeAfterDeadlineBeforeTimer(reconnectSilently: boolean) {
-    const bridge = leader.getBridge() as any; // internals, reached past TypeScript
-    await connectWith("fileKey=dup&fileName=A&session=s1&durable=1");
-    const arrived = Date.now();
-    const messages: string[] = [];
-    const fresh = new WebSocket(
-      `ws://127.0.0.1:${leader.address()!.port}/ws?fileKey=dup&fileName=B&session=s2&durable=1&relayStatus=1`
-    );
-    sockets.push(fresh);
-    const settled = new Promise<void>((resolve) =>
-      fresh.on("message", (data) => {
-        messages.push(data.toString());
-        const type = JSON.parse(data.toString()).type;
-        if (type === "relay-rekey" || type === "relay-status") resolve();
-      })
-    );
-    await open(fresh);
-    if (reconnectSilently) {
-      // The same plugin run reconnects on a socket that never pongs: a re-hold probes it.
-      await new Promise((resolve) => setTimeout(resolve, 300 - (Date.now() - arrived)));
-      await connectSilent("fileKey=dup&fileName=A&session=s1&durable=1");
-    }
-    const incumbent = bridge.connections.get("dup").ws as WebSocket;
-    let listedCopy = false;
-    const watch = setInterval(() => {
-      const sessions = bridge.listConnectedFiles(true).map((f: { session?: string }) => f.session);
-      if (sessions.includes("s2")) listedCopy = true;
-    }, 10);
-    await new Promise((resolve) => setTimeout(resolve, 1950 - (Date.now() - arrived)));
-    const realNow = performance.now.bind(performance);
-    const clock = spyOn(performance, "now").mockImplementation(() => realNow() + 150);
-    try {
-      Object.defineProperty(incumbent, "readyState", {
-        configurable: true,
-        get: () => WebSocket.CLOSED,
-      });
-      incumbent.emit("close", 1000, Buffer.alloc(0));
-    } finally {
-      clock.mockRestore();
-    }
-    try {
-      await Promise.race([settled, new Promise((resolve) => setTimeout(resolve, 5000))]);
-    } finally {
-      clearInterval(watch);
-    }
-    const types = messages.map((m) => JSON.parse(m).type);
-    expect(types).not.toContain("relay-status");
-    expect(types.at(-1)).toBe("relay-rekey");
-    expect(listedCopy).toBe(false);
+    sockets.push(socket);
+    const types: string[] = [];
+    socket.on("message", (data) => types.push(JSON.parse(data.toString()).type));
+    const closed = new Promise<void>((resolve) => socket.once("close", () => resolve()));
+    return { socket, types, closed };
   }
-
-  test("a close after the deadline, run before the post-pong wait's timer, still re-keys the newcomer", async () => {
-    await closeAfterDeadlineBeforeTimer(false);
-  }, 15_000);
-
-  test("a close after the deadline, run before a silent re-hold's timer, still re-keys the newcomer", async () => {
-    await closeAfterDeadlineBeforeTimer(true);
-  }, 15_000);
-
-  // One fact decides every hold: when the key's socket first left OPEN, against the deadline.
-  // Which close callback runs first must not matter. The departure is stamped by hand (the
-  // stamp Node's ws gets from the peer's close frame), the socket forced CLOSING, and the
-  // monotonic clock moved where the case needs it.
-  async function departureAroundDeadline(leftAfterDeadline: boolean) {
-    const bridge = leader.getBridge() as any; // internals, reached past TypeScript
-    await connectWith("fileKey=dup&fileName=A&session=s1&durable=1");
-    const incumbent = bridge.connections.get("dup").ws as WebSocket;
-    const arrived = Date.now();
-    const messages: string[] = [];
-    const fresh = new WebSocket(
-      `ws://127.0.0.1:${leader.address()!.port}/ws?fileKey=dup&fileName=B&session=s2&durable=1&relayStatus=1`
-    );
-    sockets.push(fresh);
-    const settled = new Promise<void>((resolve) =>
-      fresh.on("message", (data) => {
-        messages.push(data.toString());
-        const type = JSON.parse(data.toString()).type;
-        if (type === "relay-rekey" || type === "relay-status") resolve();
-      })
-    );
-    await open(fresh);
-    const forceClosing = () =>
-      Object.defineProperty(incumbent, "readyState", {
-        configurable: true,
-        get: () => WebSocket.CLOSING,
-      });
-    const realNow = performance.now.bind(performance);
-    if (leftAfterDeadline) {
-      // (a) The peer's close frame lands about 55 ms after the deadline, leaving the socket
-      // CLOSING, and the hold's own timer runs after that.
-      await new Promise((resolve) => setTimeout(resolve, 1950 - (Date.now() - arrived)));
-      markLeftOpen(incumbent, realNow() + 105);
-      forceClosing();
-    } else {
-      // (b) The socket starts closing about 290 ms before the deadline and finishes its
-      // handshake after it; that final close runs before the hold's own timer.
-      await new Promise((resolve) => setTimeout(resolve, 1710 - (Date.now() - arrived)));
-      markLeftOpen(incumbent);
-      forceClosing();
-      await new Promise((resolve) => setTimeout(resolve, 1950 - (Date.now() - arrived)));
-      const clock = spyOn(performance, "now").mockImplementation(() => realNow() + 150);
-      try {
-        Object.defineProperty(incumbent, "readyState", {
-          configurable: true,
-          get: () => WebSocket.CLOSED,
-        });
-        incumbent.emit("close", 1000, Buffer.alloc(0));
-      } finally {
-        clock.mockRestore();
-      }
-    }
-    await Promise.race([settled, new Promise((resolve) => setTimeout(resolve, 5000))]);
-    const types = messages.map((m) => JSON.parse(m).type);
-    const listed = bridge
+  const listed = () =>
+    leader
+      .getBridge()
       .listConnectedFiles(true)
-      .some((f: { session?: string }) => f.session === "s2");
-    return { types, listed };
-  }
+      .map((file) => file.session);
 
-  test("a socket that leaves OPEN after the deadline was open then: the copy is re-keyed", async () => {
-    const { types, listed } = await departureAroundDeadline(true);
-    expect(types).not.toContain("relay-status");
-    expect(types.at(-1)).toBe("relay-rekey");
-    expect(listed).toBe(false);
-  }, 15_000);
-
-  test("a socket that left OPEN before the deadline was gone then: the newcomer is filed", async () => {
-    const { types, listed } = await departureAroundDeadline(false);
-    expect(types).not.toContain("relay-rekey");
-    expect(types.at(-1)).toBe("relay-status");
-    expect(listed).toBe(true);
-  }, 15_000);
-
-  // Two copies held on one key, both past their deadlines when one event arrives (the clock is
-  // moved past both, before either hold's timer runs). One flush settles them in deadline
-  // order against the key as it stood before the event; settling one never starts another.
-  async function twoOverdueCopies(event: "close" | "heartbeat" | "close-after-leaving") {
-    const bridge = leader.getBridge() as any; // internals, reached past TypeScript
-    await connectWith("fileKey=dup&fileName=A&session=s1&durable=1");
-    const incumbent = bridge.connections.get("dup").ws as WebSocket;
-    const arrived = Date.now();
-    const copy = (session: string) => {
-      const socket = new WebSocket(
-        `ws://127.0.0.1:${leader.address()!.port}/ws?fileKey=dup&fileName=B&session=${session}&durable=1&relayStatus=1`
-      );
-      sockets.push(socket);
-      const types: string[] = [];
-      const decided = new Promise<void>((resolve) =>
-        socket.on("message", (data) => {
-          const type = JSON.parse(data.toString()).type;
-          types.push(type);
-          if (type === "relay-rekey" || type === "relay-status") resolve();
-        })
-      );
-      return { socket, types, decided };
-    };
-    const copies = [copy("s2")];
-    await open(copies[0].socket);
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    copies.push(copy("s3"));
-    await open(copies[1].socket);
-    // Both holds are in place: the incumbent answered both probes.
-    const giveUp = Date.now() + 1000;
-    while (bridge.held.size < 2) {
-      if (Date.now() > giveUp) throw new Error("Both copies were never held.");
-      await new Promise((resolve) => setTimeout(resolve, 5));
-    }
-    if (event === "close-after-leaving") {
-      // The incumbent left OPEN before both deadlines, and its close lands after them.
-      await new Promise((resolve) => setTimeout(resolve, 1500 - (Date.now() - arrived)));
-      markLeftOpen(incumbent);
-      Object.defineProperty(incumbent, "readyState", {
-        configurable: true,
-        get: () => WebSocket.CLOSING,
-      });
-    }
-    await new Promise((resolve) => setTimeout(resolve, 1900 - (Date.now() - arrived)));
-    const realNow = performance.now.bind(performance);
-    const clock = spyOn(performance, "now").mockImplementation(() => realNow() + 400);
-    try {
-      if (event === "heartbeat") {
-        // The incumbent missed a heartbeat; the tick drops it.
-        bridge.connections.get("dup").isAlive = false;
-        bridge.heartbeat();
-      } else {
-        markLeftOpen(incumbent);
-        Object.defineProperty(incumbent, "readyState", {
-          configurable: true,
-          get: () => WebSocket.CLOSED,
-        });
-        incumbent.emit("close", 1000, Buffer.alloc(0));
-      }
-    } finally {
-      clock.mockRestore();
-    }
-    await Promise.race([
-      Promise.all(copies.map((c) => c.decided)),
-      new Promise((resolve) => setTimeout(resolve, 5000)),
-    ]);
-    const sessions = bridge
-      .listConnectedFiles(true)
-      .map((f: { session?: string }) => f.session) as string[];
-    return { first: copies[0].types, second: copies[1].types, sessions };
-  }
-
-  for (const event of ["close", "heartbeat"] as const) {
-    test(`two overdue copies are both re-keyed when the incumbent leaves after the deadline (${event})`, async () => {
-      const { first, second, sessions } = await twoOverdueCopies(event);
-      expect(first.at(-1)).toBe("relay-rekey");
-      expect(second.at(-1)).toBe("relay-rekey");
-      expect([...first, ...second]).not.toContain("relay-status");
-      expect(sessions).not.toContain("s2");
-      expect(sessions).not.toContain("s3");
-    }, 15_000);
-  }
-
-  test("two overdue copies of a departed incumbent: the earlier deadline takes the key, the later is re-keyed", async () => {
-    const { first, second, sessions } = await twoOverdueCopies("close-after-leaving");
-    expect(first.at(-1)).toBe("relay-status");
-    expect(second.at(-1)).toBe("relay-rekey");
-    expect(second).not.toContain("relay-status");
-    expect(sessions).toContain("s2");
-    expect(sessions).not.toContain("s3");
-  }, 15_000);
-
-  // A held newcomer is told it is held, so its panel does not call it Live on a timer. Here the
-  // incumbent reconnects mid-hold, which holds the newcomer a second time: it is told each time,
-  // and never listed until it is re-keyed.
-  test("a held newcomer gets relay-pending and is never listed, even when the incumbent reconnects mid-hold", async () => {
-    const first = await connectWith("fileKey=dup&fileName=A&session=s1&durable=1");
-    const messages: string[] = [];
-    const fresh = new WebSocket(
-      `ws://127.0.0.1:${leader.address()!.port}/ws?fileKey=dup&fileName=B&session=s2&durable=1`
-    );
-    sockets.push(fresh);
-    const rekeyed = new Promise<void>((resolve) =>
-      fresh.on("message", (data) => {
-        messages.push(data.toString());
-        if (JSON.parse(data.toString()).type === "relay-rekey") resolve();
-      })
-    );
-    await open(fresh);
-    let listedNewcomer = false;
-    const watch = setInterval(() => {
-      const sessions = leader
-        .getBridge()
-        .listConnectedFiles(true)
-        .map((f) => f.session);
-      if (sessions.includes("s2")) listedNewcomer = true;
-    }, 10);
-    try {
-      await new Promise((resolve) => setTimeout(resolve, 300));
-      // The same plugin run reconnects: it replaces its own old socket, ending the first hold.
-      await connectWith("fileKey=dup&fileName=A&session=s1&durable=1");
-      await Promise.race([rekeyed, new Promise((resolve) => setTimeout(resolve, 6000))]);
-    } finally {
-      clearInterval(watch);
-    }
-    expect(first.readyState).not.toBe(WebSocket.OPEN);
-    expect(listedNewcomer).toBe(false);
-    const types = messages.map((m) => JSON.parse(m).type);
-    expect(types[0]).toBe("relay-pending");
-    expect(types.filter((t) => t === "relay-pending").length).toBeGreaterThanOrEqual(2);
-    expect(types.at(-1)).toBe("relay-rekey");
-    expect(types).not.toContain("relay-status");
-  }, 15_000);
-
-  test("an incumbent that stays open keeps the key and its requests; the newcomer re-keys after the window", async () => {
+  test("a second copy is re-keyed at once; the key keeps answering from the original", async () => {
     const first = await connectWith("fileKey=dup&fileName=A&session=s1&durable=1");
     first.on("message", (raw) => {
       const request = JSON.parse(raw.toString());
-      first.send(JSON.stringify({ ...request, data: "from the incumbent" }));
+      first.send(JSON.stringify({ ...request, data: "from the original" }));
     });
     const started = Date.now();
-    const fresh = new WebSocket(
-      `ws://127.0.0.1:${leader.address()!.port}/ws?fileKey=dup&fileName=B&session=s2&durable=1`
-    );
-    sockets.push(fresh);
-    const rekeyed = nextAfterPending(fresh);
-    await open(fresh);
-    // While the newcomer is held, the key still answers from the incumbent.
-    await new Promise((resolve) => setTimeout(resolve, 300));
+    const copy = dial("fileName=A&session=s2");
+    await copy.closed;
+    expect(Date.now() - started).toBeLessThan(1000);
+    expect(copy.types).toEqual(["relay-rekey"]);
+    expect(listed()).toEqual(["s1"]);
     const resp = await leader.getBridge().send("get_node", ["1:1"], "dup");
-    expect(resp.data).toBe("from the incumbent");
-    expect(JSON.parse(await rekeyed)).toEqual({ type: "relay-rekey" });
-    expect(Date.now() - started).toBeGreaterThanOrEqual(REKEY_HOLD_MS - 100);
-    expect(leader.getBridge().listConnectedFiles(true)).toMatchObject([
-      { fileKey: "dup", session: "s1" },
-    ]);
-  }, 10_000);
-
-  // An incumbent that answers the probe and closes in the same breath is not a live duplicate.
-  test("an incumbent closing as it answers the probe lets the relaunch keep its key", async () => {
-    await connectWith("fileKey=dup&fileName=A&session=s1&durable=1");
-    // The incumbent's close frame comes in right behind its pong: ws then calls the socket's
-    // own close(), which records when it left OPEN, just after it answered.
-    const incumbent = (
-      leader.getBridge() as unknown as { connections: Map<string, { ws: WebSocket }> }
-    ).connections.get("dup")!.ws;
-    incumbent.once("pong", () => incumbent.close());
-    const received: string[] = [];
-    const fresh = new WebSocket(
-      `ws://127.0.0.1:${leader.address()!.port}/ws?fileKey=dup&fileName=A&session=s2&durable=1`
-    );
-    sockets.push(fresh);
-    fresh.on("message", (data) => received.push(data.toString()));
-    await open(fresh);
-    const giveUp = Date.now() + 2000;
-    while (leader.getBridge().listConnectedFiles(true)[0]?.session !== "s2") {
-      if (Date.now() > giveUp || fresh.readyState !== WebSocket.OPEN) break;
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    }
-    expect(received).not.toContain(JSON.stringify({ type: "relay-rekey" }));
-    expect(leader.getBridge().listConnectedFiles(true)).toMatchObject([
-      { fileKey: "dup", session: "s2" },
-    ]);
+    expect(resp.data).toBe("from the original");
   });
 
-  test("a live duplicate that answers the probe is re-keyed", async () => {
+  // The failure this rule exists for: the copy was open beside the original, so whatever the
+  // original does next, its key must never be answered by the copy.
+  test("an original closing just after its copy connected never hands the copy its key", async () => {
     const first = await connectWith("fileKey=dup&fileName=A&session=s1&durable=1");
-    const second = await connectWith("fileKey=dup&fileName=B&session=s2&durable=1");
-    const message = await nextAfterPending(second);
-    expect(JSON.parse(message)).toEqual({ type: "relay-rekey" });
-    expect(first.readyState).toBe(WebSocket.OPEN);
-    expect(
-      leader
-        .getBridge()
-        .listConnectedFiles()
-        .map((f) => f.fileName)
-    ).toEqual(["A"]);
+    const copy = dial("fileName=A&session=s2");
+    await open(copy.socket);
+    first.close();
+    await copy.closed;
+    expect(copy.types).toEqual(["relay-rekey"]);
+    while (listed().includes("s1")) await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(listed()).toEqual([]);
+    // The departed key is refused, not answered by anything else.
+    await expect(leader.getBridge().send("get_node", ["1:1"], "dup")).rejects.toThrow();
   });
 
-  test("a duplicate that arrives while the heartbeat's pong is pending still probes the original", async () => {
-    const original = await connectSilent("fileKey=dup&fileName=A&session=s1&durable=1");
-    // The heartbeat marks the original unanswered and pings it; its pong is held back.
+  test("a relaunch, after the old run has closed, keeps the key", async () => {
+    const first = await connectWith("fileKey=dup&fileName=A&session=s1&durable=1");
+    first.close();
+    while (listed().length > 0) await new Promise((resolve) => setTimeout(resolve, 5));
+    const fresh = dial("fileName=A&session=s2");
+    await open(fresh.socket);
+    while (fresh.types.length === 0) await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(fresh.types).toEqual(["relay-status"]);
+    expect(listed()).toEqual(["s2"]);
+  });
+
+  // A dead socket the relay still sees as open keeps the key until the heartbeat drops it: the
+  // newcomer takes a window key meanwhile, which is safe, and the next run gets the key back.
+  test("a silent old socket keeps the key until the heartbeat drops it", async () => {
+    await connectSilent("fileKey=dup&fileName=A&session=s1&durable=1");
+    const early = dial("fileName=A&session=s2");
+    await early.closed;
+    expect(early.types).toEqual(["relay-rekey"]);
     leader.getBridge().heartbeat();
-    const received: string[] = [];
-    const fresh = new WebSocket(
-      `ws://127.0.0.1:${leader.address()!.port}/ws?fileKey=dup&fileName=B&session=s2&durable=1`
-    );
-    sockets.push(fresh);
-    fresh.on("message", (data) => received.push(data.toString()));
-    await open(fresh);
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    // The original answers now: an unsolicited, masked, empty pong.
-    original.write(Buffer.from([0x8a, 0x80, 0, 0, 0, 0]));
-    await new Promise<void>((resolve) => {
-      const timer = setTimeout(resolve, 3000);
-      fresh.once("close", () => {
-        clearTimeout(timer);
-        resolve();
-      });
+    leader.getBridge().heartbeat();
+    const later = dial("fileName=A&session=s3");
+    await open(later.socket);
+    while (later.types.length === 0) await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(later.types).toEqual(["relay-status"]);
+    expect(listed()).toEqual(["s3"]);
+  });
+
+  test("a copy that hangs up at once changes nothing", async () => {
+    await connectWith("fileKey=dup&fileName=A&session=s1&durable=1");
+    const copy = dial("fileName=A&session=s2");
+    await open(copy.socket);
+    copy.socket.terminate();
+    await copy.closed;
+    expect(listed()).toEqual(["s1"]);
+  });
+
+  // The panel numbers its attempts. One that was given up on can reach the relay after the one
+  // that replaced it, and must not displace it.
+  test("a panel's older attempt arriving last never replaces its newer one", async () => {
+    const current = dial("fileName=A&session=s1&attempt=2");
+    await open(current.socket);
+    while (listed().length === 0) await new Promise((resolve) => setTimeout(resolve, 5));
+    const late = dial("fileName=A&session=s1&attempt=1");
+    await late.closed;
+    expect(late.types).toEqual([]);
+    expect(current.socket.readyState).toBe(WebSocket.OPEN);
+    current.socket.on("message", (raw) => {
+      const request = JSON.parse(raw.toString());
+      if (request.requestId) current.socket.send(JSON.stringify({ ...request, data: "current" }));
     });
-    expect(received.map((text) => JSON.parse(text))).toEqual([
-      { type: "relay-pending" },
-      { type: "relay-rekey" },
-    ]);
-    expect(original.destroyed).toBe(false);
-    expect(leader.getBridge().listConnectedFiles()).toEqual([
-      { fileKey: "dup", fileName: "A", durable: true },
-    ]);
-  }, 10_000);
-
-  test("a newcomer that closes during the probe is dropped quietly", async () => {
-    const old = await connectSilent("fileKey=dup&fileName=A&session=s1");
-    const fresh = await connectWith("fileKey=dup&fileName=B&session=s2");
-    fresh.close();
-    await new Promise<void>((resolve) => fresh.once("close", () => resolve()));
-    await new Promise<void>((resolve) => old.once("close", () => resolve()));
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    // The dead old socket went; the departed newcomer was never listed.
-    expect(leader.getBridge().listConnectedFiles()).toEqual([]);
-  }, 10_000);
-});
-
-/** A plugin socket the test drives by hand: no network, every event fired explicitly. */
-class FakeSocket extends EventEmitter {
-  readyState: number = WebSocket.OPEN;
-  sent: string[] = [];
-  /** A log shared by several sockets: every frame sent to any of them, in order. */
-  log?: Array<{ ws: FakeSocket; type: string }>;
-  /** Runs as a frame is sent, before it counts as sent: a stall while it is delivered. */
-  onSend?: (type: string) => void;
-  send(data: unknown, done?: (err?: Error) => void): void {
-    const type = JSON.parse(String(data)).type as string;
-    this.onSend?.(type);
-    this.sent.push(String(data));
-    this.log?.push({ ws: this, type });
-    done?.();
-  }
-  /** Ours, or (as Node's ws does on a peer's close frame) the peer's: the socket is CLOSING. */
-  close(): void {
-    if (this.readyState === WebSocket.OPEN) this.readyState = WebSocket.CLOSING;
-  }
-  terminate(): void {
-    if (this.readyState !== WebSocket.CLOSED) this.readyState = WebSocket.CLOSING;
-  }
-  /** A live plugin (a filed copy) answers a probe at once; an incumbent under test does not. */
-  answersPings = false;
-  ping(): void {
-    if (this.answersPings) this.emit("pong", Buffer.alloc(0));
-  }
-  /** The close callback: the socket is CLOSED and says so. */
-  finish(): void {
-    if (this.readyState === WebSocket.CLOSED) return;
-    this.readyState = WebSocket.CLOSED;
-    this.emit("close", 1000, Buffer.alloc(0));
-  }
-  /** The newcomer's verdict: the last relay-rekey or relay-status it was sent. */
-  get outcome(): string | undefined {
-    return this.sent
-      .map((text) => JSON.parse(text).type as string)
-      .filter((type) => type === "relay-rekey" || type === "relay-status")
-      .at(-1);
-  }
-}
-
-/**
- * A hand-driven event loop for the bridge: the monotonic clock is the test's, every
- * setTimeout the bridge makes is queued (late by `lateness(due)` ms, as a busy loop would run
- * it), and test events run at the times given. Each callback runs alone, then its microtasks
- * drain, as on a real loop.
- */
-function handDriven(lateness: (due: number) => number = () => 0) {
-  let clock = 10_000;
-  let seq = 0;
-  type Entry = {
-    at: number;
-    seq: number;
-    run: () => void;
-    timer?: boolean;
-    cleared?: boolean;
-    done?: boolean;
-  };
-  const queue: Entry[] = [];
-  const ids = new Map<object, Entry>();
-  let step = 0;
-  /** Each timer the bridge set that has run: the step it ran as, and the clock then. */
-  const timersRan: Array<{ step: number; at: number }> = [];
-  const spies = [
-    spyOn(performance, "now").mockImplementation(() => clock),
-    spyOn(globalThis, "setTimeout").mockImplementation(((run: () => void, ms?: number) => {
-      const due = clock + Number(ms ?? 0);
-      const entry: Entry = { at: due + lateness(due), seq: seq++, run, timer: true };
-      queue.push(entry);
-      const id = {};
-      ids.set(id, entry);
-      return id;
-    }) as unknown as typeof setTimeout),
-    spyOn(globalThis, "clearTimeout").mockImplementation(((id: object) => {
-      const entry = ids.get(id);
-      if (entry) entry.cleared = true;
-    }) as unknown as typeof clearTimeout),
-    spyOn(console, "error").mockImplementation(() => {}),
-  ];
-  const drain = () => new Promise<void>((resolve) => setImmediate(resolve));
-  return {
-    now: () => clock,
-    /** Move the clock forward (never back), inside a callback. */
-    advance(to: number) {
-      clock = Math.max(clock, to);
-    },
-    at(time: number, run: () => void) {
-      queue.push({ at: time, seq: seq++, run });
-    },
-    /** The step running now (each queued callback is one step, counted from 1). */
-    step: () => step,
-    timersRan,
-    /** Whether a timer the bridge set is still due to run (not cleared, not run yet). */
-    isLive(id: unknown): boolean {
-      const entry = ids.get(id as object);
-      return entry !== undefined && !entry.cleared && !entry.done;
-    },
-    /** Run everything queued, in time order; `check` runs after each step settles. */
-    async run(check: () => void = () => {}) {
-      await drain();
-      check();
-      for (;;) {
-        const next = queue
-          .filter((entry) => !entry.cleared && !entry.done)
-          .sort((a, b) => a.at - b.at || a.seq - b.seq)[0];
-        if (!next) return;
-        next.done = true;
-        clock = Math.max(clock, next.at);
-        step++;
-        if (next.timer) timersRan.push({ step, at: clock });
-        next.run();
-        await drain();
-        check();
-      }
-    },
-    restore() {
-      spies.forEach((spy) => spy.mockRestore());
-    },
-  };
-}
-
-/** A plugin connecting on the hand-driven bridge under key "k", asking for relay-status. */
-function handConnect(bridge: Bridge, ws: FakeSocket, session: string): void {
-  (bridge as any).handleConnection(ws, "k", session, undefined, true, { session, durable: true });
-}
-
-describe("hold decisions, driven by hand", () => {
-  // Finding: the incumbent left OPEN 283 ms before the first deadline, and both deadlines
-  // passed before the first hold's timer ran. The earlier copy must take the key and the
-  // later be re-keyed, whichever hold's timer happens to run first.
-  test("two overdue copies, first hold's timer first: the earlier copy takes the key", async () => {
-    const a1 = 10_010;
-    const a2 = 10_060;
-    const d1 = a1 + REKEY_HOLD_MS;
-    const d2 = a2 + REKEY_HOLD_MS;
-    // Every timer runs late: the first deadline's after the second deadline has passed.
-    const loop = handDriven((due) => (due <= d1 + 1 ? d2 + 10 - due : 20));
-    const bridge = new Bridge();
-    try {
-      const incumbent = new FakeSocket();
-      handConnect(bridge, incumbent, "s1");
-      const first = new FakeSocket();
-      const second = new FakeSocket();
-      loop.at(a1, () => handConnect(bridge, first, "s2"));
-      loop.at(a2, () => handConnect(bridge, second, "s3"));
-      loop.at(a2 + 5, () => incumbent.emit("pong", Buffer.alloc(0)));
-      loop.at(d1 - 283, () => incumbent.close());
-      loop.at(d2 + 200, () => incumbent.finish());
-      await loop.run();
-      expect(first.outcome).toBe("relay-status");
-      expect(second.outcome).toBe("relay-rekey");
-      expect((bridge as any).connections.get("k")?.ws).toBe(first);
-    } finally {
-      bridge.close();
-      loop.restore();
-    }
+    const resp = await leader.getBridge().send("get_node", ["1:1"], "dup");
+    expect(resp.data).toBe("current");
   });
 
-  // Finding: a pong and a close frame in one read. The pong came 59 ms before the deadline;
-  // a busy callback delayed the close frame to 55 ms after it. The incumbent answered and was
-  // still open at the deadline, so the copy is re-keyed, whichever handler ran last.
-  test("a pong and a close in one read are decided by when each happened", async () => {
-    const loop = handDriven();
-    const bridge = new Bridge();
-    try {
-      const incumbent = new FakeSocket();
-      handConnect(bridge, incumbent, "s1");
-      const copy = new FakeSocket();
-      const arrived = 10_010;
-      const deadline = arrived + REKEY_HOLD_MS;
-      loop.at(arrived, () => handConnect(bridge, copy, "s2"));
-      loop.at(deadline - 59, () => {
-        incumbent.emit("pong", Buffer.alloc(0));
-        loop.advance(deadline + 55);
-        incumbent.close(); // ws calls the socket's own close() on the peer's close frame
-      });
-      loop.at(deadline + 80, () => incumbent.finish());
-      await loop.run();
-      expect(copy.outcome).toBe("relay-rekey");
-      expect((bridge as any).connections.get("k")?.ws).not.toBe(copy);
-    } finally {
-      bridge.close();
-      loop.restore();
-    }
-  });
-
-  // Finding: the incumbent's socket was CLOSING (it had left OPEN) when its own plugin's
-  // reconnect arrived, before the hold's deadline. The reconnect is the incumbent, back: it
-  // takes the key, the hold moves to it, and the copy is re-keyed. The copy must never be
-  // filed or sent relay-status on the way.
-  test("a same-session reconnect while the incumbent is CLOSING takes the key from the copy", async () => {
-    const loop = handDriven();
-    const bridge = new Bridge();
-    try {
-      const incumbent = new FakeSocket();
-      handConnect(bridge, incumbent, "s1");
-      const copy = new FakeSocket();
-      const reconnect = new FakeSocket();
-      loop.at(10_010, () => handConnect(bridge, copy, "s2"));
-      loop.at(10_500, () => incumbent.close());
-      loop.at(10_600, () => handConnect(bridge, reconnect, "s1"));
-      loop.at(10_700, () => incumbent.finish());
-      await loop.run();
-      expect(copy.outcome).toBe("relay-rekey");
-      expect(copy.sent.map((text) => JSON.parse(text).type)).not.toContain("relay-status");
-      expect(reconnect.outcome).toBe("relay-status");
-      expect((bridge as any).connections.get("k")?.ws).toBe(reconnect);
-    } finally {
-      bridge.close();
-      loop.restore();
-    }
-  });
-
-  // Finding: a held relaunch's panel retried. Its second socket (same newcomer session) came
-  // while the first's close was still on its way, and each became a hold: at the deadline the
-  // stale first socket was filed and the live retry re-keyed. The retry now takes the stale
-  // socket's place in the one hold, against the first arrival's deadline; the stale socket is
-  // neither filed nor told anything.
-  test("a held newcomer's retry replaces its stale socket in the hold", async () => {
-    const loop = handDriven();
-    const bridge = new Bridge();
-    try {
-      const incumbent = new FakeSocket();
-      handConnect(bridge, incumbent, "s1");
-      const stale = new FakeSocket();
-      const retry = new FakeSocket();
-      const arrived = 10_010;
-      const deadline = arrived + REKEY_HOLD_MS;
-      let decidedAt: number | undefined;
-      loop.at(arrived, () => handConnect(bridge, stale, "s2"));
-      loop.at(10_800, () => handConnect(bridge, retry, "s2"));
-      retry.send = (data: unknown, done?: (err?: Error) => void) => {
-        if (String(data).includes("relay-status")) decidedAt ??= loop.now();
-        FakeSocket.prototype.send.call(retry, data, done);
-      };
-      loop.at(13_000, () => stale.finish());
-      await loop.run();
-      expect(stale.outcome).toBeUndefined();
-      expect(retry.outcome).toBe("relay-status");
-      expect(decidedAt).toBe(deadline);
-      expect((bridge as any).connections.get("k")?.ws).toBe(retry);
-      expect((bridge as any).held.size).toBe(0);
-    } finally {
-      bridge.close();
-      loop.restore();
-    }
-  });
-
-  // Finding: a one-shot timer fired 0.02 ms before its monotonic deadline, so the hold was not
-  // yet due, survived the flush with no timer left, and the newcomer sat on relay-pending. A
-  // hold that survives its timer's flush gets a new timer for the time left (at least 1 ms).
-  test("a hold timer firing just before the deadline is re-armed, and the hold is decided", async () => {
-    const loop = handDriven(() => -0.02);
-    const bridge = new Bridge();
-    try {
-      const incumbent = new FakeSocket();
-      handConnect(bridge, incumbent, "s1");
-      const copy = new FakeSocket();
-      loop.at(10_010, () => handConnect(bridge, copy, "s2"));
-      await loop.run();
-      // The incumbent never answered: the newcomer is a relaunch.
-      expect(copy.outcome).toBe("relay-status");
-      expect((bridge as any).connections.get("k")?.ws).toBe(copy);
-      expect((bridge as any).held.size).toBe(0);
-    } finally {
-      bridge.close();
-      loop.restore();
-    }
-  });
-
-  // Finding: the answer was stamped after the response parser had run, so a message that
-  // arrived 10 ms before the deadline, whose parsing stalled past it, counted as late. The
-  // answer is stamped when the message (or pong) reaches the socket, before any decoding.
-  test("an answer is stamped when it arrives, before the response parser runs", async () => {
-    const loop = handDriven();
-    const bridge = new Bridge();
-    try {
-      const incumbent = new FakeSocket();
-      handConnect(bridge, incumbent, "s1");
-      const copy = new FakeSocket();
-      const arrived = 10_010;
-      const deadline = arrived + REKEY_HOLD_MS;
-      loop.at(arrived, () => handConnect(bridge, copy, "s2"));
-      loop.at(deadline - 10, () =>
-        incumbent.emit("message", {
-          toString() {
-            loop.advance(deadline + 50); // a parser stall
-            return "{}";
-          },
-        })
-      );
-      await loop.run();
-      expect(copy.outcome).toBe("relay-rekey");
-      expect((bridge as any).connections.get("k")?.ws).toBe(incumbent);
-    } finally {
-      bridge.close();
-      loop.restore();
-    }
-  });
-
-  // The same for a pong: its stamp is taken before any other pong handler runs.
-  test("a pong is stamped before the heartbeat's pong handler runs", async () => {
-    const loop = handDriven();
-    const bridge = new Bridge();
-    try {
-      const incumbent = new FakeSocket();
-      handConnect(bridge, incumbent, "s1");
-      const copy = new FakeSocket();
-      const arrived = 10_010;
-      const deadline = arrived + REKEY_HOLD_MS;
-      loop.at(arrived, () => {
-        handConnect(bridge, copy, "s2");
-        // Stall the heartbeat's pong handler: the listener installed just before the hold's.
-        const listeners = incumbent.listeners("pong") as Array<(...args: unknown[]) => void>;
-        const heartbeat = listeners.at(-2)!;
-        incumbent.removeAllListeners("pong");
-        for (const listener of listeners) {
-          incumbent.on(
-            "pong",
-            listener === heartbeat
-              ? (...args: unknown[]) => {
-                  loop.advance(deadline + 50);
-                  heartbeat(...args);
-                }
-              : listener
-          );
-        }
-      });
-      loop.at(deadline - 10, () => incumbent.emit("pong", Buffer.alloc(0)));
-      await loop.run();
-      expect(copy.outcome).toBe("relay-rekey");
-      expect((bridge as any).connections.get("k")?.ws).toBe(incumbent);
-    } finally {
-      bridge.close();
-      loop.restore();
-    }
-  });
-
-  // Finding (round 29, 1a): the incumbent was CLOSING and the earlier copy had gone when the
-  // incumbent's reconnect arrived between the two deadlines. Settling the earlier hold dropped
-  // the incumbent from the registry, the reconnect lost its same-session priority, and the
-  // later copy took the key before its own deadline. The reconnect's priority is judged by the
-  // key's holder as it was when the reconnect arrived.
-  test("a reconnect between two deadlines keeps the key after the earlier, gone copy settles", async () => {
-    const reconnectAt = 12_030;
-    const loop = handDriven((due) => (due < reconnectAt ? reconnectAt - due + 50 : 0));
-    const bridge = new Bridge();
-    try {
-      const incumbent = new FakeSocket();
-      handConnect(bridge, incumbent, "s1");
-      const first = new FakeSocket();
-      const later = new FakeSocket();
-      const reconnect = new FakeSocket();
-      loop.at(10_010, () => handConnect(bridge, first, "s2"));
-      loop.at(10_060, () => handConnect(bridge, later, "s3"));
-      loop.at(10_500, () => incumbent.close());
-      loop.at(11_000, () => {
-        first.close();
-        first.finish();
-      });
-      loop.at(reconnectAt, () => handConnect(bridge, reconnect, "s1"));
-      loop.at(reconnectAt + 100, () => incumbent.finish());
-      await loop.run();
-      expect(later.outcome).toBe("relay-rekey");
-      expect(later.sent.map((text) => JSON.parse(text).type)).not.toContain("relay-status");
-      expect(reconnect.outcome).toBe("relay-status");
-      expect((bridge as any).connections.get("k")?.ws).toBe(reconnect);
-    } finally {
-      bridge.close();
-      loop.restore();
-    }
-  });
-
-  // Finding (round 29, 1b): the earlier copy was rightly re-keyed when the reconnect arrived
-  // between the deadlines, but sending that re-key stalled past the later deadline, and the
-  // settlement went on to decide the later hold too. A connection settles only the holds due
-  // when it arrived, however long settling takes.
-  test("a stall while settling cannot settle a hold that was not due when the reconnect came", async () => {
-    const reconnectAt = 12_030;
-    const loop = handDriven((due) => (due < reconnectAt ? reconnectAt - due + 50 : 0));
-    const bridge = new Bridge();
-    try {
-      const incumbent = new FakeSocket();
-      handConnect(bridge, incumbent, "s1");
-      const first = new FakeSocket();
-      const later = new FakeSocket();
-      const reconnect = new FakeSocket();
-      first.send = (data: unknown, done?: (err?: Error) => void) => {
-        if (String(data).includes("relay-rekey")) loop.advance(12_100); // past the later deadline
-        FakeSocket.prototype.send.call(first, data, done);
-      };
-      loop.at(10_010, () => handConnect(bridge, first, "s2"));
-      loop.at(10_060, () => handConnect(bridge, later, "s3"));
-      loop.at(10_100, () => incumbent.emit("pong", Buffer.alloc(0)));
-      loop.at(12_020, () => incumbent.close()); // alive at the first deadline, gone by the later
-      loop.at(reconnectAt, () => handConnect(bridge, reconnect, "s1"));
-      loop.at(reconnectAt + 200, () => incumbent.finish());
-      await loop.run();
-      expect(first.outcome).toBe("relay-rekey");
-      expect(later.outcome).toBe("relay-rekey");
-      expect(later.sent.map((text) => JSON.parse(text).type)).not.toContain("relay-status");
-      expect((bridge as any).connections.get("k")?.ws).toBe(reconnect);
-    } finally {
-      bridge.close();
-      loop.restore();
-    }
-  });
-
-  // Finding (round 29, 2): the incumbent answered on time and began closing just after the
-  // deadline, so the hold was a re-key. The held session's newer socket arrived before the
-  // timer ran: the settlement sent relay-rekey to the obsolete socket, and the retry then got
-  // relay-status and the durable key. The retry joins the hold before anything is settled, so
-  // the re-key reaches it.
-  test("an overdue retry joins its hold before settling, and is re-keyed", async () => {
-    const deadline = 10_010 + REKEY_HOLD_MS;
-    const loop = handDriven((due) => (due < deadline + 100 ? deadline + 100 - due : 0));
-    const bridge = new Bridge();
-    try {
-      const incumbent = new FakeSocket();
-      handConnect(bridge, incumbent, "s1");
-      const stale = new FakeSocket();
-      const retry = new FakeSocket();
-      loop.at(10_010, () => handConnect(bridge, stale, "s2"));
-      loop.at(10_100, () => incumbent.emit("pong", Buffer.alloc(0)));
-      loop.at(deadline + 5, () => incumbent.close());
-      loop.at(deadline + 10, () => handConnect(bridge, retry, "s2"));
-      await loop.run();
-      expect(retry.outcome).toBe("relay-rekey");
-      expect(retry.sent.map((text) => JSON.parse(text).type)).not.toContain("relay-status");
-      expect(stale.outcome).toBeUndefined();
-      expect((bridge as any).connections.get("k")?.ws).toBe(incumbent);
-    } finally {
-      bridge.close();
-      loop.restore();
-    }
-  });
-
-  // The same, but the hold's timer settled it before the retry came: the retry inherits the
-  // re-key, and never falls through to relay-status for the durable key.
-  test("a retry after its hold was re-keyed is re-keyed too", async () => {
-    const deadline = 10_010 + REKEY_HOLD_MS;
-    const loop = handDriven();
-    const bridge = new Bridge();
-    try {
-      const incumbent = new FakeSocket();
-      handConnect(bridge, incumbent, "s1");
-      const stale = new FakeSocket();
-      const retry = new FakeSocket();
-      loop.at(10_010, () => handConnect(bridge, stale, "s2"));
-      loop.at(10_100, () => incumbent.emit("pong", Buffer.alloc(0)));
-      loop.at(deadline + 5, () => incumbent.close());
-      loop.at(deadline + 50, () => handConnect(bridge, retry, "s2"));
-      loop.at(deadline + 100, () => incumbent.finish());
-      await loop.run();
-      expect(stale.outcome).toBe("relay-rekey");
-      expect(retry.outcome).toBe("relay-rekey");
-      expect(retry.sent.map((text) => JSON.parse(text).type)).not.toContain("relay-status");
-      expect((bridge as any).connections.get("k")).toBeUndefined();
-    } finally {
-      bridge.close();
-      loop.restore();
-    }
-  });
-
-  // Finding (round 29, 3): the panel's older upgrade was delayed until its newer socket was
-  // held; it then replaced the newer socket in the hold (which closed it) and disconnected, so
-  // the key ended with no holder. Every same-session socket is kept as a candidate: the
-  // newest one still open represents the newcomer, so the live newer socket takes over.
-  test("a delayed older upgrade that joins the hold and leaves cannot strand the key", async () => {
-    const loop = handDriven();
-    const bridge = new Bridge();
-    try {
-      const incumbent = new FakeSocket();
-      handConnect(bridge, incumbent, "s1");
-      const newer = new FakeSocket();
-      const older = new FakeSocket();
-      loop.at(10_010, () => handConnect(bridge, newer, "s2"));
-      loop.at(10_500, () => handConnect(bridge, older, "s2"));
-      loop.at(10_600, () => {
-        older.close();
-        older.finish();
-      });
-      await loop.run();
-      // The incumbent never answered: the newcomer is a relaunch, and its live socket files.
-      expect(newer.outcome).toBe("relay-status");
-      expect(older.outcome).toBeUndefined();
-      expect(newer.readyState).toBe(WebSocket.OPEN);
-      expect((bridge as any).connections.get("k")?.ws).toBe(newer);
-    } finally {
-      bridge.close();
-      loop.restore();
-    }
-  });
-
-  test("the re-keyed session memory is bounded, forgetting the oldest first", () => {
-    const bridge = new Bridge();
-    try {
-      for (let i = 0; i < MAX_REKEYED_SESSIONS + 10; i++) {
-        (bridge as any).rememberRekeyed("k", `s${i}`);
-      }
-      const remembered: Set<string> = (bridge as any).rekeyedSessions;
-      expect(remembered.size).toBe(MAX_REKEYED_SESSIONS);
-      expect(remembered.has("k\ns0")).toBe(false);
-      expect(remembered.has(`k\ns${MAX_REKEYED_SESSIONS + 9}`)).toBe(true);
-    } finally {
-      bridge.close();
-    }
-  });
-
-  /** A small seeded generator (mulberry32), so a failing iteration can be replayed. */
-  function seeded(seed: number): () => number {
-    let state = seed | 0;
-    return () => {
-      state = (state + 0x6d2b79f5) | 0;
-      let t = Math.imul(state ^ (state >>> 15), 1 | state);
-      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-    };
+  for (const [name, query] of [
+    ["a newer attempt", "&attempt=3"],
+    ["an attempt with no number", ""],
+    ["an attempt whose number cannot be read", "&attempt=-1e9"],
+  ]) {
+    test(`${name} of the same run replaces its old socket`, async () => {
+      const old = dial("fileName=A&session=s1&attempt=2");
+      await open(old.socket);
+      while (listed().length === 0) await new Promise((resolve) => setTimeout(resolve, 5));
+      const next = dial(`fileName=B&session=s1${query}`);
+      await old.closed;
+      expect(next.socket.readyState).toBe(WebSocket.OPEN);
+      expect(leader.getBridge().listConnectedFiles()).toMatchObject([{ fileName: "B" }]);
+    });
   }
 
-  const RANDOM_SEED = 20261205;
-  const RANDOM_ITERATIONS = 5000;
-
-  /**
-   * How the incumbent's plugin behaves during the holds:
-   * - "plain": it stays on its socket (which may answer, and may leave).
-   * - "rehold": it reconnects mid-hold while its old socket is still OPEN.
-   * - "closing-early": its old socket leaves OPEN (CLOSING), then it reconnects before any
-   *   deadline, while the old socket is still CLOSING.
-   * - "closing-late": the same, but it reconnects only after every deadline has passed.
-   * - "closing-between": two copies; its reconnect arrives between their deadlines, before
-   *   any hold timer has run, and the earlier copy may have gone by then. Its old socket may
-   *   answer, and may leave, before the reconnect.
-   */
-  type Plugin = "plain" | "rehold" | "closing-early" | "closing-late" | "closing-between";
-  const PLUGINS: Plugin[] = ["plain", "rehold", "closing-early", "closing-late", "closing-between"];
-  /**
-   * How copy 0's panel retries, on a second socket of the same session:
-   * - "early": a newer socket, well before the deadline, while the first's close is on its way.
-   * - "overdue": a newer socket after copy 0's deadline, before or after its timer has run.
-   * - "out-of-order": a delayed older upgrade, arriving after the first socket and then
-   *   leaving, before anything is decided.
-   */
-  type Retry = "none" | "early" | "overdue" | "out-of-order";
-
-  // Whatever order the callbacks run in, each copy's outcome and the key's final holder follow
-  // the model below. The callbacks: hold timers late by up to 400 ms or early by up to 1 ms;
-  // the answer (a pong, or a message whose parsing stalls up to 100 ms), the departure and the
-  // close callback at random times, sometimes an answer and a close frame in one read; one or
-  // two copies; copy 0's panel retrying (`Retry`); and sometimes a stall of up to 300 ms
-  // while a decision is delivered to a copy.
-  //
-  // The model:
-  // - The incumbent-session reconnect wins. A reconnect before any hold is decided takes the
-  //   key, even while the old socket is CLOSING ("rehold", "closing-early"): every hold moves
-  //   to it as a re-hold and is decided by decideHold against the reconnect's facts. A
-  //   reconnect after every deadline ("closing-late") arrives once the holds are decided
-  //   against the old socket's facts: it takes the key if no copy was filed, and is otherwise
-  //   held against the filed copy, which answers, and re-keyed. A reconnect between two
-  //   deadlines ("closing-between") settles only the earlier hold, by the old socket's facts:
-  //   if that copy is still there and is filed, it has the key and the reconnect is re-keyed;
-  //   otherwise the reconnect takes the key, and the later copy is re-keyed, however long
-  //   delivering the earlier decision stalls.
-  // - The latest same-session newcomer socket represents the newcomer: the newest still open.
-  //   An early or overdue retry gets copy 0's decision, by copy 0's original deadline; the
-  //   stale socket is told nothing, unless the decision reached it before the retry arrived,
-  //   and then the retry inherits it. A delayed older upgrade that leaves is told nothing, and
-  //   the first socket gets the decision.
-  // - Holds are decided by decideHold in deadline order, and a copy is filed only over the
-  //   holds' incumbent: once one copy has the key, a later "file" is a re-key.
-  // After every step, every registered hold has a live timer. At the end no hold is left; if
-  // any participant's socket is still open, exactly one is, and it holds the key; and no
-  // newcomer session was sent relay-status after one of its sockets was sent relay-rekey.
-  test(`randomised callback orders always match the hold model (seed ${RANDOM_SEED}, ${RANDOM_ITERATIONS} runs)`, async () => {
-    for (let run = 0; run < RANDOM_ITERATIONS; run++) {
-      const seed = RANDOM_SEED + run;
-      const random = seeded(seed);
-      const between = (low: number, high: number) => low + random() * (high - low);
-      // Hold timers that could otherwise run before this (due before it, or up to 1 ms after
-      // it and early) run no earlier than it ("closing-between").
-      let timersNotBefore = 0;
-      const loop = handDriven((due) =>
-        due < timersNotBefore + 1
-          ? timersNotBefore - due + random() * 400
-          : random() < 0.2
-            ? -random()
-            : random() * 400
-      );
-      const bridge = new Bridge();
-      try {
-        const incumbent = new FakeSocket();
-        handConnect(bridge, incumbent, "s1");
-        const plugin = PLUGINS[Math.floor(random() * PLUGINS.length)];
-        const midway = plugin === "closing-between";
-        const twoCopies = midway || random() < 0.5;
-        const retryRoll = random();
-        // An overdue retry is modelled with the plain incumbent only.
-        const retried: Retry = midway
-          ? "none"
-          : retryRoll < 0.4
-            ? "none"
-            : retryRoll < 0.55
-              ? "early"
-              : retryRoll < 0.85 && plugin === "plain"
-                ? "overdue"
-                : "out-of-order";
-        const arrivals = [between(10_001, 10_100)];
-        if (twoCopies) arrivals.push(between(arrivals[0] + 1, arrivals[0] + 100));
-        const copies = arrivals.map(() => new FakeSocket());
-        const deadlines: number[] = [];
-        arrivals.forEach((at, k) =>
-          loop.at(at, () => {
-            deadlines[k] = loop.now() + REKEY_HOLD_MS;
-            handConnect(bridge, copies[k], `c${k}`);
-          })
-        );
-        const firstDeadline = arrivals[0] + REKEY_HOLD_MS;
-        const lastDeadline = arrivals.at(-1)! + REKEY_HOLD_MS;
-        let from = arrivals.at(-1)!;
-        // Copy 0's panel retrying: same session, another socket.
-        const retry = new FakeSocket();
-        const older = new FakeSocket();
-        const representatives =
-          retried === "early" || retried === "overdue" ? [retry, ...copies.slice(1)] : copies;
-        let retryStep = Infinity;
-        if (retried === "early" || retried === "overdue") {
-          const retryAt =
-            retried === "early"
-              ? between(arrivals[0] + 1, firstDeadline - 500)
-              : between(firstDeadline, firstDeadline + 300);
-          // An early retry comes before anything can be decided; an overdue one may not.
-          if (retried === "early") from = Math.max(from, retryAt);
-          loop.at(retryAt, () => {
-            retryStep = loop.step();
-            handConnect(bridge, retry, "c0");
-          });
-          // The stale socket's close, still on its way when the retry arrives.
-          loop.at(between(retryAt, retryAt + 400), () => copies[0].finish());
-        } else if (retried === "out-of-order") {
-          const olderAt = between(arrivals[0] + 1, firstDeadline - 600);
-          const goneAt = between(olderAt + 1, olderAt + 300);
-          from = Math.max(from, goneAt);
-          loop.at(olderAt, () => handConnect(bridge, older, "c0"));
-          loop.at(goneAt, () => {
-            older.close();
-            older.finish();
-          });
-        }
-        const newcomers = [...copies, retry, older];
-        const session = (ws: FakeSocket) => (copies[1] === ws ? "c1" : "c0");
-        const log: Array<{ ws: FakeSocket; type: string }> = [];
-        const sendStall = random() < 0.3 ? between(0, 300) : 0;
-        for (const ws of newcomers) {
-          // A filed copy is a live plugin: it answers a later newcomer's probe.
-          ws.answersPings = true;
-          ws.log = log;
-          ws.onSend = (type) => {
-            if (type === "relay-rekey" || type === "relay-status") {
-              loop.advance(loop.now() + sendStall);
-            }
-          };
-        }
-
-        const reconnect = new FakeSocket();
-        let reconnectAt: number | undefined;
-        if (plugin === "rehold") {
-          reconnectAt = between(from + 1, firstDeadline - 1);
-        } else if (plugin === "closing-early") {
-          reconnectAt = between(from + 2, firstDeadline - 1);
-          loop.at(between(from + 1, reconnectAt), () => incumbent.close());
-        } else if (plugin === "closing-late") {
-          reconnectAt = between(lastDeadline + 1, lastDeadline + 600);
-        } else if (midway) {
-          reconnectAt = between(firstDeadline, lastDeadline);
-          timersNotBefore = reconnectAt;
-        }
-        // "closing-between": the earlier copy has sometimes gone before the reconnect.
-        const firstGone = midway && random() < 0.5;
-        if (firstGone) {
-          loop.at(between(from + 1, firstDeadline - 1), () => {
-            copies[0].close();
-            copies[0].finish();
-          });
-        }
-        if (reconnectAt !== undefined) {
-          const at = reconnectAt;
-          loop.at(at, () => handConnect(bridge, reconnect, "s1"));
-          // The old socket's own close callback, whenever it comes after the reconnect.
-          loop.at(between(at, at + 400), () => incumbent.finish());
-        }
-        // The socket whose facts decide the holds: the one the copies are held against when
-        // they are decided.
-        const target = plugin === "rehold" || plugin === "closing-early" ? reconnect : incumbent;
-        if (target === reconnect) from = reconnectAt!;
-        const late = plugin === "closing-late";
-        // The old socket's own events all come before its reconnect, when it has one.
-        const before = late || midway ? reconnectAt! : undefined;
-        const leaveAt = late
-          ? between(from + 1, before!)
-          : random() < 0.3
-            ? undefined
-            : between(from + 1, before ?? lastDeadline + 400);
-        const byMessage = random() < 0.4;
-        const stall = between(0, 100);
-        // A quarter of answers come within a stall before a deadline, where a late stamp counts.
-        const aimed = [firstDeadline, lastDeadline][Math.floor(random() * 2)];
-        const answerBy = before === undefined ? lastDeadline + 400 : (leaveAt ?? before);
-        const aimedBefore = Math.min(aimed, answerBy);
-        const canAim = aimed - stall > from + 1 && aimedBefore > aimed - stall;
-        const answerAt =
-          random() < 0.3
-            ? undefined
-            : random() < 0.25 && canAim
-              ? between(aimed - stall, aimedBefore)
-              : between(from + 1, answerBy);
-        let answeredAt: number | undefined;
-        const answer = () => {
-          answeredAt ??= loop.now();
-          if (!byMessage) return void target.emit("pong", Buffer.alloc(0));
-          // The response parser stalls on this message; the answer is its arrival.
-          const now = loop.now();
-          target.emit("message", {
-            toString() {
-              loop.advance(now + stall);
-              return "{}";
-            },
-          });
-        };
-        // ws calls the socket's own close() when the peer's close frame arrives.
-        const leave = () => target.close();
-        const oneRead = answerAt !== undefined && leaveAt !== undefined && random() < 0.3;
-        if (oneRead) {
-          // One read carries both frames; a busy callback spreads them over the gap.
-          const [first, second] = answerAt! < leaveAt! ? [answer, leave] : [leave, answer];
-          loop.at(Math.min(answerAt!, leaveAt!), () => {
-            first();
-            loop.advance(Math.max(answerAt!, leaveAt!));
-            second();
-          });
-        } else {
-          if (answerAt !== undefined) loop.at(answerAt, answer);
-          if (leaveAt !== undefined) loop.at(leaveAt, leave);
-        }
-        // The old socket's close callback: a drop, so a flush of the key.
-        let finished: { step: number; at: number } | undefined;
-        if (leaveAt !== undefined && before === undefined) {
-          loop.at(between(leaveAt, leaveAt + 400), () => {
-            finished = { step: loop.step(), at: loop.now() };
-            target.finish();
-          });
-        }
-        const name = (ws: unknown) =>
-          ws === undefined
-            ? "nobody"
-            : ws === incumbent
-              ? "incumbent"
-              : ws === reconnect
-                ? "reconnect"
-                : ws === retry
-                  ? "c0-retry"
-                  : ws === older
-                    ? "c0-older"
-                    : `c${copies.indexOf(ws as FakeSocket)}`;
-        const scenario = {
-          seed,
-          plugin,
-          twoCopies,
-          retried,
-          firstGone,
-          sendStall,
-          answerAt,
-          byMessage,
-          leaveAt,
-          reconnectAt,
-          oneRead,
-        };
-        await loop.run(() => {
-          const held = [...(bridge as any).held];
-          expect({
-            ...scenario,
-            at: loop.now(),
-            withoutTimer: held.filter((hold) => !loop.isLive(hold.timer)).length,
-          }).toEqual({ ...scenario, at: loop.now(), withoutTimer: 0 });
-        });
-
-        const verdict = (decision: "rekey" | "file") =>
-          decision === "file" ? "relay-status" : "relay-rekey";
-        const decide = (k: number) =>
-          decideHold({
-            deadline: deadlines[k],
-            firstHold: target === incumbent,
-            answeredAt,
-            leftOpenAt: leftOpenAt(target as unknown as WebSocket),
-          });
-        let filed: FakeSocket | undefined;
-        let expected: Array<string | undefined>;
-        let expectedHolder: FakeSocket | undefined;
-        let reconnectOutcome: string | undefined;
-        if (midway) {
-          // Only the earlier hold is settled when the reconnect comes; the later one moves to it.
-          const first = decide(0);
-          if (!firstGone && first === "file") filed = copies[0];
-          expected = [firstGone ? undefined : verdict(first), "relay-rekey"];
-          expectedHolder = filed ?? reconnect;
-          reconnectOutcome = filed ? "relay-rekey" : "relay-status";
-        } else {
-          expected = representatives.map((copy, k) => {
-            if (decide(k) === "file" && !filed) {
-              filed = copy;
-              return "relay-status";
-            }
-            return "relay-rekey";
-          });
-          expectedHolder = filed ?? (late ? reconnect : leaveAt !== undefined ? undefined : target);
-          reconnectOutcome =
-            reconnectAt === undefined ? undefined : late && filed ? "relay-rekey" : "relay-status";
-        }
-        // An overdue retry's stale socket hears copy 0's decision only if a flush of the key
-        // settled that hold before the retry arrived: a hold timer or the old socket's drop,
-        // at a moment when the hold's outcome was fixed (due, or the old socket had left).
-        const left = leftOpenAt(incumbent as unknown as WebSocket);
-        const settledBeforeRetry = [...loop.timersRan, ...(finished ? [finished] : [])].some(
-          ({ step, at }) =>
-            step < retryStep && (at >= deadlines[0] || (left !== undefined && left <= at))
-        );
-        const staleHeard = retried === "overdue" && settledBeforeRetry ? expected[0] : undefined;
-        const holder = (bridge as any).connections.get("k")?.ws;
-        const participants = [incumbent, ...newcomers, reconnect].filter(
-          (ws) =>
-            (ws !== reconnect || reconnectAt !== undefined) &&
-            (ws !== retry || representatives[0] === retry) &&
-            (ws !== older || retried === "out-of-order")
-        );
-        const open = participants.filter((ws) => ws.readyState === WebSocket.OPEN);
-        // No newcomer session is sent relay-status after relay-rekey.
-        const rekeyedFirst = (["c0", "c1"] as const).filter((own) => {
-          const sent = log.filter((entry) => session(entry.ws) === own).map((e) => e.type);
-          const rekeyAt = sent.indexOf("relay-rekey");
-          return rekeyAt >= 0 && sent.indexOf("relay-status", rekeyAt) >= 0;
-        });
-        expect({
-          ...scenario,
-          outcomes: representatives.map((copy) => copy.outcome),
-          stale:
-            retried === "early" || retried === "overdue"
-              ? copies[0].outcome
-              : retried === "out-of-order"
-                ? older.outcome
-                : undefined,
-          reconnect: reconnect.outcome,
-          holder: name(holder),
-          held: (bridge as any).held.size,
-          oneOpenHolder: open.length === 0 || (open.length === 1 && open[0] === holder),
-          statusAfterRekey: rekeyedFirst,
-        }).toEqual({
-          ...scenario,
-          outcomes: expected,
-          stale: staleHeard,
-          reconnect: reconnectOutcome,
-          holder: name(expectedHolder),
-          held: 0,
-          oneOpenHolder: true,
-          statusAfterRekey: [],
-        });
-      } finally {
-        bridge.close();
-        loop.restore();
-      }
-    }
-  }, 120_000);
+  // Node's ws leaves a closing socket CLOSING until the peer answers; it has left all the same,
+  // so a relaunch takes the key, and the old socket's late 'close' must not drop the new one.
+  test("an old socket still closing does not hold the key, and its close drops nothing", async () => {
+    await connectWith("fileKey=dup&fileName=A&session=s1&durable=1");
+    const bridge = leader.getBridge() as any; // internals, reached past TypeScript
+    const old = bridge.connections.get("dup").ws as WebSocket;
+    Object.defineProperty(old, "readyState", {
+      configurable: true,
+      get: () => WebSocket.CLOSING,
+    });
+    const fresh = dial("fileName=A&session=s2");
+    await open(fresh.socket);
+    while (fresh.types.length === 0) await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(fresh.types).toEqual(["relay-status"]);
+    old.emit("close", 1000, Buffer.alloc(0));
+    expect(listed()).toEqual(["s2"]);
+  });
 });

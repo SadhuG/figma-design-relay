@@ -115,10 +115,10 @@ daily friction.
   says the install may be incomplete.
 - When screenshots fall back to files, a tiled screenshot's preview names its tile and layer
   ("Tile 1 of 5 of 1:9 …") instead of calling it the first image.
-- A relaunched file keeps its key when the copy it replaces closes within two seconds, even
-  after answering the relay's check; a copy still open after that keeps the key and its
-  requests, and the newcomer takes a window key. Closing the relay also closes a plugin still
-  waiting on that check. The "relaunch the plugin" advice is added only when the plugin itself
+- A second copy or window of an open file takes a window key as soon as it connects, and the
+  original keeps its key and its requests, even when the original closes straight afterwards. A
+  relaunched file keeps its key. The panel numbers its connection attempts, so an old attempt that arrives late
+  never replaces the current connection. The "relaunch the plugin" advice is added only when the plugin itself
   refuses the request type (the plugin now marks that refusal), never to a script's own error,
   and reaches calls made through a follower, even behind an older leader. `/rpc/pinned`
   refuses `list_files`.
@@ -128,10 +128,7 @@ daily friction.
   another open file. A 0.12 plugin behind this relay gets a connection token from the leader,
   so `search_design_system`, screenshot batches and Code Connect writes reach its file again.
   Base64 images are measured as the decoder reads them (line breaks and padding are not data),
-  wrapped or not, and one with a non-ASCII character is refused. The panel shows Live once the relay has filed the plugin, not on connect,
-  and a relay that is holding a second copy says so (`relay-pending`), so that copy never
-  reads Live before it is re-keyed. An original that reconnects late in the 2 s hold no longer
-  stretches it: the copy is still re-keyed at 2 s and never takes the original's key.
+  wrapped or not, and one with a non-ASCII character is refused. The panel shows Live once the relay has filed the plugin, not on connect.
 - `run_script` refused in the wrong editor names `run_script`, and with `fontsOptional` a script
   that fails keeps the fonts that did not load in its error.
 - `check_layout` keeps the first overlaps in layer order when it caps findings; measures a

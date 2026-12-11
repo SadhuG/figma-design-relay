@@ -150,59 +150,20 @@ Adding a tool? Use the `add-mcp-tool` skill — it is a checklist across both pa
   `/rpc` replies. A reply with no code is from an older plugin or leader, and its refusal text
   counts only for a type in `TYPES_OLDER_PLUGINS_LACK`; add a new request type there when an
   older plugin cannot know it.
-- **A duplicate-key newcomer is held for `REKEY_HOLD_MS` (2 s) from its arrival**, unlisted:
-  it takes the key at once if the incumbent leaves OPEN in that time, and is re-keyed if the
-  incumbent was still alive at the end. **Facts, recorded synchronously in event handlers on
-  the monotonic clock (`performance.now()`), never in timers or promise continuations:** when
-  the incumbent first left OPEN (`leftOpenAt`, stamped by `watchLeavingOpen`) and when it
-  first answered the hold's ping (`answeredAt`, a pong or any message: the frame's arrival,
-  stamped by `watchHeard`, which is installed before the parser and heartbeat handler, so a
-  parsing stall cannot make an on-time answer late). **One pure decision, `decideHold`:** "file" if the incumbent left OPEN by the
-  deadline, or, on a first hold, had not answered by it; otherwise "rekey". `holdDecisionAt`
-  is that decision once it can no longer change (due, or the incumbent already left).
-  **One exit, `flushHolds(key)`:** a hold ends nowhere else (`close()` only cancels). It runs
-  on every event that can change the key's owner (`handleConnection`, `dropConnection` for
-  every close, error and heartbeat drop) and on each hold's own deadline timer as the
-  fallback. `handleConnection` first takes the arrival time (`cutoff`) and the key's holder,
-  before settling anything. A newcomer's retry (same key, same session as a held newcomer)
-  joins its hold first (`joinHold`); a session whose hold already ended in a re-key is
-  re-keyed again (`rekeyedSessions`, bounded by `MAX_REKEYED_SESSIONS`), never filed. Then
-  only holds with deadline ≤ the cutoff are settled, by `decideHold`; the cutoff stays fixed
-  however long settling takes (a stalled send). Then a verified reconnect of the captured
-  holder's session takes the key, unless a copy was filed in that settlement, even if
-  settling dropped the old socket (it may be CLOSING), and the remaining holds move to it;
-  only then does the full flush run. A hold keeps every same-session socket as a candidate:
-  without a client attempt number the relay cannot order a panel's attempts (a delayed older
-  upgrade can arrive last), so it keeps every live attempt. The newest candidate still OPEN
-  represents the newcomer at settlement (`representative`); the others are closed silently.
-  Every registered hold has a live timer, set only by `armHoldTimer`, which re-arms it for
-  the time left (at least 1 ms) when it fires early. The flush decides every decidable hold
-  on the key while all are still registered, then
-  ends them and applies the decisions in deadline order (`applyHold`), under a per-key
-  `flushing` guard so the filings and drops it causes never start another flush; then it
-  looks again. `applyHold`: "file" drops the incumbent if it still holds the key, then files
-  the newcomer, but a key already given to someone else (an earlier copy) is never taken, so
-  that newcomer is re-keyed. A socket that takes the key over from a hold's incumbent (its
-  plugin reconnecting) gets the hold moved to it as a re-hold (`moveHoldsTo`, same deadline,
-  no answer needed) before the old socket is closed; not an older plugin's session-less socket
-  or the newcomer's own session. The incumbent is stamped at registration: Node's ws 8.19.0
-  calls the socket's own `close()` when a peer's close frame arrives (`receiverOnConclude`,
-  lib/websocket.js lines 1166-1167), so wrapping `close()` and `terminate()` stamps both
-  sides; Bun's server socket goes from OPEN straight to CLOSED with 'close', which the
-  'close'/'error' fallback stamps. Re-check that line on a ws upgrade. The TCP fallback (a
-  FIN/RST without a close frame) stamps only when Node delivers 'close'/'error', which
-  event-loop work can stretch: a stamp delayed past the deadline can only re-key a
-  legitimate relaunch, conservatively, and never give a copy the durable key. `Bridge.close()` ends
-  every hold first (timer and answer listeners go at once), so the closes that follow never
-  file a newcomer. A hold leaves `held` only in the flush, never on the newcomer's close.
-  The newcomer is sent `relay-pending` when each hold starts or moves, so its panel shows
-  Live only on `relay-status`. A replacing connection is filed before the old socket is
-  closed, which must find the holds already moved to it. Accepted limit: two newcomers with
-  different sessions but the same stored identity cannot be told apart, so deadline order
-  decides which is filed. The hand-driven tests ("hold decisions, driven by hand" in
-  `bridge.test.ts`) check callback orders against the hold model stated in the seeded,
-  randomised run (5000 runs), including that every hold always has a live timer and that no
-  newcomer session is sent relay-status after relay-rekey.
+- **Who gets a key is decided once, on arrival** (`connectionDecision`). A newcomer whose key
+  another session holds on an open socket is a second copy or window: it is sent `relay-rekey`
+  at once and closed, never listed, and takes a `-w…` key. A key with no open socket goes to the
+  newcomer, a relaunch: Figma closes a file's old plugin run before it starts the new one, and a
+  closing socket is no longer open. **Never make the newcomer wait to see whether the holder
+  leaves.** An earlier build of 0.13.0 held it for 2 s; that handed a copy the original's key when the
+  original closed inside the wait, and in every logged live relaunch the old socket had
+  already closed before the new one connected. An old
+  socket that died without a close keeps the key until the heartbeat drops it, and a relaunch
+  meanwhile is re-keyed, which is safe. A panel numbers its connection attempts (`attempt`,
+  going up within a run), so an older attempt that arrives after a newer one is closed
+  (`obsolete`) instead of replacing it. Accepted limit, the same as for a copy opened later: a
+  copy with the original's exact name that connects while the original is not connected takes
+  the original's key, since no public plugin API can tell them apart.
 - **A plugin's `relay-…` key arrives as `relayKey`; its `fileKey` is a session key**
   (`unsaved-…`) meant for 0.12 leaders, which route by `fileKey` alone and cannot keep two
   copies with one stored key apart. The bridge files the plugin under `relayKey`. A follower

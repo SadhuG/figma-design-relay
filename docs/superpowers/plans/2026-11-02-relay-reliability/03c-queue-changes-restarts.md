@@ -142,14 +142,13 @@ From the [spec](../../specs/2026-11-02-relay-reliability-requirements.md):
 
 - Consumes: `PluginJobs.running()` (3b); `JobStore.fail`, `JobStore.settle` (3a).
 - Produces: the WebSocket frame `{ type: "relay-hello", running: Array<{ requestId: string; type: string; startedAt: number }> }`.
-- From 2b: a newcomer whose key is already live is held for up to `REKEY_PROBE_MS` (2 s) while the
-  bridge probes the old socket, and it has no message listener during that time. Frames sent on
-  open, such as `relay-hello`, must be buffered by the bridge until the probe settles, or the
-  panel must send `relay-hello` again once the connection is accepted.
+- From 2b: a newcomer is accepted or re-keyed the moment it connects (the 2 s wait was removed in
+  review), so an accepted socket has its message listener before any frame arrives, and a re-keyed
+  one is closed and sends `relay-hello` again on its new connection.
 
 - [ ] **Step 1: Write the failing tests:**
   - `closing the socket marks its running jobs lost within one tick`.
-  - `a relay-hello sent during the rekey probe is not lost`.
+  - `a re-keyed panel's relay-hello on its new connection is not lost`.
   - `relay-hello re-attaches a lost job and its late answer settles it`.
   - `a flushed late response settles a lost job`.
   - `hello for an unknown id is ignored`.

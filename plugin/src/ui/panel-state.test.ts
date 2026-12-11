@@ -186,8 +186,8 @@ describe("buildLabel", () => {
     expect(buildLabel("quick-wins", "1996")).toBe("dev:quick-wins:1996"));
 });
 
-// A leader can accept a socket and hold it unlisted (a duplicate key's newcomer, up to 2 s):
-// the panel is Live once the leader has filed it, which its first relay-status frame says.
+// A leader can accept a socket only to re-key it (a second copy of an open file): the panel is
+// Live once the leader has filed it, which its first relay-status frame says.
 describe("isRelayLive", () => {
   test("an open socket is not Live until the leader's first relay-status", () => {
     expect(isRelayLive({ open: true, statusSeen: false, openForMs: 0 })).toBe(false);
@@ -195,28 +195,8 @@ describe("isRelayLive", () => {
     expect(isRelayLive({ open: true, statusSeen: true, openForMs: 10 })).toBe(true);
   });
 
-  test("a leader that never sends relay-status counts as Live once the hold could be over", () => {
+  test("a leader that never sends relay-status counts as Live after the fallback", () => {
     expect(isRelayLive({ open: true, statusSeen: false, openForMs: LIVE_FALLBACK_MS })).toBe(true);
-    expect(LIVE_FALLBACK_MS).toBeGreaterThan(2000);
-  });
-
-  // A current leader says when it holds the socket, and a hold can outlast the fallback (the
-  // incumbent reconnecting mid-hold starts a second one): then only relay-status makes it Live.
-  test("after relay-pending, only relay-status makes the panel Live", () => {
-    const held = { open: true, pendingSeen: true, openForMs: 10_000 };
-    expect(isRelayLive({ ...held, statusSeen: false })).toBe(false);
-    expect(isRelayLive({ ...held, statusSeen: true })).toBe(true);
-  });
-
-  test("with no pending frame (an older leader), the fallback still applies", () => {
-    expect(
-      isRelayLive({
-        open: true,
-        pendingSeen: false,
-        statusSeen: false,
-        openForMs: LIVE_FALLBACK_MS,
-      })
-    ).toBe(true);
   });
 
   test("a closed socket is never Live", () => {
@@ -238,6 +218,14 @@ describe("relaySocketUrl", () => {
     );
     expect(dup.searchParams.get("keyReason")).toBe("duplicate");
     expect(new URL(relaySocketUrl("ws://x/ws", base)).searchParams.has("session")).toBe(false);
+  });
+
+  // The relay refuses a run's older attempt that reaches it after a newer one.
+  test("carries the connection attempt's number", () => {
+    const base = { fileKey: "k", fileName: "F", pluginVersion: "", build: "stable" };
+    const url = new URL(relaySocketUrl("ws://x/ws", { ...base, session: "s1", attempt: 7 }));
+    expect(url.searchParams.get("attempt")).toBe("7");
+    expect(new URL(relaySocketUrl("ws://x/ws", base)).searchParams.has("attempt")).toBe(false);
   });
 
   // A 0.12 leader routes by fileKey alone and cannot tell two copies holding one stored key

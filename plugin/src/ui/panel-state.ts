@@ -40,6 +40,11 @@ export interface SocketIdentity {
   build: string;
   /** One id per plugin run: tells a reconnect from a second copy of the file. */
   session?: string;
+  /**
+   * This connection attempt's number, going up within the run: the relay refuses an older
+   * attempt that reaches it after the one that replaced it.
+   */
+  attempt?: number;
   /** False when the key lasts only this plugin run. */
   durable?: boolean;
   /** Why a non-durable key lasts only this session. */
@@ -86,6 +91,7 @@ export function relaySocketUrl(base: string, identity: SocketIdentity): string {
   });
   if (relayKey) query.set("relayKey", relayKey);
   if (identity.session) query.set("session", identity.session);
+  if (identity.attempt !== undefined) query.set("attempt", String(identity.attempt));
   if (identity.durable !== undefined) query.set("durable", identity.durable ? "1" : "0");
   if (identity.durable === false && identity.keyReason) {
     query.set("keyReason", identity.keyReason);
@@ -257,30 +263,21 @@ export const CONNECT_TIMEOUT_MS = 5000;
 
 /**
  * How long an open socket waits for the leader's first `relay-status` before it counts as Live
- * anyway: past the 2 s a leader may hold a duplicate key's newcomer, for leaders before 0.11
- * that never send the frame.
+ * anyway, for leaders before 0.11 that never send the frame.
  */
 export const LIVE_FALLBACK_MS = 3000;
 
 /**
- * Whether the panel shows Live. A leader can accept a socket and still hold it unlisted (a
- * duplicate key's newcomer, up to 2 s), so an open socket is Live only once the leader's first
- * `relay-status` frame says it has filed it. A leader from 0.13.0 on sends `relay-pending` when
- * it holds a socket (and again on a re-hold, which keeps the original deadline). That frame
- * keeps the panel waiting for the leader's decision, `relay-status` or `relay-rekey`, rather
- * than a timer of its own, so after it only `relay-status` counts. With neither frame (a
- * leader before 0.11), the socket counts as Live after `LIVE_FALLBACK_MS`.
+ * Whether the panel shows Live. A leader can accept a socket only to re-key it (a second copy of
+ * an open file), so an open socket is Live once the leader's first `relay-status` frame says it
+ * has filed it. Without one (a leader before 0.11) it counts as Live after `LIVE_FALLBACK_MS`.
  */
 export function isRelayLive(socket: {
   open: boolean;
   statusSeen: boolean;
   openForMs: number;
-  /** The leader said it is holding this socket (`relay-pending`). */
-  pendingSeen?: boolean;
 }): boolean {
-  if (!socket.open) return false;
-  if (socket.statusSeen) return true;
-  return !socket.pendingSeen && socket.openForMs >= LIVE_FALLBACK_MS;
+  return socket.open && (socket.statusSeen || socket.openForMs >= LIVE_FALLBACK_MS);
 }
 
 /** Selection sent: shown once the working state ends, for this long. */
