@@ -26,6 +26,15 @@ describe("agent rules on connect", () => {
     }
   });
 
+  test("instructions say a same-name copy can take a key, so ask the user", () => {
+    // list_files lists connected plugins, not every open file.
+    expect(RELAY_INSTRUCTIONS).toContain("whose relay plugin is connected");
+    expect(RELAY_INSTRUCTIONS).toContain("can take that file's key");
+    expect(RELAY_INSTRUCTIONS).toContain(
+      "ask the user which file is open and that no copy of it is"
+    );
+  });
+
   test("run_script description carries the four speed rules", () => {
     expect(RUN_SCRIPT_DESCRIPTION).toMatch(/still runs? in Figma/);
     expect(RUN_SCRIPT_DESCRIPTION).toMatch(/load .*fonts? once/i);

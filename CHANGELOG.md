@@ -49,8 +49,8 @@ daily friction.
 - `process_image` called through the relay's `/rpc` is refused with a pointer to MCP stdio: it
   runs in the MCP server process and never reaches Figma.
 - A file keeps one key across plugin relaunches, Figma restarts and reconnects: the relay stores
-  an id in the document, with the file's name beside it. A duplicated file gets a new key, even
-  when the original is closed; a second window of the same file takes a session key and writes
+  an id in the document, with the file's name beside it. A duplicated file whose name differs from the stored one gets a
+  new key, even when the original is closed; a second window of the same file takes a session key and writes
   nothing. Because the name is how a copy is told apart, **renaming a file gives it a new key
   once**, at the next plugin launch. One case cannot be caught, because Figma gives plugins no
   file id that survives a copy: a copy that carries the original's id and exactly its name takes

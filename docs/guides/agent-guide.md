@@ -13,13 +13,13 @@ Every tip carries a mark:
 
 ## Start of every session
 
-- **Call `list_files` first.** It shows each open file, its editor type (design, FigJam, Slides)
+- **Call `list_files` first.** It lists each file whose relay plugin is connected, its editor type (design, FigJam, Slides)
   and the relay's version and each file's plugin version, with a warning when they differ.
   _fixed in v0.12.0_
 - **File keys last across restarts, with limits.** The plugin saves a `relay-…` id inside the
   document, so the key survives a plugin or Figma restart, and a key copied from a figma.com link
-  does not match it. A view-only file, or a second window or duplicate of a file that is already
-  open, gets a session-only key (the open file's key plus `-w…`); `list_files` marks it and says
+  does not match it. A view-only file, or a second window or duplicate of a file whose key another
+  connected plugin already holds, gets a session-only key (the open file's key plus `-w…`); `list_files` marks it and says
   which. The second window never writes the document, and a key that is session-only stops
   working when its plugin closes. The plugin also stores the file's name beside the id: Figma
   copies that data into a duplicate, so a file whose name no longer matches the stored one is

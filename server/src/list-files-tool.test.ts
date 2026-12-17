@@ -28,7 +28,9 @@ test("list_files' description states the same-name copy limit and says to ask th
   expect(description).toContain("open with its plugin not running");
   expect(description).toContain("no file id that survives a copy");
   // A same-name copy passes any check by name or node, so the user is the one who can confirm.
-  expect(description).toContain("ask the user which file is open");
+  expect(description).toContain("ask the user which file is open and that no copy of it is");
+  // A duplicate gets a new key only when its name differs from the stored one.
+  expect(description).toContain("a duplicate whose name differs from the original's");
   expect(description).not.toContain("read a node you expect");
   // A fresh listing can already show the copy, so the advice is not only for old keys.
   expect(description).toContain("even for a key list_files just returned");
