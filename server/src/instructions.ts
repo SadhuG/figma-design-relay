@@ -2,7 +2,7 @@
 export const RELAY_INSTRUCTIONS = `Figma Design Relay rules. Follow them to avoid the usual failures.
 
 START
-- Call list_files first. It lists the files whose relay plugin is connected, with their editor type (design, FigJam, Slides). File keys last across restarts, except those list_files marks session-only; call it again if a key stops working. A copy with exactly a file's name can take that file's key, and no check can tell them apart: when editing the wrong file would matter, ask the user which file is open and that no copy of it is.
+- Call list_files first. It lists the files whose relay plugin is connected, with their editor type (design, FigJam, Slides). File keys last across restarts, except those list_files marks session-only; call it again if a key stops working. A copy of a file that keeps the name stored with its id can take that file's key, and no check can tell them apart: when editing the wrong file would matter, ask the user which file is open and that no copy of it is.
 
 TOOLS
 - Prefer a dedicated tool (create_frame, set_auto_layout, set_text_content, ...) over run_script. Use run_script only when no tool does the job.

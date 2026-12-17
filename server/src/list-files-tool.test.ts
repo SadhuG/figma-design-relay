@@ -23,7 +23,9 @@ test("list_files' description states the same-name copy limit and says to ask th
     { listConnectedFiles: () => [] } as any,
     0
   );
-  expect(description).toContain("a copy with exactly the original's name can take");
+  expect(description).toContain(
+    "a copy whose name is still the one stored with the copied id can take"
+  );
   // Not only a renamed copy, and not only while the original is closed.
   expect(description).toContain("open with its plugin not running");
   expect(description).toContain("no file id that survives a copy");

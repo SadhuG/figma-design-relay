@@ -18,17 +18,14 @@ Every tip carries a mark:
   _fixed in v0.12.0_
 - **File keys last across restarts, with limits.** The plugin saves a `relay-…` id inside the
   document, so the key survives a plugin or Figma restart, and a key copied from a figma.com link
-  does not match it. A view-only file, or a second window or duplicate of a file whose key another
-  connected plugin already holds, gets a session-only key (the open file's key plus `-w…`); `list_files` marks it and says
-  which. The second window never writes the document, and a key that is session-only stops
+  does not match it. A file that cannot store an id (view-only, with no id already stored under its name) gets a session-only `relay-…` key. A second window or duplicate of a file whose key another connected plugin already holds gets a session-only window key (that key plus `-w…`). `list_files` marks both and says which. The second window never writes the document, and a key that is session-only stops
   working when its plugin closes. The plugin also stores the file's name beside the id: Figma
   copies that data into a duplicate, so a file whose name no longer matches the stored one is
   treated as a possible copy and gets a new key, even when the original is closed. The trade-off:
   **renaming a file gives it a new key once**, at the next plugin launch, and a key saved before
   the rename stops reaching it (a copy that still has the old name can take that key). **One case cannot be caught:** Figma gives plugins no file id that
-  survives a copy (`figma.fileKey` is only for private plugins), so a copy that
-  carries the original's id and exactly its name takes the original's key if it connects while no
-  open file holds that key (say, the original is closed, or open with its plugin not running), unless the relay remembers giving that
+  survives a copy (`figma.fileKey` is only for private plugins), so a copy whose name is still the one stored with the copied id can take that key if it connects while no
+  connected plugin holds that key (say, the original is closed, or open with its plugin not running), unless the relay remembers giving that
   run of the plugin its own key. No check can tell such a copy from its original: a duplicate
   keeps the original's name, node ids and stored data, and plugins get no file id to compare, so
   matching the name in `list_files` or finding a node you expect proves nothing. So when editing the

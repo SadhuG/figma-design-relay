@@ -50,18 +50,14 @@ daily friction.
   runs in the MCP server process and never reaches Figma.
 - A file keeps one key across plugin relaunches, Figma restarts and reconnects: the relay stores
   an id in the document, with the file's name beside it. A duplicated file whose name differs from the stored one gets a
-  new key, even when the original is closed; a second window of the same file takes a session key and writes
-  nothing. Because the name is how a copy is told apart, **renaming a file gives it a new key
+  new key, even when the original is closed; a second window of the same file, while the first window's plugin holds the key, takes a session key and writes nothing. Because the name is how a copy is told apart, **renaming a file gives it a new key
   once**, at the next plugin launch. One case cannot be caught, because Figma gives plugins no
-  file id that survives a copy: a copy that carries the original's id and exactly its name takes
-  the original's key if it connects while no open file holds that key (say, the original is
+  file id that survives a copy: a copy whose name is still the one stored with the copied id can take that key if it connects while no connected plugin holds that key (say, the original is
   closed, or open with its plugin not running), unless the relay remembers giving that run of the plugin its own key. No check can
   tell such a copy apart, since it keeps the original's name, node ids and stored data, and a
   check by a separate call does not hold the key until the edit. So when editing the wrong file
-  would matter, ask the user to confirm which file is open, and that no copy of it is, before
-  editing by a file key, even one `list_files` just returned. An unknown `relay-…` key is refused with the connected files
-  listed. Apart from that copy, a file that disconnected is never answered by another
-  document: its own key works again when it relaunches, and while it is closed a call by its key is refused with the
+  would matter, ask the user to confirm which file is open, and that no copy of it is, before an edit, by a file key (even one `list_files` just returned) or without one, since an edit with no `fileKey` goes to the only connected plugin. An unknown `relay-…` key is refused with the connected files
+  listed. Apart from that copy, a file with a durable key that disconnected is never answered by another document: its own key works again when it relaunches, and while it is closed a call by its key is refused with the
   connected files listed, reads included. A `-w…` session key and the key it extends never stand
   in for each other, since the suffix may mark a copy rather than a second window. 0.12.0's
   read-only reroute to a likely relaunch now applies only to the other keys (`unsaved-…`, a
