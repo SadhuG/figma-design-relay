@@ -399,9 +399,10 @@ export default function App() {
       // A tracked job's answer is kept before it is sent, until the relay says it settled the
       // job: a socket that died but still reads open swallows it, and the next one resends it.
       undelivered.current.keep(msg.requestId, frame, Date.now());
-      // Sent only on the socket that brought the request. Once that socket is gone, a tracked
-      // answer waits in `undelivered` for the next hello; any other answer is dropped, since a
-      // restarted older leader can reuse its request id for a new call.
+      // An untracked answer goes only on the socket that brought its request, else it is dropped,
+      // since a restarted older leader can reuse its request id for a new call. A tracked one
+      // goes on the socket open now (the relay may have re-attached its job there), and also
+      // waits in `undelivered` until the relay says it settled it.
       const route = answers.current.route(msg, socketRef.current ?? undefined);
       if (route.to === "socket" && route.socket.readyState === WebSocket.OPEN) {
         route.socket.send(frame);

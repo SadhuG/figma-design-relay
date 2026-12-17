@@ -373,10 +373,21 @@ describe("AnswerRouter", () => {
     });
   });
 
-  test("a tracked answer whose socket is gone goes to the replay buffer", () => {
+  test("a tracked answer whose socket is gone goes on the current socket, else to the replay buffer", () => {
     const router = new AnswerRouter<typeof s1>();
+    // The relay re-attached the job on socket 2 after a reconnect: its answer must reach it now,
+    // not wait for another reconnect. A tracked id is the relay's own and never reused.
     const seq = router.noteRequest({ requestId: "req-9", type: "run_script", startBy: 9e12 }, s1);
-    expect(router.route({ requestId: "req-9", panelSeq: seq }, s2)).toEqual({ to: "keep" });
+    expect(router.route({ requestId: "req-9", panelSeq: seq }, s2)).toEqual({
+      to: "socket",
+      socket: s2,
+      tracked: true,
+    });
+    // With no socket open, it waits in the replay buffer.
+    const gone = router.noteRequest({ requestId: "req-11", type: "run_script", startBy: 9e12 }, s1);
+    expect(router.route({ requestId: "req-11", panelSeq: gone }, undefined)).toEqual({
+      to: "keep",
+    });
     // On its own socket, a tracked answer is sent and kept until the relay settles it.
     const again = router.noteRequest({ requestId: "req-10", type: "run_script", startBy: 1 }, s2);
     expect(router.route({ requestId: "req-10", panelSeq: again }, s2)).toEqual({

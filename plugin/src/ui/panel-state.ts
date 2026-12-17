@@ -497,8 +497,10 @@ const OPEN_REQUEST_LIMIT = 1000;
  * Ties each request to the socket it arrived on, by a panel-local sequence number the plugin
  * echoes on its answer (`panelSeq`). The wire `requestId` alone can't: a 0.13 leader restarted
  * within the same second can mint the same id again, and must not get the old call's answer.
- * An answer goes back only on its request's socket; if that socket is gone, a tracked answer
- * (the relay sent `startBy`) goes to the replay buffer and any other answer is dropped.
+ * An untracked answer goes back only on its request's socket, else it is dropped. A tracked
+ * answer (the relay sent `startBy`) goes on whatever socket is open now: the relay may have
+ * re-attached the job there, and its ids are its own (never reused), so it can't pass for a new
+ * call's. With no socket open it waits in the replay buffer for the next hello.
  */
 export class AnswerRouter<S> {
   private seq = 0;
@@ -521,7 +523,7 @@ export class AnswerRouter<S> {
     const request = typeof seq === "number" ? this.open.get(seq) : undefined;
     if (!request) return { to: "drop" };
     this.open.delete(seq as number);
-    if (current !== undefined && request.socket === current) {
+    if (current !== undefined && (request.socket === current || request.tracked)) {
       return { to: "socket", socket: current, tracked: request.tracked };
     }
     return request.tracked ? { to: "keep" } : { to: "drop" };

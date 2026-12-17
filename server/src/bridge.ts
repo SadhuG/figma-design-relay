@@ -160,6 +160,12 @@ export function connectionDecision(
  */
 export const MAX_REKEYED_RUNS = 1024;
 
+/**
+ * The read whose routing rules a job lookup by file follows (get_job, by requestKey or listing):
+ * a record is only read, so a stale key or a file's name is forgiven as for any read.
+ */
+const JOB_LOOKUP_AS = "get_node";
+
 /** How long a lost job's pending entry stays findable: the panel's buffer holds answers as long. */
 export const LOST_PENDING_RETENTION_MS = 300_000;
 
@@ -1365,6 +1371,10 @@ export class Bridge {
       );
     }
 
+    // The job's own plugin session: a run that took its key since (a relaunch, or an older
+    // plugin replacing a socket still closing) must never receive this cancel.
+    const session =
+      this.pending.get(jobId)?.session ?? this.lostPending.get(jobId)?.pending.session;
     this.cancelsSent.add(jobId);
     let reply: BridgeResponse;
     try {
@@ -1375,8 +1385,8 @@ export class Bridge {
         record.fileKey,
         undefined,
         { kind: "local" },
-        // Only the job's own file: no forgiving lookup may send the cancel to another file.
-        { exact: true, timeoutMs: CANCEL_TIMEOUT_MS }
+        // Only the job's own file and run: no forgiving lookup, no other plugin session.
+        { exact: true, timeoutMs: CANCEL_TIMEOUT_MS, ...(session === undefined ? {} : { session }) }
       );
     } catch (err) {
       const now = this.jobs.get(jobId);
@@ -1448,9 +1458,12 @@ export class Bridge {
     if (!fileKey || this.connections.has(fileKey) || this.jobs.list(fileKey).length > 0) {
       return { key: fileKey };
     }
-    const { file, notice, error } = matchFile(this.listConnectedFiles(), fileKey);
-    if (error) throw new Error(error);
-    return file ? { key: file.fileKey, notice } : { key: fileKey };
+    // Nothing open to resolve it to: the key is looked up as given (and finds no record).
+    if (this.connections.size === 0) return { key: fileKey };
+    // A job record is read like any other read: a disconnected durable key answers only to
+    // itself, and a stale key or a name is forgiven by the same rules, with the same notice.
+    const { entry, notice } = this.resolveConnection(JOB_LOOKUP_AS, fileKey);
+    return { key: entry.fileKey, notice };
   }
 
   /** Send a local request without params or an agent label, using the normal activity tracking. */
@@ -1483,7 +1496,9 @@ export class Bridge {
       const paramsHash = requestKey === undefined ? "" : canonicalParamsHash(params, nodeIds);
       // A retry naming the exact file key finds its job even while that file is disconnected (a
       // lost job's retry usually is): the answer comes from the record, so no socket is needed.
-      if (requestKey !== undefined && fileKey !== undefined) {
+      // Not for a call pinned to a plugin session: the pin is checked against the connection
+      // first (below), so a copy that took the key never gets the original's answer.
+      if (requestKey !== undefined && fileKey !== undefined && options.session === undefined) {
         const known = this.keyedAnswer(jobTool, fileKey, requestKey, paramsHash);
         if (known) {
           this.activity.start(logged, origin, {
@@ -1765,7 +1780,7 @@ ${notice}`);
                 : ceilingReason(job?.ranFrom ?? startedAt, lastProgressAt)
           );
           // Best effort: stop a script that is still going. Nobody waits on the answer. Only the
-          // job's own file is asked: no forgiving lookup may send the cancel to another file.
+          // job's own file and plugin session are asked: never another file or a later run.
           this.sendWithParams(
             "cancel_job",
             undefined,
@@ -1773,7 +1788,11 @@ ${notice}`);
             entry.fileKey,
             undefined,
             { kind: "local" },
-            { exact: true, timeoutMs: CANCEL_TIMEOUT_MS }
+            {
+              exact: true,
+              timeoutMs: CANCEL_TIMEOUT_MS,
+              ...(entry.session === undefined ? {} : { session: entry.session }),
+            }
           ).catch(() => {});
           // Never reached the wait limit (cannot happen with these constants): still answer.
           if (!answered) reject(new Error(timeoutMessage(requestType, requestId)));

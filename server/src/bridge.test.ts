@@ -4065,6 +4065,53 @@ describe("requestKey", () => {
     await expect(run("1", undefined)).rejects.toThrow("disconnected");
   });
 
+  // A follower's fan-out pins each request to the plugin session it listed: a retry answered
+  // from the record must pass that pin too, and carry the session the pin is checked against.
+  test("a pinned keyed retry checks the pin before answering from the record", async () => {
+    const target = await connectWith("fileKey=pin&session=s1&durable=1");
+    const send = (session: string) =>
+      leader
+        .getBridge()
+        .sendWithParams(
+          "search_design_system",
+          undefined,
+          { query: "q", requestKey: "k" },
+          "pin",
+          undefined,
+          { kind: "local" },
+          { exact: true, session }
+        );
+    const first = nextFrame(target);
+    const p1 = send("s1");
+    const request = await first;
+    target.send(
+      JSON.stringify({ type: "search_design_system", requestId: request.requestId, data: [] })
+    );
+    await p1;
+    const dup = await send("s1");
+    expect(dup.error).toBeUndefined();
+    expect(dup.session).toBe("s1");
+    expect((dup.data as { duplicate?: boolean }).duplicate).toBe(true);
+    await expect(send("s2")).rejects.toThrow("another plugin session");
+  });
+
+  // get_job by requestKey resolves a key by the rules a read follows: a disconnected durable
+  // key answers only to itself, never to the one file still open.
+  test("get_job by requestKey never answers a departed durable key from another file", async () => {
+    const b = await connectWith("fileKey=k-b&fileName=B&session=sb&durable=1");
+    const first = nextFrame(b);
+    const p1 = run("1", "k", "k-b");
+    const request = await first;
+    b.send(JSON.stringify({ type: "run_script", requestId: request.requestId, data: "b" }));
+    await p1;
+    const a = await connectWith("fileKey=k-a&fileName=A&session=sa&durable=1");
+    a.close();
+    while (leader.getBridge().listConnectedFiles().length > 1) await settleLater();
+    const found = await leader.getBridge().handleLocal("get_job", { requestKey: "k" }, "k-a");
+    expect(JSON.stringify(found)).not.toContain(request.requestId);
+    expect(found.error ?? "").toContain("disconnected");
+  });
+
   test("a keyed retry to a disconnected file finds its lost job", async () => {
     const target = await connect("target");
     const first = nextFrame(target);
@@ -4312,8 +4359,9 @@ describe("lost and re-attached jobs", () => {
     expect((bridge as any).pending.has(id)).toBe(true);
   }, 10_000);
 
-  test("a duplicate probing a run that reconnects meanwhile never ends that run's jobs", async () => {
-    // Run s1's first socket never answers pings, and its job is pending on it.
+  test("a run re-keyed by a second window, then reconnecting on its own session, keeps its jobs", async () => {
+    // Run s1's first socket never answers pings, and its job is pending on it. A second window
+    // (s2) takes the key at once and is re-keyed; s1 then reconnects with the same session.
     const original = await connectSilent("fileKey=dup&fileName=A&session=s1&durable=1");
     const bridge = leader.getBridge();
     bridge.sendWithParams("run_script", undefined, { code: "1" }, "dup").catch(() => {});
@@ -4733,6 +4781,29 @@ describe("lost and re-attached jobs", () => {
     expect(bridge.jobs.get(id)!.state).toBe("lost");
     expect(bridge.jobs.get(id)!.reason).toBe(RELAUNCHED_REASON);
   });
+
+  // A job belongs to its plugin session: while its socket is still closing, a replacement under
+  // the same key (here an older plugin with no session) must never receive its cancel.
+  test("a cancel never reaches another plugin session that took the job's key", async () => {
+    // The old socket never completes a close, so its job stays pending on it.
+    await connectSilent("fileKey=target&session=s1&durable=1");
+    const bridge = leader.getBridge();
+    bridge.sendWithParams("run_script", undefined, { code: "1" }, "target").catch(() => {});
+    await until(() => (bridge as any).pending.size > 0);
+    const id = [...(bridge as any).pending.keys()][0] as string;
+    // Closing, but its close event has not arrived: replacing it must not close it again.
+    const oldWs = (bridge as any).connections.get("target").ws;
+    Object.defineProperty(oldWs, "readyState", { get: () => WebSocket.CLOSING });
+    oldWs.close = () => {};
+    const replacement = await connectWith("fileKey=target&durable=1");
+    const frames: Array<{ type?: string }> = [];
+    replacement.on("message", (d) => frames.push(JSON.parse(d.toString())));
+    await settled();
+    expect((bridge as any).pending.has(id)).toBe(true);
+    await bridge.handleLocal("cancel_job", { jobId: id }, "target");
+    await settled();
+    expect(frames.some((frame) => frame.type === "cancel_job")).toBe(false);
+  }, 15_000);
 
   test("a reconnect of the same run keeps its pending job", async () => {
     await connectSilent("fileKey=target&session=s1&durable=1");
