@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
+  AnswerRouter,
   relayProgressFrame,
   jobLine,
   jobShort,
@@ -269,6 +270,49 @@ describe("relayHelloFrame", () => {
 
   test("an empty list is still a hello", () => {
     expect(JSON.parse(relayHelloFrame([]))).toEqual({ type: "relay-hello", running: [] });
+  });
+});
+
+describe("AnswerRouter", () => {
+  const s1 = { name: "socket 1" };
+  const s2 = { name: "socket 2" };
+
+  test("an answer goes back only on the socket its request arrived on", () => {
+    const router = new AnswerRouter<typeof s1>();
+    // A 0.13 leader sends req-1 on socket 1; the socket drops; its restarted successor reuses
+    // req-1 within the same second, on socket 2.
+    const first = router.noteRequest({ requestId: "req-1", type: "create_frame" }, s1);
+    const second = router.noteRequest({ requestId: "req-1", type: "create_frame" }, s2);
+    expect(first).not.toBe(second);
+    // The first call's answer arrives late, with socket 2 current: never sent there.
+    expect(router.route({ requestId: "req-1", panelSeq: first }, s2)).toEqual({ to: "drop" });
+    expect(router.route({ requestId: "req-1", panelSeq: second }, s2)).toEqual({
+      to: "socket",
+      socket: s2,
+      tracked: false,
+    });
+  });
+
+  test("a tracked answer whose socket is gone goes to the replay buffer", () => {
+    const router = new AnswerRouter<typeof s1>();
+    const seq = router.noteRequest({ requestId: "req-9", type: "run_script", startBy: 9e12 }, s1);
+    expect(router.route({ requestId: "req-9", panelSeq: seq }, s2)).toEqual({ to: "keep" });
+    // On its own socket, a tracked answer is sent and kept until the relay settles it.
+    const again = router.noteRequest({ requestId: "req-10", type: "run_script", startBy: 1 }, s2);
+    expect(router.route({ requestId: "req-10", panelSeq: again }, s2)).toEqual({
+      to: "socket",
+      socket: s2,
+      tracked: true,
+    });
+  });
+
+  test("an answer it knows nothing of is dropped, and each seq routes once", () => {
+    const router = new AnswerRouter<typeof s1>();
+    expect(router.route({ requestId: "x", panelSeq: 99 }, s1)).toEqual({ to: "drop" });
+    expect(router.route({ requestId: "x" }, s1)).toEqual({ to: "drop" });
+    const seq = router.noteRequest({ requestId: "y", type: "get_node" }, s1);
+    expect(router.route({ requestId: "y", panelSeq: seq }, s1).to).toBe("socket");
+    expect(router.route({ requestId: "y", panelSeq: seq }, s1)).toEqual({ to: "drop" });
   });
 });
 

@@ -431,6 +431,48 @@ export function relayHelloFrame(running: readonly RunningJob[]): string {
 const UNDELIVERED_LIMIT = 20;
 const UNDELIVERED_MS = 300_000;
 
+/** Where an answer from the plugin goes; see AnswerRouter. */
+export type AnswerRoute<S> =
+  { to: "socket"; socket: S; tracked: boolean } | { to: "keep" } | { to: "drop" };
+
+/** Requests awaiting an answer, at most; the oldest is forgotten past it. */
+const OPEN_REQUEST_LIMIT = 1000;
+
+/**
+ * Ties each request to the socket it arrived on, by a panel-local sequence number the plugin
+ * echoes on its answer (`panelSeq`). The wire `requestId` alone can't: a 0.13 leader restarted
+ * within the same second can mint the same id again, and must not get the old call's answer.
+ * An answer goes back only on its request's socket; if that socket is gone, a tracked answer
+ * (the relay sent `startBy`) goes to the replay buffer and any other answer is dropped.
+ */
+export class AnswerRouter<S> {
+  private seq = 0;
+  private readonly open = new Map<number, { socket: S; tracked: boolean }>();
+
+  /** A request arrived on `socket`: returns the `panelSeq` to send to the plugin with it. */
+  noteRequest(request: { startBy?: unknown }, socket: S): number {
+    this.seq += 1;
+    const tracked = typeof request.startBy === "number" && Number.isFinite(request.startBy);
+    this.open.set(this.seq, { socket, tracked });
+    if (this.open.size > OPEN_REQUEST_LIMIT) {
+      this.open.delete(this.open.keys().next().value as number);
+    }
+    return this.seq;
+  }
+
+  /** Where the plugin's answer goes, with `current` the panel's socket now. Each seq routes once. */
+  route(answer: { panelSeq?: unknown }, current: S | undefined): AnswerRoute<S> {
+    const seq = answer.panelSeq;
+    const request = typeof seq === "number" ? this.open.get(seq) : undefined;
+    if (!request) return { to: "drop" };
+    this.open.delete(seq as number);
+    if (current !== undefined && request.socket === current) {
+      return { to: "socket", socket: current, tracked: request.tracked };
+    }
+    return request.tracked ? { to: "keep" } : { to: "drop" };
+  }
+}
+
 /**
  * Responses that finished while the socket was down: up to 20, for 5 minutes. The panel sends
  * them after its hello on the next connection, so a job's late answer still settles it.

@@ -186,6 +186,8 @@ type ServerRequest = {
   panelReceivedAt?: number;
   /** A tracked job's latest start (epoch ms, the relay's 60-minute cap). */
   startBy?: number;
+  /** The panel's tag for this request; echoed on the answer so it reaches the right socket. */
+  panelSeq?: number;
 };
 
 type PluginResponse = {
@@ -3044,12 +3046,16 @@ figma.ui.onmessage = async (message) => {
     // Posted after the finish and before the response, so the panel's list never names a job
     // whose answer it already holds.
     if (token) sendStatus();
+    // The panel's own tag for the request: it sends the answer only on the socket that brought
+    // the request (a reused requestId from a restarted leader must not get it).
+    const seq = request.panelSeq === undefined ? {} : { panelSeq: request.panelSeq };
     try {
-      figma.ui.postMessage(response);
+      figma.ui.postMessage({ ...response, ...seq });
     } catch (err) {
       figma.ui.postMessage({
         type: response.type,
         requestId: response.requestId,
+        ...seq,
         error: err instanceof Error ? err.message : String(err),
       });
     }

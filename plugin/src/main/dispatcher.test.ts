@@ -540,6 +540,21 @@ test("a script whose fonts load past the deadline never runs its body", async ()
   }
 });
 
+test("every answer echoes the panel's panelSeq, errors included", async () => {
+  box("4:6");
+  messages.length = 0;
+  await api.ui.onmessage({
+    type: "server-request",
+    payload: { type: "get_node", requestId: "seq-ok", nodeIds: ["4:6"], panelSeq: 41 },
+  });
+  await api.ui.onmessage({
+    type: "server-request",
+    payload: { type: "no_such_tool", requestId: "seq-err", panelSeq: 42 },
+  });
+  expect(messages.find((m) => m.requestId === "seq-ok" && m.type === "get_node").panelSeq).toBe(41);
+  expect(messages.find((m) => m.requestId === "seq-err").panelSeq).toBe(42);
+});
+
 test("an edit with its deadline in reach runs", async () => {
   const node = box("4:8");
   messages.length = 0;
