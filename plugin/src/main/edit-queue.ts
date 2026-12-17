@@ -153,7 +153,20 @@ export class EditQueue {
     task: () => Promise<T>,
     options: RunOptions = {}
   ): Promise<T> {
-    if (!isEditingRequest(type)) return Promise.resolve().then(task);
+    if (!isEditingRequest(type)) {
+      // Reads skip the queue. A tracked one (a search over every page) is a job, though: past its
+      // start deadline the relay has given up on it, so it never begins.
+      const readDeadline =
+        options.tracked === true &&
+        typeof options.deadlineAt === "number" &&
+        Number.isFinite(options.deadlineAt)
+          ? startDeadline(options.deadlineAt)
+          : undefined;
+      if (readDeadline !== undefined && this.timers.now() >= readDeadline) {
+        return Promise.reject(new Error(ARRIVED_LATE_MESSAGE));
+      }
+      return Promise.resolve().then(task);
+    }
     return new Promise<T>((resolve, reject) => {
       const start = (): void => {
         const running: Running = { requestId, type, tracked: options.tracked === true };

@@ -274,6 +274,34 @@ describe("EditQueue", () => {
       expect(await queue.run("next", "create_frame", async () => "next")).toBe("next");
     });
 
+    // Reads skip the queue, but a tracked read (a search over every page) is a job too: past
+    // its start deadline it must not begin.
+    test("a tracked read past its start deadline never starts; a read that is on time runs at once", async () => {
+      const fake = fakeTimers();
+      const queue = new EditQueue(() => {}, fake.timers);
+      fake.advance(500_000);
+      let ran = false;
+      const late = await queue
+        .run("req-search", "search_design_system", async () => void (ran = true), {
+          tracked: true,
+          deadlineAt: 500_000 + QUEUE_GIVE_UP_MARGIN_MS - 1,
+        })
+        .catch((e: Error) => e.message);
+      expect(late).toContain("Not run: it reached Figma after the relay had stopped waiting");
+      expect(ran).toBe(false);
+      // On time, a tracked read runs at once, even behind a running edit.
+      const g = gate();
+      const job = queue.run("req-job", "run_script", () => g.promise, { tracked: true });
+      expect(
+        await queue.run("req-search-2", "search_design_system", async () => "found", {
+          tracked: true,
+          deadlineAt: 3_600_000,
+        })
+      ).toBe("found");
+      g.open();
+      await job;
+    });
+
     test("an absolute deadline counts from when the relay sent the call, not from queue admission", async () => {
       const fake = fakeTimers();
       const queue = new EditQueue(() => {}, fake.timers);
