@@ -890,8 +890,9 @@ const handleRequest = async (request: ServerRequest): Promise<PluginResponse> =>
           throw new Error("No nodes to export. Select nodes or provide nodeIds.");
         }
 
-        // One at a time: every export travels in one socket message, so a running total of the
-        // bytes (not each node's own size) decides when to refuse.
+        // One at a time: every export travels in one socket message, so each export is checked
+        // on its own first, then a running total of the bytes and of the reply decides when to
+        // refuse.
         const countBytes = createTotalGuard(targetNodes.length);
         const countFullBytes = createTotalGuard(
           targetNodes.length,
@@ -935,6 +936,7 @@ const handleRequest = async (request: ServerRequest): Promise<PluginResponse> =>
                   fit,
                   budget: DEFAULT_BUDGET,
                   subject: `"${node.name}" (${node.id})`,
+                  hasChildren: hasChildLayers(node),
                   exportAt: (exportScale) =>
                     node.exportAsync({
                       format,

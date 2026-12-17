@@ -1486,6 +1486,29 @@ test("fit tiles refuses when the exports of several nodes together are too large
   );
 });
 
+test("fit tiles advises a child frame only when the layer has one", async () => {
+  const tall = (id: string, children?: unknown[]) => ({
+    ...exportingFrame(id, 1440, 9000, []),
+    ...(children ? { children } : {}),
+    exportAsync: async () => {
+      const bytes = new Uint8Array(61_000_000);
+      bytes.set(pngBytes(1440, 9000).subarray(0, 33));
+      return bytes;
+    },
+  });
+  nodes.set("30:14", tall("30:14"));
+  nodes.set("30:15", tall("30:15", [plainNode("30:15-child")]));
+  stub("base64Encode", () => "AQID");
+  const leaf = await dispatch("get_screenshot", ["30:14"], { scale: 2, fit: "tiles" });
+  expect(leaf.error).toBe(
+    '"30:14" (30:14) exports to 61 MB, too large to send. Pass a smaller scale.'
+  );
+  const parent = await dispatch("get_screenshot", ["30:15"], { scale: 2, fit: "tiles" });
+  expect(parent.error).toBe(
+    '"30:15" (30:15) exports to 61 MB, too large to send. Screenshot a child frame, or pass a smaller scale.'
+  );
+});
+
 // An over-limit message would drop the socket and every request on it, so full-size exports
 // (save_screenshots, raw, SVG, PDF) are counted too, before they are encoded.
 test("full-size exports too large for one message are refused before encoding", async () => {

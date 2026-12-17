@@ -109,7 +109,7 @@ test("a current leader serves the pinned route and enforces the session", async 
   closers.push(() => socket.terminate());
   await new Promise<void>((resolve, reject) => {
     socket.once("open", resolve);
-    socket.once("error", reject);
+    socket.on("error", reject);
   });
   socket.on("message", (raw) => {
     const request = JSON.parse(raw.toString());
@@ -175,7 +175,7 @@ test("a /rpc error reply carries the plugin's error code", async () => {
   closers.push(() => socket.terminate());
   await new Promise<void>((resolve, reject) => {
     socket.once("open", resolve);
-    socket.once("error", reject);
+    socket.on("error", reject);
   });
   socket.on("message", (raw) => {
     const request = JSON.parse(raw.toString());
@@ -207,7 +207,7 @@ test("exactForKey never loosens a pinned request or a key that is not reserved",
   });
   await new Promise<void>((resolve, reject) => {
     plugin.once("open", () => resolve());
-    plugin.once("error", reject);
+    plugin.on("error", reject);
   });
   await until(() => leader.getBridge().listConnectedFiles().length > 0, "the plugin to be listed");
   const call = async (route: string, body: Record<string, unknown>) =>

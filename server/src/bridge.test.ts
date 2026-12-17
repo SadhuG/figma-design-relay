@@ -40,7 +40,7 @@ async function connect(fileKey: string): Promise<WebSocket> {
   sockets.push(socket);
   await new Promise<void>((resolve, reject) => {
     socket.once("open", resolve);
-    socket.once("error", reject);
+    socket.on("error", reject);
   });
   return socket;
 }
@@ -167,7 +167,7 @@ test("a transport rejection carries the chosen file's plugin session", async () 
   sockets.push(socket);
   await new Promise<void>((resolve, reject) => {
     socket.once("open", resolve);
-    socket.once("error", reject);
+    socket.on("error", reject);
   });
   socket.once("message", () => setTimeout(() => socket.close(), 0));
   const closed = new Promise<void>((resolve) => socket.once("close", () => resolve()));
@@ -423,7 +423,7 @@ describe("the calling agent's name", () => {
       sockets.push(socket);
       await new Promise<void>((resolve, reject) => {
         socket.once("open", resolve);
-        socket.once("error", reject);
+        socket.on("error", reject);
       });
       const received = nextRequest(socket);
       node.setAgentName("codex-mcp-client");
@@ -447,7 +447,7 @@ describe("relay-status", () => {
     socket.on("message", (data) => received.push(JSON.parse(data.toString())));
     await new Promise<void>((resolve, reject) => {
       socket.once("open", resolve);
-      socket.once("error", reject);
+      socket.on("error", reject);
     });
     return { socket, received };
   }
@@ -574,7 +574,7 @@ describe("forgiving file lookup", () => {
     sockets.push(socket);
     await new Promise<void>((resolve, reject) => {
       socket.once("open", resolve);
-      socket.once("error", reject);
+      socket.on("error", reject);
     });
     return socket;
   }
@@ -1172,7 +1172,7 @@ describe("forgiving file lookup", () => {
       });
       await new Promise<void>((resolve, reject) => {
         socket.once("open", resolve);
-        socket.once("error", reject);
+        socket.on("error", reject);
       });
       return { socket, seen };
     }
@@ -1977,7 +1977,7 @@ test("query params land in listConnectedFiles()", async () => {
   sockets.push(socket);
   await new Promise<void>((resolve, reject) => {
     socket.once("open", resolve);
-    socket.once("error", reject);
+    socket.on("error", reject);
   });
   expect(leader.getBridge().listConnectedFiles()).toEqual([
     {
@@ -2012,7 +2012,7 @@ test("drops untrusted version params that are too long or carry odd characters",
   sockets.push(socket);
   await new Promise<void>((resolve, reject) => {
     socket.once("open", resolve);
-    socket.once("error", reject);
+    socket.on("error", reject);
   });
   const [file] = leader.getBridge().listConnectedFiles();
   expect(file.pluginVersion).toBeUndefined();
@@ -2053,7 +2053,7 @@ async function connectWith(
   track.push(socket);
   await new Promise<void>((resolve, reject) => {
     socket.once("open", resolve);
-    socket.once("error", reject);
+    socket.on("error", reject);
   });
   return socket;
 }
@@ -2198,10 +2198,11 @@ async function connectSilent(
 }
 
 describe("a key already in use", () => {
+  // The error listener stays for the socket's life, so a later error is never left uncaught.
   const open = (socket: WebSocket) =>
     new Promise<void>((resolve, reject) => {
       socket.once("open", resolve);
-      socket.once("error", reject);
+      socket.on("error", reject);
     });
 
   /** What one test here works with: its own leader, and helpers that stop once it has ended. */
@@ -2254,6 +2255,8 @@ describe("a key already in use", () => {
             `ws://127.0.0.1:${own.address()!.port}/ws?fileKey=dup&durable=1&relayStatus=1&${query}`
           );
           opened.push(socket);
+          // Tests here watch the close; an error before it is expected, never thrown.
+          socket.on("error", () => {});
           const types: string[] = [];
           socket.on("message", (data) => types.push(JSON.parse(data.toString()).type));
           const closed = new Promise<void>((resolve) => socket.once("close", () => resolve()));

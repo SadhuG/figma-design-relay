@@ -525,4 +525,26 @@ describe("exportFitted", () => {
       '"Page" (1:2) exports to 60 MB, too large to send. Screenshot a child frame, or pass a smaller scale.'
     );
   });
+
+  test("a tall export over the byte cap with no child layers is told only to pass a smaller scale", async () => {
+    const promise = exportFitted({
+      ...base,
+      width: 1440,
+      height: 9000,
+      requested: 2,
+      format: "PNG",
+      fit: "tiles",
+      subject: '"Poster" (1:3)',
+      hasChildren: false,
+      exportAt: async () => {
+        const bytes = pngHeader(2000, 12500);
+        const big = new Uint8Array(MAX_TILED_EXPORT_BYTES + 1);
+        big.set(bytes);
+        return big;
+      },
+    });
+    await expect(promise).rejects.toThrow(
+      /^"Poster" \(1:3\) exports to 60 MB, too large to send\. Pass a smaller scale\.$/
+    );
+  });
 });

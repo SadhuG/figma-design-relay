@@ -135,7 +135,8 @@ daily friction.
 - Full-size exports (`save_screenshots`, `raw: true`, SVG, PDF) too large for one message are
   refused with the size, instead of dropping the plugin's connection. Two limits apply: 75 MB of
   exported bytes, and what the reply carries (the base64 and each export's details, such as the
-  layer's name) under the socket's 100 MiB. Each refusal reports the size it measured.
+  layer's name), kept 1 MB under the socket's 100 MiB limit. Each refusal reports the size it
+  measured.
 - SVG and PDF screenshots no longer wait for, or are refused by, a busy image helper.
 - Behind a 0.12 relay leader, the plugin connects under a session key, as 0.12 plugins did:
   the file's stored key is sent only to a leader that keeps two open copies apart. A follower

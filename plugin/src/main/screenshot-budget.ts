@@ -293,6 +293,8 @@ export async function exportFitted(options: {
   budget: ImageBudget;
   /** Names the node in refusals, as `"name" (id)`. */
   subject?: string;
+  /** Whether the node has child layers to screenshot instead; when false, refusals say only to pass a smaller scale. */
+  hasChildren?: boolean;
   exportAt: (scale: number) => Promise<Uint8Array>;
 }): Promise<FittedExport> {
   const { width, height, requested, format, budget, exportAt } = options;
@@ -304,7 +306,7 @@ export async function exportFitted(options: {
     const bytes = await exportAt(plan.scale);
     if (bytes.length > MAX_TILED_EXPORT_BYTES) {
       throw new Error(
-        `${subject} exports to ${Math.round(bytes.length / 1_000_000)} MB, too large to send. Screenshot a child frame, or pass a smaller scale.`
+        `${subject} exports to ${Math.round(bytes.length / 1_000_000)} MB, too large to send. ${options.hasChildren === false ? "Pass a smaller scale." : "Screenshot a child frame, or pass a smaller scale."}`
       );
     }
     const real = readPngSize(bytes) ?? {
