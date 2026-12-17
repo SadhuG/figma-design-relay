@@ -23,11 +23,16 @@ test("list_files' description states the same-name copy limit and says to ask th
     { listConnectedFiles: () => [] } as any,
     0
   );
-  expect(description).toContain("renamed to exactly the original's name");
+  expect(description).toContain("a copy with exactly the original's name can take");
+  // Not only a renamed copy, and not only while the original is closed.
+  expect(description).toContain("open with its plugin not running");
   expect(description).toContain("no file id that survives a copy");
   // A same-name copy passes any check by name or node, so the user is the one who can confirm.
   expect(description).toContain("ask the user which file is open");
   expect(description).not.toContain("read a node you expect");
+  // A fresh listing can already show the copy, so the advice is not only for old keys.
+  expect(description).toContain("even for a key list_files just returned");
+  expect(description).not.toContain("saved long ago");
 });
 
 test("list_files keeps the JSON array block and adds the version block", async () => {
