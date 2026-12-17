@@ -57,8 +57,8 @@ daily friction.
   the original's key if it connects while no open file holds that key (say, the original is
   closed), unless the relay remembers giving that run of the plugin its own key. So confirm the file (its name in
   `list_files` and a read) before editing by a key saved long ago. An unknown `relay-…` key is refused with the connected files
-  listed. A file that disconnected is never answered by another document: its own key works
-  again when it relaunches, and while it is closed a call by its key is refused with the
+  listed. Apart from that copy, a file that disconnected is never answered by another
+  document: its own key works again when it relaunches, and while it is closed a call by its key is refused with the
   connected files listed, reads included. A `-w…` session key and the key it extends never stand
   in for each other, since the suffix may mark a copy rather than a second window. 0.12.0's
   read-only reroute to a likely relaunch now applies only to the other keys (`unsaved-…`, a
@@ -118,20 +118,27 @@ daily friction.
   ("Tile 1 of 5 of 1:9 …") instead of calling it the first image.
 - A second copy or window of an open file takes a window key as soon as it connects, and the
   original keeps its key and its requests, even when it closes straight afterwards or the copy
-  has to connect again. A relaunched file keeps its key. The panel numbers its connection
+  has to connect again. The one gap: if the copy misses that message, the original closes, and
+  another relay takes over as leader before the copy reconnects, the new leader has no record
+  of it and the copy takes the key (see the same-name copy above). A relaunched file keeps its key. The panel numbers its connection
   attempts, so an old attempt that arrives late never replaces the current connection.
 - The "relaunch the plugin" advice is added only when the plugin itself refuses the request type
   (the plugin now marks that refusal), never to a script's own error, and reaches calls made
-  through a follower, even behind an older leader. `/rpc/pinned` refuses `list_files`.
+  through a follower, even behind an older leader. An older leader drops the plugin's mark,
+  so there the follower goes by the error's text, and a script that throws exactly
+  "Unknown request type: …" for a tool the plugin lacks gets the advice too. `/rpc/pinned`
+  refuses `list_files`.
 - A read by the old key of a view-only file reaches its relaunch through a follower too, as it
   already did on the leader.
 - Full-size exports (`save_screenshots`, `raw: true`, SVG, PDF) too large for one message are
-  refused with the size, instead of dropping the plugin's connection.
+  refused with the size, instead of dropping the plugin's connection. The size counted is what
+  the reply carries: the base64 and each export's details, such as the layer's name.
 - SVG and PDF screenshots no longer wait for, or are refused by, a busy image helper.
 - Behind a 0.12 relay leader, the plugin connects under a session key, as 0.12 plugins did:
   the file's stored key is sent only to a leader that keeps two open copies apart. A follower
-  sends a `relay-…` or window key exactly, so an older leader refuses it instead of reading
-  another open file. A 0.12 plugin behind this relay gets a connection token from the leader,
+  sends a `relay-…` or window key exactly, so a 0.12 leader refuses it instead of reading
+  another open file (a leader older than 0.12 ignores that, as it always forgave a stale key
+  for reads). A 0.12 plugin behind this relay gets a connection token from the leader,
   so `search_design_system`, screenshot batches and Code Connect writes reach its file again.
   Base64 images are measured as the decoder reads them (line breaks and padding are not data),
   wrapped or not, and one with a non-ASCII character is refused.
