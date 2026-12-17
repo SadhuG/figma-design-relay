@@ -2147,29 +2147,34 @@ async function connectSilent(
   const socket = net.connect(target.address()!.port, "127.0.0.1");
   // Registered for teardown at once, so a failed handshake still closes it.
   track.push(socket);
-  // The whole handshake shares one deadline, and a socket that errors or closes first fails it.
+  // Watched for the whole handshake, the bridge's listing included: an error or a close at any
+  // point fails it, and an error after it is swallowed, never thrown out of the test.
+  let failure: Error | undefined;
+  socket.on("error", (error) => {
+    failure ??= error;
+  });
+  socket.once("close", () => {
+    failure ??= new Error("The socket closed during the handshake.");
+  });
+  let connected = false;
+  let replied = false;
+  socket.once("connect", () => {
+    connected = true;
+  });
+  socket.once("data", () => {
+    replied = true;
+  });
+  // One deadline for every step.
   const giveUp = Date.now() + 2000;
-  const step = (event: "connect" | "data", what: string) =>
-    new Promise<void>((resolve, reject) => {
-      const timer = setTimeout(
-        () => done(new Error(`Timed out waiting for ${what}.`)),
-        Math.max(0, giveUp - Date.now())
-      );
-      const done = (error?: Error) => {
-        clearTimeout(timer);
-        socket.off(event, ok);
-        socket.off("error", done);
-        socket.off("close", closed);
-        if (error) reject(error);
-        else resolve();
-      };
-      const ok = () => done();
-      const closed = () => done(new Error(`The socket closed before ${what}.`));
-      socket.once(event, ok);
-      socket.once("error", done);
-      socket.once("close", closed);
-    });
-  await step("connect", "the connection");
+  const reach = async (done: () => boolean, what: string) => {
+    for (;;) {
+      if (failure) throw failure;
+      if (done()) return;
+      if (Date.now() > giveUp) throw new Error(`Timed out waiting for ${what}.`);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+  };
+  await reach(() => connected, "the connection");
   const request = [
     `GET /ws?${query} HTTP/1.1`,
     "Host: 127.0.0.1",
@@ -2181,12 +2186,12 @@ async function connectSilent(
     "",
   ].join("\r\n");
   socket.write(request);
-  await step("data", "the handshake reply");
+  await reach(() => replied, "the handshake reply");
   // The 101 can arrive a tick before the bridge lists the socket.
-  while (target.getBridge().listConnectedFiles().length === 0) {
-    if (Date.now() > giveUp) throw new Error("The bridge never listed the hand-rolled socket.");
-    await new Promise((resolve) => setTimeout(resolve, 5));
-  }
+  await reach(
+    () => target.getBridge().listConnectedFiles().length > 0,
+    "the bridge to list the hand-rolled socket"
+  );
   // Swallow later frames (the ping) without replying.
   socket.on("data", () => {});
   return socket;

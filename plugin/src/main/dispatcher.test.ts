@@ -1556,7 +1556,8 @@ test("a frame too large by itself is named by its id", async () => {
 });
 
 // The message is the base64 (a third larger) plus each entry's fields, so exports under the
-// byte cap can still make a reply the socket would refuse: one long-named node asked for twice.
+// byte cap can still make a reply past the guard's limit, 1 MB under the socket's: one
+// long-named node asked for twice.
 test("full-size exports are refused when their reply passes the guard's limit (1 MB under the socket's)", async () => {
   nodes.set("30:10", {
     ...exportingFrame("30:10", 1440, 9000, []),
