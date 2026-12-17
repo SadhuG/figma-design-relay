@@ -28,12 +28,12 @@ Every tip carries a mark:
   the rename stops working. **One case cannot be caught:** Figma gives plugins no file id that
   survives a copy (`figma.fileKey` is only for private plugins), so a copy that
   carries the original's id and exactly its name takes the original's key if it connects while no
-  open file holds that key (say, the original is closed), unless the relay remembers giving that
+  open file holds that key (say, the original is closed, or open with its plugin not running), unless the relay remembers giving that
   run of the plugin its own key. No check can tell such a copy from its original: a duplicate
   keeps the original's name, node ids and stored data, and plugins get no file id to compare, so
-  matching the name in `list_files` or finding a node you expect proves nothing. Before editing by
-  a key you saved a long time ago, when editing the wrong file would matter, ask the user to
-  confirm which file is open, and that no copy of it is. _still needed_ (a platform limit). The plugin's first save
+  matching the name in `list_files` or finding a node you expect proves nothing. So when editing the
+  wrong file would matter, ask the user to confirm which file is open, and that no copy of it is,
+  before editing by a file key, even one `list_files` just returned. _still needed_ (a platform limit). The plugin's first save
   of a file's id is its own undo step, so pressing Ctrl+Z right after the very first launch in a file erases it: the file gets a new key
   at the next launch, and the old key is then refused with the connected files listed. Nothing
   else is affected. Call `list_files` again whenever a key stops working. _fixed in this release_

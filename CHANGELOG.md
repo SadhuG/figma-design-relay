@@ -55,11 +55,11 @@ daily friction.
   once**, at the next plugin launch. One case cannot be caught, because Figma gives plugins no
   file id that survives a copy: a copy that carries the original's id and exactly its name takes
   the original's key if it connects while no open file holds that key (say, the original is
-  closed), unless the relay remembers giving that run of the plugin its own key. No check can
+  closed, or open with its plugin not running), unless the relay remembers giving that run of the plugin its own key. No check can
   tell such a copy apart, since it keeps the original's name, node ids and stored data, and a
   check by a separate call does not hold the key until the edit. So when editing the wrong file
   would matter, ask the user to confirm which file is open, and that no copy of it is, before
-  editing by a key saved long ago. An unknown `relay-…` key is refused with the connected files
+  editing by a file key, even one `list_files` just returned. An unknown `relay-…` key is refused with the connected files
   listed. Apart from that copy, a file that disconnected is never answered by another
   document: its own key works again when it relaunches, and while it is closed a call by its key is refused with the
   connected files listed, reads included. A `-w…` session key and the key it extends never stand
