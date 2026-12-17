@@ -123,6 +123,33 @@ describe("diffSnapshots", () => {
 });
 
 describe("ChangeTracker", () => {
+  // A manual switch starts the page's baseline; the guard's own switch to the same page must
+  // wait for it, or a layer the job makes there is taken into the baseline.
+  test("a second visit to a page waits for its first snapshot", async () => {
+    const file = makeFile({ p1: ["a"], p2: ["x"] });
+    let open!: () => void;
+    const gate = new Promise<void>((resolve) => (open = resolve));
+    const tracker = new ChangeTracker({
+      snapshot: async (page) => {
+        if (page.id === "p2") await gate;
+        return file.snapshot(page);
+      },
+    });
+    await tracker.begin(file.page("p1"));
+    void tracker.visit(file.page("p2"));
+    let second = false;
+    const again = tracker.visit(file.page("p2")).then(() => {
+      second = true;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(second).toBe(false);
+    open();
+    await again;
+    file.live.get("p2")!.add("y");
+    const record = await tracker.finish();
+    expect(record.created).toEqual(["y"]);
+  });
+
   test("diffs the start page across the job", async () => {
     const file = makeFile({ p1: ["a", "b"] });
     const tracker = new ChangeTracker({ snapshot: file.snapshot });

@@ -167,6 +167,8 @@ export class ChangeTracker {
   private readonly pages = new Map<string, SnapshotPage>();
   private readonly before = new Map<string, Set<string>>();
   private readonly skipped: SkippedPage[] = [];
+  /** Each page's first snapshot, taken or in progress. */
+  private readonly baselines = new Map<string, Promise<void>>();
   /** First snapshots still being taken: `finish` waits for them. */
   private readonly visiting = new Set<Promise<void>>();
   private readonly notes: string[] = [];
@@ -206,8 +208,19 @@ export class ChangeTracker {
     }
   }
 
-  private async add(page: SnapshotPage): Promise<void> {
-    if (this.pages.has(page.id)) return;
+  /**
+   * A page's first snapshot, once per page: a later visit gets the same promise, so the guard's
+   * switch to a page a manual switch already reached waits for its baseline rather than run on.
+   */
+  private add(page: SnapshotPage): Promise<void> {
+    const known = this.baselines.get(page.id);
+    if (known) return known;
+    const baseline = this.addFirst(page);
+    this.baselines.set(page.id, baseline);
+    return baseline;
+  }
+
+  private async addFirst(page: SnapshotPage): Promise<void> {
     this.pages.set(page.id, page);
     const ids = await this.take(page);
     if (ids === null || ids === "failed") {
