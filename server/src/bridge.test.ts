@@ -22,8 +22,6 @@ import { WebSocket } from "ws";
 import type { BridgeRequest } from "./types.js";
 
 let leader: Leader;
-/** Bumped after each test, so a wait still running from a test that has ended stops there. */
-let testRun = 0;
 let sockets: WebSocket[];
 const silent: net.Socket[] = [];
 beforeEach(async () => {
@@ -32,28 +30,10 @@ beforeEach(async () => {
   await leader.start();
 });
 afterEach(() => {
-  testRun++;
   sockets.forEach((socket) => socket.terminate());
   silent.splice(0).forEach((socket) => socket.destroy());
   leader.stop();
 });
-
-/**
- * Waits until `done()` holds, polling every 5 ms. Rejects after `ms` (well inside Bun's 5 s
- * test timeout) naming `what`, or as soon as the test has ended, so a wait never runs on into
- * the next test's fixture.
- */
-async function until(done: () => boolean, what: string, ms = 2000): Promise<void> {
-  const run = testRun;
-  const giveUp = Date.now() + ms;
-  for (;;) {
-    // Checked before `done()`, which may read shared fixtures the next test has replaced.
-    if (run !== testRun) throw new Error(`The test ended while waiting for ${what}.`);
-    if (done()) return;
-    if (Date.now() > giveUp) throw new Error(`Timed out waiting for ${what}.`);
-    await new Promise((resolve) => setTimeout(resolve, 5));
-  }
-}
 
 async function connect(fileKey: string): Promise<WebSocket> {
   const socket = new WebSocket(`ws://127.0.0.1:${leader.address()!.port}/ws?fileKey=${fileKey}`);
@@ -2064,9 +2044,13 @@ describe("connectionDecision", () => {
   });
 });
 
-async function connectWith(query: string): Promise<WebSocket> {
-  const socket = new WebSocket(`ws://127.0.0.1:${leader.address()!.port}/ws?${query}`);
-  sockets.push(socket);
+async function connectWith(
+  query: string,
+  target: Leader = leader,
+  track: WebSocket[] = sockets
+): Promise<WebSocket> {
+  const socket = new WebSocket(`ws://127.0.0.1:${target.address()!.port}/ws?${query}`);
+  track.push(socket);
   await new Promise<void>((resolve, reject) => {
     socket.once("open", resolve);
     socket.once("error", reject);
@@ -2155,10 +2139,14 @@ describe("duplicate file keys", () => {
 });
 
 /** A hand-rolled client that completes the handshake, then never answers a ping. */
-async function connectSilent(query: string): Promise<net.Socket> {
-  const socket = net.connect(leader.address()!.port, "127.0.0.1");
+async function connectSilent(
+  query: string,
+  target: Leader = leader,
+  track: net.Socket[] = silent
+): Promise<net.Socket> {
+  const socket = net.connect(target.address()!.port, "127.0.0.1");
   // Registered for teardown at once, so a failed handshake still closes it.
-  silent.push(socket);
+  track.push(socket);
   await new Promise<void>((resolve, reject) => {
     socket.once("connect", resolve);
     socket.once("error", reject);
@@ -2177,7 +2165,7 @@ async function connectSilent(query: string): Promise<net.Socket> {
   await new Promise<void>((resolve) => socket.once("data", () => resolve()));
   // The 101 can arrive a tick before the bridge lists the socket.
   const giveUp = Date.now() + 2000;
-  while (leader.getBridge().listConnectedFiles().length === 0) {
+  while (target.getBridge().listConnectedFiles().length === 0) {
     if (Date.now() > giveUp) throw new Error("The bridge never listed the hand-rolled socket.");
     await new Promise((resolve) => setTimeout(resolve, 5));
   }
@@ -2192,75 +2180,149 @@ describe("a key already in use", () => {
       socket.once("open", resolve);
       socket.once("error", reject);
     });
-  /** A plugin dialling "dup" whose every frame type is recorded from the first one. */
-  function dial(query: string): { socket: WebSocket; types: string[]; closed: Promise<void> } {
-    const socket = new WebSocket(
-      `ws://127.0.0.1:${leader.address()!.port}/ws?fileKey=dup&durable=1&relayStatus=1&${query}`
-    );
-    sockets.push(socket);
-    const types: string[] = [];
-    socket.on("message", (data) => types.push(JSON.parse(data.toString()).type));
-    const closed = new Promise<void>((resolve) => socket.once("close", () => resolve()));
-    return { socket, types, closed };
-  }
-  const listed = () =>
-    leader
-      .getBridge()
-      .listConnectedFiles(true)
-      .map((file) => file.session);
 
-  test("a second copy is re-keyed at once; the key keeps answering from the original", async () => {
-    const first = await connectWith("fileKey=dup&fileName=A&session=s1&durable=1");
-    first.on("message", (raw) => {
-      const request = JSON.parse(raw.toString());
-      first.send(JSON.stringify({ ...request, data: "from the original" }));
-    });
-    const started = Date.now();
-    const copy = dial("fileName=A&session=s2");
-    await copy.closed;
-    expect(Date.now() - started).toBeLessThan(1000);
-    expect(copy.types).toEqual(["relay-rekey"]);
-    expect(listed()).toEqual(["s1"]);
-    const resp = await leader.getBridge().send("get_node", ["1:1"], "dup");
-    expect(resp.data).toBe("from the original");
+  /** What one test here works with: its own leader, and helpers that stop once it has ended. */
+  interface KeyFixture {
+    /** A plugin dialling "dup" whose every frame type is recorded from the first one. */
+    dial(query: string): { socket: WebSocket; types: string[]; closed: Promise<void> };
+    /** The sessions the leader lists. */
+    listed(): (string | undefined)[];
+    until(done: () => boolean, what: string, ms?: number): Promise<void>;
+    connectWith(query: string): Promise<WebSocket>;
+    connectSilent(query: string): Promise<net.Socket>;
+    bridge(): Bridge;
+  }
+  const endings: Array<() => void> = [];
+  afterEach(() => {
+    endings.splice(0).forEach((end) => end());
   });
+
+  /**
+   * Each test gets its own leader. If Bun gives up on a test, its teardown ends the fixture, so
+   * a step still running from it can only reach its own stopped leader, and the next helper it
+   * calls throws instead of touching the next test.
+   */
+  function keyTest(name: string, body: (k: KeyFixture) => Promise<void>): void {
+    test(name, async () => {
+      let ended = false;
+      const own = new Leader(0);
+      const opened: WebSocket[] = [];
+      const raw: net.Socket[] = [];
+      endings.push(() => {
+        ended = true;
+        opened.forEach((socket) => socket.terminate());
+        raw.forEach((socket) => socket.destroy());
+        own.stop();
+      });
+      await own.start();
+      const live = () => {
+        if (ended) throw new Error("This test has ended.");
+      };
+      await body({
+        dial(query) {
+          live();
+          const socket = new WebSocket(
+            `ws://127.0.0.1:${own.address()!.port}/ws?fileKey=dup&durable=1&relayStatus=1&${query}`
+          );
+          opened.push(socket);
+          const types: string[] = [];
+          socket.on("message", (data) => types.push(JSON.parse(data.toString()).type));
+          const closed = new Promise<void>((resolve) => socket.once("close", () => resolve()));
+          return { socket, types, closed };
+        },
+        listed() {
+          live();
+          return own
+            .getBridge()
+            .listConnectedFiles(true)
+            .map((file) => file.session);
+        },
+        async until(done, what, ms = 2000) {
+          const giveUp = Date.now() + ms;
+          for (;;) {
+            live();
+            if (done()) return;
+            if (Date.now() > giveUp) throw new Error(`Timed out waiting for ${what}.`);
+            await new Promise((resolve) => setTimeout(resolve, 5));
+          }
+        },
+        connectWith(query) {
+          live();
+          return connectWith(query, own, opened);
+        },
+        connectSilent(query) {
+          live();
+          return connectSilent(query, own, raw);
+        },
+        bridge() {
+          live();
+          return own.getBridge();
+        },
+      });
+    });
+  }
+
+  keyTest(
+    "a second copy is re-keyed at once; the key keeps answering from the original",
+    async (k) => {
+      const first = await k.connectWith("fileKey=dup&fileName=A&session=s1&durable=1");
+      first.on("message", (raw) => {
+        const request = JSON.parse(raw.toString());
+        first.send(JSON.stringify({ ...request, data: "from the original" }));
+      });
+      const started = Date.now();
+      const copy = k.dial("fileName=A&session=s2");
+      await copy.closed;
+      expect(Date.now() - started).toBeLessThan(1000);
+      expect(copy.types).toEqual(["relay-rekey"]);
+      expect(k.listed()).toEqual(["s1"]);
+      const resp = await k.bridge().send("get_node", ["1:1"], "dup");
+      expect(resp.data).toBe("from the original");
+    }
+  );
 
   // The failure this rule exists for: the copy was open beside the original, so whatever the
   // original does next, its key must never be answered by the copy.
-  test("an original closing just after its copy connected never hands the copy its key", async () => {
-    const first = await connectWith("fileKey=dup&fileName=A&session=s1&durable=1");
-    const copy = dial("fileName=A&session=s2");
-    await open(copy.socket);
-    first.close();
-    await copy.closed;
-    expect(copy.types).toEqual(["relay-rekey"]);
-    await until(() => !listed().includes("s1"), "the old run to leave the listing");
-    expect(listed()).toEqual([]);
-    // The departed key is refused, not answered by anything else.
-    await expect(leader.getBridge().send("get_node", ["1:1"], "dup")).rejects.toThrow();
-  });
+  keyTest(
+    "an original closing just after its copy connected never hands the copy its key",
+    async (k) => {
+      const first = await k.connectWith("fileKey=dup&fileName=A&session=s1&durable=1");
+      const copy = k.dial("fileName=A&session=s2");
+      await open(copy.socket);
+      first.close();
+      await copy.closed;
+      expect(copy.types).toEqual(["relay-rekey"]);
+      await k.until(() => !k.listed().includes("s1"), "the old run to leave the listing");
+      expect(k.listed()).toEqual([]);
+      // The departed key is refused, not answered by anything else.
+      await expect(k.bridge().send("get_node", ["1:1"], "dup")).rejects.toThrow();
+    }
+  );
 
   // The copy's panel can miss the re-key (a dropped socket, or Retry now replacing it) and dial
   // the old key again. It is still the run that was open beside the original.
-  test("a copy that missed its re-key is re-keyed again, even once the original has closed", async () => {
-    const first = await connectWith("fileKey=dup&fileName=A&session=s1&durable=1");
-    await dial("fileName=A&session=s2&attempt=1").closed;
-    first.close();
-    await until(() => listed().length === 0, "the listing to empty");
-    const retry = dial("fileName=A&session=s2&attempt=2");
-    await retry.closed;
-    expect(retry.types).toEqual(["relay-rekey"]);
-    expect(listed()).toEqual([]);
-    // Only that run, and only that key: a new run takes it, and the copy's own key is free.
-    const own = dial("fileName=A&session=s2&attempt=3&relayKey=relay-abc-12345678-wq7r2");
-    await open(own.socket);
-    const relaunch = dial("fileName=A&session=s3&attempt=1");
-    await open(relaunch.socket);
-    await until(() => listed().length >= 2, "both runs to be listed");
-    expect(listed().sort()).toEqual(["s2", "s3"]);
-  });
+  keyTest(
+    "a copy that missed its re-key is re-keyed again, even once the original has closed",
+    async (k) => {
+      const first = await k.connectWith("fileKey=dup&fileName=A&session=s1&durable=1");
+      await k.dial("fileName=A&session=s2&attempt=1").closed;
+      first.close();
+      await k.until(() => k.listed().length === 0, "the listing to empty");
+      const retry = k.dial("fileName=A&session=s2&attempt=2");
+      await retry.closed;
+      expect(retry.types).toEqual(["relay-rekey"]);
+      expect(k.listed()).toEqual([]);
+      // Only that run, and only that key: a new run takes it, and the copy's own key is free.
+      const own = k.dial("fileName=A&session=s2&attempt=3&relayKey=relay-abc-12345678-wq7r2");
+      await open(own.socket);
+      const relaunch = k.dial("fileName=A&session=s3&attempt=1");
+      await open(relaunch.socket);
+      await k.until(() => k.listed().length >= 2, "both runs to be listed");
+      expect(k.listed().sort()).toEqual(["s2", "s3"]);
+    }
+  );
 
-  test("the memory of re-keyed runs is bounded, forgetting the oldest first", async () => {
+  keyTest("the memory of re-keyed runs is bounded, forgetting the oldest first", async (k) => {
     const bridge = new Bridge() as any; // internals, reached past TypeScript
     try {
       for (let i = 0; i <= MAX_REKEYED_RUNS; i++) bridge.rememberRekeyed("k", `s${i}`);
@@ -2274,49 +2336,49 @@ describe("a key already in use", () => {
     }
   });
 
-  test("a relaunch, after the old run has closed, keeps the key", async () => {
-    const first = await connectWith("fileKey=dup&fileName=A&session=s1&durable=1");
+  keyTest("a relaunch, after the old run has closed, keeps the key", async (k) => {
+    const first = await k.connectWith("fileKey=dup&fileName=A&session=s1&durable=1");
     first.close();
-    await until(() => listed().length === 0, "the listing to empty");
-    const fresh = dial("fileName=A&session=s2");
+    await k.until(() => k.listed().length === 0, "the listing to empty");
+    const fresh = k.dial("fileName=A&session=s2");
     await open(fresh.socket);
-    await until(() => fresh.types.length > 0, "the relaunch's first frame");
+    await k.until(() => fresh.types.length > 0, "the relaunch's first frame");
     expect(fresh.types).toEqual(["relay-status"]);
-    expect(listed()).toEqual(["s2"]);
+    expect(k.listed()).toEqual(["s2"]);
   });
 
   // A dead socket the relay still sees as open keeps the key until the heartbeat drops it: the
   // newcomer takes a window key meanwhile, which is safe, and the next run gets the key back.
-  test("a silent old socket keeps the key until the heartbeat drops it", async () => {
-    await connectSilent("fileKey=dup&fileName=A&session=s1&durable=1");
-    const early = dial("fileName=A&session=s2");
+  keyTest("a silent old socket keeps the key until the heartbeat drops it", async (k) => {
+    await k.connectSilent("fileKey=dup&fileName=A&session=s1&durable=1");
+    const early = k.dial("fileName=A&session=s2");
     await early.closed;
     expect(early.types).toEqual(["relay-rekey"]);
-    leader.getBridge().heartbeat();
-    leader.getBridge().heartbeat();
-    const later = dial("fileName=A&session=s3");
+    k.bridge().heartbeat();
+    k.bridge().heartbeat();
+    const later = k.dial("fileName=A&session=s3");
     await open(later.socket);
-    await until(() => later.types.length > 0, "the next run's first frame");
+    await k.until(() => later.types.length > 0, "the next run's first frame");
     expect(later.types).toEqual(["relay-status"]);
-    expect(listed()).toEqual(["s3"]);
+    expect(k.listed()).toEqual(["s3"]);
   });
 
-  test("a copy that hangs up at once changes nothing", async () => {
-    await connectWith("fileKey=dup&fileName=A&session=s1&durable=1");
-    const copy = dial("fileName=A&session=s2");
+  keyTest("a copy that hangs up at once changes nothing", async (k) => {
+    await k.connectWith("fileKey=dup&fileName=A&session=s1&durable=1");
+    const copy = k.dial("fileName=A&session=s2");
     await open(copy.socket);
     copy.socket.terminate();
     await copy.closed;
-    expect(listed()).toEqual(["s1"]);
+    expect(k.listed()).toEqual(["s1"]);
   });
 
   // The panel numbers its attempts. One that was given up on can reach the relay after the one
   // that replaced it, and must not displace it.
-  test("a panel's older attempt arriving last never replaces its newer one", async () => {
-    const current = dial("fileName=A&session=s1&attempt=2");
+  keyTest("a panel's older attempt arriving last never replaces its newer one", async (k) => {
+    const current = k.dial("fileName=A&session=s1&attempt=2");
     await open(current.socket);
-    await until(() => listed().length > 0, "the plugin to be listed");
-    const late = dial("fileName=A&session=s1&attempt=1");
+    await k.until(() => k.listed().length > 0, "the plugin to be listed");
+    const late = k.dial("fileName=A&session=s1&attempt=1");
     await late.closed;
     expect(late.types).toEqual([]);
     expect(current.socket.readyState).toBe(WebSocket.OPEN);
@@ -2324,7 +2386,7 @@ describe("a key already in use", () => {
       const request = JSON.parse(raw.toString());
       if (request.requestId) current.socket.send(JSON.stringify({ ...request, data: "current" }));
     });
-    const resp = await leader.getBridge().send("get_node", ["1:1"], "dup");
+    const resp = await k.bridge().send("get_node", ["1:1"], "dup");
     expect(resp.data).toBe("current");
   });
 
@@ -2333,32 +2395,35 @@ describe("a key already in use", () => {
     ["an attempt with no number", ""],
     ["an attempt whose number cannot be read", "&attempt=-1e9"],
   ]) {
-    test(`${name} of the same run replaces its old socket`, async () => {
-      const old = dial("fileName=A&session=s1&attempt=2");
+    keyTest(`${name} of the same run replaces its old socket`, async (k) => {
+      const old = k.dial("fileName=A&session=s1&attempt=2");
       await open(old.socket);
-      await until(() => listed().length > 0, "the plugin to be listed");
-      const next = dial(`fileName=B&session=s1${query}`);
+      await k.until(() => k.listed().length > 0, "the plugin to be listed");
+      const next = k.dial(`fileName=B&session=s1${query}`);
       await old.closed;
       expect(next.socket.readyState).toBe(WebSocket.OPEN);
-      expect(leader.getBridge().listConnectedFiles()).toMatchObject([{ fileName: "B" }]);
+      expect(k.bridge().listConnectedFiles()).toMatchObject([{ fileName: "B" }]);
     });
   }
 
   // Node's ws leaves a closing socket CLOSING until the peer answers; it has left all the same,
   // so a relaunch takes the key, and the old socket's late 'close' must not drop the new one.
-  test("an old socket still closing does not hold the key, and its close drops nothing", async () => {
-    await connectWith("fileKey=dup&fileName=A&session=s1&durable=1");
-    const bridge = leader.getBridge() as any; // internals, reached past TypeScript
-    const old = bridge.connections.get("dup").ws as WebSocket;
-    Object.defineProperty(old, "readyState", {
-      configurable: true,
-      get: () => WebSocket.CLOSING,
-    });
-    const fresh = dial("fileName=A&session=s2");
-    await open(fresh.socket);
-    await until(() => fresh.types.length > 0, "the relaunch's first frame");
-    expect(fresh.types).toEqual(["relay-status"]);
-    old.emit("close", 1000, Buffer.alloc(0));
-    expect(listed()).toEqual(["s2"]);
-  });
+  keyTest(
+    "an old socket still closing does not hold the key, and its close drops nothing",
+    async (k) => {
+      await k.connectWith("fileKey=dup&fileName=A&session=s1&durable=1");
+      const bridge = k.bridge() as any; // internals, reached past TypeScript
+      const old = bridge.connections.get("dup").ws as WebSocket;
+      Object.defineProperty(old, "readyState", {
+        configurable: true,
+        get: () => WebSocket.CLOSING,
+      });
+      const fresh = k.dial("fileName=A&session=s2");
+      await open(fresh.socket);
+      await k.until(() => fresh.types.length > 0, "the relaunch's first frame");
+      expect(fresh.types).toEqual(["relay-status"]);
+      old.emit("close", 1000, Buffer.alloc(0));
+      expect(k.listed()).toEqual(["s2"]);
+    }
+  );
 });

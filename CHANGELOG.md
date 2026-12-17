@@ -123,13 +123,13 @@ daily friction.
   run. Without one (another relay took over as leader, or the leader, which keeps
   the newest 1,024 such records, dropped it), the copy takes the key (see the same-name copy above). A relaunched file keeps its key. The panel numbers its connection
   attempts, so an old attempt that arrives late never replaces the current connection.
-- The "relaunch the plugin" advice is added only when the plugin itself refuses the request type
-  (the plugin now marks that refusal), never to a script's own error, and reaches calls made
-  through a follower, even behind an older leader. An older leader drops the plugin's mark,
-  so there the follower goes by the error's text, and a script error for a tool an older plugin lacks
-  gets the advice too when it starts with "Unknown request type: <this tool>" and ends there
-  or goes on after a full stop or any whitespace. `/rpc/pinned`
-  refuses `list_files`.
+- The "relaunch the plugin" advice is added when the plugin itself refuses the request type
+  (the plugin now marks that refusal), not to a script's own error, and reaches calls made
+  through a follower, even behind an older leader. An older leader drops the plugin's mark, so
+  there the follower goes by the error's text: for a request type an older plugin lacks, an
+  error that, once trimmed, starts with "Unknown request type: <that type>" and ends there or
+  goes on after a full stop or whitespace gets the advice, even when a script threw it.
+  `/rpc/pinned` refuses `list_files`.
 - A read by the old key of a view-only file reaches its relaunch through a follower too, as it
   already did on the leader.
 - Full-size exports (`save_screenshots`, `raw: true`, SVG, PDF) too large for one message are
