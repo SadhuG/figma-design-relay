@@ -25,7 +25,7 @@ Every tip carries a mark:
   copies that data into a duplicate, so a file whose name no longer matches the stored one is
   treated as a possible copy and gets a new key, even when the original is closed. The trade-off:
   **renaming a file gives it a new key once**, at the next plugin launch, and a key saved before
-  the rename stops working. **One case cannot be caught:** Figma gives plugins no file id that
+  the rename stops reaching it (a copy that still has the old name can take that key). **One case cannot be caught:** Figma gives plugins no file id that
   survives a copy (`figma.fileKey` is only for private plugins), so a copy that
   carries the original's id and exactly its name takes the original's key if it connects while no
   open file holds that key (say, the original is closed, or open with its plugin not running), unless the relay remembers giving that
@@ -33,7 +33,8 @@ Every tip carries a mark:
   keeps the original's name, node ids and stored data, and plugins get no file id to compare, so
   matching the name in `list_files` or finding a node you expect proves nothing. So when editing the
   wrong file would matter, ask the user to confirm which file is open, and that no copy of it is,
-  before editing by a file key, even one `list_files` just returned. _still needed_ (a platform limit). The plugin's first save
+  before editing, by a file key (even one `list_files` just returned) or without one: an edit
+  with no `fileKey` goes to the only connected plugin, which may be the copy. _still needed_ (a platform limit). The plugin's first save
   of a file's id is its own undo step, so pressing Ctrl+Z right after the very first launch in a file erases it: the file gets a new key
   at the next launch, and the old key is then refused with the connected files listed. Nothing
   else is affected. Call `list_files` again whenever a key stops working. _fixed in this release_
@@ -44,7 +45,7 @@ Every tip carries a mark:
   changes the file or the editor (an edit, `run_script`, `set_selection`,
   `scroll_and_zoom_into_view`, `add_code_connect_map`) is never sent on a guess, not even to the
   only open file: pass a `fileKey` that `list_files` shows right now, or leave `fileKey` out when
-  one file is open. An empty `fileKey` (`""` or spaces) is refused, never read as left out. A
+  one file is connected (see the copy limit above before an edit that matters). An empty `fileKey` (`""` or spaces) is refused, never read as left out. A
   wrong key is refused with the connected files listed. Two kinds of key are
   never guessed at, even for a read. A `relay-…` key the relay has never seen, or a second
   window's `-w…` key it has never seen (say after a relay restart), names a document or window

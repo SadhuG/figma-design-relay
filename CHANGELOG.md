@@ -119,7 +119,8 @@ daily friction.
   says the install may be incomplete.
 - When screenshots fall back to files, a tiled screenshot's preview names its tile and layer
   ("Tile 1 of 5 of 1:9 …") instead of calling it the first image.
-- A second copy or window of an open file takes a window key as soon as it connects, and the
+- A second copy or window of a file whose key another connected plugin already holds takes a
+  window key as soon as it connects, and the
   original keeps its key and its requests, even when it closes straight afterwards or the copy
   has to connect again. The one gap: if the copy misses that message and the original closes, the
   copy is re-keyed again when it reconnects only while the leader still has a record of that

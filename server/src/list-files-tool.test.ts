@@ -30,7 +30,8 @@ test("list_files' description states the same-name copy limit and says to ask th
   // A same-name copy passes any check by name or node, so the user is the one who can confirm.
   expect(description).toContain("ask the user which file is open and that no copy of it is");
   // A duplicate gets a new key only when its name differs from the stored one.
-  expect(description).toContain("a duplicate whose name differs from the original's");
+  expect(description).toContain("a duplicate whose name differs from the name stored with its id");
+  expect(description).toContain("an edit sent without a fileKey");
   expect(description).not.toContain("read a node you expect");
   // A fresh listing can already show the copy, so the advice is not only for old keys.
   expect(description).toContain("even for a key list_files just returned");
