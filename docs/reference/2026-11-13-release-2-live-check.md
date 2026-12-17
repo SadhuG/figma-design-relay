@@ -471,6 +471,47 @@ The duplicate-key hold is gone: the leader now accepts, replaces or re-keys a co
 
 The temporary layers in DS were deleted. Screen's identity was restored to `relay-mwf1ytev-b42yncbe` / "Screen", and a relaunch connected under that key.
 
+## Shipping pass, part 3: after review round 54, 2026-12-18
+
+### At `55abe66` (after review round 54), 2026-12-18
+
+This build changes the plugin's export refusals and `check_layout`, after CodeRabbit's comments and review rounds 36–54. Each refusal now names the layer by id and suits its advice to the layer: a layer with child layers is told to export a child layer, and a layer with none is told to change the scale or format. The reply's own size is measured against the socket's limit too. `check_layout` measures turned shapes from their first corner, so the result is the same far out on the canvas. Its note on frames with too many turned layers now says to confirm such an overlap in a screenshot. The server change since `f455081` is in tests only.
+
+- **Build:** plugin `code.js` `998b4982…`, `index.html` `f3beee61…`.
+- **Leader:** 127.0.0.1:1997, restarted on this build.
+- **Plugin launch:** the user said "take over", so the controller opened DS from the starred project and launched the Dev plugin (daily-friction, port 1997). It connected under DS's durable key `relay-mwo6zw6j-hsvoq6bz`.
+- **Calls:** every call below went through a follower.
+- **Fixtures:** temporary layers on a new page, "R2-live-1218":
+  - noise rectangles of 3000×3000 built from a hand-made noise PNG;
+  - `svg-leaf`, one rectangle carrying three different noise images;
+  - `svg-parent`, a frame with three children, one image each;
+  - two 14000×14000 layers: a plain rectangle, and a frame with one child;
+  - turned bars at (65000, 65000).
+
+| Case                                                                                                                                                                                                                                           | Result |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------ |
+| `get_screenshot` SVG of `svg-leaf` (108 MB): "Layer 70:808 is 108 MB, too large to send. It has no child layers to export instead: export it as PNG or JPG at a smaller scale."                                                                | PASS   |
+| `get_screenshot` SVG of `svg-parent` (108 MB): "Layer 70:809 is 108 MB, too large to send. Export a child layer."                                                                                                                              | PASS   |
+| Both together: the first is named alone, "Layer 70:808 is 108 MB on its own, too large to send. It has no child layers to export instead: …"                                                                                                   | PASS   |
+| Following that advice: `svg-leaf` as PNG comes back as one fitted image (631×631)                                                                                                                                                              | PASS   |
+| Four noise layers, `raw: true` at scale 2 (about 25 MB each): "These 4 layers export to 75 MB together, too large to send at once. Screenshot them in separate calls."                                                                         | PASS   |
+| Tiled screenshot of the plain 14000×14000 rectangle at scale 2: "… Even at half size it is over 40 million pixels, too large to cut into tiles. Pass a scale under 0.5 instead."                                                               | PASS   |
+| Following that advice at scale 0.4: nine 2000 px tiles, saved as files                                                                                                                                                                         | PASS   |
+| The 14000×14000 frame with a child, at scale 2: "… too large to cut into tiles. Screenshot a child layer instead, or pass a scale under 0.5."                                                                                                  | PASS   |
+| `check_layout` at (65000, 65000): two parallel turned bars whose bounding boxes overlap are not reported, a crossing pair (300×100 at ±45°) is, and a bar crossing the frame's clipped edge is reported as cut off (`total: 2` overlap + clip) | PASS   |
+| `check_layout` on 1,000 turned bars stacked at one point: answers in 7.6 s, follower start included, with the note "… so confirm it in a screenshot."                                                                                          | PASS   |
+| The plugin stayed connected through every refusal                                                                                                                                                                                              | PASS   |
+
+Not reachable in Figma, so covered by unit tests only:
+
+- **A full-size PNG over 75 MB:** Figma resamples an image fill when it scales the export, so even a noise layer at scale 4 (12000×12000) exported only 28 MB.
+- **The tiled export's 60 MB refusal:** the tile plan keeps the scale at 0.5 or less for layers this large.
+- **The reply-size limit:** no export got near 99 MB of reply.
+
+Two cases were set up again during the run, both fixture mistakes, not product faults. A thin X of two 300×20 bars shares about 7% of a bar, under the 10% threshold, so it is not an overlap. And 700 bars on a grid stayed within the shape-check budget, so no note was due.
+
+The temporary page was deleted, which leaves DS with "Page 1" and "R2-big". The nine tile files the scale-0.4 call saved in the worktree were deleted too.
+
 ### Exceptions (unchanged)
 
 The user's earlier exceptions stand: Dev Mode (no seat), a real view-only file (none shared), and two windows of one file (Figma desktop focuses the existing window). Unit tests cover all three.
