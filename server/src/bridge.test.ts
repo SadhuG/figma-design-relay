@@ -46,8 +46,10 @@ afterEach(() => {
 async function until(done: () => boolean, what: string, ms = 2000): Promise<void> {
   const run = testRun;
   const giveUp = Date.now() + ms;
-  while (!done()) {
+  for (;;) {
+    // Checked before `done()`, which may read shared fixtures the next test has replaced.
     if (run !== testRun) throw new Error(`The test ended while waiting for ${what}.`);
+    if (done()) return;
     if (Date.now() > giveUp) throw new Error(`Timed out waiting for ${what}.`);
     await new Promise((resolve) => setTimeout(resolve, 5));
   }
