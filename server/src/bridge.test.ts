@@ -2330,6 +2330,8 @@ describe("a key already in use", () => {
   // the copy has its re-key message and is closing before the handler returns.
   test("the re-key decision is made before the connection handler returns", () => {
     const bridge = new Bridge();
+    // Send callbacks are held, as a real socket calls them later.
+    const pending: Array<() => void> = [];
     const fake = (sent: string[], closed: { value: boolean }) =>
       Object.assign(new EventEmitter(), {
         readyState: 1,
@@ -2340,7 +2342,7 @@ describe("a key already in use", () => {
         },
         send(data: string, cb?: (err?: Error) => void) {
           sent.push(JSON.parse(data).type);
-          cb?.();
+          if (cb) pending.push(() => cb());
         },
       });
     try {
@@ -2354,9 +2356,13 @@ describe("a key already in use", () => {
       const copyClosed = { value: false };
       const copy = fake(copySent, copyClosed);
       (bridge as any).handleConnection(copy, "dup", "A", "figma", false, { session: "s2" });
+      // Decided before the handler returned: the message is out and the key stays with s1.
       expect(copySent).toEqual(["relay-rekey"]);
-      expect(copyClosed.value).toBe(true);
       expect(bridge.listConnectedFiles(true).map((file) => file.session)).toEqual(["s1"]);
+      // The copy closes once its message has been sent.
+      expect(copyClosed.value).toBe(false);
+      pending.splice(0).forEach((done) => done());
+      expect(copyClosed.value).toBe(true);
       expect(originalSent).toEqual([]);
     } finally {
       bridge.close();

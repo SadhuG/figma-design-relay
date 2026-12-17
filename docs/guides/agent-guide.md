@@ -31,7 +31,10 @@ Every tip carries a mark:
   open file holds that key (say, the original is closed), unless the relay remembers giving that
   run of the plugin its own key. Before
   editing by a key you saved a long time ago, confirm the file: check its name in `list_files`
-  and read a node you expect to find. _still needed_ (a platform limit). The plugin's first save
+  and read a node you expect to find. That check does not hold the key until your edit: if the
+  original closes in between, a copy can take the key, and the edit goes to the copy. When it
+  matters, make the check part of the edit, in one `run_script` that reads `figma.root.name` and
+  the node before changing anything. _still needed_ (a platform limit). The plugin's first save
   of a file's id is its own undo step, so pressing Ctrl+Z right after the very first launch in a file erases it: the file gets a new key
   at the next launch, and the old key is then refused with the connected files listed. Nothing
   else is affected. Call `list_files` again whenever a key stops working. _fixed in this release_

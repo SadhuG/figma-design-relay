@@ -1,10 +1,11 @@
 # Release 0.13.0 live check — 2026-11-13
 
-Overall: **PASS**, with the user's three recorded exceptions: Dev Mode, a real view-only file, and two windows of one file. The last build checked live, `f455081`, is covered at the end of "Shipping pass, part 2".
+Overall: **PASS**, with the user's three recorded exceptions: Dev Mode, a real view-only file, and two windows of one file. The last build checked live, `55abe66`, is covered in "Shipping pass, part 3".
 
 - **First run (2026-11-13):** see the results table below. Case 5 was partial, and cases 8–11 and 20 were deferred to the shipping pass. Four bugs found then were fixed (25d9060, f910cd8, c5f781c, 09f744b, 7203c1d) and re-verified live.
 - **Shipping pass (2026-11-20):** cases 5, 8, 9, 11, 18 and 20 passed. Case 10 can't be reproduced in Figma desktop.
-- **Shipping pass, part 2 (2026-12-03):** these checks ran during review rounds 5–14, on three builds after the 0.12.0 merge: `655368a` (routing, keys, duplicates, undo, leader hand-off, screenshots, fonts, old plugin), `70ea4f6` (`check_layout`) and `6287d6b` (`check_layout` and a tall screenshot). Later review rounds changed the build again, so the affected checks were repeated on selected builds, recorded in the sections below, ending with `f455081` on 2026-12-11, the last build checked live. Some builds in between were replaced before a live check. All passed.
+- **Shipping pass, part 2 (2026-12-03):** these checks ran during review rounds 5–14, on three builds after the 0.12.0 merge: `655368a` (routing, keys, duplicates, undo, leader hand-off, screenshots, fonts, old plugin), `70ea4f6` (`check_layout`) and `6287d6b` (`check_layout` and a tall screenshot). Later review rounds changed the build again, so the affected checks were repeated on selected builds, recorded in the sections below, ending with `f455081` on 2026-12-11. Some builds in between were replaced before a live check. All passed.
+- **Shipping pass, part 3 (2026-12-18):** the export refusals and `check_layout` changes from review rounds 36–54, at `55abe66`, the last build checked live. All passed.
 
 ## Candidate and setup
 
@@ -475,7 +476,7 @@ The temporary layers in DS were deleted. Screen's identity was restored to `rela
 
 ### At `55abe66` (after review round 54), 2026-12-18
 
-This build changes the plugin's export refusals and `check_layout`, after CodeRabbit's comments and review rounds 36–54. Each refusal now names the layer by id and suits its advice to the layer: a layer with child layers is told to export a child layer, and a layer with none is told to change the scale or format. The reply's own size is measured against the socket's limit too. `check_layout` measures turned shapes from their first corner, so the result is the same far out on the canvas. Its note on frames with too many turned layers now says to confirm such an overlap in a screenshot. The server change since `f455081` is in tests only.
+This build changes the plugin's export refusals and `check_layout`, after CodeRabbit's comments and review rounds 36–54. A refusal for one layer now names it by id and suits its advice to the layer: a layer with child layers is told to export a child layer, and a layer with none is told to change the scale or format. A refusal for several layers together gives their count. The reply's own size is measured against the socket's limit too. `check_layout` measures turned shapes from their first corner, so the result is the same far out on the canvas. Its note on frames with too many turned layers now says to confirm such an overlap in a screenshot. The server change since `f455081` is in tests only.
 
 - **Build:** plugin `code.js` `998b4982…`, `index.html` `f3beee61…`.
 - **Leader:** 127.0.0.1:1997, restarted on this build.
@@ -488,25 +489,25 @@ This build changes the plugin's export refusals and `check_layout`, after CodeRa
   - two 14000×14000 layers: a plain rectangle, and a frame with one child;
   - turned bars at (65000, 65000).
 
-| Case                                                                                                                                                                                                                                           | Result |
-| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------ |
-| `get_screenshot` SVG of `svg-leaf` (108 MB): "Layer 70:808 is 108 MB, too large to send. It has no child layers to export instead: export it as PNG or JPG at a smaller scale."                                                                | PASS   |
-| `get_screenshot` SVG of `svg-parent` (108 MB): "Layer 70:809 is 108 MB, too large to send. Export a child layer."                                                                                                                              | PASS   |
-| Both together: the first is named alone, "Layer 70:808 is 108 MB on its own, too large to send. It has no child layers to export instead: …"                                                                                                   | PASS   |
-| Following that advice: `svg-leaf` as PNG comes back as one fitted image (631×631)                                                                                                                                                              | PASS   |
-| Four noise layers, `raw: true` at scale 2 (about 25 MB each): "These 4 layers export to 75 MB together, too large to send at once. Screenshot them in separate calls."                                                                         | PASS   |
-| Tiled screenshot of the plain 14000×14000 rectangle at scale 2: "… Even at half size it is over 40 million pixels, too large to cut into tiles. Pass a scale under 0.5 instead."                                                               | PASS   |
-| Following that advice at scale 0.4: nine 2000 px tiles, saved as files                                                                                                                                                                         | PASS   |
-| The 14000×14000 frame with a child, at scale 2: "… too large to cut into tiles. Screenshot a child layer instead, or pass a scale under 0.5."                                                                                                  | PASS   |
-| `check_layout` at (65000, 65000): two parallel turned bars whose bounding boxes overlap are not reported, a crossing pair (300×100 at ±45°) is, and a bar crossing the frame's clipped edge is reported as cut off (`total: 2` overlap + clip) | PASS   |
-| `check_layout` on 1,000 turned bars stacked at one point: answers in 7.6 s, follower start included, with the note "… so confirm it in a screenshot."                                                                                          | PASS   |
-| The plugin stayed connected through every refusal                                                                                                                                                                                              | PASS   |
+| Case                                                                                                                                                                                                                                                   | Result |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------ |
+| `get_screenshot` SVG of `svg-leaf` (108 MB): "Layer 70:808 is 108 MB, too large to send. It has no child layers to export instead: export it as PNG or JPG at a smaller scale."                                                                        | PASS   |
+| `get_screenshot` SVG of `svg-parent` (108 MB): "Layer 70:809 is 108 MB, too large to send. Export a child layer."                                                                                                                                      | PASS   |
+| Both together: the first is named alone, "Layer 70:808 is 108 MB on its own, too large to send. It has no child layers to export instead: …"                                                                                                           | PASS   |
+| Following that advice: `svg-leaf` as PNG comes back as one fitted image (631×631)                                                                                                                                                                      | PASS   |
+| Four noise layers, `raw: true` at scale 2 (two plain noise layers of about 25 MB each and two half-transparent ones, just over 75 MB in all): "These 4 layers export to 75 MB together, too large to send at once. Screenshot them in separate calls." | PASS   |
+| Tiled screenshot of the plain 14000×14000 rectangle at scale 2: "… Even at half size it is over 40 million pixels, too large to cut into tiles. Pass a scale under 0.5 instead."                                                                       | PASS   |
+| Following that advice at scale 0.4: nine tiles of up to 2,000 px a side, saved as files                                                                                                                                                                | PASS   |
+| The 14000×14000 frame with a child, at scale 2: "… too large to cut into tiles. Screenshot a child layer instead, or pass a scale under 0.5."                                                                                                          | PASS   |
+| `check_layout` at (65000, 65000): two parallel turned bars whose bounding boxes overlap are not reported, a crossing pair (300×100 at ±45°) is, and a bar crossing the frame's clipped edge is reported as cut off (`total: 2` overlap + clip)         | PASS   |
+| `check_layout` on 1,000 turned bars stacked at one point: answers in 7.6 s, follower start included, with the note "… so confirm it in a screenshot."                                                                                                  | PASS   |
+| The plugin stayed connected through every refusal                                                                                                                                                                                                      | PASS   |
 
-Not reachable in Figma, so covered by unit tests only:
+Not triggered by these fixtures, so covered by unit tests only:
 
 - **A full-size PNG over 75 MB:** Figma resamples an image fill when it scales the export, so even a noise layer at scale 4 (12000×12000) exported only 28 MB.
 - **The tiled export's 60 MB refusal:** the tile plan keeps the scale at 0.5 or less for layers this large.
-- **The reply-size limit:** no export got near 99 MB of reply.
+- **The reply-size limit** (100 MiB less 1 MB): no export's reply came near it.
 
 Two cases were set up again during the run, both fixture mistakes, not product faults. A thin X of two 300×20 bars shares about 7% of a bar, under the 10% threshold, so it is not an overlap. And 700 bars on a grid stayed within the shape-check budget, so no note was due.
 
