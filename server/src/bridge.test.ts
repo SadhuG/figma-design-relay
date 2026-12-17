@@ -2215,6 +2215,12 @@ describe("a key already in use", () => {
         own.stop();
       });
       await own.start();
+      // Teardown may have run while the leader was still starting, before it had a server to
+      // stop: stop it again now that it has one, and skip the body.
+      if (ended) {
+        own.stop();
+        return;
+      }
       const live = () => {
         if (ended) throw new Error("This test has ended.");
       };
