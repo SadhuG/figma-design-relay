@@ -657,9 +657,9 @@ describe("outside-clip under a rotated clipping frame", () => {
     expect(crowded.notes?.join(" ")).toContain("compared by their bounding boxes");
     // Checking one rotated layer alone drops its siblings, so the note sends the agent to a screenshot.
     expect(crowded.notes?.join(" ")).toContain("confirm it in a screenshot");
-    // The shape budget is per frame, so checking any part of the file again gives the same result.
+    // A rerun may compare different layers, so the note promises nothing about one.
     expect(crowded.notes?.join(" ")).not.toContain("nodeId");
-    expect(crowded.notes?.join(" ")).toContain("Checking the same frame again");
+    expect(crowded.notes?.join(" ")).not.toContain("again");
     expect(crowded.notes?.join(" ")).not.toContain("Pass a nodeId for a smaller part");
     expect(crowded).not.toHaveProperty("boxCompared");
     const few = await runLayoutCheck([holder(bars.slice(0, 20))], { fonts });

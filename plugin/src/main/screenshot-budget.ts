@@ -240,32 +240,27 @@ export function createTotalGuard(
   let total = 0;
   let message = 0;
   let measured = 0;
-  const oneFrame = `Export a child frame${scalable ? ", or pass a smaller scale" : ""}.`;
-  /**
-   * One frame over a limit on its own gets the one-frame advice, since separate calls would not
-   * help it; otherwise the frames measured so far ("The first 2 of these 3 frames") together.
-   */
-  const refuse = (alone: string, together: string): Error =>
+  const mb = (value: number) => `${Math.round(value / 1_000_000)} MB`;
+  /** A frame over a limit by itself: separate calls would not help it, so the advice is its own. */
+  const alone = (what: string): Error =>
     new Error(
-      measured === 1
-        ? `${count === 1 ? "This export" : `The first of these ${count} frames`} ${alone}, too large to send. ${oneFrame}`
-        : `${measured < count ? `The first ${measured} of these ${count} frames already` : `These ${count} frames`} ${together}, too large to send at once. Screenshot them in separate calls.`
+      `${count === 1 ? "This export" : `Frame ${measured} of these ${count}`} ${what}${count === 1 ? "" : " on its own"}, too large to send. Export a child frame${scalable ? ", or pass a smaller scale" : ""}.`
+    );
+  /** Frames that fit one by one but not together: "The first 2 of these 3 frames already …". */
+  const together = (what: string): Error =>
+    new Error(
+      `${measured < count ? `The first ${measured} of these ${count} frames already` : `These ${count} frames`} ${what}, too large to send at once. Screenshot them in separate calls.`
     );
   return (bytes, otherFields = 0) => {
     measured++;
+    const ownMessage = encodedSize(bytes) + otherFields;
     total += bytes;
-    message += encodedSize(bytes) + otherFields;
-    if (total > cap) {
-      const size = `${Math.round(total / 1_000_000)} MB`;
-      throw refuse(`is ${size}${count === 1 ? "" : " on its own"}`, `export to ${size} together`);
-    }
-    if (message > MAX_EXPORT_MESSAGE_BYTES) {
-      const size = `${Math.round(message / 1_000_000)} MB`;
-      throw refuse(
-        `comes to ${size} to send${count === 1 ? "" : " on its own"}`,
-        `come to ${size} to send together`
-      );
-    }
+    message += ownMessage;
+    if (bytes > cap) throw alone(`is ${mb(bytes)}`);
+    if (ownMessage > MAX_EXPORT_MESSAGE_BYTES) throw alone(`comes to ${mb(ownMessage)} to send`);
+    if (total > cap) throw together(`export to ${mb(total)} together`);
+    if (message > MAX_EXPORT_MESSAGE_BYTES)
+      throw together(`come to ${mb(message)} to send together`);
   };
 }
 
