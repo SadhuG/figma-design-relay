@@ -12,7 +12,7 @@ function listFilesHandler(files: unknown[] | undefined, port = 0) {
   return handlers.get("list_files")!;
 }
 
-test("list_files' description states the same-name copy limit and says to confirm the file", () => {
+test("list_files' description states the same-name copy limit and says to ask the user", () => {
   let description = "";
   registerTools(
     {
@@ -25,7 +25,9 @@ test("list_files' description states the same-name copy limit and says to confir
   );
   expect(description).toContain("renamed to exactly the original's name");
   expect(description).toContain("no file id that survives a copy");
-  expect(description).toContain("confirm the file");
+  // A same-name copy passes any check by name or node, so the user is the one who can confirm.
+  expect(description).toContain("ask the user which file is open");
+  expect(description).not.toContain("read a node you expect");
 });
 
 test("list_files keeps the JSON array block and adds the version block", async () => {
