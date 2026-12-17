@@ -16,6 +16,18 @@ afterEach(() => {
   closers.splice(0).forEach((close) => close());
 });
 
+/**
+ * Waits until `done()` holds, polling every 5 ms. Rejects after `ms` naming `what`, and stops
+ * polling either way, so a failed wait never runs on into the next test.
+ */
+async function until(done: () => boolean, what: string, ms = 5000): Promise<void> {
+  const giveUp = Date.now() + ms;
+  while (!done()) {
+    if (Date.now() > giveUp) throw new Error(`Timed out waiting for ${what}.`);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+}
+
 /** A stand-in for a 0.12 leader: /rpc answers from whatever session holds the key now. */
 async function oldLeader(
   answer: Record<string, unknown>
@@ -192,9 +204,11 @@ test("exactForKey never loosens a pinned request or a key that is not reserved",
     asked++;
     plugin.send(JSON.stringify({ ...request, data: "from the replacement" }));
   });
-  while (leader.getBridge().listConnectedFiles().length === 0) {
-    await new Promise((resolve) => setTimeout(resolve, 5));
-  }
+  await new Promise<void>((resolve, reject) => {
+    plugin.once("open", () => resolve());
+    plugin.once("error", reject);
+  });
+  await until(() => leader.getBridge().listConnectedFiles().length > 0, "the plugin to be listed");
   const call = async (route: string, body: Record<string, unknown>) =>
     (await (
       await fetch(`http://127.0.0.1:${port}${route}`, {

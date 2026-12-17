@@ -34,7 +34,7 @@ const ADVICE = "Relaunch it in Figma";
 test("a reserved relay- or window key is sent exact, other keys as given", async () => {
   const { follower, seen } = fakeLeader(() => ({ data: "ok" }));
   await follower.sendWithParams("get_node", ["1:1"], undefined, "relay-abc-123");
-  await follower.sendWithParams("get_node", ["1:1"], undefined, " relay-abc-123-w2 ");
+  await follower.sendWithParams("get_node", ["1:1"], undefined, " AbCdEfGhIjKlMnOpQrStUv-wq7z0 ");
   await follower.sendWithParams("get_node", ["1:1"], undefined, "AbC123xyz");
   await follower.sendWithParams("get_node", ["1:1"], undefined, "unsaved-k1");
   expect(seen.map((r) => r.exact === true)).toEqual([true, true, false, false]);

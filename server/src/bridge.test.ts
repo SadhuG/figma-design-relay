@@ -35,6 +35,18 @@ afterEach(() => {
   leader.stop();
 });
 
+/**
+ * Waits until `done()` holds, polling every 5 ms. Rejects after `ms` naming `what`, and stops
+ * polling either way, so a failed wait never runs on into the next test.
+ */
+async function until(done: () => boolean, what: string, ms = 5000): Promise<void> {
+  const giveUp = Date.now() + ms;
+  while (!done()) {
+    if (Date.now() > giveUp) throw new Error(`Timed out waiting for ${what}.`);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+}
+
 async function connect(fileKey: string): Promise<WebSocket> {
   const socket = new WebSocket(`ws://127.0.0.1:${leader.address()!.port}/ws?fileKey=${fileKey}`);
   sockets.push(socket);
@@ -2214,7 +2226,7 @@ describe("a key already in use", () => {
     first.close();
     await copy.closed;
     expect(copy.types).toEqual(["relay-rekey"]);
-    while (listed().includes("s1")) await new Promise((resolve) => setTimeout(resolve, 5));
+    await until(() => !listed().includes("s1"), "the old run to leave the listing");
     expect(listed()).toEqual([]);
     // The departed key is refused, not answered by anything else.
     await expect(leader.getBridge().send("get_node", ["1:1"], "dup")).rejects.toThrow();
@@ -2226,7 +2238,7 @@ describe("a key already in use", () => {
     const first = await connectWith("fileKey=dup&fileName=A&session=s1&durable=1");
     await dial("fileName=A&session=s2&attempt=1").closed;
     first.close();
-    while (listed().length > 0) await new Promise((resolve) => setTimeout(resolve, 5));
+    await until(() => listed().length === 0, "the listing to empty");
     const retry = dial("fileName=A&session=s2&attempt=2");
     await retry.closed;
     expect(retry.types).toEqual(["relay-rekey"]);
@@ -2236,7 +2248,7 @@ describe("a key already in use", () => {
     await open(own.socket);
     const relaunch = dial("fileName=A&session=s3&attempt=1");
     await open(relaunch.socket);
-    while (listed().length < 2) await new Promise((resolve) => setTimeout(resolve, 5));
+    await until(() => listed().length >= 2, "both runs to be listed");
     expect(listed().sort()).toEqual(["s2", "s3"]);
   });
 
@@ -2257,10 +2269,10 @@ describe("a key already in use", () => {
   test("a relaunch, after the old run has closed, keeps the key", async () => {
     const first = await connectWith("fileKey=dup&fileName=A&session=s1&durable=1");
     first.close();
-    while (listed().length > 0) await new Promise((resolve) => setTimeout(resolve, 5));
+    await until(() => listed().length === 0, "the listing to empty");
     const fresh = dial("fileName=A&session=s2");
     await open(fresh.socket);
-    while (fresh.types.length === 0) await new Promise((resolve) => setTimeout(resolve, 5));
+    await until(() => fresh.types.length > 0, "the relaunch's first frame");
     expect(fresh.types).toEqual(["relay-status"]);
     expect(listed()).toEqual(["s2"]);
   });
@@ -2276,7 +2288,7 @@ describe("a key already in use", () => {
     leader.getBridge().heartbeat();
     const later = dial("fileName=A&session=s3");
     await open(later.socket);
-    while (later.types.length === 0) await new Promise((resolve) => setTimeout(resolve, 5));
+    await until(() => later.types.length > 0, "the next run's first frame");
     expect(later.types).toEqual(["relay-status"]);
     expect(listed()).toEqual(["s3"]);
   });
@@ -2295,7 +2307,7 @@ describe("a key already in use", () => {
   test("a panel's older attempt arriving last never replaces its newer one", async () => {
     const current = dial("fileName=A&session=s1&attempt=2");
     await open(current.socket);
-    while (listed().length === 0) await new Promise((resolve) => setTimeout(resolve, 5));
+    await until(() => listed().length > 0, "the plugin to be listed");
     const late = dial("fileName=A&session=s1&attempt=1");
     await late.closed;
     expect(late.types).toEqual([]);
@@ -2316,7 +2328,7 @@ describe("a key already in use", () => {
     test(`${name} of the same run replaces its old socket`, async () => {
       const old = dial("fileName=A&session=s1&attempt=2");
       await open(old.socket);
-      while (listed().length === 0) await new Promise((resolve) => setTimeout(resolve, 5));
+      await until(() => listed().length > 0, "the plugin to be listed");
       const next = dial(`fileName=B&session=s1${query}`);
       await old.closed;
       expect(next.socket.readyState).toBe(WebSocket.OPEN);
@@ -2336,7 +2348,7 @@ describe("a key already in use", () => {
     });
     const fresh = dial("fileName=A&session=s2");
     await open(fresh.socket);
-    while (fresh.types.length === 0) await new Promise((resolve) => setTimeout(resolve, 5));
+    await until(() => fresh.types.length > 0, "the relaunch's first frame");
     expect(fresh.types).toEqual(["relay-status"]);
     old.emit("close", 1000, Buffer.alloc(0));
     expect(listed()).toEqual(["s2"]);
