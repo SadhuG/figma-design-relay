@@ -118,11 +118,13 @@ daily friction.
 - A plugin that connects with a key another connected plugin run already holds (a second window,
   or a copy that still has the name stored with the id; a copy under another name has its own
   key already) takes a window key as soon as it connects, and the
-  original keeps its key and its requests, even when it closes straight afterwards or the copy
-  has to connect again. The one gap: if the copy misses that message and the original closes, the
-  copy is re-keyed again when it reconnects only while the leader still has a record of that
-  run. Without one (another relay took over as leader, or the leader, which keeps
-  the newest 1,024 such records, dropped it), the copy takes the key (see the same-name copy above). A relaunched file keeps its key. The panel numbers its connection
+  run that already held the key keeps it and its requests, even when it closes straight
+  afterwards or the newcomer has to connect again. That holder is whichever connected first:
+  usually the original, but a same-name copy that connected first keeps the key, and the
+  original then gets the window key. The one gap: if the newcomer misses that message and the
+  holder closes, the newcomer is re-keyed again when it reconnects only while the leader still
+  has a record of that run. Without one (another relay took over as leader, or the leader, which
+  keeps the newest 1,024 such records, dropped it), the newcomer takes the key (see the same-name copy above). A relaunched file keeps its key. The panel numbers its connection
   attempts, so an old attempt that arrives late never replaces the current connection.
 - The "relaunch the plugin" advice is added when the plugin itself refuses the request type
   (the plugin now marks that refusal), not to a script's own error, and reaches calls made

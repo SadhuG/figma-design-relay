@@ -18,7 +18,7 @@ Every tip carries a mark:
   _fixed in v0.12.0_
 - **File keys last across restarts, with limits.** The plugin saves a `relay-…` id inside the
   document, so the key survives a plugin or Figma restart, and a key copied from a figma.com link
-  does not match it. A file that cannot store an id (view-only, with no id already stored under its name) gets a session-only `relay-…` key. A plugin that connects with a key another connected plugin run already holds (a second window, or a copy that still has the name stored with the id) gets a session-only window key (that key plus `-w…`); a copy under another name gets its own durable key instead. `list_files` marks both and says which. The second window never writes the document, and a key that is session-only stops
+  does not match it. A file that cannot store an id (view-only, with no id already stored under its name) gets a session-only `relay-…` key. A plugin that connects with a key another connected plugin run already holds (a second window, or a copy that still has the name stored with the id) gets a session-only window key (that key plus `-w…`); a copy under another name gets its own key instead (durable, unless it cannot store an id, as above). `list_files` marks both and says which. The second window never writes the document, and a key that is session-only stops
   working when its plugin closes. The plugin also stores the file's name beside the id: Figma
   copies that data into a duplicate, so a file whose name no longer matches the stored one is
   treated as a possible copy and gets a new key, even when the original is closed. The trade-off:
