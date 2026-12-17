@@ -158,10 +158,15 @@ export function utf8Length(text: string): number {
   let length = 0;
   for (let i = 0; i < text.length; i++) {
     const code = text.charCodeAt(i);
+    const next = text.charCodeAt(i + 1);
     if (code < 0x80) length += 1;
     else if (code < 0x800) length += 2;
-    // A surrogate pair is one 4-byte character: 2 for each half.
-    else if (code >= 0xd800 && code <= 0xdfff) length += 2;
+    else if (code >= 0xd800 && code <= 0xdbff && next >= 0xdc00 && next <= 0xdfff) {
+      // A surrogate pair is one 4-byte character.
+      length += 4;
+      i++;
+    }
+    // Any other character, an unpaired surrogate half included (sent as U+FFFD), is 3 bytes.
     else length += 3;
   }
   return length;
@@ -234,11 +239,18 @@ export function createTotalGuard(
 ): (bytes: number, otherFields?: number) => void {
   let total = 0;
   let message = 0;
+  let measured = 0;
   const advice =
     count === 1
       ? `Export a child frame${scalable ? ", or pass a smaller scale" : ""}.`
       : "Screenshot them in separate calls.";
+  /** "These 3 frames", or "The first 2 of these 3 frames" when refused before the last one. */
+  const frames = () =>
+    measured < count
+      ? `The first ${measured} of these ${count} frames already`
+      : `These ${count} frames`;
   return (bytes, otherFields = 0) => {
+    measured++;
     total += bytes;
     message += encodedSize(bytes) + otherFields;
     if (total > cap) {
@@ -246,7 +258,7 @@ export function createTotalGuard(
       throw new Error(
         count === 1
           ? `This export is ${size}, too large to send. ${advice}`
-          : `These ${count} frames export to ${size} together, too large to send at once. ${advice}`
+          : `${frames()} export to ${size} together, too large to send at once. ${advice}`
       );
     }
     if (message > MAX_EXPORT_MESSAGE_BYTES) {
@@ -254,7 +266,7 @@ export function createTotalGuard(
       throw new Error(
         count === 1
           ? `This export comes to ${size} to send, too large to send. ${advice}`
-          : `These ${count} frames come to ${size} to send together, too large to send at once. ${advice}`
+          : `${frames()} come to ${size} to send together, too large to send at once. ${advice}`
       );
     }
   };

@@ -337,6 +337,20 @@ describe("createTotalGuard", () => {
     expect(70_000_000 + 1_000_000).toBeLessThan(MAX_FULL_EXPORT_BYTES);
   });
 
+  // Refused before the rest are exported, so the size covers only the frames measured so far.
+  test("a refusal partway through names how many frames it measured", () => {
+    const bytes = createTotalGuard(3);
+    bytes(MAX_TILED_EXPORT_BYTES);
+    expect(() => bytes(2_000_000)).toThrow(
+      "The first 2 of these 3 frames already export to 62 MB together, too large to send at once. Screenshot them in separate calls."
+    );
+    const message = createTotalGuard(3, MAX_FULL_EXPORT_BYTES, false);
+    message(70_000_000, 200);
+    expect(() => message(1_000_000, 10_000_000)).toThrow(
+      "The first 2 of these 3 frames already come to 105 MB to send together, too large to send at once. Screenshot them in separate calls."
+    );
+  });
+
   test("a single export over the message limit is refused with the same advice", () => {
     const add = createTotalGuard(1, MAX_FULL_EXPORT_BYTES, true);
     expect(() => add(74_000_000, 6_000_000)).toThrow(
@@ -360,6 +374,10 @@ describe("encodedSize and utf8Length", () => {
     expect(utf8Length("é")).toBe(2);
     expect(utf8Length("€")).toBe(3);
     expect(utf8Length("😀")).toBe(4);
+    // An unpaired half is sent as the replacement character, three bytes.
+    expect(utf8Length("\ud83d")).toBe(3);
+    expect(utf8Length("a\ude00b")).toBe(5);
+    expect(utf8Length("\ude00\ud83d")).toBe(6);
     expect(utf8Length('{"nodeName":"Card é"}')).toBe(22);
   });
 });
