@@ -2207,7 +2207,10 @@ describe("a key already in use", () => {
 
   /** What one test here works with: its own leader, and helpers that stop once it has ended. */
   interface KeyFixture {
-    /** A plugin dialling "dup" whose every frame type is recorded from the first one. */
+    /**
+     * A plugin dialling "dup" whose every frame type is recorded from the first one. `closed`
+     * resolves when it closes after opening, and rejects if it closes without ever opening.
+     */
     dial(query: string): { socket: WebSocket; types: string[]; closed: Promise<void> };
     /** The sessions the leader lists. */
     listed(): (string | undefined)[];
@@ -2255,11 +2258,23 @@ describe("a key already in use", () => {
             `ws://127.0.0.1:${own.address()!.port}/ws?fileKey=dup&durable=1&relayStatus=1&${query}`
           );
           opened.push(socket);
-          // Tests here watch the close; an error before it is expected, never thrown.
+          // Errors surface through `closed` (or `open`), never thrown out of the test.
           socket.on("error", () => {});
+          let reached = false;
+          socket.once("open", () => {
+            reached = true;
+          });
           const types: string[] = [];
           socket.on("message", (data) => types.push(JSON.parse(data.toString()).type));
-          const closed = new Promise<void>((resolve) => socket.once("close", () => resolve()));
+          // Every attempt here reaches the relay, which may then close it: a socket that closes
+          // without ever opening never reached it, so `closed` rejects rather than passing.
+          const closed = new Promise<void>((resolve, reject) =>
+            socket.once("close", () =>
+              reached ? resolve() : reject(new Error("The socket closed before it opened."))
+            )
+          );
+          // A test that never awaits `closed` must not see its rejection as unhandled.
+          closed.catch(() => {});
           return { socket, types, closed };
         },
         listed() {
@@ -2411,6 +2426,8 @@ describe("a key already in use", () => {
     await open(current.socket);
     await k.until(() => k.listed().length > 0, "the plugin to be listed");
     const late = k.dial("fileName=A&session=s1&attempt=1");
+    // It reaches the relay, which then closes it.
+    await open(late.socket);
     await late.closed;
     expect(late.types).toEqual([]);
     expect(current.socket.readyState).toBe(WebSocket.OPEN);

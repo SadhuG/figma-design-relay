@@ -134,9 +134,19 @@ describe("planTiles", () => {
     expect(total).toBeLessThanOrEqual(MAX_TILED_PIXELS);
   });
 
-  test("1440x120000 is refused with the child-frame step", () => {
+  test("1440x120000 is refused with the child-layer step", () => {
     expect(() => planTiles(1440, 120000, 2, DEFAULT_BUDGET)).toThrow(
-      "This frame is 1440×120000. Even at half size it is over 32,767 px on a side (the most Figma and the relay decode) and 40 million pixels, too large to cut into tiles. Screenshot a child frame or section instead."
+      "This frame is 1440×120000. Even at half size it is over 32,767 px on a side (the most Figma and the relay decode) and 40 million pixels, too large to cut into tiles. Screenshot a child layer instead, or pass a scale under 0.5."
+    );
+  });
+
+  test("a layer with no child layers is told only to pass a scale under half", () => {
+    expect(() => planTiles(14000, 14000, 2, DEFAULT_BUDGET, '"Art" (1:3)', false)).toThrow(
+      /^"Art" \(1:3\) is 14000×14000\. Even at half size it is over 40 million pixels, too large to cut into tiles\. Pass a scale under 0\.5 instead\.$/
+    );
+    // The advice holds: under half, the same layer is planned.
+    expect(planTiles(14000, 14000, 0.4, DEFAULT_BUDGET, '"Art" (1:3)', false).scale).toBeLessThan(
+      0.5
     );
   });
 
@@ -522,7 +532,7 @@ describe("exportFitted", () => {
       },
     });
     await expect(promise).rejects.toThrow(
-      '"Page" (1:2) exports to 60 MB, too large to send. Screenshot a child frame, or pass a smaller scale.'
+      '"Page" (1:2) exports to 60 MB, too large to send. Screenshot a child layer, or pass a smaller scale.'
     );
   });
 

@@ -1486,7 +1486,7 @@ test("fit tiles refuses when the exports of several nodes together are too large
   );
 });
 
-test("fit tiles advises a child frame only when the layer has one", async () => {
+test("fit tiles advises a child layer only when the layer has one", async () => {
   const tall = (id: string, children?: unknown[]) => ({
     ...exportingFrame(id, 1440, 9000, []),
     ...(children ? { children } : {}),
@@ -1503,9 +1503,15 @@ test("fit tiles advises a child frame only when the layer has one", async () => 
   expect(leaf.error).toBe(
     '"30:14" (30:14) exports to 61 MB, too large to send. Pass a smaller scale.'
   );
+  // Too many pixels even at half size: the same rule.
+  nodes.set("30:16", exportingFrame("30:16", 14000, 14000, []));
+  const huge = await dispatch("get_screenshot", ["30:16"], { scale: 2, fit: "tiles" });
+  expect(huge.error).toBe(
+    '"30:16" (30:16) is 14000×14000. Even at half size it is over 40 million pixels, too large to cut into tiles. Pass a scale under 0.5 instead.'
+  );
   const parent = await dispatch("get_screenshot", ["30:15"], { scale: 2, fit: "tiles" });
   expect(parent.error).toBe(
-    '"30:15" (30:15) exports to 61 MB, too large to send. Screenshot a child frame, or pass a smaller scale.'
+    '"30:15" (30:15) exports to 61 MB, too large to send. Screenshot a child layer, or pass a smaller scale.'
   );
 });
 

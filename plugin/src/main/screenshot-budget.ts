@@ -54,7 +54,8 @@ function tiledScale(
   wanted: number,
   capScale: number,
   subject: string,
-  requested: number
+  requested: number,
+  hasChildren: boolean
 ): number {
   const sideScale = MAX_TILED_SIDE_PX / Math.max(width, height);
   const limit = Math.min(capScale, sideScale);
@@ -86,7 +87,7 @@ function tiledScale(
       ...(halfW * halfH > MAX_TILED_PIXELS ? ["40 million pixels"] : []),
     ];
     throw new Error(
-      `${subject} is ${Math.round(width)}×${Math.round(height)}. Even at half size it is over ${broken.join(" and ")}, too large to cut into tiles. Screenshot a child frame or section instead.`
+      `${subject} is ${Math.round(width)}×${Math.round(height)}. Even at half size it is over ${broken.join(" and ")}, too large to cut into tiles. ${hasChildren ? "Screenshot a child layer instead, or pass a scale under 0.5." : "Pass a scale under 0.5 instead."}`
     );
   }
   return scale;
@@ -95,19 +96,21 @@ function tiledScale(
 /**
  * Plan one tile (normal frames), full-width bands (frames taller than 3x their width), or a
  * row-major grid (wide frames that would drop under half size as a single image).
- * `subject` starts any refusal; callers pass the node's name and id.
+ * `subject` starts any refusal; callers pass the node's name and id. `hasChildren: false` (a layer
+ * with no child layers) drops the advice to screenshot a child layer.
  */
 export function planTiles(
   width: number,
   height: number,
   requested: number,
   budget: ImageBudget,
-  subject = "This frame"
+  subject = "This frame",
+  hasChildren = true
 ): { scale: number; tiles: TileRect[]; kind: "single" | "bands" | "grid" } {
   const capScale = Math.sqrt(MAX_TILED_PIXELS / (width * height));
   if (height > 3 * width) {
     const wanted = Math.min(requested, MAX_TILED_SCALE, budget.maxSidePx / width);
-    const scale = tiledScale(width, height, wanted, capScale, subject, requested);
+    const scale = tiledScale(width, height, wanted, capScale, subject, requested, hasChildren);
     const tiles = bandTiles(
       Math.round(width * scale),
       Math.round(height * scale),
@@ -118,7 +121,7 @@ export function planTiles(
 
   if (budget.maxSidePx / Math.max(width, height) < MIN_TILED_SCALE) {
     const wanted = Math.min(requested, MIN_TILED_SCALE);
-    const scale = tiledScale(width, height, wanted, capScale, subject, requested);
+    const scale = tiledScale(width, height, wanted, capScale, subject, requested, hasChildren);
     const tiles = gridTiles(
       Math.round(width * scale),
       Math.round(height * scale),
@@ -300,13 +303,15 @@ export async function exportFitted(options: {
   const { width, height, requested, format, budget, exportAt } = options;
   const tiling = options.fit === "tiles" && format === "PNG";
   const subject = options.subject ?? "This frame";
-  const plan = tiling ? planTiles(width, height, requested, budget, subject) : null;
+  const plan = tiling
+    ? planTiles(width, height, requested, budget, subject, options.hasChildren !== false)
+    : null;
 
   if (plan && plan.tiles.length > 1) {
     const bytes = await exportAt(plan.scale);
     if (bytes.length > MAX_TILED_EXPORT_BYTES) {
       throw new Error(
-        `${subject} exports to ${Math.round(bytes.length / 1_000_000)} MB, too large to send. ${options.hasChildren === false ? "Pass a smaller scale." : "Screenshot a child frame, or pass a smaller scale."}`
+        `${subject} exports to ${Math.round(bytes.length / 1_000_000)} MB, too large to send. ${options.hasChildren === false ? "Pass a smaller scale." : "Screenshot a child layer, or pass a smaller scale."}`
       );
     }
     const real = readPngSize(bytes) ?? {
