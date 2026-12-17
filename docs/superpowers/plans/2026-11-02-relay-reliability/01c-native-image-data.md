@@ -29,6 +29,14 @@ Squoosh, Apache-2.0) as ordinary dependencies: `@jsquash/png`, `@jsquash/jpeg`, 
 and `@jsquash/resize`. AVIF is left out. Tasks 5–8 make the move and remove the panel code;
 Task 9 is the guide and the live check.
 
+**Revised again 2026-11-13, after the Task 5 spike.** One process doing decode, resize and encode
+peaked at 4.5 GB for a 98-million-pixel resize, and at 4.4 GB even at 50 million, because each codec
+keeps its peak memory until its process ends. Resizing in strips still peaked at 3.0 GB. The user
+chose **one helper per step**: decode, resize and encode each run in their own short-lived child
+process, and the resize does the transparency maths only for pictures that have transparency. That
+fits the 2.5 GB budget up to **40 million pixels** (worst step 2.3 GB), so 40 million replaces 100
+million everywhere below.
+
 - **In:** N-01, N-02, N-03 below.
 - **Out:**
   - Formats jSquash's four packages do not read: AVIF, HEIC, TIFF, PSD, RAW. Colour profiles
@@ -36,8 +44,8 @@ Task 9 is the guide and the live check.
   - Changing a GIF. GIFs can be measured (`info`) only; anything else is refused with a "convert
     it to PNG first" step.
   - Filters and effects.
-  - Images over 100 million pixels. jSquash holds the whole decoded picture in memory (about
-    400 MB per copy at that size), so larger ones need an image library that works in strips.
+  - Images over 40 million pixels. jSquash holds the whole decoded picture in memory and each
+    codec keeps its peak, so larger ones need an image library that works in pieces (wasm-vips).
   - A jq language: `fields` is a list of key names, nothing more.
   - Paged reads (4b).
 
@@ -49,15 +57,16 @@ steps) still apply.
 
 - **N-01** A server image toolkit: read size and format, resize, crop, crop into tiles, and
   convert between PNG, JPEG and WebP. It uses jSquash's PNG, JPEG, WebP and resize packages and
-  runs each task in a helper child process, one task at a time, so running out of memory ends the
-  helper, never the relay. The release archive ships the codecs, so end users install nothing.
+  runs each step (decode, resize, encode) in its own short-lived helper child process, one call at
+  a time, so running out of memory ends a helper, never the relay, and no step's memory outlives
+  it. The release archive ships the codecs, so end users install nothing.
 - **N-02** A `process_image` tool:
   - **Sources:** a workspace file or base64 up to 64 MB, or a URL up to 32 MB (fetched
     DNS-pinned, `create_image`'s limit).
-  - **Source pixels:** at most 32,767 px on a side and 100 million pixels, checked from the
+  - **Source pixels:** at most 32,767 px on a side and 40 million pixels, checked from the
     file's header before anything is decoded.
   - **Work:** info, resize, crop and convert.
-  - **Result:** up to 16,384 px on a side, 100 million pixels and 64 MB.
+  - **Result:** up to 16,384 px on a side, 40 million pixels and 64 MB.
   - **Over a limit:** refused with the image's size, the limit and a next step.
   - **Output:** an image block, or a file inside the working directory.
   - It needs no Figma file and changes nothing in any document.
@@ -84,13 +93,16 @@ steps) still apply.
 - **Loading codecs under Node:** jSquash fetches its `.wasm` files by URL in a browser. On the
   server, `loadCodecs` reads each file from the package folder (resolved with `createRequire`) and
   passes it to the package's `init`. Nothing is downloaded at run time.
-- **Why a helper process:** tool handlers run in the agent's own relay process, which may be the
-  leader every file connects through. A child process (`child_process.fork`, `serialization:
-"advanced"` so bytes travel as `Uint8Array`) keeps an out-of-memory crash away from it.
-- **Why the limits:** decoded images take 4 bytes a pixel, and a resize holds the source and the
-  result at once. 100 million pixels is about 400 MB per copy, well inside WebAssembly's 4 GB.
-  16,384 px per side covers A1 print at 300 dpi, 8K and big posters. 64 MB caps the input the
-  agent sends and the file written.
+- **Why helper processes, one per step:** tool handlers run in the agent's own relay process,
+  which may be the leader every file connects through. A child process (`child_process.fork`,
+  `serialization: "advanced"` so pixels travel as `Uint8Array`) keeps an out-of-memory crash away
+  from it. WebAssembly memory never shrinks, so each step gets a fresh child that exits when it
+  answers: the decoder's, resizer's and encoder's peaks never add up.
+- **Why the limits (measured in Task 5, Node 24, per-step helpers):** at 40 million pixels the
+  worst step (a near-full-size resize of a transparent PNG) peaks at 2.3 GB and the relay process
+  at 0.6 GB; at 50 million the resize step reaches 2.9 GB. 40 million covers 8K (33 MP) and most
+  camera files; 16,384 px per side still allows long banners. 64 MB caps the input the agent sends
+  and the file written.
 - **No AVIF from the web:** `image-fetch.ts` asks for PNG, JPEG, WebP and GIF only, so image
   hosts that pick a format from the request send one of those instead of AVIF. Figma can't place
   AVIF either, so `create_image` gains from the same change.
@@ -100,7 +112,9 @@ steps) still apply.
 ## Tasks
 
 Tasks 0–4 Step 1 were built on 2026-11-08 (commits `995ada4` to `6073f3b`), with the image work in
-the plugin panel. Tasks 5–8 move it to the server.
+the plugin panel. Tasks 5–8 move it to the server. They run in the order 5, 8, 6, 7, 9: Task 8
+removes the panel code (leaving the plugin's `image-math.ts` for Task 6 to move), so every commit
+builds.
 
 ### Task 0: Claim the dev slot [N-01]
 
@@ -139,10 +153,26 @@ the plugin panel. Tasks 5–8 move it to the server.
 - Modify: `server/package.json`, `server/bun.lock`, `scripts/package-release.mjs` (staged-archive
   check), its test in `scripts/`
 
-- [ ] **Step 1: Add the packages.** Pick the newest version of each of `@jsquash/png`,
+Done 2026-11-13 (`a14010f`): `@jsquash/png` 3.1.1, `@jsquash/jpeg` 1.6.0, `@jsquash/webp` 1.5.0,
+`@jsquash/resize` 2.1.1. All four load under Node 24 (Node has no `ImageData` global, so the codecs
+module installs a small one). The staging script refuses a dev-slot build, so the spike reproduced
+its production install in a `mkdtemp` folder. Peak memory by design (lanczos3, premultiply on):
+
+| Design                               | 24 MP  | 40 MP  | 50 MP          | 98 MP              |
+| ------------------------------------ | ------ | ------ | -------------- | ------------------ |
+| One process, half-width resize       | 1.2 GB | —      | 2.2 GB (48 MP) | 4.5 GB             |
+| One process, near-full resize → WebP | —      | 3.5 GB | 4.4 GB         | —                  |
+| Two-pass strips, 72 MP result        | —      | —      | —              | 3.0 GB, WebP fails |
+| One helper per step, worst step      | —      | 2.3 GB | 2.9 GB         | —                  |
+| One helper per step, relay process   | —      | 0.6 GB | 0.7 GB         | —                  |
+
+A 40 MP near-full JPEG → WebP takes about 0.7 s decode, 5 s resize and 15 s encode, plus about
+0.4 s per helper start.
+
+- [x] **Step 1: Add the packages.** Pick the newest version of each of `@jsquash/png`,
       `@jsquash/jpeg`, `@jsquash/webp` and `@jsquash/resize` that is at least two weeks old, and
       add them with exact versions: `cd server && bun add --exact <each>@<version>`.
-- [ ] **Step 2: Spike under plain Node from a staged release.** In a `mkdtemp` directory, run
+- [x] **Step 2: Spike under plain Node from a staged release.** In a `mkdtemp` directory, run
       `bun scripts/package-release.mjs <tmp>/stage` (after both builds). Write a throwaway `.mjs`
       outside the repo that imports the four packages from `<tmp>/stage/server/node_modules`,
       initialises each from its `.wasm` file, then decodes a PNG, a JPEG and a WebP, resizes
@@ -153,18 +183,18 @@ the plugin panel. Tasks 5–8 move it to the server.
   - **Stop and ask the user** if a package won't load under Node, or the 14,000×7,000 run peaks
     over 2.5 GB. Say which package or number, and the options (vendor that codec, wasm-vips, or a
     lower pixel limit).
-- [ ] **Step 3: Write the failing test** in the release script's tests:
+- [x] **Step 3: Write the failing test** in the release script's tests:
       `staging refuses a jSquash package without its .wasm file` (fake install with one package
       folder missing its `.wasm`).
   - Run: `bun test ./scripts`
   - Expected: FAIL.
-- [ ] **Step 4: Implement** the check beside the existing runtime-dependency check: every
+- [x] **Step 4: Implement** the check beside the existing runtime-dependency check: every
       `@jsquash/*` runtime dependency must have at least one `.wasm` file staged.
   - Run: `bun test ./scripts && (cd server && bun test)`
   - Expected: PASS.
-- [ ] **Step 5: Commit** `build(server): add jSquash PNG, JPEG, WebP and resize`.
+- [x] **Step 5: Commit** `build(server): add jSquash PNG, JPEG, WebP and resize`.
 
-### Task 6: Server image toolkit in a helper process [N-01]
+### Task 6: Server image toolkit in helper processes, one per step [N-01]
 
 **Files:**
 
@@ -175,65 +205,85 @@ the plugin panel. Tasks 5–8 move it to the server.
 
 **Interfaces:**
 
-- Keeps (`image-math.ts`): `CropRect`, `OutFormat`, `targetSize`, `clampCrop`,
-  `MAX_RESULT_SIDE_PX`, `MAX_PIXELS`, `checkResultSize`, as in Task 1.
-- Produces (`image-codecs.ts`):
-  - `export type ImageOp = { kind: "info" } | { kind: "transform"; crop?: CropRect; maxSidePx?: number; width?: number; height?: number; format?: OutFormat; quality?: number } | { kind: "tiles"; tiles: CropRect[]; maxBytes?: number }`.
+- Keeps (`image-math.ts`): `CropRect`, `OutFormat`, `targetSize` (fit inside every bound given,
+  never enlarge), `clampCrop`, `MAX_RESULT_SIDE_PX`, `checkResultSize` (with the round-up
+  "million" wording), as they stand after the 2026-11-08 final review. `MAX_PIXELS` becomes
+  `40_000_000` and the refusal text says 40 million. Gains a pure
+  `cropPixels(rgba: Uint8Array, width: number, height: number, rect: CropRect): { rgba: Uint8Array; width: number; height: number }`.
+- Produces (`image-codecs.ts`), the per-step functions a helper runs:
   - `export async function loadCodecs(): Promise<void>`: initialises the four packages from their
-    `.wasm` files; safe to call twice.
-  - `export async function runImageOp(bytes: Uint8Array, op: ImageOp): Promise<ImageOpResult>`,
-    where `info` answers `{ width, height, format }`, `transform` answers
-    `{ bytes, width, height, format }` and `tiles` answers `{ tiles: Array<{ bytes, width, height }> }`.
-  - Rules:
-    - The format is read from the first bytes. A GIF is refused for anything but `info`:
-      `process_image can only measure GIFs. Convert it to PNG first, then resize or crop.`
-    - Crop first, in source pixels (`clampCrop`), then resize with `@jsquash/resize`'s
-      `lanczos3`, skipped when the size is unchanged.
-    - `checkResultSize` runs before resizing.
-    - The output format defaults to the source's.
-    - `quality` (0.1–1) becomes jSquash's 10–100 for JPEG and WebP.
-    - JPEG output is drawn over white first.
-    - `tiles` decodes once and encodes each tile as PNG. A tile over `maxBytes` is shrunk once by
-      `sqrt(maxBytes / bytes) * 0.9` and kept, even if it is still over.
-- Produces (`image-worker.ts`): the child's entry. On `{ id, bytes, op }` it calls `loadCodecs`
-  then `runImageOp`, and answers `{ id, result }` or `{ id, error }`.
-- Produces (`image-runner.ts`): `export const IMAGE_TASK_TIMEOUT_MS = 150_000`,
-  `export const IMAGE_HELPER_IDLE_MS = 60_000` and
-  `export class ImageRunner { constructor(opts?: { spawn?: () => HelperLike; timeoutMs?: number; idleMs?: number }); run<T>(bytes: Uint8Array, op: ImageOp): Promise<T>; close(): void }`,
-  plus one shared `export const imageRunner`.
-  - It forks lazily, beside its own module (`image-worker.js` from `dist/`, `.ts` under
-    `bun test`), with `serialization: "advanced"`.
-  - It runs one task at a time and keeps the helper for `idleMs`.
-  - At the timeout, it kills the helper and rejects with the time limit.
-  - If the helper exits mid-task, it rejects with
+    `.wasm` files and installs a minimal `ImageData` when Node lacks one; safe to call twice.
+  - `export async function decodeImage(bytes: Uint8Array): Promise<{ width: number; height: number; format: OutFormat; rgba: Uint8Array; hasAlpha: boolean }>`.
+    The format is read from the first bytes. A GIF is refused:
+    `process_image can only measure GIFs. Convert it to PNG first, then resize or crop.`
+    Anything else unreadable names the formats it reads. `hasAlpha` is true when any alpha byte is
+    below 255.
+  - `export async function resizePixels(rgba: Uint8Array, width: number, height: number, targetWidth: number, targetHeight: number, premultiply: boolean): Promise<Uint8Array>`
+    (`@jsquash/resize`, `lanczos3`, `linearRGB: false`).
+  - `export async function encodePixels(rgba: Uint8Array, width: number, height: number, format: OutFormat, quality?: number): Promise<Uint8Array>`.
+    `quality` (0.1–1) becomes jSquash's 10–100 for JPEG and WebP. JPEG is composited over white
+    first.
+- Produces (`image-worker.ts`): the helper's entry. It handles exactly one message, then exits:
+  `{ step: "decode", bytes }`, `{ step: "resize", rgba, width, height, targetWidth, targetHeight, premultiply }`
+  or `{ step: "encode", images: Array<{ rgba, width, height }>, format, quality? }` (several images
+  so 2a's tiles need one helper). It calls `loadCodecs`, runs the step, and answers
+  `{ result }` or `{ error }`.
+- Produces (`image-runner.ts`):
+  - `export type ImageOp = { kind: "info" } | { kind: "transform"; crop?: CropRect; maxSidePx?: number; width?: number; height?: number; format?: OutFormat; quality?: number } | { kind: "tiles"; tiles: CropRect[]; maxBytes?: number }`.
+  - `export const IMAGE_TASK_TIMEOUT_MS = 150_000`.
+  - `export class ImageRunner { constructor(opts?: { spawn?: () => HelperLike; timeoutMs?: number }); run<T>(bytes: Uint8Array, op: ImageOp): Promise<T>; close(): void }`,
+    plus one shared `export const imageRunner`.
+  - `info` reads the header with `readImageSize` (`image-size.ts`) and starts no helper; it works
+    for GIFs. It answers `{ width, height, format }`.
+  - `transform`: a decode helper; then, in the runner, `clampCrop` + `cropPixels` in source
+    pixels, `targetSize`, `checkResultSize`; then a resize helper (skipped when the size is
+    unchanged; `premultiply` = `hasAlpha`); then an encode helper. The output format defaults to
+    the source's. It answers `{ bytes, width, height, format, sourceWidth, sourceHeight }`.
+  - `tiles`: one decode helper; each tile cropped in the runner; one encode helper for all tiles
+    as PNG. A tile over `maxBytes` is shrunk once by `sqrt(maxBytes / bytes) * 0.9` (a resize
+    helper, then an encode helper) and kept, even if it is still over. It answers
+    `{ tiles: Array<{ bytes, width, height }> }`.
+  - Every step forks a fresh helper beside its own module (`image-worker.js` from `dist/`, `.ts`
+    under `bun test`), with `serialization: "advanced"`, and the helper exits after answering.
+  - One call at a time; a call waiting in line counts its wait against its own time limit.
+  - `IMAGE_TASK_TIMEOUT_MS` covers the whole call. At the limit it kills the running helper and
+    rejects with the time limit and a next step.
+  - If a helper exits before answering, the call rejects with
     `The image helper stopped while working on this image (it may have run out of memory). Try a smaller size or a crop.`
-    The next task forks a fresh helper.
+  - `close()` kills any running helper; nothing keeps the relay process alive while idle.
 
-- [ ] **Step 1: Move `image-math.ts`** and its test with `git mv`; fix imports.
-- [ ] **Step 2: Write the failing tests.**
+- [x] **Step 1: Move `image-math.ts`** and its test with `git mv`; fix imports. (Task 8 runs
+      first, so nothing in the plugin imports it any more.)
+- [x] **Step 2: Write the failing tests.**
+  - `image-math.test.ts` (moved): the limit is now 40 million (`checkResultSize` refuses
+    6,325×6,325); `cropPixels` copies the right rows and columns.
   - `image-codecs.test.ts` (real codecs, small fixtures made by the codecs themselves):
     - `PNG round trip keeps its size`.
-    - `600×400 at maxSidePx 200 gives 200×133`.
-    - `crop then resize works in source pixels`.
+    - `resizePixels turns 600×400 into 200×133`.
     - `transparent pixels turn white in JPEG`.
     - `WebP encodes and decodes`.
-    - `GIF info works and a GIF resize is refused with the convert step`.
+    - `hasAlpha is false for an opaque image and true when one pixel is see-through`.
+    - `a GIF decode is refused with the convert step`.
+  - `image-runner.test.ts` (fake helpers unless named):
+    - `info reads the header and starts no helper` (also for a GIF).
+    - `transform runs decode, resize and encode in three fresh helpers`.
+    - `crop then resize works in source pixels`.
+    - `resize is skipped when the size is unchanged`.
+    - `premultiply follows hasAlpha`.
+    - `one call at a time`.
+    - `a helper exit rejects with the memory hint, and the next call still works`.
+    - `a timeout kills the running helper`.
     - `a 100×700 PNG cut into three bands gives three tiles of the right heights`.
     - `an oversized tile is shrunk once`.
-  - `image-runner.test.ts` (fake helper):
-    - `one task at a time`.
-    - `a helper exit rejects with the memory hint, and the next task forks a new helper`.
-    - `a timeout kills the helper`.
-    - `an idle helper is closed after idleMs`.
-    - One real fork: `the real helper resizes a PNG`.
-- [ ] **Step 3: Run them and see them fail.**
+    - Real helpers: `the real helpers resize a PNG`.
+- [x] **Step 3: Run them and see them fail.**
   - Run: `cd server && bun test src/image-codecs.test.ts src/image-runner.test.ts`
   - Expected: FAIL, modules not found.
-- [ ] **Step 4: Implement** the codecs module, the worker and the runner.
-- [ ] **Step 5: Run them and see them pass.**
+- [x] **Step 4: Implement** the codecs module, the worker and the runner.
+- [x] **Step 5: Run them and see them pass.**
   - Run: `cd server && bun test && bun run build`, then confirm `dist/image-worker.js` exists.
   - Expected: PASS; no type errors.
-- [ ] **Step 6: Commit** `feat(server): image toolkit with jSquash in a helper process`.
+- [x] **Step 6: Commit** `feat(server): image toolkit with jSquash, one helper process per step`.
 
 ### Task 7: `process_image` runs on the server [N-02]
 
@@ -247,24 +297,25 @@ the plugin panel. Tasks 5–8 move it to the server.
 
 - The handler runs `loadImageSource`, then `imageRunner.run(bytes, op)`, then today's result
   rendering and `output.path` writer. It never sends a plugin request.
-- Result shape and error texts stay as Task 2 made them.
+- Result shape and error texts stay as they stand after the 2026-11-08 final review.
+- `image-source.ts`: `MAX_SOURCE_PIXELS` becomes `40_000_000`, and the refusal says 40 million.
 - Description, first sentence:
   `Resize, crop, convert or measure an image on the relay server, with no Figma file needed — it reads PNG, JPEG and WebP (GIFs for size only), not AVIF, HEIC, TIFF or PSD.`
 - `image-fetch.ts` sends `Accept: image/png,image/jpeg,image/webp,image/gif;q=0.9,*/*;q=0.5`.
 
-- [ ] **Step 1: Write the failing tests:**
+- [x] **Step 1: Write the failing tests:**
   - `process_image never sends a plugin request` (a fake node records zero sends).
   - `process_image works with no file connected`.
   - `process_image shrinks a real PNG end to end` (real runner).
   - `image downloads never ask for AVIF`.
-- [ ] **Step 2: Run them and see them fail.**
+- [x] **Step 2: Run them and see them fail.**
   - Run: `cd server && bun test`
   - Expected: FAIL on the new cases.
-- [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run them and see them pass.**
+- [x] **Step 3: Implement.**
+- [x] **Step 4: Run them and see them pass.**
   - Run: `cd server && bun test && bun run build`
   - Expected: PASS.
-- [ ] **Step 5: Commit** `feat(server): process_image runs on the relay server, Figma not needed`.
+- [x] **Step 5: Commit** `feat(server): process_image runs on the relay server, Figma not needed`.
 
 ### Task 8: Remove the panel image toolkit [N-01]
 
@@ -273,28 +324,29 @@ the plugin panel. Tasks 5–8 move it to the server.
 - Delete: `plugin/src/main/ui-tasks.ts`, `plugin/src/main/ui-tasks.test.ts`,
   `plugin/src/ui/image-tasks.ts`, `plugin/src/ui/image-tasks.test.ts`,
   `plugin/src/main/process-image.ts`, `plugin/src/main/process-image.test.ts`
+- Keep for Task 6: `plugin/src/ui/image-math.ts` and its test (Task 6 moves them with `git mv`).
 - Modify: `plugin/src/ui/App.tsx` (no `ui-task` handling), `plugin/src/main/code.ts` (no
   `ui-task-result` routing, no `process_image` case), `plugin/src/main/dispatcher.test.ts` and
   `plugin/src/main/capabilities.guard.test.ts` (drop `process_image`), `.claude/CLAUDE.md`
   (layout; tool count stays 65)
 
-- [ ] **Step 1: Delete and unwire.**
-- [ ] **Step 2: Check nothing is left.**
+- [x] **Step 1: Delete and unwire.**
+- [x] **Step 2: Check nothing is left.**
   - Run: `git grep -n -e "ui-task" -e "requestUiTask" -e "image-tasks" -e "process-image" -- plugin/`
   - Expected: no output.
-- [ ] **Step 3: Run everything.**
+- [x] **Step 3: Run everything.**
   - Run: `(cd plugin && bun test && bun run typecheck && bun run build)`, then
     `(cd server && bun test)`
   - Expected: PASS; zero type errors.
-- [ ] **Step 4: Commit** `refactor(plugin): remove the panel image toolkit`.
+- [x] **Step 4: Commit** `refactor(plugin): remove the panel image toolkit`.
 
 ### Task 9: Guide, then the live check [N-01, N-02, N-03]
 
-- [ ] **Step 1: Revise the agent guide.** `process_image` runs on the relay server and works with
+- [x] **Step 1: Revise the agent guide.** `process_image` runs on the relay server and works with
       Figma closed; it reads PNG, JPEG and WebP and measures GIFs; it doesn't read AVIF.
   - Run: `bun run format && bunx prettier --check --ignore-unknown "docs/**/*"`
   - Expected: all pass. Commit `docs: agent guide says process_image runs on the server`.
-- [ ] **Step 2: Live check through a Codex agent with computer use.** Start it with
+- [x] **Step 2: Live check through a Codex agent with computer use.** Start it with
       `delegate_task` (`target: { providerInstanceId: "codex", model: "gpt-6.1-sol" }`), after
       asking the user. Base its brief on the 0.12.0 one
       (`.superpowers/sdd/01b-files-versions-guide/live-check-brief.md` in the quick-wins worktree).
@@ -302,9 +354,10 @@ the plugin panel. Tasks 5–8 move it to the server.
       `hold-leader.mjs`, and calls tools through followers. The cases:
   - Shrink a 6,000×4,000 PNG to `maxSidePx: 2000` as WebP, and check the reported sizes.
   - Crop it, and check the result's size.
-  - A 14,000×7,000 PNG (98 million pixels) resized to `maxSidePx: 12000` succeeds. During it,
-    `list_files` on the leader still answers and every file stays connected.
-  - A 12,000×10,000 PNG is refused before it is decoded, with both numbers.
+  - A 7,700×5,190 transparent PNG (40 million pixels) resized to `maxSidePx: 7000` as WebP
+    succeeds. During it, `list_files` on the leader still answers and every file stays connected.
+    Record the time and the helpers' peak memory (Task Manager or `Get-Process node`).
+  - A 9,000×5,000 PNG (45 million pixels) is refused before it is decoded, with both numbers.
   - `info` on a JPEG URL; a GIF resize is refused with the convert step.
   - `output.path` writes inside the working directory and refuses a path outside it.
   - `process_image` works with the Dev plugin closed in every file.
@@ -314,7 +367,7 @@ the plugin panel. Tasks 5–8 move it to the server.
     reply lengths.
   - Expected: every case PASS, recorded in `docs/reference/<date>-native-image-data-live-check.md`
     and committed.
-- [ ] **Step 3: Mark 1c done** in `00-overview.md` and rebuild the pages:
+- [x] **Step 3: Mark 1c done** in `00-overview.md` and rebuild the pages:
       `node docs/superpowers/_src/build-folder-plan.mjs docs/superpowers/plans/2026-11-02-relay-reliability`,
       then format. Release 2 ships after 2b, through `finish-task`.
 

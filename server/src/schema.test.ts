@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { toolInputSchemas, validateRpc } from "./schema.js";
+import { processImageInput, toolInputSchemas, validateRpc } from "./schema.js";
 
 // A blank fileKey is not "no fileKey": treated as omitted, it would send an edit to the only
 // open file. Only an omitted key may use implicit routing.
@@ -46,6 +46,12 @@ describe("validateRpc get_layout_tree", () => {
 });
 
 describe("validateRpc", () => {
+  test("refuses process_image, which runs on the server, even with valid params", () => {
+    const result = validateRpc("process_image", undefined, { source: { path: "a.png" } });
+    expect(result.error).toContain("runs in the MCP server process");
+    expect(result.params).toBeUndefined();
+  });
+
   test("accepts a well-formed get_node request", () => {
     const result = validateRpc("get_node", ["4029:12345"]);
     expect(result.error).toBeNull();
@@ -111,6 +117,74 @@ describe("validateRpc run_script", () => {
     const result = validateRpc("run_script", undefined, { code: "return 1", fileKey: "abc" });
     expect(result.error).toBeNull();
     expect(result.params).toEqual({ code: "return 1" });
+  });
+});
+
+describe("validateRpc run_script fonts", () => {
+  const font = { family: "Inter", style: "Bold" };
+
+  test("fonts and fontsOptional survive validation", () => {
+    const result = validateRpc("run_script", undefined, {
+      code: "return 1",
+      fonts: [font],
+      fontsOptional: true,
+    });
+    expect(result.error).toBeNull();
+    expect(result.params).toEqual({ code: "return 1", fonts: [font], fontsOptional: true });
+  });
+
+  test("fonts capped at 50", () => {
+    const fonts = (n: number) =>
+      Array.from({ length: n }, (_, i) => ({ family: `F${i}`, style: "R" }));
+    expect(validateRpc("run_script", undefined, { code: "x", fonts: fonts(50) }).error).toBeNull();
+    expect(
+      validateRpc("run_script", undefined, { code: "x", fonts: fonts(51) }).error
+    ).not.toBeNull();
+  });
+
+  test("a font needs a family and a style", () => {
+    expect(
+      validateRpc("run_script", undefined, { code: "x", fonts: [{ family: "Inter", style: "" }] })
+        .error
+    ).not.toBeNull();
+  });
+});
+
+describe("validateRpc list_fonts", () => {
+  test("family and refresh survive; fileKey is dropped", () => {
+    const result = validateRpc("list_fonts", undefined, {
+      family: "inter",
+      refresh: true,
+      fileKey: "abc",
+    });
+    expect(result.error).toBeNull();
+    expect(result.params).toEqual({ family: "inter", refresh: true });
+  });
+
+  test("accepts no params", () => {
+    expect(validateRpc("list_fonts", undefined, {}).error).toBeNull();
+  });
+});
+
+describe("validateRpc check_layout", () => {
+  test("nodeId rides on nodeIds; deep and maxFindings survive; fileKey is dropped", () => {
+    const result = validateRpc("check_layout", ["1:2"], {
+      deep: true,
+      maxFindings: 50,
+      fileKey: "abc",
+    });
+    expect(result.error).toBeNull();
+    expect(result.params).toEqual({ deep: true, maxFindings: 50 });
+  });
+
+  test("accepts no node and no params", () => {
+    expect(validateRpc("check_layout", undefined, {}).error).toBeNull();
+  });
+
+  test("maxFindings is 1 to 200", () => {
+    expect(validateRpc("check_layout", undefined, { maxFindings: 0 }).error).not.toBeNull();
+    expect(validateRpc("check_layout", undefined, { maxFindings: 201 }).error).not.toBeNull();
+    expect(validateRpc("check_layout", undefined, { maxFindings: 200 }).error).toBeNull();
   });
 });
 
@@ -580,5 +654,66 @@ describe("FigJam creator extensions", () => {
       startAnchor: "bottom",
     };
     expect(params("create_connector", connector).params).toEqual(connector);
+  });
+});
+
+describe("process_image schema", () => {
+  const source = { base64: "AAAA" };
+  test("maxSidePx above 16384 is refused", () => {
+    expect(processImageInput.safeParse({ source, maxSidePx: 16385 }).success).toBe(false);
+    expect(processImageInput.safeParse({ source, maxSidePx: 16384 }).success).toBe(true);
+  });
+  test("crop needs a positive size", () => {
+    const crop = { x: 0, y: 0, width: 0, height: 10 };
+    expect(processImageInput.safeParse({ source, crop }).success).toBe(false);
+    expect(processImageInput.safeParse({ source, crop: { ...crop, width: 5 } }).success).toBe(true);
+  });
+  test("quality stays within 0.1 to 1 and the source takes exactly one kind", () => {
+    expect(processImageInput.safeParse({ source, quality: 0.05 }).success).toBe(false);
+    expect(processImageInput.safeParse({ source: {} }).success).toBe(false);
+    expect(processImageInput.safeParse({ source: { path: "a", url: "b" } }).success).toBe(false);
+  });
+  test("fileKey is no longer an input", () => {
+    expect("fileKey" in processImageInput.shape).toBe(false);
+  });
+  test("an old wire-form call through validateRpc is refused, not a crash", () => {
+    const result = validateRpc("process_image", undefined, { base64: "AAAA", op: {} });
+    expect(result.error).not.toBeNull();
+  });
+});
+
+describe("fields on JSON read tools", () => {
+  const tools = [
+    "get_document",
+    "get_node",
+    "get_selection",
+    "get_layout_tree",
+    "get_variable_defs",
+    "get_styles",
+  ] as const;
+  const base: Record<string, Record<string, unknown>> = {
+    get_node: { nodeId: "1:2" },
+    get_layout_tree: { rootId: "1:2" },
+  };
+
+  test("every JSON read tool accepts fields, optionally", () => {
+    for (const tool of tools) {
+      const schema = toolInputSchemas[tool];
+      expect(schema.safeParse({ ...base[tool] }).success, tool).toBe(true);
+      expect(schema.safeParse({ ...base[tool], fields: ["id", "name"] }).success, tool).toBe(true);
+    }
+  });
+
+  test("fields holds 1 to 30 names of 1 to 64 characters", () => {
+    for (const tool of tools) {
+      const schema = toolInputSchemas[tool];
+      const ok = (fields: string[]) => schema.safeParse({ ...base[tool], fields }).success;
+      expect(ok([]), tool).toBe(false);
+      expect(ok(Array.from({ length: 30 }, (_, i) => `k${i}`)), tool).toBe(true);
+      expect(ok(Array.from({ length: 31 }, (_, i) => `k${i}`)), tool).toBe(false);
+      expect(ok([""]), tool).toBe(false);
+      expect(ok(["a".repeat(64)]), tool).toBe(true);
+      expect(ok(["a".repeat(65)]), tool).toBe(false);
+    }
   });
 });

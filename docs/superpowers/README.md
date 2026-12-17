@@ -153,7 +153,8 @@ Drive it with `superpowers:subagent-driven-development` or `superpowers:executin
   (35 requirements), built from
   [`specs/2026-11-02-relay-reliability-backlog.md`](specs/2026-11-02-relay-reliability-backlog.md).
   The first folder plan with linked HTML pages (`00-overview.html` to start); rebuild them with
-  `build-folder-plan.mjs`. Release 1 (0.12.0) delivered phases 01a and 01b; its live check is
-  `docs/reference/2026-11-13-relay-quick-wins-live-check.md`. Phase 01c is planned (it opens
-  release 2), and R-ENV-01 (installing ImageMagick and jq) is deferred until the user approves
-  installing software.
+  `build-folder-plan.mjs`. Releases 1 (0.12.0, phases 01a and 01b) and 2 (0.13.0, phases 01c,
+  02a and 02b) delivered; live checks in
+  `docs/reference/2026-11-13-relay-quick-wins-live-check.md` and
+  `docs/reference/2026-11-13-release-2-live-check.md`. R-ENV-01 (installing ImageMagick and jq)
+  is deferred until the user approves installing software.

@@ -23,6 +23,8 @@ const READ_ONLY_CASES = new Set([
   "whoami",
   "get_libraries",
   "search_design_system",
+  "list_fonts",
+  "check_layout",
 ]);
 
 describe("capability guard", () => {
@@ -32,6 +34,15 @@ describe("capability guard", () => {
   test("the dispatcher scan finds the cases", () => {
     expect(cases.length).toBeGreaterThan(40);
     expect(cases).toContain("run_script");
+  });
+
+  // A script that names fonts arrives as its own request type, so a plugin that does not know
+  // it refuses before running the script; this one runs it exactly like run_script.
+  test("run_script_fonts is dispatched and gated like run_script", () => {
+    expect(cases).toContain("run_script_fonts");
+    expect(CAPABILITIES.run_script_fonts.editors).toEqual(CAPABILITIES.run_script.editors);
+    // Its refusals name the tool the agent called.
+    expect(CAPABILITIES.run_script_fonts.tool).toBe("run_script");
   });
 
   test("every writing case has a capability entry that excludes Dev Mode", () => {

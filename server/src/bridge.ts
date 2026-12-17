@@ -1,15 +1,27 @@
 import { WebSocketServer, WebSocket } from "ws";
+import { randomUUID } from "node:crypto";
 import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
-import { BLANK_FILE_KEY, EDITOR_TYPES, isBlankFileKey, withFile } from "./types.js";
+import {
+  BLANK_FILE_KEY,
+  EDITOR_TYPES,
+  isBlankFileKey,
+  isReservedRelayKey,
+  isWindowKey,
+  publicToolName,
+  RUN_SCRIPT_FONTS,
+  withFile,
+} from "./types.js";
 import { ActivityLog } from "./activity.js";
 import { isReadRequest } from "./reads.js";
+import { withOlderPluginAdvice } from "./older-plugin.js";
 import type { CallOrigin } from "./activity.js";
 import type {
   BridgeRequest,
   BridgeResponse,
   ConnectedFile,
   EditorType,
+  ListedFile,
   MatchedBy,
   SendOptions,
 } from "./types.js";
@@ -22,7 +34,10 @@ export const REQUEST_TIMEOUT_MS = 180_000;
  * still finish: say so, to keep agents from re-running a script and duplicating its output.
  */
 export function timeoutMessage(requestType: string, requestId: string): string {
-  const id = requestType === "run_script" ? ` Request id: ${requestId}.` : "";
+  const id =
+    requestType === "run_script" || requestType === RUN_SCRIPT_FONTS
+      ? ` Request id: ${requestId}.`
+      : "";
   return (
     "Request timed out (3 minutes). Figma may still be running it, and its edits may continue " +
     "to appear. Do not re-run the same call blindly: inspect the result first (the ids you " +
@@ -36,6 +51,8 @@ interface PendingRequest {
   reject: (err: Error) => void;
   timeout: ReturnType<typeof setTimeout>;
   ws: WebSocket;
+  /** The request type sent, so a refusal can be matched to it. */
+  type: string;
 }
 
 interface ConnectionEntry {
@@ -46,10 +63,25 @@ interface ConnectionEntry {
   pluginVersion?: string;
   build?: string;
   isAlive: boolean;
+  /**
+   * Per-plugin-run id; tells a reconnect from a second copy of the file. A plugin before 0.13.0
+   * sends none, and gets a token the leader made for this connection (`legacySession`).
+   */
+  session?: string;
+  /** The session is a leader-made token: the plugin sent none, so it is replaced as before. */
+  legacySession?: boolean;
+  /** The panel's number for this connection attempt; it only goes up within a session. */
+  attempt?: number;
+  /** False when the key lasts only this plugin run. Absent on older plugins. */
+  durable?: boolean;
+  keyReason?: "duplicate" | "readonly";
   /** Dialled with `relayStatus=1`: the plugin understands `relay-status` frames. */
   wantsStatus: boolean;
   connectedAt: number;
-  /** Its place in the bridge's event order (see `Bridge.events`). */
+  /**
+   * Its key's FIRST connection's place in the bridge's event order (see `Bridge.firstSeen`),
+   * kept across reconnects of the same key.
+   */
   connectSeq: number;
   lastCallAt?: number;
 }
@@ -62,6 +94,59 @@ const LABEL_PATTERN = new RegExp(String.raw`^[\w.:+-]{1,${MAX_LABEL_LENGTH}}$`);
 function cleanLabel(value: string | undefined): string | undefined {
   return value !== undefined && LABEL_PATTERN.test(value) ? value : undefined;
 }
+
+/**
+ * What to do with a plugin dialling a key, decided once, on arrival:
+ * - `accept`: nothing holds the key.
+ * - `replace`: a reconnect of the same session, or the key's socket is no longer open (the file
+ *   was closed, so this is its relaunch).
+ * - `rekey`: another session holds the key on an open socket. Two plugin runs are live at once,
+ *   so the newcomer is a second copy or window and must take a key of its own. It is never left
+ *   waiting to see whether the holder goes: whatever the holder does next, a copy that was open
+ *   beside it must not inherit its key. Figma closes a file's old plugin run before it starts
+ *   the new one, so a relaunch finds the key free.
+ * - `obsolete`: an older attempt of the session, reaching the relay after the one that replaced
+ *   it. The panel has already given it up.
+ *
+ * The heartbeat's `isAlive` flag is not consulted: it is false between a ping and its pong, and
+ * a newcomer arriving then must not evict a live original. An old socket that died without a
+ * close therefore keeps the key until the heartbeat drops it; a relaunch in that time is
+ * re-keyed, which is safe, and the next one gets the key back.
+ */
+export function connectionDecision(
+  existing: { session: string; open: boolean; attempt?: number } | undefined,
+  session: string,
+  attempt?: number
+): "accept" | "replace" | "rekey" | "obsolete" {
+  if (!existing) return "accept";
+  if (existing.session === session) {
+    const older =
+      attempt !== undefined && existing.attempt !== undefined && attempt < existing.attempt;
+    return older ? "obsolete" : "replace";
+  }
+  return existing.open ? "rekey" : "replace";
+}
+
+/**
+ * How many re-keyed plugin runs the bridge remembers (`Bridge.rekeyedRuns`). A run that missed
+ * its re-key dials again within seconds, so the cap only bounds the memory.
+ */
+export const MAX_REKEYED_RUNS = 1024;
+
+/** A panel's connection attempt number from the socket URL; anything but digits is dropped. */
+function attemptNumber(value: string | undefined): number | undefined {
+  return value !== undefined && /^[0-9]{1,15}$/.test(value) ? Number(value) : undefined;
+}
+
+/** What a plugin connected with, beyond its key, name and editor. */
+type ConnectionVersions = {
+  pluginVersion?: string;
+  build?: string;
+  session?: string;
+  attempt?: number;
+  durable?: boolean;
+  keyReason?: "duplicate" | "readonly";
+};
 
 /** How many disconnected files the bridge remembers, and for how long. */
 export const MAX_DEPARTED = 64;
@@ -81,6 +166,9 @@ export interface DepartedFile {
   connectedAt: number;
   /** When it disconnected. */
   at: number;
+  /** As the plugin reported it; absent on older plugins. */
+  durable?: boolean;
+  keyReason?: ConnectedFile["keyReason"];
   /** Its editor, when the plugin said; a relaunch must be in the same one. */
   editorType?: EditorType;
   /**
@@ -88,6 +176,13 @@ export interface DepartedFile {
    * the file relaunched: one that opened while this file was still open is a second file.
    */
   departSeq?: number;
+}
+
+/** How the file connected, as the plugin reported it: its key's make and its editor. */
+export interface KeyIdentity {
+  durable?: boolean;
+  keyReason?: ConnectedFile["keyReason"];
+  editorType?: EditorType;
 }
 
 export class DepartedFiles {
@@ -99,11 +194,19 @@ export class DepartedFiles {
     fileKey: string,
     fileName: string,
     connectedAt = 0,
-    editorType?: EditorType,
+    identity: KeyIdentity = {},
     departSeq?: number
   ): void {
     this.files.delete(fileKey);
-    this.files.set(fileKey, { fileName, connectedAt, at: this.now(), editorType, departSeq });
+    this.files.set(fileKey, {
+      fileName,
+      connectedAt,
+      at: this.now(),
+      ...(departSeq === undefined ? {} : { departSeq }),
+      ...(identity.durable === undefined ? {} : { durable: identity.durable }),
+      ...(identity.keyReason ? { keyReason: identity.keyReason } : {}),
+      ...(identity.editorType ? { editorType: identity.editorType } : {}),
+    });
     // A Map iterates in insertion order, so the first key is the oldest.
     while (this.files.size > MAX_DEPARTED) {
       this.files.delete(this.files.keys().next().value!);
@@ -133,10 +236,59 @@ export class DepartedFiles {
   }
 }
 
+/**
+ * The connected files that may answer for a disconnected file's key: the same document, back
+ * under another key.
+ * - A durable key, or a `<key>-w…` session key, is answered only by that exact key reconnecting
+ *   (an exact match, so it never reaches here): nothing else qualifies. The `-w` suffix is given
+ *   to any second plugin session holding the same stored id, which may be a second window of the
+ *   document or a copy of it, so `<key>` and `<key>-w…` never stand in for each other.
+ * - Any other key (an `unsaved-…` key, a view-only file's session key, or an older plugin that
+ *   reports neither) may be answered by a same-named file in the same editor that connected
+ *   after it disconnected. A same-named file that was already open before then (two "Untitled"
+ *   files), or one in another editor, is a different file. "After" is the bridge's event order:
+ *   the key's first connection (`connectSeq`, kept across its reconnects) against the
+ *   departure (`departSeq`), so neither a clock tie nor a reconnect of an older file passes.
+ *   The bridge sends such a candidate reads only, and declines it when evictions from its
+ *   first-connection cache leave the order uncertain.
+ */
+export function relaunchCandidates<
+  T extends {
+    fileKey: string;
+    fileName: string;
+    connectedAt: number;
+    editorType?: EditorType;
+    connectSeq?: number;
+  },
+>(departedKey: string, departed: DepartedFile, connected: T[]): T[] {
+  // A window key is exact-only by its shape too, even when its connection reported no make.
+  const keyed =
+    departed.durable === true || departed.keyReason === "duplicate" || isWindowKey(departedKey);
+  if (keyed) return [];
+  const connectedSince = (file: T): boolean =>
+    file.connectSeq !== undefined && departed.departSeq !== undefined
+      ? file.connectSeq > departed.departSeq
+      : file.connectedAt > departed.at;
+  return connected.filter(
+    (file) =>
+      file.fileName === departed.fileName &&
+      file.editorType === departed.editorType &&
+      connectedSince(file)
+  );
+}
+
 export class Bridge {
   private wss: WebSocketServer;
   private connections = new Map<string, ConnectionEntry>();
   private pending = new Map<string, PendingRequest>();
+  /**
+   * Plugin runs told to re-key, as key and session, oldest first, at most `MAX_REKEYED_RUNS`.
+   * A panel can miss the frame (a dropped socket, Retry now) and dial the old key again after
+   * the original has closed. That run was open beside the original, so it is re-keyed again.
+   * In memory only: a relay that takes over in that moment has never seen either run, and
+   * meets the copy as any copy that connects while the original is not connected.
+   */
+  private rekeyedRuns = new Set<string>();
   private counter = 0;
   private pingTimer: ReturnType<typeof setInterval> | null = null;
   private followerCount = 0;
@@ -178,18 +330,21 @@ export class Bridge {
       console.error("WebSocketServer error:", err);
     });
 
-    this.pingTimer = setInterval(() => {
-      for (const [fileKey, entry] of this.connections) {
-        if (!entry.isAlive) {
-          entry.ws.terminate();
-          this.dropConnection(fileKey, entry.ws);
-          console.error(`Plugin dead (no pong): ${entry.fileName} (${fileKey})`);
-          continue;
-        }
-        entry.isAlive = false;
-        entry.ws.ping();
+    this.pingTimer = setInterval(() => this.heartbeat(), 30_000);
+  }
+
+  /** One heartbeat tick: drop sockets that missed the last ping, then ping the rest. */
+  heartbeat(): void {
+    for (const [fileKey, entry] of this.connections) {
+      if (!entry.isAlive) {
+        entry.ws.terminate();
+        this.dropConnection(fileKey, entry.ws);
+        console.error(`Plugin dead (no pong): ${entry.fileName} (${fileKey})`);
+        continue;
       }
-    }, 30_000);
+      entry.isAlive = false;
+      entry.ws.ping();
+    }
   }
 
   handleUpgrade(request: IncomingMessage, socket: Duplex, head: Buffer): void {
@@ -201,13 +356,24 @@ export class Bridge {
 
     const url = new URL(request.url, "http://localhost");
     const {
-      fileKey,
+      fileKey: sentKey,
+      relayKey,
       fileName = "Unknown",
       editorType,
       relayStatus,
+      session,
+      attempt,
+      durable,
+      keyReason,
       pluginVersion,
       build,
     } = Object.fromEntries(url.searchParams);
+    // A plugin from 0.13.0 on sends its relay- key here and a session key as fileKey, which is
+    // all a 0.12 leader reads: such a leader cannot keep two copies with one stored key apart.
+    // This leader can, so it files the plugin under the relay- key.
+    // Stored trimmed, as every lookup trims the key it is given.
+    const trimmedRelayKey = relayKey?.trim();
+    const fileKey = trimmedRelayKey?.startsWith("relay-") ? trimmedRelayKey : sentKey?.trim();
     const editor = EDITOR_TYPES.find((known) => known === editorType);
 
     if (!fileKey) {
@@ -220,6 +386,10 @@ export class Bridge {
       this.handleConnection(ws, fileKey, fileName, editor, relayStatus === "1", {
         pluginVersion: cleanLabel(pluginVersion),
         build: cleanLabel(build),
+        session: cleanLabel(session),
+        attempt: attemptNumber(attempt),
+        durable: durable === "1" ? true : durable === "0" ? false : undefined,
+        keyReason: keyReason === "duplicate" || keyReason === "readonly" ? keyReason : undefined,
       });
     });
   }
@@ -230,26 +400,86 @@ export class Bridge {
     fileName: string,
     editorType: EditorType | undefined,
     wantsStatus: boolean,
-    versions: { pluginVersion?: string; build?: string } = {}
+    versions: ConnectionVersions = {}
   ): void {
-    // Replace existing connection for the same file
+    const { session, attempt } = versions;
     const existing = this.connections.get(fileKey);
-    if (existing) {
-      existing.ws.close();
+    // An older plugin sends no session: keep replacing, as before.
+    const decision = this.wasRekeyed(fileKey, session)
+      ? "rekey"
+      : existing &&
+          session !== undefined &&
+          existing.session !== undefined &&
+          !existing.legacySession
+        ? connectionDecision(
+            {
+              session: existing.session,
+              open: existing.ws.readyState === WebSocket.OPEN,
+              attempt: existing.attempt,
+            },
+            session,
+            attempt
+          )
+        : "replace";
+    if (decision === "obsolete" || decision === "rekey") {
+      // Never filed, so it has no error handler yet; its errors must not crash the relay.
+      ws.on("error", () => {});
+      if (decision === "obsolete") return ws.close();
+      this.rememberRekeyed(fileKey, session!);
+      console.error(`Duplicate file key, asking the newcomer to re-key: ${fileName} (${fileKey})`);
+      ws.send(JSON.stringify({ type: "relay-rekey" }), () => ws.close());
+      return;
     }
+    this.registerConnection(ws, fileKey, fileName, editorType, wantsStatus, versions);
+  }
+
+  private wasRekeyed(fileKey: string, session: string | undefined): boolean {
+    return session !== undefined && this.rekeyedRuns.has(`${fileKey}\n${session}`);
+  }
+
+  private rememberRekeyed(fileKey: string, session: string): void {
+    this.rekeyedRuns.add(`${fileKey}\n${session}`);
+    // A Set iterates in insertion order, so the first entry is the oldest.
+    if (this.rekeyedRuns.size > MAX_REKEYED_RUNS) {
+      this.rekeyedRuns.delete(this.rekeyedRuns.values().next().value!);
+    }
+  }
+
+  /** File a plugin socket under its key, replacing the key's current socket if any. */
+  private registerConnection(
+    ws: WebSocket,
+    fileKey: string,
+    fileName: string,
+    editorType: EditorType | undefined,
+    wantsStatus: boolean,
+    versions: ConnectionVersions
+  ): void {
+    const { session, attempt, durable, keyReason, ...labels } = versions;
+    const existing = this.connections.get(fileKey);
     this.departed.forget(fileKey);
     this.connections.set(fileKey, {
       ws,
       fileKey,
       fileName,
       editorType,
-      ...versions,
+      ...labels,
+      // A plugin before 0.13.0 sends no session. Pinned follow-ups (the search fan-out, a
+      // screenshot batch, Code Connect writes) need one, so the leader makes a token for this
+      // connection; a socket that replaces it gets a new one, so a pin to the old is refused.
+      session: session ?? `conn-${randomUUID()}`,
+      ...(session === undefined ? { legacySession: true } : {}),
+      ...(attempt === undefined ? {} : { attempt }),
+      ...(durable === undefined ? {} : { durable }),
+      ...(durable === false && keyReason ? { keyReason } : {}),
       isAlive: true,
       wantsStatus,
       connectedAt: Date.now(),
       connectSeq: this.firstSeenSeq(fileKey),
     });
     console.error(`Plugin connected: ${fileName} (${fileKey})`);
+    // Replace the existing connection for the same file only once this one is filed. Its own
+    // close handler then drops nothing, since the key no longer names its socket.
+    if (existing) existing.ws.close();
     if (wantsStatus) this.sendStatus(ws);
 
     ws.on("pong", () => {
@@ -265,7 +495,8 @@ export class Bridge {
           typeof resp !== "object" ||
           typeof resp.requestId !== "string" ||
           typeof resp.type !== "string" ||
-          (resp.error !== undefined && typeof resp.error !== "string")
+          (resp.error !== undefined && typeof resp.error !== "string") ||
+          (resp.code !== undefined && typeof resp.code !== "string")
         ) {
           throw new Error("Malformed plugin response");
         }
@@ -273,6 +504,9 @@ export class Bridge {
         if (pending && pending.ws === ws) {
           clearTimeout(pending.timeout);
           this.pending.delete(resp.requestId);
+          if (resp.error !== undefined) {
+            resp.error = withOlderPluginAdvice(resp.error, resp.code, pending.type);
+          }
           pending.resolve(resp);
         }
       } catch {
@@ -349,7 +583,11 @@ export class Bridge {
       fileKey,
       current.fileName,
       current.connectedAt,
-      current.editorType,
+      {
+        durable: current.durable,
+        keyReason: current.keyReason,
+        editorType: current.editorType,
+      },
       ++this.events
     );
     this.pruneFirstSeen();
@@ -369,14 +607,19 @@ export class Bridge {
   /**
    * Resolve which connection to use.
    * - A known fileKey selects that connection.
-   * - With `exact`, any other key is refused: a tool's follow-up requests name the file that
-   *   answered its first one, and must never reach a different file.
+   * - With `exact`, any other key is refused, relaunchCandidates included, and a connected key
+   *   now held by another plugin session than `options.session` is refused too: a tool's
+   *   follow-up requests name the file that answered its first one, and must never reach a
+   *   different file.
    * - Any other key is forgiven only for a read (`isReadRequest`): a request that changes the
    *   file or the editor is refused, listing the connected files.
-   * - For a read, the key of a file that disconnected selects the one file with its name and
-   *   editor that connected since (assumed to be it, relaunched); no single such file refuses.
-   * - For a read, any other unknown fileKey falls back to the only connected file, or to the
-   *   one file whose name matches (see matchFile); the notice says which file was used.
+   * - For a read, the key of a file that disconnected: a durable or `-w` key is answered only by
+   *   itself reconnecting (relaunchCandidates is empty for it), so it is refused. Any other key
+   *   selects the one file with its name and editor that connected since (assumed to be it,
+   *   relaunched); no single such file refuses.
+   * - For a read, any other unknown fileKey: a `relay-` key is refused; any other falls back to
+   *   the only connected file, or to the one file whose name matches (see matchFile), with a
+   *   notice.
    * - With no fileKey, one connected file is used; several throw with a helpful message.
    */
   private resolveConnection(
@@ -392,8 +635,21 @@ export class Bridge {
         "Exact routing needs a fileKey, and none was given, so this request was not sent to a guessed file. Call the tool again; pass a fileKey from list_files if several files are open."
       );
     }
+    // Every key lookup (connected, departed, relaunch, exactness) uses the trimmed key, as Code
+    // Connect does; only the name match keeps the caller's own text (`requested`).
+    const requested = fileKey;
+    fileKey = fileKey?.trim();
     if (fileKey) {
       const exact = this.connections.get(fileKey);
+      if (exact && options.exact && options.session !== undefined) {
+        // The key may have passed to another plugin session since the first answer: the
+        // original closed and a copy holding the same stored id connected under it.
+        if (exact.session !== options.session) {
+          throw new Error(
+            `${JSON.stringify(exact.fileName)} (fileKey: ${fileKey}) is now another plugin session than the one that answered this call's first request (the file was closed and reopened, or a copy took its key), so this request was not sent. Check the file with list_files, then call the tool again.`
+          );
+        }
+      }
       if (exact) return { entry: exact, matchedBy: "key" };
       const available = this.listConnectedFiles();
       const listing = available.map((f) => `"${f.fileName}" (fileKey: ${f.fileKey})`).join(", ");
@@ -425,17 +681,11 @@ export class Bridge {
         );
       }
       if (departed) {
-        // A relaunch connects after the file it replaces has gone, in the same editor; a
-        // same-named file that opened while it was still open (two "Untitled" files), or in
-        // another editor, is a different file. Even a match is only assumed to be the same
-        // file, which is why only reads come this far.
+        // A durable or -w key gets no candidates (it answers only to itself); any other key gets
+        // the same-named files in its editor first seen after it left (relaunchCandidates).
+        // Even a match is only assumed to be the same file, which is why only reads come this far.
         const departSeq = departed.departSeq ?? Number.POSITIVE_INFINITY;
-        const relaunched = [...this.connections.values()].filter(
-          (entry) =>
-            entry.fileName === departed.fileName &&
-            entry.editorType === departed.editorType &&
-            entry.connectSeq > departSeq
-        );
+        const relaunched = relaunchCandidates(fileKey, departed, [...this.connections.values()]);
         const name = JSON.stringify(departed.fileName);
         // After evictions from the first-connection cache, a candidate that looks new may be an
         // old file reconnecting. Then the order is unknown, and the guess is declined.
@@ -464,9 +714,12 @@ export class Bridge {
           }`
         );
       }
-      const { file, notice, by } = matchFile(available, fileKey);
+      // Never seen (or forgotten): an unknown relay- key is refused, others may fall back.
+      // The caller's own text, so an exact displayed name still matches first.
+      const { file, notice, error, by } = matchFile(available, requested!);
+      if (error) throw new Error(error);
       const matched = file && this.connections.get(file.fileKey);
-      if (matched) return { entry: matched, notice, matchedBy: by };
+      if (matched) return { entry: matched, notice, ...(by ? { matchedBy: by } : {}) };
       const hint =
         available.length > 0
           ? ` Connected files: ${listing}. Call list_files and pass one of these fileKeys.`
@@ -526,14 +779,21 @@ export class Bridge {
     return this.departed.keys();
   }
 
-  /** Return public file identities and editor types, omitting dashboard timing fields. */
-  listConnectedFiles(): ConnectedFile[] {
+  /**
+   * Return public file identities and editor types, omitting dashboard timing fields. With
+   * `withSessions`, each file also carries its plugin `session`: an internal listing for a tool
+   * that dispatches against it (search's fan-out), never shown by list_files.
+   */
+  listConnectedFiles(withSessions = false): ListedFile[] {
     return [...this.connections.values()].map((entry) => ({
       fileKey: entry.fileKey,
       fileName: entry.fileName,
       ...(entry.editorType ? { editorType: entry.editorType } : {}),
       ...(entry.pluginVersion ? { pluginVersion: entry.pluginVersion } : {}),
       ...(entry.build ? { build: entry.build } : {}),
+      ...(entry.durable === undefined ? {} : { durable: entry.durable }),
+      ...(entry.keyReason ? { keyReason: entry.keyReason } : {}),
+      ...(withSessions && entry.session !== undefined ? { session: entry.session } : {}),
     }));
   }
 
@@ -555,6 +815,8 @@ export class Bridge {
     origin: CallOrigin = { kind: "local" },
     options: SendOptions = {}
   ): Promise<BridgeResponse> {
+    // The activity log (the dashboard) names the public tool; dispatch keeps the wire name.
+    const logged = publicToolName(requestType);
     return new Promise((resolveCall, rejectCall) => {
       let entry: ConnectionEntry;
       let notice: string | undefined;
@@ -562,26 +824,27 @@ export class Bridge {
       try {
         ({ entry, notice, matchedBy } = this.resolveConnection(requestType, fileKey, options));
       } catch (err) {
-        this.activity.start(requestType, origin, null)((err as Error).message);
+        this.activity.start(logged, origin, null)((err as Error).message);
         rejectCall(err);
         return;
       }
 
       // Every way this promise settles goes through these two, so each call is
       // logged exactly once, timeouts and disconnects included.
-      const finish = this.activity.start(requestType, origin, {
+      const finish = this.activity.start(logged, origin, {
         fileKey: entry.fileKey,
         fileName: entry.fileName,
       });
       const resolve = (plugin: BridgeResponse): void => {
         finish(plugin.error);
-        // Named by the bridge, not the plugin: the file this request was actually sent to, and
-        // how the request's fileKey found it.
-        // Routing metadata comes only from the bridge's own decision: a plugin reply's notice or
-        // matchedBy is dropped, never passed on. Its data and error are kept.
+        // Named by the bridge, not the plugin: the file this request was actually sent to, its
+        // plugin session, and how the request's fileKey found it. Routing metadata comes only
+        // from the bridge's own decision: a plugin reply's notice, matchedBy or session is
+        // dropped, never passed on. Its data and error are kept.
         const {
           notice: _pluginNotice,
           matchedBy: _pluginMatchedBy,
+          session: _pluginSession,
           ...fromPlugin
         } = plugin as BridgeResponse & Record<string, unknown>;
         const resp: BridgeResponse = {
@@ -590,6 +853,7 @@ export class Bridge {
           requestId: plugin.requestId,
           fileKey: entry.fileKey,
           fileName: entry.fileName,
+          ...(entry.session === undefined ? {} : { session: entry.session }),
           ...(matchedBy ? { matchedBy } : {}),
         };
         if (!notice) return resolveCall(resp);
@@ -609,7 +873,12 @@ ${notice}`,
       // A failure after the file was chosen still names it, so a tool can stay on that file.
       const reject = (err: Error): void => {
         finish(err.message);
-        const file = { fileKey: entry.fileKey, fileName: entry.fileName, matchedBy };
+        const file = {
+          fileKey: entry.fileKey,
+          fileName: entry.fileName,
+          matchedBy,
+          ...(entry.session === undefined ? {} : { session: entry.session }),
+        };
         if (!notice) return rejectCall(withFile(err, file));
         const withNotice = new Error(`${err.message}
 
@@ -648,7 +917,7 @@ ${notice}`);
         reject(new Error(timeoutMessage(requestType, requestId)));
       }, REQUEST_TIMEOUT_MS);
 
-      this.pending.set(requestId, { resolve, reject, timeout, ws: conn });
+      this.pending.set(requestId, { resolve, reject, timeout, ws: conn, type: requestType });
 
       conn.send(JSON.stringify(request), (err) => {
         if (err) {
@@ -690,10 +959,15 @@ ${notice}`);
   }
 }
 
+/** A second window's generated key (defined beside the other key shapes in types.ts). */
+export { isWindowKey };
+
 /**
  * Pick the connected file a call meant when its fileKey is not connected.
  * An exact key wins silently. Otherwise the only connected file, or the one file whose name
  * matches (any case), is used with a notice. Two or more candidates pick nothing.
+ * An unknown `relay-` key, or a second window's generated key (`isWindowKey`, on a Figma key
+ * too), is refused with `error`: it names a document or window that is not open.
  */
 /**
  * The one connected file a name means, by the relay's one precedence (shared with Code
@@ -716,9 +990,19 @@ export function matchFileName(
 export function matchFile(
   files: ConnectedFile[],
   requested: string
-): { file?: ConnectedFile; notice?: string; by?: MatchedBy } {
+): { file?: ConnectedFile; notice?: string; error?: string; by?: MatchedBy } {
   const exact = files.find((f) => f.fileKey === requested);
   if (exact) return { file: exact, by: "key" };
+  // A durable relay key names one document, and a second window's key one window of it: never
+  // route either to some other open file, not even for a read.
+  if (isReservedRelayKey(requested.trim())) {
+    const list = files.length
+      ? files.map((f) => `${f.fileName} (${f.fileKey})`).join(", ")
+      : "none";
+    return {
+      error: `That file is not open in Figma. Connected files: ${list}. Open the file and launch the relay plugin, or pass one of these fileKeys.`,
+    };
+  }
   const used = (
     f: ConnectedFile,
     why: string,
@@ -728,7 +1012,8 @@ export function matchFile(
     by,
     notice: `Note: ${JSON.stringify(requested)} is not a connected fileKey, so this call used ${JSON.stringify(f.fileName)} (fileKey: ${f.fileKey}) ${why}. Pass fileKey "${f.fileKey}" next time.`,
   });
-  // A name match is said as one even with a single file open: the caller's text was a name.
+  // A name match is said as one even with a single file open: the caller's text was a name,
+  // and must never be used as a key. Two files that tie pick nothing, not the only-file default.
   const named = matchFileName(files, requested);
   if (named === "ambiguous") return {};
   if (named) return used(named, "because its name matches", "name");
