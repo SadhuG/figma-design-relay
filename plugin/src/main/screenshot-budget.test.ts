@@ -323,7 +323,7 @@ describe("createTotalGuard", () => {
     add(MAX_TILED_EXPORT_BYTES / 2);
     add(MAX_TILED_EXPORT_BYTES / 2);
     expect(() => add(2_000_000)).toThrow(
-      "These 3 frames export to 62 MB together, too large to send at once. Screenshot them in separate calls."
+      "These 3 layers export to 62 MB together, too large to send at once. Screenshot them in separate calls."
     );
   });
 
@@ -332,7 +332,7 @@ describe("createTotalGuard", () => {
     const add = createTotalGuard(2, MAX_FULL_EXPORT_BYTES, false);
     add(70_000_000, 200);
     expect(() => add(1_000_000, 10_000_000)).toThrow(
-      "These 2 frames come to 105 MB to send together, too large to send at once. Screenshot them in separate calls."
+      "These 2 layers come to 105 MB to send together, too large to send at once. Screenshot them in separate calls."
     );
     expect(70_000_000 + 1_000_000).toBeLessThan(MAX_FULL_EXPORT_BYTES);
   });
@@ -342,12 +342,12 @@ describe("createTotalGuard", () => {
     const bytes = createTotalGuard(3);
     bytes(MAX_TILED_EXPORT_BYTES);
     expect(() => bytes(2_000_000)).toThrow(
-      "The first 2 of these 3 frames already export to 62 MB together, too large to send at once. Screenshot them in separate calls."
+      "The first 2 of these 3 layers already export to 62 MB together, too large to send at once. Screenshot them in separate calls."
     );
     const message = createTotalGuard(3, MAX_FULL_EXPORT_BYTES, false);
     message(70_000_000, 200);
     expect(() => message(1_000_000, 10_000_000)).toThrow(
-      "The first 2 of these 3 frames already come to 105 MB to send together, too large to send at once. Screenshot them in separate calls."
+      "The first 2 of these 3 layers already come to 105 MB to send together, too large to send at once. Screenshot them in separate calls."
     );
   });
 
@@ -356,12 +356,12 @@ describe("createTotalGuard", () => {
     const bytes = createTotalGuard(3, MAX_FULL_EXPORT_BYTES, true);
     bytes(1_000_000, 0, "1:1");
     expect(() => bytes(76_000_000, 0, "1:2")).toThrow(
-      "Frame 1:2 is 76 MB on its own, too large to send. Export a child frame, or pass a smaller scale."
+      "Layer 1:2 is 76 MB on its own, too large to send. Export a child layer, or pass a smaller scale."
     );
     const message = createTotalGuard(3, MAX_FULL_EXPORT_BYTES, false);
     message(1_000, 100, "1:1");
     expect(() => message(74_000_000, 6_000_000, "1:2")).toThrow(
-      "Frame 1:2 comes to 105 MB to send on its own, too large to send. Export a child frame."
+      "Layer 1:2 comes to 105 MB to send on its own, too large to send. Export a child layer."
     );
   });
 
@@ -369,18 +369,18 @@ describe("createTotalGuard", () => {
   test("a first frame too large on its own is named alone, with the one-frame advice", () => {
     const bytes = createTotalGuard(3, MAX_FULL_EXPORT_BYTES, true);
     expect(() => bytes(76_000_000)).toThrow(
-      "Frame 1 of these 3 is 76 MB on its own, too large to send. Export a child frame, or pass a smaller scale."
+      "Layer 1 of these 3 is 76 MB on its own, too large to send. Export a child layer, or pass a smaller scale."
     );
     const message = createTotalGuard(3, MAX_FULL_EXPORT_BYTES, false);
     expect(() => message(74_000_000, 6_000_000)).toThrow(
-      "Frame 1 of these 3 comes to 105 MB to send on its own, too large to send. Export a child frame."
+      "Layer 1 of these 3 comes to 105 MB to send on its own, too large to send. Export a child layer."
     );
   });
 
   test("a single export over the message limit is refused with the same advice", () => {
     const add = createTotalGuard(1, MAX_FULL_EXPORT_BYTES, true);
     expect(() => add(74_000_000, 6_000_000)).toThrow(
-      "This export comes to 105 MB to send, too large to send. Export a child frame, or pass a smaller scale."
+      "This export comes to 105 MB to send, too large to send. Export a child layer, or pass a smaller scale."
     );
   });
 

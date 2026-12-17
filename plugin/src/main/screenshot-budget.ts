@@ -225,7 +225,7 @@ export function bandTiles(width: number, height: number, maxSidePx: number): Til
 /**
  * Tracks the bytes of every export in one call: all nodes travel in one socket message, so the
  * total, not each node, must stay under the cap.
- * @param count - How many frames the call exports, for the message.
+ * @param count - How many layers the call exports, for the message.
  * @param cap - The most bytes they may add up to.
  * @param scalable - Whether a smaller scale would help: not for SVG or PDF, which ignore it.
  * @returns A function to call with each export's byte length, the size of its entry's other
@@ -244,12 +244,12 @@ export function createTotalGuard(
   /** A frame over a limit by itself: separate calls would not help it, so the advice is its own. */
   const alone = (what: string, nodeId?: string): Error =>
     new Error(
-      `${nodeId ? `Frame ${nodeId}` : count === 1 ? "This export" : `Frame ${measured} of these ${count}`} ${what}${count === 1 ? "" : " on its own"}, too large to send. Export a child frame${scalable ? ", or pass a smaller scale" : ""}.`
+      `${nodeId ? `Layer ${nodeId}` : count === 1 ? "This export" : `Layer ${measured} of these ${count}`} ${what}${count === 1 ? "" : " on its own"}, too large to send. Export a child layer${scalable ? ", or pass a smaller scale" : ""}.`
     );
-  /** Frames that fit one by one but not together: "The first 2 of these 3 frames already …". */
+  /** Frames that fit one by one but not together: "The first 2 of these 3 layers already …". */
   const together = (what: string): Error =>
     new Error(
-      `${measured < count ? `The first ${measured} of these ${count} frames already` : `These ${count} frames`} ${what}, too large to send at once. Screenshot them in separate calls.`
+      `${measured < count ? `The first ${measured} of these ${count} layers already` : `These ${count} layers`} ${what}, too large to send at once. Screenshot them in separate calls.`
     );
   return (bytes, otherFields = 0, nodeId) => {
     measured++;

@@ -1482,7 +1482,7 @@ test("fit tiles refuses when the exports of several nodes together are too large
   stub("base64Encode", () => "AQID");
   const response = await dispatch("get_screenshot", ["30:5", "30:6"], { scale: 2, fit: "tiles" });
   expect(response.error).toBe(
-    "These 2 frames export to 80 MB together, too large to send at once. Screenshot them in separate calls."
+    "These 2 layers export to 80 MB together, too large to send at once. Screenshot them in separate calls."
   );
 });
 
@@ -1507,12 +1507,12 @@ test("full-size exports too large for one message are refused before encoding", 
     // Scale does not apply to a vector format, so the advice leaves it out.
     expect(alone.error).toBe(
       format === "PNG"
-        ? "Frame 30:7 is 76 MB, too large to send. Export a child frame, or pass a smaller scale."
-        : "Frame 30:7 is 76 MB, too large to send. Export a child frame."
+        ? "Layer 30:7 is 76 MB, too large to send. Export a child layer, or pass a smaller scale."
+        : "Layer 30:7 is 76 MB, too large to send. Export a child layer."
     );
     expect(encoded).toBe(0);
     const together = await dispatch("get_screenshot", ["30:8", "30:9"], { format });
-    expect(together.error).toContain("These 2 frames export to 80 MB together");
+    expect(together.error).toContain("These 2 layers export to 80 MB together");
     expect(encoded).toBe(1);
     const fits = await dispatch("get_screenshot", ["30:8"], { format });
     expect(fits.error).toBeUndefined();
@@ -1535,11 +1535,11 @@ test("a frame too large by itself is named by its id", async () => {
     format: "PDF",
   });
   expect(response.error).toBe(
-    "Frame 30:12 is 76 MB on its own, too large to send. Export a child frame."
+    "Layer 30:12 is 76 MB on its own, too large to send. Export a child layer."
   );
   // Only one of the ids found: still named, though it is the whole export.
   const onlyOne = await dispatch("get_screenshot", ["99:98", "99:99", "30:12"], { format: "PDF" });
-  expect(onlyOne.error).toBe("Frame 30:12 is 76 MB, too large to send. Export a child frame.");
+  expect(onlyOne.error).toBe("Layer 30:12 is 76 MB, too large to send. Export a child layer.");
 });
 
 // The message is the base64 (a third larger) plus each entry's fields, so exports under the
@@ -1558,7 +1558,7 @@ test("full-size exports are refused when their reply would pass the socket's lim
   const twice = await dispatch("get_screenshot", ["30:10", "30:10"], { format: "PDF" });
   // 74 MB of bytes is under the 75 MB cap, but 98.7 MB of base64 and 6 MB of names is not.
   expect(twice.error).toBe(
-    "These 2 frames come to 105 MB to send together, too large to send at once. Screenshot them in separate calls."
+    "These 2 layers come to 105 MB to send together, too large to send at once. Screenshot them in separate calls."
   );
   expect(encoded).toBe(1);
   const once = await dispatch("get_screenshot", ["30:10"], { format: "PDF" });
