@@ -1,6 +1,6 @@
 # Release 0.13.0 live check — 2026-11-13
 
-Overall: **PASS**, with the user's three recorded exceptions: Dev Mode, a real view-only file, and two windows of one file. The final candidate `f455081` is covered at the end of "Shipping pass, part 2".
+Overall: **PASS**, with the user's three recorded exceptions: Dev Mode, a real view-only file, and two windows of one file. The last build checked live, `f455081`, is covered at the end of "Shipping pass, part 2".
 
 - **First run (2026-11-13):** see the results table below. Case 5 was partial, and cases 8–11 and 20 were deferred to the shipping pass. Four bugs found then were fixed (25d9060, f910cd8, c5f781c, 09f744b, 7203c1d) and re-verified live.
 - **Shipping pass (2026-11-20):** cases 5, 8, 9, 11, 18 and 20 passed. Case 10 can't be reproduced in Figma desktop.

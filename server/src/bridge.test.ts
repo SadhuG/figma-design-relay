@@ -22,6 +22,8 @@ import { WebSocket } from "ws";
 import type { BridgeRequest } from "./types.js";
 
 let leader: Leader;
+/** Bumped after each test, so a wait still running from a test that has ended stops there. */
+let testRun = 0;
 let sockets: WebSocket[];
 const silent: net.Socket[] = [];
 beforeEach(async () => {
@@ -30,18 +32,22 @@ beforeEach(async () => {
   await leader.start();
 });
 afterEach(() => {
+  testRun++;
   sockets.forEach((socket) => socket.terminate());
   silent.splice(0).forEach((socket) => socket.destroy());
   leader.stop();
 });
 
 /**
- * Waits until `done()` holds, polling every 5 ms. Rejects after `ms` naming `what`, and stops
- * polling either way, so a failed wait never runs on into the next test.
+ * Waits until `done()` holds, polling every 5 ms. Rejects after `ms` (well inside Bun's 5 s
+ * test timeout) naming `what`, or as soon as the test has ended, so a wait never runs on into
+ * the next test's fixture.
  */
-async function until(done: () => boolean, what: string, ms = 5000): Promise<void> {
+async function until(done: () => boolean, what: string, ms = 2000): Promise<void> {
+  const run = testRun;
   const giveUp = Date.now() + ms;
   while (!done()) {
+    if (run !== testRun) throw new Error(`The test ended while waiting for ${what}.`);
     if (Date.now() > giveUp) throw new Error(`Timed out waiting for ${what}.`);
     await new Promise((resolve) => setTimeout(resolve, 5));
   }
