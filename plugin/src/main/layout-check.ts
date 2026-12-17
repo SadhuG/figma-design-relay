@@ -1415,7 +1415,7 @@ export async function runLayoutCheck(
   }
   if (boxCompared) {
     notes.push(
-      "A frame has too many rotated layers to compare them all by shape, so some were compared by their bounding boxes: an overlap reported there that involves a rotated layer may not be real, so confirm it in a screenshot. Checking part of the file again gives the same result: the limit applies to each frame's own layers, and a rotated layer is compared only with its siblings."
+      "A frame has too many rotated layers to compare them all by shape, so some were compared by their bounding boxes: an overlap reported there that involves a rotated layer may not be real, so confirm it in a screenshot. Checking the same frame again compares its rotated layers the same way: the limit applies to each frame's own layers, and a rotated layer is compared only with its siblings."
     );
   }
   if (snapshot.stopped) {

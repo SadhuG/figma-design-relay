@@ -351,6 +351,18 @@ describe("createTotalGuard", () => {
     );
   });
 
+  // Separate calls would not help a frame too large on its own, so it gets the one-frame advice.
+  test("a first frame too large on its own is named alone, with the one-frame advice", () => {
+    const bytes = createTotalGuard(3, MAX_FULL_EXPORT_BYTES, true);
+    expect(() => bytes(76_000_000)).toThrow(
+      "The first of these 3 frames is 76 MB on its own, too large to send. Export a child frame, or pass a smaller scale."
+    );
+    const message = createTotalGuard(3, MAX_FULL_EXPORT_BYTES, false);
+    expect(() => message(74_000_000, 6_000_000)).toThrow(
+      "The first of these 3 frames comes to 105 MB to send on its own, too large to send. Export a child frame."
+    );
+  });
+
   test("a single export over the message limit is refused with the same advice", () => {
     const add = createTotalGuard(1, MAX_FULL_EXPORT_BYTES, true);
     expect(() => add(74_000_000, 6_000_000)).toThrow(

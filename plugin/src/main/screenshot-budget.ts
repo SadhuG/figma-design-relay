@@ -240,33 +240,30 @@ export function createTotalGuard(
   let total = 0;
   let message = 0;
   let measured = 0;
-  const advice =
-    count === 1
-      ? `Export a child frame${scalable ? ", or pass a smaller scale" : ""}.`
-      : "Screenshot them in separate calls.";
-  /** "These 3 frames", or "The first 2 of these 3 frames" when refused before the last one. */
-  const frames = () =>
-    measured < count
-      ? `The first ${measured} of these ${count} frames already`
-      : `These ${count} frames`;
+  const oneFrame = `Export a child frame${scalable ? ", or pass a smaller scale" : ""}.`;
+  /**
+   * One frame over a limit on its own gets the one-frame advice, since separate calls would not
+   * help it; otherwise the frames measured so far ("The first 2 of these 3 frames") together.
+   */
+  const refuse = (alone: string, together: string): Error =>
+    new Error(
+      measured === 1
+        ? `${count === 1 ? "This export" : `The first of these ${count} frames`} ${alone}, too large to send. ${oneFrame}`
+        : `${measured < count ? `The first ${measured} of these ${count} frames already` : `These ${count} frames`} ${together}, too large to send at once. Screenshot them in separate calls.`
+    );
   return (bytes, otherFields = 0) => {
     measured++;
     total += bytes;
     message += encodedSize(bytes) + otherFields;
     if (total > cap) {
       const size = `${Math.round(total / 1_000_000)} MB`;
-      throw new Error(
-        count === 1
-          ? `This export is ${size}, too large to send. ${advice}`
-          : `${frames()} export to ${size} together, too large to send at once. ${advice}`
-      );
+      throw refuse(`is ${size}${count === 1 ? "" : " on its own"}`, `export to ${size} together`);
     }
     if (message > MAX_EXPORT_MESSAGE_BYTES) {
       const size = `${Math.round(message / 1_000_000)} MB`;
-      throw new Error(
-        count === 1
-          ? `This export comes to ${size} to send, too large to send. ${advice}`
-          : `${frames()} come to ${size} to send together, too large to send at once. ${advice}`
+      throw refuse(
+        `comes to ${size} to send${count === 1 ? "" : " on its own"}`,
+        `come to ${size} to send together`
       );
     }
   };
