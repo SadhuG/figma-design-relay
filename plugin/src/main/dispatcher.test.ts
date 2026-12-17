@@ -1491,6 +1491,7 @@ test("fit tiles refuses when the exports of several nodes together are too large
 test("full-size exports too large for one message are refused before encoding", async () => {
   const sized = (id: string, megabytes: number) => ({
     ...exportingFrame(id, 1440, 9000, []),
+    children: [plainNode(`${id}-child`)],
     exportAsync: async () => new Uint8Array(megabytes * 1_000_000),
   });
   nodes.set("30:7", sized("30:7", 76));
@@ -1528,6 +1529,12 @@ test("a frame too large by itself is named by its id", async () => {
   });
   nodes.set("30:12", {
     ...exportingFrame("30:12", 1440, 9000, []),
+    children: [plainNode("30:12-child")],
+    exportAsync: async () => new Uint8Array(76_000_000),
+  });
+  // A layer with nothing inside it cannot be split, so it is told what it can do instead.
+  nodes.set("30:13", {
+    ...plainNode("30:13"),
     exportAsync: async () => new Uint8Array(76_000_000),
   });
   stub("base64Encode", () => "AQID");
@@ -1540,11 +1547,17 @@ test("a frame too large by itself is named by its id", async () => {
   // Only one of the ids found: still named, though it is the whole export.
   const onlyOne = await dispatch("get_screenshot", ["99:98", "99:99", "30:12"], { format: "PDF" });
   expect(onlyOne.error).toBe("Layer 30:12 is 76 MB, too large to send. Export a child layer.");
+  const leaf = await dispatch("get_screenshot", ["30:13"], { format: "PDF" });
+  expect(leaf.error).toBe(
+    "Layer 30:13 is 76 MB, too large to send. It has no child layers to export instead: export it as PNG or JPG at a smaller scale."
+  );
+  const leafPng = await dispatch("get_screenshot", ["30:13"], { format: "PNG" });
+  expect(leafPng.error).toBe("Layer 30:13 is 76 MB, too large to send. Pass a smaller scale.");
 });
 
 // The message is the base64 (a third larger) plus each entry's fields, so exports under the
 // byte cap can still make a reply the socket would refuse: one long-named node asked for twice.
-test("full-size exports are refused when their reply would pass the socket's limit", async () => {
+test("full-size exports are refused when their reply passes the guard's limit (1 MB under the socket's)", async () => {
   nodes.set("30:10", {
     ...exportingFrame("30:10", 1440, 9000, []),
     name: "é".repeat(1_500_000),

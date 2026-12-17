@@ -286,6 +286,10 @@ const findTextTarget = (nodeId: string, toolName: string): Promise<TextTarget> =
 const supportsChildren = (node: BaseNode): node is BaseNode & ChildrenMixin =>
   "appendChild" in node;
 
+/** Whether a layer holds other layers, so an export too large could be split into them. */
+const hasChildLayers = (node: BaseNode): boolean =>
+  "children" in node && Array.isArray(node.children) && node.children.length > 0;
+
 const isMotionNode = (node: SceneNode): node is SceneNode & MotionNodeMixin =>
   "applyAnimationStyle" in node;
 
@@ -948,7 +952,7 @@ const handleRequest = async (request: ServerRequest): Promise<PluginResponse> =>
                   ...(fitted.tiles && fitted.tiles.length > 1 ? { tiles: fitted.tiles } : {}),
                 };
                 // The reply carries the base64 and these fields, so both count toward its size.
-                countBytes(fitted.bytes.length, entrySize(entry), node.id);
+                countBytes(fitted.bytes.length, entrySize(entry), node.id, hasChildLayers(node));
                 return { ...entry, base64: figma.base64Encode(fitted.bytes) };
               }
 
@@ -960,7 +964,7 @@ const handleRequest = async (request: ServerRequest): Promise<PluginResponse> =>
                 width: node.width,
                 height: node.height,
               };
-              countFullBytes(bytes.length, entrySize(entry), node.id);
+              countFullBytes(bytes.length, entrySize(entry), node.id, hasChildLayers(node));
               return { ...entry, base64: figma.base64Encode(bytes) };
             })()
           );

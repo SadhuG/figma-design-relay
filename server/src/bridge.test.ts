@@ -2147,10 +2147,29 @@ async function connectSilent(
   const socket = net.connect(target.address()!.port, "127.0.0.1");
   // Registered for teardown at once, so a failed handshake still closes it.
   track.push(socket);
-  await new Promise<void>((resolve, reject) => {
-    socket.once("connect", resolve);
-    socket.once("error", reject);
-  });
+  // The whole handshake shares one deadline, and a socket that errors or closes first fails it.
+  const giveUp = Date.now() + 2000;
+  const step = (event: "connect" | "data", what: string) =>
+    new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(
+        () => done(new Error(`Timed out waiting for ${what}.`)),
+        Math.max(0, giveUp - Date.now())
+      );
+      const done = (error?: Error) => {
+        clearTimeout(timer);
+        socket.off(event, ok);
+        socket.off("error", done);
+        socket.off("close", closed);
+        if (error) reject(error);
+        else resolve();
+      };
+      const ok = () => done();
+      const closed = () => done(new Error(`The socket closed before ${what}.`));
+      socket.once(event, ok);
+      socket.once("error", done);
+      socket.once("close", closed);
+    });
+  await step("connect", "the connection");
   const request = [
     `GET /ws?${query} HTTP/1.1`,
     "Host: 127.0.0.1",
@@ -2162,9 +2181,8 @@ async function connectSilent(
     "",
   ].join("\r\n");
   socket.write(request);
-  await new Promise<void>((resolve) => socket.once("data", () => resolve()));
+  await step("data", "the handshake reply");
   // The 101 can arrive a tick before the bridge lists the socket.
-  const giveUp = Date.now() + 2000;
   while (target.getBridge().listConnectedFiles().length === 0) {
     if (Date.now() > giveUp) throw new Error("The bridge never listed the hand-rolled socket.");
     await new Promise((resolve) => setTimeout(resolve, 5));

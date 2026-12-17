@@ -328,7 +328,8 @@ describe("createTotalGuard", () => {
   });
 
   // The socket carries base64 (a third larger) and each export's details, not the raw bytes.
-  test("refuses a message the socket would refuse, even under the byte cap", () => {
+  // The guard's limit is 1 MB under the socket's 100 MiB, leaving room for the reply's wrapping.
+  test("refuses a reply past the guard's limit, even under the byte cap", () => {
     const add = createTotalGuard(2, MAX_FULL_EXPORT_BYTES, false);
     add(70_000_000, 200);
     expect(() => add(1_000_000, 10_000_000)).toThrow(
@@ -381,6 +382,17 @@ describe("createTotalGuard", () => {
     const add = createTotalGuard(1, MAX_FULL_EXPORT_BYTES, true);
     expect(() => add(74_000_000, 6_000_000)).toThrow(
       "This export comes to 105 MB to send, too large to send. Export a child layer, or pass a smaller scale."
+    );
+  });
+
+  test("a layer with no children is told what it can do instead", () => {
+    const vector = createTotalGuard(1, MAX_FULL_EXPORT_BYTES, false);
+    expect(() => vector(76_000_000, 0, "1:3", false)).toThrow(
+      "Layer 1:3 is 76 MB, too large to send. It has no child layers to export instead: export it as PNG or JPG at a smaller scale."
+    );
+    const raster = createTotalGuard(1, MAX_FULL_EXPORT_BYTES, true);
+    expect(() => raster(76_000_000, 0, "1:3", false)).toThrow(
+      "Layer 1:3 is 76 MB, too large to send. Pass a smaller scale."
     );
   });
 

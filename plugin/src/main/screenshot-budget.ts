@@ -229,36 +229,46 @@ export function bandTiles(width: number, height: number, maxSidePx: number): Til
  * @param cap - The most bytes they may add up to.
  * @param scalable - Whether a smaller scale would help: not for SVG or PDF, which ignore it.
  * @returns A function to call with each export's byte length, the size of its entry's other
- * fields (`entrySize`) and its node id (to name a frame too large by itself); it throws once the bytes pass the cap, or once the reply they make, in
+ * fields (`entrySize`), its node id and whether it has child layers (to name and advise a layer
+ * too large by itself). It throws once the bytes pass the cap, or once the reply they make, in
  * base64 with those fields, passes `MAX_EXPORT_MESSAGE_BYTES`.
  */
 export function createTotalGuard(
   count: number,
   cap = MAX_TILED_EXPORT_BYTES,
   scalable = true
-): (bytes: number, otherFields?: number, nodeId?: string) => void {
+): (bytes: number, otherFields?: number, nodeId?: string, hasChildren?: boolean) => void {
   let total = 0;
   let message = 0;
   let measured = 0;
   const mb = (value: number) => `${Math.round(value / 1_000_000)} MB`;
-  /** A frame over a limit by itself: separate calls would not help it, so the advice is its own. */
-  const alone = (what: string, nodeId?: string): Error =>
-    new Error(
-      `${nodeId ? `Layer ${nodeId}` : count === 1 ? "This export" : `Layer ${measured} of these ${count}`} ${what}${count === 1 ? "" : " on its own"}, too large to send. Export a child layer${scalable ? ", or pass a smaller scale" : ""}.`
+  /**
+   * A layer over a limit by itself: separate calls would not help it, so the advice is its own,
+   * and a layer with nothing inside it is not told to export a child.
+   */
+  const alone = (what: string, nodeId?: string, hasChildren = true): Error => {
+    const advice = hasChildren
+      ? `Export a child layer${scalable ? ", or pass a smaller scale" : ""}.`
+      : scalable
+        ? "Pass a smaller scale."
+        : "It has no child layers to export instead: export it as PNG or JPG at a smaller scale.";
+    return new Error(
+      `${nodeId ? `Layer ${nodeId}` : count === 1 ? "This export" : `Layer ${measured} of these ${count}`} ${what}${count === 1 ? "" : " on its own"}, too large to send. ${advice}`
     );
-  /** Frames that fit one by one but not together: "The first 2 of these 3 layers already …". */
+  };
+  /** Layers that fit one by one but not together: "The first 2 of these 3 layers already …". */
   const together = (what: string): Error =>
     new Error(
       `${measured < count ? `The first ${measured} of these ${count} layers already` : `These ${count} layers`} ${what}, too large to send at once. Screenshot them in separate calls.`
     );
-  return (bytes, otherFields = 0, nodeId) => {
+  return (bytes, otherFields = 0, nodeId, hasChildren) => {
     measured++;
     const ownMessage = encodedSize(bytes) + otherFields;
     total += bytes;
     message += ownMessage;
-    if (bytes > cap) throw alone(`is ${mb(bytes)}`, nodeId);
+    if (bytes > cap) throw alone(`is ${mb(bytes)}`, nodeId, hasChildren);
     if (ownMessage > MAX_EXPORT_MESSAGE_BYTES)
-      throw alone(`comes to ${mb(ownMessage)} to send`, nodeId);
+      throw alone(`comes to ${mb(ownMessage)} to send`, nodeId, hasChildren);
     if (total > cap) throw together(`export to ${mb(total)} together`);
     if (message > MAX_EXPORT_MESSAGE_BYTES)
       throw together(`come to ${mb(message)} to send together`);
