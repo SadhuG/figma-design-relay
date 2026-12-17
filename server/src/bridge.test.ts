@@ -2317,16 +2317,51 @@ describe("a key already in use", () => {
         const request = JSON.parse(raw.toString());
         first.send(JSON.stringify({ ...request, data: "from the original" }));
       });
-      const started = Date.now();
       const copy = k.dial("fileName=A&session=s2");
       await copy.closed;
-      expect(Date.now() - started).toBeLessThan(1000);
       expect(copy.types).toEqual(["relay-rekey"]);
       expect(k.listed()).toEqual(["s1"]);
       const resp = await k.bridge().send("get_node", ["1:1"], "dup");
       expect(resp.data).toBe("from the original");
     }
   );
+
+  // "At once" without timing the network: the bridge decides inside its connection handler, so
+  // the copy has its re-key message and is closing before the handler returns.
+  test("the re-key decision is made before the connection handler returns", () => {
+    const bridge = new Bridge();
+    const fake = (sent: string[], closed: { value: boolean }) =>
+      Object.assign(new EventEmitter(), {
+        readyState: 1,
+        ping() {},
+        terminate() {},
+        close() {
+          closed.value = true;
+        },
+        send(data: string, cb?: (err?: Error) => void) {
+          sent.push(JSON.parse(data).type);
+          cb?.();
+        },
+      });
+    try {
+      const originalSent: string[] = [];
+      const original = fake(originalSent, { value: false });
+      (bridge as any).handleConnection(original, "dup", "A", "figma", false, {
+        session: "s1",
+        durable: true,
+      });
+      const copySent: string[] = [];
+      const copyClosed = { value: false };
+      const copy = fake(copySent, copyClosed);
+      (bridge as any).handleConnection(copy, "dup", "A", "figma", false, { session: "s2" });
+      expect(copySent).toEqual(["relay-rekey"]);
+      expect(copyClosed.value).toBe(true);
+      expect(bridge.listConnectedFiles(true).map((file) => file.session)).toEqual(["s1"]);
+      expect(originalSent).toEqual([]);
+    } finally {
+      bridge.close();
+    }
+  });
 
   // The failure this rule exists for: the copy was open beside the original, so whatever the
   // original does next, its key must never be answered by the copy.
@@ -2449,7 +2484,8 @@ describe("a key already in use", () => {
       await open(old.socket);
       await k.until(() => k.listed().length > 0, "the plugin to be listed");
       const next = k.dial(`fileName=B&session=s1${query}`);
-      await old.closed;
+      // The two client sockets see their events independently: wait for both.
+      await Promise.all([open(next.socket), old.closed]);
       expect(next.socket.readyState).toBe(WebSocket.OPEN);
       expect(k.bridge().listConnectedFiles()).toMatchObject([{ fileName: "B" }]);
     });
