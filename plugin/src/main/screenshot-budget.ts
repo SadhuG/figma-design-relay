@@ -144,6 +144,33 @@ export const MAX_TILED_EXPORT_BYTES = 60_000_000;
  */
 export const MAX_FULL_EXPORT_BYTES = 75_000_000;
 
+/**
+ * The most one reply may take on the socket: the relay's socket closes on a message over
+ * 100 MiB (the `ws` default), and 1 MB is left for the reply's own wrapping.
+ */
+export const MAX_EXPORT_MESSAGE_BYTES = 100 * 1024 * 1024 - 1_000_000;
+
+/** The length of `bytes` bytes in base64, as the reply carries them. */
+export const encodedSize = (bytes: number): number => 4 * Math.ceil(bytes / 3);
+
+/** The bytes `text` takes in UTF-8 (a layer's name may hold any character). */
+export function utf8Length(text: string): number {
+  let length = 0;
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    if (code < 0x80) length += 1;
+    else if (code < 0x800) length += 2;
+    // A surrogate pair is one 4-byte character: 2 for each half.
+    else if (code >= 0xd800 && code <= 0xdfff) length += 2;
+    else length += 3;
+  }
+  return length;
+}
+
+/** What an export's entry adds to the reply besides its base64: ids, name, size, tiles. */
+export const entrySize = (entry: Record<string, unknown>): number =>
+  utf8Length(JSON.stringify({ ...entry, base64: "" })) + 1;
+
 /** Export once at `scale`; if the bytes are over budget, export once more, smaller, and keep that. */
 export async function exportWithinBudget(
   exportAt: (scale: number) => Promise<Uint8Array>,
@@ -196,22 +223,38 @@ export function bandTiles(width: number, height: number, maxSidePx: number): Til
  * @param count - How many frames the call exports, for the message.
  * @param cap - The most bytes they may add up to.
  * @param scalable - Whether a smaller scale would help: not for SVG or PDF, which ignore it.
- * @returns A function to call with each export's byte length; it throws once the total passes the cap.
+ * @returns A function to call with each export's byte length and the size of its entry's other
+ * fields (`entrySize`); it throws once the bytes pass the cap, or once the reply they make, in
+ * base64 with those fields, passes `MAX_EXPORT_MESSAGE_BYTES`.
  */
 export function createTotalGuard(
   count: number,
   cap = MAX_TILED_EXPORT_BYTES,
   scalable = true
-): (bytes: number) => void {
+): (bytes: number, otherFields?: number) => void {
   let total = 0;
-  return (bytes) => {
+  let message = 0;
+  const advice =
+    count === 1
+      ? `Export a child frame${scalable ? ", or pass a smaller scale" : ""}.`
+      : "Screenshot them in separate calls.";
+  return (bytes, otherFields = 0) => {
     total += bytes;
+    message += encodedSize(bytes) + otherFields;
     if (total > cap) {
       const size = `${Math.round(total / 1_000_000)} MB`;
       throw new Error(
         count === 1
-          ? `This export is ${size}, too large to send. Export a child frame${scalable ? ", or pass a smaller scale" : ""}.`
-          : `These ${count} frames export to ${size} together, too large to send at once. Screenshot them in separate calls.`
+          ? `This export is ${size}, too large to send. ${advice}`
+          : `These ${count} frames export to ${size} together, too large to send at once. ${advice}`
+      );
+    }
+    if (message > MAX_EXPORT_MESSAGE_BYTES) {
+      const size = `${Math.round(message / 1_000_000)} MB`;
+      throw new Error(
+        count === 1
+          ? `This export comes to ${size} to send, too large to send. ${advice}`
+          : `These ${count} frames come to ${size} to send together, too large to send at once. ${advice}`
       );
     }
   };

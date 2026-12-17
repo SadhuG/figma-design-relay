@@ -72,6 +72,7 @@ import {
   DEFAULT_BUDGET,
   MAX_FULL_EXPORT_BYTES,
   createTotalGuard,
+  entrySize,
   exportFitted,
 } from "./screenshot-budget";
 import { FILE_ID_KEY, FILE_NAME_KEY, createFileIdentity, newRelayId } from "./file-identity";
@@ -937,30 +938,30 @@ const handleRequest = async (request: ServerRequest): Promise<PluginResponse> =>
                       ...commonSettings,
                     }),
                 });
-                countBytes(fitted.bytes.length);
-                return {
+                const entry = {
                   nodeId: node.id,
                   nodeName: node.name,
                   format,
-                  base64: figma.base64Encode(fitted.bytes),
                   scaleUsed: fitted.scaleUsed,
                   width: fitted.width,
                   height: fitted.height,
                   ...(fitted.tiles && fitted.tiles.length > 1 ? { tiles: fitted.tiles } : {}),
                 };
+                // The reply carries the base64 and these fields, so both count toward its size.
+                countBytes(fitted.bytes.length, entrySize(entry));
+                return { ...entry, base64: figma.base64Encode(fitted.bytes) };
               }
 
               const bytes = await node.exportAsync(settings);
-              countFullBytes(bytes.length);
-              const base64 = figma.base64Encode(bytes);
-              return {
+              const entry = {
                 nodeId: node.id,
                 nodeName: node.name,
                 format,
-                base64,
                 width: node.width,
                 height: node.height,
               };
+              countFullBytes(bytes.length, entrySize(entry));
+              return { ...entry, base64: figma.base64Encode(bytes) };
             })()
           );
         }

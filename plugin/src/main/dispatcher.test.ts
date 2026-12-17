@@ -1519,6 +1519,29 @@ test("full-size exports too large for one message are refused before encoding", 
   }
 });
 
+// The message is the base64 (a third larger) plus each entry's fields, so exports under the
+// byte cap can still make a reply the socket would refuse: one long-named node asked for twice.
+test("full-size exports are refused when their reply would pass the socket's limit", async () => {
+  nodes.set("30:10", {
+    ...exportingFrame("30:10", 1440, 9000, []),
+    name: "é".repeat(1_500_000),
+    exportAsync: async () => new Uint8Array(37_000_000),
+  });
+  let encoded = 0;
+  stub("base64Encode", () => {
+    encoded++;
+    return "AQID";
+  });
+  const twice = await dispatch("get_screenshot", ["30:10", "30:10"], { format: "PDF" });
+  // 74 MB of bytes is under the 75 MB cap, but 98.7 MB of base64 and 6 MB of names is not.
+  expect(twice.error).toBe(
+    "These 2 frames come to 105 MB to send together, too large to send at once. Screenshot them in separate calls."
+  );
+  expect(encoded).toBe(1);
+  const once = await dispatch("get_screenshot", ["30:10"], { format: "PDF" });
+  expect(once.error).toBeUndefined();
+});
+
 test("fit is ignored for SVG", async () => {
   const settingsSeen: any[] = [];
   nodes.set("30:4", {

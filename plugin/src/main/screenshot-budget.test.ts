@@ -1,17 +1,21 @@
 import { describe, expect, test } from "bun:test";
 import {
   DEFAULT_BUDGET,
+  MAX_EXPORT_MESSAGE_BYTES,
+  MAX_FULL_EXPORT_BYTES,
   MAX_TILED_EXPORT_BYTES,
   MAX_TILED_PIXELS,
   MAX_TILED_SIDE_PX,
   bandTiles,
   createTotalGuard,
+  encodedSize,
   gridTiles,
   exportFitted,
   exportWithinBudget,
   fitScale,
   planTiles,
   readPngSize,
+  utf8Length,
 } from "./screenshot-budget";
 
 describe("fitScale", () => {
@@ -321,6 +325,42 @@ describe("createTotalGuard", () => {
     expect(() => add(2_000_000)).toThrow(
       "These 3 frames export to 62 MB together, too large to send at once. Screenshot them in separate calls."
     );
+  });
+
+  // The socket carries base64 (a third larger) and each export's details, not the raw bytes.
+  test("refuses a message the socket would refuse, even under the byte cap", () => {
+    const add = createTotalGuard(2, MAX_FULL_EXPORT_BYTES, false);
+    add(70_000_000, 200);
+    expect(() => add(1_000_000, 10_000_000)).toThrow(
+      "These 2 frames come to 105 MB to send together, too large to send at once. Screenshot them in separate calls."
+    );
+    expect(70_000_000 + 1_000_000).toBeLessThan(MAX_FULL_EXPORT_BYTES);
+  });
+
+  test("a single export over the message limit is refused with the same advice", () => {
+    const add = createTotalGuard(1, MAX_FULL_EXPORT_BYTES, true);
+    expect(() => add(74_000_000, 6_000_000)).toThrow(
+      "This export comes to 105 MB to send, too large to send. Export a child frame, or pass a smaller scale."
+    );
+  });
+
+  test("the message limit leaves room under the socket's 100 MiB", () => {
+    expect(MAX_EXPORT_MESSAGE_BYTES).toBeLessThan(100 * 1024 * 1024);
+    expect(encodedSize(MAX_FULL_EXPORT_BYTES)).toBeLessThan(MAX_EXPORT_MESSAGE_BYTES);
+  });
+});
+
+describe("encodedSize and utf8Length", () => {
+  test("base64 rounds up to whole groups of four", () => {
+    expect([0, 1, 2, 3, 4].map(encodedSize)).toEqual([0, 4, 4, 4, 8]);
+  });
+
+  test("counts the bytes a name takes in UTF-8, not its characters", () => {
+    expect(utf8Length("a")).toBe(1);
+    expect(utf8Length("é")).toBe(2);
+    expect(utf8Length("€")).toBe(3);
+    expect(utf8Length("😀")).toBe(4);
+    expect(utf8Length('{"nodeName":"Card é"}')).toBe(22);
   });
 });
 
