@@ -948,7 +948,7 @@ const handleRequest = async (request: ServerRequest): Promise<PluginResponse> =>
                   ...(fitted.tiles && fitted.tiles.length > 1 ? { tiles: fitted.tiles } : {}),
                 };
                 // The reply carries the base64 and these fields, so both count toward its size.
-                countBytes(fitted.bytes.length, entrySize(entry));
+                countBytes(fitted.bytes.length, entrySize(entry), node.id);
                 return { ...entry, base64: figma.base64Encode(fitted.bytes) };
               }
 
@@ -960,7 +960,7 @@ const handleRequest = async (request: ServerRequest): Promise<PluginResponse> =>
                 width: node.width,
                 height: node.height,
               };
-              countFullBytes(bytes.length, entrySize(entry));
+              countFullBytes(bytes.length, entrySize(entry), node.id);
               return { ...entry, base64: figma.base64Encode(bytes) };
             })()
           );

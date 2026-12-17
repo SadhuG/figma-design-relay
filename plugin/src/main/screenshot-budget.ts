@@ -228,36 +228,37 @@ export function bandTiles(width: number, height: number, maxSidePx: number): Til
  * @param count - How many frames the call exports, for the message.
  * @param cap - The most bytes they may add up to.
  * @param scalable - Whether a smaller scale would help: not for SVG or PDF, which ignore it.
- * @returns A function to call with each export's byte length and the size of its entry's other
- * fields (`entrySize`); it throws once the bytes pass the cap, or once the reply they make, in
+ * @returns A function to call with each export's byte length, the size of its entry's other
+ * fields (`entrySize`) and its node id (to name a frame too large by itself); it throws once the bytes pass the cap, or once the reply they make, in
  * base64 with those fields, passes `MAX_EXPORT_MESSAGE_BYTES`.
  */
 export function createTotalGuard(
   count: number,
   cap = MAX_TILED_EXPORT_BYTES,
   scalable = true
-): (bytes: number, otherFields?: number) => void {
+): (bytes: number, otherFields?: number, nodeId?: string) => void {
   let total = 0;
   let message = 0;
   let measured = 0;
   const mb = (value: number) => `${Math.round(value / 1_000_000)} MB`;
   /** A frame over a limit by itself: separate calls would not help it, so the advice is its own. */
-  const alone = (what: string): Error =>
+  const alone = (what: string, nodeId?: string): Error =>
     new Error(
-      `${count === 1 ? "This export" : `Frame ${measured} of these ${count}`} ${what}${count === 1 ? "" : " on its own"}, too large to send. Export a child frame${scalable ? ", or pass a smaller scale" : ""}.`
+      `${count === 1 ? "This export" : nodeId ? `Frame ${nodeId}` : `Frame ${measured} of these ${count}`} ${what}${count === 1 ? "" : " on its own"}, too large to send. Export a child frame${scalable ? ", or pass a smaller scale" : ""}.`
     );
   /** Frames that fit one by one but not together: "The first 2 of these 3 frames already …". */
   const together = (what: string): Error =>
     new Error(
       `${measured < count ? `The first ${measured} of these ${count} frames already` : `These ${count} frames`} ${what}, too large to send at once. Screenshot them in separate calls.`
     );
-  return (bytes, otherFields = 0) => {
+  return (bytes, otherFields = 0, nodeId) => {
     measured++;
     const ownMessage = encodedSize(bytes) + otherFields;
     total += bytes;
     message += ownMessage;
-    if (bytes > cap) throw alone(`is ${mb(bytes)}`);
-    if (ownMessage > MAX_EXPORT_MESSAGE_BYTES) throw alone(`comes to ${mb(ownMessage)} to send`);
+    if (bytes > cap) throw alone(`is ${mb(bytes)}`, nodeId);
+    if (ownMessage > MAX_EXPORT_MESSAGE_BYTES)
+      throw alone(`comes to ${mb(ownMessage)} to send`, nodeId);
     if (total > cap) throw together(`export to ${mb(total)} together`);
     if (message > MAX_EXPORT_MESSAGE_BYTES)
       throw together(`come to ${mb(message)} to send together`);

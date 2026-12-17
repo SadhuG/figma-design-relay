@@ -1519,6 +1519,26 @@ test("full-size exports too large for one message are refused before encoding", 
   }
 });
 
+// Missing ids are dropped before export, so a position in the batch could point at the wrong
+// node: the refusal names the node that is too large by itself.
+test("a frame too large by itself is named by its id", async () => {
+  nodes.set("30:11", {
+    ...exportingFrame("30:11", 1440, 9000, []),
+    exportAsync: async () => new Uint8Array(1_000_000),
+  });
+  nodes.set("30:12", {
+    ...exportingFrame("30:12", 1440, 9000, []),
+    exportAsync: async () => new Uint8Array(76_000_000),
+  });
+  stub("base64Encode", () => "AQID");
+  const response = await dispatch("get_screenshot", ["99:99", "30:11", "30:12"], {
+    format: "PDF",
+  });
+  expect(response.error).toBe(
+    "Frame 30:12 is 76 MB on its own, too large to send. Export a child frame."
+  );
+});
+
 // The message is the base64 (a third larger) plus each entry's fields, so exports under the
 // byte cap can still make a reply the socket would refuse: one long-named node asked for twice.
 test("full-size exports are refused when their reply would pass the socket's limit", async () => {
