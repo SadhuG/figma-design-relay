@@ -175,6 +175,19 @@ describe("checkLayout rules", () => {
       expect(kinds(root)).toEqual(["overlap"]);
     });
 
+    // Areas are measured from the shape's own first corner, not the canvas origin, so far out
+    // on the canvas a pair just over the threshold stays over it.
+    test("the same pair is judged the same anywhere on the canvas", () => {
+      const along = 0.89999; // the bars share 10.001% of their 1 px length
+      const pair = (x: number, y: number) =>
+        frame([
+          turnedRect("a", x, y, 1, 0.01),
+          turnedRect("b", x + along * s, y + along * s, 1, 0.01),
+        ]);
+      expect(kinds(pair(0, 0))).toEqual(["overlap"]);
+      expect(kinds(pair(65000, 65000))).toEqual(["overlap"]);
+    });
+
     test("an upright layer in the empty corner of a turned one's box is fine", () => {
       const root = frame([
         turnedRect("diamond", 100, 0, 100, 100),
@@ -642,6 +655,9 @@ describe("outside-clip under a rotated clipping frame", () => {
       source("holder", { type: "FRAME", layoutMode: "NONE", children });
     const crowded = await runLayoutCheck([holder(bars)], { fonts });
     expect(crowded.notes?.join(" ")).toContain("compared by their bounding boxes");
+    // Checking one rotated layer alone drops its siblings, so the note sends the agent to a screenshot.
+    expect(crowded.notes?.join(" ")).toContain("confirm it in a screenshot");
+    expect(crowded.notes?.join(" ")).not.toContain("Pass a nodeId for a smaller part");
     expect(crowded).not.toHaveProperty("boxCompared");
     const few = await runLayoutCheck([holder(bars.slice(0, 20))], { fonts });
     expect(few.findings.filter((f) => f.kind === "overlap")).toEqual([]);

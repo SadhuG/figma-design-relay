@@ -235,13 +235,19 @@ function cornersOf(box: Box, frame?: LocalFrame): Point[] {
   ].map(([x, y]) => ({ x: a * x + c * y + e, y: b * x + d * y + f }));
 }
 
-/** A polygon's signed area (shoelace): positive when its points run counter-clockwise. */
+/**
+ * A polygon's signed area (shoelace): positive when its points run counter-clockwise. Measured
+ * from the first point, not the canvas origin: far out on the canvas the products are huge and
+ * the small difference between them loses digits, enough to move a pair across the threshold.
+ */
 function signedArea(points: Point[]): number {
+  if (points.length === 0) return 0;
+  const { x: ox, y: oy } = points[0];
   let sum = 0;
   for (let i = 0; i < points.length; i++) {
     const p = points[i];
     const q = points[(i + 1) % points.length];
-    sum += p.x * q.y - q.x * p.y;
+    sum += (p.x - ox) * (q.y - oy) - (q.x - ox) * (p.y - oy);
   }
   return sum / 2;
 }
@@ -1409,7 +1415,7 @@ export async function runLayoutCheck(
   }
   if (boxCompared) {
     notes.push(
-      "A frame has too many rotated layers to compare them all by shape, so some were compared by their bounding boxes: an overlap reported there that involves a rotated layer may not be real. Pass a nodeId for a smaller part of the file."
+      "A frame has too many rotated layers to compare them all by shape, so some were compared by their bounding boxes: an overlap reported there that involves a rotated layer may not be real, so confirm it in a screenshot. Rotated layers are compared with their siblings, so checking one of them alone does not recheck the pair; a nodeId helps only when this check covered more than the crowded frame."
     );
   }
   if (snapshot.stopped) {
