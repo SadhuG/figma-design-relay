@@ -244,7 +244,7 @@ export function createTotalGuard(
   /** A frame over a limit by itself: separate calls would not help it, so the advice is its own. */
   const alone = (what: string, nodeId?: string): Error =>
     new Error(
-      `${count === 1 ? "This export" : nodeId ? `Frame ${nodeId}` : `Frame ${measured} of these ${count}`} ${what}${count === 1 ? "" : " on its own"}, too large to send. Export a child frame${scalable ? ", or pass a smaller scale" : ""}.`
+      `${nodeId ? `Frame ${nodeId}` : count === 1 ? "This export" : `Frame ${measured} of these ${count}`} ${what}${count === 1 ? "" : " on its own"}, too large to send. Export a child frame${scalable ? ", or pass a smaller scale" : ""}.`
     );
   /** Frames that fit one by one but not together: "The first 2 of these 3 frames already …". */
   const together = (what: string): Error =>

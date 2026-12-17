@@ -1507,8 +1507,8 @@ test("full-size exports too large for one message are refused before encoding", 
     // Scale does not apply to a vector format, so the advice leaves it out.
     expect(alone.error).toBe(
       format === "PNG"
-        ? "This export is 76 MB, too large to send. Export a child frame, or pass a smaller scale."
-        : "This export is 76 MB, too large to send. Export a child frame."
+        ? "Frame 30:7 is 76 MB, too large to send. Export a child frame, or pass a smaller scale."
+        : "Frame 30:7 is 76 MB, too large to send. Export a child frame."
     );
     expect(encoded).toBe(0);
     const together = await dispatch("get_screenshot", ["30:8", "30:9"], { format });
@@ -1537,6 +1537,9 @@ test("a frame too large by itself is named by its id", async () => {
   expect(response.error).toBe(
     "Frame 30:12 is 76 MB on its own, too large to send. Export a child frame."
   );
+  // Only one of the ids found: still named, though it is the whole export.
+  const onlyOne = await dispatch("get_screenshot", ["99:98", "99:99", "30:12"], { format: "PDF" });
+  expect(onlyOne.error).toBe("Frame 30:12 is 76 MB, too large to send. Export a child frame.");
 });
 
 // The message is the base64 (a third larger) plus each entry's fields, so exports under the
