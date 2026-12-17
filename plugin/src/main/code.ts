@@ -2,6 +2,14 @@ import { getLayoutTree } from "./layout-tree";
 import { CHECKPOINTS_PER_NODE, serializeNode, type SerializeOptions } from "./serializer";
 import { countNodes, progressReporter, scriptProgress, type Countable } from "./read-progress";
 import { addLayersToFrame } from "../html-figma/figma";
+import {
+  findImportParent,
+  newImportTally,
+  partialImportWarning,
+  placeImportWrapper,
+  type ImportParent,
+  type RetryTally,
+} from "../html-figma/figma/images";
 import { runScript } from "./script-runner";
 import { cancelJob, PluginJobs, readProgressMessages, TRACKED_TOOLS } from "./jobs";
 import { guardFigma, type CancelToken } from "./script-guard";
@@ -32,7 +40,7 @@ import {
   type ChangeRecord,
   type UnreliableChanges,
 } from "./change-record";
-import { retryTransient, uploadImage } from "./retry";
+import { newRetrySpend, retryTransient, uploadImage, withSpentRetries } from "./retry";
 import {
   attachConnector,
   capFor,
@@ -78,8 +86,14 @@ import {
 } from "./layout-actions";
 import { assertTextPropertiesSupported, getTextTargetById, type TextTarget } from "./text-target";
 import { withHint } from "./error-hints";
-import { DEFAULT_BUDGET, createTotalGuard, exportFitted } from "./screenshot-budget";
-import { FILE_ID_KEY, createFileIdentity, newRelayId } from "./file-identity";
+import {
+  DEFAULT_BUDGET,
+  MAX_FULL_EXPORT_BYTES,
+  createTotalGuard,
+  entrySize,
+  exportFitted,
+} from "./screenshot-budget";
+import { FILE_ID_KEY, FILE_NAME_KEY, createFileIdentity, newRelayId } from "./file-identity";
 import { UI_COLLAPSED_HEIGHT, UI_WIDTH, uiExpandedHeight } from "./panel-size";
 import { createThemeOverrideSaver, loadThemeOverride, type ThemeOverride } from "../theme-override";
 
@@ -133,6 +147,7 @@ export type RequestType =
   | "remove_manual_keyframe_track"
   | "set_timeline_duration"
   | "run_script"
+  | "run_script_fonts"
   | "get_context_for_code_connect"
   | "whoami"
   | "cancel_job"
@@ -197,12 +212,26 @@ type PluginResponse = {
   error?: string;
   /** A failed tracked job's change record (see attachChanges and attachUnreliable). */
   changes?: ChangeRecord | UnreliableChanges;
+  /** On an error: whether the dispatcher refused the request type or the tool failed. */
+  code?: "unknown-request-type" | "tool-error";
 };
+
+/** The dispatcher's refusal of a request type it does not know. */
+class UnknownRequestType extends Error {
+  constructor(type: string) {
+    super(`Unknown request type: ${type}`);
+  }
+}
 
 const fileIdentity = createFileIdentity({
   figmaFileKey: () => figma.fileKey,
+  fileName: () => figma.root.name,
   readStored: () => figma.root.getPluginData(FILE_ID_KEY),
-  writeStored: (id) => figma.root.setPluginData(FILE_ID_KEY, id),
+  readStoredName: () => figma.root.getPluginData(FILE_NAME_KEY),
+  writeStored: (id, name) => {
+    figma.root.setPluginData(FILE_ID_KEY, id);
+    figma.root.setPluginData(FILE_NAME_KEY, name);
+  },
   newId: newRelayId,
 });
 
@@ -309,6 +338,10 @@ const findTextTarget = (nodeId: string, toolName: string): Promise<TextTarget> =
 
 const supportsChildren = (node: BaseNode): node is BaseNode & ChildrenMixin =>
   "appendChild" in node;
+
+/** Whether a layer holds other layers, so an export too large could be split into them. */
+const hasChildLayers = (node: BaseNode): boolean =>
+  "children" in node && Array.isArray(node.children) && node.children.length > 0;
 
 const isMotionNode = (node: SceneNode): node is SceneNode & MotionNodeMixin =>
   "applyAnimationStyle" in node;
@@ -1044,9 +1077,15 @@ const handleRequest = async (
           throw new Error("No nodes to export. Select nodes or provide nodeIds.");
         }
 
-        // One at a time: every export travels in one socket message, so a running total of the
-        // bytes (not each node's own size) decides when to refuse.
+        // One at a time: every export travels in one socket message, so each export is checked
+        // on its own first, then a running total of the bytes and of the reply decides when to
+        // refuse.
         const countBytes = createTotalGuard(targetNodes.length);
+        const countFullBytes = createTotalGuard(
+          targetNodes.length,
+          MAX_FULL_EXPORT_BYTES,
+          format !== "SVG" && format !== "PDF"
+        );
         const exports: Array<Record<string, unknown>> = [];
         for (const node of targetNodes) {
           exports.push(
@@ -1084,6 +1123,7 @@ const handleRequest = async (
                   fit,
                   budget: DEFAULT_BUDGET,
                   subject: `"${node.name}" (${node.id})`,
+                  hasChildren: hasChildLayers(node),
                   exportAt: (exportScale) =>
                     node.exportAsync({
                       format,
@@ -1091,29 +1131,30 @@ const handleRequest = async (
                       ...commonSettings,
                     }),
                 });
-                countBytes(fitted.bytes.length);
-                return {
+                const entry = {
                   nodeId: node.id,
                   nodeName: node.name,
                   format,
-                  base64: figma.base64Encode(fitted.bytes),
                   scaleUsed: fitted.scaleUsed,
                   width: fitted.width,
                   height: fitted.height,
                   ...(fitted.tiles && fitted.tiles.length > 1 ? { tiles: fitted.tiles } : {}),
                 };
+                // The reply carries the base64 and these fields, so both count toward its size.
+                countBytes(fitted.bytes.length, entrySize(entry), node.id, hasChildLayers(node));
+                return { ...entry, base64: figma.base64Encode(fitted.bytes) };
               }
 
               const bytes = await node.exportAsync(settings);
-              const base64 = figma.base64Encode(bytes);
-              return {
+              const entry = {
                 nodeId: node.id,
                 nodeName: node.name,
                 format,
-                base64,
                 width: node.width,
                 height: node.height,
               };
+              countFullBytes(bytes.length, entrySize(entry), node.id, hasChildLayers(node));
+              return { ...entry, base64: figma.base64Encode(bytes) };
             })()
           );
         }
@@ -1864,10 +1905,16 @@ const handleRequest = async (
         }
 
         const imageBytes = decodeBase64ToBytes(params.imageBase64);
+        // A failed upload still says what its retries cost (withSpentRetries).
+        const spend = newRetrySpend();
         const {
           value: { image, imageSize },
           retries,
-        } = await retryTransient(() => uploadImage((b) => figma.createImage(b), imageBytes));
+        } = await retryTransient(() => uploadImage((b) => figma.createImage(b), imageBytes), {
+          spend,
+        }).catch((error: unknown) => {
+          throw withSpentRetries(error, spend);
+        });
         const node = figma.createRectangle();
 
         if (typeof params.name === "string") {
@@ -1932,6 +1979,9 @@ const handleRequest = async (
         };
       }
       case "import_html_layers": {
+        // The import's deadline and retry budget start now, as the request arrives and before
+        // any await: a slow parent lookup counts against the deadline too.
+        const tally: RetryTally = newImportTally();
         const params = request.params ?? {};
         const root = params.layers as
           { type?: unknown; width?: unknown; height?: unknown } | undefined;
@@ -1941,20 +1991,40 @@ const handleRequest = async (
           );
         }
 
-        const wrapper = figma.createFrame();
-        wrapper.name =
-          typeof params.name === "string" && params.name.length > 0
-            ? params.name
-            : "imported layers";
-        const rootWidth = typeof root.width === "number" ? root.width : 100;
-        const rootHeight = typeof root.height === "number" ? root.height : 100;
-        wrapper.resize(Math.max(rootWidth, 1), Math.max(rootHeight, 1));
-        wrapper.fills = [];
-        wrapper.clipsContent = true;
-        // Same contract as the create_* tools: when parentId is given the
-        // wrapper is appended into it and x/y are relative to that parent.
-        await appendToParentIfProvided(wrapper, params.parentId);
-        positionNode(wrapper, params.x, params.y);
+        // Same contract as the create_* tools: when parentId is given the wrapper is appended
+        // into it and x/y are relative to that parent. The parent is found first, and the
+        // wrapper is created only if the deadline has not passed meanwhile.
+        const wrapper = await placeImportWrapper(
+          tally,
+          // The node lookup and a page's load are each raced against the deadline, and a page
+          // found late is never loaded (findImportParent).
+          async () =>
+            typeof params.parentId === "string"
+              ? await findImportParent<BaseNode & ChildrenMixin & ImportParent>(
+                  params.parentId,
+                  {
+                    getNodeByIdAsync: (id) => figma.getNodeByIdAsync(id),
+                    supportsChildren: (node: BaseNode) => supportsChildren(node),
+                  },
+                  tally
+                )
+              : undefined,
+          () => {
+            const frame = figma.createFrame();
+            frame.name =
+              typeof params.name === "string" && params.name.length > 0
+                ? params.name
+                : "imported layers";
+            const rootWidth = typeof root.width === "number" ? root.width : 100;
+            const rootHeight = typeof root.height === "number" ? root.height : 100;
+            frame.resize(Math.max(rootWidth, 1), Math.max(rootHeight, 1));
+            frame.fills = [];
+            frame.clipsContent = true;
+            return frame;
+          },
+          // Positioned in the same deadline-checked step that creates and appends it.
+          (frame) => positionNode(frame, params.x, params.y)
+        );
 
         // html-figma catches per-layer render errors internally and keeps
         // going, so a failed layer would otherwise be silent. Count the tree
@@ -1975,7 +2045,7 @@ const handleRequest = async (
         // html-figma renderer: walks the tree, creates frames/text/rects/SVG
         // vectors, matches installed fonts (including weights carried by the
         // serialization), and resolves image fills.
-        const tally = { imageRetries: 0 };
+        // `tally` carries the import's deadline and its one retry budget (started above).
         await addLayersToFrame(
           [root as never],
           wrapper,
@@ -2002,7 +2072,12 @@ const handleRequest = async (
             ...(tally.imageRetries > 0 ? { imageRetries: tally.imageRetries } : {}),
             ...(layerCount < expectedLayerCount
               ? {
-                  warning: `Partial import: ${expectedLayerCount - layerCount} of ${expectedLayerCount} layers failed to render (see the plugin console for per-layer errors). Delete node ${wrapper.id} and retry if completeness matters.`,
+                  warning: partialImportWarning(
+                    expectedLayerCount - layerCount,
+                    expectedLayerCount,
+                    wrapper.id,
+                    tally
+                  ),
                 }
               : {}),
           },
@@ -2372,7 +2447,11 @@ const handleRequest = async (
           },
         };
       }
-      case "run_script": {
+      // run_script_fonts is run_script with fonts to preload. The relay sends a font-bearing
+      // script under that type so a plugin that predates font preloading refuses it ("Unknown
+      // request type") instead of running it without the fonts.
+      case "run_script":
+      case "run_script_fonts": {
         const code = request.params?.code;
         if (typeof code !== "string") {
           throw new Error("run_script requires a `code` string parameter.");
@@ -2770,8 +2849,8 @@ const handleRequest = async (
             deep,
             maxFindings: numberParam(request.params?.maxFindings),
             fonts: fontCatalogue,
-            colorVariables: colours?.colorVariables,
-            styleColors: colours?.styleColors,
+            variables: colours?.variables,
+            paintStyles: colours?.paintStyles,
             notes: colours?.notes,
             // No tick: the walk is bounded and short, and in a background tab every pause waits
             // on a throttled timer (about 30 s), so pausing for progress only slows it.
@@ -2860,13 +2939,16 @@ const handleRequest = async (
         };
       }
       default:
-        throw new Error(`Unknown request type: ${request.type}`);
+        throw new UnknownRequestType(request.type);
     }
   } catch (error) {
     return {
       type: request.type,
       requestId: request.requestId,
       error: withHint(error instanceof Error ? error.message : String(error)),
+      // The relay trusts this code, not the message, to tell this plugin's own refusal of a
+      // request type (it is older than the relay) from a tool error that uses the same words.
+      code: error instanceof UnknownRequestType ? "unknown-request-type" : "tool-error",
     };
   }
 };
@@ -3023,6 +3105,7 @@ figma.ui.onmessage = async (message) => {
         () =>
           withUndoStep(
             request.type,
+            figma.editorType as EditorType,
             () => withChangeRecord(request, () => handleRequest(request, token)),
             // A released job's late end must not close the next job's undo step.
             safeCommit(figma.editorType, () => {

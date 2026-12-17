@@ -48,6 +48,7 @@ describe("constants", () => {
       "import_html_layers",
       "render_diagram",
       "run_script",
+      "run_script_fonts",
       "search_design_system",
     ]);
   });

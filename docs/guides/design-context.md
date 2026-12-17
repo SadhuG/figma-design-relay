@@ -31,7 +31,11 @@ The result is a multi-part MCP result, always in this order:
    delivered as a real `image` content block so MCP clients render it rather
    than showing base64. It is omitted when the root is a page (pages cannot be
    exported) or when the export fails; in the latter case the text block opens
-   with `Screenshot unavailable: …` and the reason.
+   with `Screenshot unavailable: …` and the reason. It passes the same limit as
+   `get_screenshot` (1.5 MB and 2,000 px on a side): one over it is shrunk to
+   fit, with a note giving the new size, or, when it cannot be shrunk, left out
+   with a `Screenshot left out: …` note while the rest of the context still
+   comes back.
 
 ### Sections of the text block
 

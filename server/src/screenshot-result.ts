@@ -1,7 +1,7 @@
 import path from "node:path";
 import { imageBlock, textBlock, type ContentBlock, type ToolResult } from "./content.js";
 import type { CropRect } from "./image-math.js";
-import { MAX_SOURCE_PIXELS } from "./image-source.js";
+import { isOverSourceLimit } from "./image-math.js";
 import { readImageSize } from "./image-size.js";
 import type { ExportFormat } from "./tools.js";
 
@@ -13,6 +13,19 @@ export const CALL_BUDGET = { images: 5, bytes: 6_000_000 };
  * `plugin/src/main/screenshot-budget.ts`; keep the two in step.
  */
 export const IMAGE_BYTES_BUDGET = 1_500_000;
+
+/** The longest side one inline image may have. Mirrors `DEFAULT_BUDGET.maxSidePx` in the plugin. */
+export const IMAGE_SIDE_BUDGET = 2000;
+
+/** How many times a preview is shrunk before the relay gives up on it. */
+const PREVIEW_ATTEMPTS = 3;
+
+/** True when an image may go inline: within the byte budget and, when its size is known, the side budget. */
+export function fitsImageBudget(bytes: number, width?: number, height?: number): boolean {
+  if (bytes > IMAGE_BYTES_BUDGET) return false;
+  if (width === undefined || height === undefined) return true;
+  return Math.max(width, height) <= IMAGE_SIDE_BUDGET;
+}
 
 /** One export as the plugin returns it. The last four fields appear only when `fit` was sent. */
 export interface ScreenshotExport {
@@ -41,6 +54,15 @@ export interface ScreenshotResultOptions {
     png: Uint8Array,
     tiles: CropRect[]
   ) => Promise<Array<{ bytes: Uint8Array; width: number; height: number }>>;
+  /**
+   * Re-encodes an image with its longer side at most `maxSidePx`, in the same format, for a
+   * preview. Absent, an image over the per-image budget gets no preview.
+   */
+  shrink?: (
+    bytes: Uint8Array,
+    format: "PNG" | "JPG",
+    maxSidePx: number
+  ) => Promise<{ bytes: Uint8Array; width: number; height: number }>;
   /** Names the files; tests pass a fixed time. */
   now?: Date;
 }
@@ -112,13 +134,14 @@ export async function screenshotResult(
     // The header knows the real pixels; an old plugin reports design units in width and height.
     const width = size?.width ?? item.width;
     const height = size?.height ?? item.height;
-    if (item.format === "PNG" && size && size.width * size.height > MAX_SOURCE_PIXELS) {
+    // Checked from the header for every format, before tiles or any shrink would decode it.
+    if (size && isOverSourceLimit(size.width, size.height)) {
       const advice =
         item.scaleUsed === undefined
           ? "Relaunch the Figma Design Relay plugin in that file; it is older than the relay."
           : "Export a child frame, or pass a smaller scale.";
       return fail(
-        `${item.nodeId} "${item.nodeName}" exports at ${size.width}×${size.height} px (${millions(size.width * size.height)} million pixels); the relay handles up to 40 million. ${advice}`
+        `${item.nodeId} "${item.nodeName}" exports at ${size.width}×${size.height} px (${millions(size.width * size.height)} million pixels); the relay decodes up to 32,767 px on a side (Figma's own limit) and 40 million pixels. ${advice}`
       );
     }
     const base = { nodeId: item.nodeId, nodeName: item.nodeName, scale: item.scaleUsed };
@@ -153,7 +176,10 @@ export async function screenshotResult(
   }
 
   const total = pieces.reduce((sum, p) => sum + p.bytes.length, 0);
-  if (pieces.length <= CALL_BUDGET.images && total <= CALL_BUDGET.bytes) {
+  // Each image's real bytes and pixels are checked: the plugin's one retry can still overshoot,
+  // and an older plugin sends whatever it exported.
+  const oversize = pieces.filter((p) => !fitsImageBudget(p.bytes.length, p.width, p.height));
+  if (oversize.length === 0 && pieces.length <= CALL_BUDGET.images && total <= CALL_BUDGET.bytes) {
     const content: ContentBlock[] = [];
     for (const piece of pieces) {
       content.push(textBlock(describe(piece)));
@@ -162,12 +188,80 @@ export async function screenshotResult(
     }
     return { content };
   }
-  return saveAsFiles(pieces, total, opts);
+  return saveAsFiles(pieces, total, oversize.length, opts);
+}
+
+/**
+ * The first image as a preview within the per-image budget: as it is when it fits, otherwise
+ * shrunk (up to three tries, each smaller). Null when it cannot be brought under the budget.
+ */
+async function previewOf(
+  piece: Piece,
+  shrink: ScreenshotResultOptions["shrink"]
+): Promise<{ piece: Piece; shrunk: boolean } | null> {
+  const fitted = await fitImage(piece, shrink);
+  if (!fitted) return null;
+  if (!fitted.shrunk) return { piece, shrunk: false };
+  const scale =
+    piece.scale !== undefined && piece.width
+      ? (piece.scale * fitted.width!) / piece.width
+      : piece.scale;
+  return {
+    piece: {
+      ...piece,
+      bytes: fitted.bytes,
+      base64: Buffer.from(fitted.bytes).toString("base64"),
+      width: fitted.width,
+      height: fitted.height,
+      scale,
+    },
+    shrunk: true,
+  };
+}
+
+/**
+ * One image within the per-image budget (1.5 MB, 2,000 px): as it is when its real bytes and
+ * header size fit, otherwise shrunk through `shrink` (up to three tries, each smaller). Null when
+ * it cannot be brought under the budget, including when its header is over the decode limit
+ * (`isOverSourceLimit`): shrinking decodes, so such an image is never handed to `shrink`.
+ * get_screenshot and get_design_context both use it.
+ * @param image - The bytes, format and header size (when known).
+ * @param shrink - One re-encode at a longer side of at most `maxSidePx`; absent, nothing shrinks.
+ */
+export async function fitImage(
+  image: { bytes: Uint8Array; format: ExportFormat; width?: number; height?: number },
+  shrink: ScreenshotResultOptions["shrink"]
+): Promise<{ bytes: Uint8Array; width?: number; height?: number; shrunk: boolean } | null> {
+  const { bytes, width, height } = image;
+  if (fitsImageBudget(bytes.length, width, height)) {
+    return { bytes, width, height, shrunk: false };
+  }
+  if (!shrink) return null;
+  const header = readImageSize(bytes);
+  if (header && isOverSourceLimit(header.width, header.height)) return null;
+  const known = width !== undefined && height !== undefined;
+  let side = known ? Math.min(IMAGE_SIDE_BUDGET, Math.max(width!, height!)) : IMAGE_SIDE_BUDGET;
+  for (let attempt = 0; attempt < PREVIEW_ATTEMPTS; attempt++) {
+    let out: { bytes: Uint8Array; width: number; height: number };
+    try {
+      out = await shrink(bytes, image.format === "JPG" ? "JPG" : "PNG", side);
+    } catch {
+      return null;
+    }
+    if (fitsImageBudget(out.bytes.length, out.width, out.height)) {
+      return { bytes: out.bytes, width: out.width, height: out.height, shrunk: true };
+    }
+    const ratio = Math.min(1, Math.sqrt(IMAGE_BYTES_BUDGET / Math.max(1, out.bytes.length)) * 0.9);
+    const next = Math.floor(Math.min(side, Math.max(out.width, out.height)) * ratio);
+    side = Math.max(1, Math.min(next, side - 1));
+  }
+  return null;
 }
 
 async function saveAsFiles(
   pieces: Piece[],
   total: number,
+  oversize: number,
   opts: ScreenshotResultOptions
 ): Promise<ToolResult> {
   const time = stamp(opts.now ?? new Date());
@@ -184,14 +278,39 @@ async function saveAsFiles(
       `The screenshots were too large to return inline and could not be saved: ${err instanceof Error ? err.message : String(err)}.${saved}Free some disk space or check that the working folder is writable, then retry.`
     );
   }
-  const header = `${pieces.length} images (${(total / 1_000_000).toFixed(1)} MB) were too much for one reply, so they were saved as files.${pieces[0].bytes.length <= CALL_BUDGET.bytes ? " The first image follows as a preview." : ""}`;
-  // A preview bigger than the call budget would defeat the fallback, so say why it is missing.
-  const previewFits = pieces[0].bytes.length <= CALL_BUDGET.bytes;
-  const note = previewFits
+  const count = pieces.length === 1 ? "1 image" : `${pieces.length} images`;
+  const reason =
+    oversize > 0
+      ? `${oversize === 1 ? "An image is" : `${oversize} images are`} over the per-image limit (1.5 MB and 2,000 px on a side), so ${pieces.length === 1 ? "it was" : `all ${count} were`} saved as files instead of being returned inline.`
+      : `${count} (${(total / 1_000_000).toFixed(1)} MB) were too much for one reply, so they were saved as files.`;
+  // A preview over the per-image budget would defeat the fallback: shrink the first image, else
+  // use the first later one that fits as it is (a failed shrink is not retried on every image),
+  // or say why none is attached.
+  const preview =
+    (await previewOf(pieces[0], opts.shrink)) ??
+    pieces
+      .slice(1)
+      .filter((p) => fitsImageBudget(p.bytes.length, p.width, p.height))
+      .map((p) => ({ piece: p, shrunk: false }))[0] ??
+    null;
+  // A tile is one band of its node's screenshot, so it is named as that, not "the first image".
+  const first = pieces[0];
+  const firstName = first.tile
+    ? `Tile ${first.tile.index} of ${first.tile.of} of ${first.nodeId} "${first.nodeName}"`
+    : "The first image";
+  const which = preview?.piece === pieces[0] || preview?.shrunk ? firstName : null;
+  const previewLine = !preview
     ? ""
-    : "\nThe first image alone is over the reply limit, so no preview is attached. Read the files you need.";
-  const content: ContentBlock[] = [textBlock([header, ...lines].join("\n") + note)];
-  const preview = previewFits ? imageBlock(pieces[0].base64, pieces[0].format) : null;
-  if (preview) content.push(preview);
+    : preview.shrunk
+      ? ` ${firstName} follows as a preview, shrunk to ${preview.piece.width}×${preview.piece.height}; ${first.tile ? "its file holds that tile at full size, and each other tile is in its own file" : "the file holds the full image"}.`
+      : which
+        ? ` ${firstName} follows as a preview.`
+        : ` ${firstName} could not be shrunk to fit, so ${describe(preview.piece)} follows as the preview.`;
+  const note = preview
+    ? ""
+    : "\nNo image fits the per-image limit and the first could not be shrunk, so no preview is attached. Read the files you need.";
+  const content: ContentBlock[] = [textBlock([reason + previewLine, ...lines].join("\n") + note)];
+  const block = preview ? imageBlock(preview.piece.base64, preview.piece.format) : null;
+  if (block) content.push(block);
   return { content };
 }

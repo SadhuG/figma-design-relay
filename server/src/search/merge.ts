@@ -117,7 +117,10 @@ const failureReason = (error: string): string => {
       `files naming fewer files, if the search was heavy.`
     );
   }
-  if (RECONNECT.test(error)) return `${error} Run the plugin in that file again, then retry.`;
+  // The bridge's refusals already name the next step; don't add a second one.
+  if (RECONNECT.test(error) && !/then retry/i.test(error)) {
+    return `${error} Run the plugin in that file again, then retry.`;
+  }
   return error;
 };
 
@@ -154,6 +157,8 @@ export const mergeSearchResults = (input: {
       continue;
     }
     if (outcome.error === undefined && isFileSearchResult(outcome.result)) {
+      // One file answering twice is one file: a second answer would list it in its own alsoIn.
+      if (answered.some(({ file }) => file.fileKey === outcome.file.fileKey)) continue;
       const duplicate = (outcome.result as { duplicate?: unknown }).duplicate === true;
       answered.push({ file: outcome.file, result: outcome.result, duplicate });
       continue;
@@ -228,7 +233,7 @@ export const mergeSearchResults = (input: {
       fileKey: primary.file.fileKey,
       fileName: primary.file.fileName,
     };
-    const others = members.filter((member) => member !== primary);
+    const others = members.filter((member) => member.file.fileKey !== primary.file.fileKey);
     if (others.length > 0) {
       hit.alsoIn = others.map((member) => ({
         fileKey: member.file.fileKey,

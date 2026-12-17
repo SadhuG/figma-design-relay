@@ -124,6 +124,11 @@ describe("readImageSize", () => {
       format: "webp",
     });
   });
+  // The PNG spec requires both to be at least 1; a zero is a damaged header.
+  test("a PNG header with a zero width or height returns null", () => {
+    expect(readImageSize(png(0, 800))).toBeNull();
+    expect(readImageSize(png(1200, 0))).toBeNull();
+  });
   test("garbage returns null", () => {
     expect(readImageSize(new Uint8Array([1, 2, 3, 4, 5]))).toBeNull();
     expect(readImageSize(new Uint8Array(0))).toBeNull();

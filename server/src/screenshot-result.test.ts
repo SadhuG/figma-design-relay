@@ -5,6 +5,7 @@ import path from "node:path";
 import {
   CALL_BUDGET,
   IMAGE_BYTES_BUDGET,
+  fitImage,
   screenshotResult,
   type ScreenshotData,
 } from "./screenshot-result.js";
@@ -131,6 +132,67 @@ test("a tiled export over 40 million pixels is refused before cutTiles runs", as
   expect(text).toContain("child frame");
 });
 
+/** A JPEG that is only a start marker and a frame header: enough for the size check. */
+const jpegHeader = (width: number, height: number): Uint8Array =>
+  Uint8Array.from([
+    0xff,
+    0xd8,
+    0xff,
+    0xc0,
+    0x00,
+    0x11,
+    0x08,
+    height >> 8,
+    height & 0xff,
+    width >> 8,
+    width & 0xff,
+    3,
+  ]);
+
+// Every caller checks the header before any decode: shrinking means decoding first.
+test("an 8,000×6,000 JPG is refused from its header, before any shrink", async () => {
+  let shrinks = 0;
+  const data = single({ format: "JPG", base64: b64(jpegHeader(8000, 6000)) });
+  const result = await screenshotResult(data, {
+    raw: false,
+    dir,
+    write,
+    cutTiles,
+    shrink: async () => {
+      shrinks += 1;
+      throw new Error("should not decode");
+    },
+  });
+  expect(result.isError).toBe(true);
+  expect(shrinks).toBe(0);
+  const text = result.content.map((block: { text?: string }) => block.text ?? "").join("\n");
+  expect(text).toContain("40 million");
+});
+
+test("fitImage never asks to shrink an image over 40 million pixels", async () => {
+  let shrinks = 0;
+  const fitted = await fitImage(
+    { bytes: pngHeader(8000, 6000), format: "PNG", width: 8000, height: 6000 },
+    async () => {
+      shrinks += 1;
+      throw new Error("should not decode");
+    }
+  );
+  expect(fitted).toBeNull();
+  expect(shrinks).toBe(0);
+});
+
+// Under 40 million pixels but over Figma's 32,767 px decode limit on a side: refused from the
+// header too, and the reply names that limit rather than only the pixel count.
+test("a PNG over 32,767 px on a side is refused, naming the side limit", async () => {
+  const data = single({ base64: b64(pngHeader(1000, 40000)) });
+  const result = await screenshotResult(data, { raw: false, dir, write, cutTiles });
+  expect(result.isError).toBe(true);
+  const text = result.content.map((block: { text?: string }) => block.text ?? "").join("\n");
+  expect(text).toContain("32,767 px on a side");
+  expect(cutCalls).toBe(0);
+});
+
 test("an untiled PNG over 40 million pixels is refused too", async () => {
   const side = Math.ceil(Math.sqrt(MAX_SOURCE_PIXELS)) + 1;
   const data = single({ base64: b64(pngHeader(side, side)) });
@@ -222,9 +284,9 @@ test("over the call budget, files are written inside the working directory and o
 });
 
 test("more than 6 MB in total also falls back to files", async () => {
-  const big = pngHeader(400, 300, 3_000_000);
+  const big = pngHeader(400, 300, 1_300_000);
   const data: ScreenshotData = {
-    exports: ["1:1", "1:2"].map((nodeId) => ({
+    exports: ["1:1", "1:2", "1:3", "1:4", "1:5"].map((nodeId) => ({
       nodeId,
       nodeName: "N",
       format: "PNG",
@@ -234,8 +296,153 @@ test("more than 6 MB in total also falls back to files", async () => {
     })),
   };
   const result = await screenshotResult(data, { raw: false, dir, write, cutTiles });
-  expect(written).toHaveLength(2);
+  expect(written).toHaveLength(5);
   expect(result.content.filter((b) => b.type === "image")).toHaveLength(1);
+});
+
+/** Stands in for the image runner: returns a small PNG of the size asked for. */
+const shrinkTo =
+  (bytesOut: number, calls: number[] = []) =>
+  async (_bytes: Uint8Array, _format: string, maxSidePx: number) => {
+    calls.push(maxSidePx);
+    const width = Math.min(maxSidePx, 1000);
+    const height = Math.round(width / 2);
+    const out = pngHeader(width, height, Math.max(0, bytesOut - 33));
+    return { bytes: out, width, height };
+  };
+
+const imageBlocks = (result: { content: Array<{ type: string }> }) =>
+  result.content.filter((b) => b.type === "image") as Array<{ type: "image"; data: string }>;
+
+test("an image over 1.5 MB (a retry that still overshoots) is saved as a file with a fitted preview", async () => {
+  const big = pngHeader(1800, 900, IMAGE_BYTES_BUDGET);
+  const calls: number[] = [];
+  const result = await screenshotResult(single({ base64: b64(big), width: 1800, height: 900 }), {
+    raw: false,
+    dir,
+    write,
+    cutTiles,
+    shrink: shrinkTo(200_000, calls),
+  });
+  expect(result.isError).toBeUndefined();
+  expect(written).toHaveLength(1);
+  expect(written[0].bytes.length).toBe(big.length);
+  const images = imageBlocks(result);
+  expect(images).toHaveLength(1);
+  expect(images[0].data).not.toBe(b64(big));
+  expect(Buffer.from(images[0].data, "base64").length).toBeLessThanOrEqual(IMAGE_BYTES_BUDGET);
+  expect(calls[0]).toBeLessThanOrEqual(2000);
+  const text = (result.content[0] as { text: string }).text;
+  expect(text).toContain("1.5 MB");
+  expect(text).toContain("shrunk to");
+});
+
+test("an older plugin's image over 2,000 px is saved, not inlined, even when it is small in bytes", async () => {
+  const data = single({ base64: b64(pngHeader(3000, 1000)), width: 3000, height: 1000 });
+  delete (data.exports[0] as Record<string, unknown>).scaleUsed;
+  const result = await screenshotResult(data, {
+    raw: false,
+    dir,
+    write,
+    cutTiles,
+    shrink: shrinkTo(50_000),
+  });
+  expect(written).toHaveLength(1);
+  const images = imageBlocks(result);
+  expect(images).toHaveLength(1);
+  expect(images[0].data).not.toBe(data.exports[0].base64);
+});
+
+test("a preview that still overshoots after shrinking is dropped, and the reply says why", async () => {
+  const calls: number[] = [];
+  const result = await screenshotResult(
+    single({ base64: b64(pngHeader(1800, 900, IMAGE_BYTES_BUDGET)) }),
+    { raw: false, dir, write, cutTiles, shrink: shrinkTo(IMAGE_BYTES_BUDGET + 1, calls) }
+  );
+  expect(written).toHaveLength(1);
+  expect(imageBlocks(result)).toHaveLength(0);
+  expect(calls.length).toBeGreaterThan(1);
+  // Every retry asks for a smaller side.
+  for (let i = 1; i < calls.length; i++) expect(calls[i]).toBeLessThan(calls[i - 1]);
+  expect((result.content[0] as { text: string }).text).toContain("no preview is attached");
+});
+
+test("when the first image cannot be shrunk, the next one that fits is the preview", async () => {
+  const small = pngHeader(400, 300);
+  const data: ScreenshotData = {
+    exports: [
+      {
+        nodeId: "1:1",
+        nodeName: "Huge",
+        format: "PNG",
+        base64: b64(pngHeader(1800, 900, IMAGE_BYTES_BUDGET)),
+      },
+      {
+        nodeId: "1:2",
+        nodeName: "Also huge",
+        format: "PNG",
+        base64: b64(pngHeader(1800, 900, IMAGE_BYTES_BUDGET)),
+      },
+      { nodeId: "1:3", nodeName: "Card", format: "PNG", base64: b64(small) },
+    ],
+  };
+  const tried: number[] = [];
+  const result = await screenshotResult(data, {
+    raw: false,
+    dir,
+    write,
+    cutTiles,
+    shrink: async (bytes) => {
+      tried.push(bytes.length);
+      throw new Error("helper stopped");
+    },
+  });
+  expect(written).toHaveLength(3);
+  const images = imageBlocks(result);
+  expect(images).toHaveLength(1);
+  expect(images[0].data).toBe(b64(small));
+  expect(tried).toHaveLength(1);
+  const text = (result.content[0] as { text: string }).text;
+  expect(text).toContain('1:3 "Card"');
+  expect(text).not.toContain("no preview is attached");
+});
+
+test("a failed shrink leaves the file saved and no preview", async () => {
+  const result = await screenshotResult(
+    single({ base64: b64(pngHeader(1800, 900, IMAGE_BYTES_BUDGET)) }),
+    {
+      raw: false,
+      dir,
+      write,
+      cutTiles,
+      shrink: async () => {
+        throw new Error("helper stopped");
+      },
+    }
+  );
+  expect(result.isError).toBeUndefined();
+  expect(written).toHaveLength(1);
+  expect(imageBlocks(result)).toHaveLength(0);
+});
+
+test("a tile the runner could not bring under 1.5 MB is never inlined", async () => {
+  const result = await screenshotResult(
+    single({ width: 1440, height: 4000, tiles: fiveBands.slice(0, 2) }),
+    {
+      raw: false,
+      dir,
+      write,
+      cutTiles: async (_png, tiles) =>
+        tiles.map((t, i) => ({
+          bytes: new Uint8Array(i === 1 ? IMAGE_BYTES_BUDGET + 1 : 1000),
+          width: t.width,
+          height: t.height,
+        })),
+      shrink: shrinkTo(10_000),
+    }
+  );
+  expect(written).toHaveLength(2);
+  expect(imageBlocks(result)).toHaveLength(1);
 });
 
 test("a failed file write returns its message, not the images", async () => {
@@ -282,18 +489,72 @@ test("the metadata line prefers the header's pixels over the plugin's width and 
   expect(text).not.toContain("200×150");
 });
 
-test("the fallback skips a preview that alone is over the call budget and says why", async () => {
+test("the fallback skips a preview over the per-image budget it cannot shrink, and says why", async () => {
   const result = await screenshotResult(single({ width: 1440, height: 10000, tiles: fiveBands }), {
     raw: false,
     dir,
     write,
-    cutTiles: bigCut(CALL_BUDGET.bytes + 1),
+    cutTiles: bigCut(IMAGE_BYTES_BUDGET + 1),
   });
   expect(written).toHaveLength(5);
   expect(result.content.filter((b) => b.type === "image")).toHaveLength(0);
   const text = (result.content[0] as { text: string }).text;
   expect(text).toContain("no preview is attached");
   expect(text).not.toContain("follows as a preview");
+});
+
+test("the fallback's preview is shrunk to the per-image budget, not just the call budget", async () => {
+  const result = await screenshotResult(single({ width: 1440, height: 10000, tiles: fiveBands }), {
+    raw: false,
+    dir,
+    write,
+    cutTiles: bigCut(IMAGE_BYTES_BUDGET + 1),
+    shrink: shrinkTo(300_000),
+  });
+  expect(written).toHaveLength(5);
+  const images = imageBlocks(result);
+  expect(images).toHaveLength(1);
+  expect(Buffer.from(images[0].data, "base64").length).toBeLessThanOrEqual(IMAGE_BYTES_BUDGET);
+});
+
+// The preview of a tiled screenshot is one band of it, not "the first image" of the call.
+test("a tiled screenshot's preview names its tile and node", async () => {
+  const tiles = [0, 1, 2, 3, 4, 5].map((i) => ({ x: 0, y: i * 50, width: 400, height: 50 }));
+  const plain = await screenshotResult(
+    single({ nodeId: "1:9", nodeName: "Long", width: 400, height: 300, tiles }),
+    { raw: false, dir, write, cutTiles }
+  );
+  const text = (plain.content[0] as { text: string }).text;
+  expect(text).toContain('Tile 1 of 6 of 1:9 "Long" follows as a preview');
+  expect(text).not.toContain("The first image");
+
+  const shrunk = await screenshotResult(
+    single({ nodeId: "1:9", nodeName: "Long", width: 1440, height: 10000, tiles: fiveBands }),
+    { raw: false, dir, write, cutTiles: bigCut(IMAGE_BYTES_BUDGET + 1), shrink: shrinkTo(300_000) }
+  );
+  const shrunkText = (shrunk.content[0] as { text: string }).text;
+  expect(shrunkText).toContain('Tile 1 of 5 of 1:9 "Long" follows as a preview, shrunk to');
+  expect(shrunkText).toContain("its file holds that tile at full size");
+  expect(shrunkText).not.toContain("the full image");
+});
+
+test("an untiled screenshot's preview is still called the first image", async () => {
+  const result = await screenshotResult(
+    {
+      exports: ["1:1", "1:2", "1:3", "1:4", "1:5"].map((nodeId) => ({
+        nodeId,
+        nodeName: "N",
+        format: "PNG",
+        base64: b64(pngHeader(400, 300, 1_300_000)),
+        width: 400,
+        height: 300,
+      })),
+    },
+    { raw: false, dir, write, cutTiles }
+  );
+  expect((result.content[0] as { text: string }).text).toContain(
+    "The first image follows as a preview."
+  );
 });
 
 test("scale is rounded to two decimals", async () => {

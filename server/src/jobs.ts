@@ -59,6 +59,8 @@ export type JobSummary = Pick<
 /** Tools that can outlive one MCP call and so run as jobs. */
 export const JOB_TRACKED_TOOLS: ReadonlySet<string> = new Set([
   "run_script",
+  // run_script with fonts to preload, on the wire; its job is recorded as run_script.
+  "run_script_fonts",
   "import_html_layers",
   "render_diagram",
   "search_design_system",

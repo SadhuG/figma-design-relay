@@ -56,7 +56,8 @@ describe("layoutDiagram", () => {
     }
     const started = performance.now();
     const dense = layoutDiagram(parseMermaid(`flowchart TD\n${lines.join("\n")}`));
-    expect(performance.now() - started).toBeLessThan(500);
+    // A few milliseconds alone; the bound only catches a blow-up, with room for a loaded machine.
+    expect(performance.now() - started).toBeLessThan(2000);
     expect(dense.nodes[39].y).toBeGreaterThan(dense.nodes[0].y);
   });
 

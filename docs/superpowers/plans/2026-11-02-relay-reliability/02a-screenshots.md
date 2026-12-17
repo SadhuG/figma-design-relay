@@ -60,8 +60,10 @@ From the [spec](../../specs/2026-11-02-relay-reliability-requirements.md):
       Figma, so it runs as the first case of release 2's live check (2b's last task): return a
       2,000 px and a 3,000 px PNG image block to Claude Code and to Codex, and record which
       display.
-  - Expected: 2,000 px displays in both. If it does not, lower `DEFAULT_BUDGET.maxSidePx` to the
-    largest size that did, and re-run Task 1's tests.
+  - Expected: 2,000 px displays in both. If it does not, lower both budgets to the largest size
+    that did: the plugin's `DEFAULT_BUDGET.maxSidePx` (`plugin/src/main/screenshot-budget.ts`)
+    and the server's `IMAGE_SIDE_BUDGET` (`server/src/screenshot-result.ts`), which must agree.
+    Then re-run Task 1's tests.
 
 ### Task 1: Screenshot budget [R-VIS-01]
 
@@ -122,7 +124,11 @@ From the [spec](../../specs/2026-11-02-relay-reliability-requirements.md):
 - Consumes: `planTiles`, `DEFAULT_BUDGET`, `TileRect` (Task 1).
 - Produces: `export async function exportWithinBudget(exportAt: (scale: number) => Promise<Uint8Array>, scale: number, budget: ImageBudget): Promise<{ bytes: Uint8Array; scaleUsed: number }>`.
   It exports once at `scale`; if the bytes are over `maxBytes`, it exports once more at
-  `scale * sqrt(maxBytes / bytes) * 0.9` and returns that, even if it is still over.
+  `scale * sqrt(maxBytes / bytes) * 0.9` and returns that, even if it is still over. The plugin
+  stops there; the server is what keeps the limit. It checks every image's real bytes and pixels
+  (`screenshot-result.ts`), so an image still over the per-image budget is never returned inline:
+  the call's images are saved as files and the reply carries their paths plus one preview, shrunk
+  to fit (up to three tries), or no preview when it cannot be brought under the budget.
 - Produces: `export const MAX_TILED_EXPORT_BYTES = 60_000_000`, so a tall export plus base64 stays
   under the relay socket's 100 MB message limit.
 

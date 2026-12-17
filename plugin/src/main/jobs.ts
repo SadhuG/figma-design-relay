@@ -66,6 +66,8 @@ export class PluginJobs {
 /** The tools the relay tracks as jobs (the server's JOB_TRACKED_TOOLS). */
 export const TRACKED_TOOLS: ReadonlySet<string> = new Set([
   "run_script",
+  // run_script with fonts to preload: the same tool under its own request type.
+  "run_script_fonts",
   "import_html_layers",
   "render_diagram",
   "search_design_system",
@@ -86,7 +88,7 @@ export function readProgressMessages(
 }
 
 /** Tracked tools whose code checks the cancel token. The others finish whatever a cancel says. */
-const STOPPABLE_TOOLS: ReadonlySet<string> = new Set(["run_script"]);
+const STOPPABLE_TOOLS: ReadonlySet<string> = new Set(["run_script", "run_script_fonts"]);
 
 export interface CancelAnswer {
   jobId: string;

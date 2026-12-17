@@ -71,4 +71,15 @@ describe("agent rules on connect", () => {
     expect(RUN_SCRIPT_DESCRIPTION).toMatch(/creates? layers/);
     expect(RUN_SCRIPT_DESCRIPTION).toMatch(/Work incrementally/);
   });
+
+  // Where the relay is narrower, the first sentence says so (server rules), and the
+  // description never promises the whole Plugin API.
+  test("run_script's first sentence states its restricted scope", () => {
+    const [first] = RUN_SCRIPT_DESCRIPTION.split(/(?<=\.)\s/);
+    expect(first).toMatch(/restricted/i);
+    expect(first).toMatch(/dynamic-page/);
+    expect(first).toMatch(/no network/i);
+    expect(first).toMatch(/no rollback/i);
+    expect(RUN_SCRIPT_DESCRIPTION).not.toMatch(/anything the Plugin API can do/i);
+  });
 });

@@ -19,7 +19,11 @@ const u32be = (b: Uint8Array, i: number) =>
 function readPng(b: Uint8Array): ImageHeaderSize | null {
   // 8-byte signature, then the IHDR chunk: length, "IHDR", width, height.
   if (b.length < 24 || !ascii(b, 12, "IHDR")) return null;
-  return { width: u32be(b, 16), height: u32be(b, 20), format: "png" };
+  const width = u32be(b, 16);
+  const height = u32be(b, 20);
+  // The PNG spec requires both to be at least 1.
+  if (width === 0 || height === 0) return null;
+  return { width, height, format: "png" };
 }
 
 function readGif(b: Uint8Array): ImageHeaderSize | null {

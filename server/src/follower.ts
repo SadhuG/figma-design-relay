@@ -1,7 +1,22 @@
 import { LOCAL_TOOLS } from "./bridge.js";
 import { INSTANCE_HEADER, INSTANCE_ID } from "./activity.js";
-import { RPC_JOBS_PATH } from "./types.js";
-import type { BridgeResponse, ConnectedFile, RPCRequest, RPCResponse } from "./types.js";
+import { withOlderPluginAdvice } from "./older-plugin.js";
+import {
+  cleanMatchedBy,
+  isReservedRelayKey,
+  PINNED_RPC_PATH,
+  RPC_JOBS_PATH,
+  pinMismatch,
+  withFile,
+} from "./types.js";
+import type {
+  BridgeResponse,
+  ConnectedFile,
+  ListedFile,
+  RPCRequest,
+  RPCResponse,
+  SendOptions,
+} from "./types.js";
 
 /**
  * How long a follower waits for the leader. It must outlast the longest a leader holds a call:
@@ -35,18 +50,36 @@ export class Follower {
     nodeIds?: string[],
     params?: Record<string, unknown>,
     fileKey?: string,
-    agent?: string
+    agent?: string,
+    options: SendOptions = {}
   ): Promise<BridgeResponse> {
     const rpcReq: RPCRequest = { tool: requestType };
     if (nodeIds && nodeIds.length > 0) rpcReq.nodeIds = nodeIds;
     if (params && Object.keys(params).length > 0) rpcReq.params = params;
-    if (fileKey) rpcReq.fileKey = fileKey;
+    // Sent whenever given, blank included: the leader refuses a blank key rather than read it
+    // as omitted.
+    if (fileKey !== undefined) rpcReq.fileKey = fileKey;
     if (agent) rpcReq.agent = agent;
+    // A reserved key (`relay-…`, `…-w…`) names one document or window. Sent exact, so an older
+    // leader that would forgive an unknown key onto the only open file refuses it instead. A
+    // current leader knows these keys, and applies its own rules when `exactForKey` says why.
+    if (options.exact || options.session !== undefined) {
+      if (options.exact) rpcReq.exact = true;
+    } else if (fileKey !== undefined && isReservedRelayKey(fileKey.trim())) {
+      rpcReq.exact = true;
+      rpcReq.exactForKey = true;
+    }
+    if (options.session !== undefined) rpcReq.session = options.session;
+    // A request pinned to a session goes only to the route that enforces the pin: an older
+    // leader (elected mid-batch) ignores `session` on /rpc and could answer from a copy.
+    const pinned = options.session !== undefined;
 
     // A keyed call travels on the jobs route, which a leader without jobs refuses (404) before
     // dispatching: checked by the request itself, so a leader change in between can't slip by.
+    // A leader with jobs also enforces a pin there, so a keyed call that is pinned goes there too.
     const jobOnly = JOB_ONLY_PARAMS.find((name) => params?.[name] !== undefined);
-    const response = await fetch(`${this.leaderUrl}${jobOnly ? RPC_JOBS_PATH : "/rpc"}`, {
+    const route = jobOnly ? RPC_JOBS_PATH : pinned ? PINNED_RPC_PATH : "/rpc";
+    const response = await fetch(`${this.leaderUrl}${route}`, {
       method: "POST",
       headers: { "Content-Type": "application/json", [INSTANCE_HEADER]: INSTANCE_ID },
       body: JSON.stringify(rpcReq),
@@ -70,6 +103,12 @@ export class Follower {
         ? `The leader relay session is older than this one and doesn't know ${requestType}. Restart the other session (or this MCP client) so both run the same relay version.`
         : message;
 
+    if (pinned && response.status === 404) {
+      throw new Error(
+        "Not sent: the relay leader is older and cannot hold this request to the plugin session that answered this call's first request, so it could reach a copy of the file. Restart the relay so a current leader takes over, then call the tool again."
+      );
+    }
+
     if (!response.ok) {
       // The leader answers validation failures with a 400 whose body names the
       // offending field — surface it instead of a bare status code (#35).
@@ -80,7 +119,34 @@ export class Follower {
     const rpcResp = (await response.json()) as RPCResponse;
 
     if (rpcResp.error) {
-      throw new Error(olderLeader(rpcResp.error));
+      // An older leader adds no relaunch advice and passes no code: the follower adds it here,
+      // by the same rules as the bridge (once, whichever side adds it).
+      // A job tool an older leader passed to the plugin is the leader's gap, not the plugin's.
+      const leaderGap = olderLeader(rpcResp.error);
+      const error =
+        leaderGap !== rpcResp.error
+          ? leaderGap
+          : withOlderPluginAdvice(
+              rpcResp.error,
+              typeof rpcResp.code === "string" ? rpcResp.code : undefined,
+              requestType
+            );
+      // Names the file the request reached, when the leader said, as the bridge does locally.
+      throw withFile(new Error(error), {
+        ...rpcResp,
+        matchedBy: cleanMatchedBy(rpcResp.matchedBy),
+      });
+    }
+
+    // Whatever the leader is, a pinned answer is used only from exactly that key and session.
+    if (pinned) {
+      const session = typeof rpcResp.session === "string" ? rpcResp.session : undefined;
+      const mismatch = pinMismatch(
+        { fileKey: rpcResp.fileKey, session },
+        fileKey ?? "",
+        options.session!
+      );
+      if (mismatch) throw new Error(mismatch);
     }
 
     return {
@@ -88,6 +154,12 @@ export class Follower {
       requestId: "",
       data: rpcResp.data,
       ...(rpcResp.notice ? { notice: rpcResp.notice } : {}),
+      ...(rpcResp.fileKey ? { fileKey: rpcResp.fileKey } : {}),
+      ...(rpcResp.fileName !== undefined ? { fileName: rpcResp.fileName } : {}),
+      ...(typeof rpcResp.session === "string" ? { session: rpcResp.session } : {}),
+      ...(cleanMatchedBy(rpcResp.matchedBy)
+        ? { matchedBy: cleanMatchedBy(rpcResp.matchedBy) }
+        : {}),
     };
   }
 
@@ -96,12 +168,25 @@ export class Follower {
     return (await this.listFiles()).files;
   }
 
-  /** Connected files plus the leader's version (absent from a leader that predates it). */
-  async listFiles(): Promise<{ files: ConnectedFile[]; serverVersion?: string }> {
+  /**
+   * Connected files plus the leader's version (absent from a leader that predates it). With
+   * `sessions`, each file also carries its plugin session (an internal listing; an older leader
+   * leaves them out, and a session that is not a string is dropped).
+   */
+  async listFiles(options: { sessions?: boolean } = {}): Promise<{
+    files: ListedFile[];
+    serverVersion?: string;
+    /** Keys the leader saw disconnect within the hour (absent from an older leader). */
+    departedKeys?: string[];
+  }> {
+    const request: RPCRequest = {
+      tool: "list_files",
+      ...(options.sessions ? { sessions: true } : {}),
+    };
     const response = await fetch(`${this.leaderUrl}/rpc`, {
       method: "POST",
       headers: { "Content-Type": "application/json", [INSTANCE_HEADER]: INSTANCE_ID },
-      body: JSON.stringify({ tool: "list_files" } as RPCRequest),
+      body: JSON.stringify(request),
       signal: AbortSignal.timeout(5_000),
     });
 
@@ -114,9 +199,20 @@ export class Follower {
       throw new Error(rpcResp.error);
     }
 
+    const files = ((rpcResp.data as ListedFile[]) ?? []).map((file) => {
+      const { session, ...rest } = file;
+      return options.sessions && typeof session === "string" ? { ...rest, session } : rest;
+    });
     return {
-      files: (rpcResp.data as ConnectedFile[]) ?? [],
+      files,
       ...(rpcResp.serverVersion ? { serverVersion: rpcResp.serverVersion } : {}),
+      ...(Array.isArray(rpcResp.departedKeys)
+        ? {
+            departedKeys: rpcResp.departedKeys.filter(
+              (key): key is string => typeof key === "string"
+            ),
+          }
+        : {}),
     };
   }
 

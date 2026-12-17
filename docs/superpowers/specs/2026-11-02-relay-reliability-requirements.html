@@ -657,9 +657,12 @@
           </li>
           <li>
             <strong>R-X-04 Security.</strong> The leader stays bound to <code>127.0.0.1</code>. No
-            new network access in the plugin manifest. Any file the relay writes stays inside the
-            working directory (<code>workspace-path.ts</code>). Stored helper code and notes are
-            data in the user's own file; the relay never fetches code.
+            new network access in the plugin manifest. Any design asset or file the user asks the
+            relay to write stays inside the working directory (<code>workspace-path.ts</code>). The
+            relay's own data is the one exception: its dashboard history
+            (<code>~/.figma-design-relay/history.jsonl</code>, R-OPS-01) lives in the relay's data
+            folder, as the plan overview decided. Stored helper code and notes are data in the
+            user's own file; the relay never fetches code.
           </li>
           <li>
             <strong>R-X-05 Descriptions and errors.</strong> A tool's first sentence says where it
@@ -906,6 +909,11 @@
             </li>
             <li>Read-only tools must not create undo steps.</li>
             <li>If a call fails part-way, the changes it made must still form one undo step.</li>
+            <li>
+              This holds for calls that run one after another. Overlapping editing calls are
+              serialized only from 0.14.0 (R-JOB-07, the EditQueue); until then, two editing calls
+              that overlap in time can share one undo step.
+            </li>
           </ul>
           <p class="lab lab-acceptance">
             <span>Acceptance</span>Live check in a design file: run three scripts that each add a
@@ -1303,6 +1311,11 @@
               The old shape must remain available with <code>raw: true</code> for callers that
               decode it (R-X-01).
             </li>
+            <li>
+              This changes <code>get_screenshot</code>'s default result shape in 0.13.0: a planned,
+              accepted exception to R-X-01. <code>raw: true</code> keeps the old JSON shape for
+              callers that need it.
+            </li>
           </ul>
           <p class="lab lab-acceptance">
             <span>Acceptance</span>Unit tests for scaling, tiling and the fallback; live: a
@@ -1381,20 +1394,29 @@
             </div>
           </header>
           <p class="lab lab-requirement">
-            <span>Requirement</span>When a call names a <code>fileKey</code> the relay doesn't know:
+            <span>Requirement</span>The fallback is for <strong>reads only</strong>. When a read
+            names a <code>fileKey</code> the relay doesn't know (unknown or stale, or a file's
+            name):
           </p>
           <ul>
             <li>
-              if exactly one file is connected, use it and add a note to the result naming the file
-              used;
+              if the value matches one connected file's name, use that file and add a note to the
+              result naming the file used. A file whose name matches exactly as displayed is
+              preferred; otherwise names compare trimmed and case-insensitive, and two files that
+              still tie match nothing;
             </li>
-            <li>
-              else, if the value matches one connected file's name (case-insensitive), use that
-              file, with the note;
-            </li>
+            <li>else, if exactly one file is connected, use it, with the note;</li>
             <li>else, keep today's error listing connected files (<code>bridge.ts</code>).</li>
           </ul>
-          <p>It must never pick a file when two or more could match.</p>
+          <p>
+            A <strong>supplied</strong> <code>fileKey</code> that is not exactly a connected file's
+            key is never forgiven for an edit, or anything else that changes the file or the editor:
+            it is refused with the connected files listed. An <strong>omitted</strong>
+            <code>fileKey</code> is not a wrong key: with exactly one file connected, any call,
+            edits included, uses that file (unless the call asks for exact routing). A blank
+            <code>fileKey</code> is refused for every call. The relay must never pick a file when
+            two or more could match.
+          </p>
           <p class="lab lab-acceptance">
             <span>Acceptance</span>Unit tests for each branch, on the leader and through a follower.
           </p>

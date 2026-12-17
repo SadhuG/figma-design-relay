@@ -2,7 +2,9 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { EventEmitter } from "node:events";
 import { encodePixels } from "./image-codecs.js";
+import { ImageRunner } from "./image-runner.js";
 import { validateRpc } from "./schema.js";
 import { registerTools } from "./tools.js";
 
@@ -46,6 +48,7 @@ const runnerCalls: { bytes: Uint8Array; op: any }[] = [];
 let runnerResult: Record<string, unknown> = {};
 let runnerError: Error | undefined;
 const fakeRunner = {
+  reserve: () => ({ release() {} }),
   async run(bytes: Uint8Array, op: any) {
     runnerCalls.push({ bytes, op });
     if (runnerError) throw runnerError;
@@ -340,12 +343,14 @@ describe("process_image", () => {
       },
     });
     expect(result.content).toHaveLength(1);
-    expect(runnerCalls[0].op).toEqual({ kind: "info" });
+    // Measuring reads the header in the relay; no image helper is involved.
+    expect(runnerCalls).toEqual([]);
   });
 
   test("asking for nothing measures the image", async () => {
-    await call("process_image", { source: { base64: pngBase64 } });
-    expect(runnerCalls.map((c) => c.op)).toEqual([{ kind: "info" }]);
+    const result = await call("process_image", { source: { base64: pngBase64 } });
+    expect(JSON.parse(result.content[0].text)).toMatchObject({ width: 20, height: 10 });
+    expect(runnerCalls).toEqual([]);
   });
 
   test("a transform result reports both sizes and carries the image block", async () => {
@@ -525,6 +530,169 @@ describe("process_image", () => {
     const result = await call("process_image", { source: { base64: pngBase64 }, width: 5 });
     expect(result.isError).toBe(true);
     expect(result.content[0].text).toContain("Try a smaller size");
+  });
+
+  // Every queued transform holds its whole source in the relay, so a burst past the runner's
+  // places is refused before anything is loaded; a header-only info call takes no place.
+  test("a burst past the image places is refused as busy before its source is loaded", async () => {
+    const hanging = () =>
+      Object.assign(new EventEmitter(), {
+        send: () => true,
+        kill() {
+          const self = this as unknown as EventEmitter;
+          setTimeout(() => {
+            self.emit("exit", null);
+            self.emit("disconnect");
+          }, 0);
+          return true;
+        },
+      });
+    const runner = new ImageRunner({ spawn: hanging as any, timeoutMs: 150, maxJobs: 2 });
+    const burst = new Map<string, (...args: any[]) => Promise<any>>();
+    registerTools(
+      { tool: (name: string, ...a: any[]) => burst.set(name, a.at(-1)) } as any,
+      node as any,
+      0,
+      { imageRunner: runner }
+    );
+    const run = burst.get("process_image")!;
+    const busy = [
+      run({ source: { base64: pngBase64 }, width: 5 }),
+      run({ source: { base64: pngBase64 }, width: 5 }),
+    ];
+    // This path does not exist: reading it would fail with "not found", not "busy".
+    const third = await run({ source: { path: "no-such-image.png" }, width: 5 });
+    expect(third.isError).toBe(true);
+    expect(third.content[0].text).toMatch(/busy with 2 other images.*try again/i);
+    const info = await run({ source: { base64: pngBase64 }, info: true });
+    expect(info.isError).toBeUndefined();
+
+    // Both places come back when their calls fail (here, on the time limit).
+    for (const result of await Promise.all(busy)) expect(result.isError).toBe(true);
+    const after = await run({ source: { path: "no-such-image.png" }, width: 5 });
+    expect(after.content[0].text).not.toMatch(/busy/);
+  });
+
+  // Screenshots take a place too, before the plugin is asked: a mixed burst never holds more
+  // images in the relay than there are places.
+  test("a mixed burst of screenshots and transforms never holds more than the places", async () => {
+    const hanging = () =>
+      Object.assign(new EventEmitter(), {
+        pid: 1,
+        send: () => true,
+        kill() {
+          const self = this as unknown as EventEmitter;
+          setTimeout(() => {
+            self.emit("exit", null);
+            self.emit("disconnect");
+          }, 0);
+          return true;
+        },
+      });
+    const runner = new ImageRunner({ spawn: hanging as any, timeoutMs: 150, maxJobs: 2 });
+    let held = 0;
+    let most = 0;
+    const counted = {
+      run: runner.run.bind(runner),
+      reserve: () => {
+        const slot = runner.reserve();
+        most = Math.max(most, ++held);
+        return {
+          release: () => {
+            held--;
+            slot.release();
+          },
+        };
+      },
+    };
+    const tools = new Map<string, (...args: any[]) => Promise<any>>();
+    registerTools(
+      { tool: (name: string, ...a: any[]) => tools.set(name, a.at(-1)) } as any,
+      node as any,
+      0,
+      { imageRunner: counted as any }
+    );
+    // A tall export the relay must cut into tiles, so the screenshot waits on the helper.
+    nextData = {
+      exports: [
+        {
+          nodeId: "1:1",
+          nodeName: "Tall",
+          format: "PNG",
+          base64: Buffer.from(pngHeader(400, 1600), "base64").toString("base64"),
+          width: 400,
+          height: 1600,
+          tiles: [0, 1, 2, 3].map((i) => ({ x: 0, y: i * 400, width: 400, height: 400 })),
+        },
+      ],
+    };
+    const shot = tools.get("get_screenshot")!({ nodeIds: ["1:1"] });
+    const transform = tools.get("process_image")!({ source: { base64: pngBase64 }, width: 5 });
+    sent.length = 0;
+    const refused = await tools.get("get_screenshot")!({ nodeIds: ["1:2"] });
+    expect(refused.isError).toBe(true);
+    expect(refused.content[0].text).toMatch(/busy with 2 other images/);
+    // The refused screenshot was never asked of the plugin.
+    expect(sent).toEqual([]);
+    const refusedTransform = await tools.get("process_image")!({
+      source: { path: "no-such-image.png" },
+      width: 5,
+    });
+    expect(refusedTransform.content[0].text).toMatch(/busy/);
+    await Promise.all([shot, transform]);
+    expect(most).toBe(2);
+    expect(held).toBe(0);
+  });
+
+  // Measuring reads only the header, so it takes no place and works while every place is held.
+  test("info on a path or base64 source works while every place is held", async () => {
+    const runner = {
+      run: fakeRunner.run,
+      reserve: () => {
+        throw new Error("The relay is busy with 3 other images. Try again in a moment.");
+      },
+    };
+    const tools = new Map<string, (...args: any[]) => Promise<any>>();
+    registerTools(
+      { tool: (name: string, ...a: any[]) => tools.set(name, a.at(-1)) } as any,
+      node as any,
+      0,
+      { imageRunner: runner as any }
+    );
+    const info = await tools.get("process_image")!({ source: { base64: pngBase64 }, info: true });
+    expect(info.isError).toBeUndefined();
+    expect(JSON.parse(info.content[0].text)).toMatchObject({ width: 20, height: 10 });
+    // A URL is downloaded whole, so it needs a place.
+    const url = await tools.get("process_image")!({
+      source: { url: "https://example.com/a.png" },
+      info: true,
+    });
+    expect(url.content[0].text).toMatch(/busy/);
+  });
+
+  // SVG and PDF exports are passed on as JSON and never reach the helper.
+  test("an SVG or PDF screenshot works while every place is held; a PNG is refused", async () => {
+    const runner = {
+      run: fakeRunner.run,
+      reserve: () => {
+        throw new Error("The relay is busy with 3 other images. Try again in a moment.");
+      },
+    };
+    const tools = new Map<string, (...args: any[]) => Promise<any>>();
+    registerTools(
+      { tool: (name: string, ...a: any[]) => tools.set(name, a.at(-1)) } as any,
+      node as any,
+      0,
+      { imageRunner: runner as any }
+    );
+    for (const format of ["SVG", "PDF"]) {
+      nextData = { exports: [{ nodeId: "1:1", nodeName: "Icon", format, base64: "AQID" }] };
+      const shot = await tools.get("get_screenshot")!({ nodeIds: ["1:1"], format });
+      expect(shot.isError).toBeUndefined();
+      expect(shot.content[0].text).toContain("AQID");
+    }
+    const png = await tools.get("get_screenshot")!({ nodeIds: ["1:1"], format: "PNG" });
+    expect(png.content[0].text).toMatch(/busy/);
   });
 
   test("process_image shrinks a real PNG end to end", async () => {

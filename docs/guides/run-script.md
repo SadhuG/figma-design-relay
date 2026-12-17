@@ -105,12 +105,19 @@ other symbol → `"mixed"`; circular references → `"[circular]"`; functions �
 - **Load fonts before touching text.** Any write to a text node — including
   `appendChild` and `setBoundVariable` — throws
   `Cannot write to node with unloaded font "<family> <style>"` unless the node's
-  _current_ fonts are loaded first:
+  _current_ fonts are loaded first. Collect every font the script will touch, dedupe by family
+  and style, and load them in one `Promise.all` before the first edit. Loading per segment
+  repeats the same font many times over and is much slower on large text:
   ```js
-  const segments = node.getStyledTextSegments(["fontName"]);
-  await Promise.all(segments.map((s) => figma.loadFontAsync(s.fontName)));
-  node.characters = "Hello";
-  return { mutatedNodeIds: [node.id] };
+  const fonts = new Map();
+  for (const text of textNodes) {
+    for (const { fontName } of text.getStyledTextSegments(["fontName"])) {
+      fonts.set(`${fontName.family}|${fontName.style}`, fontName);
+    }
+  }
+  await Promise.all([...fonts.values()].map((font) => figma.loadFontAsync(font)));
+  for (const text of textNodes) text.characters = "Hello";
+  return { mutatedNodeIds: textNodes.map((text) => text.id) };
   ```
 - **Switch pages with `await figma.setCurrentPageAsync(page)`.** The synchronous
   `figma.currentPage = page` setter throws. The switch **persists**: the plugin

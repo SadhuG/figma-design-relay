@@ -857,8 +857,12 @@ server/src/screenshot-result.test.ts"
                     <li class="expected">
                       <span class="k">Expected</span
                       ><span
-                        >2,000 px displays in both. If it does not, lower
-                        <code>DEFAULT_BUDGET.maxSidePx</code> to the largest size that did, and
+                        >2,000 px displays in both. If it does not, lower both budgets to the
+                        largest size that did: the plugin's
+                        <code>DEFAULT_BUDGET.maxSidePx</code>
+                        (<code>plugin/src/main/screenshot-budget.ts</code>) and the server's
+                        <code>IMAGE_SIDE_BUDGET</code>
+                        (<code>server/src/screenshot-result.ts</code>), which must agree. Then
                         re-run Task 1's tests.</span
                       >
                     </li>
@@ -1068,7 +1072,11 @@ server/src/screenshot-result.test.ts"
                 >. It exports once at <code>scale</code>; if the bytes are over
                 <code>maxBytes</code>, it exports once more at
                 <code>scale * sqrt(maxBytes / bytes) * 0.9</code> and returns that, even if it is
-                still over.
+                still over. The plugin stops there; the server is what keeps the limit. It checks
+                every image's real bytes and pixels (<code>screenshot-result.ts</code>), so an image
+                still over the per-image budget is never returned inline: the call's images are
+                saved as files and the reply carries their paths plus one preview, shrunk to fit (up
+                to three tries), or no preview when it cannot be brought under the budget.
               </li>
               <li>
                 Produces: <code>export const MAX_TILED_EXPORT_BYTES = 60_000_000</code>, so a tall

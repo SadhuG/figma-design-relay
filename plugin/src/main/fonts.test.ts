@@ -41,6 +41,22 @@ test("a catalogue failure is not reported as a missing family", async () => {
   expect(result.fontWarnings?.[0]).not.toContain("not installed");
 });
 
+// A failed script is reported through its error alone, so the font warnings must be in it.
+test("with fontsOptional, a script that throws keeps the font warnings in its error", async () => {
+  const result = await runScriptWithFonts("x", [{ family: "Inter", style: "Black" }], true, {
+    load: async () => {
+      throw new Error("not available");
+    },
+    catalogue: catalogue(),
+    run: async () => ({ ok: false, error: "TypeError: x is not a function" }),
+  });
+  expect(result.ok).toBe(false);
+  const error = (result as { error: string }).error;
+  expect(error.startsWith("TypeError: x is not a function")).toBe(true);
+  expect(error).toContain("1 font(s) did not load before the script ran (fontsOptional):");
+  expect(error).toContain("- Inter / Black");
+});
+
 test("duplicate fonts load once", async () => {
   const load = mock(async () => {
     throw new Error("failed");

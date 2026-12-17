@@ -14,6 +14,8 @@ import {
 import {
   ActivityLog,
   CONNECT_TIMEOUT_MS,
+  isRelayLive,
+  LIVE_FALLBACK_MS,
   NoticeBoard,
   JobProgressLog,
   ReadProgressLog,
@@ -222,6 +224,8 @@ export default function App() {
       connectTimer.current = null;
     }
   };
+  /** Connection attempts this plugin run has made; each carries its number to the relay. */
+  const dialCount = useRef(0);
   /** Retries since the last successful connect; picks the next delay. */
   const retryAttempt = useRef(0);
   /** When the pending retry fires, or null while an attempt is under way. */
@@ -456,6 +460,7 @@ export default function App() {
         fileName: status.fileName,
         editorType: status.editorType,
         session: status.session,
+        attempt: ++dialCount.current,
         durable: status.durable,
         keyReason: status.keyReason,
         pluginVersion: VERSION,
@@ -473,16 +478,35 @@ export default function App() {
         if (socketRef.current === ws && ws.readyState === WebSocket.CONNECTING) ws.close();
       }, CONNECT_TIMEOUT_MS);
 
+      // Open is not Live: the leader may accept this socket only to re-key it (a second copy of an
+      // open file). Its first relay-status says it filed it; a leader too old to send one counts
+      // as Live after LIVE_FALLBACK_MS.
+      let openedAt = 0;
+      let statusSeen = false;
+      const showLive = () =>
+        setConnected(
+          isRelayLive({
+            open: ws.readyState === WebSocket.OPEN,
+            statusSeen,
+            openForMs: Date.now() - openedAt,
+          })
+        );
+
       ws.onopen = () => {
         clearConnectTimer();
         retryAttempt.current = 0;
         retryDeadline.current = null;
         setRetryInSeconds(null);
-        setConnected(true);
+        openedAt = Date.now();
+        connectTimer.current = window.setTimeout(() => {
+          connectTimer.current = null;
+          if (socketRef.current === ws) showLive();
+        }, LIVE_FALLBACK_MS);
         // First the hello, so the relay re-attaches jobs it marked lost; then the answers that
         // finished meanwhile, again on every reconnect until they expire, since this socket may
-        // drop before carrying them. The bridge holds these frames while it probes a duplicate
-        // key, and ignores an answer for a job it already settled.
+        // drop before carrying them. A socket the relay re-keys is closed before it is filed, so
+        // these frames are dropped there and sent again on the next connection; the bridge
+        // ignores an answer for a job it already settled.
         ws.send(relayHelloFrame(runningJobs.current));
         for (const frame of undelivered.current.take(Date.now())) ws.send(frame);
         parent.postMessage({ pluginMessage: { type: "ui-ready" } }, "*");
@@ -524,6 +548,11 @@ export default function App() {
         }
         if (payload.type === "relay-status") {
           setFollowers(typeof payload.followers === "number" ? payload.followers : 0);
+          if (!statusSeen) {
+            statusSeen = true;
+            clearConnectTimer();
+            showLive();
+          }
           return;
         }
         if (payload.type === "relay-settled") {

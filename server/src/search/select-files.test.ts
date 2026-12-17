@@ -85,31 +85,10 @@ describe("selectSearchFiles with files", () => {
   });
 });
 
-describe("selectSearchFiles with fileKey", () => {
-  test("selects exactly that file, whatever its editor", () => {
-    expect(keys(selectSearchFiles([system, board], { fileKey: "k-fj" }).selected)).toEqual([
-      "k-fj",
-    ]);
-  });
-
-  test("an unknown fileKey with one file open searches it, with a notice", () => {
-    const out = selectSearchFiles([system], { fileKey: "nope" });
-    expect(keys(out.selected)).toEqual(["k-sys"]);
-    expect(out.notice).toContain("nope");
-  });
-
-  test("reports an unknown fileKey with the open files", () => {
-    const { selected, skipped } = selectSearchFiles([system, checkout], { fileKey: "nope" });
-    expect(selected).toEqual([]);
-    expect(skipped[0].reason).toContain('No plugin connected for fileKey "nope"');
-    expect(skipped[0].reason).toContain('"Acme Design System"');
-  });
-});
-
 // Final review fixes.
 describe("selectSearchFiles after review", () => {
-  test("lists each open file's fileKey, as the old bridge error did", () => {
-    const { skipped } = selectSearchFiles([system, checkout], { fileKey: "nope" });
+  test("lists each open file's fileKey when a named file is not open", () => {
+    const { skipped } = selectSearchFiles([system, checkout], { files: ["nope"] });
     expect(skipped[0].reason).toContain('"Acme Design System" (fileKey: k-sys)');
   });
 
@@ -131,5 +110,30 @@ describe("selectSearchFiles after the merge review", () => {
   test("reports a missing name once however it is repeated", () => {
     const { skipped } = selectSearchFiles([system], { files: ["Foo", " foo "] });
     expect(skipped.map((entry) => entry.fileName)).toEqual(["Foo"]);
+  });
+});
+
+// Round 10: a closed relay- key in `files` matched another open file displayed under exactly
+// that text. A reserved relay key (relay-…, …-w…) names one document: it needs that exact
+// connected key, and is otherwise reported as skipped, never matched by name.
+describe("selectSearchFiles with a reserved relay key", () => {
+  const closed = "relay-mhx2k3-ab12cd34";
+  const impostor: ConnectedFile = { fileKey: "k-imp", fileName: closed, editorType: "figma" };
+
+  test("a closed relay- key is skipped, not matched to a file displayed under it", () => {
+    for (const entry of [closed, ` ${closed} `, "AbCdEfGhIjKlMnOpQrStUv-wq7z0"]) {
+      const impostorNamed = { ...impostor, fileName: entry.trim() };
+      const { selected, skipped } = selectSearchFiles([impostorNamed, system], {
+        files: [entry],
+      });
+      expect(selected).toEqual([]);
+      expect(skipped).toEqual([{ fileName: entry, reason: expect.stringContaining("Not open") }]);
+    }
+  });
+
+  test("an open relay- key is selected by that exact key", () => {
+    const open: ConnectedFile = { fileKey: closed, fileName: "Kit", editorType: "figma" };
+    const { selected } = selectSearchFiles([open, impostor], { files: [` ${closed}`] });
+    expect(keys(selected)).toEqual([closed]);
   });
 });

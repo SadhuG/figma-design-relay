@@ -14,15 +14,59 @@ Every tip carries a mark:
 ## Start of every session
 
 - **Call `list_files` first.** It shows each open file, its editor type (design, FigJam, Slides)
-  and its saved versions. _fixed in v0.12.0_
+  and the relay's version and each file's plugin version, with a warning when they differ.
+  _fixed in v0.12.0_
 - **File keys last across restarts, with limits.** The plugin saves a `relay-…` id inside the
   document, so the key survives a plugin or Figma restart, and a key copied from a figma.com link
   does not match it. A view-only file, or a second window or duplicate of a file that is already
   open, gets a session-only key (the open file's key plus `-w…`); `list_files` marks it and says
   which. The second window never writes the document, and a key that is session-only stops
-  working when its plugin closes. Only copies open at the same time are told apart. Call `list_files` again whenever a key stops working. _fixed in this release_ for keys surviving
-  a restart. _fixed in v0.12.0_ for the common slip: an unknown or stale `fileKey` is routed to the only
-  open file, or to the one whose name matches, and the reply carries a notice saying so.
+  working when its plugin closes. The plugin also stores the file's name beside the id: Figma
+  copies that data into a duplicate, so a file whose name no longer matches the stored one is
+  treated as a possible copy and gets a new key, even when the original is closed. The trade-off:
+  **renaming a file gives it a new key once**, at the next plugin launch, and a key saved before
+  the rename stops working. **One case cannot be caught:** Figma gives plugins no file id that
+  survives a copy (`figma.fileKey` is only for private plugins), so a copy that
+  carries the original's id and exactly its name takes the original's key if it connects while no
+  open file holds that key (say, the original is closed), unless the relay remembers giving that
+  run of the plugin its own key. Before
+  editing by a key you saved a long time ago, confirm the file: check its name in `list_files`
+  and read a node you expect to find. That check does not hold the key until your edit: if the
+  original closes in between, a copy can take the key, and the edit goes to the copy. Doing the
+  check and the edit in one `run_script` closes that gap, but no check can tell such a copy from
+  its original: a duplicate keeps the original's name, node ids and stored data, and plugins get
+  no file id to compare. When editing the wrong file would matter, ask the user to confirm which
+  file is open, and that no copy of it is, before you edit. _still needed_ (a platform limit). The plugin's first save
+  of a file's id is its own undo step, so pressing Ctrl+Z right after the very first launch in a file erases it: the file gets a new key
+  at the next launch, and the old key is then refused with the connected files listed. Nothing
+  else is affected. Call `list_files` again whenever a key stops working. _fixed in this release_
+  for keys surviving a restart.
+- **A wrong key is routed only when that is safe.** _fixed in v0.12.0_ for the common slip,
+  **for reads only**: an unknown `fileKey`, a file name, or a figma.com key goes to the only open
+  file, or to the one whose name matches, and the reply carries a notice saying so. Anything that
+  changes the file or the editor (an edit, `run_script`, `set_selection`,
+  `scroll_and_zoom_into_view`, `add_code_connect_map`) is never sent on a guess, not even to the
+  only open file: pass a `fileKey` that `list_files` shows right now, or leave `fileKey` out when
+  one file is open. An empty `fileKey` (`""` or spaces) is refused, never read as left out. A
+  wrong key is refused with the connected files listed. Two kinds of key are
+  never guessed at, even for a read. A `relay-…` key the relay has never seen, or a second
+  window's `-w…` key it has never seen (say after a relay restart), names a document or window
+  that is not open, so the call is refused and lists the connected files. The key of a file that
+  disconnected in the last
+  hour is answered only by that same key coming back: a document's own `relay-…` key, or a
+  second window's `-w…` key, never stands in for the other, because a `-w…` key may belong to a
+  copy of the file rather than another window of it; such a key is never rerouted, not even for
+  a read. Any other key (a view-only file's session key, or an older plugin's `unsaved-…` key) is
+  treated more loosely: a read may go to the one file with the same name and editor that opened
+  since, assumed to be the same file relaunched, and the notice says so. A document's own `relay-…` key comes back unchanged when you relaunch the plugin, so it just
+  works again. Otherwise the call is refused, names the file to relaunch the plugin in and lists
+  the connected files. Only a call's first request is ever routed this way: a tool that asks
+  several times (assets and a screenshot after a tree, a batch of screenshots, a multi-file
+  search) sends the rest only to the file, and the plugin session in it, that answered first. It
+  does not send them if that file closed, a copy took its key, the first request never reached
+  a file, or an older relay did not say which file and session answered; the reply says why. A
+  call never mixes one file's answers with another's. _fixed in this release_ for the `relay-…`
+  rules.
 - **Use whichever Figma server is connected this session.** The upstream bridge and this relay
   expose most of the same tool names, but not all of them: the relay adds tools and options the
   upstream server lacks (for example `process_image`, which runs on the server without Figma, and
@@ -133,15 +177,27 @@ Every tip carries a mark:
 ## Screenshots
 
 - **`get_screenshot` returns images that fit.** PNG and JPG come back as image blocks of about
-  2,000 px and 1.5 MB each, with a text line giving the size and scale. A tall frame (over three
-  times its width) comes back as full-width tiles, and a very wide board as a grid of tiles, up to
-  5 images or 6 MB per reply, labelled "tile 2 of 5" in reading order. Tiles are made at scale 1
-  at most. Past that, or past 40 million pixels at half size, it saves the tiles as files and
-  asks for a child frame. _fixed in v0.13.0_
+  2,000 px and 1.5 MB each, with a text line giving the size and scale. Tiling applies to PNG
+  only: a tall PNG frame (over three times its width) comes back as full-width tiles, and a very
+  wide board as a grid of tiles, labelled "tile 2 of 5" in reading order and made at scale 1 at
+  most. **A tall JPG comes back as one image, fitted to 2,000 px on its long side**, so ask for
+  PNG when you need to read the detail. Up to 5 images or 6 MB fit in one reply; past that the
+  images are saved as files with one preview. A frame that would be over 40 million pixels, or
+  over 32,767 px on a side (the most Figma decodes), even at half scale is **refused before
+  anything is exported or saved**: screenshot a child layer instead, or pass a scale under 0.5
+  (a layer with no child layers is told only the scale). An image that still comes out over 1.5 MB or 2,000 px (the export's one
+  retry overshot, or an older plugin sent it) is never inlined: it is saved as a file, and the
+  reply carries a preview. The preview is the first image, shrunk to fit if needed; if the first
+  cannot be shrunk, it is the first later image that already fits, at its own size (the reply
+  names it); and if none fits, no preview is attached and the reply says so. _fixed in v0.13.0_
 - **Confirm edits with `check_layout`, then take a screenshot.** `check_layout` reads the layout
   directly and reports clipped or overflowing text, overlaps, missing fonts and hard-coded
-  colours, which is faster than judging a picture. Screenshot only for how it looks.
-  _fixed in v0.13.0_
+  colours, which is faster than judging a picture. Checking one selected frame still counts the
+  clipping frames above it. A hard-coded colour comes with a style or variable to use only when
+  the layer's fill is a single opaque, unblended, unbound solid paint and that style or variable
+  is exactly the same colour for that layer. Any other fill (several paints, transparency, a
+  blend mode) names none, at most noting that a similar one exists, so check before swapping.
+  Screenshot only for how it looks. _fixed in v0.13.0_
 - **Use `save_screenshots` for files.** It keeps full resolution and writes PNGs inside the
   working directory; read only the file you need. Pass `raw: true` to `get_screenshot` only for
   the old base64 JSON. _fixed in v0.12.0_
@@ -149,11 +205,18 @@ Every tip carries a mark:
   JSON, take `exports[0].base64`, decode to bytes and write a PNG (PowerShell:
   `ConvertFrom-Json`, then `[Convert]::FromBase64String`, then `[IO.File]::WriteAllBytes`). Delete
   the file afterwards. _still needed_
-- **Long frames:** no cloning needed. `get_screenshot` tiles them itself; for a frame over about
-  10,000 px, screenshot a child frame or section. _fixed in v0.13.0_
+- **Long frames:** no cloning needed. `get_screenshot` tiles them itself, in PNG only (a JPG
+  comes back as one fitted image). A very tall frame is scaled down so its export stays within
+  32,767 px. When the frame would be over 40 million pixels or 32,767 px on a side even at half
+  scale, that call is refused: screenshot a child layer, or pass a scale under 0.5. _fixed in v0.13.0_
 - **Resizing, cropping and converting** an image no longer needs ImageMagick: use
   `process_image` (`maxSidePx`, `crop`, `format`, or `info: true` to just measure). See the
-  resize tip under Images for its limits. _fixed in v0.13.0_. **Contact sheets** (combining
+  resize tip under Images for its limits. A PNG kept as PNG keeps its colour profile (Display
+  P3, say); converting to JPEG or WebP drops it, so stay in PNG when colour accuracy matters.
+  A greyscale PNG's grey profile is dropped too, since the output is always colour. Send large
+  images one or two at a time: past three images in flight (screenshots count too), the relay
+  answers "busy", so retry once the others finish. Measuring (`info: true`) a file is cheap: it
+  reads only the header. _fixed in v0.13.0_. **Contact sheets** (combining
   images into one) are not a relay feature; use ImageMagick (`magick`) or a script. Install
   status is tracked on the machine, not in the relay. _still needed_
 
