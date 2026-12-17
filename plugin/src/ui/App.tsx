@@ -13,6 +13,7 @@ import {
 } from "./icons";
 import {
   ActivityLog,
+  AnswerRouter,
   CONNECT_TIMEOUT_MS,
   isRelayLive,
   LIVE_FALLBACK_MS,
@@ -215,6 +216,8 @@ export default function App() {
   const runningJobs = useRef<RunningJob[]>([]);
   /** Answers that finished while the socket was down; sent after the next hello. */
   const undelivered = useRef(new UndeliveredResponses());
+  /** Ties each request to the socket that brought it, so its answer goes back only there. */
+  const answers = useRef(new AnswerRouter<WebSocket>());
   const reconnectTimer = useRef<number | null>(null);
   /** Gives up on a handshake that neither opens nor fails within CONNECT_TIMEOUT_MS. */
   const connectTimer = useRef<number | null>(null);
@@ -390,11 +393,19 @@ export default function App() {
       jobs.current.finish(msg.requestId);
       bumpActivity();
 
-      const frame = JSON.stringify(msg);
+      // The panel's own tag is not the relay's business: it only picks the socket.
+      const { panelSeq: _panelSeq, ...answer } = msg as typeof msg & { panelSeq?: unknown };
+      const frame = JSON.stringify(answer);
       // A tracked job's answer is kept before it is sent, until the relay says it settled the
       // job: a socket that died but still reads open swallows it, and the next one resends it.
       undelivered.current.keep(msg.requestId, frame, Date.now());
-      if (socketRef.current?.readyState === WebSocket.OPEN) socketRef.current.send(frame);
+      // Sent only on the socket that brought the request. Once that socket is gone, a tracked
+      // answer waits in `undelivered` for the next hello; any other answer is dropped, since a
+      // restarted older leader can reuse its request id for a new call.
+      const route = answers.current.route(msg, socketRef.current ?? undefined);
+      if (route.to === "socket" && route.socket.readyState === WebSocket.OPEN) {
+        route.socket.send(frame);
+      }
     };
 
     window.addEventListener("message", handleMessage);
@@ -568,12 +579,13 @@ export default function App() {
         jobs.current.start(payload.requestId, payload.type, agent, startedAt);
         // Only a request the relay marked tracked (startBy) has its answer kept for replay.
         undelivered.current.noteRequest(payload);
+        const panelSeq = answers.current.noteRequest(payload, ws);
         bumpActivity();
         parent.postMessage(
           {
             pluginMessage: {
               type: "server-request",
-              payload: stampPanelReceipt(payload, startedAt),
+              payload: { ...stampPanelReceipt(payload, startedAt), panelSeq },
             },
           },
           "*"
