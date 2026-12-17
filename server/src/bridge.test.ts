@@ -2327,7 +2327,8 @@ describe("a key already in use", () => {
   );
 
   // "At once" without timing the network: the bridge decides inside its connection handler, so
-  // the copy has its re-key message and is closing before the handler returns.
+  // the copy has been sent its re-key message before the handler returns, and closes once that
+  // send completes.
   test("the re-key decision is made before the connection handler returns", () => {
     const bridge = new Bridge();
     // Send callbacks are held, as a real socket calls them later.
