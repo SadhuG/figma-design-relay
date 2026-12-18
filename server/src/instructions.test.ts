@@ -13,6 +13,8 @@ describe("agent rules on connect", () => {
   test("instructions name the core rules", () => {
     for (const phrase of [
       "list_files",
+      "check_layout",
+      "fonts",
       "create_image",
       "save_screenshots",
       "load fonts once",
@@ -22,6 +24,15 @@ describe("agent rules on connect", () => {
     ]) {
       expect(RELAY_INSTRUCTIONS).toContain(phrase);
     }
+  });
+
+  test("instructions say a same-name copy can take a key, so ask the user", () => {
+    // list_files lists connected plugins, not every open file.
+    expect(RELAY_INSTRUCTIONS).toContain("whose relay plugin is connected");
+    expect(RELAY_INSTRUCTIONS).toContain("can take that file's key");
+    expect(RELAY_INSTRUCTIONS).toContain(
+      "ask the user which file is open and that no copy of it is"
+    );
   });
 
   test("run_script description carries the four speed rules", () => {

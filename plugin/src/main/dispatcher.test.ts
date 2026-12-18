@@ -1392,3 +1392,298 @@ test("an editing request is bracketed by undo commits and a read is not", async 
   await dispatch("get_node", ["2:0"]);
   expect(commits).toEqual([]);
 });
+
+// Fitted screenshots: opt-in through `fit`, so every other caller keeps today's exports.
+const pngBytes = (width: number, height: number) => {
+  const bytes = new Uint8Array(33);
+  bytes.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const view = new DataView(bytes.buffer);
+  view.setUint32(8, 13);
+  bytes.set([0x49, 0x48, 0x44, 0x52], 12);
+  view.setUint32(16, width);
+  view.setUint32(20, height);
+  return bytes;
+};
+const exportingFrame = (id: string, width: number, height: number, scales: number[]) => ({
+  ...plainNode(id),
+  type: "FRAME",
+  width,
+  height,
+  absoluteBoundingBox: { x: 0, y: 0, width, height },
+  absoluteRenderBounds: { x: 0, y: 0, width, height },
+  exportAsync: async (settings: any) => {
+    const scale = settings.constraint.value;
+    scales.push(scale);
+    return pngBytes(Math.round(width * scale), Math.round(height * scale));
+  },
+});
+
+test("get_screenshot without fit exports at the requested scale and adds no fields", async () => {
+  const scales: number[] = [];
+  nodes.set("30:1", exportingFrame("30:1", 1440, 900, scales));
+  stub("base64Encode", () => "AQID");
+  const response = await dispatch("get_screenshot", ["30:1"], { scale: 2 });
+  expect(response.error).toBeUndefined();
+  expect(scales).toEqual([2]);
+  expect(response.data.exports[0]).toEqual({
+    nodeId: "30:1",
+    nodeName: "30:1",
+    format: "PNG",
+    base64: "AQID",
+    width: 1440,
+    height: 900,
+  });
+});
+
+test("fit single on a large frame lowers the scale", async () => {
+  const scales: number[] = [];
+  nodes.set("30:2", exportingFrame("30:2", 1440, 900, scales));
+  stub("base64Encode", () => "AQID");
+  const response = await dispatch("get_screenshot", ["30:2"], { scale: 2, fit: "single" });
+  expect(response.error).toBeUndefined();
+  expect(scales).toHaveLength(1);
+  expect(scales[0]).toBeCloseTo(2000 / 1440, 10);
+  const [shot] = response.data.exports;
+  expect(shot.scaleUsed).toBeCloseTo(2000 / 1440, 10);
+  expect(shot.width).toBe(2000);
+  expect(shot.height).toBe(1250);
+  expect(shot.tiles).toBeUndefined();
+});
+
+test("fit tiles on a 1440x9000 frame returns one export with a tile plan", async () => {
+  const scales: number[] = [];
+  nodes.set("30:3", exportingFrame("30:3", 1440, 9000, scales));
+  stub("base64Encode", () => "AQID");
+  const response = await dispatch("get_screenshot", ["30:3"], { scale: 2, fit: "tiles" });
+  expect(response.error).toBeUndefined();
+  expect(scales).toHaveLength(1);
+  const [shot] = response.data.exports;
+  expect(shot.base64).toBe("AQID");
+  expect(scales).toEqual([1]);
+  expect(shot.scaleUsed).toBe(1);
+  expect(shot.width).toBe(1440);
+  expect(shot.height).toBe(9000);
+  expect(shot.tiles).toHaveLength(5);
+  expect(shot.tiles[0]).toEqual({ x: 0, y: 0, width: 1440, height: 2000 });
+  expect(shot.tiles[4]).toEqual({ x: 0, y: 8000, width: 1440, height: 1000 });
+});
+
+test("fit tiles refuses when the exports of several nodes together are too large", async () => {
+  const big = (id: string) => ({
+    ...exportingFrame(id, 1440, 9000, []),
+    exportAsync: async () => {
+      const bytes = new Uint8Array(40_000_000);
+      bytes.set(pngBytes(1440, 9000).subarray(0, 33));
+      return bytes;
+    },
+  });
+  nodes.set("30:5", big("30:5"));
+  nodes.set("30:6", big("30:6"));
+  stub("base64Encode", () => "AQID");
+  const response = await dispatch("get_screenshot", ["30:5", "30:6"], { scale: 2, fit: "tiles" });
+  expect(response.error).toBe(
+    "These 2 layers export to 80 MB together, too large to send at once. Screenshot them in separate calls."
+  );
+});
+
+test("fit tiles advises a child layer only when the layer has one", async () => {
+  const tall = (id: string, children?: unknown[]) => ({
+    ...exportingFrame(id, 1440, 9000, []),
+    ...(children ? { children } : {}),
+    exportAsync: async () => {
+      const bytes = new Uint8Array(61_000_000);
+      bytes.set(pngBytes(1440, 9000).subarray(0, 33));
+      return bytes;
+    },
+  });
+  nodes.set("30:14", tall("30:14"));
+  nodes.set("30:15", tall("30:15", [plainNode("30:15-child")]));
+  stub("base64Encode", () => "AQID");
+  const leaf = await dispatch("get_screenshot", ["30:14"], { scale: 2, fit: "tiles" });
+  expect(leaf.error).toBe(
+    '"30:14" (30:14) exports to 61 MB, too large to send. Pass a smaller scale.'
+  );
+  // Too many pixels even at half size: the same rule.
+  nodes.set("30:16", exportingFrame("30:16", 14000, 14000, []));
+  const huge = await dispatch("get_screenshot", ["30:16"], { scale: 2, fit: "tiles" });
+  expect(huge.error).toBe(
+    '"30:16" (30:16) is 14000×14000. Even at half size it is over 40 million pixels, too large to cut into tiles. Pass a scale under 0.5 instead.'
+  );
+  const parent = await dispatch("get_screenshot", ["30:15"], { scale: 2, fit: "tiles" });
+  expect(parent.error).toBe(
+    '"30:15" (30:15) exports to 61 MB, too large to send. Screenshot a child layer, or pass a smaller scale.'
+  );
+});
+
+// An over-limit message would drop the socket and every request on it, so full-size exports
+// (save_screenshots, raw, SVG, PDF) are counted too, before they are encoded.
+test("full-size exports too large for one message are refused before encoding", async () => {
+  const sized = (id: string, megabytes: number) => ({
+    ...exportingFrame(id, 1440, 9000, []),
+    children: [plainNode(`${id}-child`)],
+    exportAsync: async () => new Uint8Array(megabytes * 1_000_000),
+  });
+  nodes.set("30:7", sized("30:7", 76));
+  nodes.set("30:8", sized("30:8", 70));
+  nodes.set("30:9", sized("30:9", 10));
+  let encoded = 0;
+  stub("base64Encode", () => {
+    encoded++;
+    return "AQID";
+  });
+  for (const format of ["PNG", "SVG", "PDF"]) {
+    encoded = 0;
+    const alone = await dispatch("get_screenshot", ["30:7"], { format });
+    // Scale does not apply to a vector format, so the advice leaves it out.
+    expect(alone.error).toBe(
+      format === "PNG"
+        ? "Layer 30:7 is 76 MB, too large to send. Export a child layer, or pass a smaller scale."
+        : "Layer 30:7 is 76 MB, too large to send. Export a child layer."
+    );
+    expect(encoded).toBe(0);
+    const together = await dispatch("get_screenshot", ["30:8", "30:9"], { format });
+    expect(together.error).toContain("These 2 layers export to 80 MB together");
+    expect(encoded).toBe(1);
+    const fits = await dispatch("get_screenshot", ["30:8"], { format });
+    expect(fits.error).toBeUndefined();
+  }
+});
+
+// Missing ids are dropped before export, so a position in the batch could point at the wrong
+// node: the refusal names the node that is too large by itself.
+test("a frame too large by itself is named by its id", async () => {
+  nodes.set("30:11", {
+    ...exportingFrame("30:11", 1440, 9000, []),
+    exportAsync: async () => new Uint8Array(1_000_000),
+  });
+  nodes.set("30:12", {
+    ...exportingFrame("30:12", 1440, 9000, []),
+    children: [plainNode("30:12-child")],
+    exportAsync: async () => new Uint8Array(76_000_000),
+  });
+  // A layer with nothing inside it cannot be split, so it is told what it can do instead.
+  nodes.set("30:13", {
+    ...plainNode("30:13"),
+    exportAsync: async () => new Uint8Array(76_000_000),
+  });
+  stub("base64Encode", () => "AQID");
+  const response = await dispatch("get_screenshot", ["99:99", "30:11", "30:12"], {
+    format: "PDF",
+  });
+  expect(response.error).toBe(
+    "Layer 30:12 is 76 MB on its own, too large to send. Export a child layer."
+  );
+  // Only one of the ids found: still named, though it is the whole export.
+  const onlyOne = await dispatch("get_screenshot", ["99:98", "99:99", "30:12"], { format: "PDF" });
+  expect(onlyOne.error).toBe("Layer 30:12 is 76 MB, too large to send. Export a child layer.");
+  const leaf = await dispatch("get_screenshot", ["30:13"], { format: "PDF" });
+  expect(leaf.error).toBe(
+    "Layer 30:13 is 76 MB, too large to send. It has no child layers to export instead: export it as PNG or JPG at a smaller scale."
+  );
+  const leafPng = await dispatch("get_screenshot", ["30:13"], { format: "PNG" });
+  expect(leafPng.error).toBe("Layer 30:13 is 76 MB, too large to send. Pass a smaller scale.");
+});
+
+// The message is the base64 (a third larger) plus each entry's fields, so exports under the
+// byte cap can still make a reply past the guard's limit, 1 MB under the socket's: one
+// long-named node asked for twice.
+test("full-size exports are refused when their reply passes the guard's limit (1 MB under the socket's)", async () => {
+  nodes.set("30:10", {
+    ...exportingFrame("30:10", 1440, 9000, []),
+    name: "é".repeat(1_500_000),
+    exportAsync: async () => new Uint8Array(37_000_000),
+  });
+  let encoded = 0;
+  stub("base64Encode", () => {
+    encoded++;
+    return "AQID";
+  });
+  const twice = await dispatch("get_screenshot", ["30:10", "30:10"], { format: "PDF" });
+  // 74 MB of bytes is under the 75 MB cap, but 98.7 MB of base64 and 6 MB of names is not.
+  expect(twice.error).toBe(
+    "These 2 layers come to 105 MB to send together, too large to send at once. Screenshot them in separate calls."
+  );
+  expect(encoded).toBe(1);
+  const once = await dispatch("get_screenshot", ["30:10"], { format: "PDF" });
+  expect(once.error).toBeUndefined();
+});
+
+test("fit is ignored for SVG", async () => {
+  const settingsSeen: any[] = [];
+  nodes.set("30:4", {
+    ...exportingFrame("30:4", 1440, 9000, []),
+    exportAsync: async (settings: any) => {
+      settingsSeen.push(settings);
+      return new Uint8Array([1, 2, 3]);
+    },
+  });
+  stub("base64Encode", () => "AQID");
+  const response = await dispatch("get_screenshot", ["30:4"], { format: "SVG", fit: "tiles" });
+  expect(settingsSeen).toEqual([{ format: "SVG" }]);
+  expect(Object.keys(response.data.exports[0]).sort()).toEqual(
+    ["base64", "format", "height", "nodeId", "nodeName", "width"].sort()
+  );
+});
+
+test("check_layout never pauses for progress, so a throttled tab cannot slow it", async () => {
+  const kids = Array.from({ length: 300 }, (_, i) => ({
+    id: `1:${i + 2}`,
+    name: `n${i}`,
+    type: "RECTANGLE",
+    visible: true,
+    x: 0,
+    y: 0,
+    width: 10,
+    height: 10,
+  }));
+  nodes.set("1:1", {
+    id: "1:1",
+    name: "root",
+    type: "FRAME",
+    visible: true,
+    layoutMode: "NONE",
+    x: 0,
+    y: 0,
+    width: 100,
+    height: 100,
+    children: kids,
+    loadAsync: async () => {},
+  });
+  stub("listAvailableFontsAsync", async () => []);
+  // A clock that jumps 300 ms per read makes a progress reporter want a pause at every node.
+  const realNow = Date.now;
+  const realSetTimeout = globalThis.setTimeout;
+  let timers = 0;
+  let clock = 0;
+  Date.now = () => (clock += 300);
+  (globalThis as any).setTimeout = (...args: any[]) => {
+    timers++;
+    return (realSetTimeout as any)(...args);
+  };
+  try {
+    const response = await dispatch("check_layout", ["1:1"]);
+    expect(response.error).toBeUndefined();
+    expect(response.data).toBeDefined();
+    expect(timers).toBe(0);
+    expect(messages.some((message) => message.type === "read-progress")).toBe(false);
+  } finally {
+    Date.now = realNow;
+    globalThis.setTimeout = realSetTimeout;
+  }
+});
+
+// The relay adds "relaunch the plugin" advice only to the dispatcher's own refusal, which it
+// knows by this code: never to a tool error that happens to say the same words.
+test("an unknown request type is refused with a code the relay can trust", async () => {
+  const refused = await dispatch("no_such_tool");
+  expect(refused.error).toContain("Unknown request type: no_such_tool");
+  expect(refused.code).toBe("unknown-request-type");
+});
+
+test("a tool error carries the tool-error code, even when it reads like a refusal", async () => {
+  const thrown = await dispatch("run_script", undefined, {
+    code: 'throw "Unknown request type: run_script"',
+  });
+  expect(thrown.error).toContain("Unknown request type: run_script");
+  expect(thrown.code).toBe("tool-error");
+});

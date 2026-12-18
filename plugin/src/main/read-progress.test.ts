@@ -1,5 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import { MIN_BATCH, PROGRESS_INTERVAL_MS, countNodes, progressReporter } from "./read-progress";
+import {
+  MIN_BATCH,
+  PROGRESS_INTERVAL_MS,
+  SLOW_PAUSE_MS,
+  countNodes,
+  progressReporter,
+  type Countable,
+} from "./read-progress";
 
 const leaf = (visible = true) => ({ visible });
 const frame = (children: object[], visible = true) => ({ visible, children });
@@ -14,6 +21,21 @@ describe("countNodes", () => {
     expect(countNodes([frame([frame([leaf(), leaf()])])], 1)).toBe(2));
   test("depth 0 counts only the roots", () =>
     expect(countNodes([frame([leaf()]), frame([leaf()])], 0)).toBe(2));
+  test("a ceiling stops the walk early", () => {
+    let visits = 0;
+    const counted = (children: Countable[] = []): Countable => ({
+      get visible() {
+        visits++;
+        return true;
+      },
+      children,
+    });
+    const page = { children: Array.from({ length: 20000 }, () => counted()) };
+    const total = countNodes([page], undefined, 5000);
+    expect(total).toBe(5000);
+    expect(visits).toBeLessThanOrEqual(5001);
+    expect(countNodes([page])).toBe(20001);
+  });
   test("several roots add up", () => expect(countNodes([leaf(), frame([leaf()])])).toBe(3));
 });
 
@@ -134,10 +156,10 @@ describe("progressReporter", () => {
     test("the batch grows to what the last cycle managed in an interval", async () => {
       const { tick, at, waits } = setup();
       for (let i = 0; i < 500; i++) tick();
-      at(200);
+      // The cycle's work takes 300 ms; the pause then fires at once.
+      at(300);
       let through = 0;
       for (let i = 0; i < 1000; i++) tick()?.then(() => through++);
-      at(300);
       waits[0]();
       await flush();
       // 500 steps in the 300 ms cycle: about 333 per 200 ms.
@@ -153,6 +175,33 @@ describe("progressReporter", () => {
       await flush();
       expect(waits).toHaveLength(2);
       expect(through.length).toBeLessThan(3);
+    });
+    test("a slow pause stops further pauses", async () => {
+      const { tick, at, waits } = setup();
+      at(200);
+      tick();
+      at(200 + SLOW_PAUSE_MS + 1);
+      waits[0]();
+      await flush();
+      // Even a full interval later, and with plenty of steps, nothing pauses again.
+      for (let i = 0; i < 5; i++) {
+        at(10_000 * (i + 1));
+        expect(tick()).toBeUndefined();
+      }
+      expect(waits).toHaveLength(1);
+    });
+    test("the budget ignores the pause's own delay", async () => {
+      const { tick, at, waits } = setup();
+      for (let i = 0; i < 500; i++) tick();
+      at(200);
+      let through = 0;
+      for (let i = 0; i < 1000; i++) tick()?.then(() => through++);
+      // The pause fires 900 ms later (under SLOW_PAUSE_MS): the work took 200 ms.
+      at(1100);
+      waits[0]();
+      await flush();
+      // 500 steps in 200 ms of work: 500 per interval, not 500 * 200 / 1100 = 90.
+      expect(through).toBe(500);
     });
   });
 });

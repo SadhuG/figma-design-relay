@@ -40,6 +40,19 @@ describe("Leader listener", () => {
     expect(await res.json()).toEqual({ data: [], serverVersion: VERSION, departedKeys: [] });
   });
 
+  test("refuses an /rpc process_image call instead of forwarding it to the plugin", async () => {
+    const res = await fetch(`${origin}/rpc`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ tool: "process_image", params: { source: { path: "a.png" } } }),
+    });
+    expect(res.status).toBe(400);
+    const { error } = (await res.json()) as { error: string };
+    expect(error).toContain("runs in the MCP server process");
+    expect(error).toContain("MCP stdio");
+    expect(error).not.toContain("No plugin connected");
+  });
+
   test("rejects an /rpc call that carries an Origin header", async () => {
     const res = await fetch(`${origin}/rpc`, {
       method: "POST",

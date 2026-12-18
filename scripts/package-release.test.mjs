@@ -121,6 +121,35 @@ describe("checkStaged", () => {
     expect(checkStaged(stage(() => {})).join("\n")).toMatch(/\bws\b/);
   });
 
+  describe("jSquash codecs", () => {
+    const withJsquash = () => {
+      const path = join(root, "server/package.json");
+      const pkg = JSON.parse(readFileSync(path, "utf8"));
+      pkg.dependencies["@jsquash/png"] = "3.1.1";
+      writeFileSync(path, JSON.stringify(pkg));
+    };
+
+    test("staging refuses a jSquash package without its .wasm file", () => {
+      withJsquash();
+      const problems = checkStaged(stage((dir) => installRuntime(dir, ["@jsquash/png"])));
+      expect(problems.join("\n")).toMatch(/@jsquash\/png.*\.wasm/);
+      expect(problems.join("\n")).toMatch(/bun install --production/);
+    });
+
+    test("accepts a jSquash package with a .wasm file below its folder", () => {
+      withJsquash();
+      const problems = checkStaged(
+        stage((dir) => {
+          installRuntime(dir, ["@jsquash/png"]);
+          const wasm = join(dir, "node_modules/@jsquash/png/codec/pkg/squoosh_png_bg.wasm");
+          mkdirSync(dirname(wasm), { recursive: true });
+          writeFileSync(wasm, "\0asm");
+        })
+      );
+      expect(problems).toEqual([]);
+    });
+  });
+
   test("refuses missing dashboard files", () => {
     rmSync(join(root, "server/dashboard/index.html"));
     expect(checkStaged(stage()).join("\n")).toMatch(/dashboard/);

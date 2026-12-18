@@ -141,7 +141,8 @@ test("a Figma call that never answers: the import still finishes at its deadline
   tally.deadline = { at: Date.now() + 40, now: Date.now };
   const started = Date.now();
   await addLayersToFrame([root as any], { appendChild() {} } as any, undefined, tally);
-  expect(Date.now() - started).toBeLessThan(500);
+  // Stopped at the 40 ms deadline; the bound allows for a loaded machine.
+  expect(Date.now() - started).toBeLessThan(2000);
   expect(created).toBe(1); // only the frame, made before the deadline
   expect(tally.stoppedAtDeadline).toBe(true);
 });

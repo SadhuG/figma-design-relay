@@ -112,3 +112,28 @@ describe("selectSearchFiles after the merge review", () => {
     expect(skipped.map((entry) => entry.fileName)).toEqual(["Foo"]);
   });
 });
+
+// Round 10: a closed relay- key in `files` matched another open file displayed under exactly
+// that text. A reserved relay key (relay-…, …-w…) names one document: it needs that exact
+// connected key, and is otherwise reported as skipped, never matched by name.
+describe("selectSearchFiles with a reserved relay key", () => {
+  const closed = "relay-mhx2k3-ab12cd34";
+  const impostor: ConnectedFile = { fileKey: "k-imp", fileName: closed, editorType: "figma" };
+
+  test("a closed relay- key is skipped, not matched to a file displayed under it", () => {
+    for (const entry of [closed, ` ${closed} `, "AbCdEfGhIjKlMnOpQrStUv-wq7z0"]) {
+      const impostorNamed = { ...impostor, fileName: entry.trim() };
+      const { selected, skipped } = selectSearchFiles([impostorNamed, system], {
+        files: [entry],
+      });
+      expect(selected).toEqual([]);
+      expect(skipped).toEqual([{ fileName: entry, reason: expect.stringContaining("Not open") }]);
+    }
+  });
+
+  test("an open relay- key is selected by that exact key", () => {
+    const open: ConnectedFile = { fileKey: closed, fileName: "Kit", editorType: "figma" };
+    const { selected } = selectSearchFiles([open, impostor], { files: [` ${closed}`] });
+    expect(keys(selected)).toEqual([closed]);
+  });
+});

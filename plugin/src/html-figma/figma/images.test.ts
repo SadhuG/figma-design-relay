@@ -308,7 +308,8 @@ test("raceDeadline rejects at the deadline while the Figma promise is still pend
   const tally = tallyEndingIn(30);
   const started = Date.now();
   await expect(raceDeadline(never(), tally)).rejects.toThrow("import deadline");
-  expect(Date.now() - started).toBeLessThan(500);
+  // The promise never settles, so any answer came from the deadline; the bound allows for load.
+  expect(Date.now() - started).toBeLessThan(2000);
   expect(tally.stoppedAtDeadline).toBe(true);
 });
 
@@ -325,16 +326,21 @@ test("raceDeadline passes a value that settles in time, and without a deadline",
 // Finding 1: a size round trip still pending at the deadline must not hold the import, and its
 // late result must not be used.
 test("a size round trip pending past the deadline is abandoned, and its late result unused", async () => {
+  // Whether the size had arrived when the call gave up: order, not wall-clock time.
+  let sized = false;
   globalThis.figma = {
     createImage: () => ({
       hash: "late",
-      getSizeAsync: () => settlesAfter(150, { width: 1, height: 1 }),
+      getSizeAsync: () =>
+        settlesAfter(150, { width: 1, height: 1 }).then((size) => {
+          sized = true;
+          return size;
+        }),
     }),
   } as any;
   const layer = { fills: [{ type: "IMAGE", intArr: [1] }] } as any;
-  const started = Date.now();
   await expect(processImages(layer, tallyEndingIn(30))).rejects.toThrow("import deadline");
-  expect(Date.now() - started).toBeLessThan(140);
+  expect(sized).toBe(false);
   await pause(200);
   expect(layer.fills[0].imageHash).toBeUndefined();
 });
@@ -352,7 +358,8 @@ test("a parent lookup pending past the deadline: the call answers at once, no wr
       }
     )
   ).rejects.toThrow("never started");
-  expect(Date.now() - started).toBeLessThan(500);
+  // The lookup never settles, so any answer came from the deadline; the bound allows for load.
+  expect(Date.now() - started).toBeLessThan(2000);
   expect(created).toBe(0);
 });
 

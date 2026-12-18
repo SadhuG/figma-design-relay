@@ -10,7 +10,8 @@
     "format": "prettier --write --ignore-unknown .",
     "format:check": "prettier --check --ignore-unknown .",
     "test": "bun test ./scripts && cd server && bun test && cd ../plugin && bun test",
-    "check": "bun scripts/check-version.mjs && bun run test && cd server && bun run build && cd ../plugin && bun run build && cd .. && bun run format:check"
+    "smoke": "node scripts/node-smoke.mjs server",
+    "check": "bun scripts/check-version.mjs && bun run test && cd server && bun run build && cd ../plugin && bun run build && cd .. && bun run smoke && bun run format:check"
   },
   "lint-staged": {
     "**/*": "prettier --write --ignore-unknown"

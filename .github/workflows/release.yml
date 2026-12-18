@@ -168,6 +168,18 @@ jobs:
           sha256sum figma-design-relay.zip > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
+      # Users run the relay on Node >= 20 with the archive's own node_modules. Start the staged
+      # server (not the build tree) under Node 20 and call process_image through it, so the
+      # archive is proven before it is uploaded. Bun cannot catch Node-only failures.
+      - name: Set up Node 20
+        uses: actions/setup-node@v6
+        with:
+          node-version: "20"
+
+      - name: Smoke-test the staged server on Node 20
+        timeout-minutes: 10
+        run: node scripts/node-smoke.mjs release/figma-design-relay/server
+
       # Uploaded on every run, so a dry run still produces something inspectable.
       - name: Upload release archive as a build artifact
         uses: actions/upload-artifact@v7
