@@ -41,8 +41,8 @@ daily friction.
   the old base64 JSON text. A client or script that reads that JSON must pass `raw: true` to keep
   getting it unchanged.
 - `get_screenshot` returns real images sized to fit an agent (2,000 px on the long side,
-  1.5 MB each, 5 images or 6 MB per call); tall frames come as labelled tiles and wide FigJam
-  boards as grid tiles; anything over the call budget, and any single image still over 1.5 MB
+  1.5 MB each, 5 images or 6 MB per call); a PNG of a very tall or large node can come back as
+  labelled tiles (a JPG is one fitted image per node); anything over the call budget, and any single image still over 1.5 MB
   or 2,000 px, is saved as files with one preview: the first image shrunk to fit, else a later
   image that already fits at its own size, else none (the reply says which). `get_design_context`'s
   screenshot passes the same limit: shrunk to fit, or left out with a note.
@@ -67,7 +67,8 @@ daily friction.
 
 ### Fixed
 
-- A font family in the wrong case finds its real spelling instead of failing to load.
+- A font family in the wrong case is no longer reported as missing: `run_script` names its real
+  spelling for the next call to pass. The script still doesn't run unless `fontsOptional: true` is passed.
 - Code Connect refuses a relay-made file key and asks for the real one; a lookup scoped to a
   file known only by its `relay-…` key asks for the URL key instead of listing every mapping.
 - A tool's later requests (a screenshot after a tree, a batch of screenshots, a multi-file

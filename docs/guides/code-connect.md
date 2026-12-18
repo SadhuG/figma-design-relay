@@ -87,8 +87,9 @@ from the file's URL to pick one. The field is present only when non-empty.
 `fileKey` on `get_code_connect_map` is resolved in this order, with or without
 `nodeIds`: a key your workspace's mappings use, a connected file's exact key, a
 key the relay saw disconnect (a real key then means that file's own mappings, a
-session key asks for the URL key), a connected file's name (exactly as displayed
-first), any other string shaped like a session key, a string shaped like a Figma
+session key asks for the URL key), a reserved relay-made key (`relay-…` or
+`…-w…`, never read as a name: it asks for the URL key), a connected file's name
+(exactly as displayed first), any other string shaped like a session key, a string shaped like a Figma
 file key, then the only open file. A recorded disconnect comes before names, so
 another open file displayed under that exact string never takes its place, and a
 session-shaped key is never matched to the
