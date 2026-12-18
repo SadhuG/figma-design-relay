@@ -67,7 +67,8 @@ daily friction.
 
 ### Fixed
 
-- A font family in the wrong case finds its real spelling instead of failing to load.
+- A font family in the wrong case is no longer reported as missing: `run_script` names its real
+  spelling for the next call to pass. The script still doesn't run unless `fontsOptional` is set.
 - Code Connect refuses a relay-made file key and asks for the real one; a lookup scoped to a
   file known only by its `relay-…` key asks for the URL key instead of listing every mapping.
 - A tool's later requests (a screenshot after a tree, a batch of screenshots, a multi-file
