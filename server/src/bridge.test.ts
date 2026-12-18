@@ -5061,37 +5061,28 @@ describe("lost and re-attached jobs", () => {
   // it, so a keyed retry finds it instead of running the edit again.
   test("the per-file limit never evicts a lost job that can still be recovered", async () => {
     const bridge = new Bridge(undefined, new JobStore({ perFileLimit: 1 }));
-    try {
+    const job = (jobId: string) =>
       bridge.jobs.create({
-        jobId: "j1",
+        jobId,
         tool: "run_script",
         fileKey: "f",
         fileName: "F",
-        requestKey: "k",
-        paramsHash: "h",
+        paramsHash: jobId,
         preview: "",
       });
+    try {
+      job("j1");
       bridge.jobs.fail("j1", "lost", "Plugin disconnected");
       (bridge as any).lostPending.set("j1", { pending: {}, timer: undefined });
-      bridge.jobs.create({
-        jobId: "j2",
-        tool: "run_script",
-        fileKey: "f",
-        fileName: "F",
-        paramsHash: "h2",
-        preview: "",
-      });
+      job("j2");
+      bridge.jobs.settle("j2", { type: "run_script", requestId: "j2", data: 1 });
+      bridge.jobs.sweep();
       expect(bridge.jobs.get("j1")?.state).toBe("lost");
+      // No longer recoverable: the next trim may take it.
       (bridge as any).lostPending.delete("j1");
-      bridge.jobs.create({
-        jobId: "j3",
-        tool: "run_script",
-        fileKey: "f",
-        fileName: "F",
-        paramsHash: "h3",
-        preview: "",
-      });
+      bridge.jobs.sweep();
       expect(bridge.jobs.get("j1")).toBeUndefined();
+      expect(bridge.jobs.get("j2")?.state).toBe("done");
     } finally {
       bridge.close();
     }
@@ -5202,13 +5193,16 @@ describe("lost and re-attached jobs", () => {
     await until(() => !(bridge as any).expiredLost.has(id));
   });
 
-  test("a relaunch forgets the old run's expired jobs", async () => {
+  // A new run may be a copy in another window: the old run's expired jobs keep their cap check
+  // and cancel retries, which only ever reach that run.
+  test("a new run's hello leaves the old run's expired jobs to that run", async () => {
     const { id, bridge } = await lostOn("fileKey=target&session=s1&durable=1");
     (bridge as any).expireLost(id);
     expect((bridge as any).expiredLost.has(id)).toBe(true);
     const next = await connectWith("fileKey=target&session=s2&durable=1");
     next.send(JSON.stringify({ type: "relay-hello", running: [] }));
-    await until(() => !(bridge as any).expiredLost.has(id));
+    await settled();
+    expect((bridge as any).expiredLost.has(id)).toBe(true);
   });
 
   // The cap's check fired while the run was unreachable: its cancel went nowhere, so the record
@@ -5375,25 +5369,57 @@ describe("lost and re-attached jobs", () => {
     expect((await call).data).toBe("ok");
   });
 
-  // A copy of the file took the key while the run was away, so the relay told the run to take a
-  // window key: the run's jobs follow it there.
-  test("a run the relay re-keyed recovers its lost job under its new key", async () => {
-    const { id, bridge } = await lostOn("fileKey=target&session=s1&durable=1");
-    await connectWith("fileKey=target&session=s2&durable=1");
-    const refused = await connectWith("fileKey=target&session=s1&durable=1");
+  /**
+   * A job of run s1 lost with its socket; a copy of the file (s2) took the key, saying hello with
+   * nothing running as the panel does on open; s1 came back, was told to re-key, and is now on
+   * target-w1. Returns the moved socket and the frames each socket received.
+   */
+  async function rekeyedRun(params: Record<string, unknown> = { code: "1" }) {
+    const first = await connectWith("fileKey=target&session=s1&durable=1&settledAcks=1");
+    const received = frameOf(first);
+    const bridge = leader.getBridge();
+    bridge.sendWithParams("run_script", undefined, params, "target").catch(() => {});
+    const { requestId: id } = await received;
+    await closeAndWaitLost(first, id);
+    const copy = await connectWith("fileKey=target&session=s2&durable=1&settledAcks=1");
+    const copyFrames: Array<{ type?: string; requestId?: string; jobId?: string }> = [];
+    copy.on("message", (d) => copyFrames.push(JSON.parse(d.toString())));
+    copy.send(JSON.stringify({ type: "relay-hello", running: [] }));
+    await settled();
+    const refused = await connectWith("fileKey=target&session=s1&durable=1&settledAcks=1");
     const types: string[] = [];
     refused.on("message", (d) => types.push(JSON.parse(d.toString()).type));
     await new Promise<void>((resolve) => refused.once("close", () => resolve()));
     expect(types).toEqual(["relay-rekey"]);
-    const moved = await connectWith("fileKey=target-w1&session=s1&durable=0&keyReason=duplicate");
-    const frames: Array<{ type?: string; params?: { jobId?: string } }> = [];
+    const moved = await connectWith(
+      "fileKey=target-w1&session=s1&durable=0&keyReason=duplicate&settledAcks=1"
+    );
+    const frames: Array<{ type?: string; requestId?: string; jobId?: string; params?: any }> = [];
     moved.on("message", (d) => frames.push(JSON.parse(d.toString())));
+    return { id, bridge, copy, copyFrames, moved, frames };
+  }
+
+  // A copy's hello can't be told from a relaunch's: the run's job stays recoverable, and its run
+  // answers it from the new key.
+  test("an idle copy's hello leaves a lost job to its run, which settles it from its new key", async () => {
+    const { id, bridge, moved, frames } = await rekeyedRun();
+    expect(bridge.jobs.get(id)!.state).toBe("lost");
+    expect(bridge.jobs.get(id)!.reason).toBe(RELAUNCHED_REASON);
+    moved.send(JSON.stringify({ type: "run_script", requestId: id, data: "recovered" }));
+    await until(() => bridge.jobs.get(id)!.state === "done");
+    // Its panel hears the job is settled, so it stops resending the answer.
+    await until(() => frames.some((f) => f.type === "relay-settled" && f.jobId === id));
+  });
+
+  test("a re-keyed run's re-attached job is cancelled, and shown, where the run is", async () => {
+    const { id, bridge, moved, frames, copyFrames } = await rekeyedRun();
     moved.send(hello(id));
     await until(() => bridge.jobs.get(id)!.state === "running");
-    // A cancel now reaches the run where it is, not the copy on the old key.
+    expect((bridge as any).fileJobs("target-w1").running?.jobId).toBe(id);
+    expect((bridge as any).fileJobs("target").running).toBeUndefined();
     const cancel = bridge.handleLocal("cancel_job", { jobId: id });
     await until(() => frames.some((f) => f.type === "cancel_job"));
-    const request = frames.find((f) => f.type === "cancel_job") as { requestId: string };
+    const request = frames.find((f) => f.type === "cancel_job")!;
     moved.send(
       JSON.stringify({
         type: "cancel_job",
@@ -5402,8 +5428,58 @@ describe("lost and re-attached jobs", () => {
       })
     );
     await cancel;
-    moved.send(JSON.stringify({ type: "run_script", requestId: id, data: "recovered" }));
+    expect(copyFrames.some((f) => f.type === "cancel_job")).toBe(false);
+  });
+
+  test("a re-keyed run's job that reaches its ceiling is asked to stop where the run is", async () => {
+    const { id, bridge, moved, frames, copyFrames } = await rekeyedRun();
+    moved.send(hello(id));
+    await until(() => bridge.jobs.get(id)!.state === "running");
+    setSystemTime(Date.now() + ABSOLUTE_CEILING_MS + 1_000);
+    try {
+      (bridge as any).pending.get(id).rescheduleCeiling(0);
+      await until(() => bridge.jobs.get(id)!.state === "failed");
+      await until(() => frames.some((f) => f.type === "cancel_job"));
+      expect(frames.find((f) => f.type === "cancel_job")!.params?.jobId).toBe(id);
+      expect(copyFrames.some((f) => f.type === "cancel_job")).toBe(false);
+    } finally {
+      setSystemTime();
+    }
+  });
+
+  test("a re-keyed run's first hello after the cap gets its cancel where the run is", async () => {
+    const { id, bridge, moved, frames, copyFrames } = await rekeyedRun();
+    setSystemTime(Date.now() + ABSOLUTE_CEILING_MS + 1_000);
+    try {
+      moved.send(hello(id));
+      await until(() => bridge.jobs.get(id)!.state === "failed");
+      await until(() => frames.some((f) => f.type === "cancel_job"));
+      expect(copyFrames.some((f) => f.type === "cancel_job")).toBe(false);
+    } finally {
+      setSystemTime();
+    }
+  });
+
+  // list_files now shows the run under its new key: a keyed retry there must find the job, not
+  // run the edit again.
+  test("a keyed retry on a re-keyed run's new key finds its job", async () => {
+    const { id, bridge, moved, frames } = await rekeyedRun({ code: "1", requestKey: "k" });
+    moved.send(JSON.stringify({ type: "run_script", requestId: id, data: { ok: true } }));
     await until(() => bridge.jobs.get(id)!.state === "done");
+    const byKey = await bridge.handleLocal("get_job", { requestKey: "k" }, "target-w1");
+    expect((byKey.data as { jobId?: string }).jobId).toBe(id);
+    const sent = frames.length;
+    const retry = await bridge.sendWithParams(
+      "run_script",
+      undefined,
+      { code: "1", requestKey: "k" },
+      "target-w1"
+    );
+    expect(retry.data).toEqual({ ok: true, duplicate: true });
+    await settled();
+    expect(frames.slice(sent).some((f) => f.type === "run_script")).toBe(false);
+    // The original key finds it too.
+    expect(bridge.jobs.findByKey("target", "k")?.jobId).toBe(id);
   });
 
   // A socket of another run (an older plugin's, which sends no session) shares the file key: its
@@ -5560,14 +5636,16 @@ describe("lost and re-attached jobs", () => {
     }
   });
 
-  test("a relaunch whose hello beats the old socket's close ends the old run's jobs for good", async () => {
+  // A new run's hello can't tell a relaunch from a copy in another window: the old run's job is
+  // marked, but stays its run's to take back; the new run can't.
+  test("a new run whose hello beats the old socket's close leaves the old run's job to that run", async () => {
     // The old run's socket never completes a close, so its close event can't arrive first.
     await connectSilent("fileKey=target&session=s1&durable=1");
     const bridge = leader.getBridge();
     bridge.sendWithParams("run_script", undefined, { code: "1" }, "target").catch(() => {});
     await until(() => (bridge as any).pending.size > 0);
     const id = [...(bridge as any).pending.keys()][0] as string;
-    // Its socket is closing but its close event has not arrived, so the relaunch replaces it.
+    // Its socket is closing but its close event has not arrived, so the new run replaces it.
     Object.defineProperty((bridge as any).connections.get("target").ws, "readyState", {
       get: () => WebSocket.CLOSING,
     });
@@ -5578,12 +5656,11 @@ describe("lost and re-attached jobs", () => {
     expect(job.state).toBe("lost");
     expect(job.reason).toBe(RELAUNCHED_REASON);
     expect((bridge as any).pending.has(id)).toBe(false);
-    expect(lostOf().has(id)).toBe(false);
-    // The new run can't take it back, and the old socket's late close changes nothing.
+    expect(lostOf().has(id)).toBe(true);
+    // The new run can't take it back.
     next.send(hello(id));
     await settled();
     expect(bridge.jobs.get(id)!.state).toBe("lost");
-    expect(bridge.jobs.get(id)!.reason).toBe(RELAUNCHED_REASON);
   });
 
   // A job belongs to its plugin session: while its socket is still closing, a replacement under
@@ -5622,18 +5699,18 @@ describe("lost and re-attached jobs", () => {
     expect((bridge as any).pending.has(id)).toBe(true);
   });
 
-  test("a relaunch's empty hello ends the file's lost jobs at once", async () => {
+  // A relaunch and a copy in another window look the same: the job says so at once, but stays
+  // its own run's to take back; the new run's answer can't settle it.
+  test("a new run's empty hello marks the file's lost jobs but leaves them to their run", async () => {
     const { id, bridge } = await lostOn("fileKey=target&session=s1&durable=1");
     const next = await connectWith("fileKey=target&session=s2&durable=1");
     next.send(JSON.stringify({ type: "relay-hello", running: [] }));
-    await until(() => !lostOf().has(id));
-    const job = bridge.jobs.get(id)!;
-    expect(job.state).toBe("lost");
-    expect(job.reason).toBe(
-      "The plugin restarted, so this job is no longer running. Inspect the file before re-running."
+    await until(() => bridge.jobs.get(id)!.reason === RELAUNCHED_REASON);
+    expect(RELAUNCHED_REASON).toBe(
+      "Another run of the plugin took this file's key: the plugin restarted (then this job is no longer running), or the file was opened in another window (then it may still finish if that window reconnects within 5 minutes). Call get_job, and inspect the file before re-running."
     );
-    // Nothing can settle it any more.
-    next.send(answer(id, { data: "impossible" }));
+    expect(lostOf().has(id)).toBe(true);
+    next.send(answer(id, { data: "not mine" }));
     await settled();
     expect(bridge.jobs.get(id)!.state).toBe("lost");
   });

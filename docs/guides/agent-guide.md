@@ -325,9 +325,10 @@ A call that can outlive one MCP call (`run_script`, `import_html_layers`, `gener
   layers it already holds.
 - **`lost` can be final.** Read the reason. After a disconnect, the job can come back to
   `running` or settle late, but only within 5 minutes and only for a job the relay still knows;
-  `waitMs` returns at once for a `lost` job, so poll. After a relay restart or session change,
-  `lost` is final. If the reason says "The plugin restarted...", the plugin finalised it and it
-  is final. Either way, inspect the file (`get_node`, `get_screenshot`) before re-running. A
+  `waitMs` returns at once for a `lost` job, so poll. After a relay restart, `lost` is final. If
+  the reason says "Another run of the plugin took this file's key...", the plugin restarted (then
+  it is final) or the file was opened in another window (its run may still finish it within 5
+  minutes). Either way, inspect the file (`get_node`, `get_screenshot`) before re-running. A
   "Plugin disconnected" error ends with the job id: call `get_job`.
 - **Change records.** `run_script`, `import_html_layers` and `generate_diagram` results gain
   `changes`: `created` and `removed` ids with `counts`. `changed` is always empty

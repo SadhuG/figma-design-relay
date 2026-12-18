@@ -45,6 +45,22 @@ export interface JobRecord {
   note?: string;
   /** The plugin session (one run of the plugin) the call was sent to. */
   session?: string;
+  /**
+   * Keys the job's run moved to since (the relay told it to re-key: a copy of the file took
+   * its key while it was away), oldest first. The job is found under any of its keys, and is
+   * reached where the run is now: the last one.
+   */
+  movedTo?: string[];
+}
+
+/** Every key a job is found under: its file's key when sent, then those its run moved to. */
+export function jobKeys(job: JobRecord): string[] {
+  return [job.fileKey, ...(job.movedTo ?? [])];
+}
+
+/** The key a job's run is on now. */
+export function routeKey(job: JobRecord): string {
+  return job.movedTo?.at(-1) ?? job.fileKey;
 }
 
 /** A file's job state for the status page. */
@@ -178,7 +194,6 @@ export class JobStore {
       startedAt: input.startedAt ?? t,
     };
     this.jobs.set(record.jobId, record);
-    this.enforceLimit(record.fileKey, 1);
     return this.view(record);
   }
 
@@ -192,7 +207,7 @@ export class JobStore {
     let found: JobRecord | undefined;
     // Map iterates in insertion order, so the last match is the newest.
     for (const record of this.jobs.values()) {
-      if (record.fileKey === fileKey && record.requestKey === requestKey) found = record;
+      if (record.requestKey === requestKey && jobKeys(record).includes(fileKey)) found = record;
     }
     return found ? this.view(found) : undefined;
   }
@@ -200,7 +215,7 @@ export class JobStore {
   list(fileKey?: string): JobSummary[] {
     const out: JobSummary[] = [];
     for (const record of this.jobs.values()) {
-      if (fileKey !== undefined && record.fileKey !== fileKey) continue;
+      if (fileKey !== undefined && !jobKeys(record).includes(fileKey)) continue;
       const v = this.view(record);
       const summary: JobSummary = {
         jobId: v.jobId,
@@ -213,6 +228,27 @@ export class JobStore {
       out.push(summary);
     }
     return out;
+  }
+
+  /** The jobs whose run is on `fileKey` now (the status page's row for that connection). */
+  routedTo(fileKey: string): JobRecord[] {
+    const out: JobRecord[] = [];
+    for (const record of this.jobs.values()) {
+      if (routeKey(record) === fileKey) out.push(this.view(record));
+    }
+    return out;
+  }
+
+  /** The job's run now reports from `fileKey` (a relay-directed re-key): it is found there too. */
+  follow(jobId: string, fileKey: string): void {
+    const record = this.jobs.get(jobId);
+    if (!record || routeKey(record) === fileKey) return;
+    if (jobKeys(record).includes(fileKey)) {
+      record.movedTo = (record.movedTo ?? []).filter((key) => key !== fileKey);
+      if (fileKey === record.fileKey && record.movedTo.length === 0) delete record.movedTo;
+      if (fileKey === record.fileKey) return;
+    }
+    record.movedTo = [...(record.movedTo ?? []), fileKey];
   }
 
   progress(jobId: string, p: JobProgress): void {
@@ -291,6 +327,7 @@ export class JobStore {
     record.response = resp;
     record.finishedAt = this.now();
     this.wake(record);
+    this.enforceLimit(record.fileKey);
   }
 
   /**
@@ -332,8 +369,8 @@ export class JobStore {
   }
 
   /**
-   * A `lost` job that can no longer answer (its plugin restarted): it stays lost, with this
-   * reason (its waiters already woke when it was lost). Any other state is left alone.
+   * A `lost` job gets a new reason (another run of the plugin took its file's key); its
+   * waiters already woke when it was lost. Any other state is left alone.
    */
   endLost(jobId: string, reason: string): void {
     const record = this.jobs.get(jobId);
@@ -349,6 +386,8 @@ export class JobStore {
     record.reason = reason;
     record.finishedAt = this.now();
     this.wake(record);
+    // A lost job may still be recovered: the sweep trims it once it no longer can be.
+    if (state !== "lost") this.enforceLimit(record.fileKey);
   }
 
   /**
@@ -375,6 +414,7 @@ export class JobStore {
     record.reason = reason;
     record.finishedAt = this.now();
     this.wake(record);
+    this.enforceLimit(record.fileKey);
   }
 
   /**
@@ -407,7 +447,7 @@ export class JobStore {
 
   /**
    * Turns finished jobs older than the retention window into tombstones, and trims each file to
-   * its limit: jobs created while others ran finish later, so create alone can't keep it.
+   * its limit (a lost job that can no longer be recovered counts from now).
    */
   sweep(): void {
     const t = this.now();
@@ -445,10 +485,10 @@ export class JobStore {
    * Keeps a file's finished, evictable jobs within the limit, dropping those without a
    * requestKey first (oldest first), then the oldest keyed ones, which may be a retry's only
    * record. Running and recoverable jobs are never evicted and don't count, so they never crowd
-   * out a finished keyed edit; a file busy with many may exceed the limit. `reserve` keeps room
-   * for a job just created, which will finish too.
+   * out a finished keyed edit; a file busy with many may exceed the limit. It runs when a job
+   * finishes, never when one starts, so a job still running pushes nothing out.
    */
-  private enforceLimit(fileKey: string, reserve = 0): void {
+  private enforceLimit(fileKey: string): void {
     const unkeyed: string[] = [];
     const keyed: string[] = [];
     // Map iterates in insertion order, so the oldest come first.
@@ -461,7 +501,7 @@ export class JobStore {
     }
     // Only finished jobs count: running ones would otherwise crowd out the one record of a
     // keyed edit that just finished, and a retry would run it again.
-    const excess = unkeyed.length + keyed.length + reserve - this.perFileLimit;
+    const excess = unkeyed.length + keyed.length - this.perFileLimit;
     for (const id of [...unkeyed, ...keyed].slice(0, Math.max(0, excess))) {
       this.jobs.delete(id);
       this.waiters.delete(id);

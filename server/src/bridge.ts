@@ -25,6 +25,7 @@ import {
   resolveWaitLimit,
   canonicalParamsHash,
   jobPreview,
+  jobKeys,
 } from "./jobs.js";
 import type { FileJobsStatus, JobRecord } from "./jobs.js";
 import type {
@@ -354,9 +355,13 @@ export const LOCAL_TOOLS: ReadonlySet<string> = new Set(["list_files", "get_job"
 const LOST_REASON =
   "unknown to this relay — it may have restarted, or another relay session took over. The script may have finished: inspect the file (get_node, get_screenshot) before re-running.";
 
-/** Why a relaunch ended a lost job: the new plugin run is not running it. */
+/**
+ * A lost job's reason once another run of the plugin took its file's key. A relaunch in the same
+ * window and a copy of the file in another window look the same then, so the job stays its own
+ * run's to take back until its recovery window closes.
+ */
 export const RELAUNCHED_REASON =
-  "The plugin restarted, so this job is no longer running. Inspect the file before re-running.";
+  "Another run of the plugin took this file's key: the plugin restarted (then this job is no longer running), or the file was opened in another window (then it may still finish if that window reconnects within 5 minutes). Call get_job, and inspect the file before re-running.";
 
 /** Read once at startup: the env var can only lower the 170 s default. */
 const WAIT_LIMIT_MS = resolveWaitLimit(process.env);
@@ -684,6 +689,16 @@ export class Bridge {
     return owner.fileKey === fileKey || this.wasRekeyed(owner.fileKey, runSession);
   }
 
+  /**
+   * A call's own run reported from another key (the relay re-keyed it): the call is reached
+   * there from now on, and its job is found there too.
+   */
+  private follow(id: string, owner: { fileKey: string }, fileKey: string): void {
+    if (owner.fileKey === fileKey) return;
+    owner.fileKey = fileKey;
+    this.jobs.follow(id, fileKey);
+  }
+
   private wasRekeyed(fileKey: string, session: string | undefined): boolean {
     return session !== undefined && this.rekeyedRuns.has(`${fileKey}\n${session}`);
   }
@@ -786,6 +801,7 @@ export class Bridge {
         // that matched by chance names some other call.
         const pending = this.pending.get(resp.requestId);
         if (pending && pending.type === resp.type && this.ownsRun(pending, fileKey, runSession)) {
+          this.follow(resp.requestId, pending, fileKey);
           clearTimeout(pending.timeout);
           clearTimeout(pending.ceiling);
           this.pending.delete(resp.requestId);
@@ -797,14 +813,14 @@ export class Bridge {
             const reason = absoluteCapReason(job.createdAt, job.ranFrom, this.jobs.time());
             this.jobs.fail(resp.requestId, "failed", reason);
             pending.reject(new Error(reason), "failed");
-            this.ackSettled(ws, fileKey, resp.requestId, settledAcks);
+            this.ackSettled(ws, fileKey, resp.requestId, settledAcks, runSession);
             return;
           }
           if (resp.error !== undefined) {
             resp.error = withOlderPluginAdvice(resp.error, resp.code, pending.type);
           }
           pending.resolve(resp);
-          this.ackSettled(ws, fileKey, resp.requestId, settledAcks);
+          this.ackSettled(ws, fileKey, resp.requestId, settledAcks, runSession);
           return;
         }
         // A lost job's answer, from the same file's new socket (or a flush after reconnecting).
@@ -814,13 +830,14 @@ export class Bridge {
           lost.pending.type === resp.type &&
           this.ownsRun(lost.pending, fileKey, runSession)
         ) {
+          this.follow(resp.requestId, lost.pending, fileKey);
           this.dropLost(resp.requestId);
           // Past the 60-minute cap the job ends failed: a disconnect never extends the cap.
           const job = this.jobs.get(resp.requestId);
           if (job && pastCap(job, this.jobs.time()) && !isPreStartRefusal(resp)) {
             this.cancelsSent.delete(resp.requestId);
             this.jobs.failLost(resp.requestId, LATE_ANSWER_CAP_REASON);
-            this.ackSettled(ws, fileKey, resp.requestId, settledAcks);
+            this.ackSettled(ws, fileKey, resp.requestId, settledAcks, runSession);
             return;
           }
           if (resp.error !== undefined) {
@@ -834,11 +851,12 @@ export class Bridge {
         // the job's own run speaks for it: a socket without a session (another run's) never does.
         const gone = this.expiredLost.get(resp.requestId);
         if (gone && gone.type === resp.type && this.ownsRun(gone, fileKey, runSession)) {
+          this.follow(resp.requestId, gone, fileKey);
           if (gone.capped && isPreStartRefusal(resp)) this.jobs.notStarted(resp.requestId, resp);
           this.forgetExpired(resp.requestId);
         }
         // Answered now, or already settled (a copy the panel kept and resent): it can stop.
-        this.ackSettled(ws, fileKey, resp.requestId, settledAcks);
+        this.ackSettled(ws, fileKey, resp.requestId, settledAcks, runSession);
       } catch {
         console.error("Invalid response from plugin");
       }
@@ -965,7 +983,7 @@ export class Bridge {
     // it, from the socket serving the file, moves it here, as a hello would.
     if (live && live.ws !== ws && serving && this.ownsRun(live, fileKey, session)) {
       live.ws = ws;
-      live.fileKey = fileKey;
+      this.follow(jobId, live, fileKey);
     }
     // A re-attached job's entry is kept apart: its file's new socket may report it.
     const kept = this.lostPending.get(jobId)?.pending;
@@ -1005,11 +1023,16 @@ export class Bridge {
     ws: WebSocket,
     fileKey: string,
     jobId: string,
-    settledAcks: boolean | undefined
+    settledAcks: boolean | undefined,
+    runSession: string
   ): void {
     if (!settledAcks || ws.readyState !== WebSocket.OPEN) return;
     const job = this.jobs.get(jobId);
-    if (!job || job.fileKey !== fileKey) return;
+    if (!job) return;
+    // A socket of a file the job is found under, or the job's own run after the relay re-keyed
+    // it (replaying an answer settled before it moved).
+    const owner = { fileKey: job.fileKey, ...(job.session ? { session: job.session } : {}) };
+    if (!jobKeys(job).includes(fileKey) && !this.ownsRun(owner, fileKey, runSession)) return;
     if (job.state === "running" || job.state === "stalled" || job.state === "queued") return;
     ws.send(JSON.stringify({ type: "relay-settled", jobId }));
   }
@@ -1074,7 +1097,7 @@ export class Bridge {
     const serving = this.connections.get(fileKey);
     if (!gone || !serving || !this.ownsRun(gone, fileKey, serving.session)) return;
     // A run the relay re-keyed: its cancel retries go to its new key.
-    gone.fileKey = fileKey;
+    this.follow(id, gone, fileKey);
     // Already ended at its cap: only its cancel is left, sent again on a socket that has not
     // carried one (the run may have been unreachable when it went out).
     if (gone.capped) {
@@ -1216,7 +1239,7 @@ export class Bridge {
     // Only the socket serving the file speaks for it: a late hello from one it replaced must
     // never take a job back (that socket's close would then lose it).
     if (this.connections.get(fileKey)?.ws !== ws) return;
-    if (running.length === 0) this.endRelaunchedJobs(fileKey, session);
+    if (running.length === 0) this.markRelaunched(fileKey, session);
     for (const item of running) {
       const id = (item as { requestId?: unknown } | null)?.requestId;
       if (typeof id !== "string") continue;
@@ -1229,14 +1252,15 @@ export class Bridge {
       const live = this.pending.get(id);
       if (live) {
         if (!this.ownsRun(live, fileKey, session)) continue;
+        // Still pending on the file's previous socket: it moves here first, so a cancel past
+        // its cap reaches the run where it is. The hello's word on its place in line replaces
+        // what the old socket last said, and its ceiling follows.
+        live.ws = ws;
+        this.follow(id, live, fileKey);
         if (live.capAt !== undefined && live.capAt <= this.jobs.time()) {
           this.endLivePastCap(id, live, queuePosition, false);
           continue;
         }
-        // Still pending on the file's previous socket: the hello's word on its place in line
-        // replaces what the old socket last said, and its ceiling follows.
-        live.ws = ws;
-        live.fileKey = fileKey;
         if (live.rescheduleCeiling && queuePosition !== undefined) {
           this.jobs.progress(id, { queuePosition });
           this.restartCeiling(id, live);
@@ -1266,6 +1290,9 @@ export class Bridge {
   ): void {
     const kept = this.lostPending.get(id);
     if (!kept) return;
+    // A run the relay re-keyed reports from its new key: the job is reached there from now on,
+    // its cancel past the cap included.
+    this.follow(id, kept.pending, fileKey);
     const job = this.jobs.get(id);
     if (job && pastCap(job, this.jobs.time())) {
       // Past the 60-minute cap: it ends failed, and since the plugin says it still has the job,
@@ -1280,8 +1307,6 @@ export class Bridge {
     clearTimeout(kept.timer);
     this.lostPending.delete(id);
     kept.pending.ws = ws;
-    // A run the relay re-keyed reports from its new key: the job is reached there from now on.
-    kept.pending.fileKey = fileKey;
     this.pending.set(id, kept.pending);
     this.restartCeiling(id, kept.pending);
   }
@@ -1323,9 +1348,10 @@ export class Bridge {
   }
 
   /**
-   * A new run of the file's plugin (`session`) replaced an older one: that run's tracked jobs
-   * can never answer, so they end `lost` with RELAUNCHED_REASON, out of reach of a re-attach.
-   * Both those still pending on its socket (its close not seen yet) and those already lost.
+   * A new run of the file's plugin (`session`) replaced an older one whose socket is still
+   * closing: that run's tracked jobs end `lost` now, as its close would make them, so its hello
+   * from wherever it reconnects can take them back. A relaunch and a copy of the file in another
+   * window can't be told apart here, so nothing is ended for good.
    */
   private endPriorRun(fileKey: string, session: string): void {
     for (const [id, p] of [...this.pending]) {
@@ -1334,37 +1360,25 @@ export class Bridge {
       clearTimeout(p.timeout);
       clearTimeout(p.ceiling);
       this.pending.delete(id);
-      this.cancelsSent.delete(id);
-      this.jobs.fail(id, "lost", RELAUNCHED_REASON);
-      // A caller still waiting hears the same; the job is already settled, so this keeps it.
-      p.reject(new Error(RELAUNCHED_REASON), "failed");
+      p.reject(new Error(RELAUNCHED_REASON), "lost");
+      this.keepLost(id, p);
     }
-    this.endRelaunchedJobs(fileKey, session);
+    this.markRelaunched(fileKey, session);
   }
 
   /**
-   * A hello with nothing running, from a new run of the file's plugin (a relaunch): the jobs
-   * lost with the previous run can never answer, so they end now rather than after five
-   * minutes. A hello from the same run keeps them: their answers may follow it, flushed from
-   * the panel's buffer. Without a session on either side, nothing is ended.
+   * Another run of the file's plugin (a hello with nothing running, or one that replaced the
+   * old run's socket) took the key: the jobs lost with the earlier run say so, and stay that
+   * run's to take back (it may be a copy in another window) until their recovery window closes.
    */
-  private endRelaunchedJobs(fileKey: string, session: string | undefined): void {
+  private markRelaunched(fileKey: string, session: string | undefined): void {
     if (session === undefined) return;
-    for (const [id, kept] of [...this.lostPending]) {
+    for (const [id, kept] of this.lostPending) {
       const was = kept.pending;
       if (was.fileKey !== fileKey || was.session === undefined || was.session === session) {
         continue;
       }
-      this.dropLost(id);
-      this.cancelsSent.delete(id);
       this.jobs.endLost(id, RELAUNCHED_REASON);
-    }
-    // The old run's expired jobs can no longer report in: their cap checks go too.
-    for (const [id, gone] of [...this.expiredLost]) {
-      if (gone.fileKey !== fileKey || gone.session === undefined || gone.session === session) {
-        continue;
-      }
-      this.forgetExpired(id);
     }
   }
 
@@ -1544,11 +1558,10 @@ export class Bridge {
   private fileJobs(fileKey: string): FileJobsStatus {
     let running: FileJobsStatus["running"];
     let queued = 0;
-    for (const summary of this.jobs.list(fileKey)) {
-      if (summary.state === "queued") queued += 1;
-      else if (!running && (summary.state === "running" || summary.state === "stalled")) {
-        const job = this.jobs.get(summary.jobId);
-        if (!job) continue;
+    // The row of the connection the job's run is on now: a re-keyed run took it to its new key.
+    for (const job of this.jobs.routedTo(fileKey)) {
+      if (job.state === "queued") queued += 1;
+      else if (!running && (job.state === "running" || job.state === "stalled")) {
         running = {
           jobId: job.jobId,
           tool: job.tool,
@@ -2180,7 +2193,13 @@ ${notice}`);
                 ? absoluteCapReason(startedAt, job?.ranFrom, this.jobs.time())
                 : ceilingReason(job?.ranFrom ?? startedAt, lastProgressAt, this.jobs.time())
           );
-          this.keepCeilingCancel(requestId, entry.fileKey, entry.session, entryPending.type);
+          // Where the job's run is now: a re-keyed run took the call to its new key.
+          this.keepCeilingCancel(
+            requestId,
+            entryPending.fileKey,
+            entryPending.session,
+            entryPending.type
+          );
           // Never reached the wait limit (cannot happen with these constants): still answer.
           if (!answered) reject(new Error(timeoutMessage(requestType, requestId)));
         };

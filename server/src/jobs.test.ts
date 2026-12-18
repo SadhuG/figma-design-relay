@@ -432,7 +432,6 @@ describe("JobStore", () => {
     for (let i = 0; i < 4; i++) store.create(input({ jobId: `r${i}` }));
     store.create(input({ jobId: "still" }));
     for (let i = 0; i < 4; i++) store.settle(`r${i}`, { type: "x", requestId: "r", data: i });
-    expect(store.list("file-a")).toHaveLength(5);
     store.sweep();
     expect(store.list("file-a")).toHaveLength(3);
     expect(store.get("still")?.state).toBe("running");
@@ -451,6 +450,22 @@ describe("JobStore", () => {
     store.sweep();
     expect(store.get("edit")?.state).toBe("done");
     expect(store.findByKey("file-a", "k")?.jobId).toBe("edit");
+  });
+
+  // A job that only started can't push out a finished keyed edit: trimming waits until it
+  // finishes, and then the unkeyed ones go first.
+  test("starting a job never evicts a finished keyed one", () => {
+    const store = new JobStore({ now: clock().now, perFileLimit: 2 });
+    for (const id of ["k1", "k2"]) {
+      store.create(input({ jobId: id, requestKey: id }));
+      store.settle(id, { type: "x", requestId: "r", data: 1 });
+    }
+    store.create(input({ jobId: "plain" }));
+    expect(store.get("k1")).toBeDefined();
+    store.settle("plain", { type: "x", requestId: "r", data: 1 });
+    expect(store.get("k1")).toBeDefined();
+    expect(store.get("k2")).toBeDefined();
+    expect(store.get("plain")).toBeUndefined();
   });
 
   test("eviction takes jobs without a requestKey before keyed ones", () => {
