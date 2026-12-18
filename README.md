@@ -434,7 +434,7 @@ The Figma plugin is the user interface for Figma Design Relay. You run this insi
 The MCP server is the core of Figma Design Relay. It maintains a registry of WebSocket connections keyed by `fileKey`, so multiple Figma files can be connected simultaneously. The server is responsible for:
 
 - Handling WebSocket connections from one or more Figma plugin instances
-- Routing tool calls by `fileKey`: to the connected plugin that holds that key; a call with no key goes to the only connected file; a read with a stale key or a file name may go to the likely file or the one whose name matches, with a notice (a same-name copy can hold a key: see the copy limit in [the agent guide](docs/guides/agent-guide.md))
+- Routing tool calls by `fileKey`: to the connected plugin that holds that key; a call with no key goes to the only connected file; a read with a stale key or a file name may go to the likely file or the one whose name matches, with a notice (a same-name copy can hold a key: see the copy limit in [the agent guide](https://github.com/SadhuG/figma-design-relay/blob/main/docs/guides/agent-guide.md))
 - Forwarding responses back to the AI client
 - Handling leader election (as we can have only one WS connection to an MCP server at a time)
 
