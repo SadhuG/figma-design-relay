@@ -831,3 +831,37 @@ describe("FigJam creators", () => {
     expect(sent).toEqual([]);
   });
 });
+
+// A keyed retry of an import whose source file is gone (often a temporary file) is answered from
+// the stored job with that requestKey; the source is read only for an import that will run.
+describe("import_html_layers keyed retry without its source file", () => {
+  test("is answered from the stored job, and nothing is imported", async () => {
+    nextData = { state: "done", tool: "import_html_layers", jobId: "j1", data: { ok: true } };
+    const result = await call("import_html_layers", {
+      source: "gone-layers.json",
+      fileKey: "f",
+      requestKey: "k",
+    });
+    expect(result.isError).toBeFalsy();
+    expect(JSON.stringify(result)).toContain("stored record of job j1");
+    expect(sent.map((s) => s.type)).toEqual(["get_job"]);
+  });
+
+  test("without a stored import job, the missing source is the error", async () => {
+    nextData = { state: "none", requestKey: "k" };
+    const keyed = await call("import_html_layers", {
+      source: "gone-layers.json",
+      fileKey: "f",
+      requestKey: "k",
+    });
+    expect(keyed.isError).toBe(true);
+    nextData = { state: "done", tool: "run_script", jobId: "j9" };
+    const other = await call("import_html_layers", {
+      source: "gone-layers.json",
+      fileKey: "f",
+      requestKey: "k",
+    });
+    expect(other.isError).toBe(true);
+    expect(sent.some((s) => s.type === "import_html_layers")).toBe(false);
+  });
+});

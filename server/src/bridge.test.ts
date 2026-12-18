@@ -26,7 +26,6 @@ import {
   ABSOLUTE_CEILING_MS,
   HARD_CEILING_MS,
   JobStore,
-  RECENT_RESULT_MS,
   RETENTION_MS,
   STALL_MS,
   WAIT_LIMIT_MS,
@@ -5061,8 +5060,7 @@ describe("lost and re-attached jobs", () => {
   // A lost job the plugin may still answer is not finished business: the per-file limit keeps
   // it, so a keyed retry finds it instead of running the edit again.
   test("the per-file limit never evicts a lost job that can still be recovered", async () => {
-    let t = Date.now();
-    const bridge = new Bridge(undefined, new JobStore({ perFileLimit: 1, now: () => t }));
+    const bridge = new Bridge(undefined, new JobStore({ perFileLimit: 1, maxRecords: 1 }));
     const job = (jobId: string) =>
       bridge.jobs.create({
         jobId,
@@ -5078,7 +5076,6 @@ describe("lost and re-attached jobs", () => {
       (bridge as any).lostPending.set("j1", { pending: {}, timer: undefined });
       job("j2");
       bridge.jobs.settle("j2", { type: "run_script", requestId: "j2", data: 1 });
-      t += RECENT_RESULT_MS + 1;
       bridge.jobs.sweep();
       expect(bridge.jobs.get("j1")?.state).toBe("lost");
       // No longer recoverable: the next trim may take it.
@@ -5537,6 +5534,76 @@ describe("lost and re-attached jobs", () => {
       "target-w1"
     );
     expect(retry.data).toEqual({ ok: true, duplicate: true });
+    await settled();
+    expect(frames.some((f) => f.type === "run_script")).toBe(false);
+  });
+
+  // One request that answers only from the record: no stored job means nothing is sent, and a
+  // moved job's answer is labelled with the key its run is on now.
+  test("a storedOnly call answers from the record, where the run is, or sends nothing", async () => {
+    const stored = { exact: true, storedOnly: true };
+    const local = { kind: "local" as const };
+    const bridge = leader.getBridge();
+    const miss = await bridge.sendWithParams(
+      "run_script",
+      undefined,
+      { code: "1", requestKey: "nope" },
+      "target",
+      undefined,
+      local,
+      stored
+    );
+    expect(miss.code).toBe("no-stored-job");
+    const { id, moved, frames } = await rekeyedRun({ code: "1", requestKey: "k" });
+    moved.send(JSON.stringify({ type: "run_script", requestId: id, data: { ok: true } }));
+    await until(() => bridge.jobs.get(id)!.state === "done");
+    const sent = frames.length;
+    const hit = await bridge.sendWithParams(
+      "run_script",
+      undefined,
+      { code: "1", requestKey: "k" },
+      "target",
+      undefined,
+      local,
+      stored
+    );
+    expect(hit.fileKey).toBe("target-w1");
+    expect(hit.data).toEqual({ ok: true, duplicate: true });
+    await settled();
+    expect(frames.length).toBe(sent);
+  });
+
+  // A dropped result's job still answers a keyed retry: it ran, so nothing is sent again.
+  test("a keyed retry of a job whose result was dropped is told so, and nothing is sent", async () => {
+    const target = await connectWith("fileKey=target&session=s1&durable=1");
+    const bridge = leader.getBridge();
+    const received = frameOf(target);
+    const call = bridge.sendWithParams(
+      "run_script",
+      undefined,
+      { code: "1", requestKey: "k" },
+      "target"
+    );
+    const { requestId: id } = await received;
+    target.send(JSON.stringify({ type: "run_script", requestId: id, data: { ok: true } }));
+    await call;
+    (bridge.jobs as any).dropResult((bridge.jobs as any).jobs.get(id));
+    const frames: Array<{ type?: string }> = [];
+    target.on("message", (d) => frames.push(JSON.parse(d.toString())));
+    const retry = await bridge.sendWithParams(
+      "run_script",
+      undefined,
+      { code: "1", requestKey: "k" },
+      "target"
+    );
+    expect(retry.data).toMatchObject({
+      state: "done",
+      jobId: id,
+      resultDropped: true,
+      duplicate: true,
+    });
+    const got = await bridge.handleLocal("get_job", { jobId: id });
+    expect((got.data as { message?: string }).message).toContain("no longer kept");
     await settled();
     expect(frames.some((f) => f.type === "run_script")).toBe(false);
   });

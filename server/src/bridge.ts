@@ -8,6 +8,7 @@ import {
   isBlankFileKey,
   isReservedRelayKey,
   isWindowKey,
+  NO_STORED_JOB_CODE,
   publicToolName,
   RUN_SCRIPT_FONTS,
   withFile,
@@ -27,6 +28,7 @@ import {
   jobPreview,
   jobKeys,
   routeKey,
+  RESULT_DROPPED_MESSAGE,
 } from "./jobs.js";
 import type { FileJobsStatus, JobRecord } from "./jobs.js";
 import type {
@@ -457,6 +459,19 @@ function markDuplicate(data: unknown): Record<string, unknown> {
 /** The answer a repeated requestKey gets: the first job's current answer, marked duplicate. */
 function duplicateAnswer(tool: string, job: JobRecord, now: number): BridgeResponse {
   const requestId = job.jobId;
+  if (job.state === "done" && job.resultDropped) {
+    return {
+      type: tool,
+      requestId,
+      data: {
+        state: "done",
+        jobId: job.jobId,
+        resultDropped: true,
+        message: `${RESULT_DROPPED_MESSAGE} Nothing was sent to Figma: requestKey "${job.requestKey}" matched job ${job.jobId}.`,
+        duplicate: true,
+      },
+    };
+  }
   if (job.state === "done") {
     return { type: tool, requestId, data: markDuplicate(job.response?.data) };
   }
@@ -1720,7 +1735,9 @@ export class Bridge {
     if (!record) {
       return { type: tool, requestId, data: { state: "lost", reason: LOST_REASON } };
     }
-    const { response, paramsHash: _paramsHash, movedTo: _movedTo, ...view } = record;
+    const { response, paramsHash: _paramsHash, movedTo: _movedTo, delivered: _d, ...view } = record;
+    // Its caller now has the result.
+    if (response) this.jobs.markDelivered(jobId);
     const running =
       record.state === "running" || record.state === "stalled" || record.state === "queued"
         ? {
@@ -1741,6 +1758,7 @@ export class Bridge {
         // A failed or cancelled job's full change record; a success carries it in data.changes.
         ...(response?.changes === undefined ? {} : { changes: response.changes }),
         ...(response && response.error === undefined ? { data: response.data } : {}),
+        ...(record.resultDropped ? { message: RESULT_DROPPED_MESSAGE } : {}),
       },
       ...(keyNotice ? { notice: keyNotice } : {}),
     };
@@ -1914,13 +1932,22 @@ export class Bridge {
       if (requestKey !== undefined && exactKey && options.session === undefined) {
         const known = this.keyedAnswer(jobTool, exactKey, requestKey, paramsHash);
         if (known) {
-          this.activity.start(logged, origin, {
-            fileKey: exactKey,
-            fileName: known.job.fileName,
-          })(known.answer.error);
-          resolveCall({ ...known.answer, fileKey: exactKey, fileName: known.job.fileName });
+          // Labelled with where the job's run is now: a re-keyed run took it to its new key.
+          const where = { fileKey: routeKey(known.job), fileName: known.job.fileName };
+          this.activity.start(logged, origin, where)(known.answer.error);
+          resolveCall({ ...known.answer, ...where });
           return;
         }
+      }
+      // Asked for the stored answer only: with none, nothing is sent.
+      if (options.storedOnly) {
+        resolveCall({
+          type: requestType,
+          requestId: "",
+          code: NO_STORED_JOB_CODE,
+          error: `No stored ${jobTool} job has requestKey "${requestKey ?? ""}" in file ${exactKey ?? "(none)"}; nothing was sent.`,
+        });
+        return;
       }
 
       let entry: ConnectionEntry;
@@ -2095,6 +2122,7 @@ ${notice}`);
         }
         if (answered) return;
         answered = true;
+        if (tracked) this.jobs.markDelivered(requestId);
         resolveLogged(resp, bridgeNotice);
       };
       const reject = (err: Error, state?: "failed" | "lost"): void => {
@@ -2287,6 +2315,7 @@ ${notice}`);
         },
       };
     }
+    if (job.state === "done" && job.response) this.jobs.markDelivered(job.jobId);
     return { job, answer: duplicateAnswer(requestType, job, this.jobs.time()) };
   }
 

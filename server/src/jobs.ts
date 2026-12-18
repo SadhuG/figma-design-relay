@@ -45,6 +45,10 @@ export interface JobRecord {
   note?: string;
   /** The plugin session (one run of the plugin) the call was sent to. */
   session?: string;
+  /** Its caller has its result: the answer reached a waiting caller, or get_job showed it. */
+  delivered?: boolean;
+  /** Its result was dropped to keep memory bounded; the record stays for retries and get_job. */
+  resultDropped?: boolean;
   /**
    * Keys the job's run moved to since (the relay told it to re-key: a copy of the file took
    * its key while it was away), oldest first. The job is found under any of its keys, and is
@@ -92,10 +96,19 @@ export const STALL_MS = 120_000;
 export const RETENTION_MS = 1_800_000;
 export const PER_FILE_LIMIT = 100;
 /**
- * How long a job that just finished keeps its result whatever the per-file limit: a caller
- * holding its jobId (from a `running` answer) reads it with get_job meanwhile.
+ * Results beyond PER_FILE_LIMIT a file keeps whole while their callers haven't received them
+ * (a call answered `running`, read later with get_job). Past both, the oldest results are
+ * dropped and their jobs keep only a small record.
  */
-export const RECENT_RESULT_MS = 10 * 60_000;
+export const UNDELIVERED_OVERFLOW = 20;
+/**
+ * Finished job records a file keeps at most, results dropped or not: enough that a keyed retry
+ * within the retention window still finds its job, small enough to bound memory.
+ */
+export const MAX_RECORDS_PER_FILE = 1000;
+/** get_job's and a duplicate's words for a job whose result the relay no longer keeps. */
+export const RESULT_DROPPED_MESSAGE =
+  "This job finished, but its result is no longer kept: the file had more finished jobs than the relay keeps results for. Inspect the file (get_node, get_screenshot) for its outcome; do not re-run it to see the result.";
 
 const PREVIEW_LENGTH = 120;
 
@@ -171,17 +184,29 @@ export class JobStore {
   private readonly now: () => number;
   private readonly retentionMs: number;
   private readonly perFileLimit: number;
+  private readonly overflow: number;
+  private readonly maxRecords: number;
 
   constructor(
     opts: {
       now?: () => number;
       retentionMs?: number;
       perFileLimit?: number;
+      overflow?: number;
+      maxRecords?: number;
     } = {}
   ) {
     this.now = opts.now ?? Date.now;
     this.retentionMs = opts.retentionMs ?? RETENTION_MS;
     this.perFileLimit = opts.perFileLimit ?? PER_FILE_LIMIT;
+    this.overflow = opts.overflow ?? UNDELIVERED_OVERFLOW;
+    this.maxRecords = opts.maxRecords ?? MAX_RECORDS_PER_FILE;
+  }
+
+  /** The job's caller has its result (see JobRecord.delivered). */
+  markDelivered(jobId: string): void {
+    const record = this.jobs.get(jobId);
+    if (record && FINISHED.has(record.state)) record.delivered = true;
   }
 
   /** The store's clock: the relay times its jobs' deadlines by it too. */
@@ -344,7 +369,7 @@ export class JobStore {
     record.response = resp;
     record.finishedAt = this.now();
     this.wake(record);
-    this.enforceLimit(record.fileKey);
+    this.enforceLimit(routeKey(record));
   }
 
   /**
@@ -404,7 +429,7 @@ export class JobStore {
     record.finishedAt = this.now();
     this.wake(record);
     // A lost job may still be recovered: the sweep trims it once it no longer can be.
-    if (state !== "lost") this.enforceLimit(record.fileKey);
+    if (state !== "lost") this.enforceLimit(routeKey(record));
   }
 
   /**
@@ -431,7 +456,7 @@ export class JobStore {
     record.reason = reason;
     record.finishedAt = this.now();
     this.wake(record);
-    this.enforceLimit(record.fileKey);
+    this.enforceLimit(routeKey(record));
   }
 
   /**
@@ -469,7 +494,7 @@ export class JobStore {
   sweep(): void {
     const t = this.now();
     const files = new Set<string>();
-    for (const record of this.jobs.values()) files.add(record.fileKey);
+    for (const record of this.jobs.values()) files.add(routeKey(record));
     for (const fileKey of files) this.enforceLimit(fileKey);
     for (const record of this.jobs.values()) {
       if (record.state === "expired" || !FINISHED.has(record.state)) continue;
@@ -499,34 +524,46 @@ export class JobStore {
   keepLost?: (jobId: string) => boolean;
 
   /**
-   * Keeps a file's finished, evictable jobs within the limit, dropping those without a
-   * requestKey first (oldest first), then the oldest keyed ones, which may be a retry's only
-   * record. Running and recoverable jobs are never evicted and don't count, so they never crowd
-   * out a finished keyed edit; a file busy with many may exceed the limit. Nor do jobs that
-   * finished within RECENT_RESULT_MS, so a result is never gone the moment it arrives. It runs
-   * when a job finishes and in the sweep, never when one starts.
+   * Bounds what a file keeps, counting each job on the key its run is on now. Results: at most
+   * PER_FILE_LIMIT whole, plus up to `overflow` more its callers haven't received yet; past that
+   * the oldest are dropped (delivered ones first), each job keeping a small record, so a keyed
+   * retry still finds it rather than running it again. Records: at most `maxRecords`, the
+   * oldest without a requestKey going first. Running and recoverable jobs are never touched
+   * and don't count. It runs when a job finishes and in the sweep, never when one starts.
    */
   private enforceLimit(fileKey: string): void {
-    const t = this.now();
-    const unkeyed: string[] = [];
-    const keyed: string[] = [];
+    const finished: JobRecord[] = [];
     // Map iterates in insertion order, so the oldest come first.
     for (const record of this.jobs.values()) {
-      if (record.fileKey !== fileKey) continue;
+      if (routeKey(record) !== fileKey) continue;
       const recoverable = record.state === "lost" && this.keepLost?.(record.jobId) === true;
-      // Just finished: its caller may not have read it yet (neither counted nor evicted).
-      const recent = t - (record.finishedAt ?? record.createdAt) < RECENT_RESULT_MS;
-      if (FINISHED.has(record.state) && !recoverable && !recent) {
-        (record.requestKey === undefined ? unkeyed : keyed).push(record.jobId);
-      }
+      if (FINISHED.has(record.state) && !recoverable) finished.push(record);
     }
-    // Only finished jobs count: running ones would otherwise crowd out the one record of a
-    // keyed edit that just finished, and a retry would run it again.
-    const excess = unkeyed.length + keyed.length - this.perFileLimit;
-    for (const id of [...unkeyed, ...keyed].slice(0, Math.max(0, excess))) {
-      this.jobs.delete(id);
-      this.waiters.delete(id);
+    const whole = finished.filter((record) => record.response !== undefined);
+    const delivered = whole.filter((record) => record.delivered);
+    const waiting = whole.filter((record) => !record.delivered);
+    const allowed = this.perFileLimit + Math.min(waiting.length, this.overflow);
+    const drop = whole.length - allowed;
+    for (const record of [...delivered, ...waiting].slice(0, Math.max(0, drop))) {
+      this.dropResult(record);
     }
+    const extra = finished.length - this.maxRecords;
+    if (extra <= 0) return;
+    const unkeyed = finished.filter((record) => record.requestKey === undefined);
+    const keyed = finished.filter((record) => record.requestKey !== undefined);
+    for (const record of [...unkeyed, ...keyed].slice(0, extra)) {
+      this.jobs.delete(record.jobId);
+      this.waiters.delete(record.jobId);
+    }
+  }
+
+  /** Keep the job's record, its error's first words as the reason, but not its result. */
+  private dropResult(record: JobRecord): void {
+    const error = record.response?.error;
+    if (error !== undefined && record.reason === undefined) record.reason = error.slice(0, 500);
+    delete record.response;
+    delete record.progress;
+    record.resultDropped = true;
   }
 
   /** A copy whose state reads `stalled` for a running job with no recent progress. */

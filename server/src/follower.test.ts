@@ -47,6 +47,21 @@ test("a reserved relay- or window key is sent exact, other keys as given", async
   expect(seen.at(-1)!.exactForKey).toBeUndefined();
 });
 
+// A stored-answer-only call says so beside its params, so the leader never sends it on.
+test("storedOnly travels beside the params", async () => {
+  const { follower, seen } = fakeLeader(() => ({ data: "ok" }));
+  await follower.sendWithParams(
+    "search_design_system",
+    undefined,
+    { query: "b", requestKey: "k" },
+    "k-sys",
+    undefined,
+    { exact: true, storedOnly: true }
+  );
+  expect(seen.at(-1)).toMatchObject({ exact: true, storedOnly: true });
+  expect(seen.at(-1)!.params).toEqual({ query: "b", requestKey: "k" });
+});
+
 // The plugin's code rides on the leader's reply, so the follower can tell a dispatcher refusal
 // from a tool error; an older leader sends none, and only a type an older plugin lacks counts.
 test("a coded dispatcher refusal through the leader gets the relaunch advice", async () => {

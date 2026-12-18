@@ -4,7 +4,6 @@ import {
   JOB_TRACKED_TOOLS,
   JobStore,
   PER_FILE_LIMIT,
-  RECENT_RESULT_MS,
   RETENTION_MS,
   STALL_MS,
   WAIT_LIMIT_MS,
@@ -395,121 +394,114 @@ describe("JobStore", () => {
     expect(store.get("j1")!.state).not.toBe("expired");
   });
 
-  /** Past the window a just-finished result is kept for, so the limit may take it. */
-  const pastRecent = RECENT_RESULT_MS + 1;
+  const done = (store: JobStore, id: string, extra: Record<string, unknown> = {}) => {
+    store.create(input({ jobId: id, ...extra }));
+    store.settle(id, { type: "x", requestId: id, data: { big: id } });
+  };
 
-  test("keeps only the last 100 per file", () => {
-    const c = clock();
-    const store = new JobStore({ now: c.now });
+  // Results are what take memory: past the limit the oldest delivered ones are dropped, and
+  // their jobs keep a small record, so get_job and a keyed retry still find them.
+  test("keeps the results of the last 100 per file; older jobs keep a record", () => {
+    const store = new JobStore({ now: clock().now });
     for (let i = 0; i < 105; i++) {
-      store.create(input({ jobId: `a${i}` }));
-      store.settle(`a${i}`, { type: "x", requestId: "r", data: i });
-      c.advance(1);
+      done(store, `a${i}`);
+      store.markDelivered(`a${i}`);
     }
-    store.create(input({ jobId: "other", fileKey: "file-b" }));
-    c.advance(pastRecent);
+    done(store, "other", { fileKey: "file-b" });
     store.sweep();
-    expect(store.list("file-a")).toHaveLength(PER_FILE_LIMIT);
-    expect(store.get("a0")).toBeUndefined();
-    expect(store.get("a4")).toBeUndefined();
-    expect(store.get("a5")).toBeDefined();
-    expect(store.get("other")).toBeDefined();
+    expect(store.list("file-a")).toHaveLength(105);
+    for (const id of ["a0", "a4"]) {
+      expect(store.get(id)?.state).toBe("done");
+      expect(store.get(id)?.response).toBeUndefined();
+      expect(store.get(id)?.resultDropped).toBe(true);
+    }
+    expect(store.get("a5")?.response?.data).toEqual({ big: "a5" });
+    expect(store.get("other")?.response).toBeDefined();
+    expect(PER_FILE_LIMIT).toBe(100);
   });
 
-  test("a running job is never evicted by the per-file limit", () => {
-    const c = clock();
-    const store = new JobStore({ now: c.now, perFileLimit: 3 });
-    store.create(input({ jobId: "slow" }));
-    for (let i = 0; i < 6; i++) {
-      store.create(input({ jobId: `q${i}` }));
-      store.settle(`q${i}`, { type: "x", requestId: "r", data: i });
+  // A result nobody has received yet (a call answered `running`, not yet read) is kept past the
+  // limit, within a bounded overflow, so it is not gone the moment it arrives.
+  test("undelivered results get a bounded overflow before theirs are dropped too", () => {
+    const store = new JobStore({ now: clock().now, perFileLimit: 2, overflow: 1 });
+    for (const id of ["d1", "d2"]) {
+      done(store, id, { requestKey: id });
+      store.markDelivered(id);
     }
-    c.advance(pastRecent);
+    done(store, "w1");
+    // Two delivered and one waiting fit: the limit plus its overflow.
+    expect(store.get("d1")?.response).toBeDefined();
+    expect(store.get("w1")?.response).toBeDefined();
+    done(store, "w2");
+    // The oldest delivered result goes first; both waiting ones stay.
+    expect(store.get("d1")?.resultDropped).toBe(true);
+    expect(store.get("w1")?.response).toBeDefined();
+    expect(store.get("w2")?.response).toBeDefined();
+    done(store, "w3");
+    done(store, "w4");
+    // Past the overflow, waiting results go too, oldest first.
+    expect(store.get("w1")?.resultDropped).toBe(true);
+    expect(store.get("w4")?.response).toBeDefined();
+    // A keyed job whose result was dropped is still found by its key.
+    expect(store.findByKey("file-a", "d1")?.jobId).toBe("d1");
+  });
+
+  test("records past the per-file maximum are removed, those without a requestKey first", () => {
+    const store = new JobStore({ now: clock().now, perFileLimit: 1, maxRecords: 3 });
+    done(store, "keyed-old", { requestKey: "k1" });
+    done(store, "plain-1");
+    done(store, "plain-2");
+    done(store, "plain-3");
+    expect(store.get("keyed-old")).toBeDefined();
+    expect(store.get("plain-1")).toBeUndefined();
+    done(store, "plain-4");
+    expect(store.get("keyed-old")).toBeDefined();
+    expect(store.get("plain-2")).toBeUndefined();
+  });
+
+  test("a running job is never trimmed, and doesn't count", () => {
+    const store = new JobStore({ now: clock().now, perFileLimit: 1, maxRecords: 3 });
+    store.create(input({ jobId: "slow" }));
+    for (let i = 0; i < 6; i++) done(store, `q${i}`);
     store.sweep();
-    expect(store.get("slow")?.state).toBe("stalled"); // still running, quiet for 10 minutes
-    // The limit counts finished jobs only: the running one comes on top.
+    expect(store.get("slow")?.state).toBe("running");
     expect(store.list("file-a")).toHaveLength(4);
     // All unfinished: the file may exceed the limit.
-    const all = new JobStore({ now: clock().now, perFileLimit: 2 });
+    const all = new JobStore({ now: clock().now, maxRecords: 2 });
     for (let i = 0; i < 4; i++) all.create(input({ jobId: `r${i}` }));
     expect(all.list("file-a")).toHaveLength(4);
   });
 
-  // Jobs created while others ran settle later: the sweep trims the file back to the limit.
-  test("the sweep enforces the per-file limit on jobs that finished after their file filled", () => {
-    const c = clock();
-    const store = new JobStore({ now: c.now, perFileLimit: 2 });
+  // Jobs created while others ran settle later: trimming happens as they finish.
+  test("jobs that finish after their file filled are trimmed as they finish", () => {
+    const store = new JobStore({ now: clock().now, perFileLimit: 1, maxRecords: 2 });
     for (let i = 0; i < 4; i++) store.create(input({ jobId: `r${i}` }));
     store.create(input({ jobId: "still" }));
     for (let i = 0; i < 4; i++) store.settle(`r${i}`, { type: "x", requestId: "r", data: i });
-    c.advance(pastRecent);
-    store.sweep();
     expect(store.list("file-a")).toHaveLength(3);
-    expect(store.get("still")?.state).toBe("stalled"); // still running, quiet for 10 minutes
+    expect(store.get("still")?.state).toBe("running");
     expect(store.get("r3")).toBeDefined();
     expect(store.get("r0")).toBeUndefined();
   });
 
-  // Running jobs never use up the quota: a keyed edit that settles beside them keeps its record,
-  // so a retry with its key finds it instead of running the edit again.
-  test("a keyed job that finishes among running jobs survives the sweep", () => {
-    const c = clock();
-    const store = new JobStore({ now: c.now, perFileLimit: 3 });
-    for (let i = 0; i < 3; i++) store.create(input({ jobId: `busy${i}` }));
-    store.create(input({ jobId: "edit", requestKey: "k" }));
-    store.settle("edit", { type: "x", requestId: "r", data: 1 });
-    store.create(input({ jobId: "next" }));
-    c.advance(pastRecent);
-    store.sweep();
-    expect(store.get("edit")?.state).toBe("done");
-    expect(store.findByKey("file-a", "k")?.jobId).toBe("edit");
-  });
-
-  // A job that only started can't push out a finished keyed edit, and one that just finished
-  // keeps its result for get_job a while, even in a full file; then the unkeyed go first.
-  test("a just-finished job keeps its result a while, and never pushes out a keyed one", () => {
-    const c = clock();
-    const store = new JobStore({ now: c.now, perFileLimit: 2 });
-    for (const id of ["k1", "k2"]) {
-      store.create(input({ jobId: id, requestKey: id }));
-      store.settle(id, { type: "x", requestId: "r", data: 1 });
-    }
-    c.advance(pastRecent);
+  // A job that only started can't push anything out: trimming runs when jobs finish.
+  test("starting a job never trims a file", () => {
+    const store = new JobStore({ now: clock().now, perFileLimit: 0, overflow: 0, maxRecords: 1 });
+    done(store, "k1", { requestKey: "k1" });
     store.create(input({ jobId: "plain" }));
     expect(store.get("k1")).toBeDefined();
-    store.settle("plain", { type: "x", requestId: "r", data: 1 });
-    store.sweep();
-    expect(store.get("plain")?.state).toBe("done");
-    expect(store.get("k1")).toBeDefined();
-    expect(store.get("k2")).toBeDefined();
-    c.advance(pastRecent);
-    store.sweep();
-    expect(store.get("plain")).toBeUndefined();
-    expect(store.get("k1")).toBeDefined();
-    expect(store.get("k2")).toBeDefined();
   });
 
-  test("eviction takes jobs without a requestKey before keyed ones", () => {
-    const c = clock();
-    const store = new JobStore({ now: c.now, perFileLimit: 3 });
-    const done = (id: string, requestKey?: string) => {
-      store.create(input({ jobId: id, ...(requestKey ? { requestKey } : {}) }));
-      store.settle(id, { type: "x", requestId: "r", data: 1 });
-      c.advance(1);
-    };
-    done("keyed-old", "k1");
-    done("plain-1");
-    done("plain-2");
-    done("plain-3");
-    c.advance(pastRecent);
-    store.sweep();
-    expect(store.get("keyed-old")).toBeDefined();
-    expect(store.get("plain-1")).toBeUndefined();
-    done("plain-4");
-    c.advance(pastRecent);
-    store.sweep();
-    expect(store.get("keyed-old")).toBeDefined();
-    expect(store.get("plain-2")).toBeUndefined();
+  // A job counts on the key its run is on now: a copy filling the old key can't push out a
+  // moved job, the only one on its new key.
+  test("a moved job counts on its run's new key", () => {
+    const store = new JobStore({ now: clock().now, perFileLimit: 0, overflow: 0, maxRecords: 1 });
+    done(store, "moved", { requestKey: "k" });
+    store.follow("moved", "file-a-w1");
+    done(store, "c1");
+    done(store, "c2", { requestKey: "c2" });
+    expect(store.get("moved")).toBeDefined();
+    expect(store.findByKey("file-a-w1", "k")?.jobId).toBe("moved");
   });
 
   test("findByKey matches file and key only", () => {

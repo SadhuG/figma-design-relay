@@ -367,6 +367,7 @@ export class Leader {
             ...(rpcSession(rpcReq.session) === undefined
               ? {}
               : { session: rpcSession(rpcReq.session) }),
+            ...(rpcReq.storedOnly === true ? { storedOnly: true } : {}),
           }
         );
 

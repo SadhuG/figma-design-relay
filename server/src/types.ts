@@ -210,7 +210,16 @@ export interface SendOptions {
   session?: string;
   /** Replaces the default 3-minute wait of an untracked call (a job tool waits its own limit). */
   timeoutMs?: number;
+  /**
+   * A keyed retry to exactly this key: answered only from the stored job (a duplicate or a
+   * refusal, labelled with the key its run is on now), never sent to Figma. With no such job
+   * the answer is an error with code NO_STORED_JOB_CODE. An older leader ignores it and sends.
+   */
+  storedOnly?: boolean;
 }
+
+/** The error code of a `storedOnly` call whose key has no stored job: nothing was sent. */
+export const NO_STORED_JOB_CODE = "no-stored-job";
 
 /**
  * The leader route for a request pinned to a plugin session (`exact` plus `session`). An older
@@ -248,6 +257,8 @@ export interface RPCRequest {
   exactForKey?: boolean;
   /** `SendOptions.session`, beside the params like `exact`. Untrusted: a plain token or dropped. */
   session?: unknown;
+  /** `SendOptions.storedOnly`, beside the params like `exact`. */
+  storedOnly?: boolean;
   /** The follower's MCP client name. Untrusted: the leader cleans it with cleanAgentName. */
   agent?: unknown;
   /** `list_files` only: true asks for each file's plugin session (an internal listing). */

@@ -71,6 +71,7 @@ export class Follower {
       rpcReq.exactForKey = true;
     }
     if (options.session !== undefined) rpcReq.session = options.session;
+    if (options.storedOnly) rpcReq.storedOnly = true;
     // A request pinned to a session goes only to the route that enforces the pin: an older
     // leader (elected mid-batch) ignores `session` on /rpc and could answer from a copy.
     const pinned = options.session !== undefined;

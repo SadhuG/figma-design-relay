@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { BridgeResponse, ListedFile } from "../types.js";
+import { NO_STORED_JOB_CODE, type BridgeResponse, type ListedFile } from "../types.js";
 import { searchAcrossFiles, type SearchIo } from "./index.js";
 
 // Listed as a current relay lists them for the fan-out: each with its plugin session.
@@ -460,56 +460,60 @@ describe("searchAcrossFiles", () => {
   describe("a keyed retry to one file answers from its stored job first", () => {
     const hit = { id: "1:2", name: "Button", kind: "component", key: "abc", score: 10 };
     /**
-     * No file connected. `stored` is what get_job finds for the key (its view, and a notice
-     * when the key was resolved by name); `reply` is the bridge's answer to the keyed call,
-     * which it gives from the record after its own tool and parameter checks.
+     * No file connected. `stored` is the relay's answer to the storedOnly request: the stored
+     * job's answer (after its tool and parameter checks, labelled with where its run is now),
+     * or the no-stored-job error. `live` answers any other request.
      */
-    const disconnected = (stored: unknown, reply: BridgeResponse = ok(empty), notice?: string) => {
-      const { io, sent } = stub([], async () => reply);
-      const lookups: Array<[string, string]> = [];
-      io.lookup = async (fileKey, requestKey) => {
-        lookups.push([fileKey, requestKey]);
-        return { type: "get_job", requestId: "", data: stored, ...(notice ? { notice } : {}) };
+    const withStored = (stored: BridgeResponse, live: BridgeResponse = ok(empty)) => {
+      const sent: Array<{ fileKey: string; storedOnly: boolean; exact: boolean }> = [];
+      const io: SearchIo = {
+        listFiles: async () => [system],
+        send: async (_params, fileKey, options) => {
+          sent.push({
+            fileKey,
+            storedOnly: options?.storedOnly === true,
+            exact: options?.exact === true,
+          });
+          return options?.storedOnly ? stored : live;
+        },
       };
-      return { io, sent, lookups };
+      return { io, sent };
     };
-    const doneJob = {
-      jobId: "j1",
-      tool: "search_design_system",
-      fileKey: "k-sys",
-      state: "done",
-      fileName: "Acme Design System",
+    const none: BridgeResponse = {
+      type: "search_design_system",
+      requestId: "",
+      code: NO_STORED_JOB_CODE,
+      error: 'No stored search_design_system job has requestKey "k"; nothing was sent.',
     };
 
-    test("a same-parameter retry gets the stored hits, checked by the bridge, while disconnected", async () => {
-      const { io, sent, lookups } = disconnected(
-        doneJob,
-        ok({ results: [hit], searched: empty.searched, duplicate: true })
-      );
+    test("a same-parameter retry gets the stored hits in one request, labelled where its run is", async () => {
+      const { io, sent } = withStored({
+        ...ok({ results: [hit], searched: empty.searched, duplicate: true }),
+        fileKey: "k-sys-w1",
+        fileName: "Acme Design System",
+      });
       const result = await searchAcrossFiles(io, {
         query: "button",
         fileKey: "k-sys",
         requestKey: "k",
       });
-      expect(lookups).toEqual([["k-sys", "k"]]);
-      // The retry itself goes to the bridge, which answers from the record.
-      expect(sent).toEqual([{ fileKey: "k-sys", params: { query: "button", requestKey: "k" } }]);
+      // One request, answered only from the record: nothing else is sent.
+      expect(sent).toEqual([{ fileKey: "k-sys", storedOnly: true, exact: true }]);
       expect(result.duplicate).toBe(true);
       expect(result.results.map((each) => [each.name, each.fileKey])).toEqual([
-        ["Button", "k-sys"],
+        ["Button", "k-sys-w1"],
       ]);
       expect(result.files.searched).toEqual([
-        { fileKey: "k-sys", fileName: "Acme Design System", duplicate: true },
+        { fileKey: "k-sys-w1", fileName: "Acme Design System", duplicate: true },
       ]);
     });
 
-    test("a retry with different parameters gets the bridge's refusal, not the stored hits", async () => {
-      const refusal = {
+    test("a retry with different parameters gets the relay's refusal, not the stored hits", async () => {
+      const { io, sent } = withStored({
         type: "search_design_system",
         requestId: "j1",
         error: 'requestKey "k" was already used for job j1 with different parameters.',
-      };
-      const { io } = disconnected(doneJob, refusal);
+      });
       await expect(
         searchAcrossFiles(io, {
           query: "banner",
@@ -518,49 +522,15 @@ describe("searchAcrossFiles", () => {
           requestKey: "k",
         })
       ).rejects.toThrow("different parameters");
-    });
-
-    test("a key a script used is refused, never read as a search job", async () => {
-      const refusal = {
-        type: "search_design_system",
-        requestId: "j9",
-        error: 'requestKey "k" was already used for job j9, a run_script call.',
-      };
-      const { io } = disconnected(
-        { jobId: "j9", tool: "run_script", fileKey: "k-sys", state: "running", fileName: "A" },
-        refusal
-      );
-      const outcome = await searchAcrossFiles(io, {
-        query: "button",
-        fileKey: "k-sys",
-        requestKey: "k",
-      }).catch((e: Error) => e);
-      expect(outcome).toBeInstanceOf(Error);
-      expect((outcome as Error).message).toContain("run_script");
-    });
-
-    test("a key given as the file's name answers on the stored job's own fileKey, with the notice", async () => {
-      const { io, sent } = disconnected(
-        doneJob,
-        ok({ results: [hit], searched: empty.searched, duplicate: true }),
-        'Note: "Design" is not a connected fileKey, so this call used "Acme Design System".'
-      );
-      const result = await searchAcrossFiles(io, {
-        query: "button",
-        fileKey: "Design",
-        requestKey: "k",
-      });
-      expect(sent.map((s) => s.fileKey)).toEqual(["k-sys"]);
-      expect(result.results[0].fileKey).toBe("k-sys");
-      expect(result.files.searched[0].fileKey).toBe("k-sys");
-      expect(result.notice).toContain('"Design" is not a connected fileKey');
+      expect(sent).toHaveLength(1);
     });
 
     test("a search job still running is named, marked duplicate", async () => {
-      const { io } = disconnected(
-        { ...doneJob, jobId: "j2", state: "stalled" },
-        ok({ state: "running", jobId: "j2", elapsedMs: 1, message: "m", duplicate: true })
-      );
+      const { io } = withStored({
+        ...ok({ state: "running", jobId: "j2", elapsedMs: 1, message: "m", duplicate: true }),
+        fileKey: "k-sys",
+        fileName: "Acme Design System",
+      });
       const result = await searchAcrossFiles(io, {
         query: "button",
         fileKey: "k-sys",
@@ -577,19 +547,23 @@ describe("searchAcrossFiles", () => {
       ]);
     });
 
+    // A key given as the file's name, or one with no stored job: the relay sent nothing, so the
+    // search runs live, where the relay resolves the key and checks the requestKey again.
     test("no stored job falls back to the live search", async () => {
-      const { io, sent } = disconnected({ state: "none", requestKey: "k" });
-      io.listFiles = async () => [system];
-      await searchAcrossFiles(io, { query: "button", fileKey: "k-sys", requestKey: "k" });
-      expect(sent.map((s) => s.fileKey)).toEqual(["k-sys"]);
+      const { io, sent } = withStored(none);
+      await searchAcrossFiles(io, { query: "button", fileKey: "Design", requestKey: "k" });
+      expect(sent).toEqual([
+        { fileKey: "Design", storedOnly: true, exact: true },
+        { fileKey: "Design", storedOnly: false, exact: false },
+      ]);
     });
 
-    test("without a requestKey or a fileKey nothing is looked up", async () => {
-      const { io, lookups } = disconnected({ state: "done" });
-      io.listFiles = async () => [system];
-      await searchAcrossFiles(io, { query: "button", fileKey: "k-sys" });
-      await searchAcrossFiles(io, { query: "button", requestKey: "k" });
-      expect(lookups).toEqual([]);
+    test("without a requestKey or a fileKey no stored answer is asked for", async () => {
+      const { io, sent } = withStored(none);
+      await searchAcrossFiles(io, { query: "button", fileKey: "k-sys" }).catch(() => {});
+      await searchAcrossFiles(io, { query: "button", requestKey: "k" }).catch(() => {});
+      expect(sent).toHaveLength(2);
+      expect(sent.some((each) => each.storedOnly)).toBe(false);
     });
   });
 });

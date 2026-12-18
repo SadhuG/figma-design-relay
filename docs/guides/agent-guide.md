@@ -330,6 +330,10 @@ A call that can outlive one MCP call (`run_script`, `import_html_layers`, `gener
   it is final) or the file was opened in another window (its run may still finish it within 5
   minutes). Either way, inspect the file (`get_node`, `get_screenshot`) before re-running. A
   "Plugin disconnected" error ends with the job id: call `get_job`.
+- **Old results are dropped, not their jobs.** The relay keeps the last 100 finished results per
+  file, plus up to 20 that no caller has read yet. An older job keeps its record, with
+  `resultDropped: true` and no result, so `get_job` and a retry with its `requestKey` still find
+  it: inspect the file for its outcome instead of re-running it.
 - **Change records.** `run_script`, `import_html_layers` and `generate_diagram` results gain
   `changes`: `created` and `removed` ids with `counts`. `changed` is always empty
   (`counts.changed` is `null`): Figma doesn't report which existing layers a plugin changed.
