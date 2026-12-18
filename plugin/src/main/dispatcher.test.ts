@@ -555,6 +555,37 @@ test("every answer echoes the panel's panelSeq, errors included", async () => {
   expect(messages.find((m) => m.requestId === "seq-err").panelSeq).toBe(42);
 });
 
+test("an answer echoes the panel's panelTracked flag beside panelSeq", async () => {
+  box("4:7");
+  messages.length = 0;
+  await api.ui.onmessage({
+    type: "server-request",
+    payload: {
+      type: "get_node",
+      requestId: "tr-yes",
+      nodeIds: ["4:7"],
+      panelSeq: 43,
+      panelTracked: true,
+    },
+  });
+  await api.ui.onmessage({
+    type: "server-request",
+    payload: {
+      type: "get_node",
+      requestId: "tr-no",
+      nodeIds: ["4:7"],
+      panelSeq: 44,
+      panelTracked: false,
+    },
+  });
+  expect(messages.find((m) => m.requestId === "tr-yes" && m.type === "get_node").panelTracked).toBe(
+    true
+  );
+  expect(messages.find((m) => m.requestId === "tr-no" && m.type === "get_node").panelTracked).toBe(
+    undefined
+  );
+});
+
 test("an edit with its deadline in reach runs", async () => {
   const node = box("4:8");
   messages.length = 0;

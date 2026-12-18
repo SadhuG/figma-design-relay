@@ -544,59 +544,75 @@ const UNDELIVERED_MS = 300_000;
 export type AnswerRoute<S> =
   { to: "socket"; socket: S; tracked: boolean } | { to: "keep" } | { to: "drop" };
 
-/**
- * Untracked requests awaiting an answer, at most; the oldest is forgotten past it. Tracked
- * requests are never forgotten: the plugin answers every request it receives exactly once, so
- * each tracked route is released by its answer.
- */
+/** Untracked requests awaiting an answer, at most; the oldest is forgotten past it. */
 const OPEN_REQUEST_LIMIT = 1000;
 
+/** Whether the relay marked a request tracked: it sent `startBy`, which only a relay with jobs sends. */
+const isTrackedRequest = (request: { startBy?: unknown }): boolean =>
+  typeof request.startBy === "number" && Number.isFinite(request.startBy);
+
 /**
- * Ties each request to the socket it arrived on, by a panel-local sequence number the plugin
- * echoes on its answer (`panelSeq`). The wire `requestId` alone can't: a 0.13 leader restarted
- * within the same second can mint the same id again, and must not get the old call's answer.
- * An untracked answer goes back only on its request's socket, else it is dropped. A tracked
- * answer (the relay sent `startBy`) goes on whatever socket is open now: the relay may have
- * re-attached the job there, and its ids are its own (never reused), so it can't pass for a new
- * call's. With no socket open it waits in the replay buffer for the next hello.
+ * The panel's own tag for a request, sent to the plugin with it and echoed on its answer: its
+ * sequence number, and whether the relay marked it tracked. Always set from the request's
+ * `startBy`, never from a `panelTracked` the relay may have sent.
+ */
+export const panelTag = (
+  request: { startBy?: unknown },
+  panelSeq: number
+): { panelSeq: number; panelTracked: boolean } => ({
+  panelSeq,
+  panelTracked: isTrackedRequest(request),
+});
+
+/**
+ * Ties each untracked request to the socket it arrived on, by a panel-local sequence number the
+ * plugin echoes on its answer (`panelSeq`). The wire `requestId` alone can't: a 0.13 leader
+ * restarted within the same second can mint the same id again, and must not get the old call's
+ * answer. An untracked answer goes back only on its request's socket, else it is dropped.
+ * A tracked answer (the relay sent `startBy`; the plugin echoes the panel's `panelTracked`) goes
+ * on whatever socket is open now: the relay may have re-attached the job there, and its ids are
+ * its own (never reused), so it can't pass for a new call's. With no socket open it waits in the
+ * replay buffer for the next hello. Nothing is kept for a tracked request, so a job that never
+ * answers (one released after a cancel) leaves nothing behind.
  */
 export class AnswerRouter<S> {
   private seq = 0;
-  private readonly open = new Map<number, { socket: S; tracked: boolean }>();
-  private untracked = 0;
+  private readonly open = new Map<number, S>();
 
   /** A request arrived on `socket`: returns the `panelSeq` to send to the plugin with it. */
   noteRequest(request: { startBy?: unknown }, socket: S): number {
     this.seq += 1;
-    const tracked = typeof request.startBy === "number" && Number.isFinite(request.startBy);
-    this.open.set(this.seq, { socket, tracked });
-    if (tracked) return this.seq;
-    this.untracked += 1;
-    if (this.untracked > OPEN_REQUEST_LIMIT) {
-      // The oldest untracked request goes; a tracked one never does, so a job's answer finds
-      // its way back however many requests came after it.
-      for (const [key, entry] of this.open) {
-        if (!entry.tracked) {
-          this.open.delete(key);
-          this.untracked -= 1;
-          break;
-        }
-      }
+    if (isTrackedRequest(request)) return this.seq;
+    this.open.set(this.seq, socket);
+    // The oldest untracked request goes first (a Map iterates in insertion order).
+    if (this.open.size > OPEN_REQUEST_LIMIT) {
+      this.open.delete(this.open.keys().next().value as number);
     }
     return this.seq;
   }
 
+  /** Untracked requests still awaiting an answer. */
+  get openCount(): number {
+    return this.open.size;
+  }
+
   /** Where the plugin's answer goes, with `current` the panel's socket now. Each seq routes once. */
-  route(answer: { panelSeq?: unknown }, current: S | undefined): AnswerRoute<S> {
-    const seq = answer.panelSeq;
-    const request = typeof seq === "number" ? this.open.get(seq) : undefined;
-    if (!request) return { to: "drop" };
-    this.open.delete(seq as number);
-    if (!request.tracked) this.untracked -= 1;
-    if (current !== undefined && (request.socket === current || request.tracked)) {
-      return { to: "socket", socket: current, tracked: request.tracked };
+  route(
+    answer: { panelSeq?: unknown; panelTracked?: unknown },
+    current: S | undefined
+  ): AnswerRoute<S> {
+    if (answer.panelTracked === true) {
+      return current !== undefined
+        ? { to: "socket", socket: current, tracked: true }
+        : { to: "keep" };
     }
-    return request.tracked ? { to: "keep" } : { to: "drop" };
+    const seq = answer.panelSeq;
+    const socket = typeof seq === "number" ? this.open.get(seq) : undefined;
+    if (socket === undefined) return { to: "drop" };
+    this.open.delete(seq as number);
+    return current !== undefined && socket === current
+      ? { to: "socket", socket: current, tracked: false }
+      : { to: "drop" };
   }
 }
 

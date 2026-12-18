@@ -3237,7 +3237,9 @@ describe("job progress", () => {
       advance(5 * 60_000 + 1000);
       fire(5 * 60_000);
       const job = leader.getBridge().jobs.get(id)!;
-      expect(timers().filter((ms) => ms > 60_000)).toEqual([]);
+      // No ceiling check is left; the only long timer is the hour its cancel is kept for retries.
+      expect(timers().filter((ms) => ms > 60_000)).toEqual([60 * 60_000]);
+      expect((leader.getBridge() as any).expiredLost.get(id)?.capped).toBe(true);
       expect(job.state).toBe("failed");
       expect(job.reason).toContain("60-minute limit");
       expect(job.reason).toContain("counted from when the call was sent");
@@ -5157,6 +5159,60 @@ describe("lost and re-attached jobs", () => {
       (bridge as any).expiredCapDue(id);
       expect((bridge as any).expiredLost.has(id)).toBe(true);
       expect((bridge as any).expiredLost.get(id).timer).toBeDefined();
+    } finally {
+      setSystemTime();
+    }
+  });
+
+  // Re-attached just past its cap (inside the recovery window): its one cancel may be lost with
+  // that socket, so the run is asked again on the next socket it reports from.
+  test("a job ended at re-attach past its cap is asked to stop again on the next socket", async () => {
+    const { id, bridge } = await lostOn("fileKey=target&session=s1&durable=1");
+    setSystemTime(Date.now() + ABSOLUTE_CEILING_MS + 1_000);
+    try {
+      const first = await connectWith("fileKey=target&session=s1&durable=1");
+      const firstFrames: Array<{ type?: string }> = [];
+      first.on("message", (d) => firstFrames.push(JSON.parse(d.toString())));
+      first.send(hello(id));
+      await until(() => firstFrames.some((f) => f.type === "cancel_job"));
+      expect(bridge.jobs.get(id)!.state).toBe("failed");
+      first.close();
+      await until(() => !(bridge as any).connections.has("target"));
+      const second = await connectWith("fileKey=target&session=s1&durable=1");
+      const frames: Array<{ type?: string; params?: { jobId?: string } }> = [];
+      second.on("message", (d) => frames.push(JSON.parse(d.toString())));
+      second.send(hello(id));
+      await until(() => frames.some((f) => f.type === "cancel_job"));
+      expect(frames.find((f) => f.type === "cancel_job")!.params?.jobId).toBe(id);
+    } finally {
+      setSystemTime();
+    }
+  });
+
+  // The ceiling ended it first; then the plugin answered that its work never started. That is
+  // the truth about the job: it stays failed (the cap holds), with the plugin's words.
+  test("a pre-start refusal after the ceiling ended the job corrects its reason", async () => {
+    const target = await connectWith("fileKey=target&session=s1&durable=1");
+    const bridge = leader.getBridge();
+    const received = frameOf(target);
+    bridge.sendWithParams("run_script", undefined, { code: "1" }, "target").catch(() => {});
+    const { requestId: id } = await received;
+    const frames: Array<{ type?: string }> = [];
+    target.on("message", (d) => frames.push(JSON.parse(d.toString())));
+    setSystemTime(Date.now() + ABSOLUTE_CEILING_MS + 1_000);
+    try {
+      (bridge as any).pending.get(id).rescheduleCeiling(0);
+      await until(() => bridge.jobs.get(id)!.state === "failed");
+      expect(bridge.jobs.get(id)!.reason).toContain("ran for");
+      await until(() => frames.some((f) => f.type === "cancel_job"));
+      const refusal =
+        "Not run: the relay's deadline passed while Figma prepared the call (its snapshot or fonts), so its work never started. Nothing was changed. Check the file, then retry.";
+      target.send(JSON.stringify({ type: "run_script", requestId: id, error: refusal }));
+      await until(() => bridge.jobs.get(id)!.reason?.startsWith("Not run") === true);
+      const job = bridge.jobs.get(id)!;
+      expect(job.state).toBe("failed");
+      expect(job.response?.error).toBe(refusal);
+      expect((bridge as any).expiredLost.has(id)).toBe(false);
     } finally {
       setSystemTime();
     }

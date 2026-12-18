@@ -364,3 +364,16 @@ test("a bridge call with a session and no fileKey is not sent to the only file",
   expect((err as Error).message).toContain("fileKey");
   expect(asked()).toBe(0);
 });
+
+// list_files names no plugin session either: a session on it is checked, and refused, like any.
+test("list_files with a session is refused on every route", async () => {
+  const { port } = await leaderWithReplacement();
+  for (const route of ["/rpc", RPC_JOBS_PATH]) {
+    for (const session of ["s2", " "]) {
+      const { status, json } = await post(port, route, { tool: "list_files", session });
+      expect(status).toBe(400);
+      expect(json.data).toBeUndefined();
+      expect(json.error).toContain("session");
+    }
+  }
+});

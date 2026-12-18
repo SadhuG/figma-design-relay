@@ -14,6 +14,7 @@ import {
 import {
   ActivityLog,
   AnswerRouter,
+  panelTag,
   CONNECT_TIMEOUT_MS,
   isRelayLive,
   LIVE_FALLBACK_MS,
@@ -403,7 +404,11 @@ export default function App() {
       bumpActivity();
 
       // The panel's own tag is not the relay's business: it only picks the socket.
-      const { panelSeq: _panelSeq, ...answer } = msg as typeof msg & { panelSeq?: unknown };
+      const {
+        panelSeq: _panelSeq,
+        panelTracked: _panelTracked,
+        ...answer
+      } = msg as typeof msg & { panelSeq?: unknown; panelTracked?: unknown };
       const frame = JSON.stringify(answer);
       // A tracked job's answer is kept before it is sent, until the relay says it settled the
       // job: a socket that died but still reads open swallows it, and the next one resends it.
@@ -598,7 +603,7 @@ export default function App() {
           {
             pluginMessage: {
               type: "server-request",
-              payload: { ...stampPanelReceipt(payload, startedAt), panelSeq },
+              payload: { ...stampPanelReceipt(payload, startedAt), ...panelTag(payload, panelSeq) },
             },
           },
           "*"

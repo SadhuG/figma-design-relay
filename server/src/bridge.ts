@@ -796,8 +796,12 @@ export class Bridge {
           }
           lost.pending.resolve(resp);
         }
-        // A job whose kept request expired has finished: its cap check is no longer needed.
-        if (this.expiredLost.get(resp.requestId)?.fileKey === fileKey) {
+        // A job whose kept request expired, or that a ceiling ended, has finished: its cap check
+        // and cancel retries are no longer needed. If a ceiling ended it and the plugin now says
+        // its work never started, that word replaces the ceiling's guess (it stays failed).
+        const gone = this.expiredLost.get(resp.requestId);
+        if (gone?.fileKey === fileKey) {
+          if (gone.capped && isPreStartRefusal(resp)) this.jobs.notStarted(resp.requestId, resp);
           this.forgetExpired(resp.requestId);
         }
         // Answered now, or already settled (a copy the panel kept and resent): it can stop.
@@ -1067,10 +1071,6 @@ export class Bridge {
    * is asked again when it reconnects.
    */
   private endExpired(id: string, gone: ExpiredLost): void {
-    clearTimeout(gone.timer);
-    gone.capped = true;
-    gone.timer = setTimeout(() => this.forgetExpired(id), EXPIRED_CANCEL_RETRY_MS);
-    gone.timer.unref?.();
     const job = this.jobs.get(id);
     if (job) {
       this.jobs.failLost(
@@ -1078,6 +1078,30 @@ export class Bridge {
         capReason(job, gone.queuePosition, gone.worked === true, this.jobs.time())
       );
     }
+    this.keepCeilingCancel(id, gone.fileKey, gone.session);
+  }
+
+  /**
+   * A ceiling ended a job that may still be running: its run is asked to stop now, if its file's
+   * socket serves that run, and again on each new socket it reports the job from, for
+   * EXPIRED_CANCEL_RETRY_MS (a cancel sent on a socket that then dropped may never have arrived,
+   * and the ended job can no longer be cancelled with cancel_job). Its answer, or a relaunch,
+   * ends the retries.
+   */
+  private keepCeilingCancel(id: string, fileKey: string, session: string | undefined): void {
+    let gone = this.expiredLost.get(id);
+    if (gone) {
+      clearTimeout(gone.timer);
+    } else {
+      gone = { fileKey, capAt: this.jobs.time(), ...(session === undefined ? {} : { session }) };
+      this.expiredLost.set(id, gone);
+      if (this.expiredLost.size > MAX_EXPIRED_LOST) {
+        this.forgetExpired(this.expiredLost.keys().next().value!);
+      }
+    }
+    gone.capped = true;
+    gone.timer = setTimeout(() => this.forgetExpired(id), EXPIRED_CANCEL_RETRY_MS);
+    gone.timer.unref?.();
     this.retryExpiredCancel(id, gone);
   }
 
@@ -1116,7 +1140,7 @@ export class Bridge {
       ? capReason(job, queuePosition, worked, this.jobs.time())
       : STARTED_UNSEEN_CAP_REASON;
     this.jobs.fail(id, "failed", reason);
-    this.sendCeilingCancel(id, live.fileKey, live.session);
+    this.keepCeilingCancel(id, live.fileKey, live.session);
     live.reject(new Error(reason), "failed");
   }
 
@@ -1189,7 +1213,7 @@ export class Bridge {
       this.dropLost(id);
       this.cancelsSent.delete(id);
       this.jobs.failLost(id, capReason(job, queuePosition, worked, this.jobs.time()));
-      this.sendCeilingCancel(id, kept.pending.fileKey, kept.pending.session);
+      this.keepCeilingCancel(id, kept.pending.fileKey, kept.pending.session);
       return;
     }
     if (!this.jobs.reattach(id, queuePosition)) return;
@@ -2080,7 +2104,7 @@ ${notice}`);
                 ? absoluteCapReason(startedAt, job?.ranFrom, this.jobs.time())
                 : ceilingReason(job?.ranFrom ?? startedAt, lastProgressAt, this.jobs.time())
           );
-          this.sendCeilingCancel(requestId, entry.fileKey, entry.session);
+          this.keepCeilingCancel(requestId, entry.fileKey, entry.session);
           // Never reached the wait limit (cannot happen with these constants): still answer.
           if (!answered) reject(new Error(timeoutMessage(requestType, requestId)));
         };

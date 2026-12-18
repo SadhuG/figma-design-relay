@@ -204,20 +204,6 @@ export class Leader {
           return;
         }
 
-        // list_files answers before validation so every reply carries `serverVersion`, which a
-        // follower reads to spot an older leader. The other LOCAL_TOOLS (get_job, cancel_job)
-        // are validated first and answered below.
-        if (rpcReq.tool === "list_files") {
-          this.sendJSON(res, 200, {
-            data: this.bridge.listConnectedFiles(rpcReq.sessions === true),
-            serverVersion: VERSION,
-            // Beside `data`, so the file list keeps its shape: what a follower's Code Connect
-            // filter needs to tell a closed session from an unknown key.
-            departedKeys: this.bridge.departedKeys(),
-          });
-          return;
-        }
-
         // A supplied session is checked once, here, for every route: a value that is not a
         // usable token pins nothing, so the call is refused rather than sent unpinned.
         if (rpcReq.session !== undefined && rpcSession(rpcReq.session) === undefined) {
@@ -228,11 +214,25 @@ export class Leader {
           return;
         }
 
-        // get_job and cancel_job answer from the relay's own job records, which no session can
-        // hold: a pin on them would be ignored, so it is refused.
+        // list_files, get_job and cancel_job answer from the relay's own state (its file list and
+        // job records), which no session can hold: a pin on them would be ignored, so it is refused.
         if (rpcReq.session !== undefined && LOCAL_TOOLS.has(rpcReq.tool)) {
           this.sendJSON(res, 400, {
-            error: `${rpcReq.tool} answers from the relay's own job records and is not held to a plugin session, so it is not sent with one. Call it without session.`,
+            error: `${rpcReq.tool} answers from the relay's own state (its file list and job records) and is not held to a plugin session, so it is not sent with one. Call it without session.`,
+          });
+          return;
+        }
+
+        // list_files answers before validation so every reply carries `serverVersion`, which a
+        // follower reads to spot an older leader. Only the session checks above come
+        // first; the other LOCAL_TOOLS (get_job, cancel_job) are validated and answered below.
+        if (rpcReq.tool === "list_files") {
+          this.sendJSON(res, 200, {
+            data: this.bridge.listConnectedFiles(rpcReq.sessions === true),
+            serverVersion: VERSION,
+            // Beside `data`, so the file list keeps its shape: what a follower's Code Connect
+            // filter needs to tell a closed session from an unknown key.
+            departedKeys: this.bridge.departedKeys(),
           });
           return;
         }

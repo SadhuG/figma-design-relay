@@ -203,6 +203,8 @@ type ServerRequest = {
   startBy?: number;
   /** The panel's tag for this request; echoed on the answer so it reaches the right socket. */
   panelSeq?: number;
+  /** The panel's own word that the relay marked this request tracked; echoed with panelSeq. */
+  panelTracked?: boolean;
 };
 
 type PluginResponse = {
@@ -3131,7 +3133,11 @@ figma.ui.onmessage = async (message) => {
     if (token) sendStatus();
     // The panel's own tag for the request: it sends the answer only on the socket that brought
     // the request (a reused requestId from a restarted leader must not get it).
-    const seq = request.panelSeq === undefined ? {} : { panelSeq: request.panelSeq };
+    // With it, whether the relay marked it tracked: a tracked answer goes on any socket.
+    const seq = {
+      ...(request.panelSeq === undefined ? {} : { panelSeq: request.panelSeq }),
+      ...(request.panelTracked === true ? { panelTracked: true } : {}),
+    };
     try {
       figma.ui.postMessage({ ...response, ...seq });
     } catch (err) {

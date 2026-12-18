@@ -352,6 +352,19 @@ export class JobStore {
   }
 
   /**
+   * A job a ceiling ended `failed` whose plugin then answered that its work never started
+   * (`resp`, a "Not run" refusal): the plugin's word replaces the ceiling's reason. It stays
+   * `failed`, finished when the ceiling ended it.
+   */
+  notStarted(jobId: string, resp: BridgeResponse): void {
+    const record = this.jobs.get(jobId);
+    if (!record || record.state !== "failed" || typeof resp.error !== "string") return;
+    record.reason = resp.error;
+    record.response = resp;
+    this.wake(record);
+  }
+
+  /**
    * A lost job whose outcome can no longer arrive in time (past its 60-minute cap) ends
    * `failed`, so no late answer settles it. Only a `lost` job changes.
    */

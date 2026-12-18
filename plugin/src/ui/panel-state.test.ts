@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   AnswerRouter,
+  panelTag,
   relayProgressFrame,
   jobLine,
   jobShort,
@@ -424,7 +425,7 @@ describe("AnswerRouter", () => {
     const router = new AnswerRouter<typeof s1>();
     const seq = router.noteRequest({ requestId: "job", type: "run_script", startBy: 9e12 }, s1);
     for (let i = 0; i < 1500; i++) router.noteRequest({ requestId: `r${i}`, type: "get_node" }, s1);
-    expect(router.route({ requestId: "job", panelSeq: seq }, s1)).toEqual({
+    expect(router.route({ requestId: "job", panelSeq: seq, panelTracked: true }, s1)).toEqual({
       to: "socket",
       socket: s1,
       tracked: true,
@@ -440,7 +441,7 @@ describe("AnswerRouter", () => {
       router.noteRequest({ requestId: `job-${i}`, type: "run_script", startBy: 9e12 }, s1);
     }
     for (let i = 0; i < 1500; i++) router.noteRequest({ requestId: `r${i}`, type: "get_node" }, s1);
-    expect(router.route({ requestId: "job-0", panelSeq: first }, s1)).toEqual({
+    expect(router.route({ requestId: "job-0", panelSeq: first, panelTracked: true }, s1)).toEqual({
       to: "socket",
       socket: s1,
       tracked: true,
@@ -452,22 +453,49 @@ describe("AnswerRouter", () => {
     // The relay re-attached the job on socket 2 after a reconnect: its answer must reach it now,
     // not wait for another reconnect. A tracked id is the relay's own and never reused.
     const seq = router.noteRequest({ requestId: "req-9", type: "run_script", startBy: 9e12 }, s1);
-    expect(router.route({ requestId: "req-9", panelSeq: seq }, s2)).toEqual({
+    expect(router.route({ requestId: "req-9", panelSeq: seq, panelTracked: true }, s2)).toEqual({
       to: "socket",
       socket: s2,
       tracked: true,
     });
     // With no socket open, it waits in the replay buffer.
     const gone = router.noteRequest({ requestId: "req-11", type: "run_script", startBy: 9e12 }, s1);
-    expect(router.route({ requestId: "req-11", panelSeq: gone }, undefined)).toEqual({
+    expect(
+      router.route({ requestId: "req-11", panelSeq: gone, panelTracked: true }, undefined)
+    ).toEqual({
       to: "keep",
     });
     // On its own socket, a tracked answer is sent and kept until the relay settles it.
     const again = router.noteRequest({ requestId: "req-10", type: "run_script", startBy: 1 }, s2);
-    expect(router.route({ requestId: "req-10", panelSeq: again }, s2)).toEqual({
+    expect(router.route({ requestId: "req-10", panelSeq: again, panelTracked: true }, s2)).toEqual({
       to: "socket",
       socket: s2,
       tracked: true,
+    });
+  });
+
+  // A released job may never answer: the router keeps nothing for a tracked request (its answer
+  // carries the panel's own tracked flag back), so such jobs cannot pile up for the panel's life.
+  test("a tracked request leaves no entry behind, answered or not", () => {
+    const router = new AnswerRouter<typeof s1>();
+    for (let i = 0; i < 1010; i++) {
+      router.noteRequest({ requestId: `job-${i}`, type: "run_script", startBy: 9e12 }, s1);
+    }
+    expect(router.openCount).toBe(0);
+    router.noteRequest({ requestId: "q", type: "get_node" }, s1);
+    expect(router.openCount).toBe(1);
+  });
+
+  // The flag is the panel's own: a relay that sends its own `panelTracked` cannot turn a plain
+  // call into a tracked one (whose answer would go on any socket).
+  test("the panel's tag says tracked only for a request the relay marked with startBy", () => {
+    expect(panelTag({ requestId: "a", panelTracked: true }, 7)).toEqual({
+      panelSeq: 7,
+      panelTracked: false,
+    });
+    expect(panelTag({ requestId: "b", startBy: 9e12 }, 8)).toEqual({
+      panelSeq: 8,
+      panelTracked: true,
     });
   });
 
