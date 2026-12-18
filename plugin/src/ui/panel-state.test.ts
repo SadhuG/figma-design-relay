@@ -7,6 +7,7 @@ import {
   JobProgressLog,
   SYNC_DELAY_MS,
   relayHelloFrame,
+  AnnouncedJobs,
   stampPanelReceipt,
   UndeliveredResponses,
   ActivityLog,
@@ -350,6 +351,33 @@ describe("relayHelloFrame", () => {
 
   test("an empty list is still a hello", () => {
     expect(JSON.parse(relayHelloFrame([]))).toEqual({ type: "relay-hello", running: [] });
+  });
+});
+
+describe("AnnouncedJobs", () => {
+  const job = (requestId: string) => ({ requestId, type: "run_script", startedAt: 1 });
+
+  test("a running job the hello left out is announced once, later, on the same socket", () => {
+    const announced = new AnnouncedJobs<string>();
+    // The hello on s1 named req-1; req-2 was forwarded on the old socket and starts after it.
+    expect(announced.hello("s1", [job("req-1")])).toEqual([job("req-1")]);
+    expect(announced.missing("s1", [job("req-1"), job("req-2")])).toEqual([job("req-2")]);
+    expect(announced.missing("s1", [job("req-1"), job("req-2")])).toEqual([]);
+  });
+
+  test("a request that arrived on this socket is never announced again", () => {
+    const announced = new AnnouncedJobs<string>();
+    announced.hello("s1", []);
+    announced.arrived("s1", "req-3");
+    expect(announced.missing("s1", [job("req-3")])).toEqual([]);
+  });
+
+  test("a new socket starts over, and nothing is announced on a socket with no hello", () => {
+    const announced = new AnnouncedJobs<string>();
+    announced.hello("s1", [job("req-1")]);
+    expect(announced.missing("s2", [job("req-1")])).toEqual([]);
+    announced.hello("s2", []);
+    expect(announced.missing("s2", [job("req-1")])).toEqual([job("req-1")]);
   });
 });
 

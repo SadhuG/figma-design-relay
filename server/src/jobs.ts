@@ -43,6 +43,8 @@ export interface JobRecord {
   ranFrom?: number;
   /** Set when a job finished some other way than the cancel asked for. */
   note?: string;
+  /** The plugin session (one run of the plugin) the call was sent to. */
+  session?: string;
 }
 
 /** A file's job state for the status page. */
@@ -338,6 +340,19 @@ export class JobStore {
     const record = this.jobs.get(jobId);
     if (!record || FINISHED.has(record.state)) return;
     record.state = state;
+    record.reason = reason;
+    record.finishedAt = this.now();
+    this.wake(record);
+  }
+
+  /**
+   * A lost job whose outcome can no longer arrive in time (past its 60-minute cap) ends
+   * `failed`, so no late answer settles it. Only a `lost` job changes.
+   */
+  failLost(jobId: string, reason: string): void {
+    const record = this.jobs.get(jobId);
+    if (!record || record.state !== "lost") return;
+    record.state = "failed";
     record.reason = reason;
     record.finishedAt = this.now();
     this.wake(record);

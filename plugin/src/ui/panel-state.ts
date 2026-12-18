@@ -483,6 +483,42 @@ export function relayHelloFrame(running: readonly RunningJob[]): string {
   return JSON.stringify({ type: "relay-hello", running });
 }
 
+/**
+ * Which running jobs the relay has heard of on the current socket. The hello lists the jobs the
+ * plugin reported before the reconnect; a request forwarded on the old socket just before it
+ * dropped can start after that, so the plugin's next status names a job the hello left out. It
+ * then goes out in a follow-up hello, once, so the relay re-attaches it instead of leaving it
+ * `lost`. A request that arrived on this socket is the relay's own and is never announced.
+ */
+export class AnnouncedJobs<S> {
+  private socket: S | undefined;
+  private readonly ids = new Set<string>();
+
+  /** The hello on a new socket: returns the jobs to list in it. */
+  hello(socket: S, running: readonly RunningJob[]): RunningJob[] {
+    this.socket = socket;
+    this.ids.clear();
+    for (const job of running) this.ids.add(job.requestId);
+    return [...running];
+  }
+
+  /** A request arrived on `socket`: the relay already knows its job is there. */
+  arrived(socket: S, requestId: string): void {
+    if (socket === this.socket) this.ids.add(requestId);
+  }
+
+  /**
+   * The running jobs the relay hasn't heard of on `socket`, marked as announced; empty when
+   * `socket` has had no hello (it can't carry a follow-up before its first hello).
+   */
+  missing(socket: S, running: readonly RunningJob[]): RunningJob[] {
+    if (socket !== this.socket) return [];
+    const fresh = running.filter((job) => !this.ids.has(job.requestId));
+    for (const job of fresh) this.ids.add(job.requestId);
+    return fresh;
+  }
+}
+
 const UNDELIVERED_LIMIT = 20;
 const UNDELIVERED_MS = 300_000;
 

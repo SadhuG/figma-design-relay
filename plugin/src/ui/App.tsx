@@ -27,6 +27,7 @@ import {
   relayAddress,
   relayHelloFrame,
   relayProgressFrame,
+  AnnouncedJobs,
   stampPanelReceipt,
   UndeliveredResponses,
   type RunningJob,
@@ -214,6 +215,7 @@ export default function App() {
   const socketRef = useRef<WebSocket | null>(null);
   /** The jobs running in the plugin, as of its last status. */
   const runningJobs = useRef<RunningJob[]>([]);
+  const announced = useRef(new AnnouncedJobs<WebSocket>());
   /** Answers that finished while the socket was down; sent after the next hello. */
   const undelivered = useRef(new UndeliveredResponses());
   /** Ties each request to the socket that brought it, so its answer goes back only there. */
@@ -341,6 +343,12 @@ export default function App() {
           ? msg.payload.runningJobs
           : [];
         jobs.current.noteRunning(runningJobs.current);
+        // A job forwarded just before a reconnect can start after its hello: tell the relay now.
+        const ws = socketRef.current;
+        if (ws?.readyState === WebSocket.OPEN) {
+          const missing = announced.current.missing(ws, runningJobs.current);
+          if (missing.length > 0) ws.send(relayHelloFrame(missing));
+        }
         setStatus(msg.payload);
         return;
       }
@@ -519,7 +527,7 @@ export default function App() {
         // drop before carrying them. A socket the relay re-keys is closed before it is filed, so
         // these frames are dropped there and sent again on the next connection; the bridge
         // ignores an answer for a job it already settled.
-        ws.send(relayHelloFrame(runningJobs.current));
+        ws.send(relayHelloFrame(announced.current.hello(ws, runningJobs.current)));
         for (const frame of undelivered.current.take(Date.now())) ws.send(frame);
         parent.postMessage({ pluginMessage: { type: "ui-ready" } }, "*");
       };
@@ -580,6 +588,9 @@ export default function App() {
         jobs.current.start(payload.requestId, payload.type, agent, startedAt);
         // Only a request the relay marked tracked (startBy) has its answer kept for replay.
         undelivered.current.noteRequest(payload);
+        if (typeof payload.requestId === "string") {
+          announced.current.arrived(ws, payload.requestId);
+        }
         const panelSeq = answers.current.noteRequest(payload, ws);
         bumpActivity();
         parent.postMessage(

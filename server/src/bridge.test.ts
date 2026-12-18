@@ -104,6 +104,20 @@ test("a plugin's own matchedBy and notice are dropped; its data and error are ke
   expect(failure.notice).toBeUndefined();
 });
 
+// Another leader's id could match by chance: an answer for another request type is not this one's.
+test("an answer of another request type never settles a pending request", async () => {
+  const target = await connect("target");
+  const frame = new Promise<BridgeRequest>((resolve) =>
+    target.once("message", (d) => resolve(JSON.parse(d.toString())))
+  );
+  const call = leader.getBridge().send("get_node", ["1:1"], "target");
+  const request = await frame;
+  expect(request.requestId).toMatch(/-[0-9a-f]{16}$/);
+  target.send(JSON.stringify({ type: "run_script", requestId: request.requestId, data: "old" }));
+  target.send(JSON.stringify({ type: "get_node", requestId: request.requestId, data: "new" }));
+  expect((await call).data).toBe("new");
+});
+
 test("ignores malformed responses without losing the pending request", async () => {
   const target = await connect("target");
   const received = new Promise<string>((resolve) =>
@@ -2812,8 +2826,8 @@ describe("jobs for tracked tools", () => {
     const b = new Bridge() as any;
     const idA: string = a.nextId();
     const idB: string = b.nextId();
-    expect(idA).toMatch(/^req-\d{6}-1-[0-9a-f]{4}$/);
-    expect(idB).toMatch(/^req-\d{6}-1-[0-9a-f]{4}$/);
+    expect(idA).toMatch(/^req-\d{6}-1-[0-9a-f]{16}$/);
+    expect(idB).toMatch(/^req-\d{6}-1-[0-9a-f]{16}$/);
     expect(idA).not.toBe(idB);
     a.close();
     b.close();
@@ -4095,6 +4109,55 @@ describe("requestKey", () => {
     await expect(send("s2")).rejects.toThrow("another plugin session");
   });
 
+  // A job remembers the plugin session that ran it: a call pinned to the session holding the
+  // key now never gets an earlier session's cached answer.
+  test("a pinned keyed retry never gets another plugin session's cached answer", async () => {
+    const send = (session: string) =>
+      leader
+        .getBridge()
+        .sendWithParams(
+          "search_design_system",
+          undefined,
+          { query: "q", requestKey: "k" },
+          "pin2",
+          undefined,
+          { kind: "local" },
+          { exact: true, session }
+        );
+    const s1 = await connectWith("fileKey=pin2&fileName=A&session=s1&durable=1");
+    const first = nextFrame(s1);
+    const p1 = send("s1");
+    const request = await first;
+    s1.send(
+      JSON.stringify({ type: "search_design_system", requestId: request.requestId, data: ["a"] })
+    );
+    await p1;
+    s1.close();
+    while (leader.getBridge().listConnectedFiles().length > 0) await settleLater();
+    await connectWith("fileKey=pin2&fileName=A&session=s2&durable=1");
+    await expect(send("s2")).rejects.toThrow("another plugin session");
+  });
+
+  // Keys are trimmed before every lookup, so a padded key finds a disconnected file's jobs.
+  test("a padded key finds a disconnected file's jobs by list, requestKey and keyed retry", async () => {
+    await connect("other");
+    const a = await connect("FigmaA");
+    const first = nextFrame(a);
+    const p1 = run("1", "k", " FigmaA ");
+    const request = await first;
+    a.send(JSON.stringify({ type: "run_script", requestId: request.requestId, data: "a" }));
+    await p1;
+    a.close();
+    while (leader.getBridge().listConnectedFiles().length > 1) await settleLater();
+    const bridge = leader.getBridge();
+    const byKey = await bridge.handleLocal("get_job", { requestKey: "k" }, " FigmaA ");
+    expect(byKey.data).toMatchObject({ jobId: request.requestId, state: "done" });
+    const listed = await bridge.handleLocal("get_job", undefined, " FigmaA ");
+    expect(listed.data).toMatchObject({ total: 1 });
+    const dup = await run("1", "k", " FigmaA ");
+    expect((dup.data as { duplicate?: boolean }).duplicate).toBe(true);
+  });
+
   // get_job by requestKey resolves a key by the rules a read follows: a disconnected durable
   // key answers only to itself, never to the one file still open.
   test("get_job by requestKey never answers a departed durable key from another file", async () => {
@@ -4359,7 +4422,7 @@ describe("lost and re-attached jobs", () => {
     expect((bridge as any).pending.has(id)).toBe(true);
   }, 10_000);
 
-  test("a run re-keyed by a second window, then reconnecting on its own session, keeps its jobs", async () => {
+  test("the original session keeps its jobs when it reconnects after a second window is re-keyed", async () => {
     // Run s1's first socket never answers pings, and its job is pending on it. A second window
     // (s2) takes the key at once and is re-keyed; s1 then reconnects with the same session.
     const original = await connectSilent("fileKey=dup&fileName=A&session=s1&durable=1");
@@ -4755,6 +4818,50 @@ describe("lost and re-attached jobs", () => {
     await closeAndWaitLost(target, id);
     return { id, bridge };
   }
+
+  // A request forwarded just before the socket dropped can start after the reconnect's hello:
+  // the same run's later word on it re-attaches it.
+  test("progress from the same run re-attaches a job its hello left out", async () => {
+    const { id, bridge } = await lostOn("fileKey=target&session=s1&durable=1");
+    const next = await connectWith("fileKey=target&session=s1&durable=1");
+    next.send(JSON.stringify({ type: "relay-hello", running: [] }));
+    await settled();
+    next.send(JSON.stringify({ type: "relay-progress", jobId: id, progress: { done: 1 } }));
+    await until(() => bridge.jobs.get(id)!.state !== "lost");
+    expect(bridge.jobs.get(id)!.state).toBe("running");
+    expect((bridge as any).pending.has(id)).toBe(true);
+    expect(lostOf().has(id)).toBe(false);
+  });
+
+  test("a job lost past the 60-minute cap never settles from a replayed answer", async () => {
+    const { id, bridge } = await lostOn("fileKey=target&session=s1&durable=1");
+    const next = await connectWith("fileKey=target&session=s1&durable=1");
+    setSystemTime(Date.now() + ABSOLUTE_CEILING_MS + 1_000);
+    try {
+      next.send(answer(id, { data: "late" }));
+      await until(() => bridge.jobs.get(id)!.state !== "lost");
+      const job = bridge.jobs.get(id)!;
+      expect(job.state).toBe("failed");
+      expect(job.reason).toContain("60-minute limit");
+      expect(lostOf().has(id)).toBe(false);
+    } finally {
+      setSystemTime();
+    }
+  });
+
+  test("a hello past the 60-minute cap never re-attaches a lost job", async () => {
+    const { id, bridge } = await lostOn("fileKey=target&session=s1&durable=1");
+    const next = await connectWith("fileKey=target&session=s1&durable=1");
+    setSystemTime(Date.now() + ABSOLUTE_CEILING_MS + 1_000);
+    try {
+      next.send(hello(id));
+      await until(() => bridge.jobs.get(id)!.state !== "lost");
+      expect(bridge.jobs.get(id)!.state).toBe("failed");
+      expect((bridge as any).pending.has(id)).toBe(false);
+    } finally {
+      setSystemTime();
+    }
+  });
 
   test("a relaunch whose hello beats the old socket's close ends the old run's jobs for good", async () => {
     // The old run's socket never completes a close, so its close event can't arrive first.

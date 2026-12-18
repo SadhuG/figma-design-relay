@@ -465,7 +465,9 @@ export class Bridge {
   private rekeyedRuns = new Set<string>();
   private counter = 0;
   /** Four hex digits per bridge, so two relays never mint the same request id. */
-  private readonly idTag = randomBytes(2).toString("hex");
+  // 64 random bits: a leader that took over within the same second restarts the counter, and
+  // a replayed answer from the old leader's run must never match one of this leader's ids.
+  private readonly idTag = randomBytes(8).toString("hex");
   private pingTimer: ReturnType<typeof setInterval> | null = null;
   private followerCount = 0;
   private departed = new DepartedFiles();
@@ -685,7 +687,12 @@ export class Bridge {
           typeof parsed === "object" &&
           (parsed as { type?: unknown }).type === "relay-progress"
         ) {
-          this.handleProgress(ws, fileKey, parsed as { jobId?: unknown; progress?: unknown });
+          this.handleProgress(
+            ws,
+            fileKey,
+            parsed as { jobId?: unknown; progress?: unknown },
+            session
+          );
           return;
         }
         if (
@@ -709,8 +716,10 @@ export class Bridge {
         }
         // Any socket of the request's file may answer: after a reconnect, the old socket's close
         // can arrive after the new socket's flushed answers.
+        // An answer is its request's only when the type matches too: an id from another leader
+        // that matched by chance names some other call.
         const pending = this.pending.get(resp.requestId);
-        if (pending && pending.fileKey === fileKey) {
+        if (pending && pending.fileKey === fileKey && pending.type === resp.type) {
           clearTimeout(pending.timeout);
           clearTimeout(pending.ceiling);
           this.pending.delete(resp.requestId);
@@ -723,8 +732,14 @@ export class Bridge {
         }
         // A lost job's answer, from the same file's new socket (or a flush after reconnecting).
         const lost = this.lostPending.get(resp.requestId);
-        if (lost && lost.pending.fileKey === fileKey) {
+        if (lost && lost.pending.fileKey === fileKey && lost.pending.type === resp.type) {
           this.dropLost(resp.requestId);
+          // Past the 60-minute cap the job ends as the ceiling would have ended it: a
+          // disconnect never extends the cap.
+          if (this.endPastCap(resp.requestId)) {
+            this.ackSettled(ws, fileKey, resp.requestId, settledAcks);
+            return;
+          }
           if (resp.error !== undefined) {
             resp.error = withOlderPluginAdvice(resp.error, resp.code, lost.pending.type);
           }
@@ -825,10 +840,21 @@ export class Bridge {
   private handleProgress(
     ws: WebSocket,
     fileKey: string,
-    frame: { jobId?: unknown; progress?: unknown }
+    frame: { jobId?: unknown; progress?: unknown },
+    session?: string
   ): void {
     const { jobId, progress } = frame;
     if (typeof jobId !== "string" || !progress || typeof progress !== "object") return;
+    // A job the reconnect's hello left out (forwarded just before the drop, started after the
+    // hello): the same run's word on it is proof it runs, so it re-attaches here.
+    const lost = this.lostPending.get(jobId);
+    if (
+      lost &&
+      lost.pending.fileKey === fileKey &&
+      (lost.pending.session === undefined || lost.pending.session === session)
+    ) {
+      this.reattachLost(jobId, ws);
+    }
     const live = this.pending.get(jobId);
     // A re-attached job's entry is kept apart: its file's new socket may report it.
     const kept = this.lostPending.get(jobId)?.pending;
@@ -941,16 +967,43 @@ export class Bridge {
         continue;
       }
       const kept = this.lostPending.get(id);
-      if (!kept || kept.pending.fileKey !== fileKey || !this.jobs.reattach(id, queuePosition)) {
-        continue;
-      }
-      // Back on the live path: this socket owns it, so a later close loses it again.
-      clearTimeout(kept.timer);
-      this.lostPending.delete(id);
-      kept.pending.ws = ws;
-      this.pending.set(id, kept.pending);
-      this.restartCeiling(id, kept.pending);
+      if (!kept || kept.pending.fileKey !== fileKey) continue;
+      this.reattachLost(id, ws, queuePosition);
     }
+  }
+
+  /**
+   * Move a lost job back onto the live path on `ws`, which then owns it (a later close loses it
+   * again), with its ceiling restarted. A job already past the 60-minute cap ends instead.
+   */
+  private reattachLost(id: string, ws: WebSocket, queuePosition?: number): void {
+    const kept = this.lostPending.get(id);
+    if (!kept) return;
+    if (this.endPastCap(id)) {
+      this.dropLost(id);
+      return;
+    }
+    if (!this.jobs.reattach(id, queuePosition)) return;
+    clearTimeout(kept.timer);
+    this.lostPending.delete(id);
+    kept.pending.ws = ws;
+    this.pending.set(id, kept.pending);
+    this.restartCeiling(id, kept.pending);
+  }
+
+  /**
+   * A lost job whose 60-minute cap (counted from when the call was sent) has passed: it ends
+   * `failed` with the cap's reason and its kept request is dropped, so no late answer or
+   * re-attach can revive it. The disconnect paused the ceiling's timer, never the cap.
+   * @returns Whether the job was past its cap.
+   */
+  private endPastCap(id: string): boolean {
+    const job = this.jobs.get(id);
+    if (!job || job.createdAt + ABSOLUTE_CEILING_MS > Date.now()) return false;
+    this.dropLost(id);
+    this.cancelsSent.delete(id);
+    this.jobs.failLost(id, absoluteCapReason(job.createdAt, job.ranFrom));
+    return true;
   }
 
   /**
@@ -1264,8 +1317,8 @@ export class Bridge {
       // The exact key first: a record outlives its file's connection. A `relay-` key names one
       // document, so with no record there is nothing else to resolve it to; any other key may
       // be a name or a stale key, resolved as the other tools do.
-      let key: string | undefined = fileKey;
-      if (!this.jobs.findByKey(fileKey, requestKey) && !/^relay-/.test(fileKey.trim())) {
+      let key: string | undefined = fileKey.trim();
+      if (!this.jobs.findByKey(key, requestKey) && !/^relay-/.test(key)) {
         try {
           ({ key, notice: keyNotice } = this.jobsFileKey(fileKey));
         } catch (err) {
@@ -1455,8 +1508,11 @@ export class Bridge {
    * otherwise the same lookup as the other tools, notice included.
    */
   private jobsFileKey(fileKey?: string): { key?: string; notice?: string } {
-    if (!fileKey || this.connections.has(fileKey) || this.jobs.list(fileKey).length > 0) {
-      return { key: fileKey };
+    // Keys are compared trimmed, as dispatch does (a name match trims too).
+    const trimmed = fileKey?.trim();
+    if (!fileKey || !trimmed) return { key: fileKey };
+    if (this.connections.has(trimmed) || this.jobs.list(trimmed).length > 0) {
+      return { key: trimmed };
     }
     // Nothing open to resolve it to: the key is looked up as given (and finds no record).
     if (this.connections.size === 0) return { key: fileKey };
@@ -1498,14 +1554,15 @@ export class Bridge {
       // lost job's retry usually is): the answer comes from the record, so no socket is needed.
       // Not for a call pinned to a plugin session: the pin is checked against the connection
       // first (below), so a copy that took the key never gets the original's answer.
-      if (requestKey !== undefined && fileKey !== undefined && options.session === undefined) {
-        const known = this.keyedAnswer(jobTool, fileKey, requestKey, paramsHash);
+      const exactKey = fileKey?.trim();
+      if (requestKey !== undefined && exactKey && options.session === undefined) {
+        const known = this.keyedAnswer(jobTool, exactKey, requestKey, paramsHash);
         if (known) {
           this.activity.start(logged, origin, {
-            fileKey,
+            fileKey: exactKey,
             fileName: known.job.fileName,
           })(known.answer.error);
-          resolveCall({ ...known.answer, fileKey, fileName: known.job.fileName });
+          resolveCall({ ...known.answer, fileKey: exactKey, fileName: known.job.fileName });
           return;
         }
       }
@@ -1586,6 +1643,22 @@ ${notice}`);
       // The same check for a file found by name or as the only one connected.
       if (requestKey !== undefined) {
         const known = this.keyedAnswer(jobTool, entry.fileKey, requestKey, paramsHash);
+        // A call pinned to a plugin session gets only that session's job: an earlier session's
+        // answer would be passed off as this one's (it was closed and reopened, or a copy took
+        // the key since).
+        if (
+          known &&
+          options.session !== undefined &&
+          known.job.session !== undefined &&
+          known.job.session !== options.session
+        ) {
+          rejectLogged(
+            new Error(
+              `requestKey "${requestKey}" belongs to job ${known.job.jobId}, which another plugin session of ${JSON.stringify(entry.fileName)} ran (the file was closed and reopened, or a copy took its key), so its answer is not this session's and nothing was sent. Check the file with list_files, then call the tool again with a new requestKey.`
+            )
+          );
+          return;
+        }
         if (known) {
           resolveLogged(known.answer);
           return;
@@ -1617,6 +1690,7 @@ ${notice}`);
           fileName: entry.fileName,
           ...(agent ? { agent } : {}),
           ...(requestKey === undefined ? {} : { requestKey }),
+          ...(entry.session === undefined ? {} : { session: entry.session }),
           paramsHash,
           preview: jobPreview(jobTool, params),
         });
