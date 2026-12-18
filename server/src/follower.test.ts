@@ -62,6 +62,24 @@ test("storedOnly travels beside the params", async () => {
   expect(seen.at(-1)!.params).toEqual({ query: "b", requestKey: "k" });
 });
 
+// "No stored job" is an answer, not a failure: the caller then runs the call live.
+test("a storedOnly miss comes back as an answer with its code, not a thrown error", async () => {
+  const { follower } = fakeLeader(() => ({
+    error: "No stored job; nothing was sent.",
+    code: "no-stored-job",
+  }));
+  const answer = await follower.sendWithParams(
+    "search_design_system",
+    undefined,
+    { query: "b", requestKey: "k" },
+    "k-sys",
+    undefined,
+    { exact: true, storedOnly: true }
+  );
+  expect(answer.code).toBe("no-stored-job");
+  expect(answer.error).toContain("No stored job");
+});
+
 // The plugin's code rides on the leader's reply, so the follower can tell a dispatcher refusal
 // from a tool error; an older leader sends none, and only a type an older plugin lacks counts.
 test("a coded dispatcher refusal through the leader gets the relaunch advice", async () => {

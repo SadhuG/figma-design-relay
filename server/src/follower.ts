@@ -4,6 +4,7 @@ import { withOlderPluginAdvice } from "./older-plugin.js";
 import {
   cleanMatchedBy,
   isReservedRelayKey,
+  NO_STORED_JOB_CODE,
   PINNED_RPC_PATH,
   RPC_JOBS_PATH,
   pinMismatch,
@@ -119,6 +120,12 @@ export class Follower {
     }
 
     const rpcResp = (await response.json()) as RPCResponse;
+
+    // A storedOnly call with no stored job: an answer the caller acts on (it runs the call
+    // live), not a failure, so it comes back as the bridge gives it locally.
+    if (options.storedOnly && rpcResp.error && rpcResp.code === NO_STORED_JOB_CODE) {
+      return { type: requestType, requestId: "", error: rpcResp.error, code: NO_STORED_JOB_CODE };
+    }
 
     if (rpcResp.error) {
       // An older leader adds no relaunch advice and passes no code: the follower adds it here,
