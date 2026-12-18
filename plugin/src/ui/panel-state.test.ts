@@ -431,6 +431,22 @@ describe("AnswerRouter", () => {
     });
   });
 
+  // Every tracked route is kept until its answer: on a healthy socket, a dropped route would
+  // park a finished job's answer in the replay buffer, and the relay would never settle it.
+  test("no tracked route is evicted, however many tracked requests are open", () => {
+    const router = new AnswerRouter<typeof s1>();
+    const first = router.noteRequest({ requestId: "job-0", type: "run_script", startBy: 9e12 }, s1);
+    for (let i = 1; i <= 1500; i++) {
+      router.noteRequest({ requestId: `job-${i}`, type: "run_script", startBy: 9e12 }, s1);
+    }
+    for (let i = 0; i < 1500; i++) router.noteRequest({ requestId: `r${i}`, type: "get_node" }, s1);
+    expect(router.route({ requestId: "job-0", panelSeq: first }, s1)).toEqual({
+      to: "socket",
+      socket: s1,
+      tracked: true,
+    });
+  });
+
   test("a tracked answer whose socket is gone goes on the current socket, else to the replay buffer", () => {
     const router = new AnswerRouter<typeof s1>();
     // The relay re-attached the job on socket 2 after a reconnect: its answer must reach it now,

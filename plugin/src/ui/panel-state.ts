@@ -544,7 +544,11 @@ const UNDELIVERED_MS = 300_000;
 export type AnswerRoute<S> =
   { to: "socket"; socket: S; tracked: boolean } | { to: "keep" } | { to: "drop" };
 
-/** Requests awaiting an answer, at most; the oldest is forgotten past it. */
+/**
+ * Untracked requests awaiting an answer, at most; the oldest is forgotten past it. Tracked
+ * requests are never forgotten: the plugin answers every request it receives exactly once, so
+ * each tracked route is released by its answer.
+ */
 const OPEN_REQUEST_LIMIT = 1000;
 
 /**
@@ -559,23 +563,25 @@ const OPEN_REQUEST_LIMIT = 1000;
 export class AnswerRouter<S> {
   private seq = 0;
   private readonly open = new Map<number, { socket: S; tracked: boolean }>();
+  private untracked = 0;
 
   /** A request arrived on `socket`: returns the `panelSeq` to send to the plugin with it. */
   noteRequest(request: { startBy?: unknown }, socket: S): number {
     this.seq += 1;
     const tracked = typeof request.startBy === "number" && Number.isFinite(request.startBy);
     this.open.set(this.seq, { socket, tracked });
-    if (this.open.size > OPEN_REQUEST_LIMIT) {
-      // The oldest untracked request goes first: a long job's answer must still find its way
-      // back however many quick requests came after it.
-      let oldest: number | undefined;
+    if (tracked) return this.seq;
+    this.untracked += 1;
+    if (this.untracked > OPEN_REQUEST_LIMIT) {
+      // The oldest untracked request goes; a tracked one never does, so a job's answer finds
+      // its way back however many requests came after it.
       for (const [key, entry] of this.open) {
         if (!entry.tracked) {
-          oldest = key;
+          this.open.delete(key);
+          this.untracked -= 1;
           break;
         }
       }
-      this.open.delete(oldest ?? (this.open.keys().next().value as number));
     }
     return this.seq;
   }
@@ -586,6 +592,7 @@ export class AnswerRouter<S> {
     const request = typeof seq === "number" ? this.open.get(seq) : undefined;
     if (!request) return { to: "drop" };
     this.open.delete(seq as number);
+    if (!request.tracked) this.untracked -= 1;
     if (current !== undefined && (request.socket === current || request.tracked)) {
       return { to: "socket", socket: current, tracked: request.tracked };
     }

@@ -83,12 +83,29 @@ interface ExpiredLost {
   fileKey: string;
   session?: string;
   capAt: number;
-  /** Set once its run reported it before the cap: the cap's check, pinned to that run. */
+  /**
+   * Before the cap, set once its run reported it: the cap's check, pinned to that run. After
+   * the cap (`capped`), the end of the time its record is kept for a cancel retry.
+   */
   timer?: ReturnType<typeof setTimeout>;
+  /** The cap passed and the job ended: only the cancel is left, retried on each new socket. */
+  capped?: boolean;
+  /** The socket the cap's cancel last went out on: one cancel per socket. */
+  cancelledOn?: WebSocket;
+  /** The run's latest word on its place in line, for the cap's reason. */
+  queuePosition?: number;
+  /** The run reported work: it had started. */
+  worked?: boolean;
 }
 
 /** Expired lost jobs remembered for a cancel after their cap, at most (the oldest go first). */
 const MAX_EXPIRED_LOST = 500;
+
+/**
+ * How long past its cap an expired job's record stays, so a run that was unreachable at the cap
+ * is still asked to stop when it reconnects.
+ */
+const EXPIRED_CANCEL_RETRY_MS = 60 * 60_000;
 
 /** A tracked job's request kept after its socket closed, so a late answer can still settle it. */
 interface LostPending {
@@ -423,7 +440,7 @@ function markDuplicate(data: unknown): Record<string, unknown> {
 }
 
 /** The answer a repeated requestKey gets: the first job's current answer, marked duplicate. */
-function duplicateAnswer(tool: string, job: JobRecord): BridgeResponse {
+function duplicateAnswer(tool: string, job: JobRecord, now: number): BridgeResponse {
   const requestId = job.jobId;
   if (job.state === "done") {
     return { type: tool, requestId, data: markDuplicate(job.response?.data) };
@@ -450,7 +467,7 @@ This was a duplicate call: requestKey "${job.requestKey}" matched job ${job.jobI
       state: job.state === "stalled" ? "running" : job.state,
       ...(job.state === "queued" ? { queuePosition: job.progress?.queuePosition } : {}),
       jobId: job.jobId,
-      elapsedMs: Date.now() - (job.startedAt ?? job.createdAt),
+      elapsedMs: now - (job.startedAt ?? job.createdAt),
       message: stillInFigma(job.jobId, job),
       ...(job.cancelRequested ? { cancelRequested: true } : {}),
       duplicate: true,
@@ -745,10 +762,11 @@ export class Bridge {
           clearTimeout(pending.ceiling);
           this.pending.delete(resp.requestId);
           // Past the 60-minute cap its ceiling ends it, even when the timer has yet to fire.
+          // A refusal to start is the plugin's own word that nothing ran: it settles the job as is.
           const job = pending.rescheduleCeiling ? this.jobs.get(resp.requestId) : undefined;
-          if (job && pastCap(job, this.jobs.time())) {
+          if (job && pastCap(job, this.jobs.time()) && !isPreStartRefusal(resp)) {
             this.cancelsSent.delete(resp.requestId);
-            const reason = absoluteCapReason(job.createdAt, job.ranFrom);
+            const reason = absoluteCapReason(job.createdAt, job.ranFrom, this.jobs.time());
             this.jobs.fail(resp.requestId, "failed", reason);
             pending.reject(new Error(reason), "failed");
             this.ackSettled(ws, fileKey, resp.requestId, settledAcks);
@@ -767,7 +785,7 @@ export class Bridge {
           this.dropLost(resp.requestId);
           // Past the 60-minute cap the job ends failed: a disconnect never extends the cap.
           const job = this.jobs.get(resp.requestId);
-          if (job && pastCap(job, this.jobs.time())) {
+          if (job && pastCap(job, this.jobs.time()) && !isPreStartRefusal(resp)) {
             this.cancelsSent.delete(resp.requestId);
             this.jobs.failLost(resp.requestId, LATE_ANSWER_CAP_REASON);
             this.ackSettled(ws, fileKey, resp.requestId, settledAcks);
@@ -1010,6 +1028,19 @@ export class Bridge {
   ): void {
     const gone = this.expiredLost.get(id);
     if (!gone || gone.fileKey !== fileKey || !sameSession(gone.session, session)) return;
+    // Already ended at its cap: only its cancel is left, sent again on a socket that has not
+    // carried one (the run may have been unreachable when it went out).
+    if (gone.capped) {
+      this.retryExpiredCancel(id, gone);
+      return;
+    }
+    // The run's latest word, kept for the cap's reason: work means it started.
+    if (worked) {
+      gone.worked = true;
+      delete gone.queuePosition;
+    } else if (queuePosition !== undefined && !gone.worked) {
+      gone.queuePosition = queuePosition;
+    }
     const untilCap = gone.capAt - this.jobs.time();
     if (untilCap > 0) {
       // Still running before its cap: the cap's check is armed for it (once), as its ceiling
@@ -1020,19 +1051,42 @@ export class Bridge {
       }
       return;
     }
-    this.forgetExpired(id);
-    const job = this.jobs.get(id);
-    if (job) this.jobs.failLost(id, capReason(job, queuePosition, worked));
-    this.sendCeilingCancel(id, fileKey, gone.session);
+    this.endExpired(id, gone);
   }
 
   /** An expired job's armed cap check: it ends `failed` and its run is asked to stop. */
   private expiredCapDue(id: string): void {
     const gone = this.expiredLost.get(id);
-    if (!gone) return;
-    this.forgetExpired(id);
+    if (!gone || gone.capped) return;
+    this.endExpired(id, gone);
+  }
+
+  /**
+   * An expired job reached its cap: it ends `failed` (if still `lost`) by its run's last word,
+   * and its run is asked to stop. The record stays, bounded in time, so a run unreachable now
+   * is asked again when it reconnects.
+   */
+  private endExpired(id: string, gone: ExpiredLost): void {
+    clearTimeout(gone.timer);
+    gone.capped = true;
+    gone.timer = setTimeout(() => this.forgetExpired(id), EXPIRED_CANCEL_RETRY_MS);
+    gone.timer.unref?.();
     const job = this.jobs.get(id);
-    if (job) this.jobs.failLost(id, capReason(job, undefined, false));
+    if (job) {
+      this.jobs.failLost(
+        id,
+        capReason(job, gone.queuePosition, gone.worked === true, this.jobs.time())
+      );
+    }
+    this.retryExpiredCancel(id, gone);
+  }
+
+  /** Send an ended expired job's cancel on its file's socket, once per socket, to its run only. */
+  private retryExpiredCancel(id: string, gone: ExpiredLost): void {
+    const serving = this.connections.get(gone.fileKey);
+    if (!serving || !sameSession(gone.session, serving.session)) return;
+    if (gone.cancelledOn === serving.ws) return;
+    gone.cancelledOn = serving.ws;
     this.sendCeilingCancel(id, gone.fileKey, gone.session);
   }
 
@@ -1058,7 +1112,9 @@ export class Bridge {
     this.pending.delete(id);
     this.cancelsSent.delete(id);
     const job = this.jobs.get(id);
-    const reason = job ? capReason(job, queuePosition, worked) : STARTED_UNSEEN_CAP_REASON;
+    const reason = job
+      ? capReason(job, queuePosition, worked, this.jobs.time())
+      : STARTED_UNSEEN_CAP_REASON;
     this.jobs.fail(id, "failed", reason);
     this.sendCeilingCancel(id, live.fileKey, live.session);
     live.reject(new Error(reason), "failed");
@@ -1132,7 +1188,7 @@ export class Bridge {
       // it is asked to stop, as the ceiling's timer would have asked (this run only).
       this.dropLost(id);
       this.cancelsSent.delete(id);
-      this.jobs.failLost(id, capReason(job, queuePosition, worked));
+      this.jobs.failLost(id, capReason(job, queuePosition, worked, this.jobs.time()));
       this.sendCeilingCancel(id, kept.pending.fileKey, kept.pending.session);
       return;
     }
@@ -1251,6 +1307,8 @@ export class Bridge {
   ): { entry: ConnectionEntry; notice?: string; matchedBy?: MatchedBy } {
     // Present but blank names no file; read as omitted it would reach the only open file.
     if (isBlankFileKey(fileKey)) throw new Error(BLANK_FILE_KEY);
+    // A supplied session pins the call to one plugin run, so it is exact whatever `exact` says.
+    if (options.session !== undefined && !options.exact) options = { ...options, exact: true };
     // Exact means "this file, by key": with no key, the sole-file default would be a guess.
     if (options.exact && !fileKey) {
       throw new Error(
@@ -2019,8 +2077,8 @@ ${notice}`);
             job?.state === "queued"
               ? QUEUED_CAP_REASON
               : pastAbsolute
-                ? absoluteCapReason(startedAt, job?.ranFrom)
-                : ceilingReason(job?.ranFrom ?? startedAt, lastProgressAt)
+                ? absoluteCapReason(startedAt, job?.ranFrom, this.jobs.time())
+                : ceilingReason(job?.ranFrom ?? startedAt, lastProgressAt, this.jobs.time())
           );
           this.sendCeilingCancel(requestId, entry.fileKey, entry.session);
           // Never reached the wait limit (cannot happen with these constants): still answer.
@@ -2078,7 +2136,7 @@ ${notice}`);
         },
       };
     }
-    return { job, answer: duplicateAnswer(requestType, job) };
+    return { job, answer: duplicateAnswer(requestType, job, this.jobs.time()) };
   }
 
   private nextId(): string {
@@ -2183,10 +2241,9 @@ export function matchFile(
  * 15 minutes moves the end to its stall window, capped at 60 minutes; otherwise the plain
  * 15-minute limit applies.
  */
-function ceilingReason(startedAt: number, lastProgressAt: number | undefined): string {
+function ceilingReason(startedAt: number, lastProgressAt: number | undefined, now: number): string {
   const inspect = "Figma may still be running it; inspect the file before re-running.";
   if (lastProgressAt === undefined) return `exceeded 15 minutes. ${inspect}`;
-  const now = Date.now();
   const minutes = (ms: number): number => Math.round(ms / 60_000);
   const ran = `ran for ${minutes(now - startedAt)} minutes and`;
   const stallEnd = lastProgressAt + STALL_MS;
@@ -2224,29 +2281,47 @@ function sameSession(recorded: string | undefined, session: string | undefined):
  * word when this one says nothing of the queue or its work), started at an unknown time (last
  * seen queued, now working), or ran from a known start.
  */
-function capReason(job: JobRecord, queuePosition: number | undefined, worked: boolean): string {
+function capReason(
+  job: JobRecord,
+  queuePosition: number | undefined,
+  worked: boolean,
+  now: number
+): string {
   const lastQueued = (job.progress?.queuePosition ?? 0) > 0;
   const queued = queuePosition !== undefined ? queuePosition > 0 : !worked && lastQueued;
   if (queued) return QUEUED_CAP_REASON;
   if (lastQueued && job.ranFrom === undefined) return STARTED_UNSEEN_CAP_REASON;
-  return absoluteCapReason(job.createdAt, job.ranFrom);
+  return absoluteCapReason(job.createdAt, job.ranFrom, now);
 }
 
 /** A job last seen queued reported work after its cap: it started, but when is unknown. */
 const STARTED_UNSEEN_CAP_REASON =
   "reached the 60-minute limit, counted from when the call was sent, while the plugin was disconnected; it had started by then (when is unknown), so it was asked to stop. Figma may still be running it; inspect the file before re-running.";
 
+/**
+ * Whether an answer is the plugin's refusal to start the call ("Not run: …", or removed from
+ * its queue before it started): its own word that nothing ran, which outranks any cap wording.
+ */
+function isPreStartRefusal(resp: BridgeResponse): boolean {
+  return (
+    resp.data === undefined &&
+    typeof resp.error === "string" &&
+    (resp.error.startsWith("Not run:") ||
+      resp.error.startsWith("Cancelled before it started. Nothing was changed."))
+  );
+}
+
 /** A lost job's answer came after its cap; when it started is unknown, so no running time. */
 const LATE_ANSWER_CAP_REASON =
   "Its answer arrived after the 60-minute limit, counted from when the call was sent (the plugin was disconnected meanwhile), so the job ended failed, not done. The script may have run to the end: inspect the file before re-running.";
 
-function absoluteCapReason(sentAt: number, ranFrom: number | undefined): string {
+function absoluteCapReason(sentAt: number, ranFrom: number | undefined, now: number): string {
   const minutes = (ms: number): number => Math.round(ms / 60_000);
   const inspect = "Figma may still be running it; inspect the file before re-running.";
   if (ranFrom !== undefined && ranFrom > sentAt) {
-    return `ran for ${minutes(Date.now() - ranFrom)} minutes after waiting ${minutes(ranFrom - sentAt)} in the queue, and reached the 60-minute limit, counted from when the call was sent, which neither the queue nor progress can extend. ${inspect}`;
+    return `ran for ${minutes(now - ranFrom)} minutes after waiting ${minutes(ranFrom - sentAt)} in the queue, and reached the 60-minute limit, counted from when the call was sent, which neither the queue nor progress can extend. ${inspect}`;
   }
-  return `ran for ${minutes(Date.now() - sentAt)} minutes and reached the 60-minute limit, counted from when the call was sent, which progress cannot extend. ${inspect}`;
+  return `ran for ${minutes(now - sentAt)} minutes and reached the 60-minute limit, counted from when the call was sent, which progress cannot extend. ${inspect}`;
 }
 
 /** A progress frame's `waitingBehind`, kept only as two short strings. */

@@ -218,6 +218,25 @@ export class Leader {
           return;
         }
 
+        // A supplied session is checked once, here, for every route: a value that is not a
+        // usable token pins nothing, so the call is refused rather than sent unpinned.
+        if (rpcReq.session !== undefined && rpcSession(rpcReq.session) === undefined) {
+          this.sendJSON(res, 400, {
+            error:
+              "session is not a usable plugin session token (1 to 64 letters, digits or . : + - _), so this pinned request was not sent. Pass the session the relay returned, or none.",
+          });
+          return;
+        }
+
+        // get_job and cancel_job answer from the relay's own job records, which no session can
+        // hold: a pin on them would be ignored, so it is refused.
+        if (rpcReq.session !== undefined && LOCAL_TOOLS.has(rpcReq.tool)) {
+          this.sendJSON(res, 400, {
+            error: `${rpcReq.tool} answers from the relay's own job records and is not held to a plugin session, so it is not sent with one. Call it without session.`,
+          });
+          return;
+        }
+
         if (pinned && (rpcReq.exact !== true || rpcSession(rpcReq.session) === undefined)) {
           this.sendJSON(res, 400, {
             error: `${PINNED_RPC_PATH} is for a request pinned to a plugin session: it needs exact: true and a session.`,
@@ -275,6 +294,15 @@ export class Leader {
         // Server-only tools such as process_image were refused by validateRpc above.
         if (rpcReq.tool === "save_screenshots") {
           const params = validatedParams ?? {};
+          const session = rpcSession(rpcReq.session);
+          // A pin needs the key it holds: with none, the only open file would be a guess.
+          if (session !== undefined && fileKey === undefined) {
+            this.sendJSON(res, 200, {
+              error:
+                "Exact routing needs a fileKey, and none was given, so this request was not sent to a guessed file. Pass the fileKey with the session.",
+            });
+            return;
+          }
           // Every export after the first goes to the file that answered it (sameFileSender).
           const sender = sameFileSender(
             (requestType, nodeIds, sendParams, key, options) =>
@@ -291,9 +319,9 @@ export class Leader {
             // The exports are written to disk, so a supplied key is exact from the first export
             // (as in the MCP tool), and so is an exact RPC; with neither, the only file is used.
             rpcReq.exact === true || fileKey !== undefined,
-            // On /rpc/pinned the call's session holds from the first export, never a
+            // A supplied session (on any route) holds from the first export, never a
             // replacement session that took the key since.
-            pinned ? rpcSession(rpcReq.session) : undefined
+            session
           );
           const result = await executeSaveScreenshots(
             sender,
@@ -308,9 +336,9 @@ export class Leader {
             ...(notice ? { notice } : {}),
             // A pinned batch answers for the key and session it was held to, which the follower
             // checks; every export was sent and checked against them.
-            ...(pinned && fileKey !== undefined
+            ...(session !== undefined && fileKey !== undefined
               ? // The canonical key, as the bridge routed every export: trimmed.
-                { fileKey: fileKey.trim(), session: rpcSession(rpcReq.session) }
+                { fileKey: fileKey.trim(), session }
               : {}),
           });
           return;

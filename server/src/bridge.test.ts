@@ -3560,6 +3560,17 @@ describe("get_job", () => {
     b.close();
   });
 
+  test("a keyed duplicate times a running job by the store's clock", () => {
+    let t = 1_000_000;
+    const store = new JobStore({ now: () => t });
+    const b = new Bridge(undefined, store);
+    store.create({ ...jobInput("req-dup"), requestKey: "k", paramsHash: "h" });
+    t += 250;
+    const found = (b as any).keyedAnswer("run_script", "target", "k", "h");
+    expect((found.answer.data as { elapsedMs: number }).elapsedMs).toBe(250);
+    b.close();
+  });
+
   test("get_job's waitMs is capped five seconds under the wait limit", async () => {
     const b = new Bridge(undefined, undefined, 20_000);
     b.jobs.create(jobInput("req-cap"));
@@ -5106,6 +5117,109 @@ describe("lost and re-attached jobs", () => {
     const next = await connectWith("fileKey=target&session=s2&durable=1");
     next.send(JSON.stringify({ type: "relay-hello", running: [] }));
     await until(() => !(bridge as any).expiredLost.has(id));
+  });
+
+  // The cap's check fired while the run was unreachable: its cancel went nowhere, so the record
+  // stays and the run's next report from a socket that serves it gets the cancel again.
+  test("an expired job's cap cancel is retried when its run reconnects after the cap", async () => {
+    const { id, bridge } = await lostOn("fileKey=target&session=s1&durable=1");
+    (bridge as any).expireLost(id);
+    const back = await connectWith("fileKey=target&session=s1&durable=1");
+    back.send(hello(id));
+    await until(() => (bridge as any).expiredLost.get(id)?.timer !== undefined);
+    back.close();
+    await until(() => !(bridge as any).connections.has("target"));
+    setSystemTime(Date.now() + ABSOLUTE_CEILING_MS + 1_000);
+    try {
+      (bridge as any).expiredCapDue(id);
+      expect(bridge.jobs.get(id)!.state).toBe("failed");
+      expect((bridge as any).expiredLost.has(id)).toBe(true);
+      const again = await connectWith("fileKey=target&session=s1&durable=1");
+      const frames: Array<{ type?: string; params?: { jobId?: string } }> = [];
+      again.on("message", (d) => frames.push(JSON.parse(d.toString())));
+      again.send(hello(id));
+      await until(() => frames.some((f) => f.type === "cancel_job"));
+      expect(frames.find((f) => f.type === "cancel_job")!.params?.jobId).toBe(id);
+      // One cancel per socket: a progress frame on the same socket does not repeat it.
+      again.send(JSON.stringify({ type: "relay-progress", jobId: id, progress: { done: 2 } }));
+      await settled();
+      expect(frames.filter((f) => f.type === "cancel_job")).toHaveLength(1);
+    } finally {
+      setSystemTime();
+    }
+  });
+
+  test("an expired job's kept cap record is bounded in time", async () => {
+    const { id, bridge } = await lostOn("fileKey=target&session=s1&durable=1");
+    (bridge as any).expireLost(id);
+    setSystemTime(Date.now() + ABSOLUTE_CEILING_MS + 1_000);
+    try {
+      (bridge as any).expiredCapDue(id);
+      expect((bridge as any).expiredLost.has(id)).toBe(true);
+      expect((bridge as any).expiredLost.get(id).timer).toBeDefined();
+    } finally {
+      setSystemTime();
+    }
+  });
+
+  // Its run said it had started before the cap: the cap's check must not call it queued.
+  test("an expired job last seen queued that reported work before its cap is not called queued", async () => {
+    const target = await connectWith("fileKey=target&session=s1&durable=1");
+    const bridge = leader.getBridge();
+    const received = frameOf(target);
+    bridge.sendWithParams("run_script", undefined, { code: "1" }, "target").catch(() => {});
+    const { requestId: id } = await received;
+    target.send(
+      JSON.stringify({ type: "relay-progress", jobId: id, progress: { queuePosition: 1 } })
+    );
+    await until(() => bridge.jobs.get(id)!.state === "queued");
+    await closeAndWaitLost(target, id);
+    (bridge as any).expireLost(id);
+    const back = await connectWith("fileKey=target&session=s1&durable=1");
+    back.send(JSON.stringify({ type: "relay-progress", jobId: id, progress: { done: 1 } }));
+    await until(() => (bridge as any).expiredLost.get(id)?.timer !== undefined);
+    setSystemTime(Date.now() + ABSOLUTE_CEILING_MS + 1_000);
+    try {
+      (bridge as any).expiredCapDue(id);
+      const job = bridge.jobs.get(id)!;
+      expect(job.state).toBe("failed");
+      expect(job.reason).not.toContain("Waited in the queue");
+    } finally {
+      setSystemTime();
+    }
+  });
+
+  // The plugin refused to start it (its cap's start deadline passed): that answer is the truth,
+  // so the relay must not claim it ran for an hour.
+  test("a queued job's pre-start refusal after the cap keeps its own words", async () => {
+    const target = await connectWith("fileKey=target&session=s1&durable=1");
+    const bridge = leader.getBridge();
+    const received = frameOf(target);
+    const call = bridge.sendWithParams("run_script", undefined, { code: "1" }, "target");
+    call.catch(() => {});
+    const request = await received;
+    const id = request.requestId;
+    target.send(
+      JSON.stringify({ type: "relay-progress", jobId: id, progress: { queuePosition: 1 } })
+    );
+    await until(() => bridge.jobs.get(id)!.state === "queued");
+    setSystemTime(Date.now() + ABSOLUTE_CEILING_MS + 1_000);
+    try {
+      target.send(
+        JSON.stringify({
+          type: "run_script",
+          requestId: id,
+          error: "Not run: its deadline passed before it started.",
+        })
+      );
+      await until(() => bridge.jobs.get(id)!.state !== "queued");
+      const job = bridge.jobs.get(id)!;
+      expect(job.state).toBe("failed");
+      expect(JSON.stringify(job)).toContain("Not run");
+      expect(JSON.stringify(job)).not.toContain("ran for");
+    } finally {
+      setSystemTime();
+    }
   });
 
   test("a queued job moved by work reported after its cap ends with no made-up running time", async () => {
