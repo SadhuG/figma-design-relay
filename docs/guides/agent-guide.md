@@ -311,7 +311,8 @@ A call that can outlive one MCP call (`run_script`, `import_html_layers`, `gener
   sandbox, so the script does not stop. A script without pauses runs to the end: wait with
   `get_job`. A script that declares its own `figma` runs but cannot be cancelled. The guard is
   cooperative, not a security boundary. Changes made before a cancel stay; one undo removes
-  them. Record: [`2026-11-14-release-3-live-check.md`](../reference/2026-11-14-release-3-live-check.md).
+  them, unless `get_job` reports the job's changes as unreliable: the queue released it while
+  it ran, so another edit may follow it in the undo history. Inspect the file before undoing. Record: [`2026-11-14-release-3-live-check.md`](../reference/2026-11-14-release-3-live-check.md).
 - **Queueing.** Editing calls to one file run one at a time. A call can answer `queued` with a
   `queuePosition` (1 is next) and the job it waits behind. A quick editing call stuck behind a
   job is refused about 170 s after the relay sent it with "Not run ... Nothing was changed";

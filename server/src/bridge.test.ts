@@ -4415,6 +4415,10 @@ describe("requestKey", () => {
 });
 
 describe("lost and re-attached jobs", () => {
+  // A plugin from 0.13 on, which names its run: only that run can take a lost job back. (One
+  // that sends no session never re-attaches: its reconnect is another connection's token.)
+  const connect = (fileKey: string): Promise<WebSocket> =>
+    connectWith(`fileKey=${fileKey}&session=s1`);
   const frameOf = (socket: WebSocket): Promise<BridgeRequest> =>
     new Promise((resolve) =>
       socket.once("message", (data) => resolve(JSON.parse(data.toString())))
@@ -5333,6 +5337,73 @@ describe("lost and re-attached jobs", () => {
     } finally {
       setSystemTime();
     }
+  });
+
+  // A socket without a session (an older plugin's) that took the file's key is another run: it
+  // can neither take the lost job back nor settle it.
+  test("a sessionless socket's hello does not re-attach another run's lost job", async () => {
+    const { id, bridge } = await lostOn("fileKey=target&session=s1&durable=1");
+    const other = await connectWith("fileKey=target&durable=1");
+    other.send(hello(id));
+    other.send(JSON.stringify({ type: "relay-progress", jobId: id, progress: { done: 1 } }));
+    await settled();
+    expect(bridge.jobs.get(id)!.state).toBe("lost");
+    expect((bridge as any).lostPending.has(id)).toBe(true);
+  });
+
+  test("a sessionless socket's answer does not settle another run's job", async () => {
+    const { id, bridge } = await lostOn("fileKey=target&session=s1&durable=1");
+    const other = await connectWith("fileKey=target&durable=1");
+    other.send(JSON.stringify({ type: "run_script", requestId: id, data: "not mine" }));
+    await settled();
+    expect(bridge.jobs.get(id)!.state).toBe("lost");
+    // Its own run, back on the file, still can.
+    other.close();
+    await until(() => !(bridge as any).connections.has("target"));
+    const back = await connectWith("fileKey=target&session=s1&durable=1");
+    back.send(JSON.stringify({ type: "run_script", requestId: id, data: "mine" }));
+    await until(() => bridge.jobs.get(id)!.state === "done");
+  });
+
+  test("a socket without a session still answers its own calls", async () => {
+    const legacy = await connectWith("fileKey=target");
+    const bridge = leader.getBridge();
+    const received = frameOf(legacy);
+    const call = bridge.sendWithParams("run_script", undefined, { code: "1" }, "target");
+    const { requestId: id } = await received;
+    legacy.send(JSON.stringify({ type: "run_script", requestId: id, data: "ok" }));
+    expect((await call).data).toBe("ok");
+  });
+
+  // A copy of the file took the key while the run was away, so the relay told the run to take a
+  // window key: the run's jobs follow it there.
+  test("a run the relay re-keyed recovers its lost job under its new key", async () => {
+    const { id, bridge } = await lostOn("fileKey=target&session=s1&durable=1");
+    await connectWith("fileKey=target&session=s2&durable=1");
+    const refused = await connectWith("fileKey=target&session=s1&durable=1");
+    const types: string[] = [];
+    refused.on("message", (d) => types.push(JSON.parse(d.toString()).type));
+    await new Promise<void>((resolve) => refused.once("close", () => resolve()));
+    expect(types).toEqual(["relay-rekey"]);
+    const moved = await connectWith("fileKey=target-w1&session=s1&durable=0&keyReason=duplicate");
+    const frames: Array<{ type?: string; params?: { jobId?: string } }> = [];
+    moved.on("message", (d) => frames.push(JSON.parse(d.toString())));
+    moved.send(hello(id));
+    await until(() => bridge.jobs.get(id)!.state === "running");
+    // A cancel now reaches the run where it is, not the copy on the old key.
+    const cancel = bridge.handleLocal("cancel_job", { jobId: id });
+    await until(() => frames.some((f) => f.type === "cancel_job"));
+    const request = frames.find((f) => f.type === "cancel_job") as { requestId: string };
+    moved.send(
+      JSON.stringify({
+        type: "cancel_job",
+        requestId: request.requestId,
+        data: { jobId: id, outcome: "too-late" },
+      })
+    );
+    await cancel;
+    moved.send(JSON.stringify({ type: "run_script", requestId: id, data: "recovered" }));
+    await until(() => bridge.jobs.get(id)!.state === "done");
   });
 
   // A socket of another run (an older plugin's, which sends no session) shares the file key: its

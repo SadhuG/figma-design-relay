@@ -418,7 +418,8 @@ describe("JobStore", () => {
       store.settle(`q${i}`, { type: "x", requestId: "r", data: i });
     }
     expect(store.get("slow")?.state).toBe("running");
-    expect(store.list("file-a")).toHaveLength(3);
+    // The limit counts finished jobs only: the running one comes on top.
+    expect(store.list("file-a")).toHaveLength(4);
     // All unfinished: the file may exceed the limit.
     const all = new JobStore({ now: clock().now, perFileLimit: 2 });
     for (let i = 0; i < 4; i++) all.create(input({ jobId: `r${i}` }));
@@ -433,10 +434,23 @@ describe("JobStore", () => {
     for (let i = 0; i < 4; i++) store.settle(`r${i}`, { type: "x", requestId: "r", data: i });
     expect(store.list("file-a")).toHaveLength(5);
     store.sweep();
-    expect(store.list("file-a")).toHaveLength(2);
+    expect(store.list("file-a")).toHaveLength(3);
     expect(store.get("still")?.state).toBe("running");
     expect(store.get("r3")).toBeDefined();
     expect(store.get("r0")).toBeUndefined();
+  });
+
+  // Running jobs never use up the quota: a keyed edit that settles beside them keeps its record,
+  // so a retry with its key finds it instead of running the edit again.
+  test("a keyed job that finishes among running jobs survives the sweep", () => {
+    const store = new JobStore({ now: clock().now, perFileLimit: 3 });
+    for (let i = 0; i < 3; i++) store.create(input({ jobId: `busy${i}` }));
+    store.create(input({ jobId: "edit", requestKey: "k" }));
+    store.settle("edit", { type: "x", requestId: "r", data: 1 });
+    store.create(input({ jobId: "next" }));
+    store.sweep();
+    expect(store.get("edit")?.state).toBe("done");
+    expect(store.findByKey("file-a", "k")?.jobId).toBe("edit");
   });
 
   test("eviction takes jobs without a requestKey before keyed ones", () => {

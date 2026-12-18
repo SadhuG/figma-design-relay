@@ -178,7 +178,7 @@ export class JobStore {
       startedAt: input.startedAt ?? t,
     };
     this.jobs.set(record.jobId, record);
-    this.enforceLimit(record.fileKey);
+    this.enforceLimit(record.fileKey, 1);
     return this.view(record);
   }
 
@@ -436,31 +436,32 @@ export class JobStore {
   }
 
   /**
-   * Drops finished jobs of a file past the limit: those without a requestKey first (oldest
-   * first), then the oldest keyed ones, which may be a retry's only record. A job that is
-   * still running is never evicted (its late result would be lost), so a file full of
-   * unfinished jobs may exceed the limit.
-   */
-  /**
    * Whether a `lost` job may still be recovered (the relay keeps its request for the plugin's
    * late answer). Such a job is not evicted: a keyed retry must find it, not run it again.
    */
   keepLost?: (jobId: string) => boolean;
 
-  private enforceLimit(fileKey: string): void {
-    let count = 0;
+  /**
+   * Keeps a file's finished, evictable jobs within the limit, dropping those without a
+   * requestKey first (oldest first), then the oldest keyed ones, which may be a retry's only
+   * record. Running and recoverable jobs are never evicted and don't count, so they never crowd
+   * out a finished keyed edit; a file busy with many may exceed the limit. `reserve` keeps room
+   * for a job just created, which will finish too.
+   */
+  private enforceLimit(fileKey: string, reserve = 0): void {
     const unkeyed: string[] = [];
     const keyed: string[] = [];
     // Map iterates in insertion order, so the oldest come first.
     for (const record of this.jobs.values()) {
       if (record.fileKey !== fileKey) continue;
-      count += 1;
       const recoverable = record.state === "lost" && this.keepLost?.(record.jobId) === true;
       if (FINISHED.has(record.state) && !recoverable) {
         (record.requestKey === undefined ? unkeyed : keyed).push(record.jobId);
       }
     }
-    const excess = count - this.perFileLimit;
+    // Only finished jobs count: running ones would otherwise crowd out the one record of a
+    // keyed edit that just finished, and a retry would run it again.
+    const excess = unkeyed.length + keyed.length + reserve - this.perFileLimit;
     for (const id of [...unkeyed, ...keyed].slice(0, Math.max(0, excess))) {
       this.jobs.delete(id);
       this.waiters.delete(id);
