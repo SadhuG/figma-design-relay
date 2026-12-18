@@ -1,5 +1,6 @@
 import { evalDirect } from "./eval-direct";
-import { CANCEL_MESSAGE, type RelayScriptApi } from "./script-guard";
+import { CANCELLED_BEFORE_START } from "./edit-queue";
+import { CancelledError, type RelayScriptApi } from "./script-guard";
 import { toJsonSafe } from "./script-result";
 
 /** Largest script accepted, in characters. Mirrored by the server's Zod schema. */
@@ -11,7 +12,14 @@ export const MAX_RESULT_CHARS = 200_000;
 export type ScriptOutcome =
   | { ok: true; value?: unknown; note?: string }
   | { ok: true; truncated: true; valuePreview: string; note?: string }
-  | { ok: false; error: string; notStarted?: true };
+  | {
+      ok: false;
+      error: string;
+      /** The body never ran (a cancel or the deadline came first): nothing was changed. */
+      notStarted?: true;
+      /** The guard stopped the body on a cancel: what ran before it remains. */
+      cancelled?: true;
+    };
 
 /** The note a script gets when it declared its own `figma` and so ran without the guard. */
 export const UNGUARDED_NOTE = "This script declares its own figma, so it can't be cancelled.";
@@ -95,7 +103,9 @@ export const runScript = async (
     }
     // A cancel that landed before the body starts (while its fonts loaded, say) stops it here:
     // the guard alone would let the body run until its first call into figma.
-    if (scope?.relay.cancelled()) throw new Error(CANCEL_MESSAGE);
+    if (scope?.relay.cancelled()) {
+      return { ok: false, error: CANCELLED_BEFORE_START, notStarted: true };
+    }
     if (scope?.mayStart && !scope.mayStart()) {
       return {
         ok: false,
@@ -108,6 +118,9 @@ export const runScript = async (
     return {
       ok: false,
       error: error instanceof Error ? `${error.name}: ${error.message}` : String(error),
+      // Only the guard's own error says a cancel stopped it; a thrown look-alike is the
+      // script's error.
+      ...(error instanceof CancelledError ? { cancelled: true as const } : {}),
     };
   }
 

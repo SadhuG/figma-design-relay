@@ -2062,10 +2062,12 @@ test("a released job's late end skips its undo commit, stops following pages at 
     expect(listeners.size).toBe(0);
     // The panel hears of the release, and its running list no longer names the job.
     expect(messages.some((m) => m.type === "job-released" && m.requestId === "rel-a")).toBe(true);
+    // It stays in the running list (the relay's hello must still name it, so a reconnect
+    // keeps its recovery), marked released so the panel stops showing it.
     const status = messages.filter((m) => m.type === "plugin-status").at(-1);
     expect(
-      status.payload.runningJobs.some((j: { requestId: string }) => j.requestId === "rel-a")
-    ).toBe(false);
+      status.payload.runningJobs.find((j: { requestId: string }) => j.requestId === "rel-a")
+    ).toMatchObject({ released: true });
     await b;
     const commitsBefore = commits.length;
     g.__relA!();
@@ -2073,6 +2075,7 @@ test("a released job's late end skips its undo commit, stops following pages at 
     expect(commits.length).toBe(commitsBefore);
     const answer = messages.find((m) => m.requestId === "rel-a" && m.type === "run_script");
     expect(answer.error).toContain("Cancelled by request");
+    expect(answer.code).toBe("cancelled");
     expect(answer.error).not.toContain("Changes:");
     expect(answer.changes).toEqual({
       unreliable: true,
@@ -2146,7 +2149,9 @@ test("a cancel confirmed while fonts preload stops the script before its body ru
     await job;
     const answer = messages.find((m) => m.requestId === "preload-a" && m.type === "run_script");
     expect(g.__bodyRan).toBeUndefined();
-    expect(answer.error).toContain("Cancelled by request");
+    // The body never ran: a structured pre-start answer the relay ends as cancelled.
+    expect(answer.error).toContain("Cancelled before it started. Nothing was changed.");
+    expect(answer.code).toBe("not-started");
   } finally {
     delete g.__bodyRan;
     api.currentPage = currentPage;

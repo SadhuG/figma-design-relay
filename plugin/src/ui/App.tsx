@@ -343,7 +343,8 @@ export default function App() {
         runningJobs.current = Array.isArray(msg.payload?.runningJobs)
           ? msg.payload.runningJobs
           : [];
-        jobs.current.noteRunning(runningJobs.current);
+        // A released job stays in the hello (for the relay), never in the chip.
+        jobs.current.noteRunning(runningJobs.current.filter((job) => !job.released));
         // A job forwarded just before a reconnect can start after its hello: tell the relay now.
         const ws = socketRef.current;
         if (ws?.readyState === WebSocket.OPEN) {
@@ -365,8 +366,8 @@ export default function App() {
       }
 
       // The plugin moved on from a job that still runs (a cancelled script that hung): the panel
-      // stops showing it and announcing it. Its answer, if it ever comes, still goes through:
-      // it carries its own tracked flag, so nothing here needs to remember it.
+      // stops showing it. The relay still hears of it in hellos (the plugin keeps it listed), so
+      // its announcement stays; its answer, if it ever comes, still goes through.
       if (msg.type === "job-released") {
         if (typeof msg.requestId === "string") {
           const at = Date.now();
@@ -374,7 +375,6 @@ export default function App() {
           notices.current.requestFinished(msg.requestId, at);
           progress.current.finish(msg.requestId);
           jobs.current.finish(msg.requestId);
-          announced.current.answered(msg.requestId);
           bumpActivity();
         }
         return;

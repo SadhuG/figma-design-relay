@@ -1971,16 +1971,23 @@ ${notice}`);
       const resolve = (resp: BridgeResponse): void => {
         let bridgeNotice: string | undefined;
         if (tracked) {
-          // A cancel was confirmed (or sent and still unconfirmed): the script's "Cancelled by
-          // request" ends the job as cancelled, in the relay's words; any other answer means
-          // the script got there first.
+          // A cancel was confirmed (or sent and still unconfirmed): the plugin's own cancel
+          // answer ends the job as cancelled, in the relay's words; any other answer means the
+          // script got there first. Only the plugin's code counts, never the words: a script
+          // can throw either message after changing the file.
           const sent = this.cancelsSent.delete(requestId);
           const cancelling = sent || this.jobs.get(requestId)?.cancelRequested === true;
-          if (cancelling && resp.error !== undefined && CANCELLED_BEFORE_START.test(resp.error)) {
+          if (
+            cancelling &&
+            resp.error !== undefined &&
+            resp.code === NOT_STARTED_CODE &&
+            CANCELLED_BEFORE_START.test(resp.error)
+          ) {
             this.jobs.settle(requestId, resp, { cancelled: resp.error });
           } else if (
             cancelling &&
             resp.error !== undefined &&
+            resp.code === CANCELLED_CODE &&
             CANCELLED_BY_REQUEST.test(resp.error)
           ) {
             // The relay's words, then the plugin's line of what the script changed before it stopped.
@@ -2357,6 +2364,9 @@ function isPreStartRefusal(resp: BridgeResponse): boolean {
 
 /** The plugin's code for a call it refused before its work began (plugin edit-queue.ts). */
 const NOT_STARTED_CODE = "not-started";
+
+/** The plugin's code for a script its guard stopped on a cancel (plugin script-guard.ts). */
+const CANCELLED_CODE = "cancelled";
 
 /** A lost job's answer came after its cap; when it started is unknown, so no running time. */
 const LATE_ANSWER_CAP_REASON =

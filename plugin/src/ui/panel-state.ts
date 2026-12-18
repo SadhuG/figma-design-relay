@@ -473,6 +473,8 @@ export interface RunningJob {
   startedAt: number;
   /** Its place in the plugin's edit queue, 0 once it runs; absent from older plugins. */
   queuePosition?: number;
+  /** The plugin's queue moved on from it while it still runs: not shown in the chip. */
+  released?: boolean;
 }
 
 /**

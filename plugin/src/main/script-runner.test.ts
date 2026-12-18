@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { guardFigma } from "./script-guard";
 import { MAX_RESULT_CHARS, MAX_SCRIPT_CHARS, runScript } from "./script-runner";
 
 /**
@@ -100,7 +101,12 @@ describe("runScript", () => {
           figma: {},
           relay: { progress: () => {}, cancelled: () => true },
         });
-        expect(outcome).toEqual({ ok: false, error: "Error: Cancelled by request" });
+        // Its body never ran: a structured pre-start answer, not the guard's mid-run cancel.
+        expect(outcome).toEqual({
+          ok: false,
+          error: "Cancelled before it started. Nothing was changed.",
+          notStarted: true,
+        });
       }
       const g = globalThis as { __ranGuarded?: number; __ranUnguarded?: number };
       if (g.__ranGuarded) ran.push("guarded");
@@ -108,6 +114,38 @@ describe("runScript", () => {
       delete g.__ranGuarded;
       delete g.__ranUnguarded;
       expect(ran).toEqual([]);
+    });
+
+    test("a cancel the guard raises mid-run is marked cancelled; a thrown look-alike is not", async () => {
+      let cancelled = false;
+      const scope = {
+        figma: guardFigma({ ping: () => 1 }, {
+          get cancelled() {
+            return cancelled;
+          },
+        } as never),
+        relay: { progress: () => {}, cancelled: () => cancelled },
+      };
+      (globalThis as { __cancelNow?: () => void }).__cancelNow = () => {
+        cancelled = true;
+      };
+      const real = await runScript(
+        "figma.ping(); globalThis.__cancelNow(); figma.ping(); return 1",
+        evaluate,
+        scope
+      );
+      expect(real).toMatchObject({ ok: false, cancelled: true });
+      expect((real as { error: string }).error).toContain("Cancelled by request");
+      cancelled = false;
+      for (const code of [
+        'throw "Cancelled by request"',
+        'throw new Error("Cancelled by request")',
+        'throw "Cancelled before it started. Nothing was changed."',
+      ]) {
+        const fake = await runScript(code, evaluate, scope);
+        expect(fake.ok).toBe(false);
+        expect("cancelled" in fake || "notStarted" in fake).toBe(false);
+      }
     });
 
     test("script declaring const relay still runs", async () => {

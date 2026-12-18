@@ -12,7 +12,7 @@ import {
 } from "../html-figma/figma/images";
 import { runScript } from "./script-runner";
 import { cancelJob, PluginJobs, readProgressMessages, TRACKED_TOOLS } from "./jobs";
-import { guardFigma, type CancelToken } from "./script-guard";
+import { CancelledError, guardFigma, type CancelToken } from "./script-guard";
 import { FontCatalogue, listFonts, runScriptWithFonts } from "./fonts";
 import {
   loadColourSources,
@@ -217,7 +217,7 @@ type PluginResponse = {
   /** A failed tracked job's change record (see attachChanges and attachUnreliable). */
   changes?: ChangeRecord | UnreliableChanges;
   /** On an error: whether the dispatcher refused the request type or the tool failed. */
-  code?: "unknown-request-type" | "tool-error" | typeof NOT_STARTED_CODE;
+  code?: "unknown-request-type" | "tool-error" | "cancelled" | typeof NOT_STARTED_CODE;
 };
 
 /** The dispatcher's refusal of a request type it does not know. */
@@ -253,8 +253,11 @@ const sendStatus = () => {
       /** Lets the panel tell whether the selection is still the one an agent just read. */
       selectionIds: figma.currentPage.selection.map((node) => node.id),
       /** The tracked jobs running now: the panel lists them in its hello after a reconnect. */
-      // A released job may run on, but the plugin has moved on from it: not listed as running.
-      runningJobs: pluginJobs.running().filter((job) => !releasedJobs.isReleased(job.requestId)),
+      // A released job may run on: it stays listed (the relay's hello must name it so a
+      // reconnect keeps its recovery), marked so the panel stops showing it.
+      runningJobs: pluginJobs
+        .running()
+        .map((job) => (releasedJobs.isReleased(job.requestId) ? { ...job, released: true } : job)),
     },
   });
 };
@@ -649,7 +652,7 @@ const editQueue = new EditQueue(
   undefined,
   (requestId) => {
     releasedJobs.release(requestId);
-    // The panel stops showing it and stops announcing it; a late answer still goes through.
+    // The panel stops showing it; the relay still hears of it; a late answer still goes through.
     figma.ui.postMessage({ type: "job-released", requestId });
     sendStatus();
   }
@@ -2504,7 +2507,11 @@ const handleRequest = async (
         // marks the tool result as an error instead of a successful payload
         // that happens to contain a failure.
         if (!outcome.ok) {
-          throw outcome.notStarted ? new NotStartedError(outcome.error) : new Error(outcome.error);
+          throw outcome.notStarted
+            ? new NotStartedError(outcome.error)
+            : outcome.cancelled
+              ? new CancelledError(outcome.error)
+              : new Error(outcome.error);
         }
         return {
           type: request.type,
@@ -2964,7 +2971,9 @@ const handleRequest = async (
           ? "unknown-request-type"
           : error instanceof NotStartedError
             ? NOT_STARTED_CODE
-            : "tool-error",
+            : error instanceof CancelledError
+              ? "cancelled"
+              : "tool-error",
     };
   }
 };

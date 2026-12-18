@@ -3172,6 +3172,7 @@ describe("job progress", () => {
           type: "run_script",
           requestId: id,
           error: "Cancelled before it started. Nothing was changed.",
+          code: "not-started",
         })
       );
       const job = await leader.getBridge().jobs.waitFor(id, 2000);
@@ -3695,6 +3696,7 @@ describe("get_job", () => {
             type: "run_script",
             requestId: id,
             error: "Error: Cancelled by request",
+            code: "cancelled",
           })
         );
         const job = await leader.getBridge().jobs.waitFor(id, 2000);
@@ -3703,6 +3705,27 @@ describe("get_job", () => {
         const got = await leader.getBridge().handleLocal("get_job", { jobId: id });
         expect(got.data).toMatchObject({ state: "cancelled", cancelRequested: true });
       });
+    });
+
+    // The words prove nothing: a script can throw either message after changing the file. Only
+    // the plugin's own code ends a job as cancelled.
+    test("confirmed, then a script's look-alike cancel message: the job fails, not cancelled", async () => {
+      for (const error of [
+        "Cancelled before it started. Nothing was changed.",
+        "Error: Cancelled by request",
+      ]) {
+        await withManualTimers(async (fire) => {
+          const { target, frames } = await plugin((jobId) => ({ jobId, outcome: "cancelled" }));
+          const { id } = await startScript(frames, fire);
+          await leader.getBridge().handleLocal("cancel_job", { jobId: id });
+          target.send(
+            JSON.stringify({ type: "run_script", requestId: id, error, code: "tool-error" })
+          );
+          const job = await leader.getBridge().jobs.waitFor(id, 2000);
+          expect(job.state).toBe("failed");
+          expect(job.reason ?? "").not.toContain("Nothing was changed");
+        });
+      }
     });
 
     test("confirmed, then a success: the job is done, with a note", async () => {
@@ -3828,7 +3851,12 @@ describe("get_job", () => {
           expect(CANCEL_BUSY_MESSAGE).not.toContain("3 minutes");
           // The queued cancel later stops the script: the job still ends as cancelled.
           target.send(
-            JSON.stringify({ type: "run_script", requestId: id, error: "Cancelled by request" })
+            JSON.stringify({
+              type: "run_script",
+              requestId: id,
+              error: "Cancelled by request",
+              code: "cancelled",
+            })
           );
           const job = await leader.getBridge().jobs.waitFor(id, 2000);
           expect(job.state).toBe("cancelled");
@@ -3848,7 +3876,12 @@ describe("get_job", () => {
         const id = frames.find((f) => f.type === "run_script")!.requestId;
         await leader.getBridge().handleLocal("cancel_job", { jobId: id });
         target.send(
-          JSON.stringify({ type: "run_script", requestId: id, error: "Cancelled by request" })
+          JSON.stringify({
+            type: "run_script",
+            requestId: id,
+            error: "Cancelled by request",
+            code: "cancelled",
+          })
         );
         const resp = await call;
         expect(resp.error).toBe(CANCELLED);
@@ -3880,6 +3913,7 @@ describe("get_job", () => {
             type: "run_script",
             requestId: id,
             error: `Cancelled by request${CHANGES_LINE}`,
+            code: "cancelled",
             changes: CHANGES,
           })
         );
@@ -4673,7 +4707,7 @@ describe("lost and re-attached jobs", () => {
     leader.getBridge().jobs.requestCancel(id);
     await closeAndWaitLost(target, id);
     const next = await connect("target");
-    next.send(answer(id, { error: "Cancelled by request" }));
+    next.send(answer(id, { error: "Cancelled by request", code: "cancelled" }));
     await until(() => leader.getBridge().jobs.get(id)!.state !== "lost");
     expect(leader.getBridge().jobs.get(id)!.state).toBe("cancelled");
   });
@@ -4763,7 +4797,7 @@ describe("lost and re-attached jobs", () => {
     const bridge = leader.getBridge();
     await until(() => bridge.jobs.get(id)!.state === "running");
     expect((bridge as any).cancelsSent.has(id)).toBe(true);
-    next.send(answer(id, { error: "Cancelled by request" }));
+    next.send(answer(id, { error: "Cancelled by request", code: "cancelled" }));
     await until(() => bridge.jobs.get(id)!.state === "cancelled");
   });
 
