@@ -834,7 +834,7 @@ export function registerTools(
 
   server.tool(
     "get_screenshot",
-    "Returns images of the selected nodes or specific nodes by ID, sized to fit (about 2,000 px and 1.5 MB each), instead of the base64 JSON text it returned before 0.13.0: a client that parses that JSON must pass raw: true to keep getting it. A very tall or wide frame comes back as tiles in PNG; a JPG is one fitted image. When the images are too many or too large for one reply, or one is still over the limit, they are saved as files and one preview comes inline: the first image, shrunk to fit if needed; else a later image that fits as it is, at its own size; and no preview when none fits. When multiple files are connected, specify fileKey.",
+    "Returns images of the selected nodes or specific nodes by ID, sized to fit (about 2,000 px and 1.5 MB each), instead of the base64 JSON text it returned before 0.13.0: a client that parses that JSON must pass raw: true to keep getting it. A PNG of a very tall or large node can come back as tiles; a JPG is one fitted image per node. When the images are too many or too large for one reply, or one is still over the limit, they are saved as files and one preview comes inline: the first image, shrunk to fit if needed; else a later image that fits as it is, at its own size; and no preview when none fits. When multiple files are connected, specify fileKey.",
     toolInputSchemas.get_screenshot.shape,
     async ({ nodeIds, format, scale, clip, raw, fileKey }): Promise<ToolResult> => {
       const params: Record<string, unknown> = {};

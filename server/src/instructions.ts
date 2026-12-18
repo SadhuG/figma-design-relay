@@ -7,7 +7,7 @@ START
 TOOLS
 - Prefer a dedicated tool (create_frame, set_auto_layout, set_text_content, ...) over run_script. Use run_script only when no tool does the job.
 - For web images use create_image. figma.createImageAsync(url) is blocked inside run_script.
-- get_screenshot returns images sized to fit; a very tall or wide PNG comes back as tiles. Use save_screenshots only when you need full-resolution files.
+- get_screenshot returns images sized to fit; a PNG of a very tall or large node can come back as tiles. Use save_screenshots only when you need full-resolution files.
 - After edits, confirm the layout with check_layout before taking a screenshot.
 
 SCRIPTS

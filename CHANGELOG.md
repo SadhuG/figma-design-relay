@@ -41,8 +41,8 @@ daily friction.
   the old base64 JSON text. A client or script that reads that JSON must pass `raw: true` to keep
   getting it unchanged.
 - `get_screenshot` returns real images sized to fit an agent (2,000 px on the long side,
-  1.5 MB each, 5 images or 6 MB per call); in PNG, very tall frames come as labelled tiles and
-  wide FigJam boards as grid tiles (a JPG is one fitted image); anything over the call budget, and any single image still over 1.5 MB
+  1.5 MB each, 5 images or 6 MB per call); a PNG of a very tall or large node can come back as
+  labelled tiles (a JPG is one fitted image per node); anything over the call budget, and any single image still over 1.5 MB
   or 2,000 px, is saved as files with one preview: the first image shrunk to fit, else a later
   image that already fits at its own size, else none (the reply says which). `get_design_context`'s
   screenshot passes the same limit: shrunk to fit, or left out with a note.
