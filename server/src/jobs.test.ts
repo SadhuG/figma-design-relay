@@ -425,6 +425,20 @@ describe("JobStore", () => {
     expect(all.list("file-a")).toHaveLength(4);
   });
 
+  // Jobs created while others ran settle later: the sweep trims the file back to the limit.
+  test("the sweep enforces the per-file limit on jobs that finished after their file filled", () => {
+    const store = new JobStore({ now: clock().now, perFileLimit: 2 });
+    for (let i = 0; i < 4; i++) store.create(input({ jobId: `r${i}` }));
+    store.create(input({ jobId: "still" }));
+    for (let i = 0; i < 4; i++) store.settle(`r${i}`, { type: "x", requestId: "r", data: i });
+    expect(store.list("file-a")).toHaveLength(5);
+    store.sweep();
+    expect(store.list("file-a")).toHaveLength(2);
+    expect(store.get("still")?.state).toBe("running");
+    expect(store.get("r3")).toBeDefined();
+    expect(store.get("r0")).toBeUndefined();
+  });
+
   test("eviction takes jobs without a requestKey before keyed ones", () => {
     const store = new JobStore({ now: clock().now, perFileLimit: 3 });
     const done = (id: string, requestKey?: string) => {

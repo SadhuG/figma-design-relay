@@ -690,6 +690,9 @@ const preparedTooLate = (request: ServerRequest): PluginResponse => ({
  * puts the created and removed layers on its response. Quick editing calls skip it: two page walks
  * would break their 10 ms overhead budget (R-X-06). A failure to snapshot never fails the job.
  */
+/** A refusal to start (font preload, deadline, cancel before start): it changed nothing. */
+const notStarted = (response: PluginResponse): boolean => response.code === NOT_STARTED_CODE;
+
 const withChangeRecord = async (
   request: ServerRequest,
   run: () => Promise<PluginResponse>
@@ -739,7 +742,8 @@ const withChangeRecord = async (
   // its tracker now. Run without one; nothing this job could list can be told from the next's.
   if (releasedJobs.isReleased(request.requestId)) {
     done();
-    return attachUnreliable(await run());
+    const answer = await run();
+    return notStarted(answer) ? answer : attachUnreliable(answer);
   }
   // The snapshot of a big page can take seconds: past the deadline now, the job never starts.
   if (pastStart(request.requestId)) {
@@ -753,6 +757,8 @@ const withChangeRecord = async (
   } finally {
     done();
   }
+  // Its work never began: whatever the snapshots differ by is someone else's.
+  if (notStarted(response)) return response;
   // Its after-snapshot would hold the next job's edits too: say so instead of listing ids.
   if (releasedJobs.isReleased(request.requestId)) return attachUnreliable(response);
   let record: Awaited<ReturnType<ChangeTracker["finish"]>>;

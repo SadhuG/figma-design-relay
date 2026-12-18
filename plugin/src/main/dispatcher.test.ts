@@ -554,6 +554,7 @@ test("a script whose fonts load past the deadline never runs its body", async ()
     const response = messages.find((m) => m.requestId === "slow-font" && m.type === "run_script");
     expect(response.error).toContain("Not run");
     expect(response.code).toBe("not-started");
+    expect(response.changes).toBeUndefined();
     expect(g.__slowFontRan).toBeUndefined();
   } finally {
     delete g.__slowFontRan;
@@ -2152,6 +2153,9 @@ test("a cancel confirmed while fonts preload stops the script before its body ru
     // The body never ran: a structured pre-start answer the relay ends as cancelled.
     expect(answer.error).toContain("Cancelled before it started. Nothing was changed.");
     expect(answer.code).toBe("not-started");
+    // Nothing ran: no change record, so no one else's edits are listed as its changes.
+    expect(answer.changes).toBeUndefined();
+    expect(answer.error).not.toContain("Changes:");
   } finally {
     delete g.__bodyRan;
     api.currentPage = currentPage;
@@ -2246,7 +2250,9 @@ test("a job released while taking its first snapshot never takes over the next j
     expect(second.data.value).toBe("b");
     expect(second.data.changes.created).toEqual(["77:1"]);
     const first = messages.find((m) => m.requestId === "own-a" && m.type === "run_script");
-    expect(first.changes?.unreliable ?? first.data?.changes?.unreliable).toBe(true);
+    // Its cancel came before it started: nothing ran, so it lists no changes at all.
+    expect(first.code).toBe("not-started");
+    expect(first.changes).toBeUndefined();
   } finally {
     held.restore();
     delete g.__relB;

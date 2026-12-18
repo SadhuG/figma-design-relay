@@ -6,6 +6,7 @@ import {
   Bridge,
   CANCEL_BUSY_MESSAGE,
   CANCEL_TIMEOUT_MS,
+  CANCELLED_RELEASED_MESSAGE,
   DEPARTED_TTL_MS,
   DepartedFiles,
   LOST_PENDING_RETENTION_MS,
@@ -3929,6 +3930,38 @@ describe("get_job", () => {
       });
     });
 
+    // A job the plugin released from its queue while it ran: its edits can't be told from the
+    // next job's, so no single undo is known to remove them.
+    test("a released job's cancel does not promise that one undo removes its changes", async () => {
+      await withManualTimers(async (fire) => {
+        const { target, frames } = await plugin((jobId) => ({ jobId, outcome: "cancelled" }));
+        const call = leader
+          .getBridge()
+          .sendWithParams("run_script", undefined, { code: "1" }, "target");
+        await new Promise((r) => setTimeout(r, 30));
+        const id = frames.find((f) => f.type === "run_script")!.requestId;
+        await leader.getBridge().handleLocal("cancel_job", { jobId: id });
+        const note =
+          "This job was released from the queue while still running; its changes can't be told apart from the next job's.";
+        target.send(
+          JSON.stringify({
+            type: "run_script",
+            requestId: id,
+            error: "Cancelled by request",
+            code: "cancelled",
+            changes: { unreliable: true, note },
+          })
+        );
+        const resp = await call;
+        expect(resp.error).toContain(CANCELLED_RELEASED_MESSAGE);
+        expect(resp.error).toContain(note);
+        expect(resp.error).not.toContain("one undo");
+        const job = leader.getBridge().jobs.get(id)!;
+        expect(job.state).toBe("cancelled");
+        expect(job.reason).not.toContain("one undo");
+      });
+    });
+
     test("a failed job keeps its change record, in its answer and in get_job", async () => {
       const { target, frames } = await plugin();
       const call = leader
@@ -4086,6 +4119,25 @@ describe("requestKey", () => {
     expect(dup.error).toContain("boom");
     expect(dup.error).toContain("duplicate");
     expect(dup.error).toContain(request.requestId);
+  });
+
+  test("a duplicate of a failed job keeps the plugin's code", async () => {
+    const target = await connect("target");
+    const first = nextFrame(target);
+    const p1 = run("1", "k");
+    const request = await first;
+    target.send(
+      JSON.stringify({
+        type: "run_script",
+        requestId: request.requestId,
+        error: "Not run: its deadline passed before it started. Nothing was changed.",
+        code: "not-started",
+      })
+    );
+    await p1;
+    const dup = await run("1", "k");
+    expect(dup.error).toContain("duplicate");
+    expect(dup.code).toBe("not-started");
   });
 
   test("a duplicate of a lost job says to check get_job and the file before a new key", async () => {
@@ -5281,6 +5333,42 @@ describe("lost and re-attached jobs", () => {
     } finally {
       setSystemTime();
     }
+  });
+
+  // A socket of another run (an older plugin's, which sends no session) shares the file key: its
+  // answer speaks for its own call, never for the capped job's run.
+  test("a sessionless socket's refusal leaves a capped job's cancel retries and reason alone", async () => {
+    try {
+      const { target, id, bridge } = await cappedJob();
+      target.close();
+      await until(() => !(bridge as any).connections.has("target"));
+      const other = await connectWith("fileKey=target&durable=1");
+      other.send(
+        JSON.stringify({
+          type: "run_script",
+          requestId: id,
+          error: "Not run: x",
+          code: "not-started",
+        })
+      );
+      await settled();
+      expect((bridge as any).expiredLost.has(id)).toBe(true);
+      expect(bridge.jobs.get(id)!.reason).toContain("ran for");
+    } finally {
+      setSystemTime();
+    }
+  });
+
+  // Its word on an expired job is not the job's run's word: no cap check is armed from it.
+  test("a sessionless socket's progress does not arm an expired job's cap check", async () => {
+    const { id, bridge } = await lostOn("fileKey=target&session=s1&durable=1");
+    (bridge as any).expireLost(id);
+    expect((bridge as any).expiredLost.get(id)?.timer).toBeUndefined();
+    const other = await connectWith("fileKey=target&durable=1");
+    other.send(JSON.stringify({ type: "relay-progress", jobId: id, progress: { done: 1 } }));
+    await settled();
+    expect((bridge as any).expiredLost.get(id)?.timer).toBeUndefined();
+    expect((bridge as any).expiredLost.get(id)?.worked).toBeUndefined();
   });
 
   test("a pre-start refusal after the ceiling ended the job corrects its reason", async () => {

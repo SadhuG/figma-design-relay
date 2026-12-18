@@ -377,6 +377,13 @@ export const CANCEL_TIMEOUT_MS = 10_000;
 export const CANCELLED_MESSAGE =
   "Cancelled by request. Changes made before the cancel remain; one undo removes them.";
 
+/**
+ * A cancelled job the plugin had released from its queue while it ran: its edits can't be told
+ * from the next job's, so no single undo is known to remove them.
+ */
+export const CANCELLED_RELEASED_MESSAGE =
+  "Cancelled by request. Changes made before the cancel remain. This job was released from the queue while it ran, so its changes can't be told apart from the next job's and no single undo is known to remove them: inspect the file before undoing or re-running.";
+
 /** cancel_job's answer when the plugin did not confirm in time: Figma is still in the script. */
 export const CANCEL_BUSY_MESSAGE =
   "Figma is busy running the script, so the cancel couldn't be confirmed. It is queued and takes effect only if the script pauses (about 20 ms) between batches and then calls figma; a script without such pauses runs to the end. The job keeps running; call get_job.";
@@ -454,9 +461,11 @@ function duplicateAnswer(tool: string, job: JobRecord, now: number): BridgeRespo
       job.state === "lost"
         ? `Its outcome is unknown: it may have finished, or may still finish if the plugin reconnects. Call get_job with jobId ${job.jobId}, then inspect the file (get_node, get_screenshot) before re-running; only if its work is missing, use a new requestKey.`
         : "Use a new requestKey to run it again.";
+    const code = job.response?.code;
     return {
       type: tool,
       requestId,
+      ...(code === undefined ? {} : { code }),
       error: `${why}
 
 This was a duplicate call: requestKey "${job.requestKey}" matched job ${job.jobId}, which ${job.state === "lost" ? "was lost" : job.state}. Nothing was sent to Figma. ${next}`,
@@ -688,16 +697,17 @@ export class Bridge {
       this.endPriorRun(fileKey, session);
     }
     this.departed.forget(fileKey);
+    // A plugin before 0.13.0 sends no session. Pinned follow-ups (the search fan-out, a
+    // screenshot batch, Code Connect writes) need one, so the leader makes a token for this
+    // connection; a socket that replaces it gets a new one, so a pin to the old is refused.
+    const runSession = session ?? `conn-${randomUUID()}`;
     this.connections.set(fileKey, {
       ws,
       fileKey,
       fileName,
       editorType,
       ...labels,
-      // A plugin before 0.13.0 sends no session. Pinned follow-ups (the search fan-out, a
-      // screenshot batch, Code Connect writes) need one, so the leader makes a token for this
-      // connection; a socket that replaces it gets a new one, so a pin to the old is refused.
-      session: session ?? `conn-${randomUUID()}`,
+      session: runSession,
       ...(session === undefined ? { legacySession: true } : {}),
       ...(attempt === undefined ? {} : { attempt }),
       ...(durable === undefined ? {} : { durable }),
@@ -800,13 +810,10 @@ export class Bridge {
         }
         // A job whose kept request expired, or that a ceiling ended, has finished: its cap check
         // and cancel retries are no longer needed. If a ceiling ended it and the plugin now says
-        // its work never started, that word replaces the ceiling's guess (it stays failed).
+        // its work never started, that word replaces the ceiling's guess (it stays failed). Only
+        // the job's own run speaks for it: a socket without a session (another run's) never does.
         const gone = this.expiredLost.get(resp.requestId);
-        if (
-          gone?.fileKey === fileKey &&
-          gone.type === resp.type &&
-          sameSession(gone.session, session)
-        ) {
+        if (gone?.fileKey === fileKey && gone.type === resp.type && gone.session === runSession) {
           if (gone.capped && isPreStartRefusal(resp)) this.jobs.notStarted(resp.requestId, resp);
           this.forgetExpired(resp.requestId);
         }
@@ -944,7 +951,7 @@ export class Bridge {
     const pending = live ?? (kept?.fileKey === fileKey ? kept : undefined);
     if (!pending) {
       if (serving) {
-        this.cancelExpiredPastCap(jobId, fileKey, session, update.queuePosition, worked);
+        this.cancelExpiredPastCap(jobId, fileKey, update.queuePosition, worked);
       }
       return;
     }
@@ -1037,12 +1044,14 @@ export class Bridge {
   private cancelExpiredPastCap(
     id: string,
     fileKey: string,
-    session: string | undefined,
     queuePosition: number | undefined,
     worked: boolean
   ): void {
     const gone = this.expiredLost.get(id);
-    if (!gone || gone.fileKey !== fileKey || !sameSession(gone.session, session)) return;
+    // The serving socket's own run, never a match by absence: a socket with no session (an
+    // older plugin's) has a token of its own, so it never speaks for another run's job.
+    const serving = this.connections.get(fileKey);
+    if (!gone || gone.fileKey !== fileKey || serving?.session !== gone.session) return;
     // Already ended at its cap: only its cancel is left, sent again on a socket that has not
     // carried one (the run may have been unreachable when it went out).
     if (gone.capped) {
@@ -1212,7 +1221,7 @@ export class Bridge {
       }
       const kept = this.lostPending.get(id);
       if (!kept) {
-        this.cancelExpiredPastCap(id, fileKey, session, queuePosition, false);
+        this.cancelExpiredPastCap(id, fileKey, queuePosition, false);
         continue;
       }
       if (kept.pending.fileKey !== fileKey || !sameRun(kept.pending, session)) continue;
@@ -1990,10 +1999,16 @@ ${notice}`);
             resp.code === CANCELLED_CODE &&
             CANCELLED_BY_REQUEST.test(resp.error)
           ) {
-            // The relay's words, then the plugin's line of what the script changed before it stopped.
-            const changesLine = /\nChanges: [^\n]*/.exec(resp.error)?.[0] ?? "";
-            resp = { ...resp, error: `${CANCELLED_MESSAGE}${changesLine}` };
-            this.jobs.settle(requestId, resp, { cancelled: CANCELLED_MESSAGE });
+            // The relay's words, then the plugin's line of what the script changed before it
+            // stopped; a released job's changes can't be listed, so its note stands instead.
+            const released = releasedNote(resp.changes);
+            const message = released === undefined ? CANCELLED_MESSAGE : CANCELLED_RELEASED_MESSAGE;
+            const changesLine =
+              released === undefined
+                ? (/\nChanges: [^\n]*/.exec(resp.error)?.[0] ?? "")
+                : released && `\n${released}`;
+            resp = { ...resp, error: `${message}${changesLine}` };
+            this.jobs.settle(requestId, resp, { cancelled: message });
           } else {
             this.jobs.settle(requestId, resp, cancelling ? { note: CANCEL_TOO_LATE_NOTE } : {});
             // A caller still waiting hears it too, beside the result rather than inside it.
@@ -2360,6 +2375,17 @@ function isPreStartRefusal(resp: BridgeResponse): boolean {
   return (
     resp.code === NOT_STARTED_CODE && resp.data === undefined && typeof resp.error === "string"
   );
+}
+
+/**
+ * A released job's change note (plugin change-record.ts), or undefined when its changes were
+ * listed. An empty string marks a released record that carried no note.
+ */
+function releasedNote(changes: unknown): string | undefined {
+  if (!changes || typeof changes !== "object") return undefined;
+  const record = changes as { unreliable?: unknown; note?: unknown };
+  if (record.unreliable !== true) return undefined;
+  return typeof record.note === "string" ? record.note.slice(0, 500) : "";
 }
 
 /** The plugin's code for a call it refused before its work began (plugin edit-queue.ts). */

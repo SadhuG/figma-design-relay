@@ -405,9 +405,15 @@ export class JobStore {
     });
   }
 
-  /** Turns finished jobs older than the retention window into tombstones. */
+  /**
+   * Turns finished jobs older than the retention window into tombstones, and trims each file to
+   * its limit: jobs created while others ran finish later, so create alone can't keep it.
+   */
   sweep(): void {
     const t = this.now();
+    const files = new Set<string>();
+    for (const record of this.jobs.values()) files.add(record.fileKey);
+    for (const fileKey of files) this.enforceLimit(fileKey);
     for (const record of this.jobs.values()) {
       if (record.state === "expired" || !FINISHED.has(record.state)) continue;
       if (t - (record.finishedAt ?? record.createdAt) < this.retentionMs) {
