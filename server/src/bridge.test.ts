@@ -4842,7 +4842,9 @@ describe("lost and re-attached jobs", () => {
       await until(() => bridge.jobs.get(id)!.state !== "lost");
       const job = bridge.jobs.get(id)!;
       expect(job.state).toBe("failed");
-      expect(job.reason).toContain("60-minute limit");
+      // When it started is unknown, so the reason claims no running time.
+      expect(job.reason).toContain("answer arrived after the 60-minute limit");
+      expect(job.reason).not.toContain("ran for");
       expect(lostOf().has(id)).toBe(false);
     } finally {
       setSystemTime();
@@ -4860,6 +4862,135 @@ describe("lost and re-attached jobs", () => {
       expect((bridge as any).pending.has(id)).toBe(false);
     } finally {
       setSystemTime();
+    }
+  });
+
+  // Only the socket now serving the file may move a job: a late frame from the one it replaced
+  // must never take the job back, or that socket's close would lose it.
+  test("a hello or progress from a replaced socket never takes a job back", async () => {
+    const a = await connectWith("fileKey=target&session=s1&durable=1");
+    const bridge = leader.getBridge();
+    const received = frameOf(a);
+    bridge.sendWithParams("run_script", undefined, { code: "1" }, "target").catch(() => {});
+    const { requestId: id } = await received;
+    // A is closing but its close has not arrived, so B replaces it without closing it.
+    const wsA = (bridge as any).connections.get("target").ws;
+    Object.defineProperty(wsA, "readyState", { get: () => WebSocket.CLOSING });
+    wsA.close = () => {};
+    const b = await connectWith("fileKey=target&session=s1&durable=1");
+    b.send(hello(id));
+    await settled();
+    const wsB = (bridge as any).connections.get("target").ws;
+    expect((bridge as any).pending.get(id).ws).toBe(wsB);
+    // A's late frames.
+    a.send(hello(id));
+    a.send(JSON.stringify({ type: "relay-progress", jobId: id, progress: { done: 1 } }));
+    await settled();
+    expect((bridge as any).pending.get(id).ws).toBe(wsB);
+    a.terminate();
+    await settled();
+    expect(bridge.jobs.get(id)!.state).toBe("running");
+    expect((bridge as any).pending.get(id).ws).toBe(wsB);
+  });
+
+  test("an answer past the 60-minute cap never settles a live job", async () => {
+    const { target, id } = await startJob();
+    const bridge = leader.getBridge();
+    setSystemTime(Date.now() + ABSOLUTE_CEILING_MS + 1_000);
+    try {
+      target.send(answer(id, { data: "late" }));
+      await until(() => !["running", "stalled"].includes(bridge.jobs.get(id)!.state));
+      const job = bridge.jobs.get(id)!;
+      expect(job.state).toBe("failed");
+      expect(job.reason).toContain("60-minute limit");
+      expect((bridge as any).pending.has(id)).toBe(false);
+    } finally {
+      setSystemTime();
+    }
+  });
+
+  test("a running job that reconnects past the cap ends and gets the cancel, pinned to its run", async () => {
+    const { id, bridge } = await lostOn("fileKey=target&session=s1&durable=1");
+    const next = await connectWith("fileKey=target&session=s1&durable=1");
+    const frames: Array<{ type?: string; params?: { jobId?: string } }> = [];
+    next.on("message", (d) => frames.push(JSON.parse(d.toString())));
+    setSystemTime(Date.now() + ABSOLUTE_CEILING_MS + 1_000);
+    try {
+      next.send(hello(id));
+      await until(() => frames.some((f) => f.type === "cancel_job"));
+      expect(frames.find((f) => f.type === "cancel_job")!.params?.jobId).toBe(id);
+      expect(bridge.jobs.get(id)!.state).toBe("failed");
+      expect(bridge.jobs.get(id)!.reason).toContain("60-minute limit");
+    } finally {
+      setSystemTime();
+    }
+  });
+
+  test("a job a reconnect's hello shows still queued past the cap ends with the queue's reason", async () => {
+    const { id, bridge } = await lostOn("fileKey=target&session=s1&durable=1");
+    const next = await connectWith("fileKey=target&session=s1&durable=1");
+    setSystemTime(Date.now() + ABSOLUTE_CEILING_MS + 1_000);
+    try {
+      next.send(
+        JSON.stringify({
+          type: "relay-hello",
+          running: [{ requestId: id, type: "run_script", startedAt: 1, queuePosition: 2 }],
+        })
+      );
+      await until(() => bridge.jobs.get(id)!.state !== "lost");
+      expect(bridge.jobs.get(id)!.state).toBe("failed");
+      expect(bridge.jobs.get(id)!.reason).toContain("Waited in the queue");
+    } finally {
+      setSystemTime();
+    }
+  });
+
+  test("progress with nothing usable in it never re-attaches a lost job", async () => {
+    const { id, bridge } = await lostOn("fileKey=target&session=s1&durable=1");
+    const next = await connectWith("fileKey=target&session=s1&durable=1");
+    next.send(JSON.stringify({ type: "relay-progress", jobId: id, progress: {} }));
+    await settled();
+    expect(bridge.jobs.get(id)!.state).toBe("lost");
+    expect(lostOf().has(id)).toBe(true);
+  });
+
+  // A lost job the plugin may still answer is not finished business: the per-file limit keeps
+  // it, so a keyed retry finds it instead of running the edit again.
+  test("the per-file limit never evicts a lost job that can still be recovered", async () => {
+    const bridge = new Bridge(undefined, new JobStore({ perFileLimit: 1 }));
+    try {
+      bridge.jobs.create({
+        jobId: "j1",
+        tool: "run_script",
+        fileKey: "f",
+        fileName: "F",
+        requestKey: "k",
+        paramsHash: "h",
+        preview: "",
+      });
+      bridge.jobs.fail("j1", "lost", "Plugin disconnected");
+      (bridge as any).lostPending.set("j1", { pending: {}, timer: undefined });
+      bridge.jobs.create({
+        jobId: "j2",
+        tool: "run_script",
+        fileKey: "f",
+        fileName: "F",
+        paramsHash: "h2",
+        preview: "",
+      });
+      expect(bridge.jobs.get("j1")?.state).toBe("lost");
+      (bridge as any).lostPending.delete("j1");
+      bridge.jobs.create({
+        jobId: "j3",
+        tool: "run_script",
+        fileKey: "f",
+        fileName: "F",
+        paramsHash: "h3",
+        preview: "",
+      });
+      expect(bridge.jobs.get("j1")).toBeUndefined();
+    } finally {
+      bridge.close();
     }
   });
 

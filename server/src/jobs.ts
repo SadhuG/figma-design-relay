@@ -416,6 +416,12 @@ export class JobStore {
    * still running is never evicted (its late result would be lost), so a file full of
    * unfinished jobs may exceed the limit.
    */
+  /**
+   * Whether a `lost` job may still be recovered (the relay keeps its request for the plugin's
+   * late answer). Such a job is not evicted: a keyed retry must find it, not run it again.
+   */
+  keepLost?: (jobId: string) => boolean;
+
   private enforceLimit(fileKey: string): void {
     let count = 0;
     const unkeyed: string[] = [];
@@ -424,7 +430,8 @@ export class JobStore {
     for (const record of this.jobs.values()) {
       if (record.fileKey !== fileKey) continue;
       count += 1;
-      if (FINISHED.has(record.state)) {
+      const recoverable = record.state === "lost" && this.keepLost?.(record.jobId) === true;
+      if (FINISHED.has(record.state) && !recoverable) {
         (record.requestKey === undefined ? unkeyed : keyed).push(record.jobId);
       }
     }

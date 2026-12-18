@@ -365,6 +365,16 @@ describe("AnnouncedJobs", () => {
     expect(announced.missing("s1", [job("req-1"), job("req-2")])).toEqual([]);
   });
 
+  test("a job announced as queued is announced again once its place in line changes", () => {
+    const announced = new AnnouncedJobs<string>();
+    const queued = { ...job("req-1"), queuePosition: 1 };
+    announced.hello("s1", [queued]);
+    expect(announced.missing("s1", [queued])).toEqual([]);
+    const started = { ...job("req-1"), queuePosition: 0 };
+    expect(announced.missing("s1", [started])).toEqual([started]);
+    expect(announced.missing("s1", [started])).toEqual([]);
+  });
+
   test("a request that arrived on this socket is never announced again", () => {
     const announced = new AnnouncedJobs<string>();
     announced.hello("s1", []);

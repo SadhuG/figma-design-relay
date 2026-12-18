@@ -514,6 +514,8 @@ export class Bridge {
     });
 
     this.pingTimer = setInterval(() => this.heartbeat(), 30_000);
+    // A lost job whose request is kept may still be answered: the per-file limit keeps it.
+    this.jobs.keepLost = (jobId) => this.lostPending.has(jobId);
   }
 
   /** One heartbeat tick: drop sockets that missed the last ping, then ping the rest. */
@@ -723,6 +725,16 @@ export class Bridge {
           clearTimeout(pending.timeout);
           clearTimeout(pending.ceiling);
           this.pending.delete(resp.requestId);
+          // Past the 60-minute cap its ceiling ends it, even when the timer has yet to fire.
+          const job = pending.rescheduleCeiling ? this.jobs.get(resp.requestId) : undefined;
+          if (job && pastCap(job)) {
+            this.cancelsSent.delete(resp.requestId);
+            const reason = absoluteCapReason(job.createdAt, job.ranFrom);
+            this.jobs.fail(resp.requestId, "failed", reason);
+            pending.reject(new Error(reason), "failed");
+            this.ackSettled(ws, fileKey, resp.requestId, settledAcks);
+            return;
+          }
           if (resp.error !== undefined) {
             resp.error = withOlderPluginAdvice(resp.error, resp.code, pending.type);
           }
@@ -734,9 +746,11 @@ export class Bridge {
         const lost = this.lostPending.get(resp.requestId);
         if (lost && lost.pending.fileKey === fileKey && lost.pending.type === resp.type) {
           this.dropLost(resp.requestId);
-          // Past the 60-minute cap the job ends as the ceiling would have ended it: a
-          // disconnect never extends the cap.
-          if (this.endPastCap(resp.requestId)) {
+          // Past the 60-minute cap the job ends failed: a disconnect never extends the cap.
+          const job = this.jobs.get(resp.requestId);
+          if (job && pastCap(job)) {
+            this.cancelsSent.delete(resp.requestId);
+            this.jobs.failLost(resp.requestId, LATE_ANSWER_CAP_REASON);
             this.ackSettled(ws, fileKey, resp.requestId, settledAcks);
             return;
           }
@@ -845,21 +859,6 @@ export class Bridge {
   ): void {
     const { jobId, progress } = frame;
     if (typeof jobId !== "string" || !progress || typeof progress !== "object") return;
-    // A job the reconnect's hello left out (forwarded just before the drop, started after the
-    // hello): the same run's word on it is proof it runs, so it re-attaches here.
-    const lost = this.lostPending.get(jobId);
-    if (
-      lost &&
-      lost.pending.fileKey === fileKey &&
-      (lost.pending.session === undefined || lost.pending.session === session)
-    ) {
-      this.reattachLost(jobId, ws);
-    }
-    const live = this.pending.get(jobId);
-    // A re-attached job's entry is kept apart: its file's new socket may report it.
-    const kept = this.lostPending.get(jobId)?.pending;
-    const pending = live ?? (kept?.fileKey === fileKey ? kept : undefined);
-    if (!pending || (live && live.ws !== ws)) return;
     const p = progress as Record<string, unknown>;
     const finite = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
     const update = {
@@ -873,6 +872,23 @@ export class Bridge {
       ...waitingBehind(p.waitingBehind),
     };
     if (Object.keys(update).length === 0) return;
+    // A job the reconnect's hello left out (forwarded just before the drop, started after the
+    // hello): the same run's word on it, from the socket serving the file, proves it runs, so
+    // it re-attaches here.
+    const lost = this.lostPending.get(jobId);
+    if (
+      lost &&
+      lost.pending.fileKey === fileKey &&
+      this.connections.get(fileKey)?.ws === ws &&
+      sameRun(lost.pending, session)
+    ) {
+      this.reattachLost(jobId, ws, update.queuePosition);
+    }
+    const live = this.pending.get(jobId);
+    // A re-attached job's entry is kept apart: its file's new socket may report it.
+    const kept = this.lostPending.get(jobId)?.pending;
+    const pending = live ?? (kept?.fileKey === fileKey ? kept : undefined);
+    if (!pending || (live && live.ws !== ws)) return;
     const wasQueued = this.jobs.get(jobId)?.state === "queued";
     this.jobs.progress(jobId, update);
     // A queued job just began to run: its 15 minutes count from now, so check then rather than
@@ -944,6 +960,9 @@ export class Bridge {
    */
   private handleHello(ws: WebSocket, fileKey: string, running: unknown, session?: string): void {
     if (!Array.isArray(running)) return;
+    // Only the socket serving the file speaks for it: a late hello from one it replaced must
+    // never take a job back (that socket's close would then lose it).
+    if (this.connections.get(fileKey)?.ws !== ws) return;
     if (running.length === 0) this.endRelaunchedJobs(fileKey, session);
     for (const item of running) {
       const id = (item as { requestId?: unknown } | null)?.requestId;
@@ -956,7 +975,7 @@ export class Bridge {
           : undefined;
       const live = this.pending.get(id);
       if (live) {
-        if (live.fileKey !== fileKey) continue;
+        if (live.fileKey !== fileKey || !sameRun(live, session)) continue;
         // Still pending on the file's previous socket: the hello's word on its place in line
         // replaces what the old socket last said, and its ceiling follows.
         live.ws = ws;
@@ -967,7 +986,7 @@ export class Bridge {
         continue;
       }
       const kept = this.lostPending.get(id);
-      if (!kept || kept.pending.fileKey !== fileKey) continue;
+      if (!kept || kept.pending.fileKey !== fileKey || !sameRun(kept.pending, session)) continue;
       this.reattachLost(id, ws, queuePosition);
     }
   }
@@ -979,8 +998,19 @@ export class Bridge {
   private reattachLost(id: string, ws: WebSocket, queuePosition?: number): void {
     const kept = this.lostPending.get(id);
     if (!kept) return;
-    if (this.endPastCap(id)) {
+    const job = this.jobs.get(id);
+    if (job && pastCap(job)) {
+      // Past the 60-minute cap: it ends failed, and since the plugin says it still has the job,
+      // it is asked to stop, as the ceiling's timer would have asked (this run only).
+      const queued =
+        queuePosition !== undefined ? queuePosition > 0 : (job.progress?.queuePosition ?? 0) > 0;
       this.dropLost(id);
+      this.cancelsSent.delete(id);
+      this.jobs.failLost(
+        id,
+        queued ? QUEUED_CAP_REASON : absoluteCapReason(job.createdAt, job.ranFrom)
+      );
+      this.sendCeilingCancel(id, kept.pending.fileKey, kept.pending.session);
       return;
     }
     if (!this.jobs.reattach(id, queuePosition)) return;
@@ -992,18 +1022,24 @@ export class Bridge {
   }
 
   /**
-   * A lost job whose 60-minute cap (counted from when the call was sent) has passed: it ends
-   * `failed` with the cap's reason and its kept request is dropped, so no late answer or
-   * re-attach can revive it. The disconnect paused the ceiling's timer, never the cap.
-   * @returns Whether the job was past its cap.
+   * Best effort: stop a job the ceiling ended that may still be going. Nobody waits on the
+   * answer. Only the job's own file and plugin session are asked: never another file or a
+   * later run.
    */
-  private endPastCap(id: string): boolean {
-    const job = this.jobs.get(id);
-    if (!job || job.createdAt + ABSOLUTE_CEILING_MS > Date.now()) return false;
-    this.dropLost(id);
-    this.cancelsSent.delete(id);
-    this.jobs.failLost(id, absoluteCapReason(job.createdAt, job.ranFrom));
-    return true;
+  private sendCeilingCancel(jobId: string, fileKey: string, session: string | undefined): void {
+    this.sendWithParams(
+      "cancel_job",
+      undefined,
+      { jobId },
+      fileKey,
+      undefined,
+      { kind: "local" },
+      {
+        exact: true,
+        timeoutMs: CANCEL_TIMEOUT_MS,
+        ...(session === undefined ? {} : { session }),
+      }
+    ).catch(() => {});
   }
 
   /**
@@ -1853,21 +1889,7 @@ ${notice}`);
                 ? absoluteCapReason(startedAt, job?.ranFrom)
                 : ceilingReason(job?.ranFrom ?? startedAt, lastProgressAt)
           );
-          // Best effort: stop a script that is still going. Nobody waits on the answer. Only the
-          // job's own file and plugin session are asked: never another file or a later run.
-          this.sendWithParams(
-            "cancel_job",
-            undefined,
-            { jobId: requestId },
-            entry.fileKey,
-            undefined,
-            { kind: "local" },
-            {
-              exact: true,
-              timeoutMs: CANCEL_TIMEOUT_MS,
-              ...(entry.session === undefined ? {} : { session: entry.session }),
-            }
-          ).catch(() => {});
+          this.sendCeilingCancel(requestId, entry.fileKey, entry.session);
           // Never reached the wait limit (cannot happen with these constants): still answer.
           if (!answered) reject(new Error(timeoutMessage(requestType, requestId)));
         };
@@ -2044,6 +2066,24 @@ function ceilingReason(startedAt: number, lastProgressAt: number | undefined): s
 }
 
 /** Why the absolute cap ended a job that began to run (a job that never ran has its own words). */
+/** Whether a job's 60-minute cap, counted from when its call was sent, has passed. */
+function pastCap(job: JobRecord): boolean {
+  return job.createdAt + ABSOLUTE_CEILING_MS <= Date.now();
+}
+
+/**
+ * Whether a frame from a plugin run (`session`) speaks for this request: the run it went to. A
+ * plugin that sends no session (older than 0.13) can't be told apart by run, so for it, as for
+ * a request that recorded none, only the socket serving the file counts (checked by callers).
+ */
+function sameRun(pending: PendingRequest, session: string | undefined): boolean {
+  return session === undefined || pending.session === undefined || pending.session === session;
+}
+
+/** A lost job's answer came after its cap; when it started is unknown, so no running time. */
+const LATE_ANSWER_CAP_REASON =
+  "Its answer arrived after the 60-minute limit, counted from when the call was sent (the plugin was disconnected meanwhile), so the job ended failed, not done. The script may have run to the end: inspect the file before re-running.";
+
 function absoluteCapReason(sentAt: number, ranFrom: number | undefined): string {
   const minutes = (ms: number): number => Math.round(ms / 60_000);
   const inspect = "Figma may still be running it; inspect the file before re-running.";

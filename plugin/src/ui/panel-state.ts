@@ -488,33 +488,41 @@ export function relayHelloFrame(running: readonly RunningJob[]): string {
  * plugin reported before the reconnect; a request forwarded on the old socket just before it
  * dropped can start after that, so the plugin's next status names a job the hello left out. It
  * then goes out in a follow-up hello, once, so the relay re-attaches it instead of leaving it
- * `lost`. A request that arrived on this socket is the relay's own and is never announced.
+ * `lost`. A job announced this way is announced again when its place in line changes: the
+ * frame saying it started may have been lost in the drop. A request that arrived on this
+ * socket is the relay's own (its progress reaches the relay directly) and is never announced.
  */
 export class AnnouncedJobs<S> {
   private socket: S | undefined;
-  private readonly ids = new Set<string>();
+  /** Each known job's place in line as last announced; null for one that arrived here. */
+  private readonly known = new Map<string, number | undefined | null>();
 
   /** The hello on a new socket: returns the jobs to list in it. */
   hello(socket: S, running: readonly RunningJob[]): RunningJob[] {
     this.socket = socket;
-    this.ids.clear();
-    for (const job of running) this.ids.add(job.requestId);
+    this.known.clear();
+    for (const job of running) this.known.set(job.requestId, job.queuePosition);
     return [...running];
   }
 
   /** A request arrived on `socket`: the relay already knows its job is there. */
   arrived(socket: S, requestId: string): void {
-    if (socket === this.socket) this.ids.add(requestId);
+    if (socket === this.socket) this.known.set(requestId, null);
   }
 
   /**
-   * The running jobs the relay hasn't heard of on `socket`, marked as announced; empty when
-   * `socket` has had no hello (it can't carry a follow-up before its first hello).
+   * The running jobs the relay hasn't heard of on `socket`, or whose place in line changed since
+   * they were announced, marked as announced; empty when `socket` has had no hello (it can't
+   * carry a follow-up before its first hello).
    */
   missing(socket: S, running: readonly RunningJob[]): RunningJob[] {
     if (socket !== this.socket) return [];
-    const fresh = running.filter((job) => !this.ids.has(job.requestId));
-    for (const job of fresh) this.ids.add(job.requestId);
+    const fresh = running.filter((job) => {
+      if (!this.known.has(job.requestId)) return true;
+      const last = this.known.get(job.requestId);
+      return last !== null && last !== job.queuePosition;
+    });
+    for (const job of fresh) this.known.set(job.requestId, job.queuePosition);
     return fresh;
   }
 }
