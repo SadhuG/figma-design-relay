@@ -163,6 +163,11 @@ export class JobStore {
     this.perFileLimit = opts.perFileLimit ?? PER_FILE_LIMIT;
   }
 
+  /** The store's clock: the relay times its jobs' deadlines by it too. */
+  time(): number {
+    return this.now();
+  }
+
   /** `createdAt` defaults to now; the relay passes its dispatch time, so every cap agrees. */
   create(input: Omit<JobRecord, "state" | "createdAt"> & { createdAt?: number }): JobRecord {
     const t = input.createdAt ?? this.now();

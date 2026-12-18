@@ -566,7 +566,16 @@ export class AnswerRouter<S> {
     const tracked = typeof request.startBy === "number" && Number.isFinite(request.startBy);
     this.open.set(this.seq, { socket, tracked });
     if (this.open.size > OPEN_REQUEST_LIMIT) {
-      this.open.delete(this.open.keys().next().value as number);
+      // The oldest untracked request goes first: a long job's answer must still find its way
+      // back however many quick requests came after it.
+      let oldest: number | undefined;
+      for (const [key, entry] of this.open) {
+        if (!entry.tracked) {
+          oldest = key;
+          break;
+        }
+      }
+      this.open.delete(oldest ?? (this.open.keys().next().value as number));
     }
     return this.seq;
   }

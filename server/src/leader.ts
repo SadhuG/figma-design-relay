@@ -225,6 +225,16 @@ export class Leader {
           return;
         }
 
+        // A session pins a call on any route, the jobs route included: the bridge holds a pin
+        // only on an exact call, so one without exact is refused rather than sent unpinned.
+        if (!pinned && rpcReq.session !== undefined && rpcReq.exact !== true) {
+          this.sendJSON(res, 400, {
+            error:
+              "A request pinned to a plugin session (session) needs exact: true, on every route, so a session that took the key since never receives it.",
+          });
+          return;
+        }
+
         // A blank fileKey names no file; read as omitted it would reach the only open file.
         if (isBlankFileKey(rpcReq.fileKey)) {
           this.sendJSON(res, 400, { error: BLANK_FILE_KEY });

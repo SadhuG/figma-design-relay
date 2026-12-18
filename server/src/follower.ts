@@ -64,7 +64,8 @@ export class Follower {
     // leader that would forgive an unknown key onto the only open file refuses it instead. A
     // current leader knows these keys, and applies its own rules when `exactForKey` says why.
     if (options.exact || options.session !== undefined) {
-      if (options.exact) rpcReq.exact = true;
+      // A session pins the call, and a pin holds only on an exact call.
+      rpcReq.exact = true;
     } else if (fileKey !== undefined && isReservedRelayKey(fileKey.trim())) {
       rpcReq.exact = true;
       rpcReq.exactForKey = true;

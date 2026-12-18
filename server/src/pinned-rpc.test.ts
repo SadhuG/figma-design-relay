@@ -4,7 +4,7 @@ import type { AddressInfo } from "node:net";
 import { WebSocket } from "ws";
 import { Follower } from "./follower.js";
 import { Leader } from "./leader.js";
-import { PINNED_RPC_PATH } from "./types.js";
+import { PINNED_RPC_PATH, RPC_JOBS_PATH } from "./types.js";
 
 // A follow-up pinned to a plugin session must reach a leader that enforces the pin. A leader
 // elected mid-batch may be older (0.12): it serves /rpc but ignores `session`, so it could
@@ -141,6 +141,27 @@ test("the pinned route refuses a request without exact and a session", async () 
   });
   expect(response.status).toBe(400);
   expect(((await response.json()) as { error: string }).error).toContain("session");
+});
+
+// A session pins a call on every route: a keyed call on the jobs route is held to it too.
+test("a request carrying a session without exact is refused on every route", async () => {
+  const leader = new Leader(0);
+  await leader.start();
+  closers.push(() => leader.stop());
+  for (const path of ["/rpc", RPC_JOBS_PATH]) {
+    const response = await fetch(`http://127.0.0.1:${leader.address()!.port}${path}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        tool: "run_script",
+        fileKey: "k-a",
+        session: "s1",
+        params: { code: "1", requestKey: "k" },
+      }),
+    });
+    expect(response.status).toBe(400);
+    expect(((await response.json()) as { error: string }).error).toContain("exact");
+  }
 });
 
 // A listing names no file and no session, so nothing on the pinned route could hold it to one.

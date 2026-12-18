@@ -83,6 +83,8 @@ interface ExpiredLost {
   fileKey: string;
   session?: string;
   capAt: number;
+  /** Set once its run reported it before the cap: the cap's check, pinned to that run. */
+  timer?: ReturnType<typeof setTimeout>;
 }
 
 /** Expired lost jobs remembered for a cancel after their cap, at most (the oldest go first). */
@@ -744,7 +746,7 @@ export class Bridge {
           this.pending.delete(resp.requestId);
           // Past the 60-minute cap its ceiling ends it, even when the timer has yet to fire.
           const job = pending.rescheduleCeiling ? this.jobs.get(resp.requestId) : undefined;
-          if (job && pastCap(job)) {
+          if (job && pastCap(job, this.jobs.time())) {
             this.cancelsSent.delete(resp.requestId);
             const reason = absoluteCapReason(job.createdAt, job.ranFrom);
             this.jobs.fail(resp.requestId, "failed", reason);
@@ -765,7 +767,7 @@ export class Bridge {
           this.dropLost(resp.requestId);
           // Past the 60-minute cap the job ends failed: a disconnect never extends the cap.
           const job = this.jobs.get(resp.requestId);
-          if (job && pastCap(job)) {
+          if (job && pastCap(job, this.jobs.time())) {
             this.cancelsSent.delete(resp.requestId);
             this.jobs.failLost(resp.requestId, LATE_ANSWER_CAP_REASON);
             this.ackSettled(ws, fileKey, resp.requestId, settledAcks);
@@ -775,6 +777,10 @@ export class Bridge {
             resp.error = withOlderPluginAdvice(resp.error, resp.code, lost.pending.type);
           }
           lost.pending.resolve(resp);
+        }
+        // A job whose kept request expired has finished: its cap check is no longer needed.
+        if (this.expiredLost.get(resp.requestId)?.fileKey === fileKey) {
+          this.forgetExpired(resp.requestId);
         }
         // Answered now, or already settled (a copy the panel kept and resent): it can stop.
         this.ackSettled(ws, fileKey, resp.requestId, settledAcks);
@@ -915,6 +921,12 @@ export class Bridge {
       return;
     }
     if (live && live.ws !== ws) return;
+    // Past its cap (the timer may lag): it ends now, before a start stamped at this frame could
+    // claim it ran from here.
+    if (live && live.capAt !== undefined && live.capAt <= this.jobs.time()) {
+      this.endLivePastCap(jobId, live, update.queuePosition, worked);
+      return;
+    }
     const wasQueued = this.jobs.get(jobId)?.state === "queued";
     this.jobs.progress(jobId, update);
     // A queued job just began to run: its 15 minutes count from now, so check then rather than
@@ -922,7 +934,8 @@ export class Bridge {
     const job = this.jobs.get(jobId);
     if (wasQueued && job?.ranFrom !== undefined) {
       pending.rescheduleCeiling?.(
-        Math.min(job.ranFrom + HARD_CEILING_MS, job.createdAt + ABSOLUTE_CEILING_MS) - Date.now()
+        Math.min(job.ranFrom + HARD_CEILING_MS, job.createdAt + ABSOLUTE_CEILING_MS) -
+          this.jobs.time()
       );
     }
   }
@@ -980,7 +993,7 @@ export class Bridge {
     if (capAt === undefined) return;
     this.expiredLost.set(id, { fileKey, capAt, ...(session === undefined ? {} : { session }) });
     if (this.expiredLost.size > MAX_EXPIRED_LOST) {
-      this.expiredLost.delete(this.expiredLost.keys().next().value!);
+      this.forgetExpired(this.expiredLost.keys().next().value!);
     }
   }
 
@@ -997,11 +1010,58 @@ export class Bridge {
   ): void {
     const gone = this.expiredLost.get(id);
     if (!gone || gone.fileKey !== fileKey || !sameSession(gone.session, session)) return;
-    if (gone.capAt > Date.now()) return;
-    this.expiredLost.delete(id);
+    const untilCap = gone.capAt - this.jobs.time();
+    if (untilCap > 0) {
+      // Still running before its cap: the cap's check is armed for it (once), as its ceiling
+      // timer would have been, and its answer disarms it.
+      if (gone.timer === undefined) {
+        gone.timer = setTimeout(() => this.expiredCapDue(id), untilCap);
+        gone.timer.unref?.();
+      }
+      return;
+    }
+    this.forgetExpired(id);
     const job = this.jobs.get(id);
     if (job) this.jobs.failLost(id, capReason(job, queuePosition, worked));
     this.sendCeilingCancel(id, fileKey, gone.session);
+  }
+
+  /** An expired job's armed cap check: it ends `failed` and its run is asked to stop. */
+  private expiredCapDue(id: string): void {
+    const gone = this.expiredLost.get(id);
+    if (!gone) return;
+    this.forgetExpired(id);
+    const job = this.jobs.get(id);
+    if (job) this.jobs.failLost(id, capReason(job, undefined, false));
+    this.sendCeilingCancel(id, gone.fileKey, gone.session);
+  }
+
+  private forgetExpired(id: string): void {
+    const gone = this.expiredLost.get(id);
+    if (!gone) return;
+    clearTimeout(gone.timer);
+    this.expiredLost.delete(id);
+  }
+
+  /**
+   * A live job reported after its cap (its timer may lag): it ends `failed` now, by what the
+   * report says of it, and its run is asked to stop.
+   */
+  private endLivePastCap(
+    id: string,
+    live: PendingRequest,
+    queuePosition: number | undefined,
+    worked: boolean
+  ): void {
+    clearTimeout(live.timeout);
+    clearTimeout(live.ceiling);
+    this.pending.delete(id);
+    this.cancelsSent.delete(id);
+    const job = this.jobs.get(id);
+    const reason = job ? capReason(job, queuePosition, worked) : STARTED_UNSEEN_CAP_REASON;
+    this.jobs.fail(id, "failed", reason);
+    this.sendCeilingCancel(id, live.fileKey, live.session);
+    live.reject(new Error(reason), "failed");
   }
 
   private dropLost(id: string): void {
@@ -1036,6 +1096,10 @@ export class Bridge {
       const live = this.pending.get(id);
       if (live) {
         if (live.fileKey !== fileKey || !sameRun(live, session)) continue;
+        if (live.capAt !== undefined && live.capAt <= this.jobs.time()) {
+          this.endLivePastCap(id, live, queuePosition, false);
+          continue;
+        }
         // Still pending on the file's previous socket: the hello's word on its place in line
         // replaces what the old socket last said, and its ceiling follows.
         live.ws = ws;
@@ -1063,7 +1127,7 @@ export class Bridge {
     const kept = this.lostPending.get(id);
     if (!kept) return;
     const job = this.jobs.get(id);
-    if (job && pastCap(job)) {
+    if (job && pastCap(job, this.jobs.time())) {
       // Past the 60-minute cap: it ends failed, and since the plugin says it still has the job,
       // it is asked to stop, as the ceiling's timer would have asked (this run only).
       this.dropLost(id);
@@ -1113,7 +1177,7 @@ export class Bridge {
       job.state === "queued"
         ? cap
         : Math.min((job.ranFrom ?? job.startedAt ?? job.createdAt) + HARD_CEILING_MS, cap);
-    pending.rescheduleCeiling?.(limit - Date.now());
+    pending.rescheduleCeiling?.(limit - this.jobs.time());
   }
 
   /**
@@ -1152,6 +1216,13 @@ export class Bridge {
       this.dropLost(id);
       this.cancelsSent.delete(id);
       this.jobs.endLost(id, RELAUNCHED_REASON);
+    }
+    // The old run's expired jobs can no longer report in: their cap checks go too.
+    for (const [id, gone] of [...this.expiredLost]) {
+      if (gone.fileKey !== fileKey || gone.session === undefined || gone.session === session) {
+        continue;
+      }
+      this.forgetExpired(id);
     }
   }
 
@@ -1192,7 +1263,7 @@ export class Bridge {
     fileKey = fileKey?.trim();
     if (fileKey) {
       const exact = this.connections.get(fileKey);
-      if (exact && options.exact && options.session !== undefined) {
+      if (exact && options.session !== undefined) {
         // The key may have passed to another plugin session since the first answer: the
         // original closed and a copy holding the same stored id connected under it.
         if (exact.session !== options.session) {
@@ -1467,7 +1538,7 @@ export class Bridge {
     const running =
       record.state === "running" || record.state === "stalled" || record.state === "queued"
         ? {
-            elapsedMs: Date.now() - (record.startedAt ?? record.createdAt),
+            elapsedMs: this.jobs.time() - (record.startedAt ?? record.createdAt),
             message: `${record.state === "queued" ? `Waiting in Figma ${queuedLine(record)}` : "Still running in Figma"}${record.state === "stalled" ? " (no progress reported for 2 minutes; this is not a failure)" : ""}.${record.cancelRequested ? ` ${CANCEL_REQUESTED_LINE}` : ""} Do not re-run it; call get_job again with this jobId.`,
           }
         : {};
@@ -1776,7 +1847,7 @@ ${notice}`);
 
       const requestId = this.nextId();
       // One start time for the record, the wire's startBy, the ceiling and every cap check.
-      const startedAt = Date.now();
+      const startedAt = this.jobs.time();
       let answered = false;
       if (tracked) {
         this.jobs.create({
@@ -1884,7 +1955,7 @@ ${notice}`);
               ? { state: "queued", queuePosition: now.progress?.queuePosition }
               : { state: "running" }),
             jobId: requestId,
-            elapsedMs: Date.now() - startedAt,
+            elapsedMs: this.jobs.time() - startedAt,
             message: stillInFigma(requestId, now),
             ...(now?.cancelRequested ? { cancelRequested: true } : {}),
           },
@@ -1911,7 +1982,7 @@ ${notice}`);
           const lastProgressAt = job?.lastProgressAt;
           // The 60-minute cap counts from when the call was sent and comes first: neither a late
           // start nor fresh progress moves it.
-          const untilAbsolute = startedAt + ABSOLUTE_CEILING_MS - Date.now();
+          const untilAbsolute = startedAt + ABSOLUTE_CEILING_MS - this.jobs.time();
           const pastAbsolute = untilAbsolute <= 0;
           if (!pastAbsolute) {
             // A job waiting in the queue is not running: only the 60-minute cap ends it.
@@ -1921,7 +1992,7 @@ ${notice}`);
             }
             if (job?.ranFrom !== undefined) {
               // The 15 minutes count from when it began to run, not from when it joined the queue.
-              const untilLimit = job.ranFrom + HARD_CEILING_MS - Date.now();
+              const untilLimit = job.ranFrom + HARD_CEILING_MS - this.jobs.time();
               if (untilLimit > 0) {
                 entryPending.ceiling = setTimeout(
                   checkCeiling,
@@ -1933,7 +2004,7 @@ ${notice}`);
             const remaining =
               lastProgressAt === undefined
                 ? 0
-                : Math.min(lastProgressAt + STALL_MS - Date.now(), untilAbsolute);
+                : Math.min(lastProgressAt + STALL_MS - this.jobs.time(), untilAbsolute);
             if (remaining > 0) {
               entryPending.ceiling = setTimeout(checkCeiling, remaining);
               return;
@@ -2033,7 +2104,7 @@ ${notice}`);
     }
     this.pending.clear();
     for (const id of [...this.lostPending.keys()]) this.dropLost(id);
-    this.expiredLost.clear();
+    for (const id of [...this.expiredLost.keys()]) this.forgetExpired(id);
 
     for (const [, entry] of this.connections) {
       entry.ws.close();
@@ -2130,8 +2201,8 @@ function ceilingReason(startedAt: number, lastProgressAt: number | undefined): s
 
 /** Why the absolute cap ended a job that began to run (a job that never ran has its own words). */
 /** Whether a job's 60-minute cap, counted from when its call was sent, has passed. */
-function pastCap(job: JobRecord): boolean {
-  return job.createdAt + ABSOLUTE_CEILING_MS <= Date.now();
+function pastCap(job: JobRecord, now: number): boolean {
+  return job.createdAt + ABSOLUTE_CEILING_MS <= now;
 }
 
 /**

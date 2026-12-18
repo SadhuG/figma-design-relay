@@ -420,6 +420,17 @@ describe("AnswerRouter", () => {
     });
   });
 
+  test("a long job's route outlives a flood of other open requests", () => {
+    const router = new AnswerRouter<typeof s1>();
+    const seq = router.noteRequest({ requestId: "job", type: "run_script", startBy: 9e12 }, s1);
+    for (let i = 0; i < 1500; i++) router.noteRequest({ requestId: `r${i}`, type: "get_node" }, s1);
+    expect(router.route({ requestId: "job", panelSeq: seq }, s1)).toEqual({
+      to: "socket",
+      socket: s1,
+      tracked: true,
+    });
+  });
+
   test("a tracked answer whose socket is gone goes on the current socket, else to the replay buffer", () => {
     const router = new AnswerRouter<typeof s1>();
     // The relay re-attached the job on socket 2 after a reconnect: its answer must reach it now,

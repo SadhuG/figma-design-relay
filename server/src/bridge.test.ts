@@ -3417,9 +3417,9 @@ describe("job progress", () => {
       expect(leader.getBridge().jobs.get(id)!.state).toBe("running");
       expect(timers().some((ms) => Math.abs(ms - 60_000) <= 50)).toBe(true);
       advance(61_000);
+      // Its progress after the cap ends it at once, whether or not the timer has fired.
       target.send(frame(id, { done: 2 }));
       await settled(target);
-      fire(60_000);
       const job = leader.getBridge().jobs.get(id)!;
       expect(job.state).toBe("failed");
       expect(job.reason).toContain("ran for 60 minutes");
@@ -5066,6 +5066,74 @@ describe("lost and re-attached jobs", () => {
     const bridge = leader.getBridge();
     const job = bridge.jobs.get(id)!;
     expect((bridge as any).pending.get(id).capAt).toBe(job.createdAt + ABSOLUTE_CEILING_MS);
+  });
+
+  // Reported in after its recovery window but before its cap: a cap check is armed for it,
+  // pinned to its run, and its answer (the run's word that it finished) disarms it.
+  test("a job that reports in after its recovery window but before its cap still gets the cap's cancel", async () => {
+    const { id, bridge } = await lostOn("fileKey=target&session=s1&durable=1");
+    (bridge as any).expireLost(id);
+    const next = await connectWith("fileKey=target&session=s1&durable=1");
+    const frames: Array<{ type?: string; params?: { jobId?: string } }> = [];
+    next.on("message", (d) => frames.push(JSON.parse(d.toString())));
+    next.send(hello(id));
+    await until(() => (bridge as any).expiredLost.get(id)?.timer !== undefined);
+    setSystemTime(Date.now() + ABSOLUTE_CEILING_MS + 1_000);
+    try {
+      (bridge as any).expiredCapDue(id);
+      await until(() => frames.some((f) => f.type === "cancel_job"));
+      expect(frames.find((f) => f.type === "cancel_job")!.params?.jobId).toBe(id);
+      expect(bridge.jobs.get(id)!.state).toBe("failed");
+    } finally {
+      setSystemTime();
+    }
+  });
+
+  test("an expired job's answer disarms its cap check", async () => {
+    const { id, bridge } = await lostOn("fileKey=target&session=s1&durable=1");
+    (bridge as any).expireLost(id);
+    const next = await connectWith("fileKey=target&session=s1&durable=1");
+    next.send(hello(id));
+    await until(() => (bridge as any).expiredLost.get(id)?.timer !== undefined);
+    next.send(answer(id, { data: "finished" }));
+    await until(() => !(bridge as any).expiredLost.has(id));
+  });
+
+  test("a relaunch forgets the old run's expired jobs", async () => {
+    const { id, bridge } = await lostOn("fileKey=target&session=s1&durable=1");
+    (bridge as any).expireLost(id);
+    expect((bridge as any).expiredLost.has(id)).toBe(true);
+    const next = await connectWith("fileKey=target&session=s2&durable=1");
+    next.send(JSON.stringify({ type: "relay-hello", running: [] }));
+    await until(() => !(bridge as any).expiredLost.has(id));
+  });
+
+  test("a queued job moved by work reported after its cap ends with no made-up running time", async () => {
+    const a = await connectWith("fileKey=target&session=s1&durable=1");
+    const bridge = leader.getBridge();
+    const received = frameOf(a);
+    bridge.sendWithParams("run_script", undefined, { code: "1" }, "target").catch(() => {});
+    const { requestId: id } = await received;
+    a.send(JSON.stringify({ type: "relay-progress", jobId: id, progress: { queuePosition: 1 } }));
+    await until(() => bridge.jobs.get(id)!.state === "queued");
+    const wsA = (bridge as any).connections.get("target").ws;
+    Object.defineProperty(wsA, "readyState", { get: () => WebSocket.CLOSING });
+    wsA.close = () => {};
+    const b = await connectWith("fileKey=target&session=s1&durable=1");
+    const frames: Array<{ type?: string }> = [];
+    b.on("message", (d) => frames.push(JSON.parse(d.toString())));
+    setSystemTime(Date.now() + ABSOLUTE_CEILING_MS + 1_000);
+    try {
+      b.send(JSON.stringify({ type: "relay-progress", jobId: id, progress: { done: 5 } }));
+      await until(() => !["queued", "running", "stalled"].includes(bridge.jobs.get(id)!.state));
+      const job = bridge.jobs.get(id)!;
+      expect(job.state).toBe("failed");
+      expect(job.reason).not.toContain("ran for 0 minutes");
+      expect(job.reason).toContain("60-minute limit");
+      await until(() => frames.some((f) => f.type === "cancel_job"));
+    } finally {
+      setSystemTime();
+    }
   });
 
   test("a relaunch whose hello beats the old socket's close ends the old run's jobs for good", async () => {
