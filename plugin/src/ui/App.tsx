@@ -399,6 +399,7 @@ export default function App() {
       notices.current.requestFinished(msg.requestId, finishedAt);
       progress.current.finish(msg.requestId);
       jobs.current.finish(msg.requestId);
+      announced.current.answered(msg.requestId);
       bumpActivity();
 
       // The panel's own tag is not the relay's business: it only picks the socket.

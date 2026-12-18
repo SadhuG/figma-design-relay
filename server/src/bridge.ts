@@ -74,7 +74,19 @@ interface PendingRequest {
   session?: string;
   /** The request type sent, so a refusal can be matched to it. */
   type: string;
+  /** A tracked job's 60-minute cap: its dispatch time plus ABSOLUTE_CEILING_MS. */
+  capAt?: number;
 }
+
+/** What a job whose kept request expired still needs: who may be asked to stop it, and when. */
+interface ExpiredLost {
+  fileKey: string;
+  session?: string;
+  capAt: number;
+}
+
+/** Expired lost jobs remembered for a cancel after their cap, at most (the oldest go first). */
+const MAX_EXPIRED_LOST = 500;
 
 /** A tracked job's request kept after its socket closed, so a late answer can still settle it. */
 interface LostPending {
@@ -455,6 +467,11 @@ export class Bridge {
    * answers "Cancelled by request" meanwhile still ends as cancelled.
    */
   private cancelsSent = new Set<string>();
+  /**
+   * Lost jobs whose kept request expired (their answer is no longer wanted), remembered so a
+   * script that reports in after its cap is still asked to stop.
+   */
+  private expiredLost = new Map<string, ExpiredLost>();
   /**
    * Plugin runs told to re-key, as key and session, oldest first, at most `MAX_REKEYED_RUNS`.
    * A panel can miss the frame (a dropped socket, Retry now) and dial the old key again after
@@ -875,20 +892,29 @@ export class Bridge {
     // A job the reconnect's hello left out (forwarded just before the drop, started after the
     // hello): the same run's word on it, from the socket serving the file, proves it runs, so
     // it re-attaches here.
+    const serving = this.connections.get(fileKey)?.ws === ws;
+    // Work reported (not just a place in line): the job has started.
+    const worked = ["done", "total", "percent", "note"].some((field) => field in update);
     const lost = this.lostPending.get(jobId);
-    if (
-      lost &&
-      lost.pending.fileKey === fileKey &&
-      this.connections.get(fileKey)?.ws === ws &&
-      sameRun(lost.pending, session)
-    ) {
-      this.reattachLost(jobId, ws, update.queuePosition);
+    if (lost && lost.pending.fileKey === fileKey && serving && sameRun(lost.pending, session)) {
+      this.reattachLost(jobId, ws, update.queuePosition, worked);
     }
     const live = this.pending.get(jobId);
+    // Still pending on the socket this one replaced (its close not seen yet): the run's word on
+    // it, from the socket serving the file, moves it here, as a hello would.
+    if (live && live.ws !== ws && live.fileKey === fileKey && serving && sameRun(live, session)) {
+      live.ws = ws;
+    }
     // A re-attached job's entry is kept apart: its file's new socket may report it.
     const kept = this.lostPending.get(jobId)?.pending;
     const pending = live ?? (kept?.fileKey === fileKey ? kept : undefined);
-    if (!pending || (live && live.ws !== ws)) return;
+    if (!pending) {
+      if (serving) {
+        this.cancelExpiredPastCap(jobId, fileKey, session, update.queuePosition, worked);
+      }
+      return;
+    }
+    if (live && live.ws !== ws) return;
     const wasQueued = this.jobs.get(jobId)?.state === "queued";
     this.jobs.progress(jobId, update);
     // A queued job just began to run: its 15 minutes count from now, so check then rather than
@@ -936,12 +962,46 @@ export class Bridge {
   /** Keep a tracked job's request for LOST_PENDING_RETENTION_MS after its socket closed. */
   private keepLost(id: string, pending: PendingRequest): void {
     this.dropLost(id);
-    const timer = setTimeout(() => {
-      this.lostPending.delete(id);
-      this.cancelsSent.delete(id);
-    }, LOST_PENDING_RETENTION_MS);
+    const timer = setTimeout(() => this.expireLost(id), LOST_PENDING_RETENTION_MS);
     timer.unref?.();
     this.lostPending.set(id, { pending, timer });
+  }
+
+  /**
+   * The recovery window ended: the job's answer is no longer kept. Who ran it is remembered, so
+   * if the script reports in after its cap it is still asked to stop.
+   */
+  private expireLost(id: string): void {
+    const kept = this.lostPending.get(id);
+    if (!kept) return;
+    this.dropLost(id);
+    this.cancelsSent.delete(id);
+    const { fileKey, session, capAt } = kept.pending;
+    if (capAt === undefined) return;
+    this.expiredLost.set(id, { fileKey, capAt, ...(session === undefined ? {} : { session }) });
+    if (this.expiredLost.size > MAX_EXPIRED_LOST) {
+      this.expiredLost.delete(this.expiredLost.keys().next().value!);
+    }
+  }
+
+  /**
+   * A job whose kept request expired was reported by the run that had it, from the socket
+   * serving its file: past its cap it ends `failed` (if still `lost`) and is asked to stop.
+   */
+  private cancelExpiredPastCap(
+    id: string,
+    fileKey: string,
+    session: string | undefined,
+    queuePosition: number | undefined,
+    worked: boolean
+  ): void {
+    const gone = this.expiredLost.get(id);
+    if (!gone || gone.fileKey !== fileKey || !sameSession(gone.session, session)) return;
+    if (gone.capAt > Date.now()) return;
+    this.expiredLost.delete(id);
+    const job = this.jobs.get(id);
+    if (job) this.jobs.failLost(id, capReason(job, queuePosition, worked));
+    this.sendCeilingCancel(id, fileKey, gone.session);
   }
 
   private dropLost(id: string): void {
@@ -986,8 +1046,12 @@ export class Bridge {
         continue;
       }
       const kept = this.lostPending.get(id);
-      if (!kept || kept.pending.fileKey !== fileKey || !sameRun(kept.pending, session)) continue;
-      this.reattachLost(id, ws, queuePosition);
+      if (!kept) {
+        this.cancelExpiredPastCap(id, fileKey, session, queuePosition, false);
+        continue;
+      }
+      if (kept.pending.fileKey !== fileKey || !sameRun(kept.pending, session)) continue;
+      this.reattachLost(id, ws, queuePosition, false);
     }
   }
 
@@ -995,21 +1059,16 @@ export class Bridge {
    * Move a lost job back onto the live path on `ws`, which then owns it (a later close loses it
    * again), with its ceiling restarted. A job already past the 60-minute cap ends instead.
    */
-  private reattachLost(id: string, ws: WebSocket, queuePosition?: number): void {
+  private reattachLost(id: string, ws: WebSocket, queuePosition?: number, worked = false): void {
     const kept = this.lostPending.get(id);
     if (!kept) return;
     const job = this.jobs.get(id);
     if (job && pastCap(job)) {
       // Past the 60-minute cap: it ends failed, and since the plugin says it still has the job,
       // it is asked to stop, as the ceiling's timer would have asked (this run only).
-      const queued =
-        queuePosition !== undefined ? queuePosition > 0 : (job.progress?.queuePosition ?? 0) > 0;
       this.dropLost(id);
       this.cancelsSent.delete(id);
-      this.jobs.failLost(
-        id,
-        queued ? QUEUED_CAP_REASON : absoluteCapReason(job.createdAt, job.ranFrom)
-      );
+      this.jobs.failLost(id, capReason(job, queuePosition, worked));
       this.sendCeilingCancel(id, kept.pending.fileKey, kept.pending.session);
       return;
     }
@@ -1716,10 +1775,12 @@ ${notice}`);
       entry.lastCallAt = Date.now();
 
       const requestId = this.nextId();
+      // One start time for the record, the wire's startBy, the ceiling and every cap check.
       const startedAt = Date.now();
       let answered = false;
       if (tracked) {
         this.jobs.create({
+          createdAt: startedAt,
           jobId: requestId,
           tool: jobTool,
           fileKey: entry.fileKey,
@@ -1838,6 +1899,7 @@ ${notice}`);
         fileKey: entry.fileKey,
         type: requestType,
         ...(entry.session === undefined ? {} : { session: entry.session }),
+        ...(tracked ? { capAt: startedAt + ABSOLUTE_CEILING_MS } : {}),
       };
       if (tracked) {
         // The job fails at 15 minutes from its start, or, while it keeps reporting progress, once
@@ -1971,6 +2033,7 @@ ${notice}`);
     }
     this.pending.clear();
     for (const id of [...this.lostPending.keys()]) this.dropLost(id);
+    this.expiredLost.clear();
 
     for (const [, entry] of this.connections) {
       entry.ws.close();
@@ -2077,8 +2140,30 @@ function pastCap(job: JobRecord): boolean {
  * a request that recorded none, only the socket serving the file counts (checked by callers).
  */
 function sameRun(pending: PendingRequest, session: string | undefined): boolean {
-  return session === undefined || pending.session === undefined || pending.session === session;
+  return sameSession(pending.session, session);
 }
+
+/** sameRun for a recorded session alone. */
+function sameSession(recorded: string | undefined, session: string | undefined): boolean {
+  return session === undefined || recorded === undefined || recorded === session;
+}
+
+/**
+ * Why a job the plugin reported after its cap ended: still queued (by this frame, or by the last
+ * word when this one says nothing of the queue or its work), started at an unknown time (last
+ * seen queued, now working), or ran from a known start.
+ */
+function capReason(job: JobRecord, queuePosition: number | undefined, worked: boolean): string {
+  const lastQueued = (job.progress?.queuePosition ?? 0) > 0;
+  const queued = queuePosition !== undefined ? queuePosition > 0 : !worked && lastQueued;
+  if (queued) return QUEUED_CAP_REASON;
+  if (lastQueued && job.ranFrom === undefined) return STARTED_UNSEEN_CAP_REASON;
+  return absoluteCapReason(job.createdAt, job.ranFrom);
+}
+
+/** A job last seen queued reported work after its cap: it started, but when is unknown. */
+const STARTED_UNSEEN_CAP_REASON =
+  "reached the 60-minute limit, counted from when the call was sent, while the plugin was disconnected; it had started by then (when is unknown), so it was asked to stop. Figma may still be running it; inspect the file before re-running.";
 
 /** A lost job's answer came after its cap; when it started is unknown, so no running time. */
 const LATE_ANSWER_CAP_REASON =

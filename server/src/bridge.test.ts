@@ -4994,6 +4994,80 @@ describe("lost and re-attached jobs", () => {
     }
   });
 
+  // Past the 5-minute recovery window the answer is no longer kept, but a script that reports in
+  // after its cap is still asked to stop.
+  test("a job that reports in after its recovery window and its cap gets the pinned cancel", async () => {
+    const { id, bridge } = await lostOn("fileKey=target&session=s1&durable=1");
+    (bridge as any).expireLost(id);
+    expect(lostOf().has(id)).toBe(false);
+    const next = await connectWith("fileKey=target&session=s1&durable=1");
+    const frames: Array<{ type?: string; params?: { jobId?: string } }> = [];
+    next.on("message", (d) => frames.push(JSON.parse(d.toString())));
+    setSystemTime(Date.now() + ABSOLUTE_CEILING_MS + 1_000);
+    try {
+      next.send(hello(id));
+      await until(() => frames.some((f) => f.type === "cancel_job"));
+      expect(frames.find((f) => f.type === "cancel_job")!.params?.jobId).toBe(id);
+      expect(bridge.jobs.get(id)!.state).toBe("failed");
+    } finally {
+      setSystemTime();
+    }
+  });
+
+  test("progress from the replacement socket takes a job still pending on the one it replaced", async () => {
+    const a = await connectWith("fileKey=target&session=s1&durable=1");
+    const bridge = leader.getBridge();
+    const received = frameOf(a);
+    bridge.sendWithParams("run_script", undefined, { code: "1" }, "target").catch(() => {});
+    const { requestId: id } = await received;
+    const wsA = (bridge as any).connections.get("target").ws;
+    Object.defineProperty(wsA, "readyState", { get: () => WebSocket.CLOSING });
+    wsA.close = () => {};
+    const b = await connectWith("fileKey=target&session=s1&durable=1");
+    b.send(JSON.stringify({ type: "relay-hello", running: [] }));
+    b.send(JSON.stringify({ type: "relay-progress", jobId: id, progress: { done: 1 } }));
+    await settled();
+    const wsB = (bridge as any).connections.get("target").ws;
+    expect((bridge as any).pending.get(id).ws).toBe(wsB);
+    a.terminate();
+    await settled();
+    expect(bridge.jobs.get(id)!.state).toBe("running");
+  });
+
+  test("work reported after the cap by a job last seen queued gets no queue reason", async () => {
+    const target = await connectWith("fileKey=target&session=s1&durable=1");
+    const bridge = leader.getBridge();
+    const received = frameOf(target);
+    bridge.sendWithParams("run_script", undefined, { code: "1" }, "target").catch(() => {});
+    const { requestId: id } = await received;
+    target.send(
+      JSON.stringify({ type: "relay-progress", jobId: id, progress: { queuePosition: 1 } })
+    );
+    await until(() => bridge.jobs.get(id)!.state === "queued");
+    await closeAndWaitLost(target, id);
+    const next = await connectWith("fileKey=target&session=s1&durable=1");
+    setSystemTime(Date.now() + ABSOLUTE_CEILING_MS + 1_000);
+    try {
+      next.send(
+        JSON.stringify({ type: "relay-progress", jobId: id, progress: { done: 50, total: 100 } })
+      );
+      await until(() => bridge.jobs.get(id)!.state !== "lost");
+      const job = bridge.jobs.get(id)!;
+      expect(job.state).toBe("failed");
+      expect(job.reason).not.toContain("Waited in the queue");
+      expect(job.reason).toContain("60-minute limit");
+    } finally {
+      setSystemTime();
+    }
+  });
+
+  test("a job's cap, its wire deadline and its record share one start time", async () => {
+    const { id } = await startJob();
+    const bridge = leader.getBridge();
+    const job = bridge.jobs.get(id)!;
+    expect((bridge as any).pending.get(id).capAt).toBe(job.createdAt + ABSOLUTE_CEILING_MS);
+  });
+
   test("a relaunch whose hello beats the old socket's close ends the old run's jobs for good", async () => {
     // The old run's socket never completes a close, so its close event can't arrive first.
     await connectSilent("fileKey=target&session=s1&durable=1");

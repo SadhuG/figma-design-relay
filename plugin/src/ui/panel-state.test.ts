@@ -382,6 +382,15 @@ describe("AnnouncedJobs", () => {
     expect(announced.missing("s1", [job("req-3")])).toEqual([]);
   });
 
+  test("an answered request is forgotten", () => {
+    const announced = new AnnouncedJobs<string>();
+    announced.hello("s1", [job("req-1")]);
+    announced.arrived("s1", "req-2");
+    announced.answered("req-1");
+    announced.answered("req-2");
+    expect(announced.size).toBe(0);
+  });
+
   test("a new socket starts over, and nothing is announced on a socket with no hello", () => {
     const announced = new AnnouncedJobs<string>();
     announced.hello("s1", [job("req-1")]);

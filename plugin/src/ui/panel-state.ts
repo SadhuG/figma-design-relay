@@ -510,6 +510,16 @@ export class AnnouncedJobs<S> {
     if (socket === this.socket) this.known.set(requestId, null);
   }
 
+  /** A request was answered: nothing more to announce about it. */
+  answered(requestId: string): void {
+    this.known.delete(requestId);
+  }
+
+  /** How many requests it remembers (for tests). */
+  get size(): number {
+    return this.known.size;
+  }
+
   /**
    * The running jobs the relay hasn't heard of on `socket`, or whose place in line changed since
    * they were announced, marked as announced; empty when `socket` has had no hello (it can't

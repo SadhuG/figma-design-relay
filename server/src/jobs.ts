@@ -163,8 +163,9 @@ export class JobStore {
     this.perFileLimit = opts.perFileLimit ?? PER_FILE_LIMIT;
   }
 
-  create(input: Omit<JobRecord, "state" | "createdAt">): JobRecord {
-    const t = this.now();
+  /** `createdAt` defaults to now; the relay passes its dispatch time, so every cap agrees. */
+  create(input: Omit<JobRecord, "state" | "createdAt"> & { createdAt?: number }): JobRecord {
+    const t = input.createdAt ?? this.now();
     const record: JobRecord = {
       ...input,
       state: "running",
