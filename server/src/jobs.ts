@@ -91,6 +91,11 @@ export const ABSOLUTE_CEILING_MS = 3_600_000;
 export const STALL_MS = 120_000;
 export const RETENTION_MS = 1_800_000;
 export const PER_FILE_LIMIT = 100;
+/**
+ * How long a job that just finished keeps its result whatever the per-file limit: a caller
+ * holding its jobId (from a `running` answer) reads it with get_job meanwhile.
+ */
+export const RECENT_RESULT_MS = 10 * 60_000;
 
 const PREVIEW_LENGTH = 120;
 
@@ -237,6 +242,18 @@ export class JobStore {
       if (routeKey(record) === fileKey) out.push(this.view(record));
     }
     return out;
+  }
+
+  /**
+   * Run `session` was re-keyed off `from` and now reports from `to`: its jobs whose run was on
+   * one of those keys are found, and reached, there too.
+   */
+  followRun(session: string, from: readonly string[], to: string): void {
+    for (const record of this.jobs.values()) {
+      if (record.session === session && from.includes(routeKey(record))) {
+        this.follow(record.jobId, to);
+      }
+    }
   }
 
   /** The job's run now reports from `fileKey` (a relay-directed re-key): it is found there too. */
@@ -485,17 +502,21 @@ export class JobStore {
    * Keeps a file's finished, evictable jobs within the limit, dropping those without a
    * requestKey first (oldest first), then the oldest keyed ones, which may be a retry's only
    * record. Running and recoverable jobs are never evicted and don't count, so they never crowd
-   * out a finished keyed edit; a file busy with many may exceed the limit. It runs when a job
-   * finishes, never when one starts, so a job still running pushes nothing out.
+   * out a finished keyed edit; a file busy with many may exceed the limit. Nor do jobs that
+   * finished within RECENT_RESULT_MS, so a result is never gone the moment it arrives. It runs
+   * when a job finishes and in the sweep, never when one starts.
    */
   private enforceLimit(fileKey: string): void {
+    const t = this.now();
     const unkeyed: string[] = [];
     const keyed: string[] = [];
     // Map iterates in insertion order, so the oldest come first.
     for (const record of this.jobs.values()) {
       if (record.fileKey !== fileKey) continue;
       const recoverable = record.state === "lost" && this.keepLost?.(record.jobId) === true;
-      if (FINISHED.has(record.state) && !recoverable) {
+      // Just finished: its caller may not have read it yet (neither counted nor evicted).
+      const recent = t - (record.finishedAt ?? record.createdAt) < RECENT_RESULT_MS;
+      if (FINISHED.has(record.state) && !recoverable && !recent) {
         (record.requestKey === undefined ? unkeyed : keyed).push(record.jobId);
       }
     }

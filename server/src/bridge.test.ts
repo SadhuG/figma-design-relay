@@ -26,6 +26,7 @@ import {
   ABSOLUTE_CEILING_MS,
   HARD_CEILING_MS,
   JobStore,
+  RECENT_RESULT_MS,
   RETENTION_MS,
   STALL_MS,
   WAIT_LIMIT_MS,
@@ -5060,7 +5061,8 @@ describe("lost and re-attached jobs", () => {
   // A lost job the plugin may still answer is not finished business: the per-file limit keeps
   // it, so a keyed retry finds it instead of running the edit again.
   test("the per-file limit never evicts a lost job that can still be recovered", async () => {
-    const bridge = new Bridge(undefined, new JobStore({ perFileLimit: 1 }));
+    let t = Date.now();
+    const bridge = new Bridge(undefined, new JobStore({ perFileLimit: 1, now: () => t }));
     const job = (jobId: string) =>
       bridge.jobs.create({
         jobId,
@@ -5076,6 +5078,7 @@ describe("lost and re-attached jobs", () => {
       (bridge as any).lostPending.set("j1", { pending: {}, timer: undefined });
       job("j2");
       bridge.jobs.settle("j2", { type: "run_script", requestId: "j2", data: 1 });
+      t += RECENT_RESULT_MS + 1;
       bridge.jobs.sweep();
       expect(bridge.jobs.get("j1")?.state).toBe("lost");
       // No longer recoverable: the next trim may take it.
@@ -5480,6 +5483,62 @@ describe("lost and re-attached jobs", () => {
     expect(frames.slice(sent).some((f) => f.type === "run_script")).toBe(false);
     // The original key finds it too.
     expect(bridge.jobs.findByKey("target", "k")?.jobId).toBe(id);
+  });
+
+  // The run's new key is usable the moment it connects: its jobs are found there before it says
+  // anything, so a keyed retry there never runs the edit again.
+  test("a re-keyed run's jobs are found under its new key before its first frame", async () => {
+    const { id, bridge, frames } = await rekeyedRun({ code: "1", requestKey: "k" });
+    const byKey = await bridge.handleLocal("get_job", { requestKey: "k" }, "target-w1");
+    expect((byKey.data as { jobId?: string }).jobId).toBe(id);
+    // get_job names the key the run is on now, which follow-up calls must use.
+    const got = await bridge.handleLocal("get_job", { jobId: id });
+    expect((got.data as { fileKey?: string }).fileKey).toBe("target-w1");
+    const sent = frames.length;
+    const retry = await bridge.sendWithParams(
+      "run_script",
+      undefined,
+      { code: "1", requestKey: "k" },
+      "target-w1"
+    );
+    expect(
+      (retry.data as { duplicate?: boolean } | undefined)?.duplicate ?? retry.error
+    ).toBeTruthy();
+    expect(retry.requestId).toBe(id);
+    await settled();
+    expect(frames.slice(sent).some((f) => f.type === "run_script")).toBe(false);
+  });
+
+  test("a job its run finished before the re-key is found under the run's new key", async () => {
+    const first = await connectWith("fileKey=target&session=s1&durable=1");
+    const received = frameOf(first);
+    const bridge = leader.getBridge();
+    const call = bridge.sendWithParams(
+      "run_script",
+      undefined,
+      { code: "1", requestKey: "k" },
+      "target"
+    );
+    const { requestId: id } = await received;
+    first.send(JSON.stringify({ type: "run_script", requestId: id, data: { ok: true } }));
+    await call;
+    first.close();
+    await until(() => !(bridge as any).connections.has("target"));
+    await connectWith("fileKey=target&session=s2&durable=1");
+    const refused = await connectWith("fileKey=target&session=s1&durable=1");
+    await new Promise<void>((resolve) => refused.once("close", () => resolve()));
+    const moved = await connectWith("fileKey=target-w1&session=s1&durable=0&keyReason=duplicate");
+    const frames: Array<{ type?: string }> = [];
+    moved.on("message", (d) => frames.push(JSON.parse(d.toString())));
+    const retry = await bridge.sendWithParams(
+      "run_script",
+      undefined,
+      { code: "1", requestKey: "k" },
+      "target-w1"
+    );
+    expect(retry.data).toEqual({ ok: true, duplicate: true });
+    await settled();
+    expect(frames.some((f) => f.type === "run_script")).toBe(false);
   });
 
   // A socket of another run (an older plugin's, which sends no session) shares the file key: its

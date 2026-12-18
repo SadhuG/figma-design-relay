@@ -26,6 +26,7 @@ import {
   canonicalParamsHash,
   jobPreview,
   jobKeys,
+  routeKey,
 } from "./jobs.js";
 import type { FileJobsStatus, JobRecord } from "./jobs.js";
 import type {
@@ -699,6 +700,31 @@ export class Bridge {
     this.jobs.follow(id, fileKey);
   }
 
+  /**
+   * Run `session`, which the relay told to re-key off one or more keys, connected under
+   * `fileKey`: everything of that run on those keys (calls pending, lost or expired, and job
+   * records, settled ones included) follows it here.
+   */
+  private adoptRekeyedRun(fileKey: string, session: string): void {
+    const suffix = `\n${session}`;
+    const from: string[] = [];
+    for (const entry of this.rekeyedRuns) {
+      if (entry.endsWith(suffix)) from.push(entry.slice(0, -suffix.length));
+    }
+    if (from.length === 0 || from.includes(fileKey)) return;
+    for (const [id, p] of this.pending) {
+      if (p.session === session && from.includes(p.fileKey)) this.follow(id, p, fileKey);
+    }
+    for (const [id, kept] of this.lostPending) {
+      const p = kept.pending;
+      if (p.session === session && from.includes(p.fileKey)) this.follow(id, p, fileKey);
+    }
+    for (const [id, gone] of this.expiredLost) {
+      if (gone.session === session && from.includes(gone.fileKey)) this.follow(id, gone, fileKey);
+    }
+    this.jobs.followRun(session, from, fileKey);
+  }
+
   private wasRekeyed(fileKey: string, session: string | undefined): boolean {
     return session !== undefined && this.rekeyedRuns.has(`${fileKey}\n${session}`);
   }
@@ -728,6 +754,9 @@ export class Bridge {
       this.endPriorRun(fileKey, session);
     }
     this.departed.forget(fileKey);
+    // A run the relay re-keyed: its calls and jobs move to this key before anything can reach
+    // it here, so a keyed retry to this key finds them.
+    if (session !== undefined) this.adoptRekeyedRun(fileKey, session);
     // A plugin before 0.13.0 sends no session. Pinned follow-ups (the search fan-out, a
     // screenshot batch, Code Connect writes) need one, so the leader makes a token for this
     // connection; a socket that replaces it gets a new one, so a pin to the old is refused.
@@ -1691,7 +1720,7 @@ export class Bridge {
     if (!record) {
       return { type: tool, requestId, data: { state: "lost", reason: LOST_REASON } };
     }
-    const { response, paramsHash: _paramsHash, ...view } = record;
+    const { response, paramsHash: _paramsHash, movedTo: _movedTo, ...view } = record;
     const running =
       record.state === "running" || record.state === "stalled" || record.state === "queued"
         ? {
@@ -1704,6 +1733,9 @@ export class Bridge {
       requestId,
       data: {
         ...view,
+        // The key its run is on now, for follow-up calls; the one it was sent to, if it moved.
+        fileKey: routeKey(record),
+        ...(record.movedTo ? { sentToFileKey: record.fileKey } : {}),
         ...running,
         ...(response?.error === undefined ? {} : { error: response.error }),
         // A failed or cancelled job's full change record; a success carries it in data.changes.
