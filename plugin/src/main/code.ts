@@ -25,6 +25,8 @@ import {
 import { assertEditorSupports, type EditorType } from "./capabilities";
 import {
   EditQueue,
+  NOT_STARTED_CODE,
+  NotStartedError,
   PREPARED_TOO_LATE_MESSAGE,
   ReleasedJobs,
   dispatchDeadline,
@@ -215,7 +217,7 @@ type PluginResponse = {
   /** A failed tracked job's change record (see attachChanges and attachUnreliable). */
   changes?: ChangeRecord | UnreliableChanges;
   /** On an error: whether the dispatcher refused the request type or the tool failed. */
-  code?: "unknown-request-type" | "tool-error";
+  code?: "unknown-request-type" | "tool-error" | typeof NOT_STARTED_CODE;
 };
 
 /** The dispatcher's refusal of a request type it does not know. */
@@ -251,7 +253,8 @@ const sendStatus = () => {
       /** Lets the panel tell whether the selection is still the one an agent just read. */
       selectionIds: figma.currentPage.selection.map((node) => node.id),
       /** The tracked jobs running now: the panel lists them in its hello after a reconnect. */
-      runningJobs: pluginJobs.running(),
+      // A released job may run on, but the plugin has moved on from it: not listed as running.
+      runningJobs: pluginJobs.running().filter((job) => !releasedJobs.isReleased(job.requestId)),
     },
   });
 };
@@ -644,7 +647,12 @@ const editQueue = new EditQueue(
     sendStatus();
   },
   undefined,
-  (requestId) => releasedJobs.release(requestId)
+  (requestId) => {
+    releasedJobs.release(requestId);
+    // The panel stops showing it and stops announcing it; a late answer still goes through.
+    figma.ui.postMessage({ type: "job-released", requestId });
+    sendStatus();
+  }
 );
 
 /** Said in the change record when Figma refused the page-switch listener. */
@@ -671,6 +679,7 @@ const preparedTooLate = (request: ServerRequest): PluginResponse => ({
   type: request.type,
   requestId: request.requestId,
   error: PREPARED_TOO_LATE_MESSAGE,
+  code: NOT_STARTED_CODE,
 });
 
 /**
@@ -2495,7 +2504,7 @@ const handleRequest = async (
         // marks the tool result as an error instead of a successful payload
         // that happens to contain a failure.
         if (!outcome.ok) {
-          throw new Error(outcome.error);
+          throw outcome.notStarted ? new NotStartedError(outcome.error) : new Error(outcome.error);
         }
         return {
           type: request.type,
@@ -2950,7 +2959,12 @@ const handleRequest = async (
       error: withHint(error instanceof Error ? error.message : String(error)),
       // The relay trusts this code, not the message, to tell this plugin's own refusal of a
       // request type (it is older than the relay) from a tool error that uses the same words.
-      code: error instanceof UnknownRequestType ? "unknown-request-type" : "tool-error",
+      code:
+        error instanceof UnknownRequestType
+          ? "unknown-request-type"
+          : error instanceof NotStartedError
+            ? NOT_STARTED_CODE
+            : "tool-error",
     };
   }
 };
@@ -3122,6 +3136,8 @@ figma.ui.onmessage = async (message) => {
         type: request.type,
         requestId: request.requestId,
         error: err instanceof Error ? err.message : String(err),
+        // A call the queue refused to start says so in a code the relay trusts.
+        ...(err instanceof NotStartedError ? { code: NOT_STARTED_CODE } : {}),
       };
     } finally {
       pluginJobs.finish(request.requestId);

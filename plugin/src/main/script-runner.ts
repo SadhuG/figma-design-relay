@@ -11,7 +11,7 @@ export const MAX_RESULT_CHARS = 200_000;
 export type ScriptOutcome =
   | { ok: true; value?: unknown; note?: string }
   | { ok: true; truncated: true; valuePreview: string; note?: string }
-  | { ok: false; error: string };
+  | { ok: false; error: string; notStarted?: true };
 
 /** The note a script gets when it declared its own `figma` and so ran without the guard. */
 export const UNGUARDED_NOTE = "This script declares its own figma, so it can't be cancelled.";
@@ -100,6 +100,7 @@ export const runScript = async (
       return {
         ok: false,
         error: scope.tooLate ?? "Not run: its deadline passed before it started.",
+        notStarted: true,
       };
     }
     value = await (factory as (...a: unknown[]) => Promise<unknown>)(...args);

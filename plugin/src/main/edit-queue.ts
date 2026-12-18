@@ -1,5 +1,14 @@
 import { isEditingRequest } from "./undo";
 
+/** The answer code that marks a call the plugin refused before its work began. */
+export const NOT_STARTED_CODE = "not-started";
+
+/**
+ * A refusal to start a call: it never began its work, so nothing was changed. Its answer carries
+ * NOT_STARTED_CODE, which the relay trusts over the words (a script can throw any text).
+ */
+export class NotStartedError extends Error {}
+
 /** What a task removed from the queue rejects with. */
 export const CANCELLED_BEFORE_START = "Cancelled before it started. Nothing was changed.";
 
@@ -163,7 +172,7 @@ export class EditQueue {
           ? startDeadline(options.deadlineAt)
           : undefined;
       if (readDeadline !== undefined && this.timers.now() >= readDeadline) {
-        return Promise.reject(new Error(ARRIVED_LATE_MESSAGE));
+        return Promise.reject(new NotStartedError(ARRIVED_LATE_MESSAGE));
       }
       return Promise.resolve().then(task);
     }
@@ -196,7 +205,7 @@ export class EditQueue {
       const giveUpAt = deadline === undefined ? undefined : startDeadline(deadline);
       // Arrived with its deadline (nearly) spent: the relay has given up, or is about to.
       if (giveUpAt !== undefined && joinedAt >= giveUpAt) {
-        reject(new Error(ARRIVED_LATE_MESSAGE));
+        reject(new NotStartedError(ARRIVED_LATE_MESSAGE));
         return;
       }
       if (!this.current && this.waiting.length === 0) {
@@ -217,7 +226,7 @@ export class EditQueue {
   remove(requestId: string): boolean {
     const index = this.waiting.findIndex((w) => w.requestId === requestId);
     if (index < 0) return false;
-    this.drop(index, new Error(CANCELLED_BEFORE_START));
+    this.drop(index, new NotStartedError(CANCELLED_BEFORE_START));
     return true;
   }
 
@@ -251,7 +260,10 @@ export class EditQueue {
     if (index < 0) return;
     // A task is always running while others wait; the fallback only keeps the types honest.
     const blocker = this.blocker() ?? UNKNOWN_BLOCKER;
-    this.drop(index, new Error(notRunMessage(blocker, this.timers.now() - waiting.joinedAt)));
+    this.drop(
+      index,
+      new NotStartedError(notRunMessage(blocker, this.timers.now() - waiting.joinedAt))
+    );
   }
 
   private drop(index: number, err: Error): void {
@@ -269,7 +281,7 @@ export class EditQueue {
     while (head && head.giveUpAt !== undefined && this.timers.now() >= head.giveUpAt) {
       if (head.giveUp !== undefined) this.timers.clear(head.giveUp);
       const waited = this.timers.now() - head.joinedAt;
-      head.reject(new Error(notRunMessage(previous ?? UNKNOWN_BLOCKER, waited)));
+      head.reject(new NotStartedError(notRunMessage(previous ?? UNKNOWN_BLOCKER, waited)));
       head = this.waiting.shift();
     }
     if (!head) return;

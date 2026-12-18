@@ -622,35 +622,22 @@ export class AnswerRouter<S> {
  */
 export class UndeliveredResponses {
   private items: Array<{ frame: string; at: number; requestId?: string }> = [];
-  /** Ids of the requests the relay marked tracked; only their answers are kept. */
-  private tracked = new Set<string>();
-
-  /**
-   * A request from the relay: remember its id if the relay marked it tracked (`startBy`, which
-   * only a relay with jobs sends). Only those are kept and replayed. A 0.13 relay keeps no jobs,
-   * and one restarted within the same second can reuse a request id, so a replayed answer could
-   * pass for a new call's result.
-   */
-  noteRequest(request: { requestId?: unknown; startBy?: unknown }): void {
-    if (typeof request.requestId !== "string") return;
-    if (typeof request.startBy === "number" && Number.isFinite(request.startBy)) {
-      this.tracked.add(request.requestId);
-    }
-  }
-
   /**
    * Keep a tracked job's answer, before it is sent: a socket that died but still reads open
    * swallows a frame without a word. It stays until the relay says it settled the job (or it
-   * expires). An answer to anything else is not kept.
+   * expires). `tracked` is the plugin's echo of the panel's own tag (panelTag): only a request
+   * the relay marked tracked (`startBy`, which only a relay with jobs sends) is kept and
+   * replayed. A 0.13 relay keeps no jobs, and one restarted within the same second can reuse a
+   * request id, so a replayed answer could pass for a new call's result. Nothing is remembered
+   * per request, so a job that never answers leaves nothing behind.
    */
-  keep(requestId: string, frame: string, now: number): void {
-    if (!this.tracked.delete(requestId)) return;
+  keep(requestId: string, frame: string, now: number, tracked: boolean): void {
+    if (!tracked) return;
     this.add(frame, now, requestId);
   }
 
   /** The relay settled this job (`relay-settled`): its kept answer is no longer needed. */
   settled(requestId: string): void {
-    this.tracked.delete(requestId);
     this.items = this.items.filter((item) => item.requestId !== requestId);
   }
 

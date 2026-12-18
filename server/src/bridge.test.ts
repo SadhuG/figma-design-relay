@@ -5191,6 +5191,64 @@ describe("lost and re-attached jobs", () => {
 
   // The ceiling ended it first; then the plugin answered that its work never started. That is
   // the truth about the job: it stays failed (the cap holds), with the plugin's words.
+  /** A job the ceiling ended (past its cap), its cancel kept for retries; returns its socket. */
+  async function cappedJob() {
+    const target = await connectWith("fileKey=target&session=s1&durable=1");
+    const bridge = leader.getBridge();
+    const received = frameOf(target);
+    bridge.sendWithParams("run_script", undefined, { code: "1" }, "target").catch(() => {});
+    const { requestId: id } = await received;
+    const frames: Array<{ type?: string }> = [];
+    target.on("message", (d) => frames.push(JSON.parse(d.toString())));
+    setSystemTime(Date.now() + ABSOLUTE_CEILING_MS + 1_000);
+    (bridge as any).pending.get(id).rescheduleCeiling(0);
+    await until(() => bridge.jobs.get(id)!.state === "failed");
+    await until(() => frames.some((f) => f.type === "cancel_job"));
+    return { target, id, bridge };
+  }
+
+  // The words alone prove nothing: a script can throw them. Only the plugin's code counts.
+  test("a script's own \"Not run\" error after the ceiling keeps the ceiling's warning", async () => {
+    try {
+      const { target, id, bridge } = await cappedJob();
+      for (const code of [undefined, "tool-error"]) {
+        target.send(
+          JSON.stringify({
+            type: "run_script",
+            requestId: id,
+            error: "Not run: its deadline passed before it started.",
+            ...(code ? { code } : {}),
+          })
+        );
+      }
+      await settled();
+      expect(bridge.jobs.get(id)!.reason).toContain("ran for");
+    } finally {
+      setSystemTime();
+    }
+  });
+
+  // A reply of another type (or from another run) names some other call: it neither ends the
+  // kept cancel retries nor corrects the reason.
+  test("a wrong-type reply leaves a capped job's cancel retries and reason alone", async () => {
+    try {
+      const { target, id, bridge } = await cappedJob();
+      target.send(
+        JSON.stringify({
+          type: "get_node",
+          requestId: id,
+          error: "Not run: x",
+          code: "not-started",
+        })
+      );
+      await settled();
+      expect((bridge as any).expiredLost.has(id)).toBe(true);
+      expect(bridge.jobs.get(id)!.reason).toContain("ran for");
+    } finally {
+      setSystemTime();
+    }
+  });
+
   test("a pre-start refusal after the ceiling ended the job corrects its reason", async () => {
     const target = await connectWith("fileKey=target&session=s1&durable=1");
     const bridge = leader.getBridge();
@@ -5207,7 +5265,9 @@ describe("lost and re-attached jobs", () => {
       await until(() => frames.some((f) => f.type === "cancel_job"));
       const refusal =
         "Not run: the relay's deadline passed while Figma prepared the call (its snapshot or fonts), so its work never started. Nothing was changed. Check the file, then retry.";
-      target.send(JSON.stringify({ type: "run_script", requestId: id, error: refusal }));
+      target.send(
+        JSON.stringify({ type: "run_script", requestId: id, error: refusal, code: "not-started" })
+      );
       await until(() => bridge.jobs.get(id)!.reason?.startsWith("Not run") === true);
       const job = bridge.jobs.get(id)!;
       expect(job.state).toBe("failed");
@@ -5266,6 +5326,7 @@ describe("lost and re-attached jobs", () => {
           type: "run_script",
           requestId: id,
           error: "Not run: its deadline passed before it started.",
+          code: "not-started",
         })
       );
       await until(() => bridge.jobs.get(id)!.state !== "queued");

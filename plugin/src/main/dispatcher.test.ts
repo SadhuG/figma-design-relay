@@ -379,7 +379,25 @@ test("an untracked edit that reaches the plugin past the relay's deadline never 
   });
   const response = messages.find((m) => m.requestId === "late-edit");
   expect(response.error).toContain("Not run: it reached Figma after the relay had stopped waiting");
+  expect(response.code).toBe("not-started");
   expect(node.visible).toBe(true);
+});
+
+// Only the plugin's own refusal carries the code: a script whose body throws the same words ran,
+// and may have changed the file.
+test('a script that throws "Not run:" itself is a tool error, not a pre-start refusal', async () => {
+  messages.length = 0;
+  await api.ui.onmessage({
+    type: "server-request",
+    payload: {
+      type: "run_script",
+      requestId: "fake-not-run",
+      params: { code: 'throw "Not run: its deadline passed before it started.";' },
+    },
+  });
+  const response = messages.find((m) => m.requestId === "fake-not-run" && m.type === "run_script");
+  expect(response.error).toContain("Not run");
+  expect(response.code).toBe("tool-error");
 });
 
 test("an edit from an older relay that waited in the panel hop starts its clock at the panel", async () => {
@@ -419,6 +437,7 @@ test("a tracked edit past its start deadline never starts, and says nothing chan
     });
     const response = messages.find((m) => m.requestId === "late-job" && m.type === "run_script");
     expect(response.error).toContain("Not run");
+    expect(response.code).toBe("not-started");
     expect(response.error).toContain("Nothing was changed");
     expect(g.__lateJobRan).toBeUndefined();
   } finally {
@@ -497,6 +516,7 @@ test("a script whose opening snapshot outlasts the deadline never runs its body"
     });
     const response = messages.find((m) => m.requestId === "slow-snap" && m.type === "run_script");
     expect(response.error).toContain("Not run");
+    expect(response.code).toBe("not-started");
     expect(response.error).toContain("Nothing was changed");
     expect(g.__slowSnapRan).toBeUndefined();
   } finally {
@@ -533,6 +553,7 @@ test("a script whose fonts load past the deadline never runs its body", async ()
     });
     const response = messages.find((m) => m.requestId === "slow-font" && m.type === "run_script");
     expect(response.error).toContain("Not run");
+    expect(response.code).toBe("not-started");
     expect(g.__slowFontRan).toBeUndefined();
   } finally {
     delete g.__slowFontRan;
@@ -2039,6 +2060,12 @@ test("a released job's late end skips its undo commit, stops following pages at 
     releases[0]();
     // Released: its page listener is gone before the next job starts.
     expect(listeners.size).toBe(0);
+    // The panel hears of the release, and its running list no longer names the job.
+    expect(messages.some((m) => m.type === "job-released" && m.requestId === "rel-a")).toBe(true);
+    const status = messages.filter((m) => m.type === "plugin-status").at(-1);
+    expect(
+      status.payload.runningJobs.some((j: { requestId: string }) => j.requestId === "rel-a")
+    ).toBe(false);
     await b;
     const commitsBefore = commits.length;
     g.__relA!();

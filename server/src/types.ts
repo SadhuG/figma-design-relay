@@ -46,7 +46,8 @@ export interface BridgeResponse {
   error?: string;
   /**
    * On an error from a plugin from 0.13.0 on: `"unknown-request-type"` when its dispatcher
-   * refused the request type, `"tool-error"` otherwise. Absent from older plugins.
+   * refused the request type, `"tool-error"` otherwise. From 0.14.0, `"not-started"` when the
+   * plugin refused to start the call (its work never began). Absent from older plugins.
    */
   code?: string;
   /** Set when the relay chose a different file than the fileKey named. */

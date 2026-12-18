@@ -364,6 +364,22 @@ export default function App() {
         return;
       }
 
+      // The plugin moved on from a job that still runs (a cancelled script that hung): the panel
+      // stops showing it and announcing it. Its answer, if it ever comes, still goes through:
+      // it carries its own tracked flag, so nothing here needs to remember it.
+      if (msg.type === "job-released") {
+        if (typeof msg.requestId === "string") {
+          const at = Date.now();
+          activity.current.finish(msg.requestId, at);
+          notices.current.requestFinished(msg.requestId, at);
+          progress.current.finish(msg.requestId);
+          jobs.current.finish(msg.requestId);
+          announced.current.answered(msg.requestId);
+          bumpActivity();
+        }
+        return;
+      }
+
       if (msg.type === "read-progress") {
         progress.current.progress(msg.requestId, msg.percent);
         bumpActivity();
@@ -406,13 +422,13 @@ export default function App() {
       // The panel's own tag is not the relay's business: it only picks the socket.
       const {
         panelSeq: _panelSeq,
-        panelTracked: _panelTracked,
+        panelTracked,
         ...answer
       } = msg as typeof msg & { panelSeq?: unknown; panelTracked?: unknown };
       const frame = JSON.stringify(answer);
       // A tracked job's answer is kept before it is sent, until the relay says it settled the
       // job: a socket that died but still reads open swallows it, and the next one resends it.
-      undelivered.current.keep(msg.requestId, frame, Date.now());
+      undelivered.current.keep(msg.requestId, frame, Date.now(), panelTracked === true);
       // An untracked answer goes only on the socket that brought its request, else it is dropped,
       // since a restarted older leader can reuse its request id for a new call. A tracked one
       // goes on the socket open now (the relay may have re-attached its job there), and also
@@ -592,8 +608,6 @@ export default function App() {
         notices.current.requestStarted(payload.requestId, startedAt);
         progress.current.start(payload.requestId, startedAt);
         jobs.current.start(payload.requestId, payload.type, agent, startedAt);
-        // Only a request the relay marked tracked (startBy) has its answer kept for replay.
-        undelivered.current.noteRequest(payload);
         if (typeof payload.requestId === "string") {
           announced.current.arrived(ws, payload.requestId);
         }

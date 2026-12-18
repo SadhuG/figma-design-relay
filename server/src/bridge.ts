@@ -82,6 +82,8 @@ interface PendingRequest {
 interface ExpiredLost {
   fileKey: string;
   session?: string;
+  /** The request type sent: only an answer of this type (from this run) is its answer. */
+  type: string;
   capAt: number;
   /**
    * Before the cap, set once its run reported it: the cap's check, pinned to that run. After
@@ -800,7 +802,11 @@ export class Bridge {
         // and cancel retries are no longer needed. If a ceiling ended it and the plugin now says
         // its work never started, that word replaces the ceiling's guess (it stays failed).
         const gone = this.expiredLost.get(resp.requestId);
-        if (gone?.fileKey === fileKey) {
+        if (
+          gone?.fileKey === fileKey &&
+          gone.type === resp.type &&
+          sameSession(gone.session, session)
+        ) {
           if (gone.capped && isPreStartRefusal(resp)) this.jobs.notStarted(resp.requestId, resp);
           this.forgetExpired(resp.requestId);
         }
@@ -1011,9 +1017,14 @@ export class Bridge {
     if (!kept) return;
     this.dropLost(id);
     this.cancelsSent.delete(id);
-    const { fileKey, session, capAt } = kept.pending;
+    const { fileKey, session, capAt, type } = kept.pending;
     if (capAt === undefined) return;
-    this.expiredLost.set(id, { fileKey, capAt, ...(session === undefined ? {} : { session }) });
+    this.expiredLost.set(id, {
+      fileKey,
+      type,
+      capAt,
+      ...(session === undefined ? {} : { session }),
+    });
     if (this.expiredLost.size > MAX_EXPIRED_LOST) {
       this.forgetExpired(this.expiredLost.keys().next().value!);
     }
@@ -1078,7 +1089,7 @@ export class Bridge {
         capReason(job, gone.queuePosition, gone.worked === true, this.jobs.time())
       );
     }
-    this.keepCeilingCancel(id, gone.fileKey, gone.session);
+    this.keepCeilingCancel(id, gone.fileKey, gone.session, gone.type);
   }
 
   /**
@@ -1088,12 +1099,22 @@ export class Bridge {
    * and the ended job can no longer be cancelled with cancel_job). Its answer, or a relaunch,
    * ends the retries.
    */
-  private keepCeilingCancel(id: string, fileKey: string, session: string | undefined): void {
+  private keepCeilingCancel(
+    id: string,
+    fileKey: string,
+    session: string | undefined,
+    type: string
+  ): void {
     let gone = this.expiredLost.get(id);
     if (gone) {
       clearTimeout(gone.timer);
     } else {
-      gone = { fileKey, capAt: this.jobs.time(), ...(session === undefined ? {} : { session }) };
+      gone = {
+        fileKey,
+        type,
+        capAt: this.jobs.time(),
+        ...(session === undefined ? {} : { session }),
+      };
       this.expiredLost.set(id, gone);
       if (this.expiredLost.size > MAX_EXPIRED_LOST) {
         this.forgetExpired(this.expiredLost.keys().next().value!);
@@ -1140,7 +1161,7 @@ export class Bridge {
       ? capReason(job, queuePosition, worked, this.jobs.time())
       : STARTED_UNSEEN_CAP_REASON;
     this.jobs.fail(id, "failed", reason);
-    this.keepCeilingCancel(id, live.fileKey, live.session);
+    this.keepCeilingCancel(id, live.fileKey, live.session, live.type);
     live.reject(new Error(reason), "failed");
   }
 
@@ -1213,7 +1234,7 @@ export class Bridge {
       this.dropLost(id);
       this.cancelsSent.delete(id);
       this.jobs.failLost(id, capReason(job, queuePosition, worked, this.jobs.time()));
-      this.keepCeilingCancel(id, kept.pending.fileKey, kept.pending.session);
+      this.keepCeilingCancel(id, kept.pending.fileKey, kept.pending.session, kept.pending.type);
       return;
     }
     if (!this.jobs.reattach(id, queuePosition)) return;
@@ -2104,7 +2125,7 @@ ${notice}`);
                 ? absoluteCapReason(startedAt, job?.ranFrom, this.jobs.time())
                 : ceilingReason(job?.ranFrom ?? startedAt, lastProgressAt, this.jobs.time())
           );
-          this.keepCeilingCancel(requestId, entry.fileKey, entry.session);
+          this.keepCeilingCancel(requestId, entry.fileKey, entry.session, entryPending.type);
           // Never reached the wait limit (cannot happen with these constants): still answer.
           if (!answered) reject(new Error(timeoutMessage(requestType, requestId)));
         };
@@ -2323,17 +2344,19 @@ const STARTED_UNSEEN_CAP_REASON =
   "reached the 60-minute limit, counted from when the call was sent, while the plugin was disconnected; it had started by then (when is unknown), so it was asked to stop. Figma may still be running it; inspect the file before re-running.";
 
 /**
- * Whether an answer is the plugin's refusal to start the call ("Not run: …", or removed from
- * its queue before it started): its own word that nothing ran, which outranks any cap wording.
+ * Whether an answer is the plugin's refusal to start the call: its own word that nothing ran,
+ * which outranks any cap wording. Only the plugin's `not-started` code counts, never the words:
+ * a script can throw the same text after it ran. A plugin from before 0.14 sends no such code,
+ * so its refusals keep the cautious cap wording.
  */
 function isPreStartRefusal(resp: BridgeResponse): boolean {
   return (
-    resp.data === undefined &&
-    typeof resp.error === "string" &&
-    (resp.error.startsWith("Not run:") ||
-      resp.error.startsWith("Cancelled before it started. Nothing was changed."))
+    resp.code === NOT_STARTED_CODE && resp.data === undefined && typeof resp.error === "string"
   );
 }
+
+/** The plugin's code for a call it refused before its work began (plugin edit-queue.ts). */
+const NOT_STARTED_CODE = "not-started";
 
 /** A lost job's answer came after its cap; when it started is unknown, so no running time. */
 const LATE_ANSWER_CAP_REASON =

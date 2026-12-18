@@ -510,15 +510,12 @@ describe("AnswerRouter", () => {
 });
 
 describe("UndeliveredResponses", () => {
-  /** A request as a relay with jobs sends a tracked one: it carries `startBy`. */
-  const tracked = (requestId: string) => ({ requestId, type: "run_script", startBy: 9e12 });
-
-  test("keeps only the answers of requests the relay marked tracked (startBy)", () => {
+  // Whether an answer is a tracked job's comes back on the answer itself: the plugin echoes the
+  // panel's own `panelTracked` tag (see panelTag), so nothing is remembered per request.
+  test("keeps only the answers the plugin echoed as tracked", () => {
     const kept = new UndeliveredResponses();
-    kept.noteRequest(tracked("tracked"));
-    kept.noteRequest({ requestId: "plain", type: "create_frame" });
-    kept.keep("plain", "p", 0);
-    kept.keep("tracked", "t", 1);
+    kept.keep("plain", "p", 0, false);
+    kept.keep("tracked", "t", 1, true);
     expect(kept.take(2)).toEqual(["t"]);
   });
 
@@ -526,38 +523,39 @@ describe("UndeliveredResponses", () => {
     // A 0.13 leader keeps no jobs, and one restarted within the same second can mint the same
     // request id again: a replayed old answer would read as the new call's result.
     const kept = new UndeliveredResponses();
-    kept.noteRequest({ requestId: "req-101010-1", type: "run_script" });
-    kept.keep("req-101010-1", "old answer", 0);
+    const old = { requestId: "req-101010-1", type: "run_script" };
+    kept.keep(old.requestId, "old answer", 0, panelTag(old, 1).panelTracked);
     expect(kept.take(1)).toEqual([]);
     // A startBy that is not a number is no mark either.
-    kept.noteRequest({ requestId: "req-2", type: "run_script", startBy: "soon" });
-    kept.keep("req-2", "x", 2);
+    const odd = { requestId: "req-2", type: "run_script", startBy: "soon" };
+    kept.keep(odd.requestId, "x", 2, panelTag(odd, 2).panelTracked);
     expect(kept.take(3)).toEqual([]);
   });
 
   test("a tracked answer stays kept after it was sent, until the relay says it settled", () => {
     // Kept before the send: a socket that died but still reads open swallows the frame.
     const kept = new UndeliveredResponses();
-    kept.noteRequest(tracked("a"));
-    kept.noteRequest(tracked("b"));
-    kept.keep("a", "answer-a", 0);
-    kept.keep("b", "answer-b", 1);
+    kept.keep("a", "answer-a", 0, true);
+    kept.keep("b", "answer-b", 1, true);
     expect(kept.take(2)).toEqual(["answer-a", "answer-b"]);
     kept.settled("a");
     expect(kept.take(3)).toEqual(["answer-b"]);
-    // Its id is forgotten too: a second answer for a settled job is not kept.
-    kept.keep("a", "again", 4);
-    expect(kept.take(5)).toEqual(["answer-b"]);
     kept.settled("nope");
     expect(kept.take(6)).toEqual(["answer-b"]);
   });
 
   test("untracked answers cannot push tracked ones out of the cap", () => {
     const kept = new UndeliveredResponses();
-    kept.noteRequest(tracked("t"));
-    kept.keep("t", "tracked", 0);
-    for (let i = 0; i < 30; i++) kept.keep(`u${i}`, `u${i}`, i);
+    kept.keep("t", "tracked", 0, true);
+    for (let i = 0; i < 30; i++) kept.keep(`u${i}`, `u${i}`, i, false);
     expect(kept.take(40)).toEqual(["tracked"]);
+  });
+
+  // A released job that never answers leaves nothing here: only answers are kept.
+  test("a request that is never answered leaves nothing behind", () => {
+    const kept = new UndeliveredResponses();
+    expect(kept.take(0)).toEqual([]);
+    expect("noteRequest" in kept).toBe(false);
   });
 
   test("hands back what it kept, oldest first, on every reconnect until it expires", () => {
