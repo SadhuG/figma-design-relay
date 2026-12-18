@@ -49,16 +49,15 @@ daily friction.
 - `process_image` called through the relay's `/rpc` is refused with a pointer to MCP stdio: it
   runs in the MCP server process and never reaches Figma.
 - A file keeps one key across plugin relaunches, Figma restarts and reconnects: the relay stores
-  an id in the document, with the file's name beside it. A duplicated file gets a new key, even
-  when the original is closed; a second window of the same file takes a session key and writes
-  nothing. Because the name is how a copy is told apart, **renaming a file gives it a new key
+  an id in the document, with the file's name beside it. A duplicated file whose name differs from the stored one gets a
+  new key, even when the original is closed; a second window of the same file, while the first window's plugin holds the key, takes a session key and writes nothing. Because the name is how a copy is told apart, **renaming a file gives it a new key
   once**, at the next plugin launch. One case cannot be caught, because Figma gives plugins no
-  file id that survives a copy: a copy that carries the original's id and exactly its name takes
-  the original's key if it connects while no open file holds that key (say, the original is
-  closed), unless the relay remembers giving that run of the plugin its own key. So confirm the file (its name in
-  `list_files` and a read) before editing by a key saved long ago. An unknown `relay-…` key is refused with the connected files
-  listed. Apart from that copy, a file that disconnected is never answered by another
-  document: its own key works again when it relaunches, and while it is closed a call by its key is refused with the
+  file id that survives a copy: a copy whose name is still the one stored with the copied id can take that key if it connects while no connected plugin holds that key (say, the original is
+  closed, or open with its plugin not running), unless the relay remembers giving that run of the plugin its own key. No check can
+  tell such a copy apart, since it keeps the original's name, node ids and stored data, and a
+  check by a separate call does not hold the key until the edit. So when editing the wrong file
+  would matter, ask the user to confirm which file is open, and that no copy of it is, before an edit, by a file key (even one `list_files` just returned) or without one, since an edit with no `fileKey` goes to the only connected plugin. An unknown `relay-…` key is refused with the connected files
+  listed. Apart from that copy, a file with a durable key that disconnected is never answered by another document: its own key works again when it relaunches, and while it is closed a call by its key is refused with the
   connected files listed, reads included. A `-w…` session key and the key it extends never stand
   in for each other, since the suffix may mark a copy rather than a second window. 0.12.0's
   read-only reroute to a likely relaunch now applies only to the other keys (`unsaved-…`, a
@@ -116,12 +115,16 @@ daily friction.
   says the install may be incomplete.
 - When screenshots fall back to files, a tiled screenshot's preview names its tile and layer
   ("Tile 1 of 5 of 1:9 …") instead of calling it the first image.
-- A second copy or window of an open file takes a window key as soon as it connects, and the
-  original keeps its key and its requests, even when it closes straight afterwards or the copy
-  has to connect again. The one gap: if the copy misses that message and the original closes, the
-  copy is re-keyed again when it reconnects only while the leader still has a record of that
-  run. Without one (another relay took over as leader, or the leader, which keeps
-  the newest 1,024 such records, dropped it), the copy takes the key (see the same-name copy above). A relaunched file keeps its key. The panel numbers its connection
+- A plugin that connects with a key another connected plugin run already holds (a second window,
+  or a copy that still has the name stored with the id; a copy under another name has its own
+  key already) takes a window key as soon as it connects, and the
+  run that already held the key keeps it and its requests, even when it closes straight
+  afterwards or the newcomer has to connect again. That holder is whichever connected first:
+  usually the original, but a same-name copy that connected first keeps the key, and the
+  original then gets the window key. The one gap: if the newcomer misses that message and the
+  holder closes, the newcomer is re-keyed again when it reconnects only while the leader still
+  has a record of that run. Without one (another relay took over as leader, or the leader, which
+  keeps the newest 1,024 such records, dropped it), the newcomer takes the key (see the same-name copy above). A relaunched file keeps its key. The panel numbers its connection
   attempts, so an old attempt that arrives late never replaces the current connection.
 - The "relaunch the plugin" advice is added when the plugin itself refuses the request type
   (the plugin now marks that refusal), not to a script's own error, and reaches calls made
