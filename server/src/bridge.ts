@@ -400,6 +400,10 @@ export const CANCELLED_RELEASED_MESSAGE =
 export const CANCELLED_OVERLAPPED_MESSAGE =
   "Cancelled by request. Changes made before the cancel remain. An earlier job the queue had released was still running beside this one, so no single undo is known to remove only this job's changes: inspect the file before undoing or re-running.";
 
+/** What a job the relay stopped waiting for needs: an inspection while it runs proves nothing. */
+const MAY_STILL_RUN =
+  "Figma may still be running it: relaunch the plugin in that file to end it, then inspect the file before re-running.";
+
 /** cancel_job's answer when the plugin did not confirm in time: Figma is still in the script. */
 export const CANCEL_BUSY_MESSAGE =
   "Figma is busy running the script, so the cancel couldn't be confirmed. It is queued and takes effect only if the script pauses (about 20 ms) between batches and then calls figma; a script without such pauses runs to the end. The job keeps running; call get_job.";
@@ -468,7 +472,12 @@ function markDuplicate(data: unknown): Record<string, unknown> {
 function afterFailure(tool: string, job: JobRecord): string {
   const rerun = "Use a new requestKey to run it again.";
   // A search edits nothing, and a call that never started changed nothing.
-  if (tool === "search_design_system" || job.response?.code === NOT_STARTED_CODE) return rerun;
+  const code = job.response?.code ?? job.code;
+  if (tool === "search_design_system" || code === NOT_STARTED_CODE) return rerun;
+  // No answer from the plugin: the relay gave up on it, and it may go on editing.
+  if (!job.response && !job.resultDropped) {
+    return "The relay stopped waiting for it, but it may still be running and edit the file later. Before running it again: ask the user to relaunch the plugin in that file (that ends it), then inspect the file (get_node, get_screenshot) and remove or finish what it made, then use a new requestKey.";
+  }
   const ids = job.resultDropped ? " Its list of changed layers is no longer kept." : "";
   return `Any edits it made before it ended remain.${ids} Before running it again, inspect the file (get_node, get_screenshot) and remove or finish that work, then use a new requestKey.`;
 }
@@ -499,7 +508,7 @@ function duplicateAnswer(tool: string, job: JobRecord, now: number): BridgeRespo
       job.state === "lost"
         ? `Its outcome is unknown: it may have finished, or may still finish if the plugin reconnects. Call get_job with jobId ${job.jobId}, then inspect the file (get_node, get_screenshot) before re-running; only if its work is missing, use a new requestKey.`
         : afterFailure(tool, job);
-    const code = job.response?.code;
+    const code = job.response?.code ?? job.code;
     return {
       type: tool,
       requestId,
@@ -2171,6 +2180,8 @@ ${notice}`);
       // keeps only the job record, because the caller has its answer.
       const resolve = (resp: BridgeResponse): void => {
         let bridgeNotice: string | undefined;
+        // A caller still waiting gets this answer itself: it counts as read from the start.
+        const delivered = !answered;
         if (tracked) {
           // A cancel was confirmed (or sent and still unconfirmed): the plugin's own cancel
           // answer ends the job as cancelled, in the relay's words; any other answer means the
@@ -2184,7 +2195,7 @@ ${notice}`);
             resp.code === NOT_STARTED_CODE &&
             CANCELLED_BEFORE_START.test(resp.error)
           ) {
-            this.jobs.settle(requestId, resp, { cancelled: resp.error });
+            this.jobs.settle(requestId, resp, { cancelled: resp.error, delivered });
           } else if (
             cancelling &&
             resp.error !== undefined &&
@@ -2205,16 +2216,18 @@ ${notice}`);
                 ? (/\nChanges: [^\n]*/.exec(resp.error)?.[0] ?? "")
                 : released && `\n${released}`;
             resp = { ...resp, error: `${message}${changesLine}` };
-            this.jobs.settle(requestId, resp, { cancelled: message });
+            this.jobs.settle(requestId, resp, { cancelled: message, delivered });
           } else {
-            this.jobs.settle(requestId, resp, cancelling ? { note: CANCEL_TOO_LATE_NOTE } : {});
+            this.jobs.settle(requestId, resp, {
+              ...(cancelling ? { note: CANCEL_TOO_LATE_NOTE } : {}),
+              delivered,
+            });
             // A caller still waiting hears it too, beside the result rather than inside it.
             if (cancelling && resp.error === undefined) bridgeNotice = CANCEL_TOO_LATE_NOTE;
           }
         }
         if (answered) return;
         answered = true;
-        if (tracked) this.jobs.markDelivered(requestId);
         resolveLogged(resp, bridgeNotice);
       };
       const reject = (err: Error, state?: "failed" | "lost"): void => {
@@ -2577,7 +2590,7 @@ export function matchFile(
  * 15-minute limit applies.
  */
 function ceilingReason(startedAt: number, lastProgressAt: number | undefined, now: number): string {
-  const inspect = "Figma may still be running it; inspect the file before re-running.";
+  const inspect = MAY_STILL_RUN;
   if (lastProgressAt === undefined) return `exceeded 15 minutes. ${inspect}`;
   const minutes = (ms: number): number => Math.round(ms / 60_000);
   const ran = `ran for ${minutes(now - startedAt)} minutes and`;
@@ -2616,8 +2629,7 @@ function capReason(
 }
 
 /** A job last seen queued reported work after its cap: it started, but when is unknown. */
-const STARTED_UNSEEN_CAP_REASON =
-  "reached the 60-minute limit, counted from when the call was sent, while the plugin was disconnected; it had started by then (when is unknown), so it was asked to stop. Figma may still be running it; inspect the file before re-running.";
+const STARTED_UNSEEN_CAP_REASON = `reached the 60-minute limit, counted from when the call was sent, while the plugin was disconnected; it had started by then (when is unknown), so it was asked to stop. ${MAY_STILL_RUN}`;
 
 /**
  * Whether an answer is the plugin's refusal to start the call: its own word that nothing ran,
@@ -2661,7 +2673,7 @@ const LATE_ANSWER_CAP_REASON =
 
 function absoluteCapReason(sentAt: number, ranFrom: number | undefined, now: number): string {
   const minutes = (ms: number): number => Math.round(ms / 60_000);
-  const inspect = "Figma may still be running it; inspect the file before re-running.";
+  const inspect = MAY_STILL_RUN;
   if (ranFrom !== undefined && ranFrom > sentAt) {
     return `ran for ${minutes(now - ranFrom)} minutes after waiting ${minutes(ranFrom - sentAt)} in the queue, and reached the 60-minute limit, counted from when the call was sent, which neither the queue nor progress can extend. ${inspect}`;
   }

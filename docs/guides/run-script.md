@@ -65,7 +65,9 @@ other symbol → `"mixed"`; circular references → `"[circular]"`; functions �
 - **A failed or cancelled script keeps the edits it made.** Inspect the file, then remove or
   finish that work before running it again with a new `requestKey`.
 - **Ceilings.** Without progress a job fails at 15 minutes (a cancel is sent); progress extends
-  it, up to 60 minutes. `stalled` means no progress for 2 minutes.
+  it, up to 60 minutes. A job ended this way may still be editing: relaunch the plugin in that
+  file to end it, then inspect the file before running it again. `stalled` means no progress for
+  2 minutes.
 - **`relay.progress(done, total?, note?)`** reports progress (at most 5 a second).
   `relay.cancelled()` is true once a cancel is pending. `stalled` means "not reporting", also for
   a job that never reports; it is not "stuck".

@@ -501,6 +501,17 @@ describe("JobStore", () => {
     expect(PER_FILE_LIMIT).toBe(100);
   });
 
+  // A result on its way back to its own caller is as good as read: it must not push out one that
+  // nobody has seen.
+  test("a result returned straight to its caller never drops an unread one", () => {
+    const store = new JobStore({ now: clock().now, perFileLimit: 2, overflow: 1 });
+    for (const id of ["w1", "w2", "w3"]) done(store, id);
+    store.create(input({ jobId: "quick" }));
+    store.settle("quick", { type: "run_script", requestId: "quick", data: 1 }, { delivered: true });
+    for (const id of ["w1", "w2", "w3"]) expect(store.get(id)?.response).toBeDefined();
+    expect(store.get("quick")?.resultDropped).toBe(true);
+  });
+
   // A result nobody has received yet (a call answered `running`, not yet read) is kept past the
   // limit, within a bounded overflow, so it is not gone the moment it arrives.
   test("undelivered results get a bounded overflow before theirs are dropped too", () => {

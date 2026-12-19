@@ -285,7 +285,8 @@ A call that can outlive one MCP call (`run_script`, `import_html_layers`, `gener
   disconnected; re-sent across several files, a file that disconnected since has its result in
   `get_job` with the `requestKey` and that `fileKey`.
 - **Ceilings.** A job that never reports progress fails at 15 minutes and the relay sends a
-  cancel. Progress extends that, up to 60 minutes. `stalled` means no progress for 2 minutes.
+  cancel. Progress extends that, up to 60 minutes. A job ended this way may still be editing the
+  file: relaunch the plugin there to end it, then inspect the file before running it again. `stalled` means no progress for 2 minutes.
   The 60 minutes count from when the call was sent, queue time included: a job still queued
   then is refused by the plugin ("Not run ... Nothing was changed"); if that answer never came,
   the job fails saying its outcome is unknown, so inspect the file before re-running.

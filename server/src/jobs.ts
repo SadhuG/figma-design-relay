@@ -52,6 +52,8 @@ export interface JobRecord {
   delivered?: boolean;
   /** Its result was dropped to keep memory bounded; the record stays for retries and get_job. */
   resultDropped?: boolean;
+  /** The plugin's code for the answer (never started, cancelled), kept when the result isn't. */
+  code?: string;
   /**
    * Keys the job's run moved to since (the relay told it to re-key: a copy of the file took
    * its key while it was away), oldest first. The job is found under any of its keys, and is
@@ -381,12 +383,13 @@ export class JobStore {
 
   /**
    * Records the plugin's answer: `done`, or `failed` for an error. `cancelled` ends it as
-   * cancelled with that reason instead; `note` is kept on the record.
+   * cancelled with that reason instead; `note` is kept on the record. `delivered`: the answer is
+   * on its way to a waiting caller, so making room must not cost another job's unread result.
    */
   settle(
     jobId: string,
     resp: BridgeResponse,
-    how: { cancelled?: string; note?: string } = {}
+    how: { cancelled?: string; note?: string; delivered?: boolean } = {}
   ): void {
     const record = this.jobs.get(jobId);
     // A lost job's outcome was unknown, so the plugin's late answer may still settle it.
@@ -399,6 +402,7 @@ export class JobStore {
       record.state = typeof resp.error === "string" ? "failed" : "done";
     }
     if (how.note !== undefined) record.note = how.note;
+    if (how.delivered) record.delivered = true;
     record.response = resp;
     this.markFinished(record);
     this.wake(record);
@@ -623,6 +627,7 @@ export class JobStore {
   private dropResult(record: JobRecord): void {
     const error = record.response?.error;
     if (error !== undefined && record.reason === undefined) record.reason = error.slice(0, 500);
+    if (record.response?.code !== undefined) record.code = record.response.code;
     delete record.response;
     delete record.progress;
     record.resultDropped = true;
