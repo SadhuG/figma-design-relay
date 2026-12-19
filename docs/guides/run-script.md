@@ -92,7 +92,8 @@ other symbol → `"mixed"`; circular references → `"[circular]"`; functions �
   make sure it has ended (close or relaunch the plugin in its window), then inspect the file.
 - **Timers are throttled** in a background tab or a Figma window hidden behind another app (about
   0.9 s per 100 ms sleep, and a whole minute once a full-screen app has covered Figma for a few
-  minutes), so long scripts and their progress run slower there and can read `stalled`.
+  minutes), so long scripts and their progress run slower there and can read `stalled`. If Figma
+  stays slow once it is back in front, minimise its window and restore it.
 - **`changes`.** The result lists `created` and `removed` ids with `counts`. `changed` is always
   empty (`counts.changed` is `null`). `changes.truncated` is an id list cut at 2,000, not the
   result's own `truncated`; `changes.note` says what was skipped, and the result-level `note`

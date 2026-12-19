@@ -384,7 +384,9 @@ Minimised is 1.54× slower, over the 25% threshold. Behind another window is fin
 that does not sleep. Timers are another matter: with Figma behind another app, a 100 ms sleep took
 about 0.9 s, and with Figma fully covered for some minutes (by a full-screen app) it took a whole
 minute. A script that pauses between batches (to be cancellable) then advances one pause a minute
-and can read `stalled`; it carries on once Figma is visible. Keep batches few, and ask the user to keep Figma restored and in front for long
+and can read `stalled`. Figma can stay this slow after it is back in front, and scripts can then fail
+with "Unable to establish connection to Figma after 10 seconds": minimise its window and restore it.
+Keep batches few, and ask the user to keep Figma restored and in front for long
 scripts (`RELAY_INSTRUCTIONS` says so on connect). Measured 2026-11-13 and 2026-11-14; see
 `docs/reference/2026-11-13-relay-quick-wins-live-check.md`, Case 8, and
 `docs/reference/2026-11-14-release-3-live-check.md`; the covered window 2026-12-19, see

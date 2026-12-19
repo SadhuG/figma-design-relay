@@ -156,5 +156,6 @@ Drive it with `superpowers:subagent-driven-development` or `superpowers:executin
   `build-folder-plan.mjs`. Releases 1–3 (0.12.0–0.14.0) delivered; live checks in
   `docs/reference/2026-11-13-relay-quick-wins-live-check.md`,
   `docs/reference/2026-11-13-release-2-live-check.md` and
-  `docs/reference/2026-11-14-release-3-live-check.md`. R-ENV-01 (installing ImageMagick and jq)
+  `docs/reference/2026-11-14-release-3-live-check.md`, with release 3's shipping pass in
+  `docs/reference/2026-12-19-release-3-live-check.md`. R-ENV-01 (installing ImageMagick and jq)
   is deferred until the user approves installing software.
