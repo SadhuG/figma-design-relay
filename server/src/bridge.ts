@@ -359,8 +359,22 @@ export function relaunchCandidates<
 /** Tools the leader's bridge answers itself, without a plugin round trip. */
 export const LOCAL_TOOLS: ReadonlySet<string> = new Set(["list_files", "get_job", "cancel_job"]);
 
-const LOST_REASON =
-  "unknown to this relay — it may have restarted, or another relay session took over. The script may have finished: inspect the file (get_node, get_screenshot) before re-running.";
+/**
+ * Said of every script whose end the relay has not heard of: an inspection while it may still
+ * run proves nothing, because it can go on editing afterwards.
+ */
+const MAY_STILL_RUN =
+  "Figma may still be running it: make sure it has ended (closing or relaunching the plugin in its window ends it, and any other job there), then inspect the file before re-running.";
+
+/** What replaces MAY_STILL_RUN once the plugin has answered after all. */
+const HAS_ENDED = "The script has since ended: inspect the file before re-running.";
+
+/** A job's reason as it stands now: a late answer proves the script is over. */
+function reasonNow(job: JobRecord): string | undefined {
+  return job.ended ? job.reason?.replace(MAY_STILL_RUN, HAS_ENDED) : job.reason;
+}
+
+const LOST_REASON = `unknown to this relay — it may have restarted, or another relay session took over. The script may have finished. ${MAY_STILL_RUN}`;
 
 /**
  * A lost job's reason once another run of the plugin took its file's key. A relaunch in the same
@@ -368,7 +382,7 @@ const LOST_REASON =
  * run's to take back until its recovery window closes.
  */
 export const RELAUNCHED_REASON =
-  "Another run of the plugin took this file's key: the plugin restarted (then this job is no longer running), or the file was opened in another window (then it may still finish if that window reconnects within 5 minutes). Call get_job, and inspect the file before re-running.";
+  "Another run of the plugin took this file's key: the plugin restarted (then this job is no longer running), or the file was opened in another window (then its script may still be running there, and the job may still finish if that window reconnects within 5 minutes). Call get_job. Before re-running, make sure the old run has ended (close the other window or relaunch the plugin in it), then inspect the file.";
 
 /** Read once at startup: the env var can only lower the 170 s default. */
 const WAIT_LIMIT_MS = resolveWaitLimit(process.env);
@@ -400,10 +414,6 @@ export const CANCELLED_RELEASED_MESSAGE =
 export const CANCELLED_OVERLAPPED_MESSAGE =
   "Cancelled by request. Changes made before the cancel remain. An earlier job the queue had released was still running beside this one, so no single undo is known to remove only this job's changes: inspect the file before undoing or re-running.";
 
-/** What a job the relay stopped waiting for needs: an inspection while it runs proves nothing. */
-const MAY_STILL_RUN =
-  "Figma may still be running it: relaunch the plugin in that file to end it, then inspect the file before re-running.";
-
 /** cancel_job's answer when the plugin did not confirm in time: Figma is still in the script. */
 export const CANCEL_BUSY_MESSAGE =
   "Figma is busy running the script, so the cancel couldn't be confirmed. It is queued and takes effect only if the script pauses (about 20 ms) between batches and then calls figma; a script without such pauses runs to the end. The job keeps running; call get_job.";
@@ -429,8 +439,7 @@ const CANCELLED_BEFORE_START = /^Cancelled before it started/;
  * start it from 10 s before this point and would have answered "Not run ... Nothing was
  * changed"; no such answer came, so whether it ran is not known.
  */
-const QUEUED_CAP_REASON =
-  "Waited in the queue for 60 minutes with no start reported. The plugin should have refused to start it by now, but that is not confirmed (an older plugin, or a lost message), so it may have run: inspect the file before re-running.";
+const QUEUED_CAP_REASON = `Waited in the queue for 60 minutes with no start reported. The plugin should have refused to start it by now, but that is not confirmed (an older plugin, or a lost message), so it may have run. ${MAY_STILL_RUN}`;
 
 /** What the plugin says when a cancel removes a job still waiting in its queue. */
 const REMOVED_FROM_QUEUE_MESSAGE = "Removed from the queue before it started. Nothing was changed.";
@@ -475,11 +484,20 @@ function afterFailure(tool: string, job: JobRecord): string {
   const code = job.response?.code ?? job.code;
   if (tool === "search_design_system" || code === NOT_STARTED_CODE) return rerun;
   // No answer from the plugin: the relay gave up on it, and it may go on editing.
-  if (!job.response && !job.resultDropped) {
-    return "The relay stopped waiting for it, but it may still be running and edit the file later. Before running it again: ask the user to relaunch the plugin in that file (that ends it), then inspect the file (get_node, get_screenshot) and remove or finish what it made, then use a new requestKey.";
+  if (!job.ended) {
+    return `${MAY_STILL_RUN} Remove or finish what it made, then use a new requestKey.`;
   }
   const ids = job.resultDropped ? " Its list of changed layers is no longer kept." : "";
   return `Any edits it made before it ended remain.${ids} Before running it again, inspect the file (get_node, get_screenshot) and remove or finish that work, then use a new requestKey.`;
+}
+
+/** What to do about a lost job: its outcome is unknown, and its script may outlive the relay's wait. */
+function lostNext(job: JobRecord): string {
+  if (job.tool === "search_design_system") {
+    return `Its outcome is unknown; a search changes nothing, so it can be run again. Job ${job.jobId}.`;
+  }
+  if (job.ended) return `Its result arrived too late to be kept. ${HAS_ENDED}`;
+  return `Its outcome is unknown. The relay takes it back only if the plugin reconnects within 5 minutes: call get_job with jobId ${job.jobId} until then. After that, ${MAY_STILL_RUN}`;
 }
 
 /** The answer a repeated requestKey gets: the first job's current answer, marked duplicate. */
@@ -502,11 +520,10 @@ function duplicateAnswer(tool: string, job: JobRecord, now: number): BridgeRespo
     return { type: tool, requestId, data: markDuplicate(job.response?.data) };
   }
   if (job.state === "failed" || job.state === "cancelled" || job.state === "lost") {
-    const why = job.response?.error ?? job.reason ?? `the job ${job.state}`;
-    // A lost job's outcome is unknown: its script may have finished, or may still finish.
+    const why = job.response?.error ?? reasonNow(job) ?? `the job ${job.state}`;
     const next =
       job.state === "lost"
-        ? `Its outcome is unknown: it may have finished, or may still finish if the plugin reconnects. Call get_job with jobId ${job.jobId}, then inspect the file (get_node, get_screenshot) before re-running; only if its work is missing, use a new requestKey.`
+        ? `${lostNext(job)} Only if its work is missing, use a new requestKey.`
         : afterFailure(tool, job);
     const code = job.response?.code ?? job.code;
     return {
@@ -882,7 +899,9 @@ export class Bridge {
           const job = pending.rescheduleCeiling ? this.jobs.get(resp.requestId) : undefined;
           if (job && pastCap(job, this.jobs.time()) && !isPreStartRefusal(resp)) {
             this.cancelsSent.delete(resp.requestId);
-            const reason = absoluteCapReason(job.createdAt, job.ranFrom, this.jobs.time());
+            this.jobs.runEnded(resp.requestId);
+            const capped = absoluteCapReason(job.createdAt, job.ranFrom, this.jobs.time());
+            const reason = capped.replace(MAY_STILL_RUN, HAS_ENDED);
             this.jobs.fail(resp.requestId, "failed", reason);
             pending.reject(new Error(reason), "failed");
             this.ackSettled(ws, fileKey, resp.requestId, settledAcks, runSession);
@@ -908,6 +927,7 @@ export class Bridge {
           const job = this.jobs.get(resp.requestId);
           if (job && pastCap(job, this.jobs.time()) && !isPreStartRefusal(resp)) {
             this.cancelsSent.delete(resp.requestId);
+            this.jobs.runEnded(resp.requestId);
             this.jobs.failLost(resp.requestId, LATE_ANSWER_CAP_REASON);
             this.ackSettled(ws, fileKey, resp.requestId, settledAcks, runSession);
             return;
@@ -924,6 +944,7 @@ export class Bridge {
         const gone = this.expiredLost.get(resp.requestId);
         if (gone && gone.type === resp.type && this.ownsRun(gone, fileKey, runSession)) {
           this.follow(resp.requestId, gone, fileKey);
+          this.jobs.runEnded(resp.requestId);
           if (gone.capped && isPreStartRefusal(resp)) this.jobs.notStarted(resp.requestId, resp);
           this.forgetExpired(resp.requestId);
         }
@@ -1787,8 +1808,7 @@ export class Bridge {
           data: {
             state: "none",
             requestKey,
-            message:
-              "No unexpired job in this file has this requestKey: the call never reached this relay, or its record expired (30 minutes after it finished).",
+            message: `No unexpired job in this file has this requestKey: the call never reached this relay, or its record expired (30 minutes after it finished). A relay that restarted since does not know it either: if the call may have been sent before that, ${MAY_STILL_RUN}`,
           },
           ...(keyNotice ? { notice: keyNotice } : {}),
         };
@@ -1823,7 +1843,15 @@ export class Bridge {
     if (!record) {
       return { type: tool, requestId, data: { state: "lost", reason: LOST_REASON } };
     }
-    const { response, paramsHash: _paramsHash, movedTo: _movedTo, delivered: _d, ...view } = record;
+    const {
+      response,
+      paramsHash: _paramsHash,
+      movedTo: _movedTo,
+      delivered: _d,
+      ended: _e,
+      ...view
+    } = record;
+    const reason = reasonNow(record);
     // Its caller now has the result.
     if (response) this.jobs.markDelivered(jobId);
     // Whose node ids a stored outcome holds, when not simply the open file's.
@@ -1843,7 +1871,9 @@ export class Bridge {
         // The key its run is on now, for follow-up calls; the one it was sent to, if it moved.
         fileKey: routeKey(record),
         ...(record.movedTo ? { sentToFileKey: record.fileKey } : {}),
+        ...(reason === undefined ? {} : { reason }),
         ...running,
+        ...(record.state === "lost" ? { message: lostNext(record) } : {}),
         ...(response?.error === undefined ? {} : { error: response.error }),
         // A failed or cancelled job's full change record; a success carries it in data.changes.
         ...(response?.changes === undefined ? {} : { changes: response.changes }),

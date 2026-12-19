@@ -65,8 +65,9 @@ other symbol → `"mixed"`; circular references → `"[circular]"`; functions �
 - **A failed or cancelled script keeps the edits it made.** Inspect the file, then remove or
   finish that work before running it again with a new `requestKey`.
 - **Ceilings.** Without progress a job fails at 15 minutes (a cancel is sent); progress extends
-  it, up to 60 minutes. A job ended this way may still be editing: relaunch the plugin in that
-  file to end it, then inspect the file before running it again. `stalled` means no progress for
+  it, up to 60 minutes. A job ended this way may still be editing: make sure it has ended (closing
+  or relaunching the plugin in its window ends it, and any other job there), then inspect the file
+  before running it again. `stalled` means no progress for
   2 minutes.
 - **`relay.progress(done, total?, note?)`** reports progress (at most 5 a second).
   `relay.cancelled()` is true once a cancel is pending. `stalled` means "not reporting", also for
@@ -86,7 +87,8 @@ other symbol → `"mixed"`; circular references → `"[circular]"`; functions �
   be its, and one undo may take its edits too. If it never ends, relaunch the plugin.
 - **`lost` can be final.** Read the reason: after a disconnect it can return to `running` or
   settle late (within 5 minutes, for a job the relay still knows); after a relay restart or
-  session change, or with the reason "The plugin restarted...", it is final.
+  session change it is final for the relay. The script itself may still run on. Before re-running,
+  make sure it has ended (close or relaunch the plugin in its window), then inspect the file.
 - **Timers are throttled** in a background tab or a Figma window hidden behind another app (about
   0.9 s per 100 ms sleep), so long scripts and their progress run slower there.
 - **`changes`.** The result lists `created` and `removed` ids with `counts`. `changed` is always

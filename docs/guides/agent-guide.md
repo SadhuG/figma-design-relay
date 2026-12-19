@@ -281,10 +281,12 @@ A call that can outlive one MCP call (`run_script`, `import_html_layers`, `gener
   `get_job` with the `requestKey` and that `fileKey`.
 - **Ceilings.** A job that never reports progress fails at 15 minutes and the relay sends a
   cancel. Progress extends that, up to 60 minutes. A job ended this way may still be editing the
-  file: relaunch the plugin there to end it, then inspect the file before running it again. `stalled` means no progress for 2 minutes.
+  file: make sure it has ended (closing or relaunching the plugin in its window ends it, and any
+  other job there), then inspect the file before running it again. `stalled` means no progress for 2 minutes.
   The 60 minutes count from when the call was sent, queue time included: a job still queued
   then is refused by the plugin ("Not run ... Nothing was changed"); if that answer never came,
-  the job fails saying its outcome is unknown, so inspect the file before re-running.
+  the job fails saying its outcome is unknown. It may be running: end it the same way, then
+  inspect the file before re-running.
 - **If your client timed out before the relay answered,** call `get_job` without a jobId to list
   this file's recent jobs, or re-send with the same `requestKey`. A `requestKey` is forgotten
   when the job expires (30 minutes after it finished), when the leader relay session changes, or,
@@ -330,7 +332,9 @@ A call that can outlive one MCP call (`run_script`, `import_html_layers`, `gener
   `waitMs` returns at once for a `lost` job, so poll. After a relay restart, `lost` is final. If
   the reason says "Another run of the plugin took this file's key...", the plugin restarted (then
   it is final) or the file was opened in another window (its run may still finish it within 5
-  minutes). Either way, inspect the file (`get_node`, `get_screenshot`) before re-running. A
+  minutes). The 5 minutes limit only what the relay takes back: the script itself can run on
+  after them. Before re-running a lost job, make sure it has ended (close or relaunch the plugin in
+  its window), then inspect the file (`get_node`, `get_screenshot`). A
   "Plugin disconnected" error ends with the job id: call `get_job`.
 - **Old results are dropped, not their jobs.** The relay keeps the last 100 finished results per
   file, plus up to 20 that no caller has read yet. An older job keeps its record, with

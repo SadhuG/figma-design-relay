@@ -4261,7 +4261,7 @@ describe("requestKey", () => {
     expect(dup.error).toContain("duplicate");
     expect(dup.error).toContain(`get_job with jobId ${request.requestId}`);
     expect(dup.error).toContain("inspect the file");
-    expect(dup.error).toContain("may still finish");
+    expect(dup.error).toContain("Figma may still be running it");
     // The new key comes only after the checks.
     const error = dup.error!;
     expect(error.indexOf("new requestKey")).toBeGreaterThan(error.indexOf("inspect the file"));
@@ -5112,11 +5112,12 @@ describe("lost and re-attached jobs", () => {
   });
 
   /** A run_script job sent to a socket dialled with `query`, then lost with it. */
-  async function lostOn(query: string) {
+  async function lostOn(query: string, requestKey?: string) {
     const target = await connectWith(query);
     const received = frameOf(target);
     const bridge = leader.getBridge();
-    bridge.sendWithParams("run_script", undefined, { code: "1" }, "target").catch(() => {});
+    const params = { code: "1", ...(requestKey ? { requestKey } : {}) };
+    bridge.sendWithParams("run_script", undefined, params, "target").catch(() => {});
     const { requestId: id } = await received;
     await closeAndWaitLost(target, id);
     return { id, bridge };
@@ -6036,10 +6037,116 @@ describe("lost and re-attached jobs", () => {
     bridge.jobs.fail(id, "failed", "exceeded 15 minutes.");
     const retry = (await send()).error!;
     expect(retry).toContain("may still be running");
-    const order = ["relaunch the plugin", "inspect the file", "new requestKey"];
+    const order = ["relaunching the plugin", "inspect the file", "new requestKey"];
     const at = order.map((words) => retry.indexOf(words));
     expect(at.every((n) => n > 0)).toBe(true);
     expect([...at].sort((a, b) => a - b)).toEqual(at);
+  });
+
+  const ENDS_FIRST = /may still be running it: .*relaunching the plugin.*inspect the file/;
+
+  // The relay takes a job back for five minutes only; its script can run on after that.
+  test("a lost job's retry and get_job say to end the old run before inspecting", async () => {
+    const { id, bridge } = await lostOn("fileKey=target&session=s1&durable=1", "k");
+    const retry = await bridge
+      .sendWithParams("run_script", undefined, { code: "1", requestKey: "k" }, "target")
+      .catch((e: Error) => ({ error: e.message }));
+    expect(retry.error).toMatch(ENDS_FIRST);
+    const got = (await bridge.handleLocal("get_job", { jobId: id })).data as { message?: string };
+    expect(got.message).toMatch(ENDS_FIRST);
+    // So does a job this relay never knew (a restarted leader), by id and by key.
+    const unknown = (await bridge.handleLocal("get_job", { jobId: "req-x" })).data as {
+      reason?: string;
+    };
+    expect(unknown.reason).toMatch(ENDS_FIRST);
+    const none = (await bridge.handleLocal("get_job", { requestKey: "other" }, "target")).data as {
+      message?: string;
+    };
+    expect(none.message).toMatch(ENDS_FIRST);
+  });
+
+  test("a queued job past its cap with no start reported may be running: end it first", async () => {
+    const { id, bridge } = await lostOn("fileKey=target&session=s1&durable=1");
+    const next = await connectWith("fileKey=target&session=s1&durable=1");
+    sentAnHourAgo(id);
+    next.send(helloAt(id, 1));
+    await until(() => bridge.jobs.get(id)!.state === "failed");
+    expect(bridge.jobs.get(id)!.reason).toContain("Waited in the queue");
+    expect(bridge.jobs.get(id)!.reason).toMatch(ENDS_FIRST);
+  });
+
+  // Relaunching the plugin for a script that is known to be over could cut off the next one.
+  test("once a ceiling's job answers late, nothing says to relaunch the plugin", async () => {
+    const target = await connectWith("fileKey=target&session=s1&durable=1");
+    const bridge = leader.getBridge();
+    const send = () =>
+      bridge.sendWithParams("run_script", undefined, { code: "1", requestKey: "k" }, "target");
+    const received = frameOf(target);
+    send().catch(() => {});
+    const { requestId: id } = await received;
+    // The ceiling's own check, as its timer would run it.
+    (bridge.jobs as any).jobs.get(id).startedAt -= HARD_CEILING_MS;
+    (bridge.jobs as any).jobs.get(id).createdAt -= HARD_CEILING_MS;
+    (bridge as any).pending.get(id).checkCeiling();
+    expect(bridge.jobs.get(id)!.state).toBe("failed");
+    expect((await send()).error).toMatch(ENDS_FIRST);
+    target.send(JSON.stringify({ type: "run_script", requestId: id, data: { ok: true } }));
+    await until(() => (bridge.jobs as any).jobs.get(id).ended === true);
+    const retry = (await send()).error!;
+    expect(bridge.jobs.get(id)!.state).toBe("failed");
+    expect(retry).not.toContain("relaunch");
+    expect(retry).toContain("has since ended");
+    expect(retry.indexOf("new requestKey")).toBeGreaterThan(retry.indexOf("inspect the file"));
+    const got = (await bridge.handleLocal("get_job", { jobId: id })).data as { reason?: string };
+    expect(got.reason).not.toContain("relaunch");
+    expect("ended" in got).toBe(false);
+  });
+
+  test("an answer that itself arrives past the cap says the script ended", async () => {
+    const target = await connectWith("fileKey=target&session=s1&durable=1");
+    const bridge = leader.getBridge();
+    const received = frameOf(target);
+    const call = bridge
+      .sendWithParams("run_script", undefined, { code: "1", requestKey: "k" }, "target")
+      .catch((e: Error) => e);
+    const { requestId: id } = await received;
+    sentAnHourAgo(id);
+    target.send(JSON.stringify({ type: "run_script", requestId: id, data: { ok: true } }));
+    const err = (await call) as Error;
+    expect(err.message).toContain("60-minute limit");
+    expect(err.message).not.toContain("relaunch");
+    const retry = await bridge.sendWithParams(
+      "run_script",
+      undefined,
+      { code: "1", requestKey: "k" },
+      "target"
+    );
+    expect(retry.error).not.toContain("relaunch");
+  });
+
+  // get_job is already waiting when the result lands: it is handed over, so it is read.
+  test("a result a waiting get_job receives never drops an unread one", async () => {
+    const bridge = leader.getBridge();
+    const make = (jobId: string) =>
+      bridge.jobs.create({
+        jobId,
+        tool: "run_script",
+        fileKey: "target",
+        fileName: "T",
+        paramsHash: "h",
+        preview: "p",
+      });
+    for (let i = 0; i < 120; i++) {
+      make(`unread-${i}`);
+      const requestId = `unread-${i}`;
+      bridge.jobs.settle(requestId, { type: "run_script", requestId, data: i });
+    }
+    make("waited");
+    const got = bridge.handleLocal("get_job", { jobId: "waited", waitMs: 5_000 });
+    await settled();
+    bridge.jobs.settle("waited", { type: "run_script", requestId: "waited", data: "mine" });
+    expect((await got).data).toMatchObject({ state: "done", data: "mine" });
+    expect(bridge.jobs.get("unread-0")!.response).toBeDefined();
   });
 
   test("a keyed retry of a call that never started just says to use a new key", async () => {
@@ -6295,9 +6402,8 @@ describe("lost and re-attached jobs", () => {
     const next = await connectWith("fileKey=target&session=s2&durable=1");
     next.send(JSON.stringify({ type: "relay-hello", running: [] }));
     await until(() => bridge.jobs.get(id)!.reason === RELAUNCHED_REASON);
-    expect(RELAUNCHED_REASON).toBe(
-      "Another run of the plugin took this file's key: the plugin restarted (then this job is no longer running), or the file was opened in another window (then it may still finish if that window reconnects within 5 minutes). Call get_job, and inspect the file before re-running."
-    );
+    expect(RELAUNCHED_REASON).toContain("close the other window or relaunch the plugin in it");
+    expect(RELAUNCHED_REASON).toContain("may still finish if that window reconnects");
     expect(lostOf().has(id)).toBe(true);
     next.send(answer(id, { data: "not mine" }));
     await settled();
