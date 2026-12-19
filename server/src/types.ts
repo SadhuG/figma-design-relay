@@ -216,6 +216,12 @@ export interface SendOptions {
    * the answer is an error with code NO_STORED_JOB_CODE. An older leader ignores it and sends.
    */
   storedOnly?: boolean;
+  /**
+   * `get_job` by requestKey only: a tool asking for the job its own call started. Only a job of
+   * this tool under exactly this fileKey is answered (else `none`), so no other job is shown or
+   * marked read. An older leader ignores it and forgives the key, saying so in a notice.
+   */
+  storedJobOf?: string;
 }
 
 /** The error code of a `storedOnly` call whose key has no stored job: nothing was sent. */
@@ -259,6 +265,8 @@ export interface RPCRequest {
   session?: unknown;
   /** `SendOptions.storedOnly`, beside the params like `exact`. */
   storedOnly?: boolean;
+  /** `SendOptions.storedJobOf`, beside the params like `exact`. */
+  storedJobOf?: unknown;
   /** The follower's MCP client name. Untrusted: the leader cleans it with cleanAgentName. */
   agent?: unknown;
   /** `list_files` only: true asks for each file's plugin session (an internal listing). */

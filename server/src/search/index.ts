@@ -119,12 +119,15 @@ export const searchAcrossFiles = async (
         fileKey: reached ?? args.fileKey,
         fileName: name || reached || args.fileKey,
       };
-      return mergeSearchResults({
+      const merged = mergeSearchResults({
         outcomes: [outcomeOf(file, stored)],
         skipped: [],
         limit: args.limit,
         allPages: args.allPages,
       });
+      // Says whose run the hits are from, when another run holds the file's key now.
+      const notice = stored.status === "fulfilled" ? stored.value.notice : undefined;
+      return notice ? { ...merged, notice } : merged;
     }
   }
 

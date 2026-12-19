@@ -129,6 +129,14 @@ export interface ImportParent {
   type: string;
   appendChild(child: never): void;
   loadAsync?: () => Promise<void>;
+  parent?: unknown;
+}
+
+/** The page a node is on, itself when it is one; undefined for a node on no page. */
+function owningPage(node: unknown): unknown {
+  let current = node as { type?: string; parent?: unknown } | null | undefined;
+  while (current && current.type !== "PAGE") current = current.parent as typeof current;
+  return current ?? undefined;
 }
 
 /**
@@ -137,7 +145,9 @@ export interface ImportParent {
  * are raced separately, and the load is never started once the deadline has passed: a page that
  * arrives late is not loaded after the import has answered.
  * @param parentId - The parent's node id.
- * @param lookups - Figma's node lookup and the check that a node can hold children.
+ * @param lookups - Figma's node lookup and the check that a node can hold children. `visitPage`
+ *   is given the parent's page before anything is created there: the change record takes the
+ *   page's first snapshot then, or the import's layers would go unlisted. It is raced too.
  * @param tally - The import's tally, carrying its deadline.
  * @throws When the parent cannot hold children, or the deadline passed.
  */
@@ -146,6 +156,7 @@ export async function findImportParent<P extends ImportParent>(
   lookups: {
     getNodeByIdAsync: (id: string) => Promise<unknown>;
     supportsChildren: (node: never) => boolean;
+    visitPage?: (page: unknown) => Promise<void> | undefined;
   },
   tally: RetryTally
 ): Promise<P> {
@@ -158,6 +169,11 @@ export async function findImportParent<P extends ImportParent>(
   if (parent.type === "PAGE" && parent.loadAsync) {
     checkDeadline(tally);
     await raceDeadline(parent.loadAsync(), tally);
+  }
+  const page = lookups.visitPage && owningPage(parent);
+  if (page) {
+    checkDeadline(tally);
+    await raceDeadline(Promise.resolve(lookups.visitPage!(page)), tally);
   }
   return parent;
 }

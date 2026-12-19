@@ -2026,6 +2026,7 @@ const handleRequest = async (
                   {
                     getNodeByIdAsync: (id) => figma.getNodeByIdAsync(id),
                     supportsChildren: (node: BaseNode) => supportsChildren(node),
+                    visitPage: (page) => activeTracker?.visit(page as PageNode),
                   },
                   tally
                 )

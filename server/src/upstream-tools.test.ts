@@ -26,6 +26,8 @@ const sent: SentRequest[] = [];
 let nextData: unknown;
 let nextNotice: string | undefined;
 let nextThrow: Error | undefined;
+/** The options of the last call. */
+let nextOptions: Record<string, unknown> | undefined;
 
 const node = {
   listConnectedFiles: () => [],
@@ -36,8 +38,10 @@ const node = {
     type: string,
     nodeIds?: string[],
     params?: Record<string, unknown>,
-    fileKey?: string
+    fileKey?: string,
+    options?: Record<string, unknown>
   ) {
+    nextOptions = options;
     const validation = validateRpc(type, nodeIds, params);
     if (validation.error) return { type, requestId: "r", error: validation.error };
     sent.push({ type, nodeIds, params: validation.params ?? params, fileKey });
@@ -855,6 +859,8 @@ describe("import_html_layers keyed retry without its source file", () => {
     expect(result.isError).toBeFalsy();
     expect(JSON.stringify(result)).toContain("stored record of job j1");
     expect(sent.map((s) => s.type)).toEqual(["get_job"]);
+    // Held to this file and this tool by the relay, so no other job is marked read.
+    expect(nextOptions).toEqual({ storedJobOf: "import_html_layers" });
   });
 
   test("without a stored import job, the missing source is the error", async () => {

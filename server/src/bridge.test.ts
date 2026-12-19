@@ -31,6 +31,7 @@ import {
   WAIT_LIMIT_MS,
 } from "./jobs.js";
 import { Follower } from "./follower.js";
+import { searchAcrossFiles } from "./search/index.js";
 import net from "node:net";
 import { WebSocket } from "ws";
 import type { BridgeRequest, BridgeResponse } from "./types.js";
@@ -5608,6 +5609,90 @@ describe("lost and re-attached jobs", () => {
     expect(bridge.getActivity().recent()[0].fileKey).toBe("target-w1");
     await settled();
     expect(frames.some((f) => f.type === "search_design_system")).toBe(false);
+  });
+
+  // The copy holds the original's key and the original hasn't reconnected, so both have one key:
+  // only the plugin run tells them apart. The stored hits say they are another run's.
+  test("stored hits are said to be an earlier run's once another run holds their key", async () => {
+    const first = await connectWith("fileKey=target&fileName=Acme&session=s1&durable=1");
+    const received = frameOf(first);
+    const bridge = leader.getBridge();
+    const hits = { results: [], searched: ["current page"] };
+    const search = (fileKey: string) =>
+      searchAcrossFiles(
+        {
+          listFiles: async () => bridge.listConnectedFiles(true),
+          send: (params, key, options) =>
+            bridge.sendWithParams(
+              "search_design_system",
+              undefined,
+              params,
+              key,
+              undefined,
+              undefined,
+              options
+            ),
+        },
+        { query: "button", requestKey: "k", fileKey }
+      );
+    const call = search("target");
+    const { requestId: id } = await received;
+    first.send(JSON.stringify({ type: "search_design_system", requestId: id, data: hits }));
+    expect((await call).notice).toBeUndefined();
+    // Its own run still holds the key: nothing to warn about.
+    expect((await search("target")).notice).toBeUndefined();
+    first.close();
+    await until(() => !(bridge as any).connections.has("target"));
+    expect((await search("target")).notice).toBeUndefined();
+    await connectWith("fileKey=target&fileName=Acme&session=s2&durable=1");
+    for (const key of ["target", "Acme"]) {
+      const retry = await search(key);
+      expect(retry.duplicate).toBe(true);
+      expect(retry.notice).toContain(`job ${id}`);
+      expect(retry.notice).toContain("another run of the plugin");
+      expect(retry.notice).not.toContain("next time");
+    }
+    const raw = await bridge.sendWithParams(
+      "search_design_system",
+      undefined,
+      { query: "button", requestKey: "k" },
+      "Acme"
+    );
+    expect(raw.session).toBe("s1");
+  });
+
+  // The import tool's own lookup: exactly this key and this tool, or nothing, and a job it
+  // doesn't show is not marked read.
+  test("get_job for one tool's stored job is exact and marks nothing else read", async () => {
+    const target = await connectWith("fileKey=target&fileName=Acme&session=s1&durable=1");
+    const bridge = leader.getBridge();
+    const params = { layers: { type: "FRAME" }, requestKey: "k" };
+    const received = frameOf(target);
+    const call = bridge.sendWithParams("import_html_layers", undefined, params, "target");
+    const { requestId: id } = await received;
+    target.send(JSON.stringify({ type: "import_html_layers", requestId: id, data: { ok: 1 } }));
+    await call;
+    const record = (bridge.jobs as any).jobs.get(id);
+    record.delivered = undefined;
+    const follower = new Follower(`http://127.0.0.1:${leader.address()!.port}`);
+    const lookup = async (fileKey: string, storedJobOf: string) => {
+      const got = await follower.sendWithParams(
+        "get_job",
+        undefined,
+        { requestKey: "k" },
+        fileKey,
+        undefined,
+        { storedJobOf }
+      );
+      return (got.data as { state?: string }).state;
+    };
+    // A mistyped key, a name, another tool: none of them shows the job.
+    expect(await lookup("typo", "import_html_layers")).toBe("none");
+    expect(await lookup("Acme", "import_html_layers")).toBe("none");
+    expect(await lookup("target", "render_diagram")).toBe("none");
+    expect(record.delivered).toBeFalsy();
+    expect(await lookup("target", "import_html_layers")).toBe("done");
+    expect(record.delivered).toBe(true);
   });
 
   // `delivered` decides which results are dropped first: it is set only by an answer that

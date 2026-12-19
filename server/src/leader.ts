@@ -270,7 +270,8 @@ export class Leader {
           const local = await this.bridge.handleLocal(
             rpcReq.tool,
             validation.params ?? rpcReq.params,
-            rpcReq.fileKey
+            rpcReq.fileKey,
+            typeof rpcReq.storedJobOf === "string" ? { storedJobOf: rpcReq.storedJobOf } : {}
           );
           this.sendJSON(
             res,

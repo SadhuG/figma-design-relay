@@ -1223,10 +1223,13 @@ export function registerTools(
           layers = await loadLayersJson(source, process.cwd());
         } catch (err) {
           if (params.requestKey === undefined || fileKey === undefined) throw err;
-          // The relay's exact record only. get_job forgives a mistyped key or a name by using
-          // another open file, and says so in a notice: that file's import is not this call's.
+          // The relay's record of an import under exactly this key only. An older relay forgives
+          // a mistyped key or a name by using another open file, and says so in a notice: that
+          // file's import is not this call's.
           const stored = await node
-            .sendWithParams("get_job", undefined, { requestKey: params.requestKey }, fileKey)
+            .sendWithParams("get_job", undefined, { requestKey: params.requestKey }, fileKey, {
+              storedJobOf: "import_html_layers",
+            })
             .catch(() => undefined);
           const job = stored?.data as
             { state?: unknown; tool?: unknown; jobId?: unknown } | undefined;

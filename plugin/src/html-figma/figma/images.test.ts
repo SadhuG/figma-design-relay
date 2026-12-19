@@ -487,6 +487,64 @@ test("a parent page found in time is loaded and returned", async () => {
   expect(loads.count).toBe(1);
 });
 
+// The change record compares only the pages it has a first snapshot of: the parent's page gets
+// one before the wrapper exists, or the import would report nothing created.
+test("the parent's page is visited before the wrapper is created", async () => {
+  const owner = { ...page({ count: 0 }), id: "0:2" };
+  const parent = { type: "FRAME", parent: { type: "SECTION", parent: owner }, appendChild() {} };
+  const steps: string[] = [];
+  await placeImportWrapper(
+    tallyEndingIn(1000),
+    () =>
+      findImportParent(
+        "5:5",
+        {
+          getNodeByIdAsync: async () => parent,
+          supportsChildren: () => true,
+          visitPage: async (visited) => {
+            await pause(5);
+            steps.push(`visited ${(visited as { id: string }).id}`);
+          },
+        },
+        tallyEndingIn(1000)
+      ),
+    () => {
+      steps.push("created");
+      return {};
+    }
+  );
+  expect(steps).toEqual(["visited 0:2", "created"]);
+});
+
+test("a page visit that outlasts the deadline creates nothing; a late one never starts", async () => {
+  const owner = page({ count: 0 });
+  let visits = 0;
+  const lookups = {
+    getNodeByIdAsync: async () => owner,
+    supportsChildren: () => true,
+    visitPage: () => {
+      visits += 1;
+      return never<void>();
+    },
+  };
+  await expect(findImportParent("0:1", lookups, tallyEndingIn(30))).rejects.toThrow(
+    "import deadline"
+  );
+  expect(visits).toBe(1);
+  let clock = 0;
+  const tally = newImportTally(() => clock);
+  const slowLoad = {
+    ...owner,
+    loadAsync: async () => {
+      clock = HTML_IMPORT_DEADLINE_MS + 1;
+    },
+  };
+  await expect(
+    findImportParent("0:1", { ...lookups, getNodeByIdAsync: async () => slowLoad }, tally)
+  ).rejects.toThrow("import deadline");
+  expect(visits).toBe(1);
+});
+
 test("a parent that cannot hold children is refused", async () => {
   await expect(
     findImportParent(

@@ -49,8 +49,8 @@ export interface DiffOptions {
 const BASE_NOTE =
   "Figma doesn't report which existing layers a plugin changed; only created and removed " +
   "layers are listed. Edits by other people during the job may be included. Only the start " +
-  "page and the pages made current during the job are compared; layers made on any other " +
-  "page are not listed.";
+  "page, the pages made current during the job and the page of an import's parent are " +
+  "compared; layers made on any other page are not listed.";
 
 const buildNote = (opts: DiffOptions): string => {
   const parts = [BASE_NOTE];

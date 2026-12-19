@@ -341,7 +341,8 @@ A call that can outlive one MCP call (`run_script`, `import_html_layers`, `gener
   `changes.truncated` means an id list was cut at 2,000; it is not the result's own `truncated`
   (a value over 200,000 characters). `changes.note` says what was skipped; the result-level `note`
   says the script is unguarded. The start page and pages made current during the job are
-  compared, whether by the script, by hand or by "show nodes". Other people's edits during the
+  compared, whether by the script, by hand or by "show nodes". An import's parent
+  page is compared too. Other people's edits during the
   job can appear as created or removed layers; property changes are never listed. A job released
   from the queue while running reports `changes: { unreliable: true, note }` with no ids. An
   error ends with a `Changes:` line only when something was created or removed (never for an

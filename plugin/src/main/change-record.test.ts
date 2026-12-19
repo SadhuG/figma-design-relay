@@ -299,7 +299,7 @@ describe("followPageSwitches", () => {
   test("the note says which pages are compared", async () => {
     const record = diffSnapshots(pageMap({ p1: ["a"] }), pageMap({ p1: ["a", "b"] }));
     expect(record.note).toContain(
-      "Only the start page and the pages made current during the job are compared"
+      "Only the start page, the pages made current during the job and the page of an import's parent are compared"
     );
   });
 });

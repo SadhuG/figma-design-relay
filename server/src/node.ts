@@ -47,7 +47,7 @@ export class Node {
   ): Promise<BridgeResponse> {
     if (this._role === Role.Leader && this.leader) {
       if (LOCAL_TOOLS.has(requestType)) {
-        return this.leader.getBridge().handleLocal(requestType, params, fileKey);
+        return this.leader.getBridge().handleLocal(requestType, params, fileKey, options);
       }
       return this.leader
         .getBridge()
