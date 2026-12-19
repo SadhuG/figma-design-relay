@@ -1934,6 +1934,7 @@ export class Bridge {
         if (known) {
           // Labelled with where the job's run is now: a re-keyed run took it to its new key.
           const where = { fileKey: routeKey(known.job), fileName: known.job.fileName };
+          if (known.delivers) this.jobs.markDelivered(known.job.jobId);
           this.activity.start(logged, origin, where)(known.answer.error);
           resolveCall({ ...known.answer, ...where });
           return;
@@ -1958,6 +1959,40 @@ export class Bridge {
       } catch (err) {
         this.activity.start(logged, origin, null)((err as Error).message);
         rejectCall(err);
+        return;
+      }
+
+      // The same stored-answer check for a file found by name or as the only one connected.
+      const known =
+        requestKey === undefined
+          ? undefined
+          : this.keyedAnswer(jobTool, entry.fileKey, requestKey, paramsHash);
+      // A call pinned to a plugin session gets only that session's job: an earlier session's
+      // answer would be passed off as this one's (it was closed and reopened, or a copy took
+      // the key since).
+      const otherSession =
+        known !== undefined &&
+        options.session !== undefined &&
+        known.job.session !== undefined &&
+        known.job.session !== options.session;
+      // The job's run took its key to a new one, and a copy now holds the key the call found.
+      // The answer (and any node id in it) is the moved run's, so it is labelled with that run's
+      // file, never the copy's.
+      if (known && !otherSession && routeKey(known.job) !== entry.fileKey) {
+        const { job, answer, delivers } = known;
+        const where = { fileKey: routeKey(job), fileName: job.fileName };
+        const moved = `Note: this answer is from job ${job.jobId}, which ran in ${JSON.stringify(job.fileName)} (fileKey: ${where.fileKey}), not in the open copy with fileKey "${entry.fileKey}". Its node ids belong to that file: pass fileKey "${where.fileKey}" to work on them.`;
+        if (delivers) this.jobs.markDelivered(job.jobId);
+        this.activity.start(logged, origin, where)(answer.error);
+        resolveCall({
+          ...answer,
+          ...where,
+          ...(job.session === undefined ? {} : { session: job.session }),
+          ...(matchedBy ? { matchedBy } : {}),
+          notice: moved,
+          // The error text survives the follower hop, so the notice rides in it too.
+          ...(answer.error === undefined ? {} : { error: `${answer.error}\n\n${moved}` }),
+        });
         return;
       }
 
@@ -2023,29 +2058,18 @@ ${notice}`);
       };
       const conn = entry.ws;
 
-      // The same check for a file found by name or as the only one connected.
-      if (requestKey !== undefined) {
-        const known = this.keyedAnswer(jobTool, entry.fileKey, requestKey, paramsHash);
-        // A call pinned to a plugin session gets only that session's job: an earlier session's
-        // answer would be passed off as this one's (it was closed and reopened, or a copy took
-        // the key since).
-        if (
-          known &&
-          options.session !== undefined &&
-          known.job.session !== undefined &&
-          known.job.session !== options.session
-        ) {
-          rejectLogged(
-            new Error(
-              `requestKey "${requestKey}" belongs to job ${known.job.jobId}, which another plugin session of ${JSON.stringify(entry.fileName)} ran (the file was closed and reopened, or a copy took its key), so its answer is not this session's and nothing was sent. Check the file with list_files, then call the tool again with a new requestKey.`
-            )
-          );
-          return;
-        }
-        if (known) {
-          resolveLogged(known.answer);
-          return;
-        }
+      if (known && otherSession) {
+        rejectLogged(
+          new Error(
+            `requestKey "${requestKey}" belongs to job ${known.job.jobId}, which another plugin session of ${JSON.stringify(entry.fileName)} ran (the file was closed and reopened, or a copy took its key), so its answer is not this session's and nothing was sent. Check the file with list_files, then call the tool again with a new requestKey.`
+          )
+        );
+        return;
+      }
+      if (known) {
+        if (known.delivers) this.jobs.markDelivered(known.job.jobId);
+        resolveLogged(known.answer);
+        return;
       }
       // The key is the relay's own: the plugin never needs it.
       if (requestKey !== undefined) {
@@ -2285,19 +2309,22 @@ ${notice}`);
   /**
    * The answer a repeated requestKey gets from the file's newest job with that key: a
    * duplicate, or a refusal when the parameters differ. Undefined when no unexpired job has it.
+   * `delivers` says the answer carries the job's stored outcome: the caller that returns it
+   * marks the job delivered (a refusal shows nothing of it).
    */
   private keyedAnswer(
     requestType: string,
     fileKey: string,
     requestKey: string,
     paramsHash: string
-  ): { job: JobRecord; answer: BridgeResponse } | undefined {
+  ): { job: JobRecord; answer: BridgeResponse; delivers: boolean } | undefined {
     const job = this.jobs.findByKey(fileKey, requestKey);
     if (!job || job.state === "expired") return undefined;
     // Keys are per file, not per tool: a key a script used is not a search's.
     if (job.tool !== requestType) {
       return {
         job,
+        delivers: false,
         answer: {
           type: requestType,
           requestId: job.jobId,
@@ -2308,6 +2335,7 @@ ${notice}`);
     if (job.paramsHash !== paramsHash) {
       return {
         job,
+        delivers: false,
         answer: {
           type: requestType,
           requestId: job.jobId,
@@ -2315,8 +2343,11 @@ ${notice}`);
         },
       };
     }
-    if (job.state === "done" && job.response) this.jobs.markDelivered(job.jobId);
-    return { job, answer: duplicateAnswer(requestType, job, this.jobs.time()) };
+    return {
+      job,
+      answer: duplicateAnswer(requestType, job, this.jobs.time()),
+      delivers: job.response !== undefined,
+    };
   }
 
   private nextId(): string {

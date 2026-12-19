@@ -447,7 +447,7 @@ describe("JobStore", () => {
   });
 
   test("records past the per-file maximum are removed, those without a requestKey first", () => {
-    const store = new JobStore({ now: clock().now, perFileLimit: 1, maxRecords: 3 });
+    const store = new JobStore({ now: clock().now, perFileLimit: 1, overflow: 1, maxRecords: 3 });
     done(store, "keyed-old", { requestKey: "k1" });
     done(store, "plain-1");
     done(store, "plain-2");
@@ -457,6 +457,27 @@ describe("JobStore", () => {
     done(store, "plain-4");
     expect(store.get("keyed-old")).toBeDefined();
     expect(store.get("plain-2")).toBeUndefined();
+  });
+
+  // A slow script that outlives a file's worth of later calls: its caller was told `running`,
+  // and its result has only just arrived. What finished longest ago goes first.
+  test("trimming goes by when a job finished, not when it was sent", () => {
+    const store = new JobStore({ now: clock().now, perFileLimit: 1, overflow: 1, maxRecords: 3 });
+    store.create(input({ jobId: "slow", requestKey: "slow" }));
+    for (let i = 0; i < 4; i++) done(store, `q${i}`, { requestKey: `q${i}` });
+    store.settle("slow", { type: "run_script", requestId: "slow", data: "made" });
+    expect(store.get("slow")?.response?.data).toBe("made");
+    expect(store.get("q0")).toBeUndefined();
+    done(store, "q9", { requestKey: "q9" });
+    expect(store.get("slow")?.state).toBe("done");
+  });
+
+  test("a result that just arrived is kept, though its call had no requestKey", () => {
+    const store = new JobStore({ now: clock().now, perFileLimit: 1, overflow: 1, maxRecords: 3 });
+    store.create(input({ jobId: "slow" }));
+    for (let i = 0; i < 4; i++) done(store, `q${i}`, { requestKey: `q${i}` });
+    store.settle("slow", { type: "run_script", requestId: "slow", data: "made" });
+    expect(store.get("slow")?.response?.data).toBe("made");
   });
 
   test("a running job is never trimmed, and doesn't count", () => {

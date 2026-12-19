@@ -291,8 +291,8 @@ A call that can outlive one MCP call (`run_script`, `import_html_layers`, `gener
   the job fails saying its outcome is unknown, so inspect the file before re-running.
 - **If your client timed out before the relay answered,** call `get_job` without a jobId to list
   this file's recent jobs, or re-send with the same `requestKey`. A `requestKey` is forgotten
-  when the job expires (30 minutes after it finished), when it is evicted (past 100 jobs per
-  file) or when the leader relay session changes; after that a re-send runs again. Use a fresh
+  when the job expires (30 minutes after it finished), when it is evicted (past 1,000
+  finished jobs per file, oldest finished first) or when the leader relay session changes; after that a re-send runs again. Use a fresh
   `requestKey` for each distinct script.
 - **Progress.** `relay.progress(done, total?, note?)` inside a script reports progress and
   extends its deadline; it is throttled to 5 a second. The other job tools report their own:
@@ -333,7 +333,8 @@ A call that can outlive one MCP call (`run_script`, `import_html_layers`, `gener
 - **Old results are dropped, not their jobs.** The relay keeps the last 100 finished results per
   file, plus up to 20 that no caller has read yet. An older job keeps its record, with
   `resultDropped: true` and no result, so `get_job` and a retry with its `requestKey` still find
-  it: inspect the file for its outcome instead of re-running it.
+  it: inspect the file for its outcome instead of re-running it. A search changes nothing, so
+  one whose hits were dropped is simply run again with a new `requestKey`.
 - **Change records.** `run_script`, `import_html_layers` and `generate_diagram` results gain
   `changes`: `created` and `removed` ids with `counts`. `changed` is always empty
   (`counts.changed` is `null`): Figma doesn't report which existing layers a plugin changed.

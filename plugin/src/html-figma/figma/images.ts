@@ -6,6 +6,7 @@ import {
   type Deadline,
   type RetryBudget,
 } from "../../main/retry";
+import { NotStartedError, PREPARED_TOO_LATE_MESSAGE } from "../../main/edit-queue";
 
 /**
  * The most an HTML import may wait, in total, retrying image uploads on Figma's connection
@@ -170,16 +171,19 @@ export async function findImportParent<P extends ImportParent>(
  * @param findParent - Looks up the parent, or resolves undefined when none was given.
  * @param createWrapper - Creates the wrapper (on the current page) and sets it up.
  * @param placeWrapper - Positions the wrapper once it is in its parent.
- * @throws When the deadline passed during the lookup: the import never started.
+ * @param mayStart - Asked right before the wrapper is created: false once the relay has (nearly)
+ *   given up on the job (its 60-minute cap), however much of the import's own time is left.
+ * @throws `NotStartedError` when either deadline passed during the lookup: nothing was created.
  */
 export async function placeImportWrapper<W, P extends { appendChild(child: W): void }>(
   tally: RetryTally,
   findParent: () => Promise<P | undefined>,
   createWrapper: () => W,
-  placeWrapper?: (wrapper: W) => void
+  placeWrapper?: (wrapper: W) => void,
+  mayStart: () => boolean = () => true
 ): Promise<W> {
   const neverStarted = (): Error =>
-    new Error(
+    new NotStartedError(
       `import_html_layers never started: its ${HTML_IMPORT_DEADLINE_MS / 1000} s deadline passed while the parent was looked up, so nothing was created. Retry, or import into a parent on the current page.`
     );
   let parent: P | undefined;
@@ -190,6 +194,7 @@ export async function placeImportWrapper<W, P extends { appendChild(child: W): v
     throw error;
   }
   if (deadlinePassed(tally)) throw neverStarted();
+  if (!mayStart()) throw new NotStartedError(PREPARED_TOO_LATE_MESSAGE);
   const wrapper = createWrapper();
   parent?.appendChild(wrapper);
   placeWrapper?.(wrapper);

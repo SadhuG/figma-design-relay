@@ -24,6 +24,8 @@ const handlers = new Map<string, (...args: any[]) => Promise<any>>();
 const registrations: string[] = [];
 const sent: SentRequest[] = [];
 let nextData: unknown;
+let nextNotice: string | undefined;
+let nextThrow: Error | undefined;
 
 const node = {
   listConnectedFiles: () => [],
@@ -39,7 +41,13 @@ const node = {
     const validation = validateRpc(type, nodeIds, params);
     if (validation.error) return { type, requestId: "r", error: validation.error };
     sent.push({ type, nodeIds, params: validation.params ?? params, fileKey });
-    return { type, requestId: "r", data: nextData ?? { ok: true } };
+    if (nextThrow) throw nextThrow;
+    return {
+      type,
+      requestId: "r",
+      data: nextData ?? { ok: true },
+      ...(nextNotice ? { notice: nextNotice } : {}),
+    };
   },
 };
 
@@ -73,6 +81,8 @@ beforeEach(() => {
   runnerResult = {};
   runnerError = undefined;
   nextData = undefined;
+  nextNotice = undefined;
+  nextThrow = undefined;
   registerTools(
     {
       tool(name: string, ...args: any[]) {
@@ -863,5 +873,32 @@ describe("import_html_layers keyed retry without its source file", () => {
     });
     expect(other.isError).toBe(true);
     expect(sent.some((s) => s.type === "import_html_layers")).toBe(false);
+  });
+
+  // get_job forgives a mistyped key or a name by using another open file, and says so in its
+  // notice. That is another file's import, never this call's.
+  test("a job found in another file than the key names is not this call's", async () => {
+    nextData = { state: "done", tool: "import_html_layers", jobId: "j1", data: { ok: true } };
+    nextNotice = 'Note: "typo" is not a connected fileKey, so this call used "Other".';
+    const result = await call("import_html_layers", {
+      source: "gone-layers.json",
+      fileKey: "typo",
+      requestKey: "k",
+    });
+    expect(result.isError).toBe(true);
+    expect(JSON.stringify(result)).toContain("gone-layers.json");
+    expect(JSON.stringify(result)).not.toContain("j1");
+  });
+
+  test("a lookup that fails leaves the missing source as the error", async () => {
+    nextThrow = new Error("Leader returned status 500");
+    const result = await call("import_html_layers", {
+      source: "gone-layers.json",
+      fileKey: "f",
+      requestKey: "k",
+    });
+    expect(result.isError).toBe(true);
+    expect(JSON.stringify(result)).toContain("gone-layers.json");
+    expect(JSON.stringify(result)).not.toContain("status 500");
   });
 });

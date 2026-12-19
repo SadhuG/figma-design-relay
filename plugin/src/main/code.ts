@@ -736,12 +736,13 @@ const withChangeRecord = async (
     await tracker.ready();
   } catch {
     done();
-    return run();
+    return pastStart(request.requestId) ? preparedTooLate(request) : run();
   }
   // Released from the queue while the first snapshot was taken: the next job owns the file and
   // its tracker now. Run without one; nothing this job could list can be told from the next's.
   if (releasedJobs.isReleased(request.requestId)) {
     done();
+    if (pastStart(request.requestId)) return preparedTooLate(request);
     const answer = await run();
     return notStarted(answer) ? answer : attachUnreliable(answer);
   }
@@ -2043,7 +2044,9 @@ const handleRequest = async (
             return frame;
           },
           // Positioned in the same deadline-checked step that creates and appends it.
-          (frame) => positionNode(frame, params.x, params.y)
+          (frame) => positionNode(frame, params.x, params.y),
+          // The lookup may have outlasted the job's own start deadline, which is the relay's.
+          () => !pastStart(request.requestId)
         );
 
         // html-figma catches per-layer render errors internally and keeps

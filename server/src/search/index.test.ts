@@ -547,6 +547,37 @@ describe("searchAcrossFiles", () => {
       ]);
     });
 
+    // The relay keeps the job's record but no longer its hits: say that, not "rebuild".
+    test("a stored search whose hits were dropped names its job and what to do", async () => {
+      const dropped = {
+        ...ok({
+          state: "done",
+          jobId: "j3",
+          resultDropped: true,
+          message: "no longer kept",
+          duplicate: true,
+        }),
+        fileKey: "k-sys",
+        fileName: "Acme Design System",
+      };
+      const { io } = withStored(dropped);
+      const single = await searchAcrossFiles(io, {
+        query: "button",
+        fileKey: "k-sys",
+        requestKey: "k",
+      }).catch((err: Error) => err);
+      const { io: many } = stub([system, checkout], async (fileKey) =>
+        fileKey === "k-sys" ? dropped : ok(empty)
+      );
+      const fanOut = await searchAcrossFiles(many, { query: "button", requestKey: "k" });
+      for (const text of [(single as Error).message, fanOut.files.skipped[0]?.reason]) {
+        expect(text).toContain("job j3");
+        expect(text).toContain("no longer kept");
+        expect(text).toContain("new requestKey");
+        expect(text).not.toContain("Rebuild");
+      }
+    });
+
     // A key given as the file's name, or one with no stored job: the relay sent nothing, so the
     // search runs live, where the relay resolves the key and checks the requestKey again.
     test("no stored job falls back to the live search", async () => {

@@ -36,7 +36,15 @@ const outcomeOf = (
     state?: unknown;
     jobId?: unknown;
     duplicate?: unknown;
+    resultDropped?: unknown;
   } | null;
+  // A keyed retry of a search whose hits the relay no longer keeps: its record is all there is.
+  if (working?.resultDropped === true) {
+    return {
+      file,
+      error: `This search already ran as job ${String(working.jobId)}, but its hits are no longer kept: the file had more finished jobs than the relay keeps results for. Search again with a new requestKey (a search changes nothing in the file).`,
+    };
+  }
   if (
     (working?.state === "running" || working?.state === "queued") &&
     typeof working.jobId === "string"

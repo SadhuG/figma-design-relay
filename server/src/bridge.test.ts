@@ -5573,6 +5573,88 @@ describe("lost and re-attached jobs", () => {
     expect(frames.length).toBe(sent);
   });
 
+  // Found by name: the copy at the old key is the only open file with that name, but the stored
+  // answer is the original run's. Its node ids belong to the original, so it is labelled so.
+  test("a keyed retry by name is labelled with the file whose run answered, not the copy", async () => {
+    const first = await connectWith("fileKey=target&fileName=Acme&session=s1&durable=1");
+    const received = frameOf(first);
+    const bridge = leader.getBridge();
+    const params = { query: "button", requestKey: "k" };
+    const call = bridge.sendWithParams("search_design_system", undefined, params, "target");
+    const { requestId: id } = await received;
+    first.send(
+      JSON.stringify({ type: "search_design_system", requestId: id, data: { results: [] } })
+    );
+    await call;
+    first.close();
+    await until(() => !(bridge as any).connections.has("target"));
+    const copy = await connectWith("fileKey=target&fileName=Acme&session=s2&durable=1");
+    const refused = await connectWith("fileKey=target&fileName=Acme&session=s1&durable=1");
+    await new Promise<void>((resolve) => refused.once("close", () => resolve()));
+    const moved = await connectWith(
+      "fileKey=target-w1&fileName=Acme&session=s1&durable=0&keyReason=duplicate"
+    );
+    moved.close();
+    await until(() => !(bridge as any).connections.has("target-w1"));
+    const frames: Array<{ type?: string }> = [];
+    copy.on("message", (d) => frames.push(JSON.parse(d.toString())));
+    const retry = await bridge.sendWithParams("search_design_system", undefined, params, "Acme");
+    expect(retry.data).toEqual({ results: [], duplicate: true });
+    expect(retry.fileKey).toBe("target-w1");
+    expect(retry.session).toBe("s1");
+    expect(retry.notice).toContain(`job ${id}`);
+    expect(retry.notice).toContain('"target-w1"');
+    expect(retry.notice).not.toContain('Pass fileKey "target" next time');
+    expect(bridge.getActivity().recent()[0].fileKey).toBe("target-w1");
+    await settled();
+    expect(frames.some((f) => f.type === "search_design_system")).toBe(false);
+  });
+
+  // `delivered` decides which results are dropped first: it is set only by an answer that
+  // carries the stored outcome, a stored failure's included, never by a refusal.
+  test("a refused pinned retry leaves the result unread; a repeated answer marks it read", async () => {
+    const target = await connectWith("fileKey=target&session=s1&durable=1");
+    const bridge = leader.getBridge();
+    const finish = async (requestKey: string, answer: Record<string, unknown>) => {
+      const received = frameOf(target);
+      const call = bridge.sendWithParams(
+        "run_script",
+        undefined,
+        { code: "1", requestKey },
+        "target"
+      );
+      const { requestId: id } = await received;
+      target.send(JSON.stringify({ type: "run_script", requestId: id, ...answer }));
+      await call;
+      const record = (bridge.jobs as any).jobs.get(id);
+      record.delivered = undefined;
+      return record;
+    };
+    const ok = await finish("ok", { data: 1 });
+    const bad = await finish("bad", { error: "boom" });
+    const retry = (requestKey: string, code = "1", session?: string) =>
+      bridge.sendWithParams(
+        "run_script",
+        undefined,
+        { code, requestKey },
+        "target",
+        undefined,
+        { kind: "local" },
+        session === undefined ? {} : { exact: true, session }
+      );
+    // Other parameters: refused, so the stored result was not shown.
+    expect((await retry("ok", "2")).error).toContain("different parameters");
+    expect(ok.delivered).toBeFalsy();
+    ok.session = "earlier";
+    await expect(retry("ok", "1", "s1")).rejects.toThrow("another plugin session");
+    expect(ok.delivered).toBeFalsy();
+    ok.session = "s1";
+    expect((await retry("ok")).data).toMatchObject({ duplicate: true });
+    expect(ok.delivered).toBe(true);
+    expect((await retry("bad")).error).toContain("boom");
+    expect(bad.delivered).toBe(true);
+  });
+
   // A dropped result's job still answers a keyed retry: it ran, so nothing is sent again.
   test("a keyed retry of a job whose result was dropped is told so, and nothing is sent", async () => {
     const target = await connectWith("fileKey=target&session=s1&durable=1");

@@ -9,6 +9,7 @@ import {
   processImages,
   raceDeadline,
 } from "./images";
+import { NotStartedError, PREPARED_TOO_LATE_MESSAGE } from "../../main/edit-queue";
 
 const BLIP = "Unable to establish connection to Figma after 10 seconds";
 
@@ -198,6 +199,43 @@ test("a slow parent lookup that passes the deadline creates no wrapper", async (
   ).rejects.toThrow("never started");
   expect(created).toBe(0);
   expect(tally.stoppedAtDeadline).toBe(true);
+});
+
+// The job's own start deadline (the relay's 60-minute cap) can pass during the lookup while the
+// import's fresh 150 s has plenty left: the relay has ended the job, so nothing may be created.
+test("a parent lookup that outlasts the job's start deadline creates no wrapper", async () => {
+  let late = false;
+  let created = 0;
+  const outcome = await placeImportWrapper(
+    newImportTally(() => 0),
+    async () => {
+      late = true;
+      return { appendChild() {} };
+    },
+    () => {
+      created += 1;
+      return {};
+    },
+    undefined,
+    () => !late
+  ).catch((err: unknown) => err);
+  expect(outcome).toBeInstanceOf(NotStartedError);
+  expect((outcome as Error).message).toBe(PREPARED_TOO_LATE_MESSAGE);
+  expect(created).toBe(0);
+});
+
+// Its answer carries the not-started code, so the relay knows nothing was created.
+test("an import whose own deadline passed during the lookup never started", async () => {
+  let clock = 0;
+  const outcome = await placeImportWrapper(
+    newImportTally(() => clock),
+    async () => {
+      clock += HTML_IMPORT_DEADLINE_MS + 1;
+      return { appendChild() {} };
+    },
+    () => ({})
+  ).catch((err: unknown) => err);
+  expect(outcome).toBeInstanceOf(NotStartedError);
 });
 
 test("a parent found in time gets the new wrapper", async () => {

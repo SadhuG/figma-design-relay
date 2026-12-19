@@ -187,6 +187,10 @@ export class JobStore {
   private readonly overflow: number;
   private readonly maxRecords: number;
 
+  /** Each finished job's place in finishing order, which decides what is trimmed first. */
+  private readonly finishOrder = new WeakMap<JobRecord, number>();
+  private finishCount = 0;
+
   constructor(
     opts: {
       now?: () => number;
@@ -367,7 +371,7 @@ export class JobStore {
     }
     if (how.note !== undefined) record.note = how.note;
     record.response = resp;
-    record.finishedAt = this.now();
+    this.markFinished(record);
     this.wake(record);
     this.enforceLimit(routeKey(record));
   }
@@ -418,7 +422,7 @@ export class JobStore {
     const record = this.jobs.get(jobId);
     if (!record || record.state !== "lost") return;
     record.reason = reason;
-    record.finishedAt = this.now();
+    this.markFinished(record);
   }
 
   fail(jobId: string, state: "failed" | "cancelled" | "lost", reason: string): void {
@@ -426,7 +430,7 @@ export class JobStore {
     if (!record || FINISHED.has(record.state)) return;
     record.state = state;
     record.reason = reason;
-    record.finishedAt = this.now();
+    this.markFinished(record);
     this.wake(record);
     // A lost job may still be recovered: the sweep trims it once it no longer can be.
     if (state !== "lost") this.enforceLimit(routeKey(record));
@@ -454,7 +458,7 @@ export class JobStore {
     if (!record || record.state !== "lost") return;
     record.state = "failed";
     record.reason = reason;
-    record.finishedAt = this.now();
+    this.markFinished(record);
     this.wake(record);
     this.enforceLimit(routeKey(record));
   }
@@ -507,6 +511,12 @@ export class JobStore {
     }
   }
 
+  /** Stamps when a job finished, and its place in finishing order (clock times can tie). */
+  private markFinished(record: JobRecord): void {
+    record.finishedAt = this.now();
+    this.finishOrder.set(record, ++this.finishCount);
+  }
+
   private wake(record: JobRecord): void {
     const set = this.waiters.get(record.jobId);
     if (!set) return;
@@ -528,17 +538,21 @@ export class JobStore {
    * PER_FILE_LIMIT whole, plus up to `overflow` more its callers haven't received yet; past that
    * the oldest are dropped (delivered ones first), each job keeping a small record, so a keyed
    * retry still finds it rather than running it again. Records: at most `maxRecords`, the
-   * oldest without a requestKey going first. Running and recoverable jobs are never touched
-   * and don't count. It runs when a job finishes and in the sweep, never when one starts.
+   * oldest without a requestKey going first, and the newest `overflow` its callers haven't
+   * received last: an outcome that has only just arrived is never the one removed. Oldest means
+   * finished longest ago, so a slow job outlives the quick ones sent after it. Running and
+   * recoverable jobs are never touched and don't count. It runs when a job finishes and in the
+   * sweep, never when one starts.
    */
   private enforceLimit(fileKey: string): void {
     const finished: JobRecord[] = [];
-    // Map iterates in insertion order, so the oldest come first.
     for (const record of this.jobs.values()) {
       if (routeKey(record) !== fileKey) continue;
       const recoverable = record.state === "lost" && this.keepLost?.(record.jobId) === true;
       if (FINISHED.has(record.state) && !recoverable) finished.push(record);
     }
+    const order = (record: JobRecord): number => this.finishOrder.get(record) ?? 0;
+    finished.sort((a, b) => order(a) - order(b));
     const whole = finished.filter((record) => record.response !== undefined);
     const delivered = whole.filter((record) => record.delivered);
     const waiting = whole.filter((record) => !record.delivered);
@@ -549,9 +563,12 @@ export class JobStore {
     }
     const extra = finished.length - this.maxRecords;
     if (extra <= 0) return;
-    const unkeyed = finished.filter((record) => record.requestKey === undefined);
-    const keyed = finished.filter((record) => record.requestKey !== undefined);
-    for (const record of [...unkeyed, ...keyed].slice(0, extra)) {
+    const unread = finished.filter((record) => !record.delivered);
+    const newest = new Set(this.overflow > 0 ? unread.slice(-this.overflow) : []);
+    const rest = finished.filter((record) => !newest.has(record));
+    const unkeyed = rest.filter((record) => record.requestKey === undefined);
+    const keyed = rest.filter((record) => record.requestKey !== undefined);
+    for (const record of [...unkeyed, ...keyed, ...newest].slice(0, extra)) {
       this.jobs.delete(record.jobId);
       this.waiters.delete(record.jobId);
     }
