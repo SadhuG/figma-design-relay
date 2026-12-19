@@ -99,7 +99,9 @@ other symbol → `"mixed"`; circular references → `"[circular]"`; functions �
   says the script is unguarded. The start page and pages made current during the job are
   compared, by the script, by hand or by "show nodes"; other people's edits may appear as created
   or removed layers, and property changes are never listed. An error ends with a `Changes:` line
-  only when something was created or removed; the full list is in `get_job`.
+  only when something was created or removed; the full list is in `get_job`. With
+  `mayIncludeMoved: true` some page was not compared: a created id may be an existing layer moved
+  in from it, and a removed one moved away, so check with `get_node` before deleting.
 
 ## Gotchas
 

@@ -358,8 +358,12 @@ A call that can outlive one MCP call (`run_script`, `import_html_layers`, `gener
   from the queue while running reports `changes: { unreliable: true, note }` with no ids. An
   error ends with a `Changes:` line only when something was created or removed (never for an
   unreliable record or a disconnect error); the full list is in `get_job`.
-- **If a script did run twice,** find duplicates from `changes.created` or the ids you returned
-  and delete them with `delete_nodes`.
+- **Moved layers.** A layer keeps its id when it moves, and only the pages above are compared.
+  When the file has other pages, the record says `mayIncludeMoved: true` (and an error's `Changes:`
+  line says it too): a created id may be an existing layer the script moved in from another page,
+  and a removed one may have moved away. Check it with `get_node` before deleting or remaking it.
+- **If a script did run twice,** find duplicates from the ids you returned or `changes.created`
+  (mind moved layers, above) and delete them with `delete_nodes`.
 - **Script length is not the cause; awaits and font loads are.** A long script with no awaits
   in a loop runs fine, and a short one that awaits per node can be slow.
 

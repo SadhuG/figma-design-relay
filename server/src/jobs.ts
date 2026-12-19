@@ -53,10 +53,10 @@ export interface JobRecord {
   /** Its result was dropped to keep memory bounded; the record stays for retries and get_job. */
   resultDropped?: boolean;
   /**
-   * The plugin answered: the script is over, whatever the relay made of the answer. Without it
-   * the script may still be running and editing, even for a job that ended `failed` or `lost`.
+   * When the plugin answered: the script is over, whatever the relay made of the answer. Without
+   * it the script may still be running and editing, even for a job that ended `failed` or `lost`.
    */
-  ended?: boolean;
+  endedAt?: number;
   /** The relay lost track of it (a disconnect) and has not taken it back since. */
   lostTrack?: boolean;
   /** The plugin's code for the answer (never started, cancelled), kept when the result isn't. */
@@ -412,7 +412,7 @@ export class JobStore {
     if (how.note !== undefined) record.note = how.note;
     // So does a get_job call already waiting for it.
     if (how.delivered || (this.waiters.get(jobId)?.size ?? 0) > 0) record.delivered = true;
-    record.ended = true;
+    record.endedAt = this.now();
     record.response = resp;
     this.markFinished(record);
     this.wake(record);
@@ -508,7 +508,7 @@ export class JobStore {
     const record = this.jobs.get(jobId);
     if (!record || record.state !== "failed" || typeof resp.error !== "string") return;
     record.reason = resp.error;
-    record.ended = true;
+    record.endedAt ??= this.now();
     record.response = resp;
     this.wake(record);
   }
@@ -516,7 +516,7 @@ export class JobStore {
   /** The plugin answered a job the relay had already ended: its state stays, its run is over. */
   runEnded(jobId: string): void {
     const record = this.jobs.get(jobId);
-    if (record) record.ended = true;
+    if (record) record.endedAt ??= this.now();
   }
 
   /**

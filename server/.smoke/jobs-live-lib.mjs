@@ -291,34 +291,36 @@ export function reconnectVerdict(key, polls) {
  * finished: a `lost` reading, or the file seen dropping in a poll answered before
  * `finishedAt`, the relay's own finish time for the job. A poll answered later may show a
  * drop after the finish, so it never counts, and without `finishedAt` only `lost` does.
- * `lost` is recoverable (the job re-attaches), so the job must end `done`. A state event carries
- * the script's last reported `done` count: it must grow after the drop, while the job runs, or
- * the re-attached job was silent. A job still unfinished at the end of the log timed out.
+ * `lost` is recoverable (the job re-attaches), so the job must end `done`; one still running or
+ * `lost` when the log stops timed out. A state event carries `progressAt`, when the relay last
+ * heard the script report: one after the file was seen back proves the re-attached job is heard
+ * (the last report before the drop can first show up after it, so its time decides).
  */
 export function dropVerdict(key, events, finishedAt) {
   const dropped = dropWatcher(key);
   const states = [];
   let sawDrop = false;
-  let progress = 0;
-  let progressAfterDrop = false;
+  let backAt;
+  let heardAfter = false;
   for (const event of events) {
     if (event.kind === "poll") {
       // Always fed through, so a connection time is compared with the one before it.
       const isDrop = dropped(event);
       if (isDrop && finishedAt !== undefined && event.at < finishedAt) sawDrop = true;
+      if (sawDrop && Array.isArray(event.keys) && event.keys.includes(key)) backAt ??= event.at;
       continue;
     }
     if (states.at(-1) !== event.state) states.push(event.state);
-    if (event.state === "lost") sawDrop = true;
-    if (!isFinished(event.state) && event.done > progress) {
-      progress = event.done;
-      if (sawDrop) progressAfterDrop = true;
-    }
+    if (event.state === "lost") {
+      sawDrop = true;
+      backAt = undefined;
+    } else if (states.at(-2) === "lost") backAt ??= event.at;
+    if (backAt !== undefined && event.progressAt > backAt) heardAfter = true;
     if (isFinished(event.state) && event.state !== "lost") break;
   }
   const seen = `states seen: ${states.join(" → ")}`;
   const last = states.at(-1);
-  if (last !== undefined && !isFinished(last)) {
+  if (last !== undefined && (!isFinished(last) || last === "lost")) {
     return { ok: false, reason: `timed out with the job still ${last} (${seen})` };
   }
   if (last !== "done") {
@@ -330,7 +332,7 @@ export function dropVerdict(key, events, finishedAt) {
       reason: `no drop was observed before the job finished: the file stayed connected and the job never read lost (${seen})`,
     };
   }
-  if (!progressAfterDrop) {
+  if (!heardAfter) {
     return { ok: false, reason: `no progress was heard after the reconnect (${seen})` };
   }
   return { ok: true, states };

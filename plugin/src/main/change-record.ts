@@ -26,6 +26,11 @@ export interface ChangeRecord {
    */
   unreliable?: true;
   overlapped?: true;
+  /**
+   * Ids are listed while some page of the file was not compared. A moved layer keeps its id, so
+   * `created` may hold an existing layer moved in from such a page, and `removed` one moved away.
+   */
+  mayIncludeMoved?: true;
   /** Absent when nothing was created, removed or skipped and the snapshots were quick. */
   note?: string;
 }
@@ -52,6 +57,11 @@ const OVERLAP_ERROR_NOTE =
   "Unreliable: an earlier job the queue had released was still running and may have edited the " +
   "file too; inspect the file before undoing or re-running.";
 
+/** Why an id in a record is not proof a layer was made or deleted (see `mayIncludeMoved`). */
+const MOVED_NOTE =
+  "Not every page was compared, so a created id may be an existing layer moved in from another " +
+  "page, and a removed id one moved away: check a layer (get_node) before deleting or remaking it.";
+
 export interface SkippedPage {
   pageId: string;
   reason: "too-large" | "unreadable";
@@ -63,6 +73,8 @@ export interface DiffOptions {
   elapsedMs?: number;
   /** Extra sentences for the note (a page-following failure, say). */
   notes?: string[];
+  /** Some page of the file was not compared: a listed id may be a moved layer. */
+  uncompared?: boolean;
 }
 
 const BASE_NOTE =
@@ -71,8 +83,9 @@ const BASE_NOTE =
   "page, the pages made current during the job and the page of an import's parent are " +
   "compared; layers made on any other page are not listed.";
 
-const buildNote = (opts: DiffOptions): string => {
+const buildNote = (opts: DiffOptions, moved: boolean): string => {
   const parts = [BASE_NOTE];
+  if (moved) parts.push(MOVED_NOTE);
   parts.push(...(opts.notes ?? []));
   for (const skip of opts.skipped ?? []) {
     parts.push(
@@ -103,7 +116,8 @@ export const diffSnapshots = (
   };
   // Compared as one scope: the ids of every page snapshotted both before and after, together.
   // A layer moved from one of those pages to another is in both unions, so it is neither
-  // created nor removed; one moved to a page outside that scope still reads as removed.
+  // created nor removed; one moved to a page outside that scope still reads as removed, and one
+  // moved in from there as created (mayIncludeMoved).
   const wasAll = new Set<string>();
   const nowAll = new Set<string>();
   for (const [pageId, was] of before) {
@@ -129,13 +143,15 @@ export const diffSnapshots = (
     (opts.skipped ?? []).length === 0 &&
     (opts.notes ?? []).length === 0 &&
     (opts.elapsedMs ?? 0) <= SLOW_SNAPSHOT_MS;
+  const moved = opts.uncompared === true && createdCount + removedCount > 0;
   return {
     created,
     changed: [],
     removed,
     counts: { created: createdCount, changed: null, removed: removedCount },
     truncated: createdCount > created.length || removedCount > removed.length,
-    ...(quiet ? {} : { note: buildNote(opts) }),
+    ...(moved ? { mayIncludeMoved: true as const } : {}),
+    ...(quiet ? {} : { note: buildNote(opts, moved) }),
   };
 };
 
@@ -179,6 +195,8 @@ export interface TrackerDeps {
   now?: () => number;
   /** True for a page deleted during the job: its layers then count as removed. */
   isRemoved?: (page: SnapshotPage) => boolean;
+  /** The ids of all the file's pages now. May throw: then some page counts as not compared. */
+  pageIds?: () => readonly string[];
 }
 
 /** Takes the before and after snapshots of every page a job touches. */
@@ -191,6 +209,8 @@ export class ChangeTracker {
   /** First snapshots still being taken: `finish` waits for them. */
   private readonly visiting = new Set<Promise<void>>();
   private readonly notes: string[] = [];
+  /** Every page the file had when the job began or ended; undefined once they can't be read. */
+  private allPages: Set<string> | undefined = new Set();
   private overlapped = false;
   private elapsed = 0;
   private readonly now: () => number;
@@ -201,7 +221,17 @@ export class ChangeTracker {
 
   /** Snapshots the start page; call before the job runs. */
   begin(page: SnapshotPage): Promise<void> {
+    this.notePages();
     return this.add(page);
+  }
+
+  /** Remembers the file's pages: a layer can have come from, or gone to, any of them. */
+  private notePages(): void {
+    try {
+      for (const id of this.deps.pageIds?.() ?? []) this.allPages?.add(id);
+    } catch {
+      this.allPages = undefined;
+    }
   }
 
   /** Adds a sentence to the record's note. */
@@ -281,7 +311,9 @@ export class ChangeTracker {
       }
       after.set(id, ids);
     }
+    this.notePages();
     const record = diffSnapshots(this.before, after, {
+      uncompared: !this.allPages || [...this.allPages].some((id) => !after.has(id)),
       skipped: this.skipped,
       elapsedMs: this.elapsed,
       notes: this.notes,
@@ -352,8 +384,8 @@ export const attachUnreliable = <T extends ResponseLike>(
 /**
  * Adds the record to a response. A success gains `data.changes`, but only when `data` is an
  * object (R-X-01). A failure gains the whole record as `changes` (each list capped at
- * CHANGE_ID_LIMIT), plus one line of error text with the counts and the first 20 ids. A record
- * marked unreliable says so there too.
+ * CHANGE_ID_LIMIT), plus one line of error text with the counts and the first 20 ids, and on it
+ * the doubt that they may be moved layers. A record marked unreliable says so there too.
  */
 export const attachChanges = <T extends ResponseLike>(response: T, record: ChangeRecord): T => {
   if (response.error !== undefined) {
@@ -366,7 +398,7 @@ export const attachChanges = <T extends ResponseLike>(response: T, record: Chang
     const ids = [...record.created, ...record.removed].slice(0, ERROR_ID_LIMIT).join(", ");
     return {
       ...withRecord,
-      error: `${response.error}\nChanges: created ${created}, removed ${removed} (ids: ${ids}) (full list: get_job)${doubt}`,
+      error: `${response.error}\nChanges: created ${created}, removed ${removed} (ids: ${ids}) (full list: get_job)${record.mayIncludeMoved ? `. ${MOVED_NOTE}` : ""}${doubt}`,
     };
   }
   const { data } = response;

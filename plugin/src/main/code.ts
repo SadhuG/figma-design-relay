@@ -707,6 +707,7 @@ const withChangeRecord = async (
   const tracker = new ChangeTracker({
     snapshot: (page) => snapshotPage(page as PageNode),
     isRemoved: (page) => (page as PageNode).removed,
+    pageIds: () => figma.root.children.map((page) => page.id),
   });
   // A released script still running can edit the file beside this job until it ends.
   const beside = releasedJobs.othersRunning(request.requestId);

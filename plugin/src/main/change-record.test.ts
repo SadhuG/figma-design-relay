@@ -243,6 +243,60 @@ describe("ChangeTracker", () => {
   });
 });
 
+// A layer keeps its id when it moves, and only the touched pages are compared: one that came from
+// another page looks exactly like a new one, and deleting it would lose existing work.
+describe("layers moved between pages", () => {
+  const run = async (pageIds: string[], edit: (live: Map<string, Set<string>>) => void) => {
+    const doc = makeFile({ p1: ["a", "gone"], p2: ["existing"] });
+    const tracker = new ChangeTracker({ snapshot: doc.snapshot, pageIds: () => pageIds });
+    await tracker.begin(doc.page("p1"));
+    edit(doc.live);
+    return tracker.finish();
+  };
+  const moveIn = (live: Map<string, Set<string>>) => {
+    live.get("p2")!.delete("existing");
+    live.get("p1")!.add("existing");
+  };
+
+  test("with a page not compared, the record and the error say ids may be moved layers", async () => {
+    const record = await run(["p1", "p2"], moveIn);
+    expect(record.created).toEqual(["existing"]);
+    expect(record.mayIncludeMoved).toBe(true);
+    expect(record.note).toContain("moved in from another page");
+    const failed = attachChanges({ error: "boom" }, record);
+    const line = failed.error!.split("\n").find((l) => l.startsWith("Changes: "))!;
+    expect(line).toContain("moved in from another page");
+    expect(line).toContain("before deleting");
+  });
+
+  test("a layer moved away gets the same doubt", async () => {
+    const record = await run(["p1", "p2"], (live) => {
+      live.get("p1")!.delete("gone");
+      live.get("p2")!.add("gone");
+    });
+    expect(record.removed).toEqual(["gone"]);
+    expect(record.mayIncludeMoved).toBe(true);
+    expect(record.note).toContain("moved away");
+  });
+
+  test("with every page compared, or nothing listed, there is no doubt to state", async () => {
+    const one = await run(["p1"], (live) => live.get("p1")!.add("new"));
+    expect(one.mayIncludeMoved).toBeUndefined();
+    expect(attachChanges({ error: "boom" }, one).error).not.toContain("moved in");
+    const none = await run(["p1", "p2"], () => {});
+    expect(none.mayIncludeMoved).toBeUndefined();
+  });
+
+  test("a page deleted during the job still counts as not compared", async () => {
+    const pages = ["p1", "p2"];
+    const record = await run(pages, (live) => {
+      moveIn(live);
+      pages.pop();
+    });
+    expect(record.mayIncludeMoved).toBe(true);
+  });
+});
+
 describe("followPageSwitches", () => {
   /** A fake `figma` with one currentpagechange listener slot. */
   const fakeFigma = (start: SnapshotPage) => {
