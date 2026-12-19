@@ -23,6 +23,10 @@ reviews:
     - "!**/dist/**"
     - "!**/node_modules/**"
     - "!**/coverage/**"
+    # The relay-reliability folder plan's pages are generated from its markdown by
+    # build-folder-plan.mjs and never hand-edited; the markdown is reviewed. Skipping them keeps
+    # release PRs under the file limit. Hand-authored plan pages stay reviewed.
+    - "!docs/superpowers/plans/2026-11-02-relay-reliability/*.html"
 
 chat:
   auto_reply: true

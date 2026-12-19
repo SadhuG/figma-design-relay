@@ -36,7 +36,7 @@ export const ERROR_HINTS: ReadonlyArray<ErrorHint> = [
   {
     match: /unloaded font "([^"]+)"/,
     hint: (m) =>
-      `Load it before editing: await figma.loadFontAsync({ family: "<family>", style: "<style>" }) for ${m[1]}. Collect every font the script uses and load them once with Promise.all.`,
+      `Load ${m[1]} before editing: pass the fonts in run_script's \`fonts\` list so they load before the script runs, or call await figma.loadFontAsync({ family: "<family>", style: "<style>" }) and load every font the script uses once with Promise.all.`,
   },
 ];
 

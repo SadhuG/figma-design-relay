@@ -12,6 +12,34 @@ function listFilesHandler(files: unknown[] | undefined, port = 0) {
   return handlers.get("list_files")!;
 }
 
+test("list_files' description states the same-name copy limit and says to ask the user", () => {
+  let description = "";
+  registerTools(
+    {
+      tool: (name: string, text: unknown) => {
+        if (name === "list_files") description = String(text);
+      },
+    } as any,
+    { listConnectedFiles: () => [] } as any,
+    0
+  );
+  expect(description).toContain(
+    "a copy whose name is still the one stored with the copied id can take"
+  );
+  // Not only a renamed copy, and not only while the original is closed.
+  expect(description).toContain("open with its plugin not running");
+  expect(description).toContain("no file id that survives a copy");
+  // A same-name copy passes any check by name or node, so the user is the one who can confirm.
+  expect(description).toContain("ask the user which file is open and that no copy of it is");
+  // A duplicate gets a new key only when its name differs from the stored one.
+  expect(description).toContain("a duplicate whose name differs from the name stored with its id");
+  expect(description).toContain("an edit sent without a fileKey");
+  expect(description).not.toContain("read a node you expect");
+  // A fresh listing can already show the copy, so the advice is not only for old keys.
+  expect(description).toContain("even for a key list_files just returned");
+  expect(description).not.toContain("saved long ago");
+});
+
 test("list_files keeps the JSON array block and adds the version block", async () => {
   const files = [{ fileKey: "k1", fileName: "Brand", editorType: "figma" }];
   const result = await listFilesHandler(files)();

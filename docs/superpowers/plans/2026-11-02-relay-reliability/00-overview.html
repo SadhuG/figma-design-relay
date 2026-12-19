@@ -600,7 +600,7 @@
         ><a class="" href="01b-files-versions-guide.html"
           ><span>1b · Files, versions, guide</span><small>18/21</small></a
         ><a class="" href="01c-native-image-data.html"
-          ><span>1c · Built-in image and data tools</span><small>6/29</small></a
+          ><span>1c · Built-in image and data tools</span><small>29/29</small></a
         ><a class="" href="02a-screenshots.html"
           ><span>2a · Screenshots that fit</span><small>0/17</small></a
         ><a class="" href="02b-file-fonts-layout.html"
@@ -634,7 +634,7 @@
           </p>
           <div class="meta">
             <span class="chip">13 phases</span><span class="chip">57 tasks</span
-            ><span class="chip">46 of 233 steps done</span
+            ><span class="chip">69 of 233 steps done</span
             ><span class="chip">35 of 35 requirements placed</span>
           </div>
           <div class="sun half" aria-hidden="true"></div>
@@ -706,24 +706,24 @@
             </div>
             <div class="rel">
               <b>Release 2</b><small>0.13.0 · 63 steps</small
-              ><a class="card s-prog" href="01c-native-image-data.html"
+              ><a class="card s-done" href="01c-native-image-data.html"
                 ><span class="id">1c</span><b>Built-in image and data tools</b>
                 <div class="bar"><i style="width: 100%"></i></div>
-                <small>10 tasks · 29 steps · in progress</small>
+                <small>10 tasks · 29 steps · done (0.13.0)</small>
                 <div class="dots"></div></a
-              ><a class="card s-todo" href="02a-screenshots.html"
+              ><a class="card s-done" href="02a-screenshots.html"
                 ><span class="id">2a</span><b>Screenshots that fit</b>
                 <div class="bar"><i style="width: 58.62068965517241%"></i></div>
-                <small>4 tasks · 17 steps · not started</small>
+                <small>4 tasks · 17 steps · done (0.13.0)</small>
                 <div class="dots">
                   <span
                     class="dot p-must"
                     title="R-VIS-01 · Screenshots come back as images"
                   ></span></div></a
-              ><a class="card s-todo" href="02b-file-fonts-layout.html"
+              ><a class="card s-done" href="02b-file-fonts-layout.html"
                 ><span class="id">2b</span><b>File key, fonts, layout check</b>
                 <div class="bar"><i style="width: 58.62068965517241%"></i></div>
-                <small>4 tasks · 17 steps · not started</small>
+                <small>4 tasks · 17 steps · done (0.13.0)</small>
                 <div class="dots">
                   <span
                     class="dot p-must"
@@ -1173,8 +1173,8 @@
                     Plugin request types <code>run_script</code>, <code>import_html_layers</code>,
                     <code>render_diagram</code> (what <code>generate_diagram</code> sends) and
                     <code>search_design_system</code>. <code>save_screenshots</code> stays
-                    untracked: it fans out into per-node <code>get_screenshot</code> calls that each
-                    fit.
+                    untracked: it fans out into per-node <code>get_screenshot</code> calls that keep
+                    full resolution and do not send <code>fit</code>.
                   </td>
                 </tr>
                 <tr>
@@ -1215,9 +1215,11 @@
                   <td>
                     All image work (info, resize, crop, tiles, convert) runs on the relay server
                     through 1c's <code>imageRunner</code>: jSquash (PNG, JPEG, WebP, resize; no
-                    AVIF) in a helper child process, one task at a time. Built once in 1c and reused
-                    by 2a's tiles and 4a's downscale. Decided 2026-11-13, replacing the panel
-                    canvas, so it works with Figma closed and a crash drops no file.
+                    AVIF) in short-lived helper child processes, one per step (decode, resize,
+                    encode), one call at a time, up to 40 million pixels (measured 2026-11-13).
+                    Built once in 1c and reused by 2a's tiles and 4a's downscale. Decided
+                    2026-11-13, replacing the panel canvas, so it works with Figma closed and a
+                    crash drops no file.
                   </td>
                 </tr>
                 <tr>
@@ -1240,9 +1242,12 @@
                 <tr>
                   <td>Duplicated files</td>
                   <td>
-                    A newcomer with the same stored file id gets a fresh id written into its
-                    document (a permanent re-key), instead of the spec's per-session suffix, so the
-                    two files never share a key again.
+                    A newcomer with the same file id takes a session key
+                    <code>&lt;key&gt;-w&lt;4 random&gt;</code>, the spec's per-session suffix, and
+                    writes nothing into the document. A permanent re-key is dropped: two windows of
+                    one file share one document, so a written id would move the first window's key
+                    too. A nonce check that gives a true duplicate its own lasting key is later
+                    work.
                   </td>
                 </tr>
                 <tr>
@@ -1349,8 +1354,10 @@
             </li>
             <li>
               <strong>The same stored file id arrives twice</strong> (a duplicated file, or one file
-              open in two windows). Expected: the newcomer is re-keyed and nothing mixes. Pinned in
-              2b Task 1 (<code>connectionDecision rekeys a live duplicate</code>).
+              open in two windows). Expected: the newcomer takes a session key, writes nothing, and
+              nothing mixes. Pinned in 2b Task 1 (<code
+                >connectionDecision rekeys a live duplicate</code
+              >).
             </li>
             <li>
               <strong>The plugin is relaunched mid-job</strong> (every Dev rebuild does this).
@@ -1409,7 +1416,7 @@
                     convert, info) and <code>fields</code> on JSON reads.
                   </td>
                   <td>2</td>
-                  <td>in progress</td>
+                  <td>done (0.13.0)</td>
                 </tr>
                 <tr>
                   <td>2a</td>
@@ -1418,7 +1425,7 @@
                     Screenshots sized to a budget, tall frames as tiles, returned as real images.
                   </td>
                   <td>2</td>
-                  <td>not started</td>
+                  <td>done (0.13.0)</td>
                 </tr>
                 <tr>
                   <td>2b</td>
@@ -1428,7 +1435,7 @@
                     <code>check_layout</code>.
                   </td>
                   <td>2</td>
-                  <td>not started</td>
+                  <td>done (0.13.0)</td>
                 </tr>
                 <tr>
                   <td>3a</td>

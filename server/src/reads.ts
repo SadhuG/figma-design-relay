@@ -5,9 +5,15 @@
  *
  * Every other request type needs a fileKey connected right now, or no fileKey with exactly one
  * file open. `reads.test.ts` fails when the plugin handles a request type that is in neither
- * list, so a new tool must be classified.
+ * list, so a new tool must be classified. Server-only tools (`process_image`) never reach the
+ * bridge and are in neither list.
+ *
+ * Even a read is forgiven only so far: a departed durable `relay-…` or `-w…` key is answered
+ * by that exact key alone (see `relaunchCandidates` in `bridge.ts`).
  */
 export const READ_REQUESTS: ReadonlySet<string> = new Set([
+  // Reads the node's page (loadAsync) and its layers; never changes the current page.
+  "check_layout",
   "get_context_for_code_connect",
   "get_design_context",
   "get_document",
@@ -22,6 +28,8 @@ export const READ_REQUESTS: ReadonlySet<string> = new Set([
   "get_selection",
   "get_styles",
   "get_variable_defs",
+  // The fonts installed for this account; `refresh` re-reads that list, nothing in the file.
+  "list_fonts",
   "search_design_system",
   "trace_prototype_flow",
   "whoami",
@@ -58,6 +66,7 @@ export const CHANGING_REQUESTS: ReadonlySet<string> = new Set([
   "render_diagram",
   "reparent_nodes",
   "run_script",
+  "run_script_fonts",
   "scroll_and_zoom_into_view",
   "set_auto_layout",
   "set_effects",

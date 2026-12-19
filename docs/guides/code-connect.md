@@ -74,8 +74,9 @@ pass, or — when you omit it — the one connected file.
 
 The key has to be a real Figma file key, and Figma only exposes it to private
 plugins through `figma.fileKey`. Otherwise the plugin connects under a
-session key starting `unsaved-`, which `list_files` shows. A session key
-names a relay connection, not a Figma file, so it is ignored for matching. When
+document key starting `relay-` (a second window adds a `-w…` suffix and lasts only that
+session), which `list_files` shows. Either form names a relay connection, not a Figma file,
+so it is ignored for matching. When
 no real key is known, only node ids that are unique across all mappings match.
 
 An id that is mapped in more than one Figma file cannot be resolved without a
@@ -86,8 +87,9 @@ from the file's URL to pick one. The field is present only when non-empty.
 `fileKey` on `get_code_connect_map` is resolved in this order, with or without
 `nodeIds`: a key your workspace's mappings use, a connected file's exact key, a
 key the relay saw disconnect (a real key then means that file's own mappings, a
-session key asks for the URL key), a connected file's name (exactly as displayed
-first), any other string shaped like a session key, a string shaped like a Figma
+session key asks for the URL key), a reserved relay-made key (`relay-…` or
+`…-w…`, never read as a name: it asks for the URL key), a connected file's name
+(exactly as displayed first), any other string shaped like a session key, a string shaped like a Figma
 file key, then the only open file. A recorded disconnect comes before names, so
 another open file displayed under that exact string never takes its place, and a
 session-shaped key is never matched to the
@@ -148,7 +150,7 @@ must end in `.figma.tsx` or `.figma.jsx` (the generated `example` is JSX).
   or an instance swap.
 - The URL is built from the Figma file key and the node the plugin confirms —
   the set, when you pass a variant. The plugin must be open in the file. When
-  `list_files` shows an `unsaved-…` key, the plugin cannot read the real one:
+  `list_files` shows a `relay-…` key, the plugin cannot read the real one:
   pass it as `figmaFileKey`, the part after `/design/` in the file's URL
   (Share → Copy link).
 

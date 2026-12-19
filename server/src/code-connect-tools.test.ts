@@ -44,11 +44,19 @@ function tool(
     {
       listConnectedFiles: () => connected,
       departedKeys: () => departed,
-      sendWithParams: async (type: string, nodeIds?: string[]) => ({
-        type,
-        requestId: "r",
-        ...answer(type, nodeIds),
-      }),
+      sendWithParams: async (
+        type: string,
+        nodeIds?: string[],
+        _params?: unknown,
+        fileKey?: string
+      ) => {
+        const answered = answer(type, nodeIds);
+        // As the bridge labels it: a fileKey that is the answering file's own key was matched
+        // as a key. An answer that lists matchedBy (even as undefined) keeps its own.
+        const byKey =
+          fileKey !== undefined && answered.fileKey === fileKey && !("matchedBy" in answered);
+        return { type, requestId: "r", ...(byKey ? { matchedBy: "key" } : {}), ...answered };
+      },
     } as any,
     0
   );
@@ -140,6 +148,21 @@ describe("get_code_connect_map with a filter that matches no file", () => {
     expect(text(result)).toContain("key from the file's URL");
     expect(text(result)).not.toContain("WebButton");
     expect(text(result)).not.toContain("AppButton");
+  });
+
+  // Round 4: a filter reaching a file known only by its relay key listed every mapping.
+  test("a filter that reaches a relay- or -w-keyed file asks for the URL key too", async () => {
+    for (const fileKey of ["relay-mhx2k3-ab12cd34", "relay-mhx2k3-ab12cd34-w1a2b"]) {
+      for (const filter of [fileKey, "Draft"]) {
+        const result = await tool("get_code_connect_map", [{ fileKey, fileName: "Draft" }])({
+          fileKey: filter,
+        });
+        expect(text(result)).toContain(`"Draft" (fileKey: ${fileKey})`);
+        expect(text(result)).toContain("key from the file's URL");
+        expect(text(result)).not.toContain("WebButton");
+        expect(text(result)).not.toContain("AppButton");
+      }
+    }
   });
 
   test("a known departed session key never lists the only open file's mappings", async () => {
@@ -277,8 +300,8 @@ describe("get_code_connect_suggestions results", () => {
     let calls = 0;
     const result = await tool("get_code_connect_suggestions", [], () =>
       ++calls === 1
-        ? { error: "Component not found", fileKey: KEY_A, fileName: "Web" }
-        : { data: { id: "1:2", name: "Button" }, fileKey: KEY_A, fileName: "Web" }
+        ? { error: "Component not found", fileKey: KEY_A, fileName: "Web", session: "s1" }
+        : { data: { id: "1:2", name: "Button" }, fileKey: KEY_A, fileName: "Web", session: "s1" }
     )({ nodeIds: ["1:1", "1:2"] });
     expect(result.isError).toBeUndefined();
   });
@@ -296,6 +319,7 @@ describe("plugin-backed Code Connect keys come from the file that answered", () 
             : { id: nodeIds?.[0] ?? "1:2", name: "Button" },
       fileKey,
       fileName: "App",
+      session: "s1",
     });
 
   test("get_design_context maps by the key of the file that gave the tree", async () => {
@@ -303,6 +327,22 @@ describe("plugin-backed Code Connect keys come from the file that answered", () 
     const result = await tool("get_design_context", [], component(KEY_B))({ nodeId: "1:2" });
     expect(text(result)).toContain("AppButton");
     expect(text(result)).not.toContain("WebButton");
+  });
+
+  // The tree's own answer names its key even without a session (a 0.12 relay). The mapping
+  // reads only that answer, so it still uses the key; only follow-ups need the session.
+  test("get_design_context maps the tree by its answer's key even without a session", async () => {
+    const sent: string[] = [];
+    const result = await tool("get_design_context", [], (type, nodeIds) => {
+      sent.push(type);
+      const { session: _session, ...noSession } = component(KEY_B)(type, nodeIds);
+      return noSession;
+    })({ nodeId: "1:2" });
+    expect(text(result)).toContain("AppButton");
+    expect(text(result)).not.toContain("WebButton");
+    // The screenshot is still skipped: it would be a follow-up.
+    expect(sent).toEqual(["get_design_context"]);
+    expect(text(result)).toContain("Screenshot and assets skipped");
   });
 
   // Node ids recur across files, so the key decides which mapping is claimed. A key in the
@@ -339,6 +379,7 @@ describe("plugin-backed Code Connect keys come from the file that answered", () 
             : { id: nodeIds?.[0] ?? "5:5", name: "Button" },
       fileKey: "unsaved-1-1",
       fileName: "App",
+      session: "s1",
       matchedBy: "name",
     });
 
@@ -416,6 +457,7 @@ describe("plugin-backed Code Connect keys come from the file that answered", () 
   });
 
   test("add_code_connect_map writes the answering file's key into the URL", async () => {
+    // The connection list names another file; the exact answer is what counts.
     const result = await tool(
       "add_code_connect_map",
       [{ fileKey: KEY_A, fileName: "Web" }],
@@ -425,7 +467,7 @@ describe("plugin-backed Code Connect keys come from the file that answered", () 
       component: "Card",
       importPath: "./Card",
       file: "Card.figma.tsx",
-      fileKey: "App",
+      fileKey: KEY_B,
     });
     expect(result.isError).toBeUndefined();
     const written = await readFile(path.join(workspace, "Card.figma.tsx"), "utf8");
@@ -433,6 +475,7 @@ describe("plugin-backed Code Connect keys come from the file that answered", () 
   });
 
   test("add_code_connect_map on an unsaved file uses the caller's real key", async () => {
+    // The file is named exactly by its session key; the real key comes as figmaFileKey.
     const result = await tool(
       "add_code_connect_map",
       [],
@@ -442,11 +485,152 @@ describe("plugin-backed Code Connect keys come from the file that answered", () 
       component: "Card",
       importPath: "./Card",
       file: "Card.figma.tsx",
-      fileKey: KEY_A,
+      fileKey: "unsaved-1-1",
+      figmaFileKey: KEY_A,
     });
     expect(result.isError).toBeUndefined();
     const written = await readFile(path.join(workspace, "Card.figma.tsx"), "utf8");
     expect(written).toContain(`/design/${KEY_A}/`);
+  });
+
+  test("get_design_context on a relay-keyed file uses the caller's real key", async () => {
+    for (const answered of ["relay-mhx2k3-ab12cd34", "relay-mhx2k3-ab12cd34-w1a2b"]) {
+      const result = await tool(
+        "get_design_context",
+        [],
+        component(answered)
+      )({ nodeId: "1:2", fileKey: KEY_B });
+      expect(text(result)).toContain("AppButton");
+      expect(text(result)).not.toContain("WebButton");
+    }
+  });
+
+  // Round 8: a padded URL key fell back to the node id alone, so the one mapping for 1:2 (in
+  // another Figma file) was attached to this relay-keyed file.
+  test("a padded URL key never claims another file's mapping for a colliding node id", async () => {
+    await writeFile(
+      path.join(workspace, "Button.figma.tsx"),
+      `figma.connect(WebButton, "https://figma.com/design/${KEY_A}/DS?node-id=1-2");\n`
+    );
+    const padded = `  ${KEY_B} `;
+    const context = await tool(
+      "get_design_context",
+      [],
+      component("relay-mhx2k3-ab12cd34")
+    )({ nodeId: "1:2", fileKey: padded });
+    expect(text(context)).not.toContain("WebButton");
+    const suggestions = await tool(
+      "get_code_connect_suggestions",
+      [],
+      component("relay-mhx2k3-ab12cd34")
+    )({ nodeIds: ["1:2"], fileKey: padded });
+    expect(text(suggestions)).not.toContain("WebButton");
+    // The same key unpadded scopes the same way.
+    const bare = await tool(
+      "get_design_context",
+      [],
+      component("relay-mhx2k3-ab12cd34")
+    )({ nodeId: "1:2", fileKey: KEY_B });
+    expect(text(bare)).not.toContain("WebButton");
+  });
+
+  test("add_code_connect_map never writes a relay key into the URL", async () => {
+    const result = await tool(
+      "add_code_connect_map",
+      [],
+      component("relay-mhx2k3-ab12cd34-w1a2b")
+    )({
+      nodeId: "9:9",
+      component: "Card",
+      importPath: "./Card",
+      file: "Card.figma.tsx",
+      fileKey: "relay-mhx2k3-ab12cd34-w1a2b",
+    });
+    expect(result.isError).toBe(true);
+    expect(text(result)).toContain("Pass figmaFileKey");
+  });
+});
+
+// The mapping file is written from one plugin's answer, so that answer must say exactly which
+// file and plugin session gave it. An older leader can omit them, or ignore `exact` and answer
+// from another file; either way nothing is written.
+describe("add_code_connect_map needs the answering file's identity", () => {
+  const write = (fileKey?: string) => ({
+    nodeId: "9:9",
+    component: "Card",
+    importPath: "./Card",
+    file: "Card.figma.tsx",
+    figmaFileKey: KEY_A,
+    ...(fileKey === undefined ? {} : { fileKey }),
+  });
+  const answering =
+    (fields: Partial<BridgeResponse>): Answer =>
+    () => ({ data: { id: "9:9", name: "Card" }, ...fields });
+  const nothingWritten = () =>
+    expect(readFile(path.join(workspace, "Card.figma.tsx"), "utf8")).rejects.toThrow();
+
+  test("a 0.11 answer, with no file named, is refused", async () => {
+    const result = await tool("add_code_connect_map", [], answering({}))(write());
+    expect(result.isError).toBe(true);
+    expect(text(result)).toContain("did not say which file");
+    await nothingWritten();
+  });
+
+  test("a 0.12 answer, with a key but no plugin session, is refused", async () => {
+    const result = await tool(
+      "add_code_connect_map",
+      [],
+      answering({ fileKey: "relay-a-1", fileName: "Kit", matchedBy: "key" })
+    )(write("relay-a-1"));
+    expect(result.isError).toBe(true);
+    expect(text(result)).toContain("plugin session");
+    await nothingWritten();
+  });
+
+  test("an answer from another file than the relay key given is refused", async () => {
+    // An older leader ignored `exact` and used the only open file.
+    const result = await tool(
+      "add_code_connect_map",
+      [],
+      answering({ fileKey: "relay-b-2", fileName: "Kit", session: "s9", matchedBy: "only-file" })
+    )(write("relay-a-1"));
+    expect(result.isError).toBe(true);
+    expect(text(result)).toContain("relay-a-1");
+    expect(text(result)).toContain("relay-b-2");
+    await nothingWritten();
+  });
+
+  test("an answer that does not say how the key found the file is refused", async () => {
+    const result = await tool(
+      "add_code_connect_map",
+      [],
+      answering({ fileKey: "relay-a-1", fileName: "Kit", session: "s1", matchedBy: undefined })
+    )(write("relay-a-1"));
+    expect(result.isError).toBe(true);
+    expect(text(result)).toContain("without saying how it found it");
+    await nothingWritten();
+  });
+
+  test("the exact key and its session, confirmed, are written", async () => {
+    const result = await tool(
+      "add_code_connect_map",
+      [],
+      answering({ fileKey: "relay-a-1", fileName: "Kit", session: "s1", matchedBy: "key" })
+    )(write("relay-a-1"));
+    expect(result.isError).toBeUndefined();
+    const written = await readFile(path.join(workspace, "Card.figma.tsx"), "utf8");
+    expect(written).toContain(`/design/${KEY_A}/`);
+  });
+
+  // The bridge routes a padded key by its trimmed value and answers with that key, so the
+  // confirmation compares against the trimmed key too.
+  test("a padded exact key, confirmed by its trimmed answer, is written", async () => {
+    const result = await tool(
+      "add_code_connect_map",
+      [],
+      answering({ fileKey: "relay-a-1", fileName: "Kit", session: "s1", matchedBy: "key" })
+    )(write(" relay-a-1 "));
+    expect(result.isError).toBeUndefined();
   });
 });
 
@@ -504,6 +688,50 @@ describe("add_code_connect_map through a real relay", () => {
       await expect(readFile(path.join(workspace, "Card.figma.tsx"), "utf8")).rejects.toThrow();
     } finally {
       after.terminate();
+      leader.stop();
+    }
+  });
+
+  // The identity the write needs (key, session, matchedBy) survives the follower hop.
+  test("the exact relay key, through a follower, confirms its file and writes", async () => {
+    const { Leader } = await import("./leader.js");
+    const { Node } = await import("./node.js");
+    const { WebSocket } = await import("ws");
+    const leader = new Leader(0);
+    await leader.start();
+    const port = leader.address()!.port;
+    const plugin = await new Promise<InstanceType<typeof WebSocket>>((resolve, reject) => {
+      const socket = new WebSocket(
+        `ws://127.0.0.1:${port}/ws?fileKey=relay-a-1&fileName=App&session=s1&durable=1`
+      );
+      socket.once("open", () => resolve(socket));
+      socket.once("error", reject);
+    });
+    plugin.on("message", (raw) => {
+      const request = JSON.parse(raw.toString());
+      plugin.send(JSON.stringify({ ...request, data: { id: "9:9", name: "Card" } }));
+    });
+    try {
+      const node = new Node(port); // never became leader, so it proxies over /rpc
+      const tools = new Map<string, (...args: any[]) => Promise<any>>();
+      registerTools(
+        { tool: (name: string, ...args: any[]) => tools.set(name, args.at(-1)) } as any,
+        node,
+        port
+      );
+      const result = await tools.get("add_code_connect_map")!({
+        nodeId: "9:9",
+        component: "Card",
+        importPath: "./Card",
+        file: "Card.figma.tsx",
+        figmaFileKey: KEY_A,
+        fileKey: "relay-a-1",
+      });
+      expect(result.isError).toBeUndefined();
+      const written = await readFile(path.join(workspace, "Card.figma.tsx"), "utf8");
+      expect(written).toContain(`/design/${KEY_A}/`);
+    } finally {
+      plugin.terminate();
       leader.stop();
     }
   });
