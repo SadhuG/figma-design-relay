@@ -6,6 +6,7 @@ import {
   bareAwaitScript,
   cleanupScript,
   cleanupVerdict,
+  otherRunsScript,
   dropVerdict,
   formatLine,
   reconnectVerdict,
@@ -301,6 +302,18 @@ describe("script sources", () => {
     expect(names).toEqual([`${PREFIX}a`, `${PREFIX}b`]);
   });
 
+  // Another run (a second client, or one that died) may have layers here too: they are its.
+  test("cleanup leaves another run's layers, and lists them apart", async () => {
+    expect(PREFIX).toMatch(/^JOBS-LIVE-[a-z0-9]{6,}-$/);
+    const removed: string[] = [];
+    const layer = (name: string) => ({ name, remove: () => removed.push(name) });
+    const other = "JOBS-LIVE-otherrun-a";
+    const figma = { currentPage: { children: [layer(other), layer(`${PREFIX}a`), layer("Hero")] } };
+    expect(await compiles(otherRunsScript())(figma, undefined)).toEqual([other]);
+    await compiles(cleanupScript())(figma, undefined);
+    expect(removed).toEqual([`${PREFIX}a`]);
+  });
+
   // Slides moves a script's new layers off the page into a slide.
   test("in Slides, listing and cleanup reach the layers inside each slide", async () => {
     const removed: string[] = [];
@@ -497,6 +510,22 @@ describe("dropVerdict", () => {
     );
     expect(v.ok).toBe(false);
     expect(v.reason).toContain("no progress was heard after the reconnect");
+  });
+
+  test("progress between the reconnect and the poll that saw it counts", () => {
+    // Connected again at 700 by the relay's clock, progress at 800, the harness's poll at 900.
+    const v = dropVerdict(
+      "k1",
+      [
+        state(50, "running", 40),
+        poll(100, ["k1"], 1),
+        poll(900, ["k1"], 700),
+        state(950, "running", 800),
+        state(2000, "done", 800),
+      ],
+      1500
+    );
+    expect(v.ok).toBe(true);
   });
 
   test("a job still going at the cutoff is a timeout, not an end", () => {

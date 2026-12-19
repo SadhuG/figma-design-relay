@@ -474,6 +474,9 @@ export default function App() {
    * detach the old socket's onclose first.
    */
   const forgetRequests = () => {
+    // Its quick edits still in the plugin's queue must never run: their callers were told the
+    // plugin disconnected, and may have sent them again.
+    parent.postMessage({ pluginMessage: { type: "relay-socket-gone" } }, "*");
     activity.current.clear();
     notices.current.clear();
     progress.current.clear();

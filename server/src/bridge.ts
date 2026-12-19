@@ -370,6 +370,10 @@ export const LOCAL_TOOLS: ReadonlySet<string> = new Set(["list_files", "get_job"
 const MAY_STILL_RUN =
   "Figma may still be running it: make sure it has ended (closing or relaunching the plugin in its window ends it, and any other job there), then inspect the file before re-running.";
 
+/** Said of a quick edit whose connection dropped before its answer. */
+const EDIT_MAY_FINISH =
+  "The edit may already be under way in Figma and may still finish: check the file before retrying it.";
+
 /** What replaces MAY_STILL_RUN once the plugin has answered after all. */
 const HAS_ENDED = "The script has since ended: inspect the file before re-running.";
 
@@ -1242,8 +1246,10 @@ export class Bridge {
         clearTimeout(p.timeout);
         clearTimeout(p.ceiling);
         this.pending.delete(id);
-        // The outcome is unknown, so a tracked job reads `lost`, never `failed`.
-        p.reject(new Error(reason), "lost");
+        // The outcome is unknown, so a tracked job reads `lost`, never `failed`. A quick edit has
+        // no job to ask about: its caller hears that it may still be finished.
+        const edit = !p.rescheduleCeiling && p.type !== "cancel_job" && !isReadRequest(p.type);
+        p.reject(new Error(edit ? `${reason}. ${EDIT_MAY_FINISH}` : reason), "lost");
         // Its entry stays findable: the file's next socket may still deliver the answer.
         if (p.rescheduleCeiling) this.keepLost(id, p);
       }
@@ -2011,6 +2017,7 @@ export class Bridge {
     const route = this.pending.get(jobId) ?? this.lostPending.get(jobId)?.pending;
     const session = route?.session;
     this.cancelsSent.add(jobId);
+    let sent = false;
     let reply: BridgeResponse;
     try {
       reply = await this.sendWithParams(
@@ -2022,7 +2029,12 @@ export class Bridge {
         undefined,
         { kind: "local" },
         // Only the job's own file and run: no forgiving lookup, no other plugin session.
-        { exact: true, timeoutMs: CANCEL_TIMEOUT_MS, ...(session === undefined ? {} : { session }) }
+        {
+          exact: true,
+          timeoutMs: CANCEL_TIMEOUT_MS,
+          ...(session === undefined ? {} : { session }),
+        },
+        () => (sent = true)
       );
     } catch (err) {
       const now = this.jobs.get(jobId);
@@ -2033,8 +2045,20 @@ export class Bridge {
         const why = now.reason ?? `Job ${jobId} already ${now.state}.`;
         return answer(now.state, now.state === "lost" ? `${why} ${lostNext(now)}` : why);
       }
+      const busy = (err as Error).message.startsWith(CANCEL_BUSY_MESSAGE);
+      if (!sent) {
+        this.cancelsSent.delete(jobId);
+        const why = busy
+          ? "the connection to Figma did not take it within 10 seconds."
+          : (err as Error).message;
+        return {
+          type,
+          requestId,
+          error: `The cancel for job ${jobId} could not be sent: ${why} The job is unchanged; call get_job to check on it.`,
+        };
+      }
       // The plugin reads the cancel once the script yields: it is queued, not lost.
-      if ((err as Error).message.startsWith(CANCEL_BUSY_MESSAGE)) {
+      if (busy) {
         this.jobs.requestCancel(jobId);
         const state = visible(this.jobs.get(jobId));
         return answer(
@@ -2043,12 +2067,13 @@ export class Bridge {
           state === "running" || state === "queued" ? { cancelRequested: true } : {}
         );
       }
-      this.cancelsSent.delete(jobId);
-      return {
-        type,
-        requestId,
-        error: `Could not reach the file to cancel job ${jobId}: ${(err as Error).message} The job is unchanged; call get_job to check on it.`,
-      };
+      // It left, and the job is still followed (its run reconnected, or the wait was cut short),
+      // but the plugin's answer was lost: the cancel stays on record, in case it got there.
+      const state = visible(now);
+      return answer(
+        state,
+        `The cancel was sent, but the connection dropped before the plugin confirmed it, so whether it arrived is not known. The job reads ${state}: call get_job to see whether it stops, and cancel again if it does not.`
+      );
     }
     if (reply.error !== undefined) {
       this.cancelsSent.delete(jobId);
@@ -2342,21 +2367,20 @@ ${notice}`);
         // A caller still waiting gets this answer itself: it counts as read from the start.
         const delivered = !answered;
         if (tracked) {
-          // A cancel was confirmed (or sent and still unconfirmed): the plugin's own cancel
-          // answer ends the job as cancelled, in the relay's words; any other answer means the
-          // script got there first. Only the plugin's code counts, never the words: a script
-          // can throw either message after changing the file.
+          // The plugin's own cancel answer ends the job as cancelled, in the relay's words, even
+          // when the relay no longer knows of a cancel (its confirmation was lost in a reconnect).
+          // Any other answer, with a cancel confirmed or sent, means the script got there first.
+          // Only the plugin's code counts, never the words: a script can throw either message
+          // after changing the file.
           const sent = this.cancelsSent.delete(requestId);
           const cancelling = sent || this.jobs.get(requestId)?.cancelRequested === true;
           if (
-            cancelling &&
             resp.error !== undefined &&
             resp.code === NOT_STARTED_CODE &&
             CANCELLED_BEFORE_START.test(resp.error)
           ) {
             this.jobs.settle(requestId, resp, { cancelled: resp.error, delivered });
           } else if (
-            cancelling &&
             resp.error !== undefined &&
             resp.code === CANCELLED_CODE &&
             CANCELLED_BY_REQUEST.test(resp.error)
@@ -2791,7 +2815,7 @@ function capReason(
 }
 
 /** A job last seen queued reported work after its cap: it started, but when is unknown. */
-const STARTED_UNSEEN_CAP_REASON = `reached the 60-minute limit, counted from when the call was sent, while the plugin was disconnected; it had started by then (when is unknown), so it was asked to stop. ${MAY_STILL_RUN}`;
+const STARTED_UNSEEN_CAP_REASON = `reached the 60-minute limit, counted from when the call was sent, while the plugin was disconnected; it had started by then (when is unknown). ${MAY_STILL_RUN}`;
 
 /**
  * Whether an answer is the plugin's refusal to start the call: its own word that nothing ran,

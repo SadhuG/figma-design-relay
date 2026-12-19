@@ -2033,7 +2033,8 @@ const handleRequest = async (
                   {
                     getNodeByIdAsync: (id) => figma.getNodeByIdAsync(id),
                     supportsChildren: (node: BaseNode) => supportsChildren(node),
-                    visitPage: (page) => activeTracker?.visit(page as PageNode),
+                    visitPage: (page) =>
+                      activeTracker?.visit(page as PageNode, { untouched: true }),
                   },
                   tally
                 )
@@ -3094,6 +3095,13 @@ figma.ui.onmessage = async (message) => {
     return;
   }
 
+  if (message.type === "relay-socket-gone") {
+    // Every call the panel passed on before this came on that socket. The relay has already told
+    // their callers "Plugin disconnected", so an edit still in line would double a retry.
+    editQueue.dropOrphans();
+    return;
+  }
+
   if (message.type === "request-ui-state") {
     postUiCollapseState();
     postUiThemeOverride();
@@ -3139,6 +3147,8 @@ figma.ui.onmessage = async (message) => {
         : deadlineAt;
     // Checked again after the queue, once the call is prepared (snapshot, fonts).
     startDeadlines.set(request.requestId, startDeadline(callDeadline));
+    // Only a relay with jobs takes a call back on the panel's next socket.
+    const outlivesSocket = token !== undefined && request.startBy !== undefined;
     let response: PluginResponse;
     try {
       response = await editQueue.run(
@@ -3154,7 +3164,9 @@ figma.ui.onmessage = async (message) => {
               if (!releasedJobs.isReleased(request.requestId)) figma.commitUndo();
             })
           ),
-        token ? { tracked: true, deadlineAt: callDeadline } : { deadlineAt: callDeadline }
+        token
+          ? { tracked: true, deadlineAt: callDeadline, outlivesSocket }
+          : { deadlineAt: callDeadline }
       );
     } catch (err) {
       // A task removed from the queue, or an error handleRequest did not answer itself.

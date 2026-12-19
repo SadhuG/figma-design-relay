@@ -97,7 +97,9 @@ export class Follower {
       throw new Error(
         requestType === "get_job"
           ? `The leader relay session is older than this one and can't look up a job by requestKey: it keeps no jobs. Restart the older relay session (or its MCP client) so both run the same relay version, then retry.`
-          : `The leader relay session is older than this one and would drop ${jobOnly}, so a retry could run this ${requestType} call twice. Nothing was sent to Figma. ${restart}, then retry; or send the call without ${jobOnly}.`
+          : requestType === "search_design_system"
+            ? `The leader relay session is older than this one and would drop ${jobOnly}. Nothing was sent to Figma. ${restart}, then retry; or send the search without ${jobOnly} (it changes nothing).`
+            : `The leader relay session is older than this one and would drop ${jobOnly}, so a retry could run this ${requestType} call twice. This attempt was not sent to Figma. ${restart}. If an earlier attempt may have reached Figma (it timed out, or its answer was lost), the new leader does not know it: make sure that run has ended (closing or relaunching the plugin in its window ends it, and any other job there) and inspect the file before retrying.`
       );
     }
 

@@ -287,6 +287,30 @@ describe("layers moved between pages", () => {
     expect(none.mayIncludeMoved).toBeUndefined();
   });
 
+  // Both pages end up compared, but p2's first snapshot already lacks the layer that left it.
+  test("a page first reached after the work began may be where a layer came from", async () => {
+    const visitLate = async (pageIds: string[], untouched: boolean) => {
+      const doc = makeFile({ p1: ["a"], p2: ["existing"] });
+      const tracker = new ChangeTracker({ snapshot: doc.snapshot, pageIds: () => pageIds });
+      await tracker.begin(doc.page("p1"));
+      await tracker.ready();
+      if (!untouched) moveIn(doc.live);
+      await tracker.visit(doc.page("p2"), { untouched });
+      if (untouched) moveIn(doc.live);
+      doc.live.get("p1")!.add("new");
+      return tracker.finish();
+    };
+    const late = await visitLate(["p1", "p2"], false);
+    expect(late.created).toEqual(["existing", "new"]);
+    expect(late.mayIncludeMoved).toBe(true);
+    // Reached before any edit (an import's parent page), its snapshot is as good as the first.
+    const early = await visitLate(["p1", "p2"], true);
+    expect(early.created).toEqual(["new"]);
+    expect(early.mayIncludeMoved).toBeUndefined();
+    // A page the job made itself held nothing before it.
+    expect((await visitLate(["p1"], false)).mayIncludeMoved).toBeUndefined();
+  });
+
   test("a page deleted during the job still counts as not compared", async () => {
     const pages = ["p1", "p2"];
     const record = await run(pages, (live) => {

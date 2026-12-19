@@ -21,7 +21,7 @@
 // refuses to start without one. Two sessions are used for the "two agents" scenarios; the second
 // always joins the first as a follower.
 //
-// CLEANUP. Every layer a scenario makes is named JOBS-LIVE-*; each scenario removes them in a
+// CLEANUP. Every layer a scenario makes is named JOBS-LIVE-<run id>-*; each scenario removes them in a
 // `finally`, after cancelling any job it left running, and the run sweeps once more at the end.
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
@@ -49,6 +49,7 @@ import {
   isFinished,
   isUnfinished,
   listNamesScript,
+  otherRunsScript,
   manualChecklist,
   ratePerSecond,
   median,
@@ -1325,6 +1326,15 @@ async function main() {
     // that happens to be open must never be written to in its place.
     opts.file ??= files[0].fileKey;
     mainSession.file = opts.file;
+
+    // Another run's layers (a second client's, or one that died) are not this run's to delete,
+    // and no scenario counts them: say they are there.
+    const others = await c.runWait(c.main, otherRunsScript());
+    if (!others.isError && others.json?.value?.length > 0) {
+      console.log(
+        `# ${others.json.value.length} layers from another run are in this file and were left alone; delete them by hand if no other run is going: ${others.json.value.slice(0, 10).join(", ")}`
+      );
+    }
 
     // A dirty (or unreadable) fixture would taint every scenario: fail the run and stop here.
     const initial = cleanupVerdict(await c.sweep());

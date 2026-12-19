@@ -528,7 +528,15 @@ test("a keyed call is refused before it reaches a leader that predates jobs", as
     expect(err.message).toContain("requestKey");
     expect(err.message).toContain("older");
     expect(err.message).toContain("Restart");
-    expect(err.message).toContain("Nothing was sent to Figma");
+    expect(err.message).toContain("This attempt was not sent to Figma");
+    // An earlier attempt may still be editing: no way round the key, and its end comes first.
+    expect(err.message).not.toContain("without requestKey");
+    expect(err.message).toMatch(/make sure that run has ended .* inspect the file before retrying/);
+    // A search changes nothing, so it may go without its key.
+    const search = (await node
+      .sendWithParams("search_design_system", undefined, { query: "x", requestKey: "k" }, "f")
+      .catch((e: Error) => e)) as Error;
+    expect(search.message).toContain("send the search without requestKey");
     expect(rpcCalls).toHaveLength(0);
     // A keyed get_job is a lookup the old leader lacks: it must say so, never fall back to a list.
     const lookup = (await node

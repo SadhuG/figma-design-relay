@@ -142,11 +142,13 @@ variable too and pass the same value to `--wait-ms`, or leave both at 170 s and 
 must attach to it (it waits up to 90 s for a file). With `--follower` a leader must already hold the
 port. The "two agents" scenarios use a second client, always a follower of the first.
 
-**Cleanup.** Every layer is named `JOBS-LIVE-*`; each scenario cancels what it left running and
-removes those layers afterwards, and the run sweeps at the start and the end. A leftover layer is a
+**Cleanup.** Every layer is named `JOBS-LIVE-<run id>-*`; each scenario cancels what it left running and
+removes this run's layers afterwards, and the run sweeps at the start and the end. A leftover layer is a
 FAIL (`<name>/cleanup`). If the opening sweep can't clean (or read) the page, the run prints
 `FAIL initial-cleanup`, runs no scenario and exits 1: results on a dirty page can't be trusted.
-Layers made by hand during a manual step are yours to delete. Cleanup looks at the current page only.
+Another run's `JOBS-LIVE-*` layers are listed
+at the start and never removed: delete them by hand once no other run is going. Layers made by hand
+during a manual step are yours to delete. Cleanup looks at the current page only.
 After `hung-release`, reload the plugin: its hung script never ends and would hold the queue.
 
 Automated scenarios: `timeout-running`, `request-key-once`, `request-key-second-session`,

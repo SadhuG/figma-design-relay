@@ -2,8 +2,11 @@
 // checklist and the script sources the suite sends to Figma. Nothing here touches Figma, the
 // network or the filesystem, so `bun test` covers it (jobs-live-lib.test.ts).
 
-/** Every layer the suite makes is named with this prefix, so cleanup can find it. */
-export const PREFIX = "JOBS-LIVE-";
+/** What every run's layers start with. Another run's layers are never this run's to delete. */
+export const SUITE_PREFIX = "JOBS-LIVE-";
+
+/** Every layer this run makes is named with this prefix (its own id in it), so cleanup finds it. */
+export const PREFIX = `${SUITE_PREFIX}${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}-`;
 
 export const USAGE = `usage: bun server/.smoke/jobs-live.mjs --port <p> [options]
 
@@ -294,20 +297,28 @@ export function reconnectVerdict(key, polls) {
  * `lost` is recoverable (the job re-attaches), so the job must end `done`; one still running or
  * `lost` when the log stops timed out. A state event carries `progressAt`, when the relay last
  * heard the script report: one after the file was seen back proves the re-attached job is heard
- * (the last report before the drop can first show up after it, so its time decides).
+ * (the last report before the drop can first show up after it, so its time decides). A poll
+ * that shows the new connection gives the relay's own time for it, earlier than the poll's.
  */
 export function dropVerdict(key, events, finishedAt) {
   const dropped = dropWatcher(key);
   const states = [];
   let sawDrop = false;
   let backAt;
-  let heardAfter = false;
+  let connectedAt;
+  let lastProgressAt = -Infinity;
   for (const event of events) {
     if (event.kind === "poll") {
       // Always fed through, so a connection time is compared with the one before it.
       const isDrop = dropped(event);
       if (isDrop && finishedAt !== undefined && event.at < finishedAt) sawDrop = true;
-      if (sawDrop && Array.isArray(event.keys) && event.keys.includes(key)) backAt ??= event.at;
+      if (Array.isArray(event.keys) && event.keys.includes(key)) {
+        if (sawDrop) {
+          const fresh = event.connectedAt !== undefined && event.connectedAt !== connectedAt;
+          backAt = Math.min(backAt ?? Infinity, fresh ? event.connectedAt : event.at);
+        }
+        connectedAt = event.connectedAt ?? connectedAt;
+      }
       continue;
     }
     if (states.at(-1) !== event.state) states.push(event.state);
@@ -315,7 +326,7 @@ export function dropVerdict(key, events, finishedAt) {
       sawDrop = true;
       backAt = undefined;
     } else if (states.at(-2) === "lost") backAt ??= event.at;
-    if (backAt !== undefined && event.progressAt > backAt) heardAfter = true;
+    if (event.progressAt > lastProgressAt) lastProgressAt = event.progressAt;
     if (isFinished(event.state) && event.state !== "lost") break;
   }
   const seen = `states seen: ${states.join(" → ")}`;
@@ -332,7 +343,7 @@ export function dropVerdict(key, events, finishedAt) {
       reason: `no drop was observed before the job finished: the file stayed connected and the job never read lost (${seen})`,
     };
   }
-  if (!heardAfter) {
+  if (backAt === undefined || lastProgressAt <= backAt) {
     return { ok: false, reason: `no progress was heard after the reconnect (${seen})` };
   }
   return { ok: true, states };
@@ -422,7 +433,14 @@ export function listNamesScript(prefix = PREFIX) {
   .map((n) => n.name);`;
 }
 
-/** Removes every top layer (see TOP_LAYERS) of the current page whose name starts with the suite prefix. */
+/** Lists the names of the top layers another run made: reported, never removed. */
+export function otherRunsScript() {
+  return `${TOP_LAYERS}return tops
+  .filter((n) => n.name.startsWith(${JSON.stringify(SUITE_PREFIX)}) && !n.name.startsWith(${JSON.stringify(PREFIX)}))
+  .map((n) => n.name);`;
+}
+
+/** Removes every top layer (see TOP_LAYERS) of the current page that this run made. */
 export function cleanupScript() {
   return `${TOP_LAYERS}let removed = 0;
 for (const n of tops) {
@@ -624,7 +642,7 @@ export function redeclareScript(form) {
 
 /**
  * Times `n` createFrame calls and `m` figma.mixed reads inside one script. The frames live in one
- * parent named JOBS-LIVE-overhead, which is removed at the end (and by cleanup if the script dies).
+ * parent named with this run's prefix and `overhead`, which is removed at the end (and by cleanup if the script dies).
  */
 export function overheadScript(frames, reads) {
   return `const parent = figma.createFrame();

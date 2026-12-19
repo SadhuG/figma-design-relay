@@ -45,6 +45,10 @@ export const ARRIVED_LATE_MESSAGE =
 export const PREPARED_TOO_LATE_MESSAGE =
   "Not run: the relay's deadline passed while Figma prepared the call (its snapshot or fonts), so its work never started. Nothing was changed. Check the file, then retry.";
 
+/** What a call dropped from the queue with its relay socket rejects with (nobody hears it). */
+export const ORPHANED_MESSAGE =
+  "Not run: the relay connection that sent it closed while it waited. Nothing was changed.";
+
 /** The time from which a call with this deadline may no longer start its work. */
 export const startDeadline = (deadlineAt: number): number => deadlineAt - QUEUE_GIVE_UP_MARGIN_MS;
 
@@ -113,6 +117,8 @@ export interface RunOptions {
   deadlineAt?: number;
   /** The call is a tracked job: tasks behind it name it as one. */
   tracked?: boolean;
+  /** The relay takes the call back if its socket drops, so it keeps its place in line. */
+  outlivesSocket?: boolean;
 }
 
 interface Running extends Blocker {
@@ -132,6 +138,7 @@ interface Waiting {
   giveUp?: unknown;
   /** When that timer is due: a call still waiting then never starts, even if the timer is late. */
   giveUpAt?: number;
+  outlivesSocket: boolean;
 }
 
 /**
@@ -212,7 +219,14 @@ export class EditQueue {
         start();
         return;
       }
-      const waiting: Waiting = { requestId, type, start, reject, joinedAt };
+      const waiting: Waiting = {
+        requestId,
+        type,
+        start,
+        reject,
+        joinedAt,
+        outlivesSocket: options.outlivesSocket === true,
+      };
       if (giveUpAt !== undefined) {
         waiting.giveUpAt = giveUpAt;
         waiting.giveUp = this.timers.set(() => this.giveUp(waiting), giveUpAt - joinedAt);
@@ -228,6 +242,16 @@ export class EditQueue {
     if (index < 0) return false;
     this.drop(index, new NotStartedError(CANCELLED_BEFORE_START));
     return true;
+  }
+
+  /**
+   * The relay socket went away: every waiting call it brought, except those the relay takes back,
+   * has already failed for its caller and must never start. The running one is left alone.
+   */
+  dropOrphans(): void {
+    for (let i = this.waiting.length - 1; i >= 0; i--) {
+      if (!this.waiting[i].outlivesSocket) this.drop(i, new NotStartedError(ORPHANED_MESSAGE));
+    }
   }
 
   /**

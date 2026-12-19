@@ -27,8 +27,9 @@ export interface ChangeRecord {
   unreliable?: true;
   overlapped?: true;
   /**
-   * Ids are listed while some page of the file was not compared. A moved layer keeps its id, so
-   * `created` may hold an existing layer moved in from such a page, and `removed` one moved away.
+   * Ids are listed while some page of the file was not compared, or only from part-way through
+   * the job. A moved layer keeps its id, so `created` may hold an existing layer moved in from
+   * such a page, and `removed` one moved away.
    */
   mayIncludeMoved?: true;
   /** Absent when nothing was created, removed or skipped and the snapshots were quick. */
@@ -59,7 +60,7 @@ const OVERLAP_ERROR_NOTE =
 
 /** Why an id in a record is not proof a layer was made or deleted (see `mayIncludeMoved`). */
 const MOVED_NOTE =
-  "Not every page was compared, so a created id may be an existing layer moved in from another " +
+  "Not every page was compared from the start, so a created id may be an existing layer moved in from another " +
   "page, and a removed id one moved away: check a layer (get_node) before deleting or remaking it.";
 
 export interface SkippedPage {
@@ -73,7 +74,7 @@ export interface DiffOptions {
   elapsedMs?: number;
   /** Extra sentences for the note (a page-following failure, say). */
   notes?: string[];
-  /** Some page of the file was not compared: a listed id may be a moved layer. */
+  /** Some page was not compared from the start: a listed id may be a moved layer. */
   uncompared?: boolean;
 }
 
@@ -211,6 +212,12 @@ export class ChangeTracker {
   private readonly notes: string[] = [];
   /** Every page the file had when the job began or ended; undefined once they can't be read. */
   private allPages: Set<string> | undefined = new Set();
+  /** The pages it had when the job began. */
+  private readonly firstPages = new Set<string>();
+  /** The work began: a page first snapshotted from here on may already have lost a layer. */
+  private working = false;
+  /** Some page the file began with was first snapshotted after the work began. */
+  private lateBaseline = false;
   private overlapped = false;
   private elapsed = 0;
   private readonly now: () => number;
@@ -222,6 +229,7 @@ export class ChangeTracker {
   /** Snapshots the start page; call before the job runs. */
   begin(page: SnapshotPage): Promise<void> {
     this.notePages();
+    for (const id of this.allPages ?? []) this.firstPages.add(id);
     return this.add(page);
   }
 
@@ -246,8 +254,16 @@ export class ChangeTracker {
     this.notes.push(overlapNote(released));
   }
 
-  /** A page the job switched to: snapshotted the first time it is reached. */
-  visit(page: SnapshotPage): Promise<void> {
+  /**
+   * A page the job switched to: snapshotted the first time it is reached. `untouched`: the
+   * caller has edited nothing yet (an import finding its parent's page), so that snapshot shows
+   * the page as the job found it.
+   */
+  visit(page: SnapshotPage, { untouched = false } = {}): Promise<void> {
+    const first = !this.baselines.has(page.id);
+    if (first && this.working && !untouched && this.firstPages.has(page.id)) {
+      this.lateBaseline = true;
+    }
     const visit = this.add(page);
     this.visiting.add(visit);
     void visit.finally(() => this.visiting.delete(visit));
@@ -290,10 +306,11 @@ export class ChangeTracker {
   /**
    * Resolves once every page reached so far has its first snapshot, including pages reached
    * while waiting: the job must not start before a page made current meanwhile has its
-   * baseline, or what it adds there reads as already present.
+   * baseline, or what it adds there reads as already present. The work begins after this.
    */
   async ready(): Promise<void> {
     while (this.visiting.size > 0) await Promise.all(this.visiting);
+    this.working = true;
   }
 
   /** Snapshots every touched page again and diffs against the first snapshots. */
@@ -313,7 +330,8 @@ export class ChangeTracker {
     }
     this.notePages();
     const record = diffSnapshots(this.before, after, {
-      uncompared: !this.allPages || [...this.allPages].some((id) => !after.has(id)),
+      uncompared:
+        this.lateBaseline || !this.allPages || [...this.allPages].some((id) => !after.has(id)),
       skipped: this.skipped,
       elapsedMs: this.elapsed,
       notes: this.notes,

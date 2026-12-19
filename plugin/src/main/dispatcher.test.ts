@@ -383,6 +383,43 @@ test("an untracked edit that reaches the plugin past the relay's deadline never 
   expect(node.visible).toBe(true);
 });
 
+// Its caller has a "Plugin disconnected" error already: run later, it would double a retry.
+test("a quick edit still queued when its relay socket goes away never runs", async () => {
+  const gone = box("4:20");
+  const kept = box("4:21");
+  messages.length = 0;
+  const send = (payload: Record<string, unknown>) =>
+    api.ui.onmessage({ type: "server-request", payload });
+  const edit = (requestId: string, nodeId: string) =>
+    send({
+      type: "set_node_properties",
+      requestId,
+      nodeIds: [nodeId],
+      params: { visible: false },
+      deadlineAt: Date.now() + 180_000,
+    });
+  const code = "await new Promise((r) => setTimeout(r, 50)); return 1;";
+  const script = send({ type: "run_script", requestId: "q-script", params: { code } });
+  const quick = edit("q-edit", "4:20");
+  // A job of a relay with jobs is re-attached on the next socket: it keeps its place.
+  const job = send({
+    type: "run_script",
+    requestId: "q-job",
+    params: { code: "return 2;" },
+    startBy: Date.now() + 3_600_000,
+  });
+  await api.ui.onmessage({ type: "relay-socket-gone" });
+  // What the next socket brings runs as usual.
+  const next = edit("q-next", "4:21");
+  await Promise.all([script, quick, job, next]);
+  const answer = (id: string) => messages.find((m) => m.requestId === id && m.type !== "queued");
+  expect(gone.visible).toBe(true);
+  expect(answer("q-edit").code).toBe("not-started");
+  expect(answer("q-edit").error).toContain("Nothing was changed");
+  expect(answer("q-job").error).toBeUndefined();
+  expect(kept.visible).toBe(false);
+});
+
 // Only the plugin's own refusal carries the code: a script whose body throws the same words ran,
 // and may have changed the file.
 test('a script that throws "Not run:" itself is a tool error, not a pre-start refusal', async () => {

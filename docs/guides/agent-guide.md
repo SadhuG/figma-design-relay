@@ -279,8 +279,8 @@ A call that can outlive one MCP call (`run_script`, `import_html_layers`, `gener
   same `requestKey` and a `fileKey` answers from the stored result even if that file has
   disconnected; re-sent across several files, a file that disconnected since has its result in
   `get_job` with the `requestKey` and that `fileKey`.
-- **Ceilings.** A job that never reports progress fails at 15 minutes and the relay sends a
-  cancel. Progress extends that, up to 60 minutes. A job ended this way may still be editing the
+- **Ceilings.** A job that never reports progress fails at 15 minutes and the relay tries to
+  cancel it. Progress extends that, up to 60 minutes. A job ended this way may still be editing the
   file: make sure it has ended (closing or relaunching the plugin in its window ends it, and any
   other job there), then inspect the file before running it again. `stalled` means no progress for 2 minutes.
   The 60 minutes count from when the call was sent, queue time included: a job still queued
@@ -340,7 +340,9 @@ A call that can outlive one MCP call (`run_script`, `import_html_layers`, `gener
   minutes). The 5 minutes limit only what the relay takes back: the script itself can run on
   after them. Before re-running a lost job, make sure it has ended (close or relaunch the plugin in
   its window), then inspect the file (`get_node`, `get_screenshot`). A
-  "Plugin disconnected" error ends with the job id: call `get_job`.
+  "Plugin disconnected" error ends with the job id: call `get_job`. For a quick edit
+  (`create_frame`, say) there is no job: one still waiting in line is dropped, but one already under
+  way may still finish, so check the file before retrying it.
 - **Old results are dropped, not their jobs.** The relay keeps the last 100 finished results per
   file, plus up to 20 that no caller has read yet. An older job keeps its record, with
   `resultDropped: true` and no result, so `get_job` and a retry with its `requestKey` still find
@@ -359,7 +361,7 @@ A call that can outlive one MCP call (`run_script`, `import_html_layers`, `gener
   error ends with a `Changes:` line only when something was created or removed (never for an
   unreliable record or a disconnect error); the full list is in `get_job`.
 - **Moved layers.** A layer keeps its id when it moves, and only the pages above are compared.
-  When the file has other pages, the record says `mayIncludeMoved: true` (and an error's `Changes:`
+  When the file has other pages, or the script reached one only after it began, the record says `mayIncludeMoved: true` (and an error's `Changes:`
   line says it too): a created id may be an existing layer the script moved in from another page,
   and a removed one may have moved away. Check it with `get_node` before deleting or remaking it.
 - **If a script did run twice,** find duplicates from the ids you returned or `changes.created`

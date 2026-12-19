@@ -65,7 +65,7 @@ other symbol → `"mixed"`; circular references → `"[circular]"`; functions �
   kept, and the script does not run again.
 - **A failed or cancelled script keeps the edits it made.** Inspect the file, then remove or
   finish that work before running it again with a new `requestKey`.
-- **Ceilings.** Without progress a job fails at 15 minutes (a cancel is sent); progress extends
+- **Ceilings.** Without progress a job fails at 15 minutes (the relay tries to cancel it); progress extends
   it, up to 60 minutes. A job ended this way may still be editing: make sure it has ended (closing
   or relaunching the plugin in its window ends it, and any other job there), then inspect the file
   before running it again. `stalled` means no progress for
@@ -100,7 +100,7 @@ other symbol → `"mixed"`; circular references → `"[circular]"`; functions �
   compared, by the script, by hand or by "show nodes"; other people's edits may appear as created
   or removed layers, and property changes are never listed. An error ends with a `Changes:` line
   only when something was created or removed; the full list is in `get_job`. With
-  `mayIncludeMoved: true` some page was not compared: a created id may be an existing layer moved
+  `mayIncludeMoved: true` some page was not compared from the start: a created id may be an existing layer moved
   in from it, and a removed one moved away, so check with `get_node` before deleting.
 
 ## Gotchas

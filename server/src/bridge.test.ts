@@ -4120,6 +4120,59 @@ describe("get_job", () => {
       });
     });
 
+    // The write never finishes: nothing says the cancel left, so it isn't called queued.
+    test("a cancel whose write never completes is not called queued", async () => {
+      await withManualTimers(
+        async (fire) => {
+          const { frames } = await plugin();
+          const { id } = await startScript(frames, fire);
+          const ws = (leader.getBridge() as any).connections.get("target").ws;
+          const send = ws.send;
+          ws.send = () => {};
+          const asked = leader.getBridge().handleLocal("cancel_job", { jobId: id });
+          await new Promise((r) => setTimeout(r, 30));
+          fire(CANCEL_TIMEOUT_MS);
+          const resp = await asked;
+          ws.send = send;
+          expect(resp.error).toContain("could not be sent");
+          expect(leader.getBridge().jobs.get(id)!.cancelRequested).toBeUndefined();
+        },
+        [CANCEL_TIMEOUT_MS]
+      );
+    });
+
+    // The job moved to the run's new socket; the cancel's own answer was lost with the old one.
+    test("a cancel delivered just before a reconnect still ends the job cancelled", async () => {
+      await withManualTimers(async (fire) => {
+        const bridge = leader.getBridge();
+        const old = await connectWith("fileKey=target&session=s1&durable=1");
+        const frames: BridgeRequest[] = [];
+        old.on("message", (data) => frames.push(JSON.parse(data.toString())));
+        const { id } = await startScript(frames, fire);
+        const wsOld = (bridge as any).connections.get("target").ws;
+        const asked = bridge.handleLocal("cancel_job", { jobId: id });
+        await new Promise((r) => setTimeout(r, 30));
+        expect(frames.some((f) => f.type === "cancel_job")).toBe(true);
+        // The new socket takes the job over, then the old one's close arrives.
+        (bridge as any).pending.get(id).ws = undefined;
+        (bridge as any).rejectPendingForSocket(wsOld, "Plugin disconnected: T (target)");
+        const resp = await asked;
+        expect(resp.error).toBeUndefined();
+        expect(resp.data).toMatchObject({ state: "running" });
+        expect((resp.data as { message: string }).message).toContain("not known");
+        old.send(
+          JSON.stringify({
+            type: "run_script",
+            requestId: id,
+            error: "Cancelled by request",
+            code: "cancelled",
+          })
+        );
+        await bridge.jobs.waitFor(id, 2000);
+        expect(bridge.jobs.get(id)!.state).toBe("cancelled");
+      });
+    });
+
     test("a job whose file is gone reads lost", async () => {
       await withManualTimers(async (fire) => {
         const { target, frames } = await plugin();
@@ -6296,6 +6349,38 @@ describe("lost and re-attached jobs", () => {
     expect((bridge as any).expiredLost.get(id).cancel).toBeUndefined();
     ws.send = send;
     expect((await cancelJob(bridge, id)).message).toContain("A cancel has been sent");
+  });
+
+  // It reported in, then left again before its cap: no cancel ever went out.
+  test("a cap reason never claims a cancel", async () => {
+    const { id, bridge } = await lostOn("fileKey=target&session=s1&durable=1");
+    (bridge.jobs as any).jobs.get(id).progress = { queuePosition: 1 };
+    (bridge as any).expireLost(id);
+    const next = await connectWith("fileKey=target&session=s1&durable=1");
+    next.send(JSON.stringify({ type: "relay-progress", jobId: id, progress: { done: 1 } }));
+    await until(() => (bridge as any).expiredLost.get(id)?.worked === true);
+    next.close();
+    await until(() => (bridge as any).connections.size === 0);
+    (bridge as any).expiredCapDue(id);
+    const reason = bridge.jobs.get(id)!.reason!;
+    expect(bridge.jobs.get(id)!.state).toBe("failed");
+    expect(reason).toContain("had started");
+    expect(reason).not.toContain("asked to stop");
+    expect(reason).toMatch(ENDS_FIRST);
+  });
+
+  test("a disconnect tells an edit's caller it may still finish, and a read's nothing more", async () => {
+    const target = await connectWith("fileKey=target&session=s1&durable=1");
+    const bridge = leader.getBridge();
+    const failed = (type: string) =>
+      bridge.sendWithParams(type, undefined, {}, "target").catch((e: Error) => e.message);
+    const edit = failed("create_frame");
+    const read = failed("get_selection");
+    await settled();
+    target.close();
+    expect(await edit).toContain("may still finish");
+    expect(await edit).toContain("before retrying");
+    expect(await read).toMatch(/^Plugin disconnected: [^.]*$/);
   });
 
   test("cancel_job on a lost job says no cancel was sent while its run is away", async () => {
