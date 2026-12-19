@@ -1198,7 +1198,7 @@ const DRIVEN = [
     name: "socket-drop-reattach",
     async run(c) {
       const tag = c.tag("drop");
-      const run = c.start(c.main, framesScript(tag, `${PREFIX}drop`, 60, 500));
+      const run = c.start(c.main, framesScript(tag, `${PREFIX}drop`, 60, 500, { report: true }));
       const job = await c.find(c.main, tag);
       const key = (await c.job(c.main, job.jobId)).fileKey;
       // One time-ordered log of file polls and job states: the drop must show before the end.
@@ -1210,8 +1210,8 @@ const DRIVEN = [
         const deadline = Date.now() + 180_000;
         let lostSince;
         while (Date.now() < deadline) {
-          const { state, finishedAt } = await c.job(c.main, job.jobId);
-          events.push({ kind: "state", at: Date.now(), state });
+          const { state, finishedAt, progress } = await c.job(c.main, job.jobId);
+          events.push({ kind: "state", at: Date.now(), state, done: progress?.done });
           if (state === "done") doneAt = finishedAt;
           if (state === "lost") lostSince ??= Date.now();
           else lostSince = undefined;
@@ -1227,10 +1227,10 @@ const DRIVEN = [
         "Force a panel-only socket drop now (the script runs about 30 s), then wait for the chip to return."
       );
       await followed;
-      await run;
       const verdict = dropVerdict(key, events, doneAt);
+      await run;
       expect(verdict.ok, verdict.reason);
-      return `the file dropped while the job ran, and the job went ${verdict.states.join(" → ")}`;
+      return `the file dropped while the job ran, and the job went ${verdict.states.join(" → ")}, with progress heard after the reconnect`;
     },
   },
   {

@@ -57,6 +57,8 @@ export interface JobRecord {
    * the script may still be running and editing, even for a job that ended `failed` or `lost`.
    */
   ended?: boolean;
+  /** The relay lost track of it (a disconnect) and has not taken it back since. */
+  lostTrack?: boolean;
   /** The plugin's code for the answer (never started, cancelled), kept when the result isn't. */
   code?: string;
   /**
@@ -400,6 +402,7 @@ export class JobStore {
     // A lost job's outcome was unknown, so the plugin's late answer may still settle it.
     if (!record || (FINISHED.has(record.state) && record.state !== "lost")) return;
     delete record.reason; // A lost job's disconnect reason no longer applies.
+    delete record.lostTrack;
     if (how.cancelled !== undefined) {
       record.state = "cancelled";
       record.reason = how.cancelled;
@@ -449,6 +452,7 @@ export class JobStore {
     }
     delete record.finishedAt;
     delete record.reason;
+    delete record.lostTrack;
     // Progress made during the drop was not heard. A job that was still reporting when it was
     // lost gets one fresh stall window; with no progress since the last one, no more, so a hung
     // script can't live on by reconnecting.
@@ -486,7 +490,10 @@ export class JobStore {
     record.state = state;
     record.reason = reason;
     this.markFinished(record);
-    if (state === "lost") this.lostAt.set(record, this.now());
+    if (state === "lost") {
+      record.lostTrack = true;
+      this.lostAt.set(record, this.now());
+    }
     this.wake(record);
     // A lost job may still be recovered: the sweep trims it once it no longer can be.
     if (state !== "lost") this.enforceLimit(routeKey(record));
@@ -521,6 +528,7 @@ export class JobStore {
     if (!record || record.state !== "lost") return;
     record.state = "failed";
     record.reason = reason;
+    delete record.lostTrack;
     this.markFinished(record);
     this.wake(record);
     this.enforceLimit(routeKey(record));

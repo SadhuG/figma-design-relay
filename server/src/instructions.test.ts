@@ -10,6 +10,11 @@ describe("agent rules on connect", () => {
     expect(RELAY_INSTRUCTIONS).toContain("before a re-run, make sure it ended, then inspect");
   });
 
+  test("a timed-out call is looked up before it is re-sent", () => {
+    expect(RELAY_INSTRUCTIONS).toContain("before re-sending");
+    expect(RELAY_INSTRUCTIONS).not.toContain("or re-send with the same requestKey");
+  });
+
   test("instructions stay under 2500 characters", () => {
     expect(RELAY_INSTRUCTIONS.length).toBeLessThanOrEqual(2500);
   });

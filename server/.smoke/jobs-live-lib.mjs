@@ -291,12 +291,16 @@ export function reconnectVerdict(key, polls) {
  * finished: a `lost` reading, or the file seen dropping in a poll answered before
  * `finishedAt`, the relay's own finish time for the job. A poll answered later may show a
  * drop after the finish, so it never counts, and without `finishedAt` only `lost` does.
- * `lost` is recoverable (the job re-attaches), so the job must end `done`.
+ * `lost` is recoverable (the job re-attaches), so the job must end `done`. A state event carries
+ * the script's last reported `done` count: it must grow after the drop, while the job runs, or
+ * the re-attached job was silent. A job still unfinished at the end of the log timed out.
  */
 export function dropVerdict(key, events, finishedAt) {
   const dropped = dropWatcher(key);
   const states = [];
   let sawDrop = false;
+  let progress = 0;
+  let progressAfterDrop = false;
   for (const event of events) {
     if (event.kind === "poll") {
       // Always fed through, so a connection time is compared with the one before it.
@@ -306,10 +310,17 @@ export function dropVerdict(key, events, finishedAt) {
     }
     if (states.at(-1) !== event.state) states.push(event.state);
     if (event.state === "lost") sawDrop = true;
+    if (!isFinished(event.state) && event.done > progress) {
+      progress = event.done;
+      if (sawDrop) progressAfterDrop = true;
+    }
     if (isFinished(event.state) && event.state !== "lost") break;
   }
   const seen = `states seen: ${states.join(" → ")}`;
   const last = states.at(-1);
+  if (last !== undefined && !isFinished(last)) {
+    return { ok: false, reason: `timed out with the job still ${last} (${seen})` };
+  }
   if (last !== "done") {
     return { ok: false, reason: `the job ended ${last ?? "unknown"} (${seen})` };
   }
@@ -318,6 +329,9 @@ export function dropVerdict(key, events, finishedAt) {
       ok: false,
       reason: `no drop was observed before the job finished: the file stayed connected and the job never read lost (${seen})`,
     };
+  }
+  if (!progressAfterDrop) {
+    return { ok: false, reason: `no progress was heard after the reconnect (${seen})` };
   }
   return { ok: true, states };
 }
@@ -358,9 +372,9 @@ return { loops, startedAt: end - ${ms}, endedAt: Date.now() };`
 
 /**
  * Creates `count` frames named `<name>-<i>`, awaiting a Figma call and `delayMs` per frame, and
- * returns their ids with the start and end times.
+ * returns their ids with the start and end times. `report`: it reports each frame as progress.
  */
-export function framesScript(tag, name, count, delayMs) {
+export function framesScript(tag, name, count, delayMs, { report = false } = {}) {
   return (
     tagLine(tag) +
     SLEEP +
@@ -372,6 +386,7 @@ for (let i = 0; i < ${count}; i++) {
   f.name = ${JSON.stringify(name)} + "-" + i;
   f.resize(20, 20);
   ids.push(f.id);
+  ${report ? `relay.progress(i + 1, ${count});` : ""}
   ${delayMs > 0 ? `await sleep(${delayMs});` : ""}
 }
 return { ids, startedAt, endedAt: Date.now() };`

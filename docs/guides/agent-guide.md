@@ -273,7 +273,7 @@ A call that can outlive one MCP call (`run_script`, `import_html_layers`, `gener
 - **After about 170 s the relay answers `running` with a jobId.** The script still runs in
   Figma. Call `get_job` (with `waitMs` to wait); do not re-run. `queued` means the same: call
   `get_job`. A job ends as `done`, `failed`, `cancelled` or `lost`; `expired` is only the
-  30-minute tombstone of a finished job, not an ending. `search_design_system` answers a normal
+  30-minute tombstone of a job that finished or was given up, not an ending. `search_design_system` answers a normal
   result instead: each file still searching is listed under `jobs` with its jobId (even when it
   is the only file), and `get_job` with that jobId has its hits. A search re-sent with the
   same `requestKey` and a `fileKey` answers from the stored result even if that file has
@@ -287,12 +287,14 @@ A call that can outlive one MCP call (`run_script`, `import_html_layers`, `gener
   then is refused by the plugin ("Not run ... Nothing was changed"); if that answer never came,
   the job fails saying its outcome is unknown. It may be running: end it the same way, then
   inspect the file before re-running.
-- **If your client timed out before the relay answered,** call `get_job` without a jobId to list
-  this file's recent jobs, or re-send with the same `requestKey`. A `requestKey` is forgotten
-  when the job expires (30 minutes after it finished), when the leader relay session changes, or,
+- **If your client timed out before the relay answered,** look the call up before re-sending
+  it: `get_job` with its `requestKey` and `fileKey`, or without a jobId to list this file's recent
+  jobs. A `requestKey` is forgotten
+  when the job expires (30 minutes after it ended), when the leader relay session changes, or,
   in a file with more than 1,000 finished jobs, when its record is removed (jobs without a
   `requestKey` go first, then the oldest keyed ones, the 20 newest unread last); after that a
-  re-send runs again. Use a fresh
+  re-send runs again. A job whose end the relay never heard keeps its key past the 30 minutes: a
+  re-send is refused, because the first run may still be editing. Use a fresh
   `requestKey` for each distinct script.
 - **Progress.** `relay.progress(done, total?, note?)` inside a script reports progress and
   extends its deadline; it is throttled to 5 a second. The other job tools report their own:
@@ -301,6 +303,9 @@ A call that can outlive one MCP call (`run_script`, `import_html_layers`, `gener
   pauses: a search pauses on every batch, but a diagram may report only when it is drawn (it
   is capped at 200 nodes and 400 connectors, so it should finish well inside the wait limit). `stalled` also appears for a job that never
   reports progress. It means "not reporting", not "stuck" or failed: do not re-run.
+- **Cancelling a job the relay gave up on.** `cancel_job` on a `lost` job, or one that failed at a
+  time limit, says whether a cancel could be sent and that the script may still be editing. Only a
+  job the plugin has answered has "nothing to cancel".
 - **Cancelling.** `cancel_job` reaches a script only at its next call into `figma`, and
   `relay.cancelled()` tells the script a cancel is pending. To be cancellable, a script must pause
   about 20 ms between batches of work (not per node, which would clash with the "no awaits in a
@@ -371,11 +376,13 @@ Figma may throttle work when its window is not in front. The timings below are f
 
 Minimised is 1.54× slower, over the 25% threshold. Behind another window is fine for a script
 that does not sleep. Timers are another matter: with Figma behind another app, a 100 ms sleep took
-about 0.9 s, so a script that pauses between batches (to be cancellable) and its progress run
-much slower there. Keep batches few, and ask the user to keep Figma restored and in front for long
+about 0.9 s, and with Figma fully covered for some minutes (by a full-screen app) it took a whole
+minute. A script that pauses between batches (to be cancellable) then advances one pause a minute
+and can read `stalled`; it carries on once Figma is visible. Keep batches few, and ask the user to keep Figma restored and in front for long
 scripts (`RELAY_INSTRUCTIONS` says so on connect). Measured 2026-11-13 and 2026-11-14; see
 `docs/reference/2026-11-13-relay-quick-wins-live-check.md`, Case 8, and
-`docs/reference/2026-11-14-release-3-live-check.md`.
+`docs/reference/2026-11-14-release-3-live-check.md`; the covered window 2026-12-19, see
+`docs/reference/2026-12-19-release-3-live-check.md`.
 
 ## Dropped notes
 

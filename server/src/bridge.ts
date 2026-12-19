@@ -369,9 +369,32 @@ const MAY_STILL_RUN =
 /** What replaces MAY_STILL_RUN once the plugin has answered after all. */
 const HAS_ENDED = "The script has since ended: inspect the file before re-running.";
 
-/** A job's reason as it stands now: a late answer proves the script is over. */
+/** A lost job's reason once its run has answered after all, too late for its result to be kept. */
+const LOST_ENDED_REASON =
+  "The relay lost track of this job while it ran, and its answer came too late to be kept.";
+
+/**
+ * A job's reason as it stands now: a late answer proves the script is over. A ceiling's reason
+ * keeps its account of why and drops the advice to end the run; every other reason the relay
+ * gives a job it stopped following (a disconnect, another run on its key) is out of date.
+ */
 function reasonNow(job: JobRecord): string | undefined {
-  return job.ended ? job.reason?.replace(MAY_STILL_RUN, HAS_ENDED) : job.reason;
+  if (!job.ended || job.response || job.reason === undefined) return job.reason;
+  if (job.reason.includes(MAY_STILL_RUN)) return job.reason.replace(MAY_STILL_RUN, HAS_ENDED);
+  return job.lostTrack ? LOST_ENDED_REASON : job.reason;
+}
+
+/** A search edits nothing, so whether it still runs never matters to a retry. */
+function editsNothing(job: JobRecord): boolean {
+  return job.tool === "search_design_system";
+}
+
+/**
+ * Whether a job's requestKey may start a new run: its record has expired, and either the plugin
+ * said how it ended or it edits nothing. With no end heard, the first run may still be editing.
+ */
+function keyIsFree(job: JobRecord): boolean {
+  return job.state === "expired" && (job.ended === true || editsNothing(job));
 }
 
 const LOST_REASON = `unknown to this relay — it may have restarted, or another relay session took over. The script may have finished. ${MAY_STILL_RUN}`;
@@ -478,11 +501,11 @@ function markDuplicate(data: unknown): Record<string, unknown> {
 }
 
 /** What a retry of a failed or cancelled job should do next: its edits may still be there. */
-function afterFailure(tool: string, job: JobRecord): string {
+function afterFailure(job: JobRecord): string {
   const rerun = "Use a new requestKey to run it again.";
   // A search edits nothing, and a call that never started changed nothing.
   const code = job.response?.code ?? job.code;
-  if (tool === "search_design_system" || code === NOT_STARTED_CODE) return rerun;
+  if (editsNothing(job) || code === NOT_STARTED_CODE) return rerun;
   // No answer from the plugin: the relay gave up on it, and it may go on editing.
   if (!job.ended) {
     return `${MAY_STILL_RUN} Remove or finish what it made, then use a new requestKey.`;
@@ -493,11 +516,18 @@ function afterFailure(tool: string, job: JobRecord): string {
 
 /** What to do about a lost job: its outcome is unknown, and its script may outlive the relay's wait. */
 function lostNext(job: JobRecord): string {
-  if (job.tool === "search_design_system") {
+  if (editsNothing(job)) {
     return `Its outcome is unknown; a search changes nothing, so it can be run again. Job ${job.jobId}.`;
   }
-  if (job.ended) return `Its result arrived too late to be kept. ${HAS_ENDED}`;
+  if (job.ended) return HAS_ENDED;
   return `Its outcome is unknown. The relay takes it back only if the plugin reconnects within 5 minutes: call get_job with jobId ${job.jobId} until then. After that, ${MAY_STILL_RUN}`;
+}
+
+/** What to do about an expired job: its record no longer says how it went. */
+function expiredNext(job: JobRecord): string {
+  if (editsNothing(job)) return "A search changes nothing, so it can be run again.";
+  if (job.ended) return "It had ended: inspect the file for its outcome before re-running.";
+  return `The relay never heard how it ended. ${MAY_STILL_RUN}`;
 }
 
 /** The answer a repeated requestKey gets: the first job's current answer, marked duplicate. */
@@ -524,7 +554,7 @@ function duplicateAnswer(tool: string, job: JobRecord, now: number): BridgeRespo
     const next =
       job.state === "lost"
         ? `${lostNext(job)} Only if its work is missing, use a new requestKey.`
-        : afterFailure(tool, job);
+        : afterFailure(job);
     const code = job.response?.code ?? job.code;
     return {
       type: tool,
@@ -533,6 +563,14 @@ function duplicateAnswer(tool: string, job: JobRecord, now: number): BridgeRespo
       error: `${why}
 
 This was a duplicate call: requestKey "${job.requestKey}" matched job ${job.jobId}, which ${job.state === "lost" ? "was lost" : job.state}. Nothing was sent to Figma. ${next}`,
+    };
+  }
+  // Only a job whose end was never heard is still answered once expired (see keyIsFree).
+  if (job.state === "expired") {
+    return {
+      type: tool,
+      requestId,
+      error: `This was a duplicate call: requestKey "${job.requestKey}" matched job ${job.jobId}, whose record has expired. Nothing was sent to Figma. ${expiredNext(job)} Only if its work is missing, use a new requestKey.`,
     };
   }
   return {
@@ -944,9 +982,20 @@ export class Bridge {
         const gone = this.expiredLost.get(resp.requestId);
         if (gone && gone.type === resp.type && this.ownsRun(gone, fileKey, runSession)) {
           this.follow(resp.requestId, gone, fileKey);
-          this.jobs.runEnded(resp.requestId);
           if (gone.capped && isPreStartRefusal(resp)) this.jobs.notStarted(resp.requestId, resp);
           this.forgetExpired(resp.requestId);
+        }
+        // Whatever the relay still keeps of the call, an answer from the job's own run says the
+        // script is over.
+        const answered = this.jobs.get(resp.requestId);
+        if (
+          answered?.session !== undefined &&
+          answered.session === runSession &&
+          FINISHED_STATES.has(answered.state) &&
+          !this.lostPending.has(resp.requestId) &&
+          (jobKeys(answered).includes(fileKey) || this.wasRekeyed(answered.fileKey, runSession))
+        ) {
+          this.jobs.runEnded(resp.requestId);
         }
         // Answered now, or already settled (a copy the panel kept and resent): it can stop.
         this.ackSettled(ws, fileKey, resp.requestId, settledAcks, runSession);
@@ -1802,13 +1851,16 @@ export class Bridge {
       const found = key === undefined ? undefined : this.jobs.findByKey(key, requestKey);
       const otherTool = options.storedJobOf !== undefined && found?.tool !== options.storedJobOf;
       if (!found || found.state === "expired" || otherTool) {
+        const expired = found && !otherTool ? found : undefined;
         return {
           type: tool,
           requestId,
           data: {
             state: "none",
             requestKey,
-            message: `No unexpired job in this file has this requestKey: the call never reached this relay, or its record expired (30 minutes after it finished). A relay that restarted since does not know it either: if the call may have been sent before that, ${MAY_STILL_RUN}`,
+            message: expired
+              ? `Job ${expired.jobId}, which this requestKey started, has expired: the relay drops a job's record 30 minutes after it finished or was given up. ${expiredNext(expired)}`
+              : `No job in this file has this requestKey: the call never reached this relay, or its record is gone (removed, or the relay restarted since). If the call may have been sent, ${MAY_STILL_RUN}`,
           },
           ...(keyNotice ? { notice: keyNotice } : {}),
         };
@@ -1849,6 +1901,7 @@ export class Bridge {
       movedTo: _movedTo,
       delivered: _d,
       ended: _e,
+      lostTrack: _l,
       ...view
     } = record;
     const reason = reasonNow(record);
@@ -1874,6 +1927,7 @@ export class Bridge {
         ...(reason === undefined ? {} : { reason }),
         ...running,
         ...(record.state === "lost" ? { message: lostNext(record) } : {}),
+        ...(record.state === "expired" ? { message: expiredNext(record) } : {}),
         ...(response?.error === undefined ? {} : { error: response.error }),
         // A failed or cancelled job's full change record; a success carries it in data.changes.
         ...(response?.changes === undefined ? {} : { changes: response.changes }),
@@ -1911,10 +1965,7 @@ export class Bridge {
     const record = this.jobs.get(jobId);
     if (!record) return answer("lost", LOST_REASON);
     if (FINISHED_STATES.has(record.state)) {
-      return answer(
-        record.state,
-        `Job ${jobId} already ${record.state}; there is nothing to cancel.`
-      );
+      return answer(record.state, this.cancelFinished(record));
     }
 
     // The job's own plugin session: a run that took its key since (a relaunch, or an older
@@ -1941,7 +1992,8 @@ export class Bridge {
       if (now && FINISHED_STATES.has(now.state)) {
         // A lost job may still be cancelled by its late answer: keep the cancel on record.
         if (now.state !== "lost") this.cancelsSent.delete(jobId);
-        return answer(now.state, now.reason ?? `Job ${jobId} already ${now.state}.`);
+        const why = now.reason ?? `Job ${jobId} already ${now.state}.`;
+        return answer(now.state, now.state === "lost" ? `${why} ${lostNext(now)}` : why);
       }
       // The plugin reads the cancel once the script yields: it is queued, not lost.
       if ((err as Error).message.startsWith(CANCEL_BUSY_MESSAGE)) {
@@ -1989,12 +2041,41 @@ export class Bridge {
         return answer(state, CANCEL_SENT_MESSAGE, { cancelRequested: true });
       }
       if (state === "cancelled") return answer(state, now?.reason ?? CANCELLED_MESSAGE);
+      if (now && !now.ended) return answer(state, this.cancelFinished(now));
       return answer(state, `Job ${jobId} ${state} before the cancel reached the script.`);
     }
     return answer(
       state,
       typeof confirmed?.message === "string" ? confirmed.message : `Job ${jobId} is ${state}.`
     );
+  }
+
+  /**
+   * cancel_job's answer for a job the relay no longer follows. Once the plugin has answered there
+   * is nothing left to stop. Otherwise the relay only gave up on it (a ceiling, a disconnect), and
+   * its script may still be editing: it is asked to stop if its run can be reached.
+   */
+  private cancelFinished(job: JobRecord): string {
+    const { jobId, state } = job;
+    if (job.ended) return `Job ${jobId} already ${state}; there is nothing to cancel.`;
+    if (editsNothing(job)) {
+      return `Job ${jobId} already ${state}. A search cannot be stopped, and it changes nothing.`;
+    }
+    const gone = this.expiredLost.get(jobId);
+    const key = gone?.fileKey ?? routeKey(job);
+    const recoverable = this.lostPending.has(jobId);
+    const reached = job.session !== undefined && this.connections.get(key)?.session === job.session;
+    if (gone) {
+      this.retryExpiredCancel(jobId, gone);
+    } else if (reached) {
+      // Its late answer may still settle it: as cancelled, if the cancel got there.
+      if (recoverable) this.cancelsSent.add(jobId);
+      this.sendCeilingCancel(jobId, key, job.session!);
+    }
+    const cancel = reached
+      ? "A cancel has been sent to it, which a script obeys only if it pauses (about 20 ms) between batches and then calls figma."
+      : `No cancel could be sent: the relay cannot reach the plugin run that has it${recoverable ? " (if get_job shows the job running again within 5 minutes, call cancel_job then)" : ""}.`;
+    return `The relay stopped following job ${jobId} (${state}) without hearing that its script ended. ${cancel} ${MAY_STILL_RUN}`;
   }
 
   /**
@@ -2475,7 +2556,8 @@ ${notice}`);
 
   /**
    * The answer a repeated requestKey gets from the file's newest job with that key: a
-   * duplicate, or a refusal when the parameters differ. Undefined when no unexpired job has it.
+   * duplicate, or a refusal when the parameters differ. Undefined when no job holds it: an expired
+   * one does only while its run may still be going (see keyIsFree).
    * `delivers` says the answer carries the job's stored outcome: the caller that returns it
    * marks the job delivered (a refusal shows nothing of it).
    */
@@ -2486,7 +2568,7 @@ ${notice}`);
     paramsHash: string
   ): { job: JobRecord; answer: BridgeResponse; delivers: boolean } | undefined {
     const job = this.jobs.findByKey(fileKey, requestKey);
-    if (!job || job.state === "expired") return undefined;
+    if (!job || keyIsFree(job)) return undefined;
     // Keys are per file, not per tool: a key a script used is not a search's.
     if (job.tool !== requestType) {
       return {

@@ -402,12 +402,23 @@ describe("dropVerdict", () => {
     keys,
     connectedAt,
   });
-  const state = (at: number, s: string) => ({ kind: "state" as const, at, state: s });
+  const state = (at: number, s: string, done?: number) => ({
+    kind: "state" as const,
+    at,
+    state: s,
+    ...(done === undefined ? {} : { done }),
+  });
 
   test("the file dropping before the relay finished the job, then done, passes", () => {
     const v = dropVerdict(
       "k1",
-      [state(100, "running"), poll(200, ["k1"], 1), poll(900, []), state(2000, "done")],
+      [
+        state(100, "running", 1),
+        poll(200, ["k1"], 1),
+        poll(900, []),
+        state(1200, "running", 2),
+        state(2000, "done"),
+      ],
       1500
     );
     expect(v.ok).toBe(true);
@@ -433,7 +444,13 @@ describe("dropVerdict", () => {
   test("lost, then re-attached, then done passes: lost is recoverable", () => {
     const v = dropVerdict(
       "k1",
-      [state(100, "running"), state(400, "lost"), state(900, "running"), state(2000, "done")],
+      [
+        state(100, "running", 3),
+        state(400, "lost", 3),
+        state(900, "running", 3),
+        state(1200, "running", 4),
+        state(2000, "done", 4),
+      ],
       1900
     );
     expect(v.ok).toBe(true);
@@ -452,10 +469,43 @@ describe("dropVerdict", () => {
   test("a new connection time before the finish counts as a drop", () => {
     const v = dropVerdict(
       "k1",
-      [poll(100, ["k1"], 1), poll(700, ["k1"], 4), state(2000, "done")],
+      [
+        state(50, "running", 1),
+        poll(100, ["k1"], 1),
+        poll(700, ["k1"], 4),
+        state(900, "running", 5),
+        state(2000, "done"),
+      ],
       1500
     );
     expect(v.ok).toBe(true);
+  });
+
+  test("a job that ends with no progress heard after the drop fails", () => {
+    const v = dropVerdict(
+      "k1",
+      [
+        state(100, "running", 3),
+        state(400, "lost", 3),
+        state(900, "running", 3),
+        state(2000, "done"),
+      ],
+      1900
+    );
+    expect(v.ok).toBe(false);
+    expect(v.reason).toContain("no progress was heard after the reconnect");
+  });
+
+  test("a job still going at the cutoff is a timeout, not an end", () => {
+    const v = dropVerdict("k1", [
+      state(100, "running", 1),
+      state(400, "lost", 1),
+      state(900, "running", 2),
+      state(180_000, "stalled", 2),
+    ]);
+    expect(v.ok).toBe(false);
+    expect(v.reason).toContain("timed out with the job still stalled");
+    expect(v.reason).not.toContain("ended");
   });
 
   test("a job that stays lost fails, naming the state", () => {

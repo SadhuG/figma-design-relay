@@ -6124,6 +6124,150 @@ describe("lost and re-attached jobs", () => {
     expect(retry.error).not.toContain("relaunch");
   });
 
+  /** Turn a job into its 30-minute tombstone, as the sweep does. */
+  function expireRecord(bridge: any, id: string): void {
+    const record = bridge.jobs.jobs.get(id);
+    record.finishedAt = Date.now() - RETENTION_MS - 1;
+    bridge.jobs.sweep();
+    expect(bridge.jobs.get(id).state).toBe("expired");
+  }
+
+  // The record's 30 minutes say nothing about the script: with no end heard, the same key must
+  // not start a second copy beside it.
+  test("an expired key whose run never reported its end is refused, not run again", async () => {
+    const { id, bridge } = await lostOn("fileKey=target&session=s1&durable=1", "k");
+    (bridge as any).expireLost(id);
+    expireRecord(bridge, id);
+    const next = await connectWith("fileKey=target&session=s1&durable=1");
+    const frames: any[] = [];
+    next.on("message", (raw: Buffer) => frames.push(JSON.parse(String(raw))));
+    const send = (requestKey: string) =>
+      bridge.sendWithParams("run_script", undefined, { code: "1", requestKey }, "target");
+    const retry = await send("k");
+    expect(retry.error).toMatch(ENDS_FIRST);
+    expect(retry.error).toContain("Nothing was sent to Figma");
+    expect(retry.error!.indexOf("new requestKey")).toBeGreaterThan(
+      retry.error!.indexOf("inspect the file")
+    );
+    await settled();
+    expect(frames.filter((f) => f.type === "run_script")).toHaveLength(0);
+    // Looked up by key and by id, it gets the same warning.
+    const byKey = (
+      await bridge.handleLocal("get_job", { requestKey: "k", fileKey: "target" }, "target")
+    ).data as { state: string; message?: string };
+    expect(byKey.state).toBe("none");
+    expect(byKey.message).toMatch(ENDS_FIRST);
+    const byId = (await bridge.handleLocal("get_job", { jobId: id })).data as { message?: string };
+    expect(byId.message).toMatch(ENDS_FIRST);
+    // Once the run itself answers, the script is over and the key is free again.
+    next.send(answer(id, { data: "late" }));
+    await until(() => (bridge.jobs as any).jobs.get(id).ended === true);
+    send("k").catch(() => {});
+    await until(() => frames.some((f) => f.type === "run_script"));
+  });
+
+  test("an expired search runs again: it changes nothing", async () => {
+    const target = await connectWith("fileKey=target&session=s1&durable=1");
+    const bridge = leader.getBridge();
+    const frames: any[] = [];
+    target.on("message", (raw: Buffer) => frames.push(JSON.parse(String(raw))));
+    const send = () =>
+      bridge
+        .sendWithParams(
+          "search_design_system",
+          undefined,
+          { query: "x", requestKey: "k" },
+          "target"
+        )
+        .catch(() => {});
+    void send();
+    await until(() => frames.length === 1);
+    bridge.jobs.fail(frames[0].requestId, "failed", "exceeded 15 minutes.");
+    expireRecord(bridge, frames[0].requestId);
+    void send();
+    await until(() => frames.length === 2);
+  });
+
+  // Run A drops, run B takes its key, and A comes back under a new key with a late answer.
+  test("a lost job's late answer leaves no advice to relaunch, also after a re-key", async () => {
+    const { id, bridge } = await lostOn("fileKey=target&session=s1&durable=1", "k");
+    const b = await connectWith("fileKey=target&session=s2&durable=1");
+    b.send(JSON.stringify({ type: "relay-hello", running: [] }));
+    await until(() => bridge.jobs.get(id)!.reason === RELAUNCHED_REASON);
+    (bridge as any).expireLost(id);
+    (bridge as any).rememberRekeyed("target", "s1");
+    const a = await connectWith("fileKey=target-2&session=s1&durable=1");
+    a.send(answer(id, { data: "late" }));
+    await until(() => (bridge.jobs as any).jobs.get(id).ended === true);
+    const got = (await bridge.handleLocal("get_job", { jobId: id })).data as {
+      state: string;
+      reason?: string;
+      message?: string;
+    };
+    expect(got.state).toBe("lost");
+    for (const text of [got.reason, got.message]) {
+      expect(text).toBeDefined();
+      expect(text).not.toMatch(/relaunch|close the other window|reconnects within/);
+    }
+    expect(got.message).toContain("has since ended");
+    const retry = await bridge.sendWithParams(
+      "run_script",
+      undefined,
+      { code: "1", requestKey: "k" },
+      "target-2"
+    );
+    expect(retry.error).not.toMatch(/relaunching|relaunch the plugin|reconnects within/);
+    expect(retry.error).toContain("has since ended");
+  });
+
+  const cancelJob = async (bridge: any, jobId: string) =>
+    (await bridge.handleLocal("cancel_job", { jobId })).data as { state: string; message: string };
+
+  test("cancel_job on a job a ceiling ended says it may still run, until it answers", async () => {
+    const target = await connectWith("fileKey=target&session=s1&durable=1");
+    const bridge = leader.getBridge();
+    const cancels: any[] = [];
+    target.on("message", (raw: Buffer) => {
+      const frame = JSON.parse(String(raw));
+      if (frame.type === "cancel_job") cancels.push(frame);
+    });
+    const received = frameOf(target);
+    bridge.sendWithParams("run_script", undefined, { code: "1" }, "target").catch(() => {});
+    const { requestId: id } = await received;
+    (bridge.jobs as any).jobs.get(id).startedAt -= HARD_CEILING_MS;
+    (bridge.jobs as any).jobs.get(id).createdAt -= HARD_CEILING_MS;
+    (bridge as any).pending.get(id).checkCeiling();
+    await until(() => cancels.length === 1);
+    const open = await cancelJob(bridge, id);
+    expect(open.state).toBe("failed");
+    expect(open.message).not.toContain("nothing to cancel");
+    expect(open.message).toContain("A cancel has been sent");
+    expect(open.message).toMatch(ENDS_FIRST);
+    target.send(answer(id, { data: "late" }));
+    await until(() => (bridge.jobs as any).jobs.get(id).ended === true);
+    expect((await cancelJob(bridge, id)).message).toContain("there is nothing to cancel");
+  });
+
+  test("cancel_job on a lost job says no cancel was sent while its run is away", async () => {
+    const { id, bridge } = await lostOn("fileKey=target&session=s1&durable=1");
+    const away = await cancelJob(bridge, id);
+    expect(away.state).toBe("lost");
+    expect(away.message).toContain("No cancel could be sent");
+    expect(away.message).toMatch(ENDS_FIRST);
+    // Past the recovery window its run is back: it is asked to stop.
+    (bridge as any).expireLost(id);
+    const next = await connectWith("fileKey=target&session=s1&durable=1");
+    const cancelled = new Promise<any>((resolve) =>
+      next.on("message", (raw: Buffer) => {
+        const frame = JSON.parse(String(raw));
+        if (frame.type === "cancel_job") resolve(frame);
+      })
+    );
+    const back = await cancelJob(bridge, id);
+    expect(back.message).toContain("A cancel has been sent");
+    expect((await cancelled).params.jobId).toBe(id);
+  });
+
   // get_job is already waiting when the result lands: it is handed over, so it is read.
   test("a result a waiting get_job receives never drops an unread one", async () => {
     const bridge = leader.getBridge();

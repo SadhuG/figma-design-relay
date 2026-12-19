@@ -53,9 +53,10 @@ other symbol → `"mixed"`; circular references → `"[circular]"`; functions �
 ## Jobs
 
 - **`running` is not a failure.** Call `get_job` (with `waitMs`); do not re-run. `queued` means
-  the same. If your client timed out first, call `get_job` without a jobId, or re-send with the
-  same `requestKey`. A `requestKey` is forgotten 30 minutes after its job finished or when the
-  leader relay session changes; then a re-send runs again. It can go sooner only in a file with
+  the same. If your client timed out first, look the call up before re-sending it: `get_job` with
+  its `requestKey` and `fileKey`, or without a jobId. A `requestKey` is forgotten 30 minutes after
+  its job ended or when the leader relay session changes; then a re-send runs again. A job whose
+  end the relay never heard keeps its key: a re-send is refused, as the first run may still edit. It can go sooner only in a file with
   more than 1,000 finished jobs, where jobs without a `requestKey` are removed first, then the
   oldest keyed ones. Use a fresh one for each distinct script.
 - **Results are kept for less than records.** A file keeps 100 finished results, plus up to 20
@@ -90,7 +91,8 @@ other symbol → `"mixed"`; circular references → `"[circular]"`; functions �
   session change it is final for the relay. The script itself may still run on. Before re-running,
   make sure it has ended (close or relaunch the plugin in its window), then inspect the file.
 - **Timers are throttled** in a background tab or a Figma window hidden behind another app (about
-  0.9 s per 100 ms sleep), so long scripts and their progress run slower there.
+  0.9 s per 100 ms sleep, and a whole minute once a full-screen app has covered Figma for a few
+  minutes), so long scripts and their progress run slower there and can read `stalled`.
 - **`changes`.** The result lists `created` and `removed` ids with `counts`. `changed` is always
   empty (`counts.changed` is `null`). `changes.truncated` is an id list cut at 2,000, not the
   result's own `truncated`; `changes.note` says what was skipped, and the result-level `note`
