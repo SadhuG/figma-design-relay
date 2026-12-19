@@ -6,6 +6,10 @@ import { RUN_SCRIPT_DESCRIPTION, registerTools } from "./tools";
 const OLD_LENGTH = 3169;
 
 describe("agent rules on connect", () => {
+  test("a lost job's script must have ended before it is inspected and re-run", () => {
+    expect(RELAY_INSTRUCTIONS).toContain("before a re-run, make sure it ended, then inspect");
+  });
+
   test("instructions stay under 2500 characters", () => {
     expect(RELAY_INSTRUCTIONS.length).toBeLessThanOrEqual(2500);
   });

@@ -20,7 +20,7 @@ SCRIPTS
 JOBS
 - After about 170 s a call answers running with a jobId: the script is still running. Call get_job; do not re-run. queued means the same (editing calls to one file run one at a time): call get_job. A quick editing call stuck behind a job answers "Not run ... Nothing was changed" after about 170 s: retry once the job finishes.
 - Set a requestKey on scripts that create layers, a fresh one per distinct script. If your client timed out first, call get_job without a jobId or re-send with the same requestKey.
-- To cancel (cancel_job), a script must pause about 20 ms between batches and then call figma; without pauses it runs to the end: wait with get_job. stalled means not reporting. lost may be final: read its reason, then inspect the file before re-running.
+- To cancel (cancel_job), a script must pause about 20 ms between batches and then call figma; without pauses it runs to the end: wait with get_job. stalled means not reporting. lost: read its reason; before a re-run, make sure it ended, then inspect.
 
 MORE
 - Workflow guide and gotchas: docs/guides/agent-guide.md in the figma-design-relay repository.`;
