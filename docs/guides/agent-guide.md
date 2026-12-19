@@ -13,30 +13,25 @@ Every tip carries a mark:
 
 ## Start of every session
 
-- **Call `list_files` first.** It shows each open file, its editor type (design, FigJam, Slides)
+- **Call `list_files` first.** It lists each file whose relay plugin is connected, its editor type (design, FigJam, Slides)
   and the relay's version and each file's plugin version, with a warning when they differ.
   _fixed in v0.12.0_
 - **File keys last across restarts, with limits.** The plugin saves a `relay-…` id inside the
   document, so the key survives a plugin or Figma restart, and a key copied from a figma.com link
-  does not match it. A view-only file, or a second window or duplicate of a file that is already
-  open, gets a session-only key (the open file's key plus `-w…`); `list_files` marks it and says
-  which. The second window never writes the document, and a key that is session-only stops
+  does not match it. A file that cannot store an id (view-only, with no id already stored under its name) gets a session-only `relay-…` key. A plugin that connects with a key another connected plugin run already holds (a second window, or a copy that still has the name stored with the id) gets a session-only window key (that key plus `-w…`); a copy under another name gets its own key instead (durable, unless it cannot store an id, as above). `list_files` marks both and says which. The second window never writes the document, and a key that is session-only stops
   working when its plugin closes. The plugin also stores the file's name beside the id: Figma
   copies that data into a duplicate, so a file whose name no longer matches the stored one is
   treated as a possible copy and gets a new key, even when the original is closed. The trade-off:
   **renaming a file gives it a new key once**, at the next plugin launch, and a key saved before
-  the rename stops working. **One case cannot be caught:** Figma gives plugins no file id that
-  survives a copy (`figma.fileKey` is only for private plugins), so a copy that
-  carries the original's id and exactly its name takes the original's key if it connects while no
-  open file holds that key (say, the original is closed), unless the relay remembers giving that
-  run of the plugin its own key. Before
-  editing by a key you saved a long time ago, confirm the file: check its name in `list_files`
-  and read a node you expect to find. That check does not hold the key until your edit: if the
-  original closes in between, a copy can take the key, and the edit goes to the copy. Doing the
-  check and the edit in one `run_script` closes that gap, but no check can tell such a copy from
-  its original: a duplicate keeps the original's name, node ids and stored data, and plugins get
-  no file id to compare. When editing the wrong file would matter, ask the user to confirm which
-  file is open, and that no copy of it is, before you edit. _still needed_ (a platform limit). The plugin's first save
+  the rename stops reaching it (a copy that still has the old name can take that key). **One case cannot be caught:** Figma gives plugins no file id that
+  survives a copy (`figma.fileKey` is only for private plugins), so a copy whose name is still the one stored with the copied id can take that key if it connects while no
+  connected plugin holds that key (say, the original is closed, or open with its plugin not running), unless the relay remembers giving that
+  run of the plugin its own key. No check can tell such a copy from its original: a duplicate
+  keeps the original's name, node ids and stored data, and plugins get no file id to compare, so
+  matching the name in `list_files` or finding a node you expect proves nothing. So when editing the
+  wrong file would matter, ask the user to confirm which file is open, and that no copy of it is,
+  before editing, by a file key (even one `list_files` just returned) or without one: an edit
+  with no `fileKey` goes to the only connected plugin, which may be the copy. _still needed_ (a platform limit). The plugin's first save
   of a file's id is its own undo step, so pressing Ctrl+Z right after the very first launch in a file erases it: the file gets a new key
   at the next launch, and the old key is then refused with the connected files listed. Nothing
   else is affected. Call `list_files` again whenever a key stops working. _fixed in this release_
@@ -47,7 +42,7 @@ Every tip carries a mark:
   changes the file or the editor (an edit, `run_script`, `set_selection`,
   `scroll_and_zoom_into_view`, `add_code_connect_map`) is never sent on a guess, not even to the
   only open file: pass a `fileKey` that `list_files` shows right now, or leave `fileKey` out when
-  one file is open. An empty `fileKey` (`""` or spaces) is refused, never read as left out. A
+  one file is connected (see the copy limit above before an edit that matters). An empty `fileKey` (`""` or spaces) is refused, never read as left out. A
   wrong key is refused with the connected files listed. Two kinds of key are
   never guessed at, even for a read. A `relay-…` key the relay has never seen, or a second
   window's `-w…` key it has never seen (say after a relay restart), names a document or window

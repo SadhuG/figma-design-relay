@@ -2,12 +2,12 @@
 export const RELAY_INSTRUCTIONS = `Figma Design Relay rules. Follow them to avoid the usual failures.
 
 START
-- Call list_files first. It shows which files are open and their editor type (design, FigJam, Slides). File keys last across restarts, except those list_files marks session-only; call it again if a key stops working.
+- Call list_files first. It lists the files whose relay plugin is connected, with their editor type (design, FigJam, Slides). File keys last across restarts, except those list_files marks session-only; call it again if a key stops working. A copy of a file that keeps the name stored with its id can take that file's key, and no check can tell them apart: when editing the wrong file would matter, ask the user which file is open and that no copy of it is.
 
 TOOLS
 - Prefer a dedicated tool (create_frame, set_auto_layout, set_text_content, ...) over run_script. Use run_script only when no tool does the job.
 - For web images use create_image. figma.createImageAsync(url) is blocked inside run_script.
-- get_screenshot returns images sized to fit; tall or wide frames come back as tiles. Use save_screenshots only when you need full-resolution files.
+- get_screenshot returns images sized to fit; a PNG of a very tall or large node can come back as tiles. Use save_screenshots only when you need full-resolution files.
 - After edits, confirm the layout with check_layout before taking a screenshot.
 
 SCRIPTS

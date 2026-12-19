@@ -271,14 +271,17 @@ const usedLocally = (
  * 3. any key the bridge saw disconnect (the record it refuses with), before any name, so a
  *    different open file displayed under that exact string never takes its place: a real key
  *    scopes to its own mappings; any other (a session, `relay-…` or `…-w…` key) is `goneSession`;
- * 4. the name of one connected file, by the bridge's precedence (`matchFileName`: exactly as
+ * 4. a reserved relay key (`isReservedRelayKey`: `relay-…` or `…-w…`), never read as a name,
+ *    so once its departure record expires another file displayed under it can't take its place:
+ *    `unknownSession`;
+ * 5. the name of one connected file, by the bridge's precedence (`matchFileName`: exactly as
  *    displayed first, then trimmed and in any case; a tie matches nothing), before any guess
  *    from the key's shape: a long one-word name such as `MarketingDesignSystem` looks like a
  *    key, and an open file may be named like a session key ("unsaved-template-v2");
- * 5. any other relay-made key (`isRelayMadeKey`: session, `relay-…` or `…-w…`):
- *    `unknownSession`, never forgiven onto another file;
- * 6. a string shaped like a Figma file key, used as-is;
- * 7. a stale key with one file open: that file, as a read would be routed.
+ * 6. any other relay-made key (`isRelayMadeKey`: an `unsaved-` session key): `unknownSession`,
+ *    never forgiven onto another file;
+ * 7. a string shaped like a Figma file key, used as-is;
+ * 8. a stale key with one file open: that file, as a read would be routed.
  * Anything else is `unmatched`.
  * @param explicit - The filter the caller passed, if any.
  * @param files - The connected files.
