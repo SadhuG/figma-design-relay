@@ -549,6 +549,16 @@ describe("ReleasedJobs", () => {
     expect(jobs.isReleased("a")).toBe(false);
   });
 
+  test("names the other released jobs still running", () => {
+    const jobs = new ReleasedJobs();
+    expect(jobs.othersRunning("b")).toEqual([]);
+    jobs.release("a");
+    expect(jobs.othersRunning("b")).toEqual(["a"]);
+    expect(jobs.othersRunning("a")).toEqual([]);
+    jobs.forget("a");
+    expect(jobs.othersRunning("b")).toEqual([]);
+  });
+
   test("a hook that throws doesn't stop the others", () => {
     const jobs = new ReleasedJobs();
     let ran = false;

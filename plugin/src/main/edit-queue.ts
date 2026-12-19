@@ -340,6 +340,14 @@ export class ReleasedJobs {
     return this.released.has(requestId);
   }
 
+  /**
+   * The released tasks other than `requestId` that still run. Asked when a task starts, this is
+   * every one that can overlap it: a later release could only be of that task itself.
+   */
+  othersRunning(requestId: string): string[] {
+    return [...this.released].filter((id) => id !== requestId);
+  }
+
   /** The task's answer is out: nothing about it needs remembering. */
   forget(requestId: string): void {
     this.released.delete(requestId);

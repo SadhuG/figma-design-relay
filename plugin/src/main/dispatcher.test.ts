@@ -2084,8 +2084,14 @@ test("a released job's late end skips its undo commit, stops following pages at 
     });
     const second = messages.find((m) => m.requestId === "rel-b" && m.type === "run_script");
     expect(second.data.value).toBe(2);
-    expect(second.data.changes.unreliable).toBeUndefined();
+    // It ran beside the released job, which could still add layers: its record says so.
+    expect(second.data.changes).toMatchObject({ unreliable: true, overlapped: true, created: [] });
+    expect(second.data.changes.note).toContain("rel-a");
     expect(listeners.size).toBe(0);
+    // Once the released job has ended, the next one's record is its own again.
+    await send("run_script", "rel-c", { code: "return 3;" });
+    const third = messages.find((m) => m.requestId === "rel-c" && m.type === "run_script");
+    expect(third.data.changes.unreliable).toBeUndefined();
   } finally {
     spy.mockRestore();
     delete g.__relA;

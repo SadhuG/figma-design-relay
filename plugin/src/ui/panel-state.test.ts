@@ -668,6 +668,15 @@ describe("JobProgressLog", () => {
     log.noteRunning([{ requestId: "r1", type: "run_script", startedAt: T0 - 5_000 }]);
     expect(log.line(T0 + 600)?.text).toBe("Script 30% · Claude Code");
   });
+  test("a new work report replaces the old counters; a queue update keeps them", () => {
+    const log = new JobProgressLog();
+    log.start("r1", "run_script", null, T0);
+    log.progress("r1", { done: 100, total: 100 });
+    log.progress("r1", { queuePosition: 0 });
+    expect(log.line(T0 + 600)?.text).toBe("Script 100%");
+    log.progress("r1", { done: 1 });
+    expect(log.line(T0 + 600)?.text).toBe("Script 1 done");
+  });
   test("finish and clear remove the job", () => {
     const log = new JobProgressLog();
     log.start("r1", "run_script", null, T0);

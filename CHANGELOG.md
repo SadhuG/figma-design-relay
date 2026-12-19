@@ -20,7 +20,7 @@ with its tag.
 
 ## [0.14.0] - 2026-11-20
 
-Release 3 of the [relay reliability plan](docs/superpowers/plans/2026-11-02-relay-reliability/00-overview.md):
+Release 3 of the [relay reliability plan](https://github.com/SadhuG/figma-design-relay/blob/main/docs/superpowers/plans/2026-11-02-relay-reliability/00-overview.md):
 script jobs.
 
 ### Added

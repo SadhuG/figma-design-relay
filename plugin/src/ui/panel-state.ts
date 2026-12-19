@@ -744,9 +744,19 @@ export class JobProgressLog {
     const job = this.jobs.get(jobId);
     if (!job || typeof update !== "object" || update === null) return;
     const next = update as Record<string, unknown>;
-    for (const key of ["percent", "done", "total", "queuePosition"] as const) {
+    const number = (key: string): number | undefined => {
       const value = next[key];
-      if (typeof value === "number" && Number.isFinite(value)) job.progress[key] = value;
+      return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+    };
+    // One report's counters replace the last one's as a group: "1 done" after "100 of 100" must
+    // not still read 100%. A queue update leaves them.
+    const counters = ["percent", "done", "total"] as const;
+    if (counters.some((key) => number(key) !== undefined)) {
+      for (const key of counters) delete job.progress[key];
+    }
+    for (const key of [...counters, "queuePosition"] as const) {
+      const value = number(key);
+      if (value !== undefined) job.progress[key] = value;
     }
     job.tracked = true;
   }

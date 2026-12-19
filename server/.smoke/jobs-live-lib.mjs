@@ -196,14 +196,13 @@ export function normalizeResult(result) {
 }
 
 /**
- * A run_script answer, resolved: a `running` answer (the wait limit passed) is followed through
+ * A run_script answer, resolved: a `running` or `queued` answer (the wait limit passed, while it
+ * ran or while it waited behind another call) is followed through
  * `finalFn(jobId)` (get_job until the job ends) and replaced by the job's own outcome, so
  * `json.value` is there to read. Any other answer is returned as it is.
  */
 export async function resolveRunning(res, finalFn) {
-  if (res.isError || res.json?.state !== "running" || typeof res.json?.jobId !== "string") {
-    return res;
-  }
+  if (!isUnfinished(res)) return res;
   const job = await finalFn(res.json.jobId);
   return {
     ...res,
@@ -215,6 +214,15 @@ export async function resolveRunning(res, finalFn) {
     job,
     resolved: true,
   };
+}
+
+/** Whether an answer names a job that is still running, or still waiting its turn. */
+export function isUnfinished(res) {
+  return (
+    !res.isError &&
+    (res.json?.state === "running" || res.json?.state === "queued") &&
+    typeof res.json.jobId === "string"
+  );
 }
 
 /**
@@ -385,17 +393,27 @@ return { id: f.id, name: f.name };`
   );
 }
 
-/** Lists, in order, the names of top-level layers on the current page that start with `prefix`. */
+/**
+ * Where a script's new layers are: the page's own children, and in Slides also each slide's
+ * (Figma moves a new frame from the page into a slide once the script yields).
+ */
+const TOP_LAYERS = `const tops = [...figma.currentPage.children];
+if (figma.editorType === "slides") {
+  for (const slide of figma.currentPage.findAll((n) => n.type === "SLIDE")) tops.push(...slide.children);
+}
+`;
+
+/** Lists, in order, the names of the top layers (see TOP_LAYERS) that start with `prefix`. */
 export function listNamesScript(prefix = PREFIX) {
-  return `return figma.currentPage.children
+  return `${TOP_LAYERS}return tops
   .filter((n) => n.name.startsWith(${JSON.stringify(prefix)}))
   .map((n) => n.name);`;
 }
 
-/** Removes every top-level layer of the current page whose name starts with the suite prefix. */
+/** Removes every top layer (see TOP_LAYERS) of the current page whose name starts with the suite prefix. */
 export function cleanupScript() {
-  return `let removed = 0;
-for (const n of [...figma.currentPage.children]) {
+  return `${TOP_LAYERS}let removed = 0;
+for (const n of tops) {
   if (n.name.startsWith(${JSON.stringify(PREFIX)})) { n.remove(); removed++; }
 }
 return { removed };`;
@@ -660,10 +678,13 @@ if (editor === "figjam") {
   await step("figma.constants colour on a sticky", () => {
     const s = figma.createSticky();
     s.name = ${JSON.stringify(PREFIX)} + "guard-apis-sticky";
-    const colour = figma.constants && figma.constants.colors ? Object.values(figma.constants.colors)[0] : undefined;
-    if (!colour) throw new Error("figma.constants.colors is missing");
-    s.fills = [{ type: "SOLID", color: colour.rgb || colour }];
-    return "ok";
+    // Palettes by name (figJamBase, figJamBaseLight), each a map of hex strings.
+    const palettes = figma.constants && figma.constants.colors;
+    const palette = palettes && (palettes.figJamBaseLight || palettes.figJamBase);
+    const hex = palette && Object.values(palette)[0];
+    if (typeof hex !== "string") throw new Error("figma.constants.colors has no FigJam palette");
+    s.fills = [figma.util.solidPaint(hex)];
+    return hex;
   });
 }
 return out;`;

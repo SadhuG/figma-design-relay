@@ -20,6 +20,12 @@ export interface ChangeRecord {
   removed: string[];
   counts: { created: number; changed: number | null; removed: number };
   truncated: boolean;
+  /**
+   * An earlier job the queue released was still running beside this one: some of the ids may be
+   * that job's, and its edits share this job's undo step.
+   */
+  unreliable?: true;
+  overlapped?: true;
   /** Absent when nothing was created, removed or skipped and the snapshots were quick. */
   note?: string;
 }
@@ -27,11 +33,23 @@ export interface ChangeRecord {
 /** What a job released from the queue while still running reports instead of ids. */
 export interface UnreliableChanges {
   unreliable: true;
+  /** It was not released itself, but ran beside a job that was. */
+  overlapped?: true;
   note: string;
 }
 
+/** Said of a job that ran while `released`, earlier jobs the queue moved on from, still ran. */
+export const overlapNote = (released: readonly string[]): string =>
+  `An earlier job the queue had released was still running beside this one (${released.join(", ")}): ` +
+  "some of these layers may be its, and its edits may share this job's undo step, so inspect " +
+  "the file before undoing. Relaunch the plugin to end a script that never finishes.";
+
 export const RELEASED_NOTE =
   "This job was released from the queue while still running; its changes can't be told apart from the next job's.";
+
+/** The same on a failure's one line of changes; the full note is in its record. */
+const OVERLAP_ERROR_NOTE =
+  "(unreliable: an earlier, released job was still running; inspect the file before undoing)";
 
 export interface SkippedPage {
   pageId: string;
@@ -172,6 +190,7 @@ export class ChangeTracker {
   /** First snapshots still being taken: `finish` waits for them. */
   private readonly visiting = new Set<Promise<void>>();
   private readonly notes: string[] = [];
+  private overlapped = false;
   private elapsed = 0;
   private readonly now: () => number;
 
@@ -187,6 +206,13 @@ export class ChangeTracker {
   /** Adds a sentence to the record's note. */
   addNote(note: string): void {
     this.notes.push(note);
+  }
+
+  /** The released jobs still running as this one starts: its record can't be told from theirs. */
+  markOverlapped(released: readonly string[]): void {
+    if (released.length === 0) return;
+    this.overlapped = true;
+    this.notes.push(overlapNote(released));
   }
 
   /** A page the job switched to: snapshotted the first time it is reached. */
@@ -254,11 +280,12 @@ export class ChangeTracker {
       }
       after.set(id, ids);
     }
-    return diffSnapshots(this.before, after, {
+    const record = diffSnapshots(this.before, after, {
       skipped: this.skipped,
       elapsedMs: this.elapsed,
       notes: this.notes,
     });
+    return this.overlapped ? { ...record, unreliable: true, overlapped: true } : record;
   }
 }
 
@@ -298,10 +325,17 @@ interface ResponseLike {
 
 /**
  * Marks a released job's changes as unreliable: no ids, on a success's `data.changes` (object
- * data only) or a failure's `changes`, and no `Changes:` line in the error text.
+ * data only) or a failure's `changes`, and no `Changes:` line in the error text. With
+ * `overlapped`, the released jobs it ran beside instead: a job with no record to give.
  */
-export const attachUnreliable = <T extends ResponseLike>(response: T): T => {
-  const changes: UnreliableChanges = { unreliable: true, note: RELEASED_NOTE };
+export const attachUnreliable = <T extends ResponseLike>(
+  response: T,
+  overlapped: readonly string[] = []
+): T => {
+  const changes: UnreliableChanges =
+    overlapped.length > 0
+      ? { unreliable: true, overlapped: true, note: overlapNote(overlapped) }
+      : { unreliable: true, note: RELEASED_NOTE };
   if (response.error !== undefined) return { ...response, changes };
   const { data } = response;
   if (typeof data === "object" && data !== null && !Array.isArray(data)) {
@@ -313,17 +347,19 @@ export const attachUnreliable = <T extends ResponseLike>(response: T): T => {
 /**
  * Adds the record to a response. A success gains `data.changes`, but only when `data` is an
  * object (R-X-01). A failure gains the whole record as `changes` (each list capped at
- * CHANGE_ID_LIMIT), plus one line of error text with the counts and the first 20 ids.
+ * CHANGE_ID_LIMIT), plus one line of error text with the counts and the first 20 ids. A record
+ * marked unreliable says so there too.
  */
 export const attachChanges = <T extends ResponseLike>(response: T, record: ChangeRecord): T => {
   if (response.error !== undefined) {
     const withRecord: T = { ...response, changes: record };
     const { created, removed } = record.counts;
+    const doubt = record.overlapped ? ` ${OVERLAP_ERROR_NOTE}` : "";
     if (created === 0 && removed === 0) return withRecord;
     const ids = [...record.created, ...record.removed].slice(0, ERROR_ID_LIMIT).join(", ");
     return {
       ...withRecord,
-      error: `${response.error}\nChanges: created ${created}, removed ${removed} (ids: ${ids}) (full list: get_job)`,
+      error: `${response.error}\nChanges: created ${created}, removed ${removed} (ids: ${ids}) (full list: get_job)${doubt}`,
     };
   }
   const { data } = response;

@@ -322,7 +322,10 @@ A call that can outlive one MCP call (`run_script`, `import_html_layers`, `gener
   delayed before reaching the panel has no such guarantee. Cancelling a queued job removes it ("Nothing was changed"). A cancelled hung script
   releases the queue 10 s after the plugin receives the cancel; a synchronous loop never
   receives it, and an unguarded script is never released. A released script can still write to
-  layers it already holds.
+  layers it already holds. Until it ends, every later job's `changes` keeps its ids but says
+  `unreliable: true`: some may be the released script's, and its edits can land in the undo step
+  of any call that runs beside it, quick ones included. Inspect the file before undoing, and
+  relaunch the plugin to end a script that never finishes.
 - **`lost` can be final.** Read the reason. After a disconnect, the job can come back to
   `running` or settle late, but only within 5 minutes and only for a job the relay still knows;
   `waitMs` returns at once for a `lost` job, so poll. After a relay restart, `lost` is final. If

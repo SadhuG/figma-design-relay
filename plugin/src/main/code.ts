@@ -628,10 +628,10 @@ const styleConnector = async (
 
 const pluginJobs = new PluginJobs();
 
-/** Editing calls to this file run one at a time; a tracked one tells the relay its place in line. */
 /** Jobs the queue moved on from while they still ran (a hung, cancelled script). */
 const releasedJobs = new ReleasedJobs();
 
+/** Editing calls to this file run one at a time; a tracked one tells the relay its place in line. */
 const editQueue = new EditQueue(
   (requestId, queuePosition, behind) => {
     if (!pluginJobs.setQueuePosition(requestId, queuePosition)) return;
@@ -708,6 +708,12 @@ const withChangeRecord = async (
     snapshot: (page) => snapshotPage(page as PageNode),
     isRemoved: (page) => (page as PageNode).removed,
   });
+  // A released script still running can edit the file beside this job until it ends.
+  const beside = releasedJobs.othersRunning(request.requestId);
+  tracker.markOverlapped(beside);
+  /** The answer of a job with no record: the overlap must be said all the same. */
+  const withoutRecord = (answer: PluginResponse): PluginResponse =>
+    beside.length > 0 && !notStarted(answer) ? attachUnreliable(answer, beside) : answer;
   // Pages made current outside the script's guard (by hand, or "show nodes") are compared too,
   // from before the opening snapshot: a switch while it is taken must not go unseen. A
   // listener Figma refuses costs only that, never the job.
@@ -736,7 +742,7 @@ const withChangeRecord = async (
     await tracker.ready();
   } catch {
     done();
-    return pastStart(request.requestId) ? preparedTooLate(request) : run();
+    return pastStart(request.requestId) ? preparedTooLate(request) : withoutRecord(await run());
   }
   // Released from the queue while the first snapshot was taken: the next job owns the file and
   // its tracker now. Run without one; nothing this job could list can be told from the next's.
@@ -766,7 +772,7 @@ const withChangeRecord = async (
   try {
     record = await tracker.finish();
   } catch {
-    return response;
+    return withoutRecord(response);
   }
   // Released while the last snapshot was taken: it may hold the next job's layers.
   if (releasedJobs.isReleased(request.requestId)) return attachUnreliable(response);

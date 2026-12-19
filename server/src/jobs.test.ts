@@ -258,6 +258,52 @@ describe("JobStore", () => {
     expect(store.get("c")!.progress).toEqual({ done: 1 });
   });
 
+  // A place in line is not work: it neither starts nor restarts the stall clock.
+  test("a job that waited in the queue stalls 2 minutes after it began to run", () => {
+    const c = clock();
+    const store = new JobStore({ now: c.now });
+    store.create(input({ jobId: "a" }));
+    c.advance(1_000);
+    store.progress("a", { queuePosition: 2 });
+    c.advance(300_000);
+    store.progress("a", { queuePosition: 0 });
+    expect(store.get("a")!.lastProgressAt).toBeUndefined();
+    expect(store.quietSince("a")).toBeUndefined();
+    c.advance(STALL_MS - 1);
+    expect(store.get("a")!.state).toBe("running");
+    // A drop and a hello in between change nothing.
+    store.fail("a", "lost", "gone");
+    store.reattach("a", 0);
+    expect(store.quietSince("a")).toBeUndefined();
+    expect(store.get("a")!.state).toBe("running");
+    c.advance(1);
+    expect(store.get("a")!.state).toBe("stalled");
+  });
+
+  test("a job that left the queue during a drop gets its whole stall window", () => {
+    const c = clock();
+    const store = new JobStore({ now: c.now });
+    store.create(input({ jobId: "a" }));
+    store.progress("a", { queuePosition: 1 });
+    c.advance(STALL_MS * 2);
+    store.fail("a", "lost", "gone");
+    store.reattach("a", 0);
+    c.advance(STALL_MS - 1);
+    expect(store.get("a")!.state).toBe("running");
+    c.advance(1);
+    expect(store.get("a")!.state).toBe("stalled");
+  });
+
+  test("a new work report replaces the last one's counters; a queue update keeps them", () => {
+    const store = new JobStore({ now: clock().now });
+    store.create(input({ jobId: "a" }));
+    store.progress("a", { done: 100, total: 100, percent: 100, note: "Phase 1" });
+    store.progress("a", { queuePosition: 0 });
+    expect(store.get("a")!.progress).toMatchObject({ done: 100, total: 100, percent: 100 });
+    store.progress("a", { done: 1 });
+    expect(store.get("a")!.progress).toEqual({ done: 1, note: "Phase 1" });
+  });
+
   test("progress with done or percent on a queued job marks it started", () => {
     const c = clock();
     const store = new JobStore({ now: c.now });
@@ -348,7 +394,8 @@ describe("JobStore", () => {
     expect(store.get("j1")!.state).toBe("queued");
     store.progress("j1", { queuePosition: 0 });
     expect(store.get("j1")!.state).toBe("running");
-    expect(store.get("j1")!.lastProgressAt).toBe(c.now());
+    expect(store.get("j1")!.ranFrom).toBe(c.now());
+    expect(store.get("j1")!.lastProgressAt).toBeUndefined();
   });
 
   test("ranFrom is set when a queued job starts, not for one that never queued", () => {

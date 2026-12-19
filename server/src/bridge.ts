@@ -71,6 +71,8 @@ interface PendingRequest {
   ceiling?: ReturnType<typeof setTimeout>;
   /** A tracked call's way to move its ceiling check to `ms` from now. */
   rescheduleCeiling?: (ms: number) => void;
+  /** Runs a tracked call's ceiling check now, for one already due whose timer has yet to fire. */
+  checkCeiling?: () => void;
   ws: WebSocket;
   /** The file the request went to: a lost job's answer must come from the same file. */
   fileKey: string;
@@ -391,6 +393,10 @@ export const CANCELLED_MESSAGE =
  */
 export const CANCELLED_RELEASED_MESSAGE =
   "Cancelled by request. Changes made before the cancel remain. This job was released from the queue while it ran, so its changes can't be told apart from the next job's and no single undo is known to remove them: inspect the file before undoing or re-running.";
+
+/** A cancelled job that ran beside an earlier one its file's queue had released. */
+export const CANCELLED_OVERLAPPED_MESSAGE =
+  "Cancelled by request. Changes made before the cancel remain. An earlier job the queue had released was still running beside this one, so no single undo is known to remove only this job's changes: inspect the file before undoing or re-running.";
 
 /** cancel_job's answer when the plugin did not confirm in time: Figma is still in the script. */
 export const CANCEL_BUSY_MESSAGE =
@@ -1000,6 +1006,10 @@ export class Bridge {
     const { jobId, progress } = frame;
     if (typeof jobId !== "string" || !progress || typeof progress !== "object") return;
     const p = progress as Record<string, unknown>;
+    if (p.released === true) {
+      this.handleReleased(ws, fileKey, jobId, session);
+      return;
+    }
     const finite = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
     const update = {
       ...(finite(p.done) ? { done: p.done } : {}),
@@ -1045,6 +1055,12 @@ export class Bridge {
       this.endLivePastCap(jobId, live, update.queuePosition, worked);
       return;
     }
+    // The same for its 15 minutes: a job due to end (silent, or quiet past its stall window) is
+    // not revived by the first report after them. One back in line is the queue's word, not work.
+    if (!((update.queuePosition ?? 0) > 0) && this.ceilingDue(jobId)) {
+      pending.checkCeiling?.();
+      return;
+    }
     const wasQueued = this.jobs.get(jobId)?.state === "queued";
     this.jobs.progress(jobId, update);
     // A queued job just began to run: its 15 minutes count from now, so check then rather than
@@ -1056,6 +1072,34 @@ export class Bridge {
           this.jobs.time()
       );
     }
+  }
+
+  /**
+   * The plugin's queue moved on from this job while it still runs: the status page stops showing
+   * it as the file's running one. Only the socket serving the job's own run is believed.
+   */
+  private handleReleased(
+    ws: WebSocket,
+    fileKey: string,
+    jobId: string,
+    session: string | undefined
+  ): void {
+    if (this.connections.get(fileKey)?.ws !== ws) return;
+    const pending = this.pending.get(jobId) ?? this.lostPending.get(jobId)?.pending;
+    if (pending && this.ownsRun(pending, fileKey, session)) this.jobs.release(jobId);
+  }
+
+  /**
+   * Whether a running job's 15 minutes are up with no fresh progress to extend them, so its
+   * ceiling check would end it now.
+   */
+  private ceilingDue(jobId: string): boolean {
+    const job = this.jobs.get(jobId);
+    if (!job || (job.state !== "running" && job.state !== "stalled")) return false;
+    const now = this.jobs.time();
+    if (now < (job.ranFrom ?? job.startedAt ?? job.createdAt) + HARD_CEILING_MS) return false;
+    const quiet = this.jobs.quietSince(jobId);
+    return quiet === undefined || quiet + STALL_MS <= now;
   }
 
   /**
@@ -1293,6 +1337,10 @@ export class Bridge {
         typeof position === "number" && Number.isFinite(position) && position >= 0
           ? Math.floor(position)
           : undefined;
+      // Released while the socket was down, or before: only its own run's word counts.
+      if ((item as { released?: unknown }).released === true) {
+        this.handleReleased(ws, fileKey, id, session);
+      }
       const live = this.pending.get(id);
       if (live) {
         if (!this.ownsRun(live, fileKey, session)) continue;
@@ -1604,6 +1652,8 @@ export class Bridge {
     let queued = 0;
     // The row of the connection the job's run is on now: a re-keyed run took it to its new key.
     for (const job of this.jobs.routedTo(fileKey)) {
+      // Its queue moved on from a released job, which may hang forever: the next one runs.
+      if (job.released) continue;
       if (job.state === "queued") queued += 1;
       else if (!running && (job.state === "running" || job.state === "stalled")) {
         running = {
@@ -2122,7 +2172,12 @@ ${notice}`);
             // The relay's words, then the plugin's line of what the script changed before it
             // stopped; a released job's changes can't be listed, so its note stands instead.
             const released = releasedNote(resp.changes);
-            const message = released === undefined ? CANCELLED_MESSAGE : CANCELLED_RELEASED_MESSAGE;
+            const message =
+              released !== undefined
+                ? CANCELLED_RELEASED_MESSAGE
+                : ranBesideReleased(resp.changes)
+                  ? CANCELLED_OVERLAPPED_MESSAGE
+                  : CANCELLED_MESSAGE;
             const changesLine =
               released === undefined
                 ? (/\nChanges: [^\n]*/.exec(resp.error)?.[0] ?? "")
@@ -2279,6 +2334,10 @@ ${notice}`);
           if (!answered) reject(new Error(timeoutMessage(requestType, requestId)));
         };
         entryPending.ceiling = setTimeout(checkCeiling, HARD_CEILING_MS);
+        entryPending.checkCeiling = () => {
+          clearTimeout(entryPending.ceiling);
+          checkCeiling();
+        };
         entryPending.rescheduleCeiling = (ms) => {
           clearTimeout(entryPending.ceiling);
           entryPending.ceiling = setTimeout(checkCeiling, Math.max(0, ms));
@@ -2556,9 +2615,16 @@ function isPreStartRefusal(resp: BridgeResponse): boolean {
  */
 function releasedNote(changes: unknown): string | undefined {
   if (!changes || typeof changes !== "object") return undefined;
-  const record = changes as { unreliable?: unknown; note?: unknown };
-  if (record.unreliable !== true) return undefined;
+  const record = changes as { unreliable?: unknown; overlapped?: unknown; note?: unknown };
+  if (record.unreliable !== true || ranBesideReleased(changes)) return undefined;
   return typeof record.note === "string" ? record.note.slice(0, 500) : "";
+}
+
+/** Whether a job's change record says an earlier, released job was still running beside it. */
+function ranBesideReleased(changes: unknown): boolean {
+  if (!changes || typeof changes !== "object") return false;
+  const record = changes as { unreliable?: unknown; overlapped?: unknown };
+  return record.unreliable === true && record.overlapped === true;
 }
 
 /** The plugin's code for a call it refused before its work began (plugin edit-queue.ts). */

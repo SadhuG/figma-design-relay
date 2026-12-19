@@ -47,6 +47,7 @@ import {
   heldNamespaceScript,
   hungScript,
   isFinished,
+  isUnfinished,
   listNamesScript,
   manualChecklist,
   maxPerWindow,
@@ -257,11 +258,11 @@ class Context {
 
   /** Follows a `running` answer through get_job (shared by every scenario that reads a value). */
   settle(session, res) {
-    if (res.json?.state === "running" && res.json.jobId) this.track(session, res.json.jobId);
+    if (isUnfinished(res)) this.track(session, res.json.jobId);
     return resolveRunning(res, (jobId) => this.final(session, jobId));
   }
 
-  /** run_script to its end: follows a `running` answer through get_job. */
+  /** run_script to its end: follows a `running` or `queued` answer through get_job. */
   async runWait(session, code, extra = {}) {
     const res = await session.call("run_script", { code, ...extra }, this.W + 120_000);
     const out = await this.settle(session, res);
@@ -1006,7 +1007,14 @@ f.fills = [{ type: "SOLID", color: { r: 0.9, g: 0.9, b: 1 } }]; return { id: f.i
         waited >= 7000 && waited <= 16_000,
         `the queue released after ${waited} ms, expected about 10 s`
       );
-      return `a cancelled script that never calls figma released the queue after ${waited} ms (expected about 10 s)`;
+      // The hung script may still write beside the next one: its record must say so.
+      const { changes } = res.json;
+      expect(
+        changes?.unreliable === true && changes.note?.includes(job.jobId),
+        `the next job's changes don't name the released job: ${JSON.stringify(changes)}`
+      );
+      expect(changes.counts?.created === 1, "the next job's record lost its created layer");
+      return `a cancelled script that never calls figma released the queue after ${waited} ms (expected about 10 s); the next job's changes are marked unreliable and name it (relaunch the plugin to clear that)`;
     },
   },
   {

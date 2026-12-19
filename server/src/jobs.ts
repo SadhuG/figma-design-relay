@@ -32,6 +32,7 @@ export interface JobRecord {
   createdAt: number;
   startedAt?: number;
   finishedAt?: number;
+  /** When it last reported work; its place in the queue is not work. */
   lastProgressAt?: number;
   progress?: JobProgress;
   response?: BridgeResponse;
@@ -41,6 +42,8 @@ export interface JobRecord {
   cancelRequestedAt?: number;
   /** When a queued job began to run: its 15-minute ceiling counts from here. */
   ranFrom?: number;
+  /** The plugin's queue moved on from it while it still runs (a cancelled script that hung). */
+  released?: boolean;
   /** Set when a job finished some other way than the cancel asked for. */
   note?: string;
   /** The plugin session (one run of the plugin) the call was sent to. */
@@ -305,14 +308,19 @@ export class JobStore {
     const record = this.jobs.get(jobId);
     if (!record || FINISHED.has(record.state)) return;
     const before = record.progress;
-    // A hello repeats a running job's place in line (0): a sign the plugin is there, not work.
-    const work =
-      record.state === "queued" ||
-      p.queuePosition !== 0 ||
-      p.done !== undefined ||
-      p.percent !== undefined ||
-      p.note !== undefined;
-    record.progress = { ...before, ...p };
+    // A place in line (a queue update, or a hello repeating it) is a sign the plugin is there,
+    // not work.
+    const counted = p.done !== undefined || p.total !== undefined || p.percent !== undefined;
+    const work = counted || p.note !== undefined;
+    const kept = { ...before };
+    if (counted) {
+      // One report's counters replace the last one's as a group: "1 done" after "100 of 100"
+      // must not read 1%, or still 100%.
+      delete kept.done;
+      delete kept.total;
+      delete kept.percent;
+    }
+    record.progress = { ...kept, ...p };
     // A place in line names its blocker each time, or none (an untracked call has no job to
     // name): an update without one clears the old blocker and the note it wrote.
     if (typeof p.queuePosition === "number" && p.queuePosition > 0 && !p.waitingBehind) {
@@ -354,6 +362,13 @@ export class JobStore {
       delete progress.note;
     }
     delete progress.waitingBehind;
+  }
+
+  /** The plugin's queue moved on from this job: it may still run, but holds nothing up. */
+  release(jobId: string): void {
+    const record = this.jobs.get(jobId);
+    // A lost job may come back: its hello says whether the queue let it go meanwhile.
+    if (record && (!FINISHED.has(record.state) || record.state === "lost")) record.released = true;
   }
 
   /** Records a confirmed cancel. The job keeps running until its answer arrives. */
@@ -435,8 +450,8 @@ export class JobStore {
   }
 
   /**
-   * When a running job's stall window began: its last progress, or its re-attachment if that
-   * progress came before a drop. Undefined for a job that has never reported any.
+   * When a running job's stall window last restarted: its last progress, or its re-attachment
+   * if that progress came before a drop. Undefined for a job that has never reported any.
    */
   quietSince(jobId: string): number | undefined {
     const record = this.jobs.get(jobId);
@@ -617,7 +632,8 @@ export class JobStore {
   private view(record: JobRecord): JobRecord {
     const copy = { ...record };
     if (copy.state === "running") {
-      const last = this.quietSince(record.jobId) ?? copy.startedAt ?? copy.createdAt;
+      const last =
+        this.quietSince(record.jobId) ?? copy.ranFrom ?? copy.startedAt ?? copy.createdAt;
       if (this.now() - last >= STALL_MS) copy.state = "stalled";
     }
     return copy;

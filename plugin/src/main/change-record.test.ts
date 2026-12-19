@@ -3,6 +3,7 @@ import {
   ChangeTracker,
   attachChanges,
   attachUnreliable,
+  overlapNote,
   diffSnapshots,
   followPageSwitches,
   snapshotPage,
@@ -322,6 +323,41 @@ describe("released jobs and notes", () => {
       changes: unreliable,
     });
     expect(attachUnreliable({ type: "t", requestId: "r", data: 5 }).data).toBe(5);
+  });
+
+  // A released script still running beside the next job can add layers the next job's snapshots
+  // pick up, and its edits join that job's undo step.
+  test("a job that ran beside a released one keeps its ids, marked unreliable", async () => {
+    const file = makeFile({ p1: ["a"] });
+    const tracker = new ChangeTracker({ snapshot: file.snapshot });
+    tracker.markOverlapped(["req-9"]);
+    await tracker.begin(file.page("p1"));
+    const record = await tracker.finish();
+    expect(record.unreliable).toBe(true);
+    expect(record.created).toEqual([]);
+    expect(record.note).toContain("req-9");
+    expect(record.note).toContain("inspect the file before undoing");
+    // A failure's line of ids says the doubt too.
+    const withIds = { ...record, created: ["1:2"], counts: { ...record.counts, created: 1 } };
+    const failed = attachChanges({ type: "t", requestId: "r", error: "boom" }, withIds);
+    expect(failed.error).toContain("(ids: 1:2) (full list: get_job) (unreliable:");
+    expect(failed.changes).toBe(withIds);
+  });
+
+  test("a job that overlapped nothing carries no unreliable mark", async () => {
+    const file = makeFile({ p1: ["a"] });
+    const tracker = new ChangeTracker({ snapshot: file.snapshot });
+    tracker.markOverlapped([]);
+    await tracker.begin(file.page("p1"));
+    expect("unreliable" in (await tracker.finish())).toBe(false);
+  });
+
+  test("with no record to give, the overlap is still said", () => {
+    const out = attachUnreliable({ type: "t", requestId: "r", data: { ok: 1 } }, ["req-9"]);
+    expect(out.data).toEqual({
+      ok: 1,
+      changes: { unreliable: true, overlapped: true, note: overlapNote(["req-9"]) },
+    });
   });
 
   test("a note added to the tracker always shows, even when nothing changed", async () => {

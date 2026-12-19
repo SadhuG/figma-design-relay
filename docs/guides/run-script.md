@@ -54,9 +54,12 @@ other symbol → `"mixed"`; circular references → `"[circular]"`; functions �
 
 - **`running` is not a failure.** Call `get_job` (with `waitMs`); do not re-run. `queued` means
   the same. If your client timed out first, call `get_job` without a jobId, or re-send with the
-  same `requestKey`. A `requestKey` is forgotten 30 minutes after its job finished, when the job
-  is evicted (past 100 per file) or when the leader relay session changes; then a re-send runs
-  again. Use a fresh one for each distinct script.
+  same `requestKey`. A `requestKey` is forgotten 30 minutes after its job finished, once 1,000
+  newer jobs of that file have finished, or when the leader relay session changes; then a re-send
+  runs again. Use a fresh one for each distinct script.
+- **Results are kept for less.** A file keeps its last 100 finished results, plus up to 20 that
+  nobody has read yet. An older job keeps only its record: `get_job` and a re-send say its result
+  is no longer kept, and the script does not run again.
 - **Ceilings.** Without progress a job fails at 15 minutes (a cancel is sent); progress extends
   it, up to 60 minutes. `stalled` means no progress for 2 minutes.
 - **`relay.progress(done, total?, note?)`** reports progress (at most 5 a second).
@@ -72,7 +75,9 @@ other symbol → `"mixed"`; circular references → `"[circular]"`; functions �
   `queuePosition` and the job it waits behind). A quick editing call stuck behind a job is
   refused after about 170 s with "Not run ... Nothing was changed". A cancelled hung script
   releases the queue 10 s after the plugin receives the cancel (a synchronous loop never does;
-  an unguarded script is never released), and it can still write to layers it holds.
+  an unguarded script is never released), and it can still write to layers it holds. Until it
+  ends, the jobs after it report `changes` with `unreliable: true`: some of the listed layers may
+  be its, and one undo may take its edits too. If it never ends, relaunch the plugin.
 - **`lost` can be final.** Read the reason: after a disconnect it can return to `running` or
   settle late (within 5 minutes, for a job the relay still knows); after a relay restart or
   session change, or with the reason "The plugin restarted...", it is final.

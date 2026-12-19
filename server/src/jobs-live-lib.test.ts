@@ -188,6 +188,12 @@ describe("resolveRunning", () => {
     expect(out.changes).toEqual({ created: [] });
   });
 
+  test("a queued answer is followed the same way", async () => {
+    const queued = { isError: false, text: "", json: { state: "queued", jobId: "j3" } };
+    const out = await resolveRunning(queued, async () => ({ state: "done", data: { value: 2 } }));
+    expect(out.json.value).toBe(2);
+  });
+
   test("a job that failed comes back as an error with its text", async () => {
     const running = { isError: false, text: "", json: { state: "running", jobId: "j2" } };
     const out = await resolveRunning(running, async () => ({ state: "failed", error: "boom" }));
@@ -292,6 +298,23 @@ describe("script sources", () => {
     expect(kids.map((k) => k.removed)).toEqual([true, false, true, false]);
     const names = await compiles(listNamesScript())(figma, undefined);
     expect(names).toEqual([`${PREFIX}a`, `${PREFIX}b`]);
+  });
+
+  // Slides moves a script's new layers off the page into a slide.
+  test("in Slides, listing and cleanup reach the layers inside each slide", async () => {
+    const removed: string[] = [];
+    const layer = (name: string) => ({ name, remove: () => removed.push(name) });
+    const slide = { type: "SLIDE", name: "1", children: [layer("Hero"), layer(`${PREFIX}a`)] };
+    const figma = {
+      editorType: "slides",
+      currentPage: {
+        children: [{ type: "SLIDE_GRID", name: "grid" }],
+        findAll: (match: (n: unknown) => boolean) => [slide].filter(match),
+      },
+    };
+    expect(await compiles(listNamesScript())(figma, undefined)).toEqual([`${PREFIX}a`]);
+    expect(await compiles(cleanupScript())(figma, undefined)).toEqual({ removed: 1 });
+    expect(removed).toEqual([`${PREFIX}a`]);
   });
 
   test("bad script kinds are refused", () => {

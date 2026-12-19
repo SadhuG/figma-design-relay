@@ -6,6 +6,7 @@ import {
   Bridge,
   CANCEL_BUSY_MESSAGE,
   CANCEL_TIMEOUT_MS,
+  CANCELLED_OVERLAPPED_MESSAGE,
   CANCELLED_RELEASED_MESSAGE,
   DEPARTED_TTL_MS,
   DepartedFiles,
@@ -280,6 +281,43 @@ test("describes each connection with when it connected, list_files unchanged", a
   expect(file.fileKey).toBe("target");
   expect(file.connectedAt).toBeGreaterThanOrEqual(before);
   expect(bridge.listConnectedFiles()).toEqual([{ fileKey: "target", fileName: "Unknown" }]);
+});
+
+test("a job the plugin's queue released is not the file's running one, but keeps its record", async () => {
+  const target = await connect("target");
+  const bridge = leader.getBridge();
+  const sent: string[] = [];
+  target.on("message", (d) => {
+    const f = JSON.parse(d.toString());
+    if (f.type === "run_script") sent.push(f.requestId);
+  });
+  const jobsOf = () => bridge.describeConnections().find((f) => f.fileKey === "target")!.jobs;
+  const wait = async (check: () => boolean) => {
+    for (let i = 0; i < 200 && !check(); i++) await new Promise((r) => setTimeout(r, 5));
+    expect(check()).toBe(true);
+  };
+  const progress = (jobId: string, p: object) =>
+    target.send(JSON.stringify({ type: "relay-progress", jobId, progress: p }));
+  bridge.sendWithParams("run_script", undefined, { code: "1" }, "target").catch(() => {});
+  bridge.sendWithParams("run_script", undefined, { code: "2" }, "target").catch(() => {});
+  await wait(() => sent.length === 2);
+  const [hung, next] = sent;
+  progress(next, { queuePosition: 1 });
+  await wait(() => jobsOf().queued === 1);
+  expect(jobsOf().running?.jobId).toBe(hung);
+  progress(hung, { released: true });
+  progress(next, { queuePosition: 0 });
+  await wait(() => jobsOf().queued === 0);
+  expect(jobsOf().running?.jobId).toBe(next);
+  // Not progress, and the job stays live for its late answer.
+  expect(bridge.jobs.get(hung)!.state).toBe("running");
+  expect(bridge.jobs.get(hung)!.lastProgressAt).toBeUndefined();
+  expect(bridge.jobs.get(hung)!.progress).toBeUndefined();
+  target.send(JSON.stringify({ type: "run_script", requestId: next, data: { ok: true } }));
+  await wait(() => bridge.jobs.get(next)!.state === "done");
+  expect(jobsOf()).toEqual({ queued: 0 });
+  target.send(JSON.stringify({ type: "run_script", requestId: hung, data: { ok: true } }));
+  await wait(() => bridge.jobs.get(hung)!.state === "done");
 });
 
 test("each file reports its running job, agent, progress and the queue length", async () => {
@@ -3221,7 +3259,7 @@ describe("job progress", () => {
       fire(HARD_CEILING_MS); // rescheduled when it started
       const job = leader.getBridge().jobs.get(id)!;
       expect(job.state).toBe("failed");
-      expect(job.reason).toContain("hit the 15-minute limit");
+      expect(job.reason).toContain("exceeded 15 minutes");
     });
   });
 
@@ -3355,6 +3393,19 @@ describe("job progress", () => {
     });
   });
 
+  test("a first progress past 15 minutes ends the job when the ceiling's timer lags", async () => {
+    await withClock(async ({ fire, advance }) => {
+      const { target, id, call } = await started();
+      fire(WAIT_LIMIT_MS);
+      await call;
+      advance(HARD_CEILING_MS + 500);
+      target.send(frame(id, { done: 1 }));
+      await settled(target);
+      expect(leader.getBridge().jobs.get(id)!.state).toBe("failed");
+      expect(pendingOf().has(id)).toBe(false);
+    });
+  });
+
   test("without progress the job fails at 15 minutes", async () => {
     await withClock(async ({ fire, advance }) => {
       const { id, call } = await started();
@@ -3414,7 +3465,13 @@ describe("job progress", () => {
       const { target, id, call } = await started();
       fire(WAIT_LIMIT_MS);
       await call;
-      advance(ABSOLUTE_CEILING_MS - 60_000);
+      // A report every 100 s keeps it alive past its 15 minutes.
+      for (let at = 100_000; at <= ABSOLUTE_CEILING_MS - 100_000; at += 100_000) {
+        advance(100_000);
+        target.send(frame(id, { done: at }));
+        await settled(target);
+      }
+      advance(40_000);
       target.send(frame(id, { done: 1 }));
       await settled(target);
       fire(HARD_CEILING_MS);
@@ -3960,6 +4017,42 @@ describe("get_job", () => {
         const job = leader.getBridge().jobs.get(id)!;
         expect(job.state).toBe("cancelled");
         expect(job.reason).not.toContain("one undo");
+      });
+    });
+
+    test("a cancelled job that ran beside a released one keeps its ids, with no undo promise", async () => {
+      await withManualTimers(async () => {
+        const { target, frames } = await plugin((jobId) => ({ jobId, outcome: "cancelled" }));
+        const call = leader
+          .getBridge()
+          .sendWithParams("run_script", undefined, { code: "1" }, "target");
+        await new Promise((r) => setTimeout(r, 30));
+        const id = frames.find((f) => f.type === "run_script")!.requestId;
+        await leader.getBridge().handleLocal("cancel_job", { jobId: id });
+        target.send(
+          JSON.stringify({
+            type: "run_script",
+            requestId: id,
+            error: "Cancelled by request\nChanges: created 1, removed 0 (ids: 1:2)",
+            code: "cancelled",
+            changes: {
+              created: ["1:2"],
+              changed: [],
+              removed: [],
+              counts: { created: 1, changed: null, removed: 0 },
+              truncated: false,
+              unreliable: true,
+              overlapped: true,
+              note: "Job req-0 was still running.",
+            },
+          })
+        );
+        const resp = await call;
+        expect(resp.error).toContain(CANCELLED_OVERLAPPED_MESSAGE);
+        expect(resp.error).not.toContain("This job was released");
+        expect(resp.error).not.toContain("one undo removes");
+        expect(resp.error).toContain("(ids: 1:2)");
+        expect(leader.getBridge().jobs.get(id)!.state).toBe("cancelled");
       });
     });
 
@@ -4649,6 +4742,50 @@ describe("lost and re-attached jobs", () => {
     }
   });
 
+  // Silent to 14:59, gone for two seconds: the first report after its 15 minutes are up comes too
+  // late to extend them, even though it arrives before the ceiling's own timer runs.
+  test("a silent job's first progress past 15 minutes, after a drop, doesn't revive it", async () => {
+    const { target, id } = await startJob();
+    const bridge = leader.getBridge();
+    const start = Date.now();
+    try {
+      setSystemTime(start + HARD_CEILING_MS - 1_000);
+      await closeAndWaitLost(target, id);
+      const next = await connect("target");
+      setSystemTime(start + HARD_CEILING_MS + 1_000);
+      next.send(JSON.stringify({ type: "relay-progress", jobId: id, progress: { done: 1 } }));
+      await until(() => !["lost", "running"].includes(bridge.jobs.get(id)!.state));
+      const job = bridge.jobs.get(id)!;
+      expect(job.state).toBe("failed");
+      expect(job.reason).toContain("exceeded 15 minutes");
+      expect((bridge as any).pending.has(id)).toBe(false);
+    } finally {
+      setSystemTime();
+    }
+  });
+
+  test("a job reporting until a drop across its 15 minutes is revived by its next progress", async () => {
+    const { target, id } = await startJob();
+    const bridge = leader.getBridge();
+    const start = Date.now();
+    try {
+      setSystemTime(start + HARD_CEILING_MS - 30_000);
+      target.send(JSON.stringify({ type: "relay-progress", jobId: id, progress: { done: 1 } }));
+      await until(() => bridge.jobs.get(id)!.progress !== undefined);
+      setSystemTime(start + HARD_CEILING_MS - 1_000);
+      await closeAndWaitLost(target, id);
+      const next = await connect("target");
+      setSystemTime(start + HARD_CEILING_MS + 1_000);
+      next.send(JSON.stringify({ type: "relay-progress", jobId: id, progress: { done: 2 } }));
+      await until(() => bridge.jobs.get(id)!.state !== "lost");
+      await settled();
+      expect(bridge.jobs.get(id)!.state).toBe("running");
+      expect(bridge.jobs.get(id)!.progress?.done).toBe(2);
+    } finally {
+      setSystemTime();
+    }
+  });
+
   test("a re-attached job that goes quiet still hits the ceiling", async () => {
     const { target, id } = await startJob();
     target.send(JSON.stringify({ type: "relay-progress", jobId: id, progress: { done: 1 } }));
@@ -4695,6 +4832,25 @@ describe("lost and re-attached jobs", () => {
       setSystemTime();
       spy.mockRestore();
     }
+  });
+
+  test("a hello marks a job released while the socket was down", async () => {
+    const { target, id } = await startJob();
+    const bridge = leader.getBridge();
+    await closeAndWaitLost(target, id);
+    const back = await connect("target");
+    back.send(
+      JSON.stringify({
+        type: "relay-hello",
+        running: [
+          { requestId: id, type: "run_script", startedAt: 1, queuePosition: 0, released: true },
+        ],
+      })
+    );
+    await until(() => bridge.jobs.get(id)!.state !== "lost");
+    expect(bridge.jobs.get(id)!.state).toBe("running");
+    const jobs = bridge.describeConnections().find((f) => f.fileKey === "target")!.jobs;
+    expect(jobs).toEqual({ queued: 0 });
   });
 
   test("a flushed late response settles a lost job, with or without a hello", async () => {

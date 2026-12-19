@@ -376,6 +376,10 @@ export default function App() {
           progress.current.finish(msg.requestId);
           jobs.current.finish(msg.requestId);
           bumpActivity();
+          // The status page stops showing it too. A relay too old to know the field ignores it.
+          if (socketRef.current?.readyState === WebSocket.OPEN) {
+            socketRef.current.send(relayProgressFrame(msg.requestId, { released: true }));
+          }
         }
         return;
       }
