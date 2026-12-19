@@ -149,16 +149,50 @@ describe("JobStore", () => {
     expect(store.get("b")!.state).toBe("done");
   });
 
-  test("a hello counts as a heartbeat: the re-attached job does not read stalled", () => {
+  // A drop hides progress the script may have made, so a job that was reporting when it was
+  // lost gets one fresh stall window. The hello itself is not work: its time is kept apart.
+  test("a job that was reporting progress gets one fresh window after a drop, not one per drop", () => {
     const c = clock();
     const store = new JobStore({ now: c.now });
     store.create(input({ jobId: "a" }));
-    c.advance(HARD_CEILING_MS + STALL_MS + 1);
+    c.advance(HARD_CEILING_MS);
+    store.progress("a", { done: 1 });
+    const worked = c.now();
+    c.advance(STALL_MS - 10_000);
     store.fail("a", "lost", "gone");
-    expect(store.reattach("a")).toBe(true);
-    const a = store.get("a")!;
-    expect(a.state).toBe("running");
-    expect(a.lastProgressAt).toBe(c.now());
+    c.advance(60_000);
+    expect(store.reattach("a", 0)).toBe(true);
+    const back = c.now();
+    expect(store.get("a")!.state).toBe("running");
+    expect(store.get("a")!.lastProgressAt).toBe(worked);
+    expect(store.quietSince("a")).toBe(back);
+    // Still nothing reported: the next drop gives no second window.
+    c.advance(STALL_MS - 10_000);
+    store.fail("a", "lost", "gone");
+    c.advance(5_000);
+    store.reattach("a", 0);
+    expect(store.quietSince("a")).toBe(back);
+    c.advance(STALL_MS);
+    expect(store.get("a")!.state).toBe("stalled");
+    // Real progress starts a new window, and earns one for the next drop.
+    store.progress("a", { done: 2 });
+    expect(store.quietSince("a")).toBe(c.now());
+  });
+
+  test("a job that never reported progress gets nothing from reconnecting", () => {
+    const c = clock();
+    const store = new JobStore({ now: c.now });
+    store.create(input({ jobId: "a" }));
+    c.advance(STALL_MS + 1);
+    store.fail("a", "lost", "gone");
+    store.reattach("a", 0);
+    expect(store.get("a")!.lastProgressAt).toBeUndefined();
+    expect(store.quietSince("a")).toBeUndefined();
+    expect(store.get("a")!.state).toBe("stalled");
+    // A hello on a new socket while the job is still live says only its place: not work either.
+    store.progress("a", { queuePosition: 0 });
+    expect(store.get("a")!.lastProgressAt).toBeUndefined();
+    expect(store.get("a")!.state).toBe("stalled");
   });
 
   test("a job lost while queued comes back queued, and queuePosition 0 starts it", () => {

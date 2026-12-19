@@ -4597,8 +4597,30 @@ describe("lost and re-attached jobs", () => {
     expect(bridge.jobs.get(id)!.progress).toEqual({ done: 3 });
   });
 
-  test("re-attaching puts the hard ceiling back, and the hello keeps the job alive past it", async () => {
+  // A hung script's plugin still answers hellos: reconnecting must not keep it alive.
+  test("a re-attached job that never reported progress ends at its 15 minutes", async () => {
     const { target, id } = await startJob();
+    const bridge = leader.getBridge();
+    const startedAt = bridge.jobs.get(id)!.createdAt;
+    setSystemTime(startedAt + HARD_CEILING_MS - 1_000);
+    try {
+      await closeAndWaitLost(target, id);
+      const next = await connect("target");
+      next.send(hello(id));
+      await until(() => bridge.jobs.get(id)!.state !== "lost");
+      setSystemTime(startedAt + HARD_CEILING_MS + 1);
+      (bridge as any).pending.get(id).rescheduleCeiling(0);
+      await until(() => bridge.jobs.get(id)!.state === "failed");
+      expect(bridge.jobs.get(id)!.reason).toContain("exceeded 15 minutes");
+    } finally {
+      setSystemTime();
+    }
+  });
+
+  test("re-attaching puts the hard ceiling back, and a job that was working stays alive past it", async () => {
+    const { target, id } = await startJob();
+    target.send(JSON.stringify({ type: "relay-progress", jobId: id, progress: { done: 1 } }));
+    await until(() => leader.getBridge().jobs.get(id)!.progress !== undefined);
     await closeAndWaitLost(target, id);
     const next = await connect("target");
     const realSetTimeout = globalThis.setTimeout;
@@ -4620,7 +4642,7 @@ describe("lost and re-attached jobs", () => {
       await until(() => bridge.jobs.get(id)!.state !== "lost");
       expect(handlers).toHaveLength(1);
       handlers[0]();
-      // The hello counted as a heartbeat, so the check at 15 minutes finds fresh progress.
+      // It was reporting when it was lost, so it has a fresh window from the hello on.
       expect(bridge.jobs.get(id)!.state).toBe("running");
     } finally {
       spy.mockRestore();
@@ -4629,6 +4651,8 @@ describe("lost and re-attached jobs", () => {
 
   test("a re-attached job that goes quiet still hits the ceiling", async () => {
     const { target, id } = await startJob();
+    target.send(JSON.stringify({ type: "relay-progress", jobId: id, progress: { done: 1 } }));
+    await until(() => leader.getBridge().jobs.get(id)!.progress !== undefined);
     await closeAndWaitLost(target, id);
     const next = await connect("target");
     const realSetTimeout = globalThis.setTimeout;
@@ -5570,6 +5594,12 @@ describe("lost and re-attached jobs", () => {
     );
     expect(hit.fileKey).toBe("target-w1");
     expect(hit.data).toEqual({ ok: true, duplicate: true });
+    // The caller sees only the data and the notice: it must name the file the ids are in.
+    expect(hit.notice).toContain('"target-w1"');
+    const byOldKey = await bridge.handleLocal("get_job", { requestKey: "k" }, "target");
+    expect(byOldKey.notice).toContain('"target-w1"');
+    const byNewKey = await bridge.handleLocal("get_job", { requestKey: "k" }, "target-w1");
+    expect(byNewKey.notice).toBeUndefined();
     await settled();
     expect(frames.length).toBe(sent);
   });
@@ -5693,6 +5723,22 @@ describe("lost and re-attached jobs", () => {
     expect(record.delivered).toBeFalsy();
     expect(await lookup("target", "import_html_layers")).toBe("done");
     expect(record.delivered).toBe(true);
+    // Its own run holds the key: nothing to warn about. Once a copy (or a relaunch) does, every
+    // lookup says so beside the node ids.
+    const lookups: Array<[Record<string, unknown>, string | undefined]> = [
+      [{ requestKey: "k" }, "target"],
+      [{ jobId: id }, undefined],
+    ];
+    for (const [by, key] of lookups) {
+      expect((await bridge.handleLocal("get_job", by, key)).notice).toBeUndefined();
+    }
+    target.close();
+    await until(() => !(bridge as any).connections.has("target"));
+    await connectWith("fileKey=target&fileName=Acme&session=s2&durable=1");
+    for (const [by, key] of lookups) {
+      const got = await bridge.handleLocal("get_job", by, key);
+      expect(got.notice).toContain("another run of the plugin");
+    }
   });
 
   // `delivered` decides which results are dropped first: it is set only by an answer that

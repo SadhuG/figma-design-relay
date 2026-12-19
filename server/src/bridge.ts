@@ -1671,6 +1671,8 @@ export class Bridge {
     }
     // Says which file a requestKey given by name or stale key was resolved to.
     let keyNotice: string | undefined;
+    /** The key a requestKey was looked up under. */
+    let askedKey: string | undefined;
     // By requestKey: the file's newest job a call with that key started (a retry's way back to
     // its job when it has no jobId); the file need not be connected.
     if (jobId === undefined && requestKey !== undefined) {
@@ -1711,6 +1713,7 @@ export class Bridge {
         };
       }
       jobId = found.jobId;
+      askedKey = key;
     }
     if (jobId === undefined) {
       try {
@@ -1742,6 +1745,8 @@ export class Bridge {
     const { response, paramsHash: _paramsHash, movedTo: _movedTo, delivered: _d, ...view } = record;
     // Its caller now has the result.
     if (response) this.jobs.markDelivered(jobId);
+    // Whose node ids a stored outcome holds, when not simply the open file's.
+    const notice = (response && this.jobRunNotice(record, askedKey)) ?? keyNotice;
     const running =
       record.state === "running" || record.state === "stalled" || record.state === "queued"
         ? {
@@ -1764,7 +1769,7 @@ export class Bridge {
         ...(response && response.error === undefined ? { data: response.data } : {}),
         ...(record.resultDropped ? { message: RESULT_DROPPED_MESSAGE } : {}),
       },
-      ...(keyNotice ? { notice: keyNotice } : {}),
+      ...(notice ? { notice } : {}),
     };
   }
 
@@ -1936,7 +1941,7 @@ export class Bridge {
       if (requestKey !== undefined && exactKey && options.session === undefined) {
         const known = this.keyedAnswer(jobTool, exactKey, requestKey, paramsHash);
         if (known) {
-          resolveCall(this.storedReply(known, logged, origin));
+          resolveCall(this.storedReply(known, logged, origin, { key: exactKey }));
           return;
         }
       }
@@ -1976,7 +1981,14 @@ export class Bridge {
         known.job.session !== undefined &&
         known.job.session !== options.session;
       if (known && !otherSession) {
-        resolveCall(this.storedReply(known, logged, origin, { entry, notice, matchedBy }));
+        resolveCall(
+          this.storedReply(known, logged, origin, {
+            key: entry.fileKey,
+            session: entry.session,
+            notice,
+            matchedBy,
+          })
+        );
         return;
       }
 
@@ -2213,7 +2225,7 @@ ${notice}`);
           // The timer was set for 15 minutes from the start, so that much has passed. Past it,
           // the job lives only while progress is fresh, and never beyond the absolute cap.
           const job = this.jobs.get(requestId);
-          const lastProgressAt = job?.lastProgressAt;
+          const lastProgressAt = this.jobs.quietSince(requestId);
           // The 60-minute cap counts from when the call was sent and comes first: neither a late
           // start nor fresh progress moves it.
           const untilAbsolute = startedAt + ABSOLUTE_CEILING_MS - this.jobs.time();
@@ -2286,36 +2298,49 @@ ${notice}`);
   }
 
   /**
-   * A stored answer as its caller gets it, logged and marked delivered. It is the job's own
-   * run's, node ids included, so it is labelled with that run's file, key and session, not with
-   * the connection the call found. When that connection is a copy on another key, or another
-   * run now holds the job's key (a relaunch, or a copy opened meanwhile: the relay can't tell
-   * which), a notice says so. `found` is the connection a key that isn't exact resolved to.
+   * What a caller must know before using a stored job's node ids: they belong to the job's own
+   * run. Said when the call named another key (`askedKey`) than the one that run is on now, and
+   * when another run holds the job's key (a relaunch, or a copy opened meanwhile: the relay
+   * can't tell which). Undefined when the ids are simply the open file's.
+   */
+  private jobRunNotice(job: JobRecord, askedKey?: string): string | undefined {
+    const key = routeKey(job);
+    const ranIn = `Note: this answer is from job ${job.jobId}, which ran in ${JSON.stringify(job.fileName)} (fileKey: ${key})`;
+    const holder = this.connections.get(key);
+    const retaken =
+      holder !== undefined && job.session !== undefined && holder.session !== job.session;
+    if (retaken) {
+      return `${ranIn}. That key is now held by another run of the plugin: the plugin was relaunched, or a copy of the file was opened. Check that its node ids are in the open file (get_node) before using them.`;
+    }
+    if (askedKey !== undefined && askedKey !== key) {
+      return `${ranIn}, not in the file that has fileKey "${askedKey}" now. Its node ids belong to the first: pass fileKey "${key}" to work on them.`;
+    }
+    return undefined;
+  }
+
+  /**
+   * A stored answer as its caller gets it, logged and marked delivered. It is labelled with the
+   * job's own run (file, key and session), not with the connection the call found, and says so
+   * when the two differ (see jobRunNotice). `asked` is the key the call named, or the one a
+   * name or stale key resolved to, with that connection's session and routing notice.
    */
   private storedReply(
     known: { job: JobRecord; answer: BridgeResponse; delivers: boolean },
     logged: string,
     origin: CallOrigin,
-    found?: { entry: ConnectionEntry; notice?: string; matchedBy?: MatchedBy }
+    asked: { key: string; session?: string; notice?: string; matchedBy?: MatchedBy }
   ): BridgeResponse {
     const { job, answer, delivers } = known;
     const where = { fileKey: routeKey(job), fileName: job.fileName };
-    const name = JSON.stringify(job.fileName);
-    const holder = this.connections.get(where.fileKey);
-    let notice = found?.notice;
-    if (found && where.fileKey !== found.entry.fileKey) {
-      notice = `Note: this answer is from job ${job.jobId}, which ran in ${name} (fileKey: ${where.fileKey}), not in the open copy with fileKey "${found.entry.fileKey}". Its node ids belong to that file: pass fileKey "${where.fileKey}" to work on them.`;
-    } else if (holder && job.session !== undefined && holder.session !== job.session) {
-      notice = `Note: this answer is from job ${job.jobId}, which ran in ${name} (fileKey: ${where.fileKey}). That key is now held by another run of the plugin: the plugin was relaunched, or a copy of the file was opened. Check that its node ids are in the open file (get_node) before using them.`;
-    }
-    const session = job.session ?? found?.entry.session;
+    const notice = this.jobRunNotice(job, asked.key) ?? asked.notice;
+    const session = job.session ?? asked.session;
     if (delivers) this.jobs.markDelivered(job.jobId);
     this.activity.start(logged, origin, where)(answer.error);
     return {
       ...answer,
       ...where,
       ...(session === undefined ? {} : { session }),
-      ...(found?.matchedBy ? { matchedBy: found.matchedBy } : {}),
+      ...(asked.matchedBy ? { matchedBy: asked.matchedBy } : {}),
       ...(notice === undefined ? {} : { notice }),
       // The error text survives the follower hop, so the notice rides in it too.
       ...(answer.error === undefined || notice === undefined

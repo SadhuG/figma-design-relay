@@ -190,6 +190,10 @@ export class JobStore {
   /** Each finished job's place in finishing order, which decides what is trimmed first. */
   private readonly finishOrder = new WeakMap<JobRecord, number>();
   private finishCount = 0;
+  /** When each `lost` job was lost. */
+  private readonly lostAt = new WeakMap<JobRecord, number>();
+  /** Jobs whose last progress came before a drop: when they were re-attached (see quietSince). */
+  private readonly resumedAt = new WeakMap<JobRecord, number>();
 
   constructor(
     opts: {
@@ -301,6 +305,13 @@ export class JobStore {
     const record = this.jobs.get(jobId);
     if (!record || FINISHED.has(record.state)) return;
     const before = record.progress;
+    // A hello repeats a running job's place in line (0): a sign the plugin is there, not work.
+    const work =
+      record.state === "queued" ||
+      p.queuePosition !== 0 ||
+      p.done !== undefined ||
+      p.percent !== undefined ||
+      p.note !== undefined;
     record.progress = { ...before, ...p };
     // A place in line names its blocker each time, or none (an untracked call has no job to
     // name): an update without one clears the old blocker and the note it wrote.
@@ -311,7 +322,10 @@ export class JobStore {
         delete record.progress.note;
       }
     }
-    record.lastProgressAt = this.now();
+    if (work) {
+      record.lastProgressAt = this.now();
+      this.resumedAt.delete(record);
+    }
     const progress = record.progress;
     // Waiting behind another editing call reads `queued` (never stalled); position 0 means it
     // began, and so does any work reported (a missed position 0 must not leave it queued).
@@ -409,9 +423,24 @@ export class JobStore {
     }
     delete record.finishedAt;
     delete record.reason;
-    // The hello is a sign of life: the job must not read stalled, or hit the ceiling, at once.
-    record.lastProgressAt = this.now();
+    // Progress made during the drop was not heard. A job that was still reporting when it was
+    // lost gets one fresh stall window; with no progress since the last one, no more, so a hung
+    // script can't live on by reconnecting.
+    const last = record.lastProgressAt;
+    const lostAt = this.lostAt.get(record) ?? this.now();
+    if (last !== undefined && lostAt - last < STALL_MS && !this.resumedAt.has(record)) {
+      this.resumedAt.set(record, this.now());
+    }
     return true;
+  }
+
+  /**
+   * When a running job's stall window began: its last progress, or its re-attachment if that
+   * progress came before a drop. Undefined for a job that has never reported any.
+   */
+  quietSince(jobId: string): number | undefined {
+    const record = this.jobs.get(jobId);
+    return record && (this.resumedAt.get(record) ?? record.lastProgressAt);
   }
 
   /**
@@ -431,6 +460,7 @@ export class JobStore {
     record.state = state;
     record.reason = reason;
     this.markFinished(record);
+    if (state === "lost") this.lostAt.set(record, this.now());
     this.wake(record);
     // A lost job may still be recovered: the sweep trims it once it no longer can be.
     if (state !== "lost") this.enforceLimit(routeKey(record));
@@ -587,7 +617,7 @@ export class JobStore {
   private view(record: JobRecord): JobRecord {
     const copy = { ...record };
     if (copy.state === "running") {
-      const last = copy.lastProgressAt ?? copy.startedAt ?? copy.createdAt;
+      const last = this.quietSince(record.jobId) ?? copy.startedAt ?? copy.createdAt;
       if (this.now() - last >= STALL_MS) copy.state = "stalled";
     }
     return copy;

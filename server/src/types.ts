@@ -219,7 +219,7 @@ export interface SendOptions {
   /**
    * `get_job` by requestKey only: a tool asking for the job its own call started. Only a job of
    * this tool under exactly this fileKey is answered (else `none`), so no other job is shown or
-   * marked read. An older leader ignores it and forgives the key, saying so in a notice.
+   * marked read. A leader that predates it has no jobs, and refuses the lookup.
    */
   storedJobOf?: string;
 }

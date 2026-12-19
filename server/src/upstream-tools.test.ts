@@ -881,19 +881,18 @@ describe("import_html_layers keyed retry without its source file", () => {
     expect(sent.some((s) => s.type === "import_html_layers")).toBe(false);
   });
 
-  // get_job forgives a mistyped key or a name by using another open file, and says so in its
-  // notice. That is another file's import, never this call's.
-  test("a job found in another file than the key names is not this call's", async () => {
+  // The relay's own word on the job (another run holds the file's key now) is kept beside it.
+  test("the relay's notice on the stored job is shown too", async () => {
     nextData = { state: "done", tool: "import_html_layers", jobId: "j1", data: { ok: true } };
-    nextNotice = 'Note: "typo" is not a connected fileKey, so this call used "Other".';
+    nextNotice = "Note: that key is now held by another run of the plugin.";
     const result = await call("import_html_layers", {
       source: "gone-layers.json",
-      fileKey: "typo",
+      fileKey: "f",
       requestKey: "k",
     });
-    expect(result.isError).toBe(true);
-    expect(JSON.stringify(result)).toContain("gone-layers.json");
-    expect(JSON.stringify(result)).not.toContain("j1");
+    expect(result.isError).toBeFalsy();
+    expect(JSON.stringify(result)).toContain("stored record of job j1");
+    expect(JSON.stringify(result)).toContain("another run of the plugin");
   });
 
   test("a lookup that fails leaves the missing source as the error", async () => {

@@ -1223,9 +1223,8 @@ export function registerTools(
           layers = await loadLayersJson(source, process.cwd());
         } catch (err) {
           if (params.requestKey === undefined || fileKey === undefined) throw err;
-          // The relay's record of an import under exactly this key only. An older relay forgives
-          // a mistyped key or a name by using another open file, and says so in a notice: that
-          // file's import is not this call's.
+          // The relay's record of an import under exactly this key only: never another file's,
+          // whose import is not this call's (a relay without `storedJobOf` has no jobs at all).
           const stored = await node
             .sendWithParams("get_job", undefined, { requestKey: params.requestKey }, fileKey, {
               storedJobOf: "import_html_layers",
@@ -1236,7 +1235,6 @@ export function registerTools(
           if (
             !stored ||
             stored.error !== undefined ||
-            stored.notice !== undefined ||
             !job ||
             job.tool !== "import_html_layers" ||
             job.state === "none" ||
@@ -1246,7 +1244,7 @@ export function registerTools(
           }
           return renderResponse(async () => ({
             ...stored,
-            notice: `The source file could not be read (${err instanceof Error ? err.message : String(err)}), so this is the stored record of job ${String(job.jobId)}, which has this requestKey; nothing was sent to Figma. Its parameters could not be compared with this call's.`,
+            notice: `The source file could not be read (${err instanceof Error ? err.message : String(err)}), so this is the stored record of job ${String(job.jobId)}, which has this requestKey; nothing was sent to Figma. Its parameters could not be compared with this call's.${stored.notice ? `\n\n${stored.notice}` : ""}`,
           }));
         }
         return await renderResponse(() =>
