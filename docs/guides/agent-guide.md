@@ -291,8 +291,10 @@ A call that can outlive one MCP call (`run_script`, `import_html_layers`, `gener
   the job fails saying its outcome is unknown, so inspect the file before re-running.
 - **If your client timed out before the relay answered,** call `get_job` without a jobId to list
   this file's recent jobs, or re-send with the same `requestKey`. A `requestKey` is forgotten
-  when the job expires (30 minutes after it finished), when it is evicted (past 1,000
-  finished jobs per file, oldest finished first) or when the leader relay session changes; after that a re-send runs again. Use a fresh
+  when the job expires (30 minutes after it finished), when the leader relay session changes, or,
+  in a file with more than 1,000 finished jobs, when its record is removed (jobs without a
+  `requestKey` go first, then the oldest keyed ones, the 20 newest unread last); after that a
+  re-send runs again. Use a fresh
   `requestKey` for each distinct script.
 - **Progress.** `relay.progress(done, total?, note?)` inside a script reports progress and
   extends its deadline; it is throttled to 5 a second. The other job tools report their own:
@@ -310,9 +312,10 @@ A call that can outlive one MCP call (`run_script`, `import_html_layers`, `gener
   `Promise.resolve()` lets no cancel in. A 0 ms timer receives the cancel but starves the
   sandbox, so the script does not stop. A script without pauses runs to the end: wait with
   `get_job`. A script that declares its own `figma` runs but cannot be cancelled. The guard is
-  cooperative, not a security boundary. Changes made before a cancel stay; one undo removes
-  them, unless `get_job` reports the job's changes as unreliable: the queue released it while
-  it ran, so another edit may follow it in the undo history. Inspect the file before undoing. Record: [`2026-11-14-release-3-live-check.md`](../reference/2026-11-14-release-3-live-check.md).
+  cooperative, not a security boundary. Changes made before a cancel stay. One undo removes
+  them only if nothing else has edited the file since, the script never called
+  `figma.commitUndo()`, and `get_job` does not report the job's changes as unreliable (the queue
+  released it, or an earlier job, while it ran). Otherwise inspect the file before undoing. Record: [`2026-11-14-release-3-live-check.md`](../reference/2026-11-14-release-3-live-check.md).
 - **Queueing.** Editing calls to one file run one at a time. A call can answer `queued` with a
   `queuePosition` (1 is next) and the job it waits behind. A quick editing call stuck behind a
   job is refused about 170 s after the relay sent it with "Not run ... Nothing was changed";

@@ -54,12 +54,16 @@ other symbol → `"mixed"`; circular references → `"[circular]"`; functions �
 
 - **`running` is not a failure.** Call `get_job` (with `waitMs`); do not re-run. `queued` means
   the same. If your client timed out first, call `get_job` without a jobId, or re-send with the
-  same `requestKey`. A `requestKey` is forgotten 30 minutes after its job finished, once 1,000
-  newer jobs of that file have finished, or when the leader relay session changes; then a re-send
-  runs again. Use a fresh one for each distinct script.
-- **Results are kept for less.** A file keeps its last 100 finished results, plus up to 20 that
-  nobody has read yet. An older job keeps only its record: `get_job` and a re-send say its result
-  is no longer kept, and the script does not run again.
+  same `requestKey`. A `requestKey` is forgotten 30 minutes after its job finished or when the
+  leader relay session changes; then a re-send runs again. It can go sooner only in a file with
+  more than 1,000 finished jobs, where jobs without a `requestKey` are removed first, then the
+  oldest keyed ones. Use a fresh one for each distinct script.
+- **Results are kept for less than records.** A file keeps 100 finished results, plus up to 20
+  more while some are unread. Past that, results already read go first, oldest first, then the
+  oldest unread. The job's record stays: `get_job` and a re-send say its result is no longer
+  kept, and the script does not run again.
+- **A failed or cancelled script keeps the edits it made.** Inspect the file, then remove or
+  finish that work before running it again with a new `requestKey`.
 - **Ceilings.** Without progress a job fails at 15 minutes (a cancel is sent); progress extends
   it, up to 60 minutes. `stalled` means no progress for 2 minutes.
 - **`relay.progress(done, total?, note?)`** reports progress (at most 5 a second).

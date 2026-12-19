@@ -2070,6 +2070,11 @@ test("a released job's late end skips its undo commit, stops following pages at 
       status.payload.runningJobs.find((j: { requestId: string }) => j.requestId === "rel-a")
     ).toMatchObject({ released: true });
     await b;
+    // A failure beside it says so in the error text, with nothing created or removed.
+    await send("run_script", "rel-fail", { code: "throw new Error('boom');" });
+    const failed = messages.find((m) => m.requestId === "rel-fail" && m.type === "run_script");
+    expect(failed.error).toContain("boom");
+    expect(failed.error).toContain("Unreliable: an earlier job");
     const commitsBefore = commits.length;
     g.__relA!();
     await a;

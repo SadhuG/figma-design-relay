@@ -124,16 +124,11 @@ export function median(values) {
   return sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
 }
 
-/** The most events that fall inside any window of `windowMs` (a sorted or unsorted list of ms). */
-export function maxPerWindow(times, windowMs = 1000) {
-  const sorted = [...times].sort((a, b) => a - b);
-  let best = 0;
-  let from = 0;
-  for (let to = 0; to < sorted.length; to++) {
-    while (sorted[to] - sorted[from] >= windowMs) from++;
-    best = Math.max(best, to - from + 1);
-  }
-  return best;
+/** The average events per second between the first and last of `times` (ms, any order). */
+export function ratePerSecond(times) {
+  if (times.length < 2) return 0;
+  const span = Math.max(...times) - Math.min(...times);
+  return span > 0 ? ((times.length - 1) * 1000) / span : Infinity;
 }
 
 /**

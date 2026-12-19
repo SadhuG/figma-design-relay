@@ -311,9 +311,10 @@ describe("released jobs and notes", () => {
     note: "This job was released from the queue while still running; its changes can't be told apart from the next job's.",
   };
 
-  test("a released job's failure carries no ids and no Changes line", () => {
+  // A caller that gets an error sees only its text, so the doubt is said there too.
+  test("a released job's failure carries no ids and no Changes line, and says why", () => {
     const out = attachUnreliable({ type: "t", requestId: "r", error: "Cancelled by request" });
-    expect(out.error).toBe("Cancelled by request");
+    expect(out.error).toBe(`Cancelled by request\n${unreliable.note}`);
     expect(out.changes).toEqual(unreliable);
   });
 
@@ -340,8 +341,11 @@ describe("released jobs and notes", () => {
     // A failure's line of ids says the doubt too.
     const withIds = { ...record, created: ["1:2"], counts: { ...record.counts, created: 1 } };
     const failed = attachChanges({ type: "t", requestId: "r", error: "boom" }, withIds);
-    expect(failed.error).toContain("(ids: 1:2) (full list: get_job) (unreliable:");
+    expect(failed.error).toContain("(ids: 1:2) (full list: get_job)\nUnreliable:");
     expect(failed.changes).toBe(withIds);
+    // Nothing created or removed: the other job may still have edited what is there.
+    const none = attachChanges({ type: "t", requestId: "r", error: "boom" }, record);
+    expect(none.error).toMatch(/^boom\nUnreliable: .*inspect the file before undoing/);
   });
 
   test("a job that overlapped nothing carries no unreliable mark", async () => {
@@ -358,6 +362,12 @@ describe("released jobs and notes", () => {
       ok: 1,
       changes: { unreliable: true, overlapped: true, note: overlapNote(["req-9"]) },
     });
+  });
+
+  test("a failure with no record to give says the overlap in its text", () => {
+    const out = attachUnreliable({ type: "t", requestId: "r", error: "boom" }, ["req-9"]);
+    expect(out.error).toMatch(/^boom\nUnreliable: /);
+    expect(out.changes).toMatchObject({ unreliable: true, overlapped: true });
   });
 
   test("a note added to the tracker always shows, even when nothing changed", async () => {

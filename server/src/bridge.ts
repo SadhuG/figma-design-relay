@@ -119,6 +119,8 @@ const EXPIRED_CANCEL_RETRY_MS = 60 * 60_000;
 interface LostPending {
   pending: PendingRequest;
   timer: ReturnType<typeof setTimeout>;
+  /** When its recovery window ends: the timer may run later than this. */
+  until: number;
 }
 
 interface ConnectionEntry {
@@ -385,7 +387,7 @@ export const CANCEL_TIMEOUT_MS = 10_000;
 
 /** The error a cancelled job's late answer carries, and the reason its record keeps. */
 export const CANCELLED_MESSAGE =
-  "Cancelled by request. Changes made before the cancel remain; one undo removes them.";
+  "Cancelled by request. Changes made before the cancel remain. One undo removes them only if nothing else has edited the file since and the script never called figma.commitUndo(); otherwise inspect the file before undoing.";
 
 /**
  * A cancelled job the plugin had released from its queue while it ran: its edits can't be told
@@ -404,7 +406,7 @@ export const CANCEL_BUSY_MESSAGE =
 
 /** cancel_job's answer once the plugin confirmed: the job stops later, not now. */
 const CANCEL_SENT_MESSAGE =
-  "Cancel sent. The script stops at its next call into figma; property writes on layers it already holds continue until then. Changes made before then remain; one undo removes them unless get_job later reports its changes as unreliable (then inspect the file first). The job reads running until it stops: call get_job for the final state.";
+  "Cancel sent. The script stops at its next call into figma; property writes on layers it already holds continue until then. Changes made before then remain. One undo removes them only if nothing else has edited the file since, the script never called figma.commitUndo() and get_job does not report its changes as unreliable; otherwise inspect the file before undoing. The job reads running until it stops: call get_job for the final state.";
 
 /** get_job's line for a job with a cancel requested, confirmed or still queued. */
 const CANCEL_REQUESTED_LINE =
@@ -462,6 +464,15 @@ function markDuplicate(data: unknown): Record<string, unknown> {
     : { duplicate: true, data };
 }
 
+/** What a retry of a failed or cancelled job should do next: its edits may still be there. */
+function afterFailure(tool: string, job: JobRecord): string {
+  const rerun = "Use a new requestKey to run it again.";
+  // A search edits nothing, and a call that never started changed nothing.
+  if (tool === "search_design_system" || job.response?.code === NOT_STARTED_CODE) return rerun;
+  const ids = job.resultDropped ? " Its list of changed layers is no longer kept." : "";
+  return `Any edits it made before it ended remain.${ids} Before running it again, inspect the file (get_node, get_screenshot) and remove or finish that work, then use a new requestKey.`;
+}
+
 /** The answer a repeated requestKey gets: the first job's current answer, marked duplicate. */
 function duplicateAnswer(tool: string, job: JobRecord, now: number): BridgeResponse {
   const requestId = job.jobId;
@@ -487,7 +498,7 @@ function duplicateAnswer(tool: string, job: JobRecord, now: number): BridgeRespo
     const next =
       job.state === "lost"
         ? `Its outcome is unknown: it may have finished, or may still finish if the plugin reconnects. Call get_job with jobId ${job.jobId}, then inspect the file (get_node, get_screenshot) before re-running; only if its work is missing, use a new requestKey.`
-        : "Use a new requestKey to run it again.";
+        : afterFailure(tool, job);
     const code = job.response?.code;
     return {
       type: tool,
@@ -855,7 +866,9 @@ export class Bridge {
           clearTimeout(pending.timeout);
           clearTimeout(pending.ceiling);
           this.pending.delete(resp.requestId);
-          // Past the 60-minute cap its ceiling ends it, even when the timer has yet to fire.
+          // Past the 60-minute cap its ceiling ends it, even when the timer has yet to fire. Not
+          // so its 15 minutes: they bound silence, and a result in hand beats "outcome unknown",
+          // as it does for a job lost meanwhile.
           // A refusal to start is the plugin's own word that nothing ran: it settles the job as is.
           const job = pending.rescheduleCeiling ? this.jobs.get(resp.requestId) : undefined;
           if (job && pastCap(job, this.jobs.time()) && !isPreStartRefusal(resp)) {
@@ -874,7 +887,7 @@ export class Bridge {
           return;
         }
         // A lost job's answer, from the same file's new socket (or a flush after reconnecting).
-        const lost = this.lostPending.get(resp.requestId);
+        const lost = this.recoverable(resp.requestId);
         if (
           lost &&
           lost.pending.type === resp.type &&
@@ -1028,7 +1041,7 @@ export class Bridge {
     const serving = this.connections.get(fileKey)?.ws === ws;
     // Work reported (not just a place in line): the job has started.
     const worked = ["done", "total", "percent", "note"].some((field) => field in update);
-    const lost = this.lostPending.get(jobId);
+    const lost = this.recoverable(jobId);
     if (lost && serving && this.ownsRun(lost.pending, fileKey, session)) {
       this.reattachLost(jobId, ws, fileKey, update.queuePosition, worked);
     }
@@ -1144,7 +1157,16 @@ export class Bridge {
     this.dropLost(id);
     const timer = setTimeout(() => this.expireLost(id), LOST_PENDING_RETENTION_MS);
     timer.unref?.();
-    this.lostPending.set(id, { pending, timer });
+    const until = this.jobs.time() + LOST_PENDING_RETENTION_MS;
+    this.lostPending.set(id, { pending, timer, until });
+  }
+
+  /** A lost job's kept request, while its recovery window is open by the clock. */
+  private recoverable(id: string): LostPending | undefined {
+    const kept = this.lostPending.get(id);
+    if (!kept || this.jobs.time() < kept.until) return kept;
+    this.expireLost(id);
+    return undefined;
   }
 
   /**
@@ -1359,7 +1381,7 @@ export class Bridge {
         }
         continue;
       }
-      const kept = this.lostPending.get(id);
+      const kept = this.recoverable(id);
       if (!kept) {
         this.cancelExpiredPastCap(id, fileKey, queuePosition, false);
         continue;

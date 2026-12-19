@@ -49,7 +49,8 @@ export const RELEASED_NOTE =
 
 /** The same on a failure's one line of changes; the full note is in its record. */
 const OVERLAP_ERROR_NOTE =
-  "(unreliable: an earlier, released job was still running; inspect the file before undoing)";
+  "Unreliable: an earlier job the queue had released was still running and may have edited the " +
+  "file too; inspect the file before undoing or re-running.";
 
 export interface SkippedPage {
   pageId: string;
@@ -336,7 +337,11 @@ export const attachUnreliable = <T extends ResponseLike>(
     overlapped.length > 0
       ? { unreliable: true, overlapped: true, note: overlapNote(overlapped) }
       : { unreliable: true, note: RELEASED_NOTE };
-  if (response.error !== undefined) return { ...response, changes };
+  if (response.error !== undefined) {
+    // The caller of a failed job sees only its text, so the doubt goes there too.
+    const doubt = overlapped.length > 0 ? OVERLAP_ERROR_NOTE : RELEASED_NOTE;
+    return { ...response, error: `${response.error}\n${doubt}`, changes };
+  }
   const { data } = response;
   if (typeof data === "object" && data !== null && !Array.isArray(data)) {
     return { ...response, data: { ...(data as Record<string, unknown>), changes } };
@@ -354,8 +359,10 @@ export const attachChanges = <T extends ResponseLike>(response: T, record: Chang
   if (response.error !== undefined) {
     const withRecord: T = { ...response, changes: record };
     const { created, removed } = record.counts;
-    const doubt = record.overlapped ? ` ${OVERLAP_ERROR_NOTE}` : "";
-    if (created === 0 && removed === 0) return withRecord;
+    const doubt = record.overlapped ? `\n${OVERLAP_ERROR_NOTE}` : "";
+    if (created === 0 && removed === 0) {
+      return { ...withRecord, error: `${response.error}${doubt}` };
+    }
     const ids = [...record.created, ...record.removed].slice(0, ERROR_ID_LIMIT).join(", ");
     return {
       ...withRecord,

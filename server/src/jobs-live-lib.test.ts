@@ -18,7 +18,7 @@ import {
   isFinished,
   listNamesScript,
   manualChecklist,
-  maxPerWindow,
+  ratePerSecond,
   median,
   namesInOrder,
   normalizeResult,
@@ -94,11 +94,12 @@ describe("statistics", () => {
     expect(median([])).toBeNaN();
   });
 
-  test("maxPerWindow counts the busiest second", () => {
-    expect(maxPerWindow([0, 200, 400, 600, 800, 1000])).toBe(5);
-    expect(maxPerWindow([0, 1000, 2000])).toBe(1);
-    expect(maxPerWindow([900, 0, 100, 200, 300, 400])).toBe(6);
-    expect(maxPerWindow([])).toBe(0);
+  test("ratePerSecond is the average over the whole span, whatever one delivery's delay", () => {
+    expect(ratePerSecond([0, 200, 400, 600, 800, 1000])).toBe(5);
+    expect(ratePerSecond([1000, 0, 250, 400, 600, 800])).toBe(5);
+    expect(ratePerSecond([0, 100, 200, 300])).toBe(10);
+    expect(ratePerSecond([5])).toBe(0);
+    expect(ratePerSecond([])).toBe(0);
   });
 
   test("runsInOrder rejects overlap and accepts touching runs", () => {
