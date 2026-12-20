@@ -44,7 +44,8 @@ If they want something else now, close the unfinished work first:
 - **An update or switch:** finish it, or [go back](#going-back-to-the-old-version).
 - **A new setup:** finish it, or, if the person agrees, undo only what the note says was done. Put each
   entry that was changed back exactly as the note has it, remove the entries that were new, and ask them
-  to remove the plugin from **Plugins → Development** if they imported it. Ask before deleting the new
+  to remove the plugin from **Plugins → Development** if they imported it. If the note says it replaced
+  another import, have them import that one again. Ask before deleting the new
   folder, and never delete a source code folder yourself. Then rename the note and start again.
 
 Then check these before changing anything:
@@ -78,7 +79,8 @@ settings of their other AI tools too (step 5 lists the files), and run step 4 on
 - **Another AI tool uses the folder, and it passes:** it is the copy in use, so carry on with the table.
   Put their design tool in the setup note under "tools to add later".
 - **No AI tool uses it, but it passes, is the option they chose and is current:** use it. Save the setup
-  note as a new setup, and go on from step 5.
+  note as a new setup. For option 2, run the build commands in step 3 and then step 4 again, because the
+  built files can be older than the code. Go on from step 5.
 - **Anything else:** leave the folder alone and treat this as a new setup, in a different parent folder.
 
 "Current" means that `VERSION` matches the latest
@@ -88,12 +90,12 @@ on `main` with no changed files and nothing new to pull (option 2).
 A relay folder with a `VERSION` file is option 1; one with a `.git` folder is option 2. If it is
 neither, show the person what you found and ask.
 
-| What you found                         | What to do                                                                                                                               |
-| -------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| No working copy and no entry           | Carry on with this guide                                                                                                                 |
-| The copy is the option they chose      | [Update it](#updating-an-existing-setup) if it isn't current. Otherwise go to step 4 and finish whatever is left, including tools to add |
-| The copy is the other option           | [Switch options](#switching-from-one-option-to-the-other)                                                                                |
-| An entry, but no working copy anywhere | Do step 3, then change that entry to the new path in step 5                                                                              |
+| What you found                         | What to do                                                                                                                                                                    |
+| -------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| No working copy and no entry           | Carry on with this guide                                                                                                                                                      |
+| The copy is the option they chose      | [Update it](#updating-an-existing-setup) if it isn't current. Otherwise (for option 2, build it again first) go to step 4 and finish whatever is left, including tools to add |
+| The copy is the other option           | [Switch options](#switching-from-one-option-to-the-other)                                                                                                                     |
+| An entry, but no working copy anywhere | Do step 3, then change that entry to the new path in step 5                                                                                                                   |
 
 Keep one `figma-design-relay` entry in each AI tool. Change the one that is there rather than adding a
 second.
@@ -287,6 +289,14 @@ command is `node` and the only argument is `<SERVER>`. Don't guess the file or i
 
 ## Step 6: Ask the person to add the plugin
 
+First ask whether **Plugins → Development** already lists a plugin named exactly **Figma Design Relay**,
+and which folder it was imported from:
+
+- **The folder you set up:** keep it, and skip to line 4 of the message below.
+- **Another folder, or nobody knows:** write that folder's `manifest.json` path in the setup note, or that
+  it is unknown. Tell the person the old plugin has to go so there is only one, and once they agree, have
+  them remove it before they import the new one. Removing it from the menu deletes no files.
+
 Find the full path to `manifest.json` in the `plugin` folder, and send the person this with the real
 path filled in:
 
@@ -397,7 +407,7 @@ change anything, save a note as `figma-design-relay-setup.md` in the person's ho
 
 - whether this is a new setup, an update or a switch, and which option
 - each change **as you make it**: folders made or renamed, entries added or changed, plugins imported or
-  removed. Then list what is left
+  removed, with the path of each `manifest.json`. Then list what is left
 - every entry you will change, **complete and as it is now**: its file, command, arguments, environment
   and other settings, and for Claude Code its scope and folder. Say which entries are new. If one holds
   a password or key, don't copy that: keep a backup of the settings file and note its path. To undo, copy
