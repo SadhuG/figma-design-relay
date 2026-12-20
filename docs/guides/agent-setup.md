@@ -75,8 +75,8 @@ be an older copy the person kept.
 If you find a relay folder but their design tool has no entry that points to a working copy, run step 4
 on that folder first:
 
-- **It passes:** add or correct the entry for their design tool so it points to that folder (step 5).
-  It is now the copy in use, so carry on with the table.
+- **It passes:** treat it as the copy in use, and carry on with the table. Their design tool still needs
+  an entry for it. Don't add or correct that yet: put it in the setup note as work to do in step 5.
 - **It fails:** leave the folder alone and treat this as a new setup, in a different parent folder.
 
 A relay folder with a `VERSION` file is option 1; one with a `.git` folder is option 2. If it is
@@ -297,8 +297,9 @@ Wait for them to say it's done. For option 2, use `plugin/manifest.json` too, no
 ## Step 7: Restart their design tool
 
 The relay's tools appear only after the tool you set up in step 5 restarts. That may end this
-conversation, so first bring the [setup note](#the-setup-note) up to date. What is left to do is step 8,
-for each tool.
+conversation, so first bring the [setup note](#the-setup-note) up to date. List **everything** that is
+left, in order: any step before the checks, such as step 4 after a manual swap, then step 8 for each tool,
+then what comes after, such as tools to add later or old folders to ask about.
 
 Then send the person this, with the real names and path filled in:
 
@@ -307,8 +308,9 @@ Then send the person this, with the real names and path filled in:
 >    Relay** to run it again.
 > 3. Then paste this into **<their design tool>**:
 >
-> "Read `<path to the note>` and the guide it links to, then finish setting up Figma Design Relay: do
-> every check in step 8. If one fails, use the note and the guide to fix it or go back."
+> "Read `<path to the note>` and the guide it links to, then finish setting up Figma Design Relay. Carry
+> on from the first thing in the note that isn't done, and do everything left in it, including every check
+> in step 8. If something fails, use the note and the guide to fix it or go back."
 
 If that tool is you, this conversation may end, so send it **before** they restart. If it is another
 tool, restarting you does nothing for it. Ask them to tell you what the other tool answered.
@@ -486,7 +488,8 @@ Save the [setup note](#the-setup-note) first.
 8. Once every affected tool has passed, ask whether to delete `<BACKUP>` and the empty `<UPDATE>` folder.
 
 **Manual swap, if the folder can't be renamed:** every tool with a relay may have to be closed, yours
-included. Then the person does the swap by hand. Write these steps in the note with the real paths, do
+included. Then the person does the swap by hand. Write these steps in the note with the real paths,
+followed by steps 6 to 8 above and any tools to add later. Do
 the first three steps of [restart and check every tool](#restart-and-check-every-tool), and give the
 person this before they quit anything:
 
