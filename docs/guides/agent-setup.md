@@ -348,8 +348,11 @@ Updating and switching both mean quitting AI tools, which may end this conversat
 anything, save a note as `figma-design-relay-setup.md` in the person's home folder with:
 
 - whether this is an update or a switch, which steps are done and which are left
-- **every AI tool on this computer that uses the relay**, and its `figma-design-relay` entry as it is
-  now. Check the settings of each tool in step 5, and ask the person which others they use
+- **the affected tools**: every AI tool on this computer whose `figma-design-relay` entry points to the
+  old folder, with that entry as it is now. Check the settings of each tool in step 5, and ask the
+  person which others they use
+- **other tools with a relay**: any whose entry points to a different folder. Never change these; they
+  only need to be closed while you test
 - the old and new folder paths, and `<BACKUP>` once there is one
 - the path of the old `plugin/manifest.json`
 - the old version and the expected new one
@@ -366,13 +369,15 @@ Updating, switching and going back all end with this:
 
 1. Write the current time in the note, in milliseconds. Windows:
    `[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()`. macOS: `echo $(($(date +%s) * 1000))`.
-2. Give the person step 7's message for updating or switching, for each tool in the note, yours
-   included.
-3. Only then ask them to quit **all** of those tools, so that no old relay keeps running.
-4. Have them open the tools again one by one, and do step 8 in each. Mark each one in the note as it
-   passes.
+2. Read the settings of each affected tool and confirm that its entry points to `<SERVER>` in the copy
+   you expect. The relay can't show this later: `list_files` and `/api/status` describe the one relay
+   that holds port 1994, even when another tool asks.
+3. Give the person step 7's message for updating or switching, for each affected tool, yours included.
+4. Only then ask them to quit **all** tools with a relay, so that no old one keeps running.
+5. Have them open the affected tools again one by one, and do step 8 in each. Mark each one in the note
+   as it passes.
 
-It has worked only when every tool in the note has passed.
+It has worked only when every affected tool has passed. Other tools can be opened again after that.
 
 ### Going back to the old version
 
@@ -397,13 +402,25 @@ Save the [setup note](#the-setup-note) first.
    there. If either fails, stop. Nothing has changed, and the old version still works.
 4. Ask the person to quit every other AI tool that uses the relay.
 5. Rename `<OLD>` to `figma-design-relay-old`, or another name if that is taken, and write down its new
-   path as `<BACKUP>`. If the rename fails, stop: the old version is still in place and still works.
-   Something is using the folder, so ask the person to close it, then try again. Once it is renamed,
-   move the `figma-design-relay` folder out of the update folder to the exact path `<OLD>`, so every
-   setting still points to it.
+   path as `<BACKUP>`. If the rename fails, the old version is still in place and still works. Wait ten
+   seconds and try once more, since Windows can hold the folder briefly while a relay starts. If it
+   fails again, use the manual swap below. Once it is renamed, move the `figma-design-relay` folder out
+   of the update folder to the exact path `<OLD>`, so every setting still points to it.
 6. Run step 4 again at that path.
 7. [Restart and check every tool](#restart-and-check-every-tool).
-8. Once every tool has passed, ask whether to delete `<BACKUP>` and the empty update folder.
+8. Once every affected tool has passed, ask whether to delete `<BACKUP>` and the empty update folder.
+
+**Manual swap, if the folder can't be renamed:** every tool with a relay may have to be closed, yours
+included. Then the person does the swap by hand. Write these steps in the note with the real paths, do
+the first three steps of [restart and check every tool](#restart-and-check-every-tool), and give the
+person this before they quit anything:
+
+> 1. Quit all of these tools: `<every tool with a relay>`.
+> 2. In File Explorer or Finder, rename `<OLD>` to `<BACKUP>`.
+> 3. Move the new `figma-design-relay` folder from `<PARENT>/figma-design-relay-update` to `<OLD>`.
+> 4. Open `<their design tool>`, run the plugin again in Figma, and paste the message I gave you.
+>
+> If step 2 or 3 doesn't work, undo what you did, open the tool again and tell me.
 
 **If something fails after the rename and you can't fix it**, start
 [going back](#going-back-to-the-old-version). Have the person quit the AI tools, move the new folder out
@@ -430,10 +447,10 @@ note, and build it again. Tell the person that `git switch main` returns to the 
 Save the [setup note](#the-setup-note) first. Leave the old folder, the AI tool's entry and the Figma
 import alone until the new copy has passed its check.
 
-1. Check that the note lists every tool whose entry points to the old folder.
+1. Check that the note lists every affected tool.
 2. Do step 3 for the option they want now, in a different parent folder, so the two don't collide.
 3. Run step 4 on the new copy. If it fails, stop: the old one still works.
-4. In step 5, change the existing entry to the new path in **every** tool in the note.
+4. In step 5, change the existing entry to the new path in **every affected tool**, and in no other.
 5. Ask the person to remove the old **Figma Design Relay** from **Plugins → Development**, then import
    the new one (step 6).
 6. [Restart and check every tool](#restart-and-check-every-tool).
@@ -442,7 +459,7 @@ import alone until the new copy has passed its check.
 [going back](#going-back-to-the-old-version). Restore each entry from the note, and ask the person to
 remove the new plugin and import the old `plugin/manifest.json` again.
 
-Keep the old folder until every tool in the note has passed step 8 and no settings file mentions its
+Keep the old folder until every affected tool has passed step 8 and no settings file mentions its
 path. Then:
 
 - **If it was the download (option 1)**, ask whether to delete it.
