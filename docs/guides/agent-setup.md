@@ -292,16 +292,17 @@ tool, restarting you does nothing for it. Ask them to tell you what the other to
    both be the **expected version**: the one in `VERSION` (option 1) or `server/package.json`
    (option 2) in the folder you set up. If both show an older one, an old relay is still running: quit
    every AI tool that uses the relay, and repeat step 7.
-2. After an update or a switch, check that the new copy is the one running, because two copies can have
-   the same version. Open `http://127.0.0.1:1994/api/status` and take its `pid`:
+2. Check that the copy you set up is the one running, because another copy can have the same version and
+   answer instead. Open `http://127.0.0.1:1994/api/status` and take its `pid`:
 
    - Windows: `(Get-CimInstance Win32_Process -Filter "ProcessId=<pid>").CommandLine`
    - macOS: `ps -o command= -p <pid>`
 
-   It must show `<SERVER>`, and `startedAt` must be later than the time in the note. If not, quit every AI
-   tool that uses the relay, and open them again. Then ask the person to confirm that
-   **Plugins → Development** lists only one plugin named exactly **Figma Design Relay**, imported from
-   the folder in use, and that they ran it again after the update or switch.
+   It must show `<SERVER>`. After an update, a switch or going back, `startedAt` must also be later than
+   the time in the note. If not, ask the person to quit **every** AI tool with a relay, then open their
+   design tool first. Then ask them to confirm that **Plugins → Development** lists only one plugin
+   named exactly **Figma Design Relay**, imported from the folder you set up, and that this is the one
+   they ran.
 
 3. Ask whether the plugin window says **Live on port 1994**. **Leader · 1 follower** or similar is fine
    too: several AI tools are sharing the relay.
@@ -358,6 +359,9 @@ anything, save a note as `figma-design-relay-setup.md` in the person's home fold
 - the old and new folder paths
 - for an option 1 update, `<BACKUP>`: where the old folder will go. Choose a path next to it that
   doesn't exist yet, such as `figma-design-relay-old`
+- for an option 1 update, `<UPDATE>`: a new folder in the same parent folder, for the download. Use a
+  name that doesn't exist yet, and a different one for each try, such as
+  `figma-design-relay-update-1`
 - the path of the old `plugin/manifest.json`
 - the old version and the expected new one
 - for an option 2 update, the commit it was on: `git rev-parse HEAD`
@@ -382,8 +386,10 @@ Updating, switching and going back all end with this:
    as it passes.
 
 It has worked only when every affected tool has passed. After that, other tools can be opened again.
-Then set up each tool in the note's "add later" list with steps 5, 7 and 8. You aren't finished until
-the tools the person asked for have passed too.
+
+**After a successful update or switch**, set up each tool in the note's "add later" list with steps 5, 7
+and 8. You aren't finished until those have passed too. **After going back**, don't add them. Tell the
+person they are still to do.
 
 ### Going back to the old version
 
@@ -403,18 +409,18 @@ Save the [setup note](#the-setup-note) first.
 2. Find the folder their AI tool really uses, from the path in its settings. Below, `<OLD>` is the full
    path of that folder, whatever it is called, and `<PARENT>` is the folder it is in. Write both down.
 3. Download the new version beside it, leaving the old one in place: run the step 3 (option 1) script
-   with its parent line changed to `$parent = '<PARENT>/figma-design-relay-update'` on Windows, or
-   `parent="<PARENT>/figma-design-relay-update"` on macOS. Then run step 4 on the copy in
+   with its parent line changed to `$parent = '<UPDATE>'` on Windows, or
+   `parent="<UPDATE>"` on macOS. Then run step 4 on the copy in
    there. If either fails, stop. Nothing has changed, and the old version still works. If the last part of
-   `<OLD>` isn't `figma-design-relay`, rename the new folder to match it now, inside the update folder.
+   `<OLD>` isn't `figma-design-relay`, rename the new folder to match it now, inside `<UPDATE>`.
 4. Ask the person to quit every other AI tool that uses the relay.
 5. Rename `<OLD>` to `<BACKUP>`. If that fails, the old version is still in place and still works. Wait
    ten seconds and try once more, since Windows can hold the folder briefly while a relay starts. If it
-   fails again, use the manual swap below. Once it is renamed, move the new folder out of the update
-   folder to the exact path `<OLD>`, so every setting still points to it.
+   fails again, use the manual swap below. Once it is renamed, move the new folder out of
+   `<UPDATE>` to the exact path `<OLD>`, so every setting still points to it.
 6. Run step 4 again at that path.
 7. [Restart and check every tool](#restart-and-check-every-tool).
-8. Once every affected tool has passed, ask whether to delete `<BACKUP>` and the empty update folder.
+8. Once every affected tool has passed, ask whether to delete `<BACKUP>` and the empty `<UPDATE>` folder.
 
 **Manual swap, if the folder can't be renamed:** every tool with a relay may have to be closed, yours
 included. Then the person does the swap by hand. Write these steps in the note with the real paths, do
@@ -423,7 +429,7 @@ person this before they quit anything:
 
 > 1. Quit all of these tools: `<every tool with a relay>`.
 > 2. In File Explorer or Finder, rename `<OLD>` to `<BACKUP>`.
-> 3. Move the folder inside `<PARENT>/figma-design-relay-update` to `<PARENT>`.
+> 3. Move the folder inside `<UPDATE>` to `<PARENT>`.
 > 4. Open `<their design tool>`, run the plugin again in Figma, and paste the message I gave you.
 >
 > If step 2 or 3 doesn't work, undo what you did, open the tool again and tell me.
