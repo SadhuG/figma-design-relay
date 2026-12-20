@@ -46,8 +46,18 @@ Check these before changing anything:
 | An existing setup         | Look for a `figma-design-relay` entry in the AI tool's settings, and note the path it uses |
 | A relay running right now | Open `http://127.0.0.1:1994/ping`. A relay answers `{"status":"ok","version":"…"}`         |
 
-If a relay is already set up, don't add a second one. Go to [Updating](#updating-an-existing-setup), or
-fix the setup that is there.
+Then compare what is there with the option they chose. A relay folder with a `VERSION` file is option 1;
+one with a `.git` folder is option 2. If it is neither, show the person what you found and ask.
+
+| What you found                     | What to do                                                                                                       |
+| ---------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| No relay folder and no entry       | Carry on with this guide                                                                                         |
+| A folder for the option they chose | [Update it](#updating-an-existing-setup) if it isn't current. Otherwise go to step 4 and finish whatever is left |
+| A folder for the other option      | [Switch options](#switching-from-one-option-to-the-other)                                                        |
+| An entry whose folder is gone      | Do step 3, then change that entry to the new path in step 5                                                      |
+
+Keep one `figma-design-relay` entry in each AI tool. Change the one that is there rather than adding a
+second.
 
 Offer to install whatever is missing:
 
@@ -60,8 +70,9 @@ A newly installed program may not be found until you open a new terminal.
 
 ## Step 3, option 1: Download the relay
 
-This puts a `figma-design-relay` folder inside the folder named on the first line: the home folder,
-unless the person wants it elsewhere. It should stay put, because their AI tool and Figma both point
+This puts a `figma-design-relay` folder inside the parent folder: the home folder, unless the
+person wants it elsewhere. To change it, edit only the parent line: `$parent = $HOME` on Windows,
+`parent="$HOME"` on macOS. It should stay put, because their AI tool and Figma both point
 to it. Nothing is put in place until the download has passed its check, and an existing folder is
 never overwritten.
 
@@ -174,7 +185,8 @@ up.
 claude mcp add --scope user figma-design-relay -- node "<SERVER>"
 ```
 
-Check with `claude mcp get figma-design-relay`.
+Check with `claude mcp get figma-design-relay`. To change an entry that is already there, remove it
+first with `claude mcp remove figma-design-relay --scope user`.
 
 **Codex**
 
@@ -283,27 +295,30 @@ the `dev` branch of `SadhuG/figma-design-relay`.
 
 ## Updating an existing setup
 
-First find which kind it is. A folder with a `VERSION` file is option 1; one with a `.git` folder is
-option 2. If it is neither, show the person what you found and ask.
-
 **Option 1**
 
 1. Compare `VERSION` with the latest
    [release](https://github.com/SadhuG/figma-design-relay/releases/latest). If they match, there is
    nothing to update.
-2. Find the folder their AI tool really uses, from the path in its settings. Below, `<OLD>` is that
-   `figma-design-relay` folder and `<PARENT>` is the folder it is in.
+2. Find the folder their AI tool really uses, from the path in its settings. Below, `<OLD>` is the full
+   path of that folder, whatever it is called, and `<PARENT>` is the folder it is in. Write both down.
 3. Download the new version beside it, leaving the old one in place: run the step 3 (option 1) script
-   with its first line set to `<PARENT>/figma-design-relay-update`. Then run step 4 on the copy in
+   with its parent line changed to `$parent = '<PARENT>/figma-design-relay-update'` on Windows, or
+   `parent="<PARENT>/figma-design-relay-update"` on macOS. Then run step 4 on the copy in
    there. If either fails, stop. Nothing has changed, and the old version still works.
 4. Ask the person to quit every other AI tool that uses the relay.
 5. Rename `<OLD>` to `figma-design-relay-old`, or another name if that is taken. Then move
-   `figma-design-relay` from the update folder to `<OLD>`'s path, so every setting still points to it.
+   the `figma-design-relay` folder out of the update folder to the exact path `<OLD>`, so every setting
+   still points to it.
    If the rename fails because the folder is in use, ask the person to close what is using it.
-6. Run step 4 again at that path. **If the move or this check fails, put the old version back:** move
-   the new folder out of the way and rename the old one back to `figma-design-relay`.
+6. Run step 4 again at that path.
 7. Restart their design tool (step 7), ask the person to close the plugin and run it again, then do
    step 8.
+
+   **If step 5, 6 or 7 fails and you can't fix it, put the old version back:** have them quit the AI
+   tools again, move the new folder out of the way if it is there, rename the old folder back to the
+   exact path `<OLD>`, and restart their design tool.
+
 8. Once it works, ask whether to delete the old folder and the empty update folder.
 
 **Option 2**
@@ -314,9 +329,19 @@ option 2. If it is neither, show the person what you found and ask.
 4. Ask the person to quit every AI tool that uses the relay, open their design tool again, and run the
    plugin again. Then do step 8.
 
-**Switching from one option to the other:** point the existing `figma-design-relay` entry at the new
-folder rather than adding another. Ask the person to remove the old plugin from **Plugins →
-Development** and import the new one.
+## Switching from one option to the other
+
+Leave the old folder, the AI tool's entry and the Figma import alone until the new copy has passed its
+check.
+
+1. Do step 3 for the option they want now, in a different parent folder, so the two don't collide.
+2. Run step 4 on the new copy. If it fails, stop: the old one still works.
+3. In step 5, change the existing `figma-design-relay` entry to the new path.
+4. Ask the person to remove the old **Figma Design Relay** from **Plugins → Development**, then import
+   the new one (step 6).
+5. Ask them to quit every AI tool that uses the relay, then do steps 7 and 8.
+6. Once it works, ask whether to delete the old folder. If the old one is option 2, check `git status`
+   and `git worktree list` first, so no unfinished work is lost.
 
 ## If something fails
 

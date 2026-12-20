@@ -175,11 +175,11 @@ is running the plugin before you ask for edits.
 
 ### What works in each kind of file
 
-| File         | Your AI tool can                                                                                   |
-| ------------ | -------------------------------------------------------------------------------------------------- |
-| Design files | Read and edit. Everything except sticky notes, connectors, shapes with text and diagrams.          |
-| FigJam       | Read, add sticky notes, connectors, shapes with text, sections and diagrams, and edit what's there |
-| Slides       | Read, and change what's on a slide: edit, add text, duplicate. No dedicated tool creates slides.   |
+| File         | Your AI tool can                                                                                    |
+| ------------ | --------------------------------------------------------------------------------------------------- |
+| Design files | Read, create and edit: pages, frames, text, shapes, images, auto layout, effects and library assets |
+| FigJam       | Read, add sticky notes, connectors, shapes with text, sections and diagrams, and edit what's there  |
+| Slides       | Read, and change what's on a slide: edit, add text, duplicate. No dedicated tool creates slides.    |
 
 The plugin does not run in Dev Mode. Editing needs edit access to the file.
 
