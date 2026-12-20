@@ -129,11 +129,23 @@ Ask where they keep their projects. If they plan to send changes back and can't 
 `SadhuG/figma-design-relay`, have them fork it on GitHub, and use the fork's address in the `git clone`
 line below.
 
-Run these one at a time, starting in their projects folder:
+Run every command below one at a time. Start in their projects folder:
 
 ```bash
-git clone https://github.com/SadhuG/figma-design-relay.git      # or the fork's address
+git clone https://github.com/SadhuG/figma-design-relay.git
 cd figma-design-relay
+```
+
+**Only if it is a fork**, connect it to the original project and bring it up to date:
+
+```bash
+git remote add upstream https://github.com/SadhuG/figma-design-relay.git
+git pull --ff-only upstream main
+```
+
+Then build it. Use Bun for all of it, never npm or yarn:
+
+```bash
 bun install
 cd server
 bun install
@@ -142,14 +154,6 @@ cd ../plugin
 bun install
 bun run build
 cd ..
-```
-
-Use Bun for all of it, never npm or yarn.
-
-If it is a fork, also add the original project inside the clone, so they can get its updates:
-
-```bash
-git remote add upstream https://github.com/SadhuG/figma-design-relay.git
 ```
 
 **Check:** `server/dist/index.js`, `plugin/dist/code.js` and `plugin/dist/index.html` exist. Then run
@@ -166,12 +170,16 @@ guide calls it `<SERVER>`, for example `C:/Users/ana/figma-design-relay/server/d
 
 Start it with empty input, so it stops again by itself:
 
+**Windows (PowerShell)**
+
 ```powershell
-'' | node "<SERVER>"      # Windows PowerShell
+'' | node "<SERVER>"
 ```
 
+**macOS**
+
 ```bash
-node "<SERVER>" < /dev/null      # macOS
+node "<SERVER>" < /dev/null
 ```
 
 **Check:** the output includes `Starting MCP server (role: LEADER)`, then `Shutting down (stdin end)`.

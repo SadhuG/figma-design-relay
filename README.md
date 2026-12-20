@@ -70,7 +70,7 @@ every install, build and test, never npm or yarn.
 GitHub and use your fork's address in the first line.
 
 ```bash
-git clone https://github.com/SadhuG/figma-design-relay.git      # or your fork's address
+git clone https://github.com/SadhuG/figma-design-relay.git
 cd figma-design-relay
 bun install
 
@@ -83,7 +83,7 @@ bun install
 bun run build
 ```
 
-If you cloned a fork, also add this repository, so you can get its updates:
+If you cloned a fork, also run this in the `figma-design-relay` folder, so you can get updates later:
 
 ```bash
 git remote add upstream https://github.com/SadhuG/figma-design-relay.git
