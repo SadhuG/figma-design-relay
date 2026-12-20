@@ -237,11 +237,12 @@ files. New versions are on the
 
 1. Download the new version and unzip it somewhere else for now, such as your Downloads folder.
 2. Quit every AI tool that uses the relay.
-3. Rename the old `figma-design-relay` folder to `figma-design-relay-old`, and move the new one to where
-   it was.
+3. Rename the old `figma-design-relay` folder to a name that isn't taken, such as
+   `figma-design-relay-old`. Once that has worked, move the new folder to where the old one was. If it
+   won't rename, stop: the old version is still in place.
 4. Open your AI tool, then close the plugin in Figma and run it again.
-5. When it works, delete the old folder. If it doesn't, remove the new one and give the old one its name
-   back.
+5. When it works, delete the folder you renamed. If it doesn't, quit your AI tools, remove the new folder
+   and give the one you renamed its old name back.
 
 Because the folder keeps its name and place, your AI tool and Figma need no new setup.
 

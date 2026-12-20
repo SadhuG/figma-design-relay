@@ -475,7 +475,8 @@ Updating, switching and going back all end with this:
 It has worked only when every affected tool has passed. After that, other tools can be opened again.
 
 **After a successful update or switch**, set up each tool in the note's "add later" list with steps 5, 7
-and 8. You aren't finished until those have passed too. **After going back**, don't add them. Tell the
+and 8. You aren't finished until those have passed too. If only an added tool fails, undo just that tool's
+entry and tell the person: the update or switch itself still stands. **After going back**, don't add them. Tell the
 person they are still to do.
 
 ### Going back to the old version
@@ -489,7 +490,8 @@ person they are still to do.
      `<OLD>`. If there is no folder at `<BACKUP>`, the one at `<OLD>` is still the old version.
    - **Option 2 update:** run `git switch --detach <commit>` with the commit in the note, and build it
      again. Tell the person that `git switch main` returns to the newer version later.
-   - **Switch:** put every entry you changed back as the note has it.
+   - **Any of them:** put every entry you changed back as the note has it, and remove every entry that was
+     new, tools added later included.
 3. Put the plugins back too. If the new one was imported, ask the person to remove it. Then, for each old
    one that was removed, ask them to import the exact `manifest.json` the note has for it. One with no path
    can't be put back: tell the person. If that leaves no plugin at all, offer to import the old copy's.
