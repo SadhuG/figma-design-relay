@@ -46,15 +46,19 @@ Check these before changing anything:
 | An existing setup         | Look for a `figma-design-relay` entry in the AI tool's settings, and note the path it uses |
 | A relay running right now | Open `http://127.0.0.1:1994/ping`. A relay answers `{"status":"ok","version":"…"}`         |
 
-Then compare what is there with the option they chose. A relay folder with a `VERSION` file is option 1;
-one with a `.git` folder is option 2. If it is neither, show the person what you found and ask.
+Then compare what is there with the option they chose. **The copy in use is the one the AI tool's entry
+points to**, wherever it is. If there is a working entry, ignore any other relay folder you find: it may
+be an older copy the person kept. If no entry points to a working copy, use the folder you found.
 
-| What you found                     | What to do                                                                                                       |
-| ---------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| No relay folder and no entry       | Carry on with this guide                                                                                         |
-| A folder for the option they chose | [Update it](#updating-an-existing-setup) if it isn't current. Otherwise go to step 4 and finish whatever is left |
-| A folder for the other option      | [Switch options](#switching-from-one-option-to-the-other)                                                        |
-| An entry whose folder is gone      | Do step 3, then change that entry to the new path in step 5                                                      |
+A relay folder with a `VERSION` file is option 1; one with a `.git` folder is option 2. If it is
+neither, show the person what you found and ask.
+
+| What you found                                   | What to do                                                                                                       |
+| ------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------- |
+| No relay folder and no entry                     | Carry on with this guide                                                                                         |
+| The copy is the option they chose                | [Update it](#updating-an-existing-setup) if it isn't current. Otherwise go to step 4 and finish whatever is left |
+| The copy is the other option                     | [Switch options](#switching-from-one-option-to-the-other)                                                        |
+| An entry whose folder is gone, and no other copy | Do step 3, then change that entry to the new path in step 5                                                      |
 
 Keep one `figma-design-relay` entry in each AI tool. Change the one that is there rather than adding a
 second.
@@ -350,13 +354,18 @@ Leave the old folder, the AI tool's entry and the Figma import alone until the n
 check.
 
 1. List every AI tool on this computer whose `figma-design-relay` entry points to the old folder. Check
-   the settings of each tool in step 5, and ask the person which others they use.
+   the settings of each tool in step 5, and ask the person which others they use. Write down each
+   entry as it is now, and the path of the old `plugin/manifest.json`.
 2. Do step 3 for the option they want now, in a different parent folder, so the two don't collide.
 3. Run step 4 on the new copy. If it fails, stop: the old one still works.
 4. In step 5, change the existing entry to the new path in **every** tool on your list.
 5. Ask the person to remove the old **Figma Design Relay** from **Plugins → Development**, then import
    the new one (step 6).
 6. Ask them to quit all of those tools, then do steps 7 and 8 for each one.
+
+**If the new setup doesn't work and you can't fix it, go back.** Restore each entry you wrote down, ask
+the person to remove the new plugin and import the old `plugin/manifest.json` again, then do steps 7
+and 8 for each tool with the old copy.
 
 Keep the old folder until every tool on the list has passed step 8 and no settings file mentions its
 path. Then:
