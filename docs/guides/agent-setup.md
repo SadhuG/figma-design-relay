@@ -154,22 +154,22 @@ git remote add upstream https://github.com/SadhuG/figma-design-relay.git
 git pull --ff-only upstream main
 ```
 
-Then build it. Use Bun for all of it, never npm or yarn:
+Then build it. Use Bun for all of it, never npm or yarn. `--frozen-lockfile` stops Bun from changing
+the project's own files:
 
 ```bash
-bun install
+bun install --frozen-lockfile
 cd server
-bun install
+bun install --frozen-lockfile
 bun run build
 cd ../plugin
-bun install
+bun install --frozen-lockfile
 bun run build
 cd ..
 ```
 
-**Check:** `server/dist/index.js`, `plugin/dist/code.js` and `plugin/dist/index.html` exist. Then run
-`git status`. If `bun.lock` is the only changed file, undo that with `git restore bun.lock`; a newer
-Bun rewrites it.
+**Check:** `server/dist/index.js`, `plugin/dist/code.js` and `plugin/dist/index.html` exist, and
+`git status` shows no changed files.
 
 This clone is the person's **stable** copy. Leave it on `main`, and see
 [Before they change code](#option-2-before-they-change-code) at the end.
@@ -271,9 +271,16 @@ the tool's name filled in:
 >
 > "Finish setting up Figma Design Relay: call list_files and tell me which Figma file is connected."
 
-If you are updating or switching, you already saved a [setup note](#the-setup-note). Bring it up to date
-now, and add this line to what they paste, with the real path: "If it fails, read `<path to the note>`
-and follow it to fix it or go back."
+If you are **updating or switching**, bring the [setup note](#the-setup-note) up to date and send this
+instead, so the old plugin isn't the one that gets tested:
+
+> 1. Quit **<their design tool>** completely and open it again.
+> 2. In Figma, close the Figma Design Relay window, then choose **Plugins → Development → Figma Design
+>    Relay** to run it again.
+> 3. Then paste this into **<their design tool>**:
+>
+> "Read `<path to the note>`, then finish setting up Figma Design Relay: call list_files and tell me
+> which Figma file is connected. If it fails, follow the note to fix it or go back."
 
 If that tool is you, this conversation may end, so send it **before** they restart. If it is another
 tool, restarting you does nothing for it. Ask them to tell you what the other tool answered.
@@ -308,14 +315,14 @@ Don't change code in the stable clone. Each change gets its own folder, port and
 git fetch origin
 git worktree add --no-track -b feat/<name> ../figma-design-relay-<name> origin/main
 cd ../figma-design-relay-<name>
-bun install
 bun scripts/dev-slot.mjs
 ```
 
 In a fork, replace `origin` with `upstream` in both places, so the change starts from the latest code.
 
-The script prints the commands to build it, the manifest to import (this time it **is** the one in
-`plugin/dist`) and the entry to add to the AI tool. Keep the stable plugin and entry as they are.
+Then build it with the build commands in step 3 (option 2). The script prints build commands too, but
+they don't work in Windows PowerShell. Use what it prints for the rest: the manifest to import (this
+time it **is** the one in `plugin/dist`) and the entry to add to the AI tool. Keep the stable plugin and entry as they are.
 
 Read [`.claude/CLAUDE.md`](../../.claude/CLAUDE.md) before your first edit. It maps the code and holds
 the project's rules. `bun run check` in the top folder runs every test and build. Pull requests go to
@@ -359,8 +366,7 @@ Save the [setup note](#the-setup-note) first.
    move the `figma-design-relay` folder out of the update folder to the exact path `<OLD>`, so every
    setting still points to it.
 6. Run step 4 again at that path.
-7. Restart their design tool (step 7), ask the person to close the plugin and run it again, then do
-   step 8.
+7. Do step 7, with its message for updating, then step 8.
 
    **If something fails after the rename and you can't fix it, put the old version back.** Have the
    person quit the AI tools again. If the new folder is at `<OLD>`, move it out of the way. Rename
@@ -371,11 +377,13 @@ Save the [setup note](#the-setup-note) first.
 
 **Option 2**
 
-1. Run `git status`. If there are unsaved changes or it isn't on `main`, ask before going further.
+1. Run `git status`. If only `bun.lock` files have changed, an earlier install did that: undo it with
+   `git restore` and the names it lists. If anything else has changed, or it isn't on `main`, ask before
+   going further.
 2. Run `git pull --ff-only`. In a fork, use `git pull --ff-only upstream main`.
-3. Run `bun install` and `bun run build` in `server`, then in `plugin`.
-4. Ask the person to quit every other AI tool that uses the relay. Then do step 7 for their design tool,
-   ask them to close the plugin and run it again, and do step 8.
+3. Build it again with the build commands in step 3 (option 2).
+4. Ask the person to quit every other AI tool that uses the relay. Then do step 7, with its
+   message for updating, then step 8.
 
    **If the new version doesn't work and you can't fix it**, go back to the commit in the note with
    `git switch --detach <commit>`, then repeat steps 3 and 4. Tell the person that `git switch main`
@@ -394,7 +402,7 @@ import alone until the new copy has passed its check.
 4. In step 5, change the existing entry to the new path in **every** tool on your list.
 5. Ask the person to remove the old **Figma Design Relay** from **Plugins → Development**, then import
    the new one (step 6).
-6. Give them the step 7 message for each tool on your list, yours included. Only then ask them to quit
+6. Give them step 7's message for switching, for each tool on your list, yours included. Only then ask them to quit
    all of those tools, open them again one by one, and do step 8 in each.
 
 **If the new setup doesn't work and you can't fix it, go back.** Restore each entry from the note, ask
@@ -410,13 +418,13 @@ path. Then:
 
 ## If something fails
 
-| What you see                                    | Cause and fix                                                                                                                                                                                                            |
-| ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| The AI tool can't start `node`                  | Desktop apps may not see the same programs as a terminal. Use the full path to Node as the command: `which node` (macOS) or `where.exe node` (Windows).                                                                  |
-| `Cannot find module`                            | If it names `dist/index.js`, the path in the settings is wrong, or option 2 hasn't been built. If it names a package, the folder is incomplete: unzip again (option 1), or run `bun install` in `server` (option 2).     |
-| `list_files` returns an empty list              | The relay works, but no plugin is connected. Ask the person to run the plugin and leave its window open.                                                                                                                 |
-| The plugin says **Relay lost**                  | No relay is running. Open `http://127.0.0.1:1994/ping`. No answer means the AI tool hasn't started it: check its settings and its MCP log, and restart it. If there is an answer, ask the person to press **Retry now**. |
-| Port 1994 answers, but not with `"status":"ok"` | Another program is using the port. Find out which and tell the person. Don't stop it yourself, and don't change the relay's port, because the plugin can't follow.                                                       |
-| `list_files` warns that versions differ         | An old relay is still running, or Figma has the old plugin. Quit every AI tool that uses the relay, open one again and re-run the plugin. If the plugin is still old, import it again from the new folder.               |
-| Two **Figma Design Relay** plugins in the menu  | One is from an old folder. Ask the person to remove both and import the right one.                                                                                                                                       |
-| No **Import new plugin from manifest…**         | They are in the browser. It needs the Figma desktop app.                                                                                                                                                                 |
+| What you see                                    | Cause and fix                                                                                                                                                                                                                          |
+| ----------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The AI tool can't start `node`                  | Desktop apps may not see the same programs as a terminal. Use the full path to Node as the command: `which node` (macOS) or `where.exe node` (Windows).                                                                                |
+| `Cannot find module`                            | If it names `dist/index.js`, the path in the settings is wrong, or option 2 hasn't been built. If it names a package, the folder is incomplete: unzip again (option 1), or run `bun install --frozen-lockfile` in `server` (option 2). |
+| `list_files` returns an empty list              | The relay works, but no plugin is connected. Ask the person to run the plugin and leave its window open.                                                                                                                               |
+| The plugin says **Relay lost**                  | No relay is running. Open `http://127.0.0.1:1994/ping`. No answer means the AI tool hasn't started it: check its settings and its MCP log, and restart it. If there is an answer, ask the person to press **Retry now**.               |
+| Port 1994 answers, but not with `"status":"ok"` | Another program is using the port. Find out which and tell the person. Don't stop it yourself, and don't change the relay's port, because the plugin can't follow.                                                                     |
+| `list_files` warns that versions differ         | An old relay is still running, or Figma has the old plugin. Quit every AI tool that uses the relay, open one again and re-run the plugin. If the plugin is still old, import it again from the new folder.                             |
+| Two **Figma Design Relay** plugins in the menu  | One is from an old folder. Ask the person to remove both and import the right one.                                                                                                                                                     |
+| No **Import new plugin from manifest…**         | They are in the browser. It needs the Figma desktop app.                                                                                                                                                                               |

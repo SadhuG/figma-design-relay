@@ -72,14 +72,14 @@ GitHub and use your fork's address in the first line.
 ```bash
 git clone https://github.com/SadhuG/figma-design-relay.git
 cd figma-design-relay
-bun install
+bun install --frozen-lockfile
 
 cd server
-bun install
+bun install --frozen-lockfile
 bun run build
 
 cd ../plugin
-bun install
+bun install --frozen-lockfile
 bun run build
 ```
 
@@ -247,7 +247,7 @@ Because the folder keeps its name and place, your AI tool and Figma need no new 
 **Option 2**
 
 1. In the cloned folder, run `git pull --ff-only`. In a fork, run `git pull --ff-only upstream main`.
-2. Run `bun install` and `bun run build` in `server`, then in `plugin`.
+2. Run `bun install --frozen-lockfile` and `bun run build` in `server`, then in `plugin`.
 3. Quit every AI tool that uses the relay and open it again, then run the plugin again in Figma.
 
 ## Troubleshooting
@@ -260,7 +260,7 @@ Because the folder keeps its name and place, your AI tool and Figma need no new 
 | It finds no connected files                        | Run the plugin in the file, and leave its window open.                                                                                                                   |
 | Figma has no **Import new plugin from manifest…**  | Use the Figma desktop app, not the browser.                                                                                                                              |
 | It warns that the relay and plugin versions differ | Quit every AI tool that uses the relay, so no old copy keeps running. Open one again and re-run the plugin. If it still warns, import the plugin again from this folder. |
-| `Cannot find module` when the relay starts         | Option 1: the folder is incomplete, so unzip the download again. Option 2: run `bun install` and `bun run build` in `server`.                                            |
+| `Cannot find module` when the relay starts         | Option 1: the folder is incomplete, so unzip the download again. Option 2: run `bun install --frozen-lockfile` and `bun run build` in `server`.                          |
 
 Still stuck? [Open an issue](https://github.com/SadhuG/figma-design-relay/issues) with your version
 and what you saw.
@@ -275,14 +275,15 @@ break the relay you rely on:
 git fetch origin
 git worktree add --no-track -b feat/my-change ../figma-design-relay-my-change origin/main
 cd ../figma-design-relay-my-change
-bun install
 bun scripts/dev-slot.mjs
 ```
 
 In a fork, use `upstream` in place of `origin` in the first two commands.
 
 The last command gives the new folder a port of its own (1995–2019; the stable copy uses 1994) and
-prints how to build it, import it into Figma and connect it to your AI tool. Its plugin appears as
+prints which file to import into Figma and what to add to your AI tool. Build the new folder with the same
+commands as in [Option 2](#option-2-work-on-the-relay), from `bun install` on; the build line the script
+prints doesn't work in Windows PowerShell. Its plugin appears as
 **Figma Design Relay (Dev: my-change, port 1995)**, so you can tell the two apart.
 
 Before you open a pull request:
