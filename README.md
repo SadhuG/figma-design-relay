@@ -67,10 +67,10 @@ On Windows, **Extract All** suggests a new folder named after the zip. Change it
 every install, build and test, never npm or yarn.
 
 **2. Get the code and build it.** If you don't have write access to this repository, fork it on
-GitHub and clone your fork instead.
+GitHub and use your fork's address in the first line.
 
 ```bash
-git clone https://github.com/SadhuG/figma-design-relay.git
+git clone https://github.com/SadhuG/figma-design-relay.git      # or your fork's address
 cd figma-design-relay
 bun install
 
