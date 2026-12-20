@@ -41,8 +41,9 @@ Set up Figma Design Relay on this computer. Read and follow this guide:
 https://raw.githubusercontent.com/SadhuG/figma-design-relay/main/docs/guides/agent-setup.md
 ```
 
-It asks which option you want, does the installing, and tells you the few clicks only you can do in
-Figma. To do it yourself, follow the steps below.
+The [agent setup guide](https://github.com/SadhuG/figma-design-relay/blob/main/docs/guides/agent-setup.md)
+has your agent ask which option you want, do the installing, and tell you the few clicks only you can
+do in Figma. To do it yourself, follow the steps below.
 
 ### Option 1: Design with it
 
