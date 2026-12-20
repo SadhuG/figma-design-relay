@@ -298,8 +298,8 @@ tool, restarting you does nothing for it. Ask them to tell you what the other to
    - Windows: `(Get-CimInstance Win32_Process -Filter "ProcessId=<pid>").CommandLine`
    - macOS: `ps -o command= -p <pid>`
 
-   It must show `<SERVER>`, and `startedAt` (in milliseconds) must be later than your update. If not,
-   quit every AI tool that uses the relay, and repeat step 7. Then ask the person to confirm that
+   It must show `<SERVER>`, and `startedAt` must be later than the time in the note. If not, quit every AI
+   tool that uses the relay, and open them again. Then ask the person to confirm that
    **Plugins → Development** lists only one plugin named exactly **Figma Design Relay**, imported from
    the folder in use, and that they ran it again after the update or switch.
 
@@ -348,19 +348,37 @@ Updating and switching both mean quitting AI tools, which may end this conversat
 anything, save a note as `figma-design-relay-setup.md` in the person's home folder with:
 
 - whether this is an update or a switch, which steps are done and which are left
+- **every AI tool on this computer that uses the relay**, and its `figma-design-relay` entry as it is
+  now. Check the settings of each tool in step 5, and ask the person which others they use
 - the old and new folder paths, and `<BACKUP>` once there is one
+- the path of the old `plugin/manifest.json`
 - the old version and the expected new one
 - for an option 2 update, the commit it was on: `git rev-parse HEAD`
-- for a switch, each tool's old `figma-design-relay` entry and the path of the old
-  `plugin/manifest.json`
 - a link to this guide: <https://github.com/SadhuG/figma-design-relay/blob/main/docs/guides/agent-setup.md>
 
 Keep it current as you go. Tell the person where it is **before the first time you ask them to quit
 anything**, and that a new conversation can carry on from it: "Read `<path to the note>` and carry on
 from there." Delete it once every tool has passed step 8.
 
-**If you go back to the old version**, first write that in the note, and change its expected version and
-paths to the old copy's. From then on, step 8 checks for the old copy.
+### Restart and check every tool
+
+Updating, switching and going back all end with this:
+
+1. Write the current time in the note, in milliseconds. Windows:
+   `[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()`. macOS: `echo $(($(date +%s) * 1000))`.
+2. Give the person step 7's message for updating or switching, for each tool in the note, yours
+   included.
+3. Only then ask them to quit **all** of those tools, so that no old relay keeps running.
+4. Have them open the tools again one by one, and do step 8 in each. Mark each one in the note as it
+   passes.
+
+It has worked only when every tool in the note has passed.
+
+### Going back to the old version
+
+Before you put anything back, write in the note that you are going back, and change its expected
+version and paths to the old copy's. Step 8 then checks for the old copy. Once the old copy is back in
+place, [restart and check every tool](#restart-and-check-every-tool) again, with a new time.
 
 ## Updating an existing setup
 
@@ -384,55 +402,47 @@ Save the [setup note](#the-setup-note) first.
    move the `figma-design-relay` folder out of the update folder to the exact path `<OLD>`, so every
    setting still points to it.
 6. Run step 4 again at that path.
-7. Do step 7, with its message for updating, then step 8.
+7. [Restart and check every tool](#restart-and-check-every-tool).
+8. Once every tool has passed, ask whether to delete `<BACKUP>` and the empty update folder.
 
-   **If something fails after the rename and you can't fix it, put the old version back.** Update the
-   note for going back. Have the
-   person quit the AI tools again. If the new folder is at `<OLD>`, move it out of the way. Rename
-   `<BACKUP>` back to `<OLD>`. Then repeat step 7 with the old version. Do this only if `<BACKUP>`
-   exists: without it, the folder at `<OLD>` is still the old version.
-
-8. Once it works, ask whether to delete `<BACKUP>` and the empty update folder.
+**If something fails after the rename and you can't fix it**, start
+[going back](#going-back-to-the-old-version). Have the person quit the AI tools, move the new folder out
+of the way if it is at `<OLD>`, and rename `<BACKUP>` back to `<OLD>`. Do this only if `<BACKUP>` exists:
+without it, the folder at `<OLD>` is still the old version.
 
 **Option 2**
 
 1. Run `git status`. If it isn't on `main` or any file has changed, stop and ask before going further.
-   If the only changes are in `bun.lock` files, show the person `git diff HEAD`: an earlier install may
-   have made them, or they may be real work. Only if the person agrees, undo them with
-   `git restore --staged --worktree` and the names of those files. Go on once `git status` shows no
-   changes.
+   If the only changes are in `bun.lock` files, show the person both `git diff --cached` and `git diff`:
+   an earlier install may have made them, or they may be real work. Only if the person agrees, undo
+   them with `git restore --staged --worktree` and the names of those files. Go on once `git status`
+   shows no changes.
 2. Run `git pull --ff-only`. In a fork, use `git pull --ff-only upstream main`.
 3. Build it again with the build commands in step 3 (option 2).
-4. Ask the person to quit every other AI tool that uses the relay. Then do step 7, with its
-   message for updating, then step 8.
+4. [Restart and check every tool](#restart-and-check-every-tool).
 
-   **If the new version doesn't work and you can't fix it**, update the note for going back. Return to
-   the commit in the note with
-   `git switch --detach <commit>`, then repeat steps 3 and 4. Tell the person that `git switch main`
-   returns to the newer version later.
+**If the new version doesn't work and you can't fix it**, start
+[going back](#going-back-to-the-old-version). Run `git switch --detach <commit>` with the commit in the
+note, and build it again. Tell the person that `git switch main` returns to the newer version later.
 
 ## Switching from one option to the other
 
 Save the [setup note](#the-setup-note) first. Leave the old folder, the AI tool's entry and the Figma
 import alone until the new copy has passed its check.
 
-1. List every AI tool on this computer whose `figma-design-relay` entry points to the old folder. Check
-   the settings of each tool in step 5, and ask the person which others they use. Put each entry
-   as it is now in the note, with the path of the old `plugin/manifest.json`.
+1. Check that the note lists every tool whose entry points to the old folder.
 2. Do step 3 for the option they want now, in a different parent folder, so the two don't collide.
 3. Run step 4 on the new copy. If it fails, stop: the old one still works.
-4. In step 5, change the existing entry to the new path in **every** tool on your list.
+4. In step 5, change the existing entry to the new path in **every** tool in the note.
 5. Ask the person to remove the old **Figma Design Relay** from **Plugins → Development**, then import
    the new one (step 6).
-6. Give them step 7's message for switching, for each tool on your list, yours included. Only then ask them to quit
-   all of those tools, open them again one by one, and do step 8 in each.
+6. [Restart and check every tool](#restart-and-check-every-tool).
 
-**If the new setup doesn't work and you can't fix it, go back.** Update the note for going
-back. Restore each entry from the note, ask
-the person to remove the new plugin and import the old `plugin/manifest.json` again, then do steps 7
-and 8 for each tool with the old copy.
+**If the new setup doesn't work and you can't fix it**, start
+[going back](#going-back-to-the-old-version). Restore each entry from the note, and ask the person to
+remove the new plugin and import the old `plugin/manifest.json` again.
 
-Keep the old folder until every tool on the list has passed step 8 and no settings file mentions its
+Keep the old folder until every tool in the note has passed step 8 and no settings file mentions its
 path. Then:
 
 - **If it was the download (option 1)**, ask whether to delete it.
