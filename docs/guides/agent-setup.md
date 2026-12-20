@@ -48,17 +48,24 @@ Check these before changing anything:
 
 Then compare what is there with the option they chose. **The copy in use is the one the AI tool's entry
 points to**, wherever it is. If there is a working entry, ignore any other relay folder you find: it may
-be an older copy the person kept. If no entry points to a working copy, use the folder you found.
+be an older copy the person kept.
+
+If you find a relay folder but their design tool has no entry that points to a working copy, run step 4
+on that folder first:
+
+- **It passes:** add or correct the entry for their design tool so it points to that folder (step 5).
+  It is now the copy in use, so carry on with the table.
+- **It fails:** leave the folder alone and treat this as a new setup, in a different parent folder.
 
 A relay folder with a `VERSION` file is option 1; one with a `.git` folder is option 2. If it is
 neither, show the person what you found and ask.
 
-| What you found                                   | What to do                                                                                                       |
-| ------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------- |
-| No relay folder and no entry                     | Carry on with this guide                                                                                         |
-| The copy is the option they chose                | [Update it](#updating-an-existing-setup) if it isn't current. Otherwise go to step 4 and finish whatever is left |
-| The copy is the other option                     | [Switch options](#switching-from-one-option-to-the-other)                                                        |
-| An entry whose folder is gone, and no other copy | Do step 3, then change that entry to the new path in step 5                                                      |
+| What you found                         | What to do                                                                                                       |
+| -------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| No working copy and no entry           | Carry on with this guide                                                                                         |
+| The copy is the option they chose      | [Update it](#updating-an-existing-setup) if it isn't current. Otherwise go to step 4 and finish whatever is left |
+| The copy is the other option           | [Switch options](#switching-from-one-option-to-the-other)                                                        |
+| An entry, but no working copy anywhere | Do step 3, then change that entry to the new path in step 5                                                      |
 
 Keep one `figma-design-relay` entry in each AI tool. Change the one that is there rather than adding a
 second.
@@ -263,6 +270,18 @@ the tool's name filled in:
 > Now quit **<their design tool>** completely and open it again. Then paste this into it:
 >
 > "Finish setting up Figma Design Relay: call list_files and tell me which Figma file is connected."
+
+If you are updating or switching, the next conversation needs to know how to go back. Before they quit
+anything, save a note as `figma-design-relay-setup.md` in their home folder with:
+
+- whether this is an update or a switch, and which steps are left
+- the old and new folder paths, and `<BACKUP>` if there is one
+- for a switch, each tool's old `figma-design-relay` entry and the path of the old
+  `plugin/manifest.json`
+- a link to this guide
+
+Then add this line to what they paste, with the real path: "If it fails, read `<path to the note>` and
+follow its guide to fix it or go back." Delete the note once every tool has passed step 8.
 
 If that tool is you, this conversation may end, so send it **before** they restart. If it is another
 tool, restarting you does nothing for it. Ask them to tell you what the other tool answered.
