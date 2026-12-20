@@ -42,10 +42,10 @@ with a new one: if the person says it is out of date, rename it and keep it.
 If they want something else now, close the unfinished work first:
 
 - **An update or switch:** finish it, or [go back](#going-back-to-the-old-version).
-- **A new setup:** there is no old version to go back to. Finish it, or, if the person agrees, undo only
-  what the note says was added: remove those entries, and ask them to remove the plugin from
-  **Plugins → Development**. Ask before deleting the new folder, and never delete a source code folder
-  yourself. Then rename the note and start again.
+- **A new setup:** finish it, or, if the person agrees, undo only what the note says was done. Put each
+  entry that was changed back exactly as the note has it, remove the entries that were new, and ask them
+  to remove the plugin from **Plugins → Development** if they imported it. Ask before deleting the new
+  folder, and never delete a source code folder yourself. Then rename the note and start again.
 
 Then check these before changing anything:
 
@@ -91,6 +91,9 @@ neither, show the person what you found and ask.
 
 Keep one `figma-design-relay` entry in each AI tool. Change the one that is there rather than adding a
 second.
+
+Once you know what you will do, save the [setup note](#the-setup-note) **before your first change**. It
+lets a new conversation carry on, and it is the only way to undo a change later.
 
 ## Step 3, option 1: Download the relay
 
@@ -235,6 +238,9 @@ claude mcp remove figma-design-relay --scope <scope>
 claude mcp add --scope <scope> figma-design-relay -- node "<SERVER>"
 ```
 
+Removing an entry drops its environment variables and other settings too. If it had any, add them again
+from the note: `claude mcp add --help` lists the options.
+
 If the scope is project, ask first: the file may be shared with other people, and this path exists only
 on this computer. Run `claude mcp get figma-design-relay` again to confirm that it shows `<SERVER>`.
 
@@ -291,18 +297,8 @@ Wait for them to say it's done. For option 2, use `plugin/manifest.json` too, no
 ## Step 7: Restart their design tool
 
 The relay's tools appear only after the tool you set up in step 5 restarts. That may end this
-conversation, so first save what the next one needs.
-
-**If you are updating, switching or going back,** you already have a [setup note](#the-setup-note). Bring
-it up to date. **For a new setup,** save a note as `figma-design-relay-setup.md` in the person's home
-folder with:
-
-- that this is a new setup, and which option
-- what you added: the folder, each tool's entry, and whether the person imported the plugin
-- `<SERVER>`, the full path of `plugin/manifest.json`, and the expected version (see step 8)
-- each tool you set up, and which of them have passed step 8
-- what is left to do: step 8 of this guide, for each tool
-- a link to this guide: <https://github.com/SadhuG/figma-design-relay/blob/main/docs/guides/agent-setup.md>
+conversation, so first bring the [setup note](#the-setup-note) up to date. What is left to do is step 8,
+for each tool.
 
 Then send the person this, with the real names and path filled in:
 
@@ -385,14 +381,27 @@ the `dev` branch of `SadhuG/figma-design-relay`.
 
 ## The setup note
 
-Updating and switching both mean quitting AI tools, which may end this conversation. If there is already
-a note, follow [step 2](#step-2-look-at-what-is-already-there) and don't replace it. Otherwise, before
-you change anything, save a note as `figma-design-relay-setup.md` in the person's home folder with:
+Every setup, update and switch restarts an AI tool, which may end this conversation. If there is already a
+note, follow [step 2](#step-2-look-at-what-is-already-there) and don't replace it. Otherwise, before you
+change anything, save a note as `figma-design-relay-setup.md` in the person's home folder.
 
-- whether this is an update or a switch, which steps are done and which are left
+**Always write down:**
+
+- whether this is a new setup, an update or a switch, and which option
+- each change **as you make it**: folders made or renamed, entries added or changed, plugins imported or
+  removed. Then list what is left
+- every entry you will change, **complete and as it is now**: its file, command, arguments, environment
+  and other settings, and for Claude Code its scope and folder. Say which entries are new. If one holds
+  a password or key, don't copy that: keep a backup of the settings file and note its path. To undo, copy
+  back only this entry, not the whole file
+- `<SERVER>`, the full path of `plugin/manifest.json`, and the expected version (see step 8)
+- each tool you set up, and which of them have passed step 8
+- a link to this guide: <https://github.com/SadhuG/figma-design-relay/blob/main/docs/guides/agent-setup.md>
+
+**For an update or a switch, also:**
+
 - **the affected tools**: every AI tool on this computer whose `figma-design-relay` entry points to the
-  old folder, with that entry as it is now, and for Claude Code its scope and folder. Check the settings of each tool in step 5, and ask the
-  person which others they use
+  old folder. Check the settings of each tool in step 5, and ask the person which others they use
 - **tools to add later**: any the person wants to design with that have no entry yet. Leave them until
   the update or switch has passed
 - **other tools with a relay**: any whose entry points to a different folder. Never change these; they
@@ -406,7 +415,6 @@ you change anything, save a note as `figma-design-relay-setup.md` in the person'
 - the path of the old `plugin/manifest.json`
 - the old version and the expected new one
 - for an option 2 update, the commit it was on: `git rev-parse HEAD`
-- a link to this guide: <https://github.com/SadhuG/figma-design-relay/blob/main/docs/guides/agent-setup.md>
 
 Keep it current as you go. Tell the person where it is **before the first time you ask them to quit
 anything**, and that a new conversation can carry on from it: "Read `<path to the note>` and carry on
@@ -434,9 +442,23 @@ person they are still to do.
 
 ### Going back to the old version
 
-Before you put anything back, write in the note that you are going back, and change its expected
-version and paths to the old copy's. Step 8 then checks for the old copy. Once the old copy is back in
-place, [restart and check every tool](#restart-and-check-every-tool) again, with a new time.
+1. Write in the note that you are going back, and change its expected version and paths to the old copy's.
+   Step 8 then checks for the old copy.
+2. Put the old copy back. The note and the folders themselves show which changes were really made. Undo
+   only those:
+   - **Option 1 update:** if there is a folder at `<BACKUP>`, have the person quit every AI tool with a
+     relay. Move the new folder out of the way if it is at `<OLD>`, then rename `<BACKUP>` back to
+     `<OLD>`. If there is no folder at `<BACKUP>`, the one at `<OLD>` is still the old version.
+   - **Option 2 update:** run `git switch --detach <commit>` with the commit in the note, and build it
+     again. Tell the person that `git switch main` returns to the newer version later.
+   - **Switch:** put every entry you changed back as the note has it. If the new plugin was imported, ask
+     the person to remove it. If the old one was removed, ask them to import the old
+     `plugin/manifest.json` again.
+3. Run step 4 on the old copy.
+4. [Restart and check every tool](#restart-and-check-every-tool) again, with a new time.
+
+If the person quits the tool you run in, have them do step 2 by hand, as in the manual swap below, or
+carry on from the note in a new conversation.
 
 ## Updating an existing setup
 
@@ -475,10 +497,7 @@ person this before they quit anything:
 >
 > If step 2 or 3 doesn't work, undo what you did, open the tool again and tell me.
 
-**If something fails after the rename and you can't fix it**, start
-[going back](#going-back-to-the-old-version). Have the person quit the AI tools, move the new folder out
-of the way if it is at `<OLD>`, and rename `<BACKUP>` back to `<OLD>`. Do this only if there is a folder
-at `<BACKUP>`: without one, the folder at `<OLD>` is still the old version.
+**If something fails after the rename and you can't fix it**, [go back](#going-back-to-the-old-version).
 
 **Option 2**
 
@@ -491,14 +510,13 @@ at `<BACKUP>`: without one, the folder at `<OLD>` is still the old version.
 3. Build it again with the build commands in step 3 (option 2).
 4. [Restart and check every tool](#restart-and-check-every-tool).
 
-**If the new version doesn't work and you can't fix it**, start
-[going back](#going-back-to-the-old-version). Run `git switch --detach <commit>` with the commit in the
-note, and build it again. Tell the person that `git switch main` returns to the newer version later.
+**If the new version doesn't work and you can't fix it**, [go back](#going-back-to-the-old-version).
 
 ## Switching from one option to the other
 
-Save the [setup note](#the-setup-note) first. Leave the old folder, the AI tool's entry and the Figma
-import alone until the new copy has passed its check.
+Save the [setup note](#the-setup-note) first. Don't change any entry or the Figma import until the new
+copy has passed **step 4**, and don't retire the old folder until every affected tool has passed
+**step 8**.
 
 1. Check that the note lists every affected tool.
 2. Do step 3 for the option they want now, in a different parent folder, so the two don't collide.
@@ -508,9 +526,7 @@ import alone until the new copy has passed its check.
    the new one (step 6).
 6. [Restart and check every tool](#restart-and-check-every-tool).
 
-**If the new setup doesn't work and you can't fix it**, start
-[going back](#going-back-to-the-old-version). Restore each entry from the note, and ask the person to
-remove the new plugin and import the old `plugin/manifest.json` again.
+**If the new setup doesn't work and you can't fix it**, [go back](#going-back-to-the-old-version).
 
 Keep the old folder until every affected tool has passed step 8 and no settings file mentions its
 path. Then:
