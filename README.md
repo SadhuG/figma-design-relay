@@ -1,485 +1,326 @@
 # Figma Design Relay
 
-[![Pairing with Hopp](https://gethopp.app/git/hopp-shield.svg?ref=hopp-repo)](https://gethopp.app)
+Figma Design Relay lets an AI tool, such as Claude Code, Codex or Cursor, read and edit the Figma
+files you have open. Ask it to build a screen, tidy a layout, check a frame for problems or turn a
+design into code, and it works directly in your file.
 
-- [Demo](#demo)
-- [Quick Start](#quick-start)
-  - [Updating](#updating)
-  - [Troubleshooting](#troubleshooting)
-- [Available Tools](#available-tools)
-- [Local development](#local-development)
-- [Structure](#structure)
-- [How it works](#how-it-works)
+It has two parts, both running on your computer:
 
-<br/>
+- a **Figma plugin** that you run inside each file you want to share
+- a **relay server** that your AI tool starts, and that passes its requests to the plugin
 
-<img src="https://raw.githubusercontent.com/SadhuG/figma-design-relay/main/logo.png" alt="Figma Design Relay" align="center" />
+It doesn't use Figma's REST API, so there is no Figma access token to create and no REST API rate
+limit to hit.
 
-<br/>
-
-> [!NOTE]  
-> Requires the Figma desktop app (macOS/Windows). The browser version of Figma does not support importing development plugins.
-
-While other amazing Figma MCP servers like [Figma-Context-MCP](https://github.com/GLips/Figma-Context-MCP/) exist, one issues is the [API limiting](https://github.com/GLips/Figma-Context-MCP/issues/258) for free users.
-
-The limit for free accounts is 6 requests per month, yes **per month**.
-
-Figma Design Relay is a solution to this problem. It is a plugin + MCP server that streams live Figma document data to AI tools without hitting Figma API rate limits, so its Figma MCP for the rest of us ✊
-
-It supports **multiple Figma files connected simultaneously**; open the plugin in each file and your AI agent can query any of them by `fileKey`. Single-file setups work exactly as before with no changes required.
-
-It also includes a small, opt-in set of **write tools** for safe agent-driven edits — see [Editing Notes](#editing-notes) below.
-
-## Demo
-
-[Watch a demo of building a UI in Cursor with Figma Design Relay](https://youtu.be/ouygIhFBx0g)
-
-[![Watch the video](https://img.youtube.com/vi/ouygIhFBx0g/maxresdefault.jpg)](https://youtu.be/ouygIhFBx0g)
-
-## Quick Start
-
-### 1. Check the requirements
-
-- **Node.js 20 or newer.** Run `node --version` to check; get it from [nodejs.org](https://nodejs.org) if it is missing or older.
-- **The Figma desktop app** (macOS or Windows). Importing a plugin from a manifest only works there, not in the browser.
-- **An AI tool that speaks MCP**, such as Claude Code, Claude Desktop, Cursor, Windsurf or Codex.
-
-### 2. Download
-
-Download **[figma-design-relay.zip](https://github.com/SadhuG/figma-design-relay/releases/latest/download/figma-design-relay.zip)** (always the latest version; older ones are on the [releases page](https://github.com/SadhuG/figma-design-relay/releases)) and unzip it into a folder you will keep it in, such as your home folder (`~` or `C:\Users\<you>`). The archive already holds one `figma-design-relay` folder, so you get `~/figma-design-relay` or `C:\Users\<you>\figma-design-relay`. Windows' **Extract All** suggests a destination named after the zip; change it to `C:\Users\<you>`, or you get `figma-design-relay\figma-design-relay`. The folder holds:
-
-```
-figma-design-relay/
-  server/     the MCP server, ready to run: its dependencies are included
-  plugin/     the Figma plugin; you import plugin/manifest.json
-  VERSION     the version you have
-  CHANGELOG.md, README.md, LICENSE.md
+```mermaid
+flowchart LR
+    A["Your AI tool"] <--> B["Relay server<br/>(on your computer)"]
+    B <--> C["Relay plugin<br/>(in Figma desktop)"]
+    C <--> D["Your open<br/>Figma file"]
 ```
 
-This fork is distributed only through GitHub Releases — there is no npm package or `npx` command.
+## Quick start
 
-<details>
-<summary>Optional: check the download</summary>
+There are two ways to set it up:
 
-Download `SHA256SUMS.txt` from the same release into the folder holding the zip, then run:
+|              | [Option 1: Design with it](#option-1-design-with-it) | [Option 2: Work on the relay](#option-2-work-on-the-relay) |
+| ------------ | ---------------------------------------------------- | ---------------------------------------------------------- |
+| **For**      | Using the relay and its plugin in Figma              | Using it, and changing its code too                        |
+| **You get**  | The ready-made download                              | The source code, which you build yourself                  |
+| **You need** | Node.js 20 or newer                                  | Node.js 20 or newer, Git and Bun                           |
+
+Both also need the **Figma desktop app** for macOS or Windows, and an AI tool that can run local MCP
+servers (MCP is the standard way to give AI tools extra abilities).
+
+### Let your AI agent set it up
+
+If your AI tool can run commands on your computer, paste this into it:
+
+```text
+Set up Figma Design Relay on this computer. Read and follow this guide:
+https://raw.githubusercontent.com/SadhuG/figma-design-relay/main/docs/guides/agent-setup.md
+```
+
+The [agent setup guide](https://github.com/SadhuG/figma-design-relay/blob/main/docs/guides/agent-setup.md)
+has your agent ask which option you want, do the installing, and tell you the few clicks only you can
+do in Figma. To do it yourself, follow the steps below.
+
+### Option 1: Design with it
+
+**1. Install Node.js.** Run `node --version` in a terminal. If it is missing or below 20, install the
+current LTS version from [nodejs.org](https://nodejs.org).
+
+**2. Download the relay.** If your home folder already has a `figma-design-relay` folder, don't unzip over
+it. See [Updating](#updating), which also says how to tell what kind of folder it is. Otherwise, get
+[figma-design-relay.zip](https://github.com/SadhuG/figma-design-relay/releases/latest/download/figma-design-relay.zip)
+and unzip it into your home folder. You should end up with one `figma-design-relay` folder holding
+`server`, `plugin` and a `VERSION` file.
+
+On Windows, **Extract All** suggests a new folder named after the zip. Change it to
+`C:\Users\<you>`, or you get one `figma-design-relay` folder inside another.
+
+**3. [Connect your AI tool](#connect-your-ai-tool)**, then **4. [add the plugin to Figma](#add-the-plugin-to-figma)**.
+
+### Option 2: Work on the relay
+
+**Already using Option 1?** Don't follow the steps below, or you get two copies. Give your AI agent the
+prompt in [Let your AI agent set it up](#let-your-ai-agent-set-it-up) and say you want to switch to
+Option 2.
+
+**1. Install the tools.** You need [Node.js](https://nodejs.org) 20 or newer,
+[Git](https://git-scm.com) and [Bun](https://bun.sh/docs/installation). This project uses Bun for
+every install, build and test, never npm or yarn.
+
+**2. Get the code and build it.** If you don't have write access to this repository, fork it on
+GitHub and use your fork's address in the first line.
 
 ```bash
-shasum -a 256 -c SHA256SUMS.txt          # macOS / Linux
+git clone https://github.com/SadhuG/figma-design-relay.git
+cd figma-design-relay
+bun install --frozen-lockfile
+
+cd server
+bun install --frozen-lockfile
+bun run build
+
+cd ../plugin
+bun install --frozen-lockfile
+bun run build
 ```
 
-```powershell
-Get-FileHash figma-design-relay.zip      # Windows: compare with the hash in SHA256SUMS.txt
+If you cloned a fork, also run this in the `figma-design-relay` folder, so you can get updates later:
+
+```bash
+git remote add upstream https://github.com/SadhuG/figma-design-relay.git
 ```
 
-</details>
+**3. [Connect your AI tool](#connect-your-ai-tool)**, then **4. [add the plugin to Figma](#add-the-plugin-to-figma)**,
+using the folder you cloned. Then read [Working on the relay](#working-on-the-relay).
 
-### 3. Connect your AI tool
+### Connect your AI tool
 
-The server is one command: `node <folder>/server/dist/index.js`, with the absolute path to the folder you unzipped. Add it to your AI tool as `figma-design-relay`:
+Your AI tool starts the relay server itself. It needs the full path to `server/dist/index.js` inside
+your `figma-design-relay` folder. Use forward slashes on Windows too, such as
+`C:/Users/you/figma-design-relay/server/dist/index.js`.
 
 **Claude Code**
 
 ```bash
-claude mcp add --scope user figma-design-relay -- node /absolute/path/to/figma-design-relay/server/dist/index.js
+claude mcp add --scope user figma-design-relay -- node "/full/path/to/figma-design-relay/server/dist/index.js"
 ```
 
-**Claude Desktop, Cursor, Windsurf** — add this to the tool's MCP config file (Claude Desktop: _Settings → Developer → Edit Config_; Cursor: `~/.cursor/mcp.json`; Windsurf: `~/.codeium/windsurf/mcp_config.json`):
+**Codex**
+
+```bash
+codex mcp add figma-design-relay -- node "/full/path/to/figma-design-relay/server/dist/index.js"
+```
+
+Codex stops waiting for a tool after 60 seconds by default, while the relay allows 3 minutes. To match
+them, add `tool_timeout_sec = 180` under `[mcp_servers.figma-design-relay]` in `~/.codex/config.toml`.
+
+**Claude Desktop, Cursor and others** use a settings file. Add the `figma-design-relay` entry, and
+keep any servers already listed:
 
 ```json
 {
   "mcpServers": {
     "figma-design-relay": {
       "command": "node",
-      "args": ["/absolute/path/to/figma-design-relay/server/dist/index.js"]
+      "args": ["/full/path/to/figma-design-relay/server/dist/index.js"]
     }
   }
 }
 ```
 
-**Codex** — add this to `~/.codex/config.toml`:
+| AI tool        | Where the file is                                |
+| -------------- | ------------------------------------------------ |
+| Claude Desktop | **Settings → Developer → Edit Config**           |
+| Cursor         | `~/.cursor/mcp.json`                             |
+| Any other      | See "local" or "stdio" MCP servers in its manual |
 
-```toml
-[mcp_servers.figma-design-relay]
-command = "node"
-args = ["/absolute/path/to/figma-design-relay/server/dist/index.js"]
-```
+Then quit your AI tool completely and open it again.
 
-> [!TIP]
-> On Windows, write the path with forward slashes (`C:/Users/you/figma-design-relay/server/dist/index.js`) or doubled backslashes (`C:\\Users\\you\\…`). A single backslash breaks JSON and TOML.
+### Add the plugin to Figma
 
-Restart the AI tool after changing its config.
+1. Open any file in the Figma desktop app.
+2. From the Figma menu, choose **Plugins → Development → Import new plugin from manifest…**
+3. Select `manifest.json` in the `plugin` folder inside `figma-design-relay`.
+4. Run it: **Plugins → Development → Figma Design Relay**.
 
-### 4. Add the Figma plugin
+You import it once. After that, run it in each file you want your AI tool to reach, and leave its
+small window open while you work.
 
-In the Figma desktop app go to `Plugins > Development > Import plugin from manifest` and select `manifest.json` from the unzipped `plugin/` folder. It appears as **Figma Design Relay**.
+### Check that it works
 
-The plugin runs in design files, FigJam boards and Slides decks. It does not run in Dev Mode: Figma does not let one plugin support both Dev Mode and FigJam.
+With your AI tool open, the plugin window should say **Live on port 1994**. Then ask your AI tool:
 
-The plugin requests two permissions, which Figma shows when you import it:
+> List my connected Figma files.
 
-- `currentuser` — so `whoami` can report who is signed in.
-- `teamlibrary` — so `get_libraries`, `import_library_asset` and `search_design_system` can reach published libraries. Team library APIs are gated by Figma plan; on plans without them these tools return an explicit error naming the requirement (`search_design_system` falls back to the open file), and every other tool is unaffected.
+It should name the file you have open. If not, see [Troubleshooting](#troubleshooting).
 
-### 5. Check it works 🎉
+## Using it
 
-Open a Figma file and run the plugin (`Plugins > Development > Figma Design Relay`). With your AI tool running, the status chip says **Live** (or **Leader · 2 followers** and similar when several AI tools share the relay; that is connected too). Ask your AI tool to "list the connected Figma files"; it calls `list_files` and names your file.
+Tell your AI tool what you want in plain words, for example:
 
-To work across multiple files, just open the plugin in each Figma file. The relay keeps all connections active and your AI agent can target any of them by `fileKey`.
+- "Look at the frame I selected and suggest a clearer layout."
+- "Make three variations of this card, side by side."
+- "Check this screen for overlapping layers and cut-off text."
+- "Turn the selected frame into a React component."
+- "Draw this sign-up flow as a diagram on my FigJam board."
 
-The panel shows the file, the selection and the relay address it dials (`ws://localhost:1994`), with a status chip underneath: **Live** (**Leader · N followers** when other AI tools' relay processes share the connection), **`<Agent>` is working** while an AI tool calls it (named after the app, e.g. "Claude Code is working"), or **Relay lost** with a countdown and a **Retry now** button. The chevron in its top-right corner collapses it to a 36 px bar that keeps the status chip visible; the choice is remembered across sessions.
+**It can change your files, including deleting layers.** The relay doesn't ask you first; whether you
+see a prompt depends on your AI tool's own settings. Figma's undo works on its edits: everything one
+request to Figma changed is undone together.
 
-While your AI tool is running you can also open <http://127.0.0.1:1994/> in a browser. The relay's dashboard shows which Figma files the plugin is open in (and whether each is a design file, FigJam board or Slides deck), every request your AI tool sends to Figma with how long it took and any error, and the other relay processes sharing the connection. It is read-only, and it answers only on this machine.
+**Copies of a file can be mixed up.** If you have duplicated a file, make sure only the one you mean
+is running the plugin before you ask for edits.
 
-If you want to know more about how it works, read the [How it works](#how-it-works) section.
+### What works in each kind of file
 
-### Updating
+| File         | Your AI tool can                                                                                    |
+| ------------ | --------------------------------------------------------------------------------------------------- |
+| Design files | Read, create and edit: pages, frames, text, shapes, images, auto layout, effects and library assets |
+| FigJam       | Read, add sticky notes, connectors, shapes with text, sections and diagrams, and edit what's there  |
+| Slides       | Read, and change what's on a slide: edit, add text, duplicate. No dedicated tool creates slides.    |
 
-Every new version is published as a [release](https://github.com/SadhuG/figma-design-relay/releases), with what changed in its notes. To be told when one comes out, use **Watch → Custom → Releases** at the top of the repository page.
+The plugin does not run in Dev Mode. Editing needs edit access to the file.
 
-To update:
+### What you can see
 
-1. Quit your AI tool, so nothing is running the old server.
-2. Delete your `figma-design-relay` folder.
-3. Download [figma-design-relay.zip](https://github.com/SadhuG/figma-design-relay/releases/latest/download/figma-design-relay.zip) again and unzip it into the same parent folder as before (your home folder, for example), which recreates `figma-design-relay` at the same path.
-4. Start your AI tool, and in Figma close and re-run the plugin.
+- **The plugin window** shows the file, your selection and the connection. While an AI tool works, it
+  says so by name, such as **Claude Code is working**. Several AI tools can share one relay; the
+  window then says **Leader · 1 follower** or similar, which also means connected.
+- **The dashboard** at <http://127.0.0.1:1994/> lists the connected files and recent requests, with
+  how long each took and any error. It works while an AI tool is running the relay, and it can't
+  change anything.
 
-The paths do not change, so your MCP config and the Figma import keep working without edits. Delete the old files first rather than unzipping over them: an update can drop a dependency, and its old files would be left behind. `VERSION` in the folder says which version you have.
+### Privacy and safety
 
-### Troubleshooting
+- The relay accepts connections only from your own computer. It has no password, so any program
+  running on your computer could use it while it is on.
+- What your AI tool reads from your files goes to that tool, under its own privacy terms.
+- The `run_script` tool lets your AI tool run its own code inside the open file, for jobs no other
+  tool covers.
+- When your AI tool reads or saves files on disk through the relay, it can only use the folder it
+  started the relay in.
 
-| Symptom                                                 | Fix                                                                                                                                                                                                   |
-| ------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `node: command not found`, or `node --version` below 20 | Install Node.js 20 or newer, then restart the AI tool.                                                                                                                                                |
-| The chip stays on **Relay lost**                        | The AI tool is not running the server. Check that it is running, that its config path ends in `server/dist/index.js` and is absolute, and restart it. Your AI tool's MCP logs show any startup error. |
-| `Cannot find module …` in the AI tool's MCP logs        | The folder is incomplete. Delete it and unzip the whole archive again.                                                                                                                                |
-| No **Development** entry under Plugins                  | You are in Figma in the browser. Use the desktop app.                                                                                                                                                 |
+## Available tools
 
-## Available Tools
+Your AI tool picks these itself; you don't need to know their names. There are 67.
 
-`get_document`, `get_node`, `get_selection`, `get_layout_tree`, `get_variable_defs` and `get_styles` accept an optional `fields` list (1-30 key names) that trims the reply to those keys, plus `children`.
+| For                  | Tools                                                                                                                                                                                                               |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Finding your files   | `list_files`, `get_metadata`, `whoami`                                                                                                                                                                              |
+| Reading designs      | `get_document`, `get_selection`, `get_node`, `get_layout_tree`, `get_styles`, `get_variable_defs`, `list_fonts`                                                                                                     |
+| Design to code       | `get_design_context`                                                                                                                                                                                                |
+| Screenshots          | `get_screenshot`, `save_screenshots`                                                                                                                                                                                |
+| Checking layouts     | `check_layout`                                                                                                                                                                                                      |
+| Creating             | `create_page`, `create_frame`, `create_section`, `create_text`, `create_shape`, `create_image`, `create_svg`, `import_html_layers`                                                                                  |
+| Styling              | `set_text_content`, `set_text_properties`, `set_node_properties`, `set_solid_fill`, `set_gradient_fill`, `set_effects`, `set_stroke_properties`, `set_auto_layout`, `set_node_visibility`                           |
+| Arranging            | `duplicate_nodes`, `duplicate_with_offset`, `distribute_horizontally`, `distribute_vertically`, `align_to_grid`, `place_below`, `place_right_of`, `fit_to_content`, `reparent_nodes`, `group_nodes`, `ungroup_node` |
+| Deleting             | `delete_nodes`                                                                                                                                                                                                      |
+| Moving around        | `set_selection`, `scroll_and_zoom_into_view`                                                                                                                                                                        |
+| FigJam               | `create_sticky`, `create_shape_with_text`, `create_connector`, `generate_diagram`                                                                                                                                   |
+| Prototypes           | `get_prototype_connections`, `trace_prototype_flow`                                                                                                                                                                 |
+| Motion (Figma beta)  | `get_motion_styles`, `get_node_motion`, `apply_animation_style`, `remove_animation_style`, `apply_manual_keyframe_track`, `remove_manual_keyframe_track`, `set_timeline_duration`                                   |
+| Libraries            | `get_libraries`, `import_library_asset`, `search_design_system`                                                                                                                                                     |
+| Local Code Connect   | `get_code_connect_map`, `get_code_connect_suggestions`, `get_context_for_code_connect`, `add_code_connect_map`                                                                                                      |
+| Images outside Figma | `process_image`                                                                                                                                                                                                     |
+| Anything else        | `run_script`                                                                                                                                                                                                        |
 
-| Tool                           | Description                                                                                                                                                                                                                                                                           |
-| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `list_files`                   | List all connected Figma files (supports multi-file workflows)                                                                                                                                                                                                                        |
-| `get_document`                 | Get the current Figma page document tree                                                                                                                                                                                                                                              |
-| `get_selection`                | Get the currently selected nodes in Figma                                                                                                                                                                                                                                             |
-| `get_node`                     | Get a specific Figma node by ID (colon format, e.g. `4029:12345`); `includePrototype: true` adds its prototype scan (design files only)                                                                                                                                               |
-| `get_prototype_connections`    | Read-only: every prototype interaction under a node or page, with destinations, variables and modes resolved — design files only ([guide](https://github.com/SadhuG/figma-design-relay/blob/main/docs/guides/prototypes.md))                                                          |
-| `trace_prototype_flow`         | Read-only: follow screen-to-screen navigation breadth-first from a screen, with revisits, unresolved and pending screens — design files only                                                                                                                                          |
-| `get_layout_tree`              | Absolute transforms and layout bounds for a scene root; bounded to 2,000 nodes by default (maximum 10,000). Separate screenshots are non-atomic; masks and painted visibility are not evaluated.                                                                                      |
-| `get_styles`                   | Get all local paint, text, effect, and grid styles; in FigJam, unavailable categories come back empty with a note                                                                                                                                                                     |
-| `get_metadata`                 | Get file name, pages, and current page info                                                                                                                                                                                                                                           |
-| `get_design_context`           | Reference code, design tokens, exported assets and a screenshot for a node — one call ([guide](https://github.com/SadhuG/figma-design-relay/blob/main/docs/guides/design-context.md))                                                                                                 |
-| `get_variable_defs`            | Get all variable collections, modes, and values (design tokens); in FigJam, unavailable variables come back empty with a note                                                                                                                                                         |
-| `get_screenshot`               | Export nodes as PNG/SVG/JPG/PDF; PNG and JPG come back as images sized to fit; a very tall or large PNG can be tiles                                                                                                                                                                  |
-| `save_screenshots`             | Export and save screenshots directly to the local filesystem                                                                                                                                                                                                                          |
-| `get_motion_styles`            | List all available animation presets (beta)                                                                                                                                                                                                                                           |
-| `get_node_motion`              | Read a node's current animation styles and properties (beta)                                                                                                                                                                                                                          |
-| `apply_animation_style`        | Apply a preset animation style to a node (beta)                                                                                                                                                                                                                                       |
-| `remove_animation_style`       | Remove an applied animation style from a node (beta)                                                                                                                                                                                                                                  |
-| `apply_manual_keyframe_track`  | Apply a manual keyframe track to a node property (beta)                                                                                                                                                                                                                               |
-| `remove_manual_keyframe_track` | Remove a manual keyframe track from a node property (beta)                                                                                                                                                                                                                            |
-| `set_timeline_duration`        | Set the duration of a timeline in seconds (beta)                                                                                                                                                                                                                                      |
-| `set_node_visibility`          | Show or hide specific nodes                                                                                                                                                                                                                                                           |
-| `set_text_content`             | Replace the contents of a text node, or the label of a FigJam sticky or shape-with-text                                                                                                                                                                                               |
-| `set_text_properties`          | Patch font, size, alignment, auto-resize, color, and bounds on a text node; font, size and color on FigJam sticky and shape labels                                                                                                                                                    |
-| `set_node_properties`          | Patch common node properties — name, position, size, visibility, opacity, corner radius — on one node or a batch (`nodeIds`), checked before any write                                                                                                                                |
-| `set_solid_fill`               | Replace a node's fill or stroke with a single solid paint                                                                                                                                                                                                                             |
-| `set_gradient_fill`            | Replace a node's fill or stroke with a linear/radial/angular/diamond gradient                                                                                                                                                                                                         |
-| `set_effects`                  | Replace a node's effects list (drop/inner shadows, layer/background blurs)                                                                                                                                                                                                            |
-| `set_stroke_properties`        | Patch stroke weight, align, dash pattern, cap, and join                                                                                                                                                                                                                               |
-| `set_auto_layout`              | Configure auto-layout direction, padding, gap, alignment, sizing, and wrap                                                                                                                                                                                                            |
-| `create_page`                  | Create a new page in the document, optionally switching to it                                                                                                                                                                                                                         |
-| `create_frame`                 | Create a new frame, optionally under a parent                                                                                                                                                                                                                                         |
-| `create_text`                  | Create a new text node                                                                                                                                                                                                                                                                |
-| `create_shape`                 | Create a rectangle, ellipse, or line                                                                                                                                                                                                                                                  |
-| `create_image`                 | Create an image-backed rectangle from a local path, URL, or data URI                                                                                                                                                                                                                  |
-| `create_svg`                   | Insert SVG markup or a workspace `.svg` file (up to 2 MiB) as editable vector layers — design files only ([guide](https://github.com/SadhuG/figma-design-relay/blob/main/docs/guides/svg.md))                                                                                         |
-| `process_image`                | Resize, crop, convert or measure an image on the relay server, no Figma file needed (PNG, JPEG, WebP up to 40 million pixels; GIFs size only) — returns the image or saves it inside the working directory                                                                            |
-| `import_html_layers`           | Bulk-import an html-figma layer tree (JSON) as frames, text, rectangles, and vectors                                                                                                                                                                                                  |
-| `duplicate_nodes`              | Duplicate nodes in place                                                                                                                                                                                                                                                              |
-| `duplicate_with_offset`        | Duplicate nodes and move each copy by a fixed offset in its parent ([guide](https://github.com/SadhuG/figma-design-relay/blob/main/docs/guides/layout.md))                                                                                                                            |
-| `distribute_horizontally`      | Space three or more sibling nodes with equal horizontal gaps                                                                                                                                                                                                                          |
-| `distribute_vertically`        | Space three or more sibling nodes with equal vertical gaps                                                                                                                                                                                                                            |
-| `align_to_grid`                | Snap nodes' positions to a grid                                                                                                                                                                                                                                                       |
-| `place_below`                  | Move a node below a sibling, with a gap and start/center alignment                                                                                                                                                                                                                    |
-| `place_right_of`               | Move a node right of a sibling, with a gap and start/center alignment                                                                                                                                                                                                                 |
-| `fit_to_content`               | Resize a section to wrap its children with padding (design files and FigJam)                                                                                                                                                                                                          |
-| `reparent_nodes`               | Move nodes into another parent                                                                                                                                                                                                                                                        |
-| `group_nodes`                  | Wrap a list of nodes (sharing a parent) in a new group                                                                                                                                                                                                                                |
-| `ungroup_node`                 | Ungroup a group or frame — children move up to its parent                                                                                                                                                                                                                             |
-| `set_selection`                | Set the page selection to a list of node IDs (works in every editor)                                                                                                                                                                                                                  |
-| `scroll_and_zoom_into_view`    | Frame the viewport around the given nodes (works in every editor)                                                                                                                                                                                                                     |
-| `delete_nodes`                 | Delete nodes with explicit confirmation                                                                                                                                                                                                                                               |
-| `run_script`                   | Execute JavaScript against the Figma Plugin API — the escape hatch for anything the other tools do not cover ([guide](https://github.com/SadhuG/figma-design-relay/blob/main/docs/guides/run-script.md))                                                                              |
-| `get_code_connect_map`         | Map Figma components to workspace components, read from local `*.figma.tsx` files ([guide](https://github.com/SadhuG/figma-design-relay/blob/main/docs/guides/code-connect.md))                                                                                                       |
-| `get_context_for_code_connect` | A component's properties and variant axes, for authoring a mapping                                                                                                                                                                                                                    |
-| `get_code_connect_suggestions` | Propose mappings by matching Figma component names against workspace exports                                                                                                                                                                                                          |
-| `add_code_connect_map`         | Write a Code Connect mapping file into the workspace — a local file, not a Figma cloud record                                                                                                                                                                                         |
-| `list_fonts`                   | List the fonts Figma can use on this computer and in the file's organisation, with their styles; pair with `run_script`'s `fonts` list                                                                                                                                                |
-| `check_layout`                 | Read-only layout check of a frame, the selection or the page: text overflow, overlaps (siblings in non-auto-layout frames), clipped layers, missing or mixed fonts, empty or zero-size frames, hidden layers with exports; `deep` adds hard-coded colours. Checks at most 5,000 nodes |
-| `whoami`                       | Report the Figma user signed in to the connected plugin                                                                                                                                                                                                                               |
-| `get_libraries`                | List enabled team libraries by their published variable collections, and a collection's variable keys ([guide](https://github.com/SadhuG/figma-design-relay/blob/main/docs/guides/libraries.md))                                                                                      |
-| `import_library_asset`         | Import a published component, component set, style or variable by key                                                                                                                                                                                                                 |
-| `search_design_system`         | Search components and instances in every open design file (or the ones named in `files`) and published variable collections — scoped, see the guide                                                                                                                                   |
-| `create_sticky`                | Create a FigJam sticky note, optionally wide, named and inside a section ([guide](https://github.com/SadhuG/figma-design-relay/blob/main/docs/guides/figjam.md))                                                                                                                      |
-| `create_shape_with_text`       | Create a FigJam shape with text inside it, with fill, stroke, rotation and label font/color                                                                                                                                                                                           |
-| `create_connector`             | Connect FigJam nodes or free points, with chosen sides, a label and stroke styling                                                                                                                                                                                                    |
-| `create_section`               | Create a section in a FigJam board or design file, with a parent, background and hidden contents                                                                                                                                                                                      |
-| `generate_diagram`             | Render Mermaid source as a FigJam diagram — flowchart, sequence, ER, state, within a documented subset                                                                                                                                                                                |
+## Updating
 
-All tools accept an optional `fileKey` parameter when multiple Figma files are connected, except `process_image`, which runs on the server and takes no `fileKey`. Use `list_files` to discover connected files and their keys.
+The version you have is in the `VERSION` file (Option 1), and your AI tool sees it when it lists your
+files. New versions are on the
+[releases page](https://github.com/SadhuG/figma-design-relay/releases).
 
-### Editing Notes
+First check which kind of folder you have, and that it is the one your AI tool's settings point to:
 
-- The plugin runs in design files, FigJam boards and Slides decks, and tools are gated by editor: `create_page` and the design write tools need a design file, sticky notes, shapes-with-text, connectors and diagrams need FigJam, and Slides support is limited to reads plus edits inside existing slides ([scope](https://github.com/SadhuG/figma-design-relay/blob/main/docs/guides/slides.md)). A tool used in the wrong editor is refused up front with a message naming the editor it needs. `list_files` and `get_metadata` report each file's `editorType`.
-- The plugin does not run in Dev Mode. Figma does not let one plugin declare both Dev Mode and FigJam, and FigJam won; every read Dev Mode offered works in the design editor.
-- The current user must have permission to edit the target file.
-- `delete_nodes` is intentionally gated behind `confirm: true`.
-- Text edits automatically load the fonts currently used by the target text node before applying the new content.
-- New text nodes default to `Inter Regular` unless a font is provided.
-- `create_image` reads local paths relative to the MCP server working directory unless you pass an absolute path.
-- `create_svg` takes SVG markup or a `.svg` file inside the MCP server working directory — never a URL — up to 2,097,152 UTF-8 bytes, and lets Figma's own importer parse it. It runs in design files only. See [docs/guides/svg.md](https://github.com/SadhuG/figma-design-relay/blob/main/docs/guides/svg.md).
-- `set_node_properties` with `nodeIds` checks every node and property before writing any, but the Plugin API has no rollback: if Figma itself rejects a value part-way, earlier nodes keep their change.
-- The layout helpers (`distribute_*`, `align_to_grid`, `place_*`, `duplicate_with_offset`, `fit_to_content`) work in node-local coordinates, so they need siblings under one parent that is not auto-layout, and refuse rotated nodes where their width and height would mislead. `fit_to_content` moves a section's children to wrap them — it is not a crop. See [docs/guides/layout.md](https://github.com/SadhuG/figma-design-relay/blob/main/docs/guides/layout.md).
-- `get_prototype_connections`, `trace_prototype_flow` and `get_node`'s `includePrototype` read prototypes exactly as Figma stores them: conditions are returned, never evaluated, and only screen navigations are followed. They are refused in FigJam and Slides. See [docs/guides/prototypes.md](https://github.com/SadhuG/figma-design-relay/blob/main/docs/guides/prototypes.md).
-- `import_html_layers` takes a JSON file produced by [html-figma](https://github.com/sergcen/html-to-figma)'s browser `htmlToFigma()`. The path resolves relative to the MCP server working directory and must stay inside it, even when absolute. Everything lands inside one wrapper frame, and the response reports `layerCount` against `expectedLayerCount` so partial imports are visible.
-- `create_page` returns the new page's ID — pass it as `parentId` to `create_frame` / `create_text` / `create_shape` / `create_image` to author content on that page without switching the editor.
-- `run_script` executes agent-authored JavaScript within this plugin's restricted Plugin API scope: dynamic-page document access, no network beyond the relay, and team libraries only on an Organization or Enterprise plan. It is the escape hatch for components, variables, styles, boolean operations, prototyping, and any other API the dedicated tools do not cover. It is **not atomic** — a script that throws part-way leaves its earlier mutations in the file, because the Plugin API has no rollback. See [docs/guides/run-script.md](https://github.com/SadhuG/figma-design-relay/blob/main/docs/guides/run-script.md) for the full contract, limits, and gotchas.
-- Serialized nodes carry design-system identity, not just geometry: instances report their main component and set properties, fills bound to variables report the token name, named styles report the style name, and auto-layout children report hug/fill intent. Fields are omitted when a node carries nothing for them, so plain nodes serialize exactly as before. See [docs/reference/serialized-nodes.md](https://github.com/SadhuG/figma-design-relay/blob/main/docs/reference/serialized-nodes.md).
-- `get_design_context` exports icons and images as files under `assetDir` rather than returning expiring URLs, because a committed file is what code you keep actually needs. The path must stay inside the MCP server working directory. See [docs/guides/design-context.md](https://github.com/SadhuG/figma-design-relay/blob/main/docs/guides/design-context.md) for the response contract.
-- Code Connect on the relay is entirely local: mappings are read from and written to `*.figma.tsx` files in your repository, never Figma's cloud. There is no `send_code_connect_mappings` equivalent — committing the file is the publish step, which also makes the mapping reviewable. Mapped components show up at the top of `get_design_context`. See [docs/guides/code-connect.md](https://github.com/SadhuG/figma-design-relay/blob/main/docs/guides/code-connect.md).
-- `generate_diagram` supports flowchart, sequenceDiagram, erDiagram and stateDiagram-v2, each within a documented subset. Anything else — another diagram type, a subgraph, a note, a styling directive — is refused with its line number and nothing is drawn: the relay will not draw an approximation of a diagram it does not understand. See [docs/guides/figjam.md](https://github.com/SadhuG/figma-design-relay/blob/main/docs/guides/figjam.md).
-- Team library tools (`get_libraries`, `import_library_asset`, `search_design_system`) need the `teamlibrary` permission and a Figma plan that allows team library APIs. Without them `get_libraries` and `import_library_asset` return an explicit error naming the requirement, `search_design_system` falls back to local components and says why, and every other tool is unaffected. `search_design_system` is much narrower than Figma's own: the Plugin API cannot full-text search published component libraries, so it searches components in the open design files — each file's current page, or every page with `allPages: true` — including instances of library components, and published variable collections only, returning one entry per component that points at the original and lists the other files it appears in — an empty result is not proof a component does not exist. See [docs/guides/libraries.md](https://github.com/SadhuG/figma-design-relay/blob/main/docs/guides/libraries.md).
+- **It has a `VERSION` file:** follow Option 1.
+- **It has a `package.json` and a `scripts` folder:** it is the source code and may hold your own work.
+  Follow Option 2, and never replace or delete it with the Option 1 steps.
+- **Neither, or your AI tool doesn't use it:** leave it alone, and put the relay in another folder.
 
-### What You Can Build
+**Option 1**
 
-With the current write surface, an agent can build a basic slide deck in a new empty Figma file: create slide frames, style titles and body copy, lay out rectangles/ellipses/lines for cards and dividers, duplicate slide templates, reparent content into the right frame, and adjust common geometry/visual properties — including solid/gradient paints, shadows and blurs, stroke geometry, and auto-layout configuration.
+1. Download the new version and unzip it somewhere else for now, such as your Downloads folder.
+2. Quit every AI tool that uses the relay.
+3. Rename the old `figma-design-relay` folder to a name that isn't taken, such as
+   `figma-design-relay-old`. Once that has worked, move the new folder to where the old one was, with exactly
+   the same name. If it won't rename, stop: the old version is still in place.
+4. Open your AI tool, then close the plugin in Figma and run it again.
+5. When it works, you can remove the folder you renamed. Look inside first, because it may hold files of
+   yours, such as saved screenshots. If it doesn't work, quit your AI tools, remove the new folder
+   and give the one you renamed its old name back.
 
-The current version is intentionally limited — no components/instances, no variables/styles authoring, no per-segment text styling, and no vector boolean operations yet.
+Because the folder keeps its name and place, your AI tool and Figma need no new setup.
 
-## Local development
+**Option 2**
 
-This repo uses [Bun](https://bun.sh) as its package manager and script runner throughout. Install it first if you don't have it.
+1. In the cloned folder, run `git pull --ff-only`. In a fork, run `git pull --ff-only upstream main`.
+2. Run `bun install --frozen-lockfile` and `bun run build` in `server`, then in `plugin`.
+3. Quit every AI tool that uses the relay and open it again, then run the plugin again in Figma.
 
-#### 1. Clone this repository locally
+## Troubleshooting
+
+| What you see                                       | What to do                                                                                                                                                                                                                                  |
+| -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The plugin says **Relay lost**                     | The plugin isn't connected. Usually no relay is running: open your AI tool, or restart it if it was open when you connected it, and press **Retry now**. If that doesn't help, check that the path in its settings is complete and correct. |
+| Your AI tool says it can't find `node`             | Install Node.js and restart the AI tool. If it's already installed, put its full path in place of `node` (`which node` on macOS, `where.exe node` on Windows).                                                                              |
+| Your AI tool has no relay tools                    | Restart it after changing its settings, and check that the entry is named `figma-design-relay`.                                                                                                                                             |
+| It finds no connected files                        | Run the plugin in the file, and leave its window open.                                                                                                                                                                                      |
+| Figma has no **Import new plugin from manifest…**  | Use the Figma desktop app, not the browser.                                                                                                                                                                                                 |
+| It warns that the relay and plugin versions differ | Quit every AI tool that uses the relay, so no old copy keeps running. Open one again and re-run the plugin. If it still warns, import the plugin again from this folder.                                                                    |
+| `Cannot find module` when the relay starts         | Option 1: the folder is incomplete, so unzip the download again. Option 2: run `bun install --frozen-lockfile` and `bun run build` in `server`.                                                                                             |
+
+Still stuck? [Open an issue](https://github.com/SadhuG/figma-design-relay/issues) with your version
+and what you saw.
+
+## Working on the relay
+
+The folder you cloned is your **stable** copy: the one you design with. Don't build unfinished work
+there. Give each change its own folder, with its own plugin in Figma, so a half-finished change can't
+break the relay you rely on:
 
 ```bash
-git clone git@github.com:SadhuG/figma-design-relay.git
+git fetch origin
+git worktree add --no-track -b feat/my-change ../figma-design-relay-my-change origin/main
+cd ../figma-design-relay-my-change
+bun scripts/dev-slot.mjs
 ```
 
-#### 2. Install root tooling
+In a fork, use `upstream` in place of `origin` in the first two commands.
 
-Install the root dependencies once. This runs Husky's `prepare` script, which installs the Git pre-commit hook that formats staged files with Prettier.
+The last command gives the new folder a port of its own (1995–2019; the stable copy uses 1994) and
+prints which file to import into Figma and what to add to your AI tool. Build the new folder with the same
+commands as in [Option 2](#option-2-work-on-the-relay), from `bun install` on; the build line the script
+prints doesn't work in Windows PowerShell. Its plugin appears as
+**Figma Design Relay (Dev: my-change, port 1995)**, so you can tell the two apart.
 
-```bash
-cd figma-design-relay && bun install
-```
+Before you open a pull request:
 
-#### 3. Build the server
+1. Run `bun run check` from the top folder. It runs every test, builds both parts and checks
+   formatting.
+2. Try the change in a real Figma file. The tests can't do that.
+3. Open the pull request against the `dev` branch of `SadhuG/figma-design-relay`.
 
-```bash
-cd server && bun install && bun run build
-```
+| Folder     | What's in it                                                                   |
+| ---------- | ------------------------------------------------------------------------------ |
+| `server/`  | The relay server (TypeScript, runs on Node.js) and its dashboard               |
+| `plugin/`  | The Figma plugin: `src/main` works in the file, `src/ui` is the window (React) |
+| `scripts/` | Version check, dev folders, release packaging                                  |
+| `docs/`    | Guides, reference and design history                                           |
+| `.claude/` | Project rules and step-by-step skills for AI agents; useful for people as well |
 
-#### 4. Build the plugin
+How it connects: the first relay server to start takes port 1994 and talks to the plugins. Any others
+pass their requests through it, and one takes over if it stops. The full map of the code, and the
+rules for changing it, is in
+[.claude/CLAUDE.md](https://github.com/SadhuG/figma-design-relay/blob/main/.claude/CLAUDE.md).
 
-```bash
-cd plugin && bun install && bun run build
-```
+## Credits and license
 
-#### 5. Add the MCP server to your favourite AI tool
-
-For local development, add the following to your AI tool's MCP config:
-
-```json
-{
-  "figma-design-relay": {
-    "command": "node",
-    "args": ["/path/to/figma-design-relay/server/dist/index.js"]
-  }
-}
-```
-
-Keep exactly one such entry for your main checkout, the stable relay. An entry left pointing at an
-old clone is how you end up with a relay on 1994 that is not the code you just built. Feature work
-gets entries of its own under different names; see the next step.
-
-#### 6. Stable and dev plugins side by side
-
-The main checkout is the **stable** relay: it runs on port **1994** and appears in Figma as
-**Figma Design Relay**. Every feature is built in its own git worktree holding a **dev slot**, which
-gives it a plugin name, plugin id and port of its own:
-
-```bash
-git worktree add --no-track -b feat/<feature> ../figma-design-relay-<feature> origin/main
-cd ../figma-design-relay-<feature> && bun install
-bun scripts/dev-slot.mjs      # writes .dev-slot.json and prints the next steps
-```
-
-That worktree's builds then produce **Figma Design Relay (Dev: _feature_, port _port_)** on a
-port from 1995–2019 (the name carries the port, so the Development menu says which relay it
-dials): the plugin build writes its manifest to `plugin/dist/manifest.json` (import that one in
-Figma), and the server listens on the slot's port by itself (add it to your MCP config as
-`figma-design-relay-dev-<feature>`). Stable and dev relays never talk to each other, so a
-half-built feature cannot break the plugin you use for real work. The
-[`start-feature` skill](https://github.com/SadhuG/figma-design-relay/blob/main/.claude/skills/start-feature/SKILL.md) has the full procedure, including
-tearing a slot down after the merge.
-
-The plugin panel's **Relay** row shows the address a running plugin is dialing. The smoke-test
-probes in `server/.smoke/` follow the slot too. `FIGMA_DESIGN_RELAY_PORT` and `SMOKE_PORT` still
-override the port, but only 1994 and a slot's own port have a plugin that can dial them — the stable
-manifest allows 1994 alone, and a slotted build refuses any other address — so treat them as tools
-for tests, not a way to run another plugin.
-
-### Code style
-
-The repo is formatted with [Prettier](https://prettier.io) (config in `.prettierrc`). A Husky pre-commit hook runs `lint-staged`, which formats only your staged files, so commits stay formatted automatically. You can also run it manually:
-
-```bash
-bun run format        # format the whole repo
-bun run format:check  # verify formatting without writing (useful in CI)
-```
-
-### Tests and type-checking
-
-From the repository root, `bun run check` validates versions, runs both test suites, builds both
-packages (including type-checking), and checks formatting. `bun run test` runs only the suites.
-
-```bash
-bun test ./scripts          # the release archive's layout and its refusals (dev-slot builds, wrong port,
-                            # missing shebang, missing runtime or present dev dependencies)
-cd server && bun test       # schemas, /rpc guards, codegen, content blocks, asset export, Code Connect,
-                            # the Mermaid parser and diagram layout, the startup port and dev slots,
-                            # cross-file search: file selection, result merging and fan-out,
-                            # bridge response ownership, leader cleanup, filesystem/URL safety and DNS pinning,
-                            # dashboard rendering, status guards, activity and follower tracking
-                            # the SVG loader, and every new tool follower round trip
-cd plugin && bun test       # run_script, serializer and its helpers (FigJam nodes too), Code Connect context,
-                            # the editor capability table and its regression guard, diagram payloads,
-                            # library tools and search against stubbed figma.teamLibrary / currentUser,
-                            # bounded absolute layout geometry, dev slot rules and the dev manifest,
-                            # page-loading dispatch, UI startup status and HTML image imports,
-                            # prototype scans and traces, SVG placement, property batches,
-                            # layout helpers, FigJam text targets and creators,
-                            # the panel's theme rules, stylesheet roles, fonts and icons
-cd plugin && bun run typecheck   # tsc --noEmit; also runs as part of `bun run build`
-```
-
-The plugin's Vite build compiles with esbuild, which strips types without checking them, so
-`bun run build` runs the type-check first and stops before Vite if it fails. The server needs no
-separate step, as its build command is `tsc`.
-
-GitHub Actions runs all of the above on every push and pull request.
-
-## Structure
-
-```
-Figma-Design-Relay/
-├── .claude/      # For AI agents: CLAUDE.md (project notes), path-scoped rules/ and skills/
-├── CHANGELOG.md  # What changed in each version
-├── docs/         # guides/ per tool family, reference/, and superpowers/ specs and plans
-├── scripts/      # check-version.mjs: one version across server, plugin and changelog;
-│                 # dev-slot.mjs: claims a feature worktree's dev plugin name and port;
-│                 # package-release.mjs: stages and checks the release archive
-├── plugin/       # Figma plugin (TypeScript/React); src/main/layout-tree.ts: bounded geometry;
-│                 # prototype.ts, svg.ts, node-properties.ts, layout-actions.ts and
-│                 # text-target.ts: the upstream-synced tools' Figma-free logic;
-│                 # read-progress.ts: long-read progress for the panel;
-│                 # panel-size.ts: the window's heights; src/ui/theme.ts and
-│                 # src/theme-override.ts: Figma's theme and the dev override;
-│                 # dev-slot.ts: the slot rules the build uses
-└── server/       # MCP server (TypeScript/Node.js)
-    ├── dashboard/ # Read-only status page: HTML, CSS, polling and tested render functions
-    └── src/
-        ├── index.ts      # Entry point
-        ├── port.ts       # Startup port: env, else the worktree's dev slot, else 1994
-        ├── bridge.ts     # WebSocket bridge to Figma plugin
-        ├── leader.ts     # Leader: HTTP server + bridge + dashboard
-        ├── activity.ts   # Bounded call history and follower registry
-        ├── dashboard-http.ts # Dashboard Host/Origin guard, response headers and file table
-        ├── follower.ts   # Follower: proxies to leader via HTTP
-        ├── node.ts       # Dynamic leader/follower role switching
-        ├── election.ts   # Leader election & health monitoring
-        ├── schema.ts     # Tool input schemas & /rpc validation
-        ├── tools.ts      # MCP tool definitions
-        ├── svg.ts        # create_svg's bounded, workspace-contained source loader
-        ├── workspace-path.ts # Shared filesystem containment checks
-        ├── image-fetch.ts # DNS-pinned remote image downloads and address checks
-        ├── image-*.ts    # Image tools on the server: sizes, maths, jSquash codecs, helper processes
-        ├── fields.ts     # The opt-in `fields` filter for JSON reads
-        ├── screenshot-result.ts # Screenshots as fitted image blocks and tiles
-        ├── content.ts    # Text and image blocks for tool results
-        ├── instructions.ts # The rules every agent receives when it connects
-        ├── versions.ts   # Relay and plugin version warnings for list_files
-        ├── assets.ts     # Exports design assets into the workspace
-        ├── codegen/      # Tokens and React / HTML / CSS reference code
-        ├── code-connect/ # Reads, suggests and writes local Code Connect mappings
-        ├── mermaid/      # Parses the Mermaid subset and lays diagrams out for FigJam
-        ├── search/       # Searches every open design file and merges the answers
-        ├── agent.ts      # Cleans the calling client's name for the plugin panel
-        └── types.ts      # Shared types
-```
-
-## How it works
-
-There are two main components to Figma Design Relay:
-
-### 1. The Figma Plugin
-
-The Figma plugin is the user interface for Figma Design Relay. You run this inside the Figma file you want to use the MCP server for, and its responsible for getting you all the information you need.
-
-### 2. The MCP Server
-
-The MCP server is the core of Figma Design Relay. It maintains a registry of WebSocket connections keyed by `fileKey`, so multiple Figma files can be connected simultaneously. The server is responsible for:
-
-- Handling WebSocket connections from one or more Figma plugin instances
-- Routing tool calls by `fileKey`: to the connected plugin that holds that key; a call with no key goes to the only connected file; a read with a stale key or a file name may go to the likely file or the one whose name matches, with a notice (a same-name copy can hold a key: see the copy limit in [the agent guide](https://github.com/SadhuG/figma-design-relay/blob/main/docs/guides/agent-guide.md))
-- Forwarding responses back to the AI client
-- Handling leader election (as we can have only one WS connection to an MCP server at a time)
-
-```
-┌─────────────────────────────────────────────────────────────────────────────┐
-│                           FIGMA (Desktop app)                               │
-│  ┌───────────────────────────────────────────────────────────────────────┐  │
-│  │                         Figma Plugin                                  │  │
-│  │                    (TypeScript/React)                                 │  │
-│  └───────────────────────────────────────────────────────────────────────┘  │
-└─────────────────────────────────────────────────────────────────────────────┘
-                                      │
-                                      │ WebSocket
-                                      │ (ws://localhost:1994/ws)
-                                      ▼
-┌─────────────────────────────────────────────────────────────────────────────┐
-│                          PRIMARY MCP SERVER                                 │
-│                         (Leader on :1994)                                   │
-│  ┌─────────────────────────────────────────────────────────────────────┐    │
-│  │  Bridge                                    Endpoints:               │    │
-│  │  • Manages WebSocket conn                  • /ws    (plugin)        │    │
-│  │  • Forwards requests to plugin             • /ping  (health)        │    │
-│  │  • Routes responses back                   • /rpc   (followers)     │    │
-│  └─────────────────────────────────────────────────────────────────────┘    │
-└─────────────────────────────────────────────────────────────────────────────┘
-                           ▲                              ▲
-                           │ HTTP /rpc                    │ HTTP /rpc
-                           │ POST requests                │ POST requests
-                           │                              │
-         ┌─────────────────┴───────────┐    ┌─────────────┴───────────────┐
-         │    FOLLOWER MCP SERVER 1    │    │    FOLLOWER MCP SERVER 2    │
-         │                             │    │                             │
-         │  • Pings leader /ping       │    │  • Pings leader /ping       │
-         │  • Forwards tool calls      │    │  • Forwards tool calls      │
-         │    via HTTP /rpc            │    │    via HTTP /rpc            │
-         │  • If leader dies →         │    │  • If leader dies →         │
-         │    attempts takeover        │    │    attempts takeover        │
-         └─────────────────────────────┘    └─────────────────────────────┘
-                    ▲                                      ▲
-                    │                                      │
-                    │ MCP Protocol                         │ MCP Protocol
-                    │ (stdio)                              │ (stdio)
-                    ▼                                      ▼
-         ┌─────────────────────────────┐    ┌─────────────────────────────┐
-         │      AI Tool / IDE 1        │    │      AI Tool / IDE 2        │
-         │      (e.g., Cursor)         │    │      (e.g., Cursor)         │
-         └─────────────────────────────┘    └─────────────────────────────┘
-```
+Figma Design Relay began as a fork of
+[gethopp/figma-mcp-bridge](https://github.com/gethopp/figma-mcp-bridge) and is now developed
+separately. It uses the
+[MIT License](https://github.com/SadhuG/figma-design-relay/blob/main/LICENSE.md). It is not made or
+endorsed by Figma.

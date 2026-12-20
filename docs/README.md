@@ -8,6 +8,7 @@
 
 ## Guides
 
+- [`agent-setup.md`](guides/agent-setup.md) — for an AI agent setting up the relay on someone's computer: to design with it, or to work on its code too.
 - [`agent-guide.md`](guides/agent-guide.md) — tips for agents working through the relay, by task: layouts, text and fonts, images, screenshots, HTML import, plans. Each is marked still needed or fixed.
 - [`run-script.md`](guides/run-script.md) — `run_script`, the Plugin API escape hatch: contract, limits, why it is not atomic.
 - [`design-context.md`](guides/design-context.md) — `get_design_context`: reference code, tokens, exported assets and the screenshot.
