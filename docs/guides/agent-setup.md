@@ -1,0 +1,311 @@
+# Setting up the relay for someone: a guide for AI agents
+
+You are an AI agent, and a person has asked you to set up Figma Design Relay on their computer. Work
+through this guide in order. It covers Windows and macOS, because the plugin can only be imported in
+the Figma desktop app.
+
+**You are done when** `list_files` returns the Figma file the person has open. Until then, say what is
+left rather than that it works.
+
+## Rules
+
+- **The person may not be technical.** Use plain words, and ask for one thing at a time.
+- **Ask before you install software, change an AI tool's settings, or replace or delete a folder.** Say
+  what you are about to do and why. One yes can cover a list of steps you have shown them.
+- **Change only the `figma-design-relay` entry** in a settings file. Keep every other server and
+  setting, and make a copy of the file before you edit it by hand.
+- **Don't import or run the plugin from the command line.** Those are clicks in Figma. Ask the person
+  to do them, unless you can control their screen and they have agreed to that.
+- **Never set `FIGMA_DESIGN_RELAY_PORT` in the settings.** The plugin always uses port 1994.
+- **There is no npm package.** Don't use `npx`, and don't install something with a similar name.
+- **Stop if a check fails.** Find the cause with [If something fails](#if-something-fails) before you go
+  on.
+
+## Step 1: Ask which option they want
+
+Ask this, unless they have already told you:
+
+> Do you want to:
+>
+> 1. **Design with it.** Use the relay and its plugin in Figma. Quickest, and nothing to build.
+> 2. **Work on the relay too.** Get the source code, so you can use it and also change it.
+
+If they aren't sure, recommend option 1. They can switch later.
+
+## Step 2: Look at what is already there
+
+Check these before changing anything:
+
+| Check                     | How                                                                                        |
+| ------------------------- | ------------------------------------------------------------------------------------------ |
+| Operating system          | Windows or macOS. On anything else, stop: there is no Figma desktop app to import into.    |
+| Node.js                   | `node --version` must print 20 or higher                                                   |
+| Figma desktop app         | Look for it in the installed apps, or ask                                                  |
+| Git and Bun (option 2)    | `git --version` and `bun --version`                                                        |
+| An existing relay folder  | Look for `figma-design-relay` in the home folder                                           |
+| An existing setup         | Look for a `figma-design-relay` entry in the AI tool's settings, and note the path it uses |
+| A relay running right now | Open `http://127.0.0.1:1994/ping`. A relay answers `{"status":"ok","version":"…"}`         |
+
+If a relay is already set up, don't add a second one. Go to [Updating](#updating-an-existing-setup), or
+fix the setup that is there.
+
+Offer to install whatever is missing:
+
+- **Node.js**: the current LTS version from <https://nodejs.org>
+- **Figma desktop app**: <https://www.figma.com/downloads/>
+- **Git**: <https://git-scm.com>
+- **Bun**: the command for their system at <https://bun.sh/docs/installation>
+
+A newly installed program may not be found until you open a new terminal.
+
+## Step 3, option 1: Download the relay
+
+This puts it in `figma-design-relay` in the home folder. If the person wants it elsewhere, use that
+place in every later step too. It should stay put, because their AI tool and Figma both point to it.
+
+If that folder already exists, stop and go back to step 2. Don't unzip over it.
+
+**Windows (PowerShell)**
+
+```powershell
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+if (Test-Path "$HOME\figma-design-relay") { throw "$HOME\figma-design-relay already exists" }
+$base = 'https://github.com/SadhuG/figma-design-relay/releases/latest/download'
+$tmp = Join-Path $env:TEMP ('relay-' + [guid]::NewGuid())
+New-Item -ItemType Directory $tmp | Out-Null
+Invoke-WebRequest -UseBasicParsing "$base/figma-design-relay.zip" -OutFile "$tmp\figma-design-relay.zip"
+Invoke-WebRequest -UseBasicParsing "$base/SHA256SUMS.txt" -OutFile "$tmp\SHA256SUMS.txt"
+$expected = ((Get-Content "$tmp\SHA256SUMS.txt") -split '\s+')[0]
+$actual = (Get-FileHash "$tmp\figma-design-relay.zip" -Algorithm SHA256).Hash
+if ($actual -ne $expected) { throw 'The download does not match its checksum' }
+Expand-Archive "$tmp\figma-design-relay.zip" -DestinationPath $HOME
+Get-Content "$HOME\figma-design-relay\VERSION"
+```
+
+**macOS**
+
+```bash
+(
+  set -e
+  if [ -e "$HOME/figma-design-relay" ]; then
+    echo "$HOME/figma-design-relay already exists"
+    exit 1
+  fi
+  base=https://github.com/SadhuG/figma-design-relay/releases/latest/download
+  tmp=$(mktemp -d)
+  cd "$tmp"
+  curl -fsSLO "$base/figma-design-relay.zip"
+  curl -fsSLO "$base/SHA256SUMS.txt"
+  shasum -a 256 -c SHA256SUMS.txt
+  unzip -q figma-design-relay.zip -d "$HOME"
+  cat "$HOME/figma-design-relay/VERSION"
+)
+```
+
+**Check:** it prints a version number. The folder is ready to run; don't install or build anything
+inside it. Go to step 4.
+
+## Step 3, option 2: Get the code and build it
+
+Ask where they keep their projects. If they plan to send changes back and can't write to
+`SadhuG/figma-design-relay`, have them fork it on GitHub and clone the fork. Then add the original as
+a second remote, so they can get updates:
+`git remote add upstream https://github.com/SadhuG/figma-design-relay.git`.
+
+Run these one at a time, starting in their projects folder:
+
+```bash
+git clone https://github.com/SadhuG/figma-design-relay.git
+cd figma-design-relay
+bun install
+cd server
+bun install
+bun run build
+cd ../plugin
+bun install
+bun run build
+cd ..
+```
+
+Use Bun for all of it, never npm or yarn.
+
+**Check:** `server/dist/index.js`, `plugin/dist/code.js` and `plugin/dist/index.html` exist. Then run
+`git status`. If `bun.lock` is the only changed file, undo that with `git restore bun.lock`; a newer
+Bun rewrites it.
+
+This clone is the person's **stable** copy. Leave it on `main`, and see
+[Before they change code](#option-2-before-they-change-code) at the end.
+
+## Step 4: Check that the server starts
+
+Use the full path to `server/dist/index.js`, with forward slashes on Windows too. The rest of this
+guide calls it `<SERVER>`, for example `C:/Users/ana/figma-design-relay/server/dist/index.js`.
+
+Start it with empty input, so it stops again by itself:
+
+```powershell
+'' | node "<SERVER>"      # Windows PowerShell
+```
+
+```bash
+node "<SERVER>" < /dev/null      # macOS
+```
+
+**Check:** the output includes `Starting MCP server (role: LEADER)`, then `Shutting down (stdin end)`.
+`FOLLOWER` in place of `LEADER` is fine: another relay is already running. These lines go to the error
+stream, which is normal.
+
+## Step 5: Connect their AI tool
+
+Set up the tool the person will design with. That is usually you, but ask if they use several.
+
+**Claude Code**
+
+```bash
+claude mcp add --scope user figma-design-relay -- node "<SERVER>"
+```
+
+Check with `claude mcp get figma-design-relay`.
+
+**Codex**
+
+```bash
+codex mcp add figma-design-relay -- node "<SERVER>"
+```
+
+Then add `tool_timeout_sec = 180` under `[mcp_servers.figma-design-relay]` in `~/.codex/config.toml`.
+Codex gives up on a tool after 60 seconds by default, but the relay allows 3 minutes. Check with
+`codex mcp list`.
+
+**Tools with a JSON settings file**
+
+| AI tool        | Settings file                                                                                                                      |
+| -------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| Claude Desktop | Windows: `%APPDATA%\Claude\claude_desktop_config.json`<br>macOS: `~/Library/Application Support/Claude/claude_desktop_config.json` |
+| Cursor         | `~/.cursor/mcp.json`                                                                                                               |
+
+Add this entry inside `mcpServers`, next to any that are there:
+
+```json
+{
+  "mcpServers": {
+    "figma-design-relay": {
+      "command": "node",
+      "args": ["<SERVER>"]
+    }
+  }
+}
+```
+
+**Check:** read the file back and confirm it is valid JSON, with every earlier entry still there.
+
+**Any other tool:** look up how it adds a local (stdio) MCP server in its current documentation. The
+command is `node` and the only argument is `<SERVER>`. Don't guess the file or its format.
+
+## Step 6: Ask the person to add the plugin
+
+Find the full path to `manifest.json` in the `plugin` folder, and send the person this with the real
+path filled in:
+
+> 1. Open the **Figma desktop app**, and open any design file.
+> 2. From the Figma menu, choose **Plugins → Development → Import new plugin from manifest…**
+> 3. Select this file: `<full path to plugin/manifest.json>`
+> 4. Then choose **Plugins → Development → Figma Design Relay**. A small window opens. Leave it open.
+>
+> It may say "Relay lost" for now. That's expected.
+
+Wait for them to say it's done. For option 2, use `plugin/manifest.json` too, not a file inside
+`plugin/dist`.
+
+## Step 7: Restart the AI tool
+
+The relay's tools appear only after the AI tool restarts. If that tool is you, this conversation may
+end, so tell them how to continue **before** they restart:
+
+> Now quit me completely and open me again. Then paste this:
+>
+> "Finish setting up Figma Design Relay: call list_files and tell me which Figma file is connected."
+
+## Step 8: Confirm it works
+
+1. Call the relay's `list_files` tool. It should return the person's open file, and the relay's
+   version with no warning about a mismatch.
+2. Ask whether the plugin window says **Live on port 1994**. **Leader · 1 follower** or similar is fine
+   too: several AI tools are sharing the relay.
+
+If you don't have the relay's tools, you can still see whether the plugin is connected. While an AI
+tool is running the relay, open `http://127.0.0.1:1994/api/status` and look at `files`.
+
+Then tell the person:
+
+- which file is connected, and which version they have
+- to run the plugin in each file they want you to reach, and to leave its window open
+- that you can edit their files directly, and that Figma's undo works on your edits
+- where the relay folder is, and that it needs to stay there
+- something to try, such as "Look at the frame I selected and suggest a clearer layout"
+
+Before you design anything, read the [agent guide](agent-guide.md). It explains how to work through
+the relay without the common mistakes.
+
+## Option 2: before they change code
+
+Don't change code in the stable clone. Each change gets its own folder, port and plugin:
+
+```bash
+git fetch origin
+git worktree add --no-track -b feat/<name> ../figma-design-relay-<name> origin/main
+cd ../figma-design-relay-<name>
+bun install
+bun scripts/dev-slot.mjs
+```
+
+In a fork, replace `origin` with `upstream` in both places, so the change starts from the latest code.
+
+The script prints the commands to build it, the manifest to import (this time it **is** the one in
+`plugin/dist`) and the entry to add to the AI tool. Keep the stable plugin and entry as they are.
+
+Read [`.claude/CLAUDE.md`](../../.claude/CLAUDE.md) before your first edit. It maps the code and holds
+the project's rules. `bun run check` in the top folder runs every test and build. Pull requests go to
+the `dev` branch.
+
+## Updating an existing setup
+
+First find which kind it is. A folder with a `VERSION` file is option 1; one with a `.git` folder is
+option 2. If it is neither, show the person what you found and ask.
+
+**Option 1**
+
+1. Compare `VERSION` with the latest
+   [release](https://github.com/SadhuG/figma-design-relay/releases/latest). If they match, there is
+   nothing to update.
+2. Ask the person to quit every other AI tool that uses the relay.
+3. Rename the old folder to `figma-design-relay-old`. If that name is taken, pick another. Don't
+   delete anything yet.
+4. Follow step 3 (option 1) to put the new version at the **same path**, then step 4.
+5. Restart the AI tool (step 7), ask the person to close the plugin and run it again, then do step 8.
+6. Once it works, ask whether to delete the old folder.
+
+**Option 2**
+
+1. Run `git status`. If there are unsaved changes or it isn't on `main`, ask before going further.
+2. Run `git pull --ff-only`. In a fork, use `git pull --ff-only upstream main`.
+3. Run `bun install` and `bun run build` in `server`, then in `plugin`.
+4. Restart every AI tool that uses the relay, ask the person to run the plugin again, then do step 8.
+
+**Switching from one option to the other:** point the existing `figma-design-relay` entry at the new
+folder rather than adding another. Ask the person to remove the old plugin from **Plugins →
+Development** and import the new one.
+
+## If something fails
+
+| What you see                                    | Cause and fix                                                                                                                                                                                                            |
+| ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| The AI tool can't start `node`                  | Desktop apps may not see the same programs as a terminal. Use the full path to Node as the command: `which node` (macOS) or `where.exe node` (Windows).                                                                  |
+| `Cannot find module`                            | If it names `dist/index.js`, the path in the settings is wrong, or option 2 hasn't been built. If it names a package, the folder is incomplete: unzip again (option 1), or run `bun install` in `server` (option 2).     |
+| `list_files` returns an empty list              | The relay works, but no plugin is connected. Ask the person to run the plugin and leave its window open.                                                                                                                 |
+| The plugin says **Relay lost**                  | No relay is running. Open `http://127.0.0.1:1994/ping`. No answer means the AI tool hasn't started it: check its settings and its MCP log, and restart it. If there is an answer, ask the person to press **Retry now**. |
+| Port 1994 answers, but not with `"status":"ok"` | Another program is using the port. Find out which and tell the person. Don't stop it yourself, and don't change the relay's port, because the plugin can't follow.                                                       |
+| `list_files` warns that versions differ         | An old relay is still running, or Figma has the old plugin. Quit every AI tool that uses the relay, open one again and re-run the plugin. If the plugin is still old, import it again from the new folder.               |
+| Two **Figma Design Relay** plugins in the menu  | One is from an old folder. Ask the person to remove both and import the right one.                                                                                                                                       |
+| No **Import new plugin from manifest…**         | They are in the browser. It needs the Figma desktop app.                                                                                                                                                                 |
