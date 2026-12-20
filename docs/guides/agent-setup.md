@@ -44,8 +44,8 @@ If they want something else now, close the unfinished work first:
 - **An update or switch:** finish it, or [go back](#going-back-to-the-old-version).
 - **A new setup:** finish it, or, if the person agrees, undo only what the note says was done. Put each
   entry that was changed back exactly as the note has it, remove the entries that were new, and ask them
-  to remove the plugin from **Plugins → Development** if they imported it. If the note says it replaced
-  another import, have them import that one again. Ask before deleting the new
+  to remove the plugin from **Plugins → Development** if they imported it. If the note says that
+  an older one was removed, have them import that one again. Ask before deleting the new
   folder, and never delete a source code folder yourself. Then rename the note and start again.
 
 Then check these before changing anything:
@@ -96,6 +96,15 @@ neither, show the person what you found and ask.
 | The copy is the option they chose      | [Update it](#updating-an-existing-setup) if it isn't current. Otherwise (for option 2, build it again first) go to step 4 and finish whatever is left, including tools to add |
 | The copy is the other option           | [Switch options](#switching-from-one-option-to-the-other)                                                                                                                     |
 | An entry, but no working copy anywhere | Do step 3, then change that entry to the new path in step 5                                                                                                                   |
+
+**Look at the plugin in Figma too.** Ask whether **Plugins → Development** lists any plugin named exactly
+**Figma Design Relay**, and which folder each was imported from. If nobody knows, look in every relay
+folder you found. Any that isn't from the folder you will use has to be replaced in step 6, so settle that
+now, while nothing has changed:
+
+- **You know its folder:** its `manifest.json` path goes in the setup note, so it can be put back.
+- **You can't find its folder:** say that you may not be able to put it back later, and let the person
+  decide. If they don't want it replaced, stop here. Nothing has changed.
 
 Keep one `figma-design-relay` entry in each AI tool. Change the one that is there rather than adding a
 second.
@@ -289,16 +298,16 @@ command is `node` and the only argument is `<SERVER>`. Don't guess the file or i
 
 ## Step 6: Ask the person to add the plugin
 
-First ask whether **Plugins → Development** already lists a plugin named exactly **Figma Design Relay**,
-and which folder it was imported from:
+Step 2 found out which **Figma Design Relay** plugins are in the menu already. If the note doesn't say,
+find that out now, in the same way.
 
-- **The folder you set up:** keep it, and skip to line 4 of the message below.
-- **Another folder:** write the full path of that `manifest.json` in the setup note. Tell the person the
-  old plugin has to go so there is only one. Once they agree, have them remove it before they import the
-  new one. Removing it from the menu deletes no files.
-- **Nobody knows:** look for it first, in any relay folder you found. If you can't find it, say that you
-  may not be able to put the old plugin back later, and let the person decide whether to replace it. If
-  they say no, stop here and tell them what is left.
+- **One is from the folder you set up:** keep it, and skip to line 4 of the message below.
+- **Any other with that exact name:** once its path, or that it is unknown, is in the note and the person
+  has agreed, have them remove it, so there is only one. Removing it from the menu deletes no files. If
+  they don't agree after all, undo what you have done so far: [go back](#going-back-to-the-old-version),
+  or for a new setup follow step 2.
+
+Write down each removal and import as it happens.
 
 Find the full path to `manifest.json` in the `plugin` folder, and send the person this with the real
 path filled in:
@@ -475,8 +484,9 @@ person they are still to do.
    - **Option 2 update:** run `git switch --detach <commit>` with the commit in the note, and build it
      again. Tell the person that `git switch main` returns to the newer version later.
    - **Switch:** put every entry you changed back as the note has it.
-3. If the note says that a plugin was replaced in Figma, ask the person to remove the new one and import
-   the exact `manifest.json` the note has for the old one.
+3. Put the plugin back too, as two separate checks. If the new one was imported, ask the person to remove
+   it. If an old one was removed, ask them to import the exact `manifest.json` the note has for it. If the
+   note has no path for it, import the old copy's plugin.
 4. Run step 4 on the old copy.
 5. [Restart and check every tool](#restart-and-check-every-tool) again, with a new time, but
    skip its number 3: the plugin in Figma is the one they had before. If that came from a folder other than
@@ -571,5 +581,5 @@ path. Then:
 | The plugin says **Relay lost**                  | No relay is running. Open `http://127.0.0.1:1994/ping`. No answer means the AI tool hasn't started it: check its settings and its MCP log, and restart it. If there is an answer, ask the person to press **Retry now**.               |
 | Port 1994 answers, but not with `"status":"ok"` | Another program is using the port. Find out which and tell the person. Don't stop it yourself, and don't change the relay's port, because the plugin can't follow.                                                                     |
 | `list_files` warns that versions differ         | An old relay is still running, or Figma has the old plugin. Quit every AI tool that uses the relay, open one again and re-run the plugin. If the plugin is still old, import it again from the new folder.                             |
-| Two **Figma Design Relay** plugins in the menu  | One is from an old folder. Ask the person to remove both and import the right one.                                                                                                                                                     |
+| Two **Figma Design Relay** plugins in the menu  | Find out which folder each is from, then follow step 6: keep the right one and remove the other.                                                                                                                                       |
 | No **Import new plugin from manifest…**         | They are in the browser. It needs the Figma desktop app.                                                                                                                                                                               |
