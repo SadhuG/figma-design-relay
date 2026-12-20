@@ -292,7 +292,18 @@ tool, restarting you does nothing for it. Ask them to tell you what the other to
    both be the **expected version**: the one in `VERSION` (option 1) or `server/package.json`
    (option 2) in the folder you set up. If both show an older one, an old relay is still running: quit
    every AI tool that uses the relay, and repeat step 7.
-2. Ask whether the plugin window says **Live on port 1994**. **Leader · 1 follower** or similar is fine
+2. After an update or a switch, check that the new copy is the one running, because two copies can have
+   the same version. Open `http://127.0.0.1:1994/api/status` and take its `pid`:
+
+   - Windows: `(Get-CimInstance Win32_Process -Filter "ProcessId=<pid>").CommandLine`
+   - macOS: `ps -o command= -p <pid>`
+
+   It must show `<SERVER>`, and `startedAt` (in milliseconds) must be later than your update. If not,
+   quit every AI tool that uses the relay, and repeat step 7. Then ask the person to confirm that
+   **Plugins → Development** lists only one plugin named exactly **Figma Design Relay**, imported from
+   the folder in use, and that they ran it again after the update or switch.
+
+3. Ask whether the plugin window says **Live on port 1994**. **Leader · 1 follower** or similar is fine
    too: several AI tools are sharing the relay.
 
 While any AI tool is running the relay, `http://127.0.0.1:1994/api/status` lists the connected files
@@ -348,6 +359,9 @@ Keep it current as you go. Tell the person where it is **before the first time y
 anything**, and that a new conversation can carry on from it: "Read `<path to the note>` and carry on
 from there." Delete it once every tool has passed step 8.
 
+**If you go back to the old version**, first write that in the note, and change its expected version and
+paths to the old copy's. From then on, step 8 checks for the old copy.
+
 ## Updating an existing setup
 
 Save the [setup note](#the-setup-note) first.
@@ -372,7 +386,8 @@ Save the [setup note](#the-setup-note) first.
 6. Run step 4 again at that path.
 7. Do step 7, with its message for updating, then step 8.
 
-   **If something fails after the rename and you can't fix it, put the old version back.** Have the
+   **If something fails after the rename and you can't fix it, put the old version back.** Update the
+   note for going back. Have the
    person quit the AI tools again. If the new folder is at `<OLD>`, move it out of the way. Rename
    `<BACKUP>` back to `<OLD>`. Then repeat step 7 with the old version. Do this only if `<BACKUP>`
    exists: without it, the folder at `<OLD>` is still the old version.
@@ -382,14 +397,17 @@ Save the [setup note](#the-setup-note) first.
 **Option 2**
 
 1. Run `git status`. If it isn't on `main` or any file has changed, stop and ask before going further.
-   If the only changes are in `bun.lock` files, show the person `git diff`: an earlier install may have
-   made them, or they may be real work. Undo them with `git restore` only if the person agrees.
+   If the only changes are in `bun.lock` files, show the person `git diff HEAD`: an earlier install may
+   have made them, or they may be real work. Only if the person agrees, undo them with
+   `git restore --staged --worktree` and the names of those files. Go on once `git status` shows no
+   changes.
 2. Run `git pull --ff-only`. In a fork, use `git pull --ff-only upstream main`.
 3. Build it again with the build commands in step 3 (option 2).
 4. Ask the person to quit every other AI tool that uses the relay. Then do step 7, with its
    message for updating, then step 8.
 
-   **If the new version doesn't work and you can't fix it**, go back to the commit in the note with
+   **If the new version doesn't work and you can't fix it**, update the note for going back. Return to
+   the commit in the note with
    `git switch --detach <commit>`, then repeat steps 3 and 4. Tell the person that `git switch main`
    returns to the newer version later.
 
@@ -409,7 +427,8 @@ import alone until the new copy has passed its check.
 6. Give them step 7's message for switching, for each tool on your list, yours included. Only then ask them to quit
    all of those tools, open them again one by one, and do step 8 in each.
 
-**If the new setup doesn't work and you can't fix it, go back.** Restore each entry from the note, ask
+**If the new setup doesn't work and you can't fix it, go back.** Update the note for going
+back. Restore each entry from the note, ask
 the person to remove the new plugin and import the old `plugin/manifest.json` again, then do steps 7
 and 8 for each tool with the old copy.
 
