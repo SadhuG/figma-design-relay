@@ -60,17 +60,19 @@ A newly installed program may not be found until you open a new terminal.
 
 ## Step 3, option 1: Download the relay
 
-This puts it in `figma-design-relay` in the home folder. If the person wants it elsewhere, use that
-place in every later step too. It should stay put, because their AI tool and Figma both point to it.
-
-If that folder already exists, stop and go back to step 2. Don't unzip over it.
+This puts a `figma-design-relay` folder inside the folder named on the first line: the home folder,
+unless the person wants it elsewhere. It should stay put, because their AI tool and Figma both point
+to it. Nothing is put in place until the download has passed its check, and an existing folder is
+never overwritten.
 
 **Windows (PowerShell)**
 
 ```powershell
+$parent = $HOME
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
-if (Test-Path "$HOME\figma-design-relay") { throw "$HOME\figma-design-relay already exists" }
+$target = Join-Path $parent 'figma-design-relay'
+if (Test-Path $target) { throw "$target already exists" }
 $base = 'https://github.com/SadhuG/figma-design-relay/releases/latest/download'
 $tmp = Join-Path $env:TEMP ('relay-' + [guid]::NewGuid())
 New-Item -ItemType Directory $tmp | Out-Null
@@ -79,17 +81,20 @@ Invoke-WebRequest -UseBasicParsing "$base/SHA256SUMS.txt" -OutFile "$tmp\SHA256S
 $expected = ((Get-Content "$tmp\SHA256SUMS.txt") -split '\s+')[0]
 $actual = (Get-FileHash "$tmp\figma-design-relay.zip" -Algorithm SHA256).Hash
 if ($actual -ne $expected) { throw 'The download does not match its checksum' }
-Expand-Archive "$tmp\figma-design-relay.zip" -DestinationPath $HOME
-Get-Content "$HOME\figma-design-relay\VERSION"
+New-Item -ItemType Directory -Force $parent | Out-Null
+Expand-Archive "$tmp\figma-design-relay.zip" -DestinationPath $parent
+Get-Content "$target\VERSION"
 ```
 
 **macOS**
 
 ```bash
 (
+  parent="$HOME"
   set -e
-  if [ -e "$HOME/figma-design-relay" ]; then
-    echo "$HOME/figma-design-relay already exists"
+  target="$parent/figma-design-relay"
+  if [ -e "$target" ]; then
+    echo "$target already exists"
     exit 1
   fi
   base=https://github.com/SadhuG/figma-design-relay/releases/latest/download
@@ -98,8 +103,9 @@ Get-Content "$HOME\figma-design-relay\VERSION"
   curl -fsSLO "$base/figma-design-relay.zip"
   curl -fsSLO "$base/SHA256SUMS.txt"
   shasum -a 256 -c SHA256SUMS.txt
-  unzip -q figma-design-relay.zip -d "$HOME"
-  cat "$HOME/figma-design-relay/VERSION"
+  mkdir -p "$parent"
+  unzip -q figma-design-relay.zip -d "$parent"
+  cat "$target/VERSION"
 )
 ```
 
@@ -158,7 +164,9 @@ stream, which is normal.
 
 ## Step 5: Connect their AI tool
 
-Set up the tool the person will design with. That is usually you, but ask if they use several.
+Set up the tool the person will design with. That is usually you, but ask: it may be another one, or
+several. The rest of this guide calls it **their design tool**. Do steps 7 and 8 for each tool you set
+up.
 
 **Claude Code**
 
@@ -218,34 +226,38 @@ path filled in:
 Wait for them to say it's done. For option 2, use `plugin/manifest.json` too, not a file inside
 `plugin/dist`.
 
-## Step 7: Restart the AI tool
+## Step 7: Restart their design tool
 
-The relay's tools appear only after the AI tool restarts. If that tool is you, this conversation may
-end, so tell them how to continue **before** they restart:
+The relay's tools appear only after the tool you set up in step 5 restarts. Send the person this, with
+the tool's name filled in:
 
-> Now quit me completely and open me again. Then paste this:
+> Now quit **<their design tool>** completely and open it again. Then paste this into it:
 >
 > "Finish setting up Figma Design Relay: call list_files and tell me which Figma file is connected."
 
+If that tool is you, this conversation may end, so send it **before** they restart. If it is another
+tool, restarting you does nothing for it. Ask them to tell you what the other tool answered.
+
 ## Step 8: Confirm it works
 
-1. Call the relay's `list_files` tool. It should return the person's open file, and the relay's
-   version with no warning about a mismatch.
+1. **Their design tool** must call the relay's `list_files` tool itself. It should return the person's
+   open file, and the relay's version with no warning about a mismatch.
 2. Ask whether the plugin window says **Live on port 1994**. **Leader · 1 follower** or similar is fine
    too: several AI tools are sharing the relay.
 
-If you don't have the relay's tools, you can still see whether the plugin is connected. While an AI
-tool is running the relay, open `http://127.0.0.1:1994/api/status` and look at `files`.
+While any AI tool is running the relay, `http://127.0.0.1:1994/api/status` lists the connected files
+under `files`. That proves the plugin is connected, but not that their design tool has the relay's
+tools, so it can't replace check 1.
 
 Then tell the person:
 
 - which file is connected, and which version they have
-- to run the plugin in each file they want you to reach, and to leave its window open
-- that you can edit their files directly, and that Figma's undo works on your edits
+- to run the plugin in each file they want the AI tool to reach, and to leave its window open
+- that the AI tool can edit their files directly, and that Figma's undo works on its edits
 - where the relay folder is, and that it needs to stay there
 - something to try, such as "Look at the frame I selected and suggest a clearer layout"
 
-Before you design anything, read the [agent guide](agent-guide.md). It explains how to work through
+If you will be the one designing, first read the [agent guide](agent-guide.md). It explains how to work through
 the relay without the common mistakes.
 
 ## Option 2: before they change code
@@ -267,7 +279,7 @@ The script prints the commands to build it, the manifest to import (this time it
 
 Read [`.claude/CLAUDE.md`](../../.claude/CLAUDE.md) before your first edit. It maps the code and holds
 the project's rules. `bun run check` in the top folder runs every test and build. Pull requests go to
-the `dev` branch.
+the `dev` branch of `SadhuG/figma-design-relay`.
 
 ## Updating an existing setup
 
@@ -279,19 +291,28 @@ option 2. If it is neither, show the person what you found and ask.
 1. Compare `VERSION` with the latest
    [release](https://github.com/SadhuG/figma-design-relay/releases/latest). If they match, there is
    nothing to update.
-2. Ask the person to quit every other AI tool that uses the relay.
-3. Rename the old folder to `figma-design-relay-old`. If that name is taken, pick another. Don't
-   delete anything yet.
-4. Follow step 3 (option 1) to put the new version at the **same path**, then step 4.
-5. Restart the AI tool (step 7), ask the person to close the plugin and run it again, then do step 8.
-6. Once it works, ask whether to delete the old folder.
+2. Find the folder their AI tool really uses, from the path in its settings. Below, `<OLD>` is that
+   `figma-design-relay` folder and `<PARENT>` is the folder it is in.
+3. Download the new version beside it, leaving the old one in place: run the step 3 (option 1) script
+   with its first line set to `<PARENT>/figma-design-relay-update`. Then run step 4 on the copy in
+   there. If either fails, stop. Nothing has changed, and the old version still works.
+4. Ask the person to quit every other AI tool that uses the relay.
+5. Rename `<OLD>` to `figma-design-relay-old`, or another name if that is taken. Then move
+   `figma-design-relay` from the update folder to `<OLD>`'s path, so every setting still points to it.
+   If the rename fails because the folder is in use, ask the person to close what is using it.
+6. Run step 4 again at that path. **If the move or this check fails, put the old version back:** move
+   the new folder out of the way and rename the old one back to `figma-design-relay`.
+7. Restart their design tool (step 7), ask the person to close the plugin and run it again, then do
+   step 8.
+8. Once it works, ask whether to delete the old folder and the empty update folder.
 
 **Option 2**
 
 1. Run `git status`. If there are unsaved changes or it isn't on `main`, ask before going further.
 2. Run `git pull --ff-only`. In a fork, use `git pull --ff-only upstream main`.
 3. Run `bun install` and `bun run build` in `server`, then in `plugin`.
-4. Restart every AI tool that uses the relay, ask the person to run the plugin again, then do step 8.
+4. Ask the person to quit every AI tool that uses the relay, open their design tool again, and run the
+   plugin again. Then do step 8.
 
 **Switching from one option to the other:** point the existing `figma-design-relay` entry at the new
 folder rather than adding another. Ask the person to remove the old plugin from **Plugins →

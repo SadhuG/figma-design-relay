@@ -83,6 +83,12 @@ bun install
 bun run build
 ```
 
+If you cloned a fork, also add this repository, so you can get its updates:
+
+```bash
+git remote add upstream https://github.com/SadhuG/figma-design-relay.git
+```
+
 **3. [Connect your AI tool](#connect-your-ai-tool)**, then **4. [add the plugin to Figma](#add-the-plugin-to-figma)**,
 using the folder you cloned. Then read [Working on the relay](#working-on-the-relay).
 
@@ -98,13 +104,13 @@ your `figma-design-relay` folder. Use forward slashes on Windows too, such as
 **Claude Code**
 
 ```bash
-claude mcp add --scope user figma-design-relay -- node /full/path/to/figma-design-relay/server/dist/index.js
+claude mcp add --scope user figma-design-relay -- node "/full/path/to/figma-design-relay/server/dist/index.js"
 ```
 
 **Codex**
 
 ```bash
-codex mcp add figma-design-relay -- node /full/path/to/figma-design-relay/server/dist/index.js
+codex mcp add figma-design-relay -- node "/full/path/to/figma-design-relay/server/dist/index.js"
 ```
 
 Codex stops waiting for a tool after 60 seconds by default, while the relay allows 3 minutes. To match
@@ -160,8 +166,9 @@ Tell your AI tool what you want in plain words, for example:
 - "Turn the selected frame into a React component."
 - "Draw this sign-up flow as a diagram on my FigJam board."
 
-**It can change your files.** Deleting layers needs an explicit confirmation from the AI tool, but
-other edits happen straight away. Each edit is a separate step in Figma's undo history.
+**It can change your files, including deleting layers.** The relay doesn't ask you first; whether you
+see a prompt depends on your AI tool's own settings. Figma's undo works on its edits: everything one
+request to Figma changed is undone together.
 
 **Copies of a file can be mixed up.** If you have duplicated a file, make sure only the one you mean
 is running the plugin before you ask for edits.
@@ -172,7 +179,7 @@ is running the plugin before you ask for edits.
 | ------------ | -------------------------------------------------------------------------------------------------- |
 | Design files | Read and edit. Everything except sticky notes, connectors, shapes with text and diagrams.          |
 | FigJam       | Read, add sticky notes, connectors, shapes with text, sections and diagrams, and edit what's there |
-| Slides       | Read, and edit what is already on a slide. No dedicated tool creates slides.                       |
+| Slides       | Read, and change what's on a slide: edit, add text, duplicate. No dedicated tool creates slides.   |
 
 The plugin does not run in Dev Mode. Editing needs edit access to the file.
 
@@ -227,17 +234,19 @@ files. New versions are on the
 
 **Option 1**
 
-1. Quit every AI tool that uses the relay.
-2. Rename the old `figma-design-relay` folder, for example to `figma-design-relay-old`.
-3. Download and unzip the new version in the same place.
+1. Download the new version and unzip it somewhere else for now, such as your Downloads folder.
+2. Quit every AI tool that uses the relay.
+3. Rename the old `figma-design-relay` folder to `figma-design-relay-old`, and move the new one to where
+   it was.
 4. Open your AI tool, then close the plugin in Figma and run it again.
-5. When it works, delete the old folder.
+5. When it works, delete the old folder. If it doesn't, remove the new one and give the old one its name
+   back.
 
 Because the folder keeps its name and place, your AI tool and Figma need no new setup.
 
 **Option 2**
 
-1. In the cloned folder, run `git pull`.
+1. In the cloned folder, run `git pull --ff-only`. In a fork, run `git pull --ff-only upstream main`.
 2. Run `bun install` and `bun run build` in `server`, then in `plugin`.
 3. Quit every AI tool that uses the relay and open it again, then run the plugin again in Figma.
 
@@ -270,6 +279,8 @@ bun install
 bun scripts/dev-slot.mjs
 ```
 
+In a fork, use `upstream` in place of `origin` in the first two commands.
+
 The last command gives the new folder a port of its own (1995–2019; the stable copy uses 1994) and
 prints how to build it, import it into Figma and connect it to your AI tool. Its plugin appears as
 **Figma Design Relay (Dev: my-change, port 1995)**, so you can tell the two apart.
@@ -279,7 +290,7 @@ Before you open a pull request:
 1. Run `bun run check` from the top folder. It runs every test, builds both parts and checks
    formatting.
 2. Try the change in a real Figma file. The tests can't do that.
-3. Open the pull request against the `dev` branch.
+3. Open the pull request against the `dev` branch of `SadhuG/figma-design-relay`.
 
 | Folder     | What's in it                                                                   |
 | ---------- | ------------------------------------------------------------------------------ |
