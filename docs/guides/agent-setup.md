@@ -52,15 +52,15 @@ If they want something else now, close the unfinished work first:
 
 Then check these before changing anything:
 
-| Check                     | How                                                                                                                                         |
-| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| Operating system          | Windows or macOS. On anything else, stop: there is no Figma desktop app to import into.                                                     |
-| Node.js                   | `node --version` must print 20 or higher                                                                                                    |
-| Figma desktop app         | Look for it in the installed apps, or ask                                                                                                   |
-| Git and Bun (option 2)    | `git --version` and `bun --version`                                                                                                         |
-| An existing relay folder  | Look for `figma-design-relay` in the home folder                                                                                            |
-| An existing setup         | Look for a `figma-design-relay` entry in the AI tool's settings, and note the path it uses. Claude Code can have one per folder: see step 5 |
-| A relay running right now | Open `http://127.0.0.1:1994/ping`. A relay answers `{"status":"ok","version":"…"}`                                                          |
+| Check                     | How                                                                                                                                                                                                                                              |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Operating system          | Windows or macOS. On anything else, stop: there is no Figma desktop app to import into.                                                                                                                                                          |
+| Node.js                   | `node --version` must print 20 or higher                                                                                                                                                                                                         |
+| Figma desktop app         | Look for it in the installed apps, or ask                                                                                                                                                                                                        |
+| Git and Bun (option 2)    | `git --version` and `bun --version`                                                                                                                                                                                                              |
+| An existing relay folder  | Look for `figma-design-relay` in the home folder                                                                                                                                                                                                 |
+| An existing setup         | Look for a `figma-design-relay` entry in **every** AI tool on this computer, not only the one they asked about (step 5 lists the files; ask which others they use). Note the path each one uses. Claude Code can have one per folder: see step 5 |
+| A relay running right now | Open `http://127.0.0.1:1994/ping`. A relay answers `{"status":"ok","version":"…"}`                                                                                                                                                               |
 
 Offer to install whatever is missing **before you go on**, because the checks below need Node.js:
 
@@ -78,11 +78,12 @@ be an older copy the person kept.
 The rest of this step only **chooses** what to do. Write the choice down, and don't start on it until you
 have asked about the plugin and saved the setup note, at the end of this step.
 
-If you find a relay folder but their design tool has no entry that points to a working copy, check the
-settings of their other AI tools too (step 5 lists the files), and run step 4 on that folder:
+If their design tool has no entry that points to a working copy, run step 4 on each folder that another AI
+tool's entry points to, wherever it is, and on any relay folder you found:
 
 - **Another AI tool uses the folder, and it passes:** it is the copy in use, so carry on with the table.
-  Put their design tool in the setup note under "tools to add later".
+  Put their design tool in the setup note under "tools to add later". If other tools use different working
+  copies, show the person and ask which one to keep using.
 - **No AI tool uses it, but it passes, is the option they chose and is current:** use it. Save the setup
   note as a new setup. For option 2, run the build commands in step 3 and then step 4 again, because the
   built files can be older than the code. Go on from step 5.
@@ -97,7 +98,7 @@ neither, show the person what you found and ask.
 
 | What you found                         | What to do                                                                                                                                                                    |
 | -------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| No working copy and no entry           | Carry on with this guide                                                                                                                                                      |
+| No working copy and no entry anywhere  | Carry on with this guide                                                                                                                                                      |
 | The copy is the option they chose      | [Update it](#updating-an-existing-setup) if it isn't current. Otherwise (for option 2, build it again first) go to step 4 and finish whatever is left, including tools to add |
 | The copy is the other option           | [Switch options](#switching-from-one-option-to-the-other)                                                                                                                     |
 | An entry, but no working copy anywhere | Do step 3, then change that entry to the new path in step 5                                                                                                                   |

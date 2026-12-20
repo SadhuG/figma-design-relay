@@ -63,6 +63,11 @@ On Windows, **Extract All** suggests a new folder named after the zip. Change it
 
 ### Option 2: Work on the relay
 
+**Already using Option 1?** Don't follow the steps below, or you get two copies. Give your AI agent the prompt in
+[Let your AI agent set it up](#let-your-ai-agent-set-it-up) and say you want to switch to Option 2. It
+changes your existing connection, swaps the plugin in Figma, and can undo both. The steps are in the
+[setup guide](https://github.com/SadhuG/figma-design-relay/blob/main/docs/guides/agent-setup.md#switching-from-one-option-to-the-other).
+
 **1. Install the tools.** You need [Node.js](https://nodejs.org) 20 or newer,
 [Git](https://git-scm.com) and [Bun](https://bun.sh/docs/installation). This project uses Bun for
 every install, build and test, never npm or yarn.
@@ -92,11 +97,6 @@ git remote add upstream https://github.com/SadhuG/figma-design-relay.git
 
 **3. [Connect your AI tool](#connect-your-ai-tool)**, then **4. [add the plugin to Figma](#add-the-plugin-to-figma)**,
 using the folder you cloned. Then read [Working on the relay](#working-on-the-relay).
-
-If you already did Option 1, don't connect a second copy by hand. Give your AI agent the prompt in
-[Let your AI agent set it up](#let-your-ai-agent-set-it-up) and say you want to switch to Option 2. It
-changes your existing connection, swaps the plugin in Figma, and can undo both. The steps are in the
-[setup guide](https://github.com/SadhuG/figma-design-relay/blob/main/docs/guides/agent-setup.md#switching-from-one-option-to-the-other).
 
 ### Connect your AI tool
 
