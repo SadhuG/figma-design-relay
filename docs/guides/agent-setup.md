@@ -75,6 +75,9 @@ Then compare what is there with the option they chose. **The copy in use is the 
 points to**, wherever it is. If there is a working entry, ignore any other relay folder you find: it may
 be an older copy the person kept.
 
+The rest of this step only **chooses** what to do. Write the choice down, and don't start on it until you
+have asked about the plugin and saved the setup note, at the end of this step.
+
 If you find a relay folder but their design tool has no entry that points to a working copy, check the
 settings of their other AI tools too (step 5 lists the files), and run step 4 on that folder:
 
@@ -112,8 +115,8 @@ here.
 Keep one `figma-design-relay` entry in each AI tool. Change the one that is there rather than adding a
 second.
 
-Once you know what you will do, save the [setup note](#the-setup-note) **before your first change**. It
-lets a new conversation carry on, and it is the only way to undo a change later.
+Now save the [setup note](#the-setup-note), **before your first change**. It lets a new conversation carry
+on, and it is the only way to undo a change later. Then start on what you chose.
 
 ## Step 3, option 1: Download the relay
 
@@ -446,7 +449,7 @@ change anything, save a note as `figma-design-relay-setup.md` in the person's ho
   name that doesn't exist yet, and a different one for each try, such as
   `figma-design-relay-update-1`
 - the path of the old `plugin/manifest.json`
-- the old version and the expected new one
+- the old version and the expected new one, and the old `pluginVersion` if `list_files` shows it
 - for an option 2 update, the commit it was on: `git rev-parse HEAD`
 
 Keep it current as you go. Tell the person where it is **before the first time you ask them to quit
@@ -487,16 +490,20 @@ person they are still to do.
    - **Option 2 update:** run `git switch --detach <commit>` with the commit in the note, and build it
      again. Tell the person that `git switch main` returns to the newer version later.
    - **Switch:** put every entry you changed back as the note has it.
-3. Put the plugin back too, as two separate checks. If the new one was imported, ask the person to remove
-   it. If an old one was removed, ask them to import the exact `manifest.json` the note has for it. If the
-   note has no path for it, import the old copy's plugin.
+3. Put the plugins back too. If the new one was imported, ask the person to remove it. Then, for each old
+   one that was removed, ask them to import the exact `manifest.json` the note has for it. One with no path
+   can't be put back: tell the person. If that leaves no plugin at all, offer to import the old copy's.
 4. Run step 4 on the old copy.
-5. [Restart and check every tool](#restart-and-check-every-tool) again, with a new time, but
-   skip its number 3: the plugin in Figma is the one they had before. If that came from a folder other than
-   the old copy, step 8 should find that folder instead, and its version may differ as it did before. If
-   there were several before, several is right again: in check 3, confirm that the menu matches the note,
-   and that the one they ran connects. Tidying that up is a separate offer to make once the old version
-   works.
+5. [Restart and check every tool](#restart-and-check-every-tool) again, with a new time, but skip its
+   number 3, because the plugins are back as they were.
+
+Going back has worked when things are **as they were before**, so judge step 8 by the note:
+
+- `list_files` works in each affected tool, and the relay has the old version.
+- The relay running is the old copy (check 2, unchanged).
+- The menu lists the plugins you could put back, and the one the person ran says it is live. There may be
+  several, from other folders or with another version than the relay. If so, a mismatch warning is expected.
+  Tell the person, and offer to tidy it up as a separate job.
 
 If the person quits the tool you run in, have them do step 2 by hand, as in the manual swap below, or
 carry on from the note in a new conversation.

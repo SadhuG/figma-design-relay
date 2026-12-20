@@ -50,7 +50,8 @@ do in Figma. To do it yourself, follow the steps below.
 **1. Install Node.js.** Run `node --version` in a terminal. If it is missing or below 20, install the
 current LTS version from [nodejs.org](https://nodejs.org).
 
-**2. Download the relay.** Get
+**2. Download the relay.** If your home folder already has a `figma-design-relay` folder, don't unzip over
+it: follow [Updating](#updating) instead. Otherwise, get
 [figma-design-relay.zip](https://github.com/SadhuG/figma-design-relay/releases/latest/download/figma-design-relay.zip)
 and unzip it into your home folder. You should end up with one `figma-design-relay` folder holding
 `server`, `plugin` and a `VERSION` file.
