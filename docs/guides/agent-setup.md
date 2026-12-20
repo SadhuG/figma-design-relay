@@ -76,7 +76,8 @@ If you find a relay folder but their design tool has no entry that points to a w
 on that folder first:
 
 - **It passes:** treat it as the copy in use, and carry on with the table. Their design tool still needs
-  an entry for it. Don't add or correct that yet: put it in the setup note as work to do in step 5.
+  an entry for it. Don't add or correct that yet: put it in the setup note as work to do in step 5, or
+  under "tools to add later" if you are updating or switching.
 - **It fails:** leave the folder alone and treat this as a new setup, in a different parent folder.
 
 A relay folder with a `VERSION` file is option 1; one with a `.git` folder is option 2. If it is
@@ -404,9 +405,9 @@ change anything, save a note as `figma-design-relay-setup.md` in the person's ho
 
 - **the affected tools**: every AI tool on this computer whose `figma-design-relay` entry points to the
   old folder. Check the settings of each tool in step 5, and ask the person which others they use
-- **tools to add later**: any the person wants to design with that have no entry yet. Leave them until
-  the update or switch has passed
-- **other tools with a relay**: any whose entry points to a different folder. Never change these; they
+- **tools to add later**: any the person wants to design with that have no entry yet, or one that
+  points to a copy that is missing or doesn't work. Leave them until the update or switch has passed
+- **other tools with a relay**: any whose entry points to a different, working copy. Never change these; they
   only need to be closed while you test
 - the old and new folder paths
 - for an option 1 update, `<BACKUP>`: where the old folder will go. Choose a path next to it that
