@@ -46,6 +46,15 @@ Check these before changing anything:
 | An existing setup         | Look for a `figma-design-relay` entry in the AI tool's settings, and note the path it uses |
 | A relay running right now | Open `http://127.0.0.1:1994/ping`. A relay answers `{"status":"ok","version":"…"}`         |
 
+Offer to install whatever is missing **before you go on**, because the checks below need Node.js:
+
+- **Node.js**: the current LTS version from <https://nodejs.org>
+- **Figma desktop app**: <https://www.figma.com/downloads/>
+- **Git**: <https://git-scm.com>
+- **Bun**: the command for their system at <https://bun.sh/docs/installation>
+
+A newly installed program may not be found until you open a new terminal.
+
 Then compare what is there with the option they chose. **The copy in use is the one the AI tool's entry
 points to**, wherever it is. If there is a working entry, ignore any other relay folder you find: it may
 be an older copy the person kept.
@@ -69,15 +78,6 @@ neither, show the person what you found and ask.
 
 Keep one `figma-design-relay` entry in each AI tool. Change the one that is there rather than adding a
 second.
-
-Offer to install whatever is missing:
-
-- **Node.js**: the current LTS version from <https://nodejs.org>
-- **Figma desktop app**: <https://www.figma.com/downloads/>
-- **Git**: <https://git-scm.com>
-- **Bun**: the command for their system at <https://bun.sh/docs/installation>
-
-A newly installed program may not be found until you open a new terminal.
 
 ## Step 3, option 1: Download the relay
 
@@ -271,17 +271,9 @@ the tool's name filled in:
 >
 > "Finish setting up Figma Design Relay: call list_files and tell me which Figma file is connected."
 
-If you are updating or switching, the next conversation needs to know how to go back. Before they quit
-anything, save a note as `figma-design-relay-setup.md` in their home folder with:
-
-- whether this is an update or a switch, and which steps are left
-- the old and new folder paths, and `<BACKUP>` if there is one
-- for a switch, each tool's old `figma-design-relay` entry and the path of the old
-  `plugin/manifest.json`
-- a link to this guide
-
-Then add this line to what they paste, with the real path: "If it fails, read `<path to the note>` and
-follow its guide to fix it or go back." Delete the note once every tool has passed step 8.
+If you are updating or switching, you already saved a [setup note](#the-setup-note). Bring it up to date
+now, and add this line to what they paste, with the real path: "If it fails, read `<path to the note>`
+and follow it to fix it or go back."
 
 If that tool is you, this conversation may end, so send it **before** they restart. If it is another
 tool, restarting you does nothing for it. Ask them to tell you what the other tool answered.
@@ -329,7 +321,25 @@ Read [`.claude/CLAUDE.md`](../../.claude/CLAUDE.md) before your first edit. It m
 the project's rules. `bun run check` in the top folder runs every test and build. Pull requests go to
 the `dev` branch of `SadhuG/figma-design-relay`.
 
+## The setup note
+
+Updating and switching both mean quitting AI tools, which may end this conversation. Before you change
+anything, save a note as `figma-design-relay-setup.md` in the person's home folder with:
+
+- whether this is an update or a switch, which steps are done and which are left
+- the old and new folder paths, and `<BACKUP>` once there is one
+- for an option 2 update, the commit it was on: `git rev-parse HEAD`
+- for a switch, each tool's old `figma-design-relay` entry and the path of the old
+  `plugin/manifest.json`
+- a link to this guide: <https://github.com/SadhuG/figma-design-relay/blob/main/docs/guides/agent-setup.md>
+
+Keep it current as you go. Tell the person where it is **before the first time you ask them to quit
+anything**, and that a new conversation can carry on from it: "Read `<path to the note>` and carry on
+from there." Delete it once every tool has passed step 8.
+
 ## Updating an existing setup
+
+Save the [setup note](#the-setup-note) first.
 
 **Option 1**
 
@@ -364,25 +374,30 @@ the `dev` branch of `SadhuG/figma-design-relay`.
 1. Run `git status`. If there are unsaved changes or it isn't on `main`, ask before going further.
 2. Run `git pull --ff-only`. In a fork, use `git pull --ff-only upstream main`.
 3. Run `bun install` and `bun run build` in `server`, then in `plugin`.
-4. Ask the person to quit every AI tool that uses the relay, open their design tool again, and run the
-   plugin again. Then do step 8.
+4. Ask the person to quit every other AI tool that uses the relay. Then do step 7 for their design tool,
+   ask them to close the plugin and run it again, and do step 8.
+
+   **If the new version doesn't work and you can't fix it**, go back to the commit in the note with
+   `git switch --detach <commit>`, then repeat steps 3 and 4. Tell the person that `git switch main`
+   returns to the newer version later.
 
 ## Switching from one option to the other
 
-Leave the old folder, the AI tool's entry and the Figma import alone until the new copy has passed its
-check.
+Save the [setup note](#the-setup-note) first. Leave the old folder, the AI tool's entry and the Figma
+import alone until the new copy has passed its check.
 
 1. List every AI tool on this computer whose `figma-design-relay` entry points to the old folder. Check
-   the settings of each tool in step 5, and ask the person which others they use. Write down each
-   entry as it is now, and the path of the old `plugin/manifest.json`.
+   the settings of each tool in step 5, and ask the person which others they use. Put each entry
+   as it is now in the note, with the path of the old `plugin/manifest.json`.
 2. Do step 3 for the option they want now, in a different parent folder, so the two don't collide.
 3. Run step 4 on the new copy. If it fails, stop: the old one still works.
 4. In step 5, change the existing entry to the new path in **every** tool on your list.
 5. Ask the person to remove the old **Figma Design Relay** from **Plugins → Development**, then import
    the new one (step 6).
-6. Ask them to quit all of those tools, then do steps 7 and 8 for each one.
+6. Give them the step 7 message for each tool on your list, yours included. Only then ask them to quit
+   all of those tools, open them again one by one, and do step 8 in each.
 
-**If the new setup doesn't work and you can't fix it, go back.** Restore each entry you wrote down, ask
+**If the new setup doesn't work and you can't fix it, go back.** Restore each entry from the note, ask
 the person to remove the new plugin and import the old `plugin/manifest.json` again, then do steps 7
 and 8 for each tool with the old copy.
 
