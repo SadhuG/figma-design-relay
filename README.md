@@ -51,7 +51,7 @@ do in Figma. To do it yourself, follow the steps below.
 current LTS version from [nodejs.org](https://nodejs.org).
 
 **2. Download the relay.** If your home folder already has a `figma-design-relay` folder, don't unzip over
-it: follow [Updating](#updating) instead. Otherwise, get
+it. See [Updating](#updating), which also says how to tell what kind of folder it is. Otherwise, get
 [figma-design-relay.zip](https://github.com/SadhuG/figma-design-relay/releases/latest/download/figma-design-relay.zip)
 and unzip it into your home folder. You should end up with one `figma-design-relay` folder holding
 `server`, `plugin` and a `VERSION` file.
@@ -93,8 +93,10 @@ git remote add upstream https://github.com/SadhuG/figma-design-relay.git
 **3. [Connect your AI tool](#connect-your-ai-tool)**, then **4. [add the plugin to Figma](#add-the-plugin-to-figma)**,
 using the folder you cloned. Then read [Working on the relay](#working-on-the-relay).
 
-If you already did Option 1, point the existing entry in your AI tool at the cloned folder instead of
-adding a second one, and remove the old plugin from Figma's Development menu.
+If you already did Option 1, don't connect a second copy by hand. Give your AI agent the prompt in
+[Let your AI agent set it up](#let-your-ai-agent-set-it-up) and say you want to switch to Option 2. It
+changes your existing connection, swaps the plugin in Figma, and can undo both. The steps are in the
+[setup guide](https://github.com/SadhuG/figma-design-relay/blob/main/docs/guides/agent-setup.md#switching-from-one-option-to-the-other).
 
 ### Connect your AI tool
 
@@ -107,6 +109,10 @@ your `figma-design-relay` folder. Use forward slashes on Windows too, such as
 ```bash
 claude mcp add --scope user figma-design-relay -- node "/full/path/to/figma-design-relay/server/dist/index.js"
 ```
+
+If `claude mcp get figma-design-relay` already shows an entry with another path, change that one instead:
+the [setup guide](https://github.com/SadhuG/figma-design-relay/blob/main/docs/guides/agent-setup.md#step-5-connect-their-ai-tool)
+shows how.
 
 **Codex**
 
@@ -232,6 +238,13 @@ Your AI tool picks these itself; you don't need to know their names. There are 6
 The version you have is in the `VERSION` file (Option 1), and your AI tool sees it when it lists your
 files. New versions are on the
 [releases page](https://github.com/SadhuG/figma-design-relay/releases).
+
+First check which kind of folder you have, and that it is the one your AI tool's settings point to:
+
+- **It has a `VERSION` file:** follow Option 1.
+- **It has a `package.json` and a `scripts` folder:** it is the source code and may hold your own work.
+  Follow Option 2, and never replace or delete it with the Option 1 steps.
+- **Neither, or your AI tool doesn't use it:** leave it alone, and put the relay in another folder.
 
 **Option 1**
 
