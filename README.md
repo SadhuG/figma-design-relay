@@ -249,7 +249,8 @@ First check which kind of folder you have, and that it is the one your AI tool's
    `figma-design-relay-old`. Once that has worked, move the new folder to where the old one was, with exactly
    the same name. If it won't rename, stop: the old version is still in place.
 4. Open your AI tool, then close the plugin in Figma and run it again.
-5. When it works, delete the folder you renamed. If it doesn't, quit your AI tools, remove the new folder
+5. When it works, you can remove the folder you renamed. Look inside first, because it may hold files of
+   yours, such as saved screenshots. If it doesn't work, quit your AI tools, remove the new folder
    and give the one you renamed its old name back.
 
 Because the folder keeps its name and place, your AI tool and Figma need no new setup.
@@ -262,15 +263,15 @@ Because the folder keeps its name and place, your AI tool and Figma need no new 
 
 ## Troubleshooting
 
-| What you see                                       | What to do                                                                                                                                                               |
-| -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| The plugin says **Relay lost**                     | No relay is running. Open your AI tool, or restart it if it was open when you connected it. Check that the path in its settings is complete and correct.                 |
-| Your AI tool says it can't find `node`             | Install Node.js and restart the AI tool. If it's already installed, put its full path in place of `node` (`which node` on macOS, `where.exe node` on Windows).           |
-| Your AI tool has no relay tools                    | Restart it after changing its settings, and check that the entry is named `figma-design-relay`.                                                                          |
-| It finds no connected files                        | Run the plugin in the file, and leave its window open.                                                                                                                   |
-| Figma has no **Import new plugin from manifest…**  | Use the Figma desktop app, not the browser.                                                                                                                              |
-| It warns that the relay and plugin versions differ | Quit every AI tool that uses the relay, so no old copy keeps running. Open one again and re-run the plugin. If it still warns, import the plugin again from this folder. |
-| `Cannot find module` when the relay starts         | Option 1: the folder is incomplete, so unzip the download again. Option 2: run `bun install --frozen-lockfile` and `bun run build` in `server`.                          |
+| What you see                                       | What to do                                                                                                                                                                                                                                  |
+| -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The plugin says **Relay lost**                     | The plugin isn't connected. Usually no relay is running: open your AI tool, or restart it if it was open when you connected it, and press **Retry now**. If that doesn't help, check that the path in its settings is complete and correct. |
+| Your AI tool says it can't find `node`             | Install Node.js and restart the AI tool. If it's already installed, put its full path in place of `node` (`which node` on macOS, `where.exe node` on Windows).                                                                              |
+| Your AI tool has no relay tools                    | Restart it after changing its settings, and check that the entry is named `figma-design-relay`.                                                                                                                                             |
+| It finds no connected files                        | Run the plugin in the file, and leave its window open.                                                                                                                                                                                      |
+| Figma has no **Import new plugin from manifest…**  | Use the Figma desktop app, not the browser.                                                                                                                                                                                                 |
+| It warns that the relay and plugin versions differ | Quit every AI tool that uses the relay, so no old copy keeps running. Open one again and re-run the plugin. If it still warns, import the plugin again from this folder.                                                                    |
+| `Cannot find module` when the relay starts         | Option 1: the folder is incomplete, so unzip the download again. Option 2: run `bun install --frozen-lockfile` and `bun run build` in `server`.                                                                                             |
 
 Still stuck? [Open an issue](https://github.com/SadhuG/figma-design-relay/issues) with your version
 and what you saw.

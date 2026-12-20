@@ -16,7 +16,7 @@ left rather than that it works.
   setting, and make a copy of the file before you edit it by hand.
 - **Don't import or run the plugin from the command line.** Those are clicks in Figma. Ask the person
   to do them, unless you can control their screen and they have agreed to that.
-- **Never set `FIGMA_DESIGN_RELAY_PORT` in the settings.** The plugin always uses port 1994.
+- **Never set `FIGMA_DESIGN_RELAY_PORT` in the settings.** The plugin you import here uses port 1994.
 - **There is no npm package.** Don't use `npx`, and don't install something with a similar name.
 - **Stop if a check fails.** Find the cause with [If something fails](#if-something-fails) before you go
   on.
@@ -345,7 +345,7 @@ old plugin from **Plugins → Development**, then do steps 6 to 8.
 | The AI tool can't start `node`                  | Desktop apps may not see the same programs as a terminal. Use the full path to Node as the command: `which node` (macOS) or `where.exe node` (Windows).                                                                                |
 | `Cannot find module`                            | If it names `dist/index.js`, the path in the settings is wrong, or option 2 hasn't been built. If it names a package, the folder is incomplete: unzip again (option 1), or run `bun install --frozen-lockfile` in `server` (option 2). |
 | `list_files` returns an empty list              | The relay works, but no plugin is connected. Ask the person to run the plugin and leave its window open.                                                                                                                               |
-| The plugin says **Relay lost**                  | No relay is running. Open `http://127.0.0.1:1994/ping`. No answer means the AI tool hasn't started it: check its settings and its MCP log, and restart it. If there is an answer, ask the person to press **Retry now**.               |
+| The plugin says **Relay lost**                  | The plugin isn't connected. Open `http://127.0.0.1:1994/ping`. No answer means no relay is running: check its settings and its MCP log, and restart it. If there is an answer, ask the person to press **Retry now**.                  |
 | Port 1994 answers, but not with `"status":"ok"` | Another program is using the port. Find out which and tell the person. Don't stop it yourself, and don't change the relay's port, because the plugin can't follow.                                                                     |
 | `list_files` warns that versions differ         | An old relay is still running, or Figma has the old plugin. Quit every AI tool that uses the relay, open one again and re-run the plugin. If the plugin is still old, import it again from the new folder.                             |
 | Two **Figma Design Relay** plugins in the menu  | Find out which folder each is from. Keep the one from the folder the AI tool uses, and have the person remove the other.                                                                                                               |
