@@ -34,7 +34,13 @@ If they aren't sure, recommend option 1. They can switch later.
 
 ## Step 2: Look at what is already there
 
-Check these before changing anything:
+**First look for `figma-design-relay-setup.md` in the home folder.** It is a note from an earlier setup,
+update or switch that didn't finish, and it may be the only record of how to go back. Read it, tell the
+person what it says, and carry on from there instead of starting again. If they want something else now,
+finish that work or [go back](#going-back-to-the-old-version) first. Never overwrite the note with a new
+one: if the person says it is out of date, rename it and keep it.
+
+Then check these before changing anything:
 
 | Check                     | How                                                                                        |
 | ------------------------- | ------------------------------------------------------------------------------------------ |
@@ -290,10 +296,13 @@ If that tool is you, this conversation may end, so send it **before** they resta
 tool, restarting you does nothing for it. Ask them to tell you what the other tool answered.
 
 Some tools, such as Claude Desktop, may not be able to open files or run commands. For those, have the
-person paste this instead, and do check 2 of step 8 yourself while that tool is open:
+person paste this instead:
 
-> "Call the relay's list_files tool, and tell me the relay's version and each file's name and
-> pluginVersion."
+> "Call the relay's list_files tool, and tell me the relay's version, each file's name and pluginVersion,
+> and the full text of any warning."
+
+Ask them for the answer, and judge check 1 of step 8 from it. Then do checks 2 and 3 yourself, with the
+person, while that tool is open.
 
 ## Step 8: Confirm it works
 
@@ -309,11 +318,11 @@ person paste this instead, and do check 2 of step 8 yourself while that tool is 
    - macOS: `ps -o command= -p <pid>`
 
    It must show `<SERVER>`. If the note has a time, `startedAt` must also be later than it. If not, ask
-   the person to quit **every** AI tool with a relay, then open their design tool first. Then ask them to confirm that **Plugins → Development** lists only one plugin
-   named exactly **Figma Design Relay**, imported from the folder you set up, and that this is the one
-   they ran.
+   the person to quit **every** AI tool with a relay, then open their design tool first.
 
-3. Ask whether the plugin window says **Live on port 1994**. **Leader · 1 follower** or similar is fine
+3. Check the plugin too. Ask the person to confirm that **Plugins → Development** lists only one plugin
+   named exactly **Figma Design Relay**, imported from the folder you set up, and that this is the one
+   they ran. Then ask whether the plugin window says **Live on port 1994**. **Leader · 1 follower** or similar is fine
    too: several AI tools are sharing the relay.
 
 While any AI tool is running the relay, `http://127.0.0.1:1994/api/status` lists the connected files
@@ -354,8 +363,9 @@ the `dev` branch of `SadhuG/figma-design-relay`.
 
 ## The setup note
 
-Updating and switching both mean quitting AI tools, which may end this conversation. Before you change
-anything, save a note as `figma-design-relay-setup.md` in the person's home folder with:
+Updating and switching both mean quitting AI tools, which may end this conversation. If there is already
+a note, follow [step 2](#step-2-look-at-what-is-already-there) and don't replace it. Otherwise, before
+you change anything, save a note as `figma-design-relay-setup.md` in the person's home folder with:
 
 - whether this is an update or a switch, which steps are done and which are left
 - **the affected tools**: every AI tool on this computer whose `figma-design-relay` entry points to the
