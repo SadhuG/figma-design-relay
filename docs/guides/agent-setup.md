@@ -72,23 +72,28 @@ Then compare what is there with the option they chose. **The copy in use is the 
 points to**, wherever it is. If there is a working entry, ignore any other relay folder you find: it may
 be an older copy the person kept.
 
-If you find a relay folder but their design tool has no entry that points to a working copy, run step 4
-on that folder first:
+If you find a relay folder but their design tool has no entry that points to a working copy, check the
+settings of their other AI tools too (step 5 lists the files), and run step 4 on that folder:
 
-- **It passes:** treat it as the copy in use, and carry on with the table. Their design tool still needs
-  an entry for it. Don't add or correct that yet: put it in the setup note as work to do in step 5, or
-  under "tools to add later" if you are updating or switching.
-- **It fails:** leave the folder alone and treat this as a new setup, in a different parent folder.
+- **Another AI tool uses the folder, and it passes:** it is the copy in use, so carry on with the table.
+  Put their design tool in the setup note under "tools to add later".
+- **No AI tool uses it, but it passes, is the option they chose and is current:** use it. Save the setup
+  note as a new setup, and go on from step 5.
+- **Anything else:** leave the folder alone and treat this as a new setup, in a different parent folder.
+
+"Current" means that `VERSION` matches the latest
+[release](https://github.com/SadhuG/figma-design-relay/releases/latest) (option 1), or that the clone is
+on `main` with no changed files and nothing new to pull (option 2).
 
 A relay folder with a `VERSION` file is option 1; one with a `.git` folder is option 2. If it is
 neither, show the person what you found and ask.
 
-| What you found                         | What to do                                                                                                       |
-| -------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| No working copy and no entry           | Carry on with this guide                                                                                         |
-| The copy is the option they chose      | [Update it](#updating-an-existing-setup) if it isn't current. Otherwise go to step 4 and finish whatever is left |
-| The copy is the other option           | [Switch options](#switching-from-one-option-to-the-other)                                                        |
-| An entry, but no working copy anywhere | Do step 3, then change that entry to the new path in step 5                                                      |
+| What you found                         | What to do                                                                                                                               |
+| -------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| No working copy and no entry           | Carry on with this guide                                                                                                                 |
+| The copy is the option they chose      | [Update it](#updating-an-existing-setup) if it isn't current. Otherwise go to step 4 and finish whatever is left, including tools to add |
+| The copy is the other option           | [Switch options](#switching-from-one-option-to-the-other)                                                                                |
+| An entry, but no working copy anywhere | Do step 3, then change that entry to the new path in step 5                                                                              |
 
 Keep one `figma-design-relay` entry in each AI tool. Change the one that is there rather than adding a
 second.
