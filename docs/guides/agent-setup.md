@@ -45,8 +45,10 @@ If they want something else now, close the unfinished work first:
 - **A new setup:** finish it, or, if the person agrees, undo only what the note says was done. Put each
   entry that was changed back exactly as the note has it, remove the entries that were new, and ask them
   to remove the plugin from **Plugins → Development** if they imported it. If the note says that
-  an older one was removed, have them import that one again. Ask before deleting the new
-  folder, and never delete a source code folder yourself. Then rename the note and start again.
+  an older one was removed, have them import that one again from its path in the note. If it has no path,
+  remind them that this one can't be put back, as they accepted. Ask before deleting the new
+  folder, and never delete a source code folder yourself. If anything couldn't be put
+  back, tell the person what. Then rename the note, keep it, and start again.
 
 Then check these before changing anything:
 
@@ -99,12 +101,13 @@ neither, show the person what you found and ask.
 
 **Look at the plugin in Figma too.** Ask whether **Plugins → Development** lists any plugin named exactly
 **Figma Design Relay**, and which folder each was imported from. If nobody knows, look in every relay
-folder you found. Any that isn't from the folder you will use has to be replaced in step 6, so settle that
-now, while nothing has changed:
+folder you found. Any that isn't from the folder you will use has to be replaced in step 6. **Ask the
+person now whether each of those may be replaced**, while nothing has changed. If they say no to any, stop
+here.
 
 - **You know its folder:** its `manifest.json` path goes in the setup note, so it can be put back.
-- **You can't find its folder:** say that you may not be able to put it back later, and let the person
-  decide. If they don't want it replaced, stop here. Nothing has changed.
+- **You can't find its folder:** tell them before they answer that it can't be put back if the setup
+  fails. Write in the note that they accepted this.
 
 Keep one `figma-design-relay` entry in each AI tool. Change the one that is there rather than adding a
 second.
@@ -490,8 +493,10 @@ person they are still to do.
 4. Run step 4 on the old copy.
 5. [Restart and check every tool](#restart-and-check-every-tool) again, with a new time, but
    skip its number 3: the plugin in Figma is the one they had before. If that came from a folder other than
-   the old copy, step 8 should find that folder instead, and its version may differ as it did before. Tell
-   the person, and offer to import the old copy's plugin.
+   the old copy, step 8 should find that folder instead, and its version may differ as it did before. If
+   there were several before, several is right again: in check 3, confirm that the menu matches the note,
+   and that the one they ran connects. Tidying that up is a separate offer to make once the old version
+   works.
 
 If the person quits the tool you run in, have them do step 2 by hand, as in the manual swap below, or
 carry on from the note in a new conversation.
