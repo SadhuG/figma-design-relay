@@ -36,21 +36,28 @@ If they aren't sure, recommend option 1. They can switch later.
 
 **First look for `figma-design-relay-setup.md` in the home folder.** It is a note from an earlier setup,
 update or switch that didn't finish, and it may be the only record of how to go back. Read it, tell the
-person what it says, and carry on from there instead of starting again. If they want something else now,
-finish that work or [go back](#going-back-to-the-old-version) first. Never overwrite the note with a new
-one: if the person says it is out of date, rename it and keep it.
+person what it says, and carry on from there instead of starting again. Never overwrite it
+with a new one: if the person says it is out of date, rename it and keep it.
+
+If they want something else now, close the unfinished work first:
+
+- **An update or switch:** finish it, or [go back](#going-back-to-the-old-version).
+- **A new setup:** there is no old version to go back to. Finish it, or, if the person agrees, undo only
+  what the note says was added: remove those entries, and ask them to remove the plugin from
+  **Plugins → Development**. Ask before deleting the new folder, and never delete a source code folder
+  yourself. Then rename the note and start again.
 
 Then check these before changing anything:
 
-| Check                     | How                                                                                        |
-| ------------------------- | ------------------------------------------------------------------------------------------ |
-| Operating system          | Windows or macOS. On anything else, stop: there is no Figma desktop app to import into.    |
-| Node.js                   | `node --version` must print 20 or higher                                                   |
-| Figma desktop app         | Look for it in the installed apps, or ask                                                  |
-| Git and Bun (option 2)    | `git --version` and `bun --version`                                                        |
-| An existing relay folder  | Look for `figma-design-relay` in the home folder                                           |
-| An existing setup         | Look for a `figma-design-relay` entry in the AI tool's settings, and note the path it uses |
-| A relay running right now | Open `http://127.0.0.1:1994/ping`. A relay answers `{"status":"ok","version":"…"}`         |
+| Check                     | How                                                                                                                                         |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| Operating system          | Windows or macOS. On anything else, stop: there is no Figma desktop app to import into.                                                     |
+| Node.js                   | `node --version` must print 20 or higher                                                                                                    |
+| Figma desktop app         | Look for it in the installed apps, or ask                                                                                                   |
+| Git and Bun (option 2)    | `git --version` and `bun --version`                                                                                                         |
+| An existing relay folder  | Look for `figma-design-relay` in the home folder                                                                                            |
+| An existing setup         | Look for a `figma-design-relay` entry in the AI tool's settings, and note the path it uses. Claude Code can have one per folder: see step 5 |
+| A relay running right now | Open `http://127.0.0.1:1994/ping`. A relay answers `{"status":"ok","version":"…"}`                                                          |
 
 Offer to install whatever is missing **before you go on**, because the checks below need Node.js:
 
@@ -215,8 +222,21 @@ up.
 claude mcp add --scope user figma-design-relay -- node "<SERVER>"
 ```
 
-Check with `claude mcp get figma-design-relay`. To change an entry that is already there, remove it
-first with `claude mcp remove figma-design-relay --scope user`.
+That is for a new entry. `claude mcp get figma-design-relay` shows the entry in use and its **scope**: user
+(everywhere), local (one project folder, only for this person) or project (a `.mcp.json` file shared
+with a team). A local or project entry wins over a user one, so run it in each folder the person designs
+from, not only in the home folder. It ignores a project entry until the person has approved it in Claude Code.
+
+To change an entry that is already there, run these in the folder where you found it, with **its own
+scope** in both:
+
+```bash
+claude mcp remove figma-design-relay --scope <scope>
+claude mcp add --scope <scope> figma-design-relay -- node "<SERVER>"
+```
+
+If the scope is project, ask first: the file may be shared with other people, and this path exists only
+on this computer. Run `claude mcp get figma-design-relay` again to confirm that it shows `<SERVER>`.
 
 **Codex**
 
@@ -277,6 +297,8 @@ conversation, so first save what the next one needs.
 it up to date. **For a new setup,** save a note as `figma-design-relay-setup.md` in the person's home
 folder with:
 
+- that this is a new setup, and which option
+- what you added: the folder, each tool's entry, and whether the person imported the plugin
 - `<SERVER>`, the full path of `plugin/manifest.json`, and the expected version (see step 8)
 - each tool you set up, and which of them have passed step 8
 - what is left to do: step 8 of this guide, for each tool
@@ -369,7 +391,7 @@ you change anything, save a note as `figma-design-relay-setup.md` in the person'
 
 - whether this is an update or a switch, which steps are done and which are left
 - **the affected tools**: every AI tool on this computer whose `figma-design-relay` entry points to the
-  old folder, with that entry as it is now. Check the settings of each tool in step 5, and ask the
+  old folder, with that entry as it is now, and for Claude Code its scope and folder. Check the settings of each tool in step 5, and ask the
   person which others they use
 - **tools to add later**: any the person wants to design with that have no entry yet. Leave them until
   the update or switch has passed
