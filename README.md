@@ -63,10 +63,9 @@ On Windows, **Extract All** suggests a new folder named after the zip. Change it
 
 ### Option 2: Work on the relay
 
-**Already using Option 1?** Don't follow the steps below, or you get two copies. Give your AI agent the prompt in
-[Let your AI agent set it up](#let-your-ai-agent-set-it-up) and say you want to switch to Option 2. It
-changes your existing connection, swaps the plugin in Figma, and can undo both. The steps are in the
-[setup guide](https://github.com/SadhuG/figma-design-relay/blob/main/docs/guides/agent-setup.md#switching-from-one-option-to-the-other).
+**Already using Option 1?** Don't follow the steps below, or you get two copies. Give your AI agent the
+prompt in [Let your AI agent set it up](#let-your-ai-agent-set-it-up) and say you want to switch to
+Option 2.
 
 **1. Install the tools.** You need [Node.js](https://nodejs.org) 20 or newer,
 [Git](https://git-scm.com) and [Bun](https://bun.sh/docs/installation). This project uses Bun for
@@ -109,10 +108,6 @@ your `figma-design-relay` folder. Use forward slashes on Windows too, such as
 ```bash
 claude mcp add --scope user figma-design-relay -- node "/full/path/to/figma-design-relay/server/dist/index.js"
 ```
-
-If `claude mcp get figma-design-relay` already shows an entry with another path, change that one instead:
-the [setup guide](https://github.com/SadhuG/figma-design-relay/blob/main/docs/guides/agent-setup.md#step-5-connect-their-ai-tool)
-shows how.
 
 **Codex**
 
@@ -251,8 +246,8 @@ First check which kind of folder you have, and that it is the one your AI tool's
 1. Download the new version and unzip it somewhere else for now, such as your Downloads folder.
 2. Quit every AI tool that uses the relay.
 3. Rename the old `figma-design-relay` folder to a name that isn't taken, such as
-   `figma-design-relay-old`. Once that has worked, move the new folder to where the old one was. If it
-   won't rename, stop: the old version is still in place.
+   `figma-design-relay-old`. Once that has worked, move the new folder to where the old one was, with exactly
+   the same name. If it won't rename, stop: the old version is still in place.
 4. Open your AI tool, then close the plugin in Figma and run it again.
 5. When it works, delete the folder you renamed. If it doesn't, quit your AI tools, remove the new folder
    and give the one you renamed its old name back.
