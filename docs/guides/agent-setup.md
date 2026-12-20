@@ -288,7 +288,10 @@ tool, restarting you does nothing for it. Ask them to tell you what the other to
 ## Step 8: Confirm it works
 
 1. **Their design tool** must call the relay's `list_files` tool itself. It should return the person's
-   open file, and the relay's version with no warning about a mismatch.
+   open file with no warning about a mismatch. The relay's version and the file's `pluginVersion` must
+   both be the **expected version**: the one in `VERSION` (option 1) or `server/package.json`
+   (option 2) in the folder you set up. If both show an older one, an old relay is still running: quit
+   every AI tool that uses the relay, and repeat step 7.
 2. Ask whether the plugin window says **Live on port 1994**. **Leader · 1 follower** or similar is fine
    too: several AI tools are sharing the relay.
 
@@ -335,6 +338,7 @@ anything, save a note as `figma-design-relay-setup.md` in the person's home fold
 
 - whether this is an update or a switch, which steps are done and which are left
 - the old and new folder paths, and `<BACKUP>` once there is one
+- the old version and the expected new one
 - for an option 2 update, the commit it was on: `git rev-parse HEAD`
 - for a switch, each tool's old `figma-design-relay` entry and the path of the old
   `plugin/manifest.json`
@@ -377,9 +381,9 @@ Save the [setup note](#the-setup-note) first.
 
 **Option 2**
 
-1. Run `git status`. If only `bun.lock` files have changed, an earlier install did that: undo it with
-   `git restore` and the names it lists. If anything else has changed, or it isn't on `main`, ask before
-   going further.
+1. Run `git status`. If it isn't on `main` or any file has changed, stop and ask before going further.
+   If the only changes are in `bun.lock` files, show the person `git diff`: an earlier install may have
+   made them, or they may be real work. Undo them with `git restore` only if the person agrees.
 2. Run `git pull --ff-only`. In a fork, use `git pull --ff-only upstream main`.
 3. Build it again with the build commands in step 3 (option 2).
 4. Ask the person to quit every other AI tool that uses the relay. Then do step 7, with its
