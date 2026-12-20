@@ -264,26 +264,36 @@ Wait for them to say it's done. For option 2, use `plugin/manifest.json` too, no
 
 ## Step 7: Restart their design tool
 
-The relay's tools appear only after the tool you set up in step 5 restarts. Send the person this, with
-the tool's name filled in:
+The relay's tools appear only after the tool you set up in step 5 restarts. That may end this
+conversation, so first save what the next one needs.
 
-> Now quit **<their design tool>** completely and open it again. Then paste this into it:
->
-> "Finish setting up Figma Design Relay: call list_files and tell me which Figma file is connected."
+**If you are updating, switching or going back,** you already have a [setup note](#the-setup-note). Bring
+it up to date. **For a new setup,** save a note as `figma-design-relay-setup.md` in the person's home
+folder with:
 
-If you are **updating or switching**, bring the [setup note](#the-setup-note) up to date and send this
-instead, so the old plugin isn't the one that gets tested:
+- `<SERVER>`, the full path of `plugin/manifest.json`, and the expected version (see step 8)
+- each tool you set up, and which of them have passed step 8
+- what is left to do: step 8 of this guide, for each tool
+- a link to this guide: <https://github.com/SadhuG/figma-design-relay/blob/main/docs/guides/agent-setup.md>
+
+Then send the person this, with the real names and path filled in:
 
 > 1. Quit **<their design tool>** completely and open it again.
 > 2. In Figma, close the Figma Design Relay window, then choose **Plugins → Development → Figma Design
 >    Relay** to run it again.
 > 3. Then paste this into **<their design tool>**:
 >
-> "Read `<path to the note>`, then finish setting up Figma Design Relay: call list_files and tell me
-> which Figma file is connected. If it fails, follow the note to fix it or go back."
+> "Read `<path to the note>` and the guide it links to, then finish setting up Figma Design Relay: do
+> every check in step 8. If one fails, use the note and the guide to fix it or go back."
 
 If that tool is you, this conversation may end, so send it **before** they restart. If it is another
 tool, restarting you does nothing for it. Ask them to tell you what the other tool answered.
+
+Some tools, such as Claude Desktop, may not be able to open files or run commands. For those, have the
+person paste this instead, and do check 2 of step 8 yourself while that tool is open:
+
+> "Call the relay's list_files tool, and tell me the relay's version and each file's name and
+> pluginVersion."
 
 ## Step 8: Confirm it works
 
@@ -298,9 +308,8 @@ tool, restarting you does nothing for it. Ask them to tell you what the other to
    - Windows: `(Get-CimInstance Win32_Process -Filter "ProcessId=<pid>").CommandLine`
    - macOS: `ps -o command= -p <pid>`
 
-   It must show `<SERVER>`. After an update, a switch or going back, `startedAt` must also be later than
-   the time in the note. If not, ask the person to quit **every** AI tool with a relay, then open their
-   design tool first. Then ask them to confirm that **Plugins → Development** lists only one plugin
+   It must show `<SERVER>`. If the note has a time, `startedAt` must also be later than it. If not, ask
+   the person to quit **every** AI tool with a relay, then open their design tool first. Then ask them to confirm that **Plugins → Development** lists only one plugin
    named exactly **Figma Design Relay**, imported from the folder you set up, and that this is the one
    they ran.
 
@@ -311,7 +320,7 @@ While any AI tool is running the relay, `http://127.0.0.1:1994/api/status` lists
 under `files`. That proves the plugin is connected, but not that their design tool has the relay's
 tools, so it can't replace check 1.
 
-Then tell the person:
+When every tool has passed and nothing in the note is left to do, delete the note. Tell the person:
 
 - which file is connected, and which version they have
 - to run the plugin in each file they want the AI tool to reach, and to leave its window open
@@ -369,7 +378,7 @@ anything, save a note as `figma-design-relay-setup.md` in the person's home fold
 
 Keep it current as you go. Tell the person where it is **before the first time you ask them to quit
 anything**, and that a new conversation can carry on from it: "Read `<path to the note>` and carry on
-from there." Delete it once every tool has passed step 8.
+from there." Delete it only when every tool has passed step 8 and nothing in it is left to do.
 
 ### Restart and check every tool
 
@@ -380,7 +389,7 @@ Updating, switching and going back all end with this:
 2. Read the settings of each affected tool and confirm that its entry points to `<SERVER>` in the copy
    you expect. The relay can't show this later: `list_files` and `/api/status` describe the one relay
    that holds port 1994, even when another tool asks.
-3. Give the person step 7's message for updating or switching, for each affected tool, yours included.
+3. Give the person step 7's message for each affected tool, yours included.
 4. Only then ask them to quit **all** tools with a relay, so that no old one keeps running.
 5. Have them open the affected tools again one by one, and do step 8 in each. Mark each one in the note
    as it passes.
