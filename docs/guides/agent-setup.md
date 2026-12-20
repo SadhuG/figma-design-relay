@@ -351,9 +351,8 @@ anything, save a note as `figma-design-relay-setup.md` in the person's home fold
 - **the affected tools**: every AI tool on this computer whose `figma-design-relay` entry points to the
   old folder, with that entry as it is now. Check the settings of each tool in step 5, and ask the
   person which others they use
-- **new tools**: any the person wants to design with that have no entry yet. Add each one in step 5,
-  pointing to the copy they will use. From then on it counts as an affected tool, with "no entry" as its
-  old entry
+- **tools to add later**: any the person wants to design with that have no entry yet. Leave them until
+  the update or switch has passed
 - **other tools with a relay**: any whose entry points to a different folder. Never change these; they
   only need to be closed while you test
 - the old and new folder paths
@@ -382,7 +381,9 @@ Updating, switching and going back all end with this:
 5. Have them open the affected tools again one by one, and do step 8 in each. Mark each one in the note
    as it passes.
 
-It has worked only when every affected tool has passed. Other tools can be opened again after that.
+It has worked only when every affected tool has passed. After that, other tools can be opened again.
+Then set up each tool in the note's "add later" list with steps 5, 7 and 8. You aren't finished until
+the tools the person asked for have passed too.
 
 ### Going back to the old version
 
@@ -404,15 +405,15 @@ Save the [setup note](#the-setup-note) first.
 3. Download the new version beside it, leaving the old one in place: run the step 3 (option 1) script
    with its parent line changed to `$parent = '<PARENT>/figma-design-relay-update'` on Windows, or
    `parent="<PARENT>/figma-design-relay-update"` on macOS. Then run step 4 on the copy in
-   there. If either fails, stop. Nothing has changed, and the old version still works.
+   there. If either fails, stop. Nothing has changed, and the old version still works. If the last part of
+   `<OLD>` isn't `figma-design-relay`, rename the new folder to match it now, inside the update folder.
 4. Ask the person to quit every other AI tool that uses the relay.
 5. Rename `<OLD>` to `<BACKUP>`. If that fails, the old version is still in place and still works. Wait
    ten seconds and try once more, since Windows can hold the folder briefly while a relay starts. If it
-   fails again, use the manual swap below. Once it is renamed, move the new `figma-design-relay` folder
-   out of the update folder to the exact path `<OLD>`, including its folder name, so every setting still
-   points to it.
+   fails again, use the manual swap below. Once it is renamed, move the new folder out of the update
+   folder to the exact path `<OLD>`, so every setting still points to it.
 6. Run step 4 again at that path.
-7. Add any new tools (step 5), then [restart and check every tool](#restart-and-check-every-tool).
+7. [Restart and check every tool](#restart-and-check-every-tool).
 8. Once every affected tool has passed, ask whether to delete `<BACKUP>` and the empty update folder.
 
 **Manual swap, if the folder can't be renamed:** every tool with a relay may have to be closed, yours
@@ -422,8 +423,7 @@ person this before they quit anything:
 
 > 1. Quit all of these tools: `<every tool with a relay>`.
 > 2. In File Explorer or Finder, rename `<OLD>` to `<BACKUP>`.
-> 3. Open `<PARENT>/figma-design-relay-update`, and move the `figma-design-relay` folder in it to
->    `<PARENT>`. If the old folder had another name, rename the new one to that name.
+> 3. Move the folder inside `<PARENT>/figma-design-relay-update` to `<PARENT>`.
 > 4. Open `<their design tool>`, run the plugin again in Figma, and paste the message I gave you.
 >
 > If step 2 or 3 doesn't work, undo what you did, open the tool again and tell me.
@@ -442,7 +442,7 @@ at `<BACKUP>`: without one, the folder at `<OLD>` is still the old version.
    shows no changes.
 2. Run `git pull --ff-only`. In a fork, use `git pull --ff-only upstream main`.
 3. Build it again with the build commands in step 3 (option 2).
-4. Add any new tools (step 5), then [restart and check every tool](#restart-and-check-every-tool).
+4. [Restart and check every tool](#restart-and-check-every-tool).
 
 **If the new version doesn't work and you can't fix it**, start
 [going back](#going-back-to-the-old-version). Run `git switch --detach <commit>` with the commit in the
@@ -456,15 +456,13 @@ import alone until the new copy has passed its check.
 1. Check that the note lists every affected tool.
 2. Do step 3 for the option they want now, in a different parent folder, so the two don't collide.
 3. Run step 4 on the new copy. If it fails, stop: the old one still works.
-4. In step 5, change the existing entry to the new path in **every affected tool**, and add it to
-   any new tools. Leave the rest alone.
+4. In step 5, change the existing entry to the new path in **every affected tool**, and in no other.
 5. Ask the person to remove the old **Figma Design Relay** from **Plugins → Development**, then import
    the new one (step 6).
 6. [Restart and check every tool](#restart-and-check-every-tool).
 
 **If the new setup doesn't work and you can't fix it**, start
-[going back](#going-back-to-the-old-version). Restore each entry from the note (remove the ones
-marked "no entry"), and ask the person to
+[going back](#going-back-to-the-old-version). Restore each entry from the note, and ask the person to
 remove the new plugin and import the old `plugin/manifest.json` again.
 
 Keep the old folder until every affected tool has passed step 8 and no settings file mentions its
