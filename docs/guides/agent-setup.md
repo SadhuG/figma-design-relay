@@ -293,9 +293,12 @@ First ask whether **Plugins → Development** already lists a plugin named exact
 and which folder it was imported from:
 
 - **The folder you set up:** keep it, and skip to line 4 of the message below.
-- **Another folder, or nobody knows:** write that folder's `manifest.json` path in the setup note, or that
-  it is unknown. Tell the person the old plugin has to go so there is only one, and once they agree, have
-  them remove it before they import the new one. Removing it from the menu deletes no files.
+- **Another folder:** write the full path of that `manifest.json` in the setup note. Tell the person the
+  old plugin has to go so there is only one. Once they agree, have them remove it before they import the
+  new one. Removing it from the menu deletes no files.
+- **Nobody knows:** look for it first, in any relay folder you found. If you can't find it, say that you
+  may not be able to put the old plugin back later, and let the person decide whether to replace it. If
+  they say no, stop here and tell them what is left.
 
 Find the full path to `manifest.json` in the `plugin` folder, and send the person this with the real
 path filled in:
@@ -447,9 +450,11 @@ Updating, switching and going back all end with this:
 2. Read the settings of each affected tool and confirm that its entry points to `<SERVER>` in the copy
    you expect. The relay can't show this later: `list_files` and `/api/status` describe the one relay
    that holds port 1994, even when another tool asks.
-3. Give the person step 7's message for each affected tool, yours included.
-4. Only then ask them to quit **all** tools with a relay, so that no old one keeps running.
-5. Have them open the affected tools again one by one, and do step 8 in each. Mark each one in the note
+3. Do step 6, which checks where the plugin in Figma was imported from. If that is already `<SERVER>`'s
+   folder, there is nothing to import.
+4. Give the person step 7's message for each affected tool, yours included.
+5. Only then ask them to quit **all** tools with a relay, so that no old one keeps running.
+6. Have them open the affected tools again one by one, and do step 8 in each. Mark each one in the note
    as it passes.
 
 It has worked only when every affected tool has passed. After that, other tools can be opened again.
@@ -469,11 +474,14 @@ person they are still to do.
      `<OLD>`. If there is no folder at `<BACKUP>`, the one at `<OLD>` is still the old version.
    - **Option 2 update:** run `git switch --detach <commit>` with the commit in the note, and build it
      again. Tell the person that `git switch main` returns to the newer version later.
-   - **Switch:** put every entry you changed back as the note has it. If the new plugin was imported, ask
-     the person to remove it. If the old one was removed, ask them to import the old
-     `plugin/manifest.json` again.
-3. Run step 4 on the old copy.
-4. [Restart and check every tool](#restart-and-check-every-tool) again, with a new time.
+   - **Switch:** put every entry you changed back as the note has it.
+3. If the note says that a plugin was replaced in Figma, ask the person to remove the new one and import
+   the exact `manifest.json` the note has for the old one.
+4. Run step 4 on the old copy.
+5. [Restart and check every tool](#restart-and-check-every-tool) again, with a new time, but
+   skip its number 3: the plugin in Figma is the one they had before. If that came from a folder other than
+   the old copy, step 8 should find that folder instead, and its version may differ as it did before. Tell
+   the person, and offer to import the old copy's plugin.
 
 If the person quits the tool you run in, have them do step 2 by hand, as in the manual swap below, or
 carry on from the note in a new conversation.
@@ -506,7 +514,7 @@ Save the [setup note](#the-setup-note) first.
 **Manual swap, if the folder can't be renamed:** every tool with a relay may have to be closed, yours
 included. Then the person does the swap by hand. Write these steps in the note with the real paths,
 followed by steps 6 to 8 above and any tools to add later. Do
-the first three steps of [restart and check every tool](#restart-and-check-every-tool), and give the
+the first four steps of [restart and check every tool](#restart-and-check-every-tool), and give the
 person this before they quit anything:
 
 > 1. Quit all of these tools: `<every tool with a relay>`.
@@ -541,9 +549,8 @@ copy has passed **step 4**, and don't retire the old folder until every affected
 2. Do step 3 for the option they want now, in a different parent folder, so the two don't collide.
 3. Run step 4 on the new copy. If it fails, stop: the old one still works.
 4. In step 5, change the existing entry to the new path in **every affected tool**, and in no other.
-5. Ask the person to remove the old **Figma Design Relay** from **Plugins → Development**, then import
-   the new one (step 6).
-6. [Restart and check every tool](#restart-and-check-every-tool).
+5. [Restart and check every tool](#restart-and-check-every-tool). It includes replacing the plugin in
+   Figma (step 6).
 
 **If the new setup doesn't work and you can't fix it**, [go back](#going-back-to-the-old-version).
 
