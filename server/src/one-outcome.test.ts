@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { WebSocket } from "ws";
@@ -159,6 +159,38 @@ describe.each(["leader", "follower"])("tools on the %s", (role) => {
     expect(other.content[0].text).toContain("Nothing was sent");
   });
 
+  test("a keyed script with helpers that failed gets its stored error after the plugin closed", async () => {
+    answer = () => ({ error: "Boom. Changes: created 1:9" });
+    const run = tools().get("run_script")!;
+    const args = { code: "throw 1;", use: ["slug"], requestKey: "k", fileKey: "relay-a" };
+    expect((await run(args)).content[0].text).toContain("Changes: created 1:9");
+    plugin.terminate();
+    while (leaderNode.listConnectedFiles()!.length > 0) await Bun.sleep(5);
+    const again = await run(args);
+    expect(again.isError).toBe(true);
+    expect(again.content[0].text).toContain("Changes: created 1:9");
+    // The key used for another script is a conflict, not a disconnected file.
+    const other = await run({ ...args, code: "throw 2;" });
+    expect(other.isError).toBe(true);
+    expect(other.content[0].text).toContain("with different parameters");
+    expect(seen).toHaveLength(1);
+  });
+
+  test("a batch refused before every export is one failure on the leader, none on a follower", async () => {
+    const result = await tools().get("save_screenshots")!({
+      items: [
+        { nodeId: "1:2", outputPath: "a.png", format: "JPG" },
+        { nodeId: "1:3", outputPath: "b.png", format: "JPG" },
+      ],
+      fileKey: "relay-a",
+    });
+    expect(JSON.parse(result.content[0].text)).toMatchObject({ failed: 2, hasErrors: true });
+    expect(seen).toHaveLength(0);
+    // A follower's local failures are never counted (.claude/rules/server.md).
+    if (role === "follower") return expect(existsSync(join(dir, "history.jsonl"))).toBe(false);
+    expect(outcomes()).toEqual(["save_screenshots validation"]);
+  });
+
   test("a keyed import with images gets its stored answer after the plugin closed", async () => {
     const page = {
       type: "FRAME",
@@ -177,4 +209,18 @@ describe.each(["leader", "follower"])("tools on the %s", (role) => {
     expect(JSON.parse(again.content[0].text).duplicate).toBe(true);
     expect(seen).toHaveLength(1);
   });
+});
+
+test("a batch sent straight to the leader and refused before every export is one failure", async () => {
+  const res = await fetch(`http://127.0.0.1:${port}/rpc`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      tool: "save_screenshots",
+      fileKey: "relay-a",
+      params: { items: [{ nodeId: "1:2", outputPath: "a.png", format: "JPG" }] },
+    }),
+  });
+  expect((await res.json()).data).toMatchObject({ failed: 1, hasErrors: true });
+  expect(outcomes()).toEqual(["save_screenshots validation"]);
 });

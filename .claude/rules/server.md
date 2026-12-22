@@ -218,14 +218,15 @@ lost?, version }`, never params, results or error text — to `~/.figma-design-r
     A tool that sends several requests counts once: the first recorded one stands for the call,
     under the tool's name (`SendOptions.historyAs`), and the rest are only in the activity list
     (so `save_screenshots`' row carries its first item's time and outcome). The exception is
-    `search_design_system`, one job and one count per file searched. `windows()` caches its answer until a call is recorded or the minute turns.
+    `search_design_system`, one job and one count per file searched. A 0.14 follower sends no
+    `historyAs`, so its tools still count per request until it restarts. `windows()` caches its answer until a call is recorded or the minute turns.
   - **One outcome per user call, failures before dispatch included** (`src/call-record.ts`).
     The SDK's own schema refusal (`create_image {}`) happens before any handler, so
     `recordSchemaRefusals` wraps the SDK server's `validateToolInput` and records it as
     `validation`; `call-record.test.ts` drives a real SDK server and fails if that method moves.
     `registerTools` wraps every handler: a call that ends in an error with no recorded send
     (bad arguments, a missing image source, a version refusal, a failed `save_screenshots`
-    before its first item) is recorded once under the tool's name, with `localErrorKind`
+    whose every item is refused before its export, on the leader's own `/rpc` too) is recorded once under the tool's name, with `localErrorKind`
     (`classifyError`, but never `plugin`: nothing reached the plugin). `list_files`, `get_job`,
     `process_image` and `get_code_connect_map` stay unrecorded (`UNRECORDED_TOOLS`).
     create_image's hash try is sent with `record: false` and records its own outcome once

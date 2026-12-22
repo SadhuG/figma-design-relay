@@ -27,6 +27,7 @@ import {
 import type { RelayStatus } from "./dashboard-http.js";
 import type { CallHistory } from "./history.js";
 import { rpcHistoryAs, rpcToolLabel, validateRpc } from "./schema.js";
+import { localErrorKind } from "./call-record.js";
 import { executeSaveScreenshots, sameFileSender } from "./tools.js";
 import type { ExportFormat } from "./tools.js";
 import {
@@ -379,6 +380,13 @@ export class Leader {
             params.scale as number | undefined,
             params.clip as boolean | undefined
           );
+          const refused = exportsSent === 0 ? result.results[0]?.error : undefined;
+          if (refused) {
+            // No export stands for the batch, so it is recorded here.
+            this.bridge.getActivity().start("save_screenshots", origin, null)(refused, {
+              errorKind: localErrorKind(refused),
+            });
+          }
           const notice = sender.notice;
           this.sendJSON(res, 200, {
             data: result,

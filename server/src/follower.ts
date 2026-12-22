@@ -5,7 +5,6 @@ import {
   cleanMatchedBy,
   GUARDED_RPC_PATH,
   isReservedRelayKey,
-  NO_STORED_JOB_CODE,
   PINNED_RPC_PATH,
   RPC_JOBS_PATH,
   pinMismatch,
@@ -182,10 +181,16 @@ export class Follower {
       throw tagged(noAnswerMessage(requestType, err), "not-connected");
     })) as RPCResponse;
 
-    // A storedOnly call with no stored job: an answer the caller acts on (it runs the call
-    // live), not a failure, so it comes back as the bridge gives it locally.
-    if (options.storedOnly && rpcResp.error && rpcResp.code === NO_STORED_JOB_CODE) {
-      return { type: requestType, requestId: "", error: rpcResp.error, code: NO_STORED_JOB_CODE };
+    // A storedOnly call is a lookup: "no stored job", a job that failed and a requestKey used
+    // for another call are all its answer, so they come back as the bridge gives them locally.
+    // Only a lookup that got no answer throws.
+    if (options.storedOnly && rpcResp.error) {
+      return {
+        type: requestType,
+        requestId: "",
+        error: rpcResp.error,
+        ...(typeof rpcResp.code === "string" ? { code: rpcResp.code } : {}),
+      };
     }
 
     if (rpcResp.error) {

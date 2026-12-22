@@ -151,7 +151,7 @@ import {
   versionSummary,
   type RelayTarget,
 } from "./versions.js";
-import { recordingServer, recordOutcome, trackedNode } from "./call-record.js";
+import { localErrorKind, recordingServer, recordOutcome, trackedNode } from "./call-record.js";
 import type { ErrorKind } from "./history.js";
 
 export const RUN_SCRIPT_DESCRIPTION = `Execute JavaScript in the connected file within this plugin's restricted Plugin API scope: dynamic-page document access (synchronous lookups throw), no network (fetch and figma.createImageAsync are blocked), team libraries only on an Organization or Enterprise plan, no rollback, and a cooperative cancel. Prefer a dedicated tool when one exists.
@@ -1828,6 +1828,9 @@ export function registerTools(
           fileKey !== undefined
         );
         const result = await executeSaveScreenshots(sender, items, format, scale, clip);
+        // Every item refused before its export: the call failed with no send to stand for it.
+        const refused = result.succeeded === 0 ? result.results[0]?.error : undefined;
+        if (refused) recordOutcome(refused, { errorKind: localErrorKind(refused) });
         return {
           content: appendNotice([textBlock(JSON.stringify(result))], sender.notice),
         };
