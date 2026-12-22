@@ -30,6 +30,16 @@ describe("shownImageUrl", () => {
     expect(shownImageUrl(img({ currentSrc, src: "" }), wide)).toBe(currentSrc);
   });
 
+  test("a placeholder src gives way to the srcset image the browser shows", () => {
+    const currentSrc = "https://example.com/hero.jpg";
+    for (const src of ["https://example.com/placeholder.svg", "data:image/gif;base64,R0lGOD"]) {
+      expect(shownImageUrl(img({ currentSrc, src }), wide)).toBe(currentSrc);
+      // Nothing better to offer: the relay's note names the file.
+      expect(shownImageUrl(img({ src }), wide)).toBe(src);
+      expect(shownImageUrl(img({ src, currentSrc: src }), wide)).toBe(src);
+    }
+  });
+
   test("an AVIF or SVG source gives way to the page's next usable source for this width", () => {
     for (const type of ["image/avif", "image/svg+xml"]) {
       const shown = img({ currentSrc: "https://cdn.example.com/1" }, [
