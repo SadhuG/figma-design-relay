@@ -59,7 +59,7 @@ export function timeoutMessage(requestType: string, requestId: string): string {
     "Request timed out (3 minutes). It may have waited in the plugin's queue behind a running " +
     "job (get_job lists them), or Figma may still be running it, and its edits may continue " +
     "to appear. Do not re-run the same call blindly: ";
-  // A quick edit has no job to ask about, and a plain read can answer before it ends.
+  // A quick edit has no job to ask about.
   if (!isReadRequest(requestType) && !JOB_TRACKED_TOOLS.has(requestType)) {
     return `${waited}${CHECK_QUICK_EDIT}`;
   }
@@ -67,11 +67,12 @@ export function timeoutMessage(requestType: string, requestId: string): string {
 }
 
 /**
- * How to find out what a quick edit did once its answer is lost. Each run of the plugin has its
- * own queue, so a script waits behind the edit only in the run that has it.
+ * What to do about a quick edit whose answer is lost. The edit is ended first: a read can run
+ * before it finishes, and an older plugin has no queue to wait in. A copy of the file can take
+ * the key meanwhile, and there the edit would only look missing.
  */
 const CHECK_QUICK_EDIT =
-  "a read can miss it while it runs, so check with a run_script that only reads: in the same window it waits behind the edit (get_node does not). If the plugin was relaunched there, the edit has ended. If another window or a copy of the file may be answering instead, close the plugin in the original window first. Then retry only if the edit is missing.";
+  "make sure it has ended (closing or relaunching the plugin in the window it went to ends it), and that the file open now is that document, not a copy of it (ask the user if unsure). Then look for the edit there, and retry only if it is missing.";
 
 interface PendingRequest {
   resolve: (resp: BridgeResponse) => void;
@@ -399,7 +400,7 @@ const MAY_STILL_RUN =
   "Figma may still be running it: make sure it has ended (closing or relaunching the plugin in its window ends it, and any other job there), then inspect the file before re-running.";
 
 /** Said of a quick edit whose connection dropped before its answer. */
-const EDIT_MAY_FINISH = `The edit may already be under way in Figma and may still finish. Before retrying: ${CHECK_QUICK_EDIT}`;
+const EDIT_MAY_FINISH = `The edit may already be under way in Figma and may still finish. Before retrying, ${CHECK_QUICK_EDIT}`;
 
 /** What replaces MAY_STILL_RUN once the plugin has answered after all. */
 const HAS_ENDED = "The script has since ended: inspect the file before re-running.";
@@ -541,7 +542,16 @@ function queuedLine(job: JobRecord | undefined): string {
 /** The answer text of a job still in Figma: queued (naming what it waits behind) or running. */
 /** The same for a caller whose relay is from before jobs: it has no get_job to call. */
 const noJobToolsMessage = (jobId: string): string =>
-  `Figma has not finished this call after 170 seconds; it goes on as job ${jobId}. Do not re-run it: that could repeat its edits. This AI tool's relay session is older than the one it goes through and has no tool to follow a job. Restart this AI tool so both run the same relay version, then call get_job with that jobId; or wait for the edits to finish and inspect the file.`;
+  `Figma has not finished this call after 170 seconds; it goes on as job ${jobId}, which get_job follows. Do not re-run it: that could repeat its edits.`;
+
+/**
+ * An error for a caller whose relay is from before jobs. One that points to a job tool also says
+ * the caller has none, and how to get it.
+ */
+export const withoutJobTools = (error: string): string =>
+  /\b(?:get|cancel)_job\b/.test(error)
+    ? `${error}\n\nThis AI tool's relay session is older than the one it goes through, so it has no get_job: restart this AI tool so both run the same relay version, then call it. Or make sure the work in Figma has ended, and inspect the file.`
+    : error;
 
 function stillInFigma(jobId: string, job: JobRecord | undefined): string {
   const where =
@@ -1892,7 +1902,7 @@ export class Bridge {
     if (tool === "list_files") {
       return { type: tool, requestId, data: this.listConnectedFiles() };
     }
-    if (tool === "cancel_job") return this.cancelJob(params?.jobId);
+    if (tool === "cancel_job") return this.cancelJob(params?.jobId, fileKey);
     let jobId = typeof params?.jobId === "string" && params.jobId ? params.jobId : undefined;
     const requestKey =
       typeof params?.requestKey === "string" && params.requestKey ? params.requestKey : undefined;
@@ -2028,7 +2038,7 @@ export class Bridge {
    * between batches and then calls figma, and its answer then settles the job (see sendWithParams' resolve). A finished job
    * answers with its state unchanged; the plugin is only asked about a job still running here.
    */
-  private async cancelJob(rawJobId: unknown): Promise<BridgeResponse> {
+  private async cancelJob(rawJobId: unknown, fileKey?: string): Promise<BridgeResponse> {
     const type = "cancel_job";
     const requestId = "";
     if (typeof rawJobId !== "string" || rawJobId === "") {
@@ -2048,6 +2058,16 @@ export class Bridge {
       job ? (job.state === "stalled" ? "running" : job.state) : "lost";
     const record = this.jobs.get(jobId);
     if (!record) return answer("lost", LOST_REASON);
+    // The jobId is enough, but a file named beside it must be the job's: one of the two is
+    // wrong otherwise, and guessing could stop another file's work.
+    const asked = fileKey?.trim();
+    if (asked && !jobKeys(record).includes(asked) && asked !== record.fileName) {
+      return {
+        type,
+        requestId,
+        error: `Job ${jobId} runs in ${JSON.stringify(record.fileName)} (fileKey ${JSON.stringify(routeKey(record))}), not in the file given (${JSON.stringify(asked)}), so no cancel was sent. Check the jobId with get_job; to cancel this job, pass its fileKey or none.`,
+      };
+    }
     if (FINISHED_STATES.has(record.state)) {
       return answer(record.state, await this.cancelFinished(record));
     }
@@ -2672,7 +2692,7 @@ ${notice}`);
     const retaken =
       holder !== undefined && job.session !== undefined && holder.session !== job.session;
     if (retaken) {
-      return `${ranIn}. That key is now held by another run of the plugin: the plugin was relaunched, or a copy of the file was opened. Check that its node ids are in the open file (get_node) before using them.`;
+      return `${ranIn}. That key is now held by another run of the plugin: the plugin was relaunched, or a copy of the file was opened. A copy holds the same node ids, so finding them there proves nothing: ask the user whether the open file is the one the job ran in before using them.`;
     }
     if (askedKey !== undefined && askedKey !== key) {
       return `${ranIn}, not in the file that has fileKey "${askedKey}" now. Its node ids belong to the first: pass fileKey "${key}" to work on them.`;

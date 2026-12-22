@@ -346,11 +346,10 @@ A call that can outlive one MCP call (`run_script`, `import_html_layers`, `gener
   its window), then inspect the file (`get_node`, `get_screenshot`). A
   "Plugin disconnected" error ends with the job id: call `get_job`. For a quick edit
   (`create_frame`, say) there is no job: one still waiting in line is dropped, but one already under
-  way may still finish. Before retrying, check with a `run_script` that only reads: in the
-  same window it waits in line behind the edit, while `get_node` can answer before the edit ends and
-  miss it. Relaunching the plugin there ends the edit. If another window or a copy of the file may be
-  answering instead, close the plugin in the original window first. The same goes for a quick edit
-  that timed out after 3 minutes.
+  way may still finish. Before retrying, make sure it has ended: closing or relaunching the
+  plugin in the window it went to ends it. Then make sure the open file is that document, not a copy
+  of it (ask the user if unsure), look for the edit there, and retry only if it is missing. The same
+  goes for a quick edit that timed out after 3 minutes.
 - **Old results are dropped, not their jobs.** The relay keeps the last 100 finished results per
   file, plus up to 20 that no caller has read yet. An older job keeps its record, with
   `resultDropped: true` and no result, so `get_job` and a retry with its `requestKey` still find

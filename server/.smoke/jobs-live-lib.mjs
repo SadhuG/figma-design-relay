@@ -318,12 +318,13 @@ export function dropVerdict(key, events, finishedAt) {
       const provenAt = listed ? event.connectedAt : event.at;
       if (isDrop && finishedAt !== undefined && provenAt < finishedAt) sawDrop = true;
       if (listed) {
-        if (sawDrop) {
-          if (event.connectedAt !== connectedAt) reconnectedAt = event.connectedAt;
-          // Also when a `lost` read during the outage arrived after the reconnect was seen: the
-          // same connection time says it has not dropped again since.
-          const known = event.connectedAt !== undefined && event.connectedAt === reconnectedAt;
-          backAt = Math.min(backAt ?? Infinity, known ? event.connectedAt : event.at);
+        if (sawDrop && event.connectedAt === undefined) backAt ??= event.at;
+        else if (sawDrop) {
+          // The last connection the relay made before the finish is the one progress must
+          // follow, also when a `lost` read during the outage arrived after it was seen.
+          const inTime = finishedAt === undefined || event.connectedAt < finishedAt;
+          if (event.connectedAt !== connectedAt && inTime) reconnectedAt = event.connectedAt;
+          backAt = reconnectedAt ?? backAt ?? event.at;
         }
         connectedAt = event.connectedAt ?? connectedAt;
       }

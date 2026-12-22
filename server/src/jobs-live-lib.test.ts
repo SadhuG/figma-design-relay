@@ -573,6 +573,23 @@ describe("dropVerdict", () => {
       1500
     );
     expect(twice.ok).toBe(false);
+    // The same with neither drop sampled as `lost`: the last reconnect still decides.
+    const unseen = (progressAt: number) =>
+      dropVerdict(
+        "k1",
+        [
+          state(50, "running", 40),
+          poll(100, ["k1"], 1),
+          poll(750, ["k1"], 700),
+          poll(1000, ["k1"], 900),
+          state(2000, "done", progressAt),
+          poll(2100, ["k1"], 1600),
+        ],
+        1500
+      );
+    expect(unseen(760).ok).toBe(false);
+    // A reconnect after the finish (1600) says nothing about the job.
+    expect(unseen(950).ok).toBe(true);
   });
 
   test("a job still going at the cutoff is a timeout, not an end", () => {

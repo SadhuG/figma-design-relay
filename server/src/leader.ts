@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { FollowerRegistry, INSTANCE_HEADER, readInstance } from "./activity.js";
 import type { CallOrigin } from "./activity.js";
 import { cleanAgentName } from "./agent.js";
-import { Bridge, LOCAL_TOOLS } from "./bridge.js";
+import { Bridge, LOCAL_TOOLS, withoutJobTools } from "./bridge.js";
 import {
   DASHBOARD_DIR,
   DASHBOARD_FILES,
@@ -193,8 +193,11 @@ export class Leader {
       body += chunk.toString();
     });
     req.on("end", async () => {
+      // A follower from before jobs is told what an error's mention of get_job means for it.
+      let forCaller = (error: string): string => error;
       try {
         const rpcReq: RPCRequest = JSON.parse(body);
+        if (rpcReq.jobs !== true && !LOCAL_TOOLS.has(rpcReq.tool)) forCaller = withoutJobTools;
 
         // A listing targets no plugin session, so the pinned route has nothing to hold it to.
         if (pinned && rpcReq.tool === "list_files") {
@@ -385,7 +388,7 @@ export class Leader {
           200,
           resp.error
             ? // The plugin's code tells a follower a dispatcher refusal from a tool error.
-              { error: resp.error, ...(resp.code ? { code: resp.code } : {}), ...file }
+              { error: forCaller(resp.error), ...(resp.code ? { code: resp.code } : {}), ...file }
             : {
                 data: resp.data,
                 ...(resp.notice ? { notice: resp.notice } : {}),
@@ -394,7 +397,7 @@ export class Leader {
         );
       } catch (err) {
         this.sendJSON(res, 200, {
-          error: err instanceof Error ? err.message : String(err),
+          error: forCaller(err instanceof Error ? err.message : String(err)),
           ...fileOfError(err),
         });
       }

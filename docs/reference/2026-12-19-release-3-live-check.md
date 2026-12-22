@@ -1,10 +1,11 @@
 # Release 0.14.0 live check (shipping pass): 2026-12-19 and 2026-12-20
 
-**Status: a rerun is due.** The code changed after this pass (review round 33), so the results below
-hold for `0ba7f7f` only and must be repeated on the build that ships.
+**Status: a rerun is due.** The code changed after this pass (review rounds 33 to 35), so it must be
+repeated on the build that ships.
 
-**Overall: every check that was run passed** on that build, in a design file, a FigJam
-board and a Slides deck. What was not run is listed at the end. This completes the automated part
+**The complete run on `0ba7f7f` passed** in a design file, a FigJam board and a Slides deck: the
+tables under "Design file" and "FigJam and Slides". Earlier runs, their failures and the checks made
+on other builds are described after them. What was not run is listed at the end. This completes the automated part
 recorded in [`2026-11-14-release-3-live-check.md`](2026-11-14-release-3-live-check.md).
 
 ## Setup

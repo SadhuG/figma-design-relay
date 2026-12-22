@@ -642,14 +642,13 @@ describe("timeout message", () => {
     );
   });
 
-  // A plain read can answer before the edit ends, and a script in another window never waits.
-  test("an edit that timed out is checked behind it, in its own plugin run; a read is not", () => {
+  // Holds for every plugin, queue or not: the edit is ended first, then looked for in its file.
+  test("an edit that timed out is ended, then looked for in its own file; a read is not", () => {
     const edit = timeoutMessage("create_image", "req-1");
-    expect(edit).toContain("a read can miss it");
-    expect(edit).toContain("run_script that only reads");
-    expect(edit).toContain("same window");
-    expect(edit).toContain("close the plugin in the original window");
-    expect(timeoutMessage("get_node", "req-1")).not.toContain("run_script");
+    expect(edit).toContain("make sure it has ended");
+    expect(edit).toContain("not a copy");
+    expect(edit).toContain("retry only if it is missing");
+    expect(timeoutMessage("get_node", "req-1")).not.toContain("make sure it has ended");
   });
 
   /** A run_script sent to the leader's /rpc as a follower would, answered at the wait limit. */
@@ -684,6 +683,38 @@ describe("timeout message", () => {
     expect(answer.error).toContain(requestId);
     expect(answer.error).toContain("older");
     expect(answer.error).toContain("Do not re-run");
+  });
+
+  // The disconnect error and the plugin's queue refusal both name get_job.
+  test("a follower without job tools hears of the restart beside any mention of get_job", async () => {
+    const target = await connect("target");
+    const url = `http://127.0.0.1:${leader.address()!.port}/rpc`;
+    const call = async (tool: string, params: unknown, extra: Record<string, unknown> = {}) => {
+      const res = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ tool, params, fileKey: "target", ...extra }),
+      });
+      return ((await res.json()) as { error: string }).error;
+    };
+    const refuse = (error: string) =>
+      target.once("message", (raw) => {
+        const { type, requestId } = JSON.parse(raw.toString());
+        target.send(JSON.stringify({ type, requestId, error }));
+      });
+    const refusal = "Not run: it waited. Retry once that job finishes (get_job).";
+    refuse(refusal);
+    const old = await call("create_frame", { name: "a" });
+    expect(old).toContain(refusal);
+    expect(old).toContain("restart this AI tool");
+    refuse(refusal);
+    expect(await call("create_frame", { name: "a" }, { jobs: true })).toBe(refusal);
+    refuse("boom");
+    expect(await call("create_frame", { name: "a" })).toBe("boom");
+    target.once("message", () => target.close());
+    const dropped = await call("run_script", { code: "1" });
+    expect(dropped).toContain("call get_job");
+    expect(dropped).toContain("restart this AI tool");
   });
 
   test("a follower with job tools gets `running`", async () => {
@@ -975,25 +1006,29 @@ describe("forgiving file lookup", () => {
     expect((err as Error).message).toContain("Solo File");
   });
 
-  test("a follower turns an older leader's unknown get_job into a restart instruction", async () => {
+  // An older leader's /rpc would pass cancel_job to a newer plugin, which acts on it.
+  test("the job tools never reach an older leader's plugin", async () => {
+    const reached: string[] = [];
     const old = Bun.serve({
       port: 0,
       hostname: "127.0.0.1",
-      fetch: () =>
-        Response.json({
-          error: `Unknown request type: get_job ${"This file's relay plugin is older than the relay server. Relaunch it in Figma."}`,
-        }),
+      fetch: (req) => {
+        const { pathname } = new URL(req.url);
+        if (pathname !== "/rpc") return new Response("Not found", { status: 404 });
+        reached.push(pathname);
+        return Response.json({ data: { outcome: "cancelled" } });
+      },
     });
     try {
       const follower = new Follower(`http://127.0.0.1:${old.port}`);
-      const err = (await follower
-        .sendWithParams("get_job", undefined, { jobId: "x" })
-        .catch((e: Error) => e)) as Error;
-      expect(err.message).toContain("leader relay session is older");
-      expect(err.message).toContain("doesn't know get_job");
-      expect(err.message).not.toContain("plugin is older");
-      const other = (await follower.send("get_node", ["1:1"]).catch((e: Error) => e)) as Error;
-      expect(other.message).toContain("Unknown request type");
+      for (const tool of ["get_job", "cancel_job"]) {
+        const err = (await follower
+          .sendWithParams(tool, undefined, { jobId: "x" })
+          .catch((e: Error) => e)) as Error;
+        expect(err.message).toContain("leader relay session is older");
+        expect(err.message).toContain(`doesn't know ${tool}`);
+      }
+      expect(reached).toEqual([]);
     } finally {
       old.stop(true);
     }
@@ -3836,6 +3871,21 @@ describe("get_job", () => {
       });
     });
 
+    test("a fileKey that names another file stops the cancel; the job's own does not", async () => {
+      await withManualTimers(async (fire) => {
+        const { frames } = await plugin((jobId) => ({ jobId, outcome: "cancelled" }));
+        const { id } = await startScript(frames, fire);
+        const bridge = leader.getBridge();
+        const wrong = await bridge.handleLocal("cancel_job", { jobId: id }, "design-b");
+        expect(wrong.error).toContain('fileKey "target"');
+        expect(wrong.error).toContain("no cancel was sent");
+        expect(frames.some((f) => f.type === "cancel_job")).toBe(false);
+        expect(bridge.jobs.get(id)!.cancelRequested).toBeUndefined();
+        const right = await bridge.handleLocal("cancel_job", { jobId: id }, " target ");
+        expect(right.data).toMatchObject({ state: "running", cancelRequested: true });
+      });
+    });
+
     test("confirmed, then the script's Cancelled by request answer: the job is cancelled", async () => {
       await withManualTimers(async (fire) => {
         const { target, frames } = await plugin((jobId) => ({ jobId, outcome: "cancelled" }));
@@ -6667,12 +6717,9 @@ describe("lost and re-attached jobs", () => {
     target.close();
     expect(await edit).toContain("may still finish");
     expect(await edit).toContain("Before retrying");
-    // A plain read can run before an edit already under way ends; a script waits its turn.
-    expect(await edit).toContain("a read can miss it");
-    expect(await edit).toContain("run_script that only reads");
-    // Another window's plugin has a queue of its own, which never waits for this edit.
-    expect(await edit).toContain("same window");
-    expect(await edit).toContain("close the plugin in the original window");
+    // A read can run before an edit under way ends, and a copy can answer under the same key.
+    expect(await edit).toContain("make sure it has ended");
+    expect(await edit).toContain("not a copy");
     expect(await read).toMatch(/^Plugin disconnected: [^.]*$/);
   });
 

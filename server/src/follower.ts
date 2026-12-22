@@ -1,4 +1,3 @@
-import { LOCAL_TOOLS } from "./bridge.js";
 import { INSTANCE_HEADER, INSTANCE_ID } from "./activity.js";
 import { withOlderPluginAdvice } from "./older-plugin.js";
 import {
@@ -81,8 +80,10 @@ export class Follower {
     // A keyed call travels on the jobs route, which a leader without jobs refuses (404) before
     // dispatching: checked by the request itself, so a leader change in between can't slip by.
     // A leader with jobs also enforces a pin there, so a keyed call that is pinned goes there too.
+    // So do the job tools: an older leader would pass cancel_job on to a plugin that obeys it.
     const jobOnly = JOB_ONLY_PARAMS.find((name) => params?.[name] !== undefined);
-    const route = jobOnly ? RPC_JOBS_PATH : pinned ? PINNED_RPC_PATH : "/rpc";
+    const jobTool = requestType === "get_job" || requestType === "cancel_job";
+    const route = jobOnly || jobTool ? RPC_JOBS_PATH : pinned ? PINNED_RPC_PATH : "/rpc";
     const response = await fetch(`${this.leaderUrl}${route}`, {
       method: "POST",
       headers: { "Content-Type": "application/json", [INSTANCE_HEADER]: INSTANCE_ID },
@@ -103,11 +104,11 @@ export class Follower {
       );
     }
 
-    // A leader from before the job tools forwards them to the plugin, which does not know them.
-    const olderLeader = (message: string): string =>
-      LOCAL_TOOLS.has(requestType) && message.includes("Unknown request type")
-        ? `The leader relay session is older than this one and doesn't know ${requestType}. Restart the other session (or this MCP client) so both run the same relay version.`
-        : message;
+    if (jobTool && response.status === 404) {
+      throw new Error(
+        `The leader relay session is older than this one and doesn't know ${requestType}; nothing was sent to Figma. Restart the other session (or this MCP client) so both run the same relay version.`
+      );
+    }
 
     if (pinned && response.status === 404) {
       throw new Error(
@@ -119,7 +120,7 @@ export class Follower {
       // The leader answers validation failures with a 400 whose body names the
       // offending field — surface it instead of a bare status code (#35).
       const body = (await response.json().catch(() => null)) as RPCResponse | null;
-      throw new Error(olderLeader(body?.error ?? `Leader returned status ${response.status}`));
+      throw new Error(body?.error ?? `Leader returned status ${response.status}`);
     }
 
     const rpcResp = (await response.json()) as RPCResponse;
@@ -133,16 +134,11 @@ export class Follower {
     if (rpcResp.error) {
       // An older leader adds no relaunch advice and passes no code: the follower adds it here,
       // by the same rules as the bridge (once, whichever side adds it).
-      // A job tool an older leader passed to the plugin is the leader's gap, not the plugin's.
-      const leaderGap = olderLeader(rpcResp.error);
-      const error =
-        leaderGap !== rpcResp.error
-          ? leaderGap
-          : withOlderPluginAdvice(
-              rpcResp.error,
-              typeof rpcResp.code === "string" ? rpcResp.code : undefined,
-              requestType
-            );
+      const error = withOlderPluginAdvice(
+        rpcResp.error,
+        typeof rpcResp.code === "string" ? rpcResp.code : undefined,
+        requestType
+      );
       // Names the file the request reached, when the leader said, as the bridge does locally.
       throw withFile(new Error(error), {
         ...rpcResp,
