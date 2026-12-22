@@ -675,6 +675,54 @@ test("a script whose opening snapshot outlasts the deadline never runs its body"
   }
 });
 
+test("an older call ending under a reused id leaves the newer call's equal deadline in place", async () => {
+  const g = globalThis as { __twinRan?: boolean };
+  const { currentPage, getNodeByIdAsync } = api;
+  try {
+    await withLateClock(async (advance) => {
+      const panelReceivedAt = Date.now() - 165_000;
+      let releaseOlder!: () => void;
+      const held = new Promise<void>((resolve) => (releaseOlder = resolve));
+      api.getNodeByIdAsync = async (id: string) => {
+        await held;
+        return getNodeByIdAsync(id);
+      };
+      messages.length = 0;
+      const older = api.ui.onmessage({
+        type: "server-request",
+        payload: { type: "get_node", requestId: "twin", nodeIds: ["2:0"], panelReceivedAt },
+      });
+      api.currentPage = {
+        id: "1:0",
+        selection: [],
+        children: [],
+        // The older call ends while the newer one prepares, which then outlasts its deadline.
+        async loadAsync() {
+          releaseOlder();
+          await older;
+          advance(12_000);
+        },
+      };
+      await api.ui.onmessage({
+        type: "server-request",
+        payload: {
+          type: "run_script",
+          requestId: "twin",
+          params: { code: "globalThis.__twinRan = true; return 1;" },
+          panelReceivedAt,
+        },
+      });
+    });
+    const response = messages.find((m) => m.requestId === "twin" && m.type === "run_script");
+    expect(response.code).toBe("not-started");
+    expect(g.__twinRan).toBeUndefined();
+  } finally {
+    delete g.__twinRan;
+    api.currentPage = currentPage;
+    api.getNodeByIdAsync = getNodeByIdAsync;
+  }
+});
+
 test("a script whose fonts load past the deadline never runs its body", async () => {
   const g = globalThis as { __slowFontRan?: boolean };
   const { currentPage } = api;

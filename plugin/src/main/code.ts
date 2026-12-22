@@ -669,14 +669,15 @@ let activeTracker: ChangeTracker | undefined;
 
 /**
  * Each call's start deadline (see startDeadline): the queue checks it before starting the call,
- * and the call checks it again once prepared, right before its own work begins.
+ * and the call checks it again once prepared, right before its own work begins. Boxed, so a call
+ * can tell its own entry from a newer call's under the same id, even with an equal time.
  */
-const startDeadlines = new Map<string, number>();
+const startDeadlines = new Map<string, { at: number }>();
 
 /** True once the call may no longer start its work: the relay has (nearly) stopped waiting. */
 const pastStart = (requestId: string): boolean => {
-  const at = startDeadlines.get(requestId);
-  return at !== undefined && Date.now() >= at;
+  const deadline = startDeadlines.get(requestId);
+  return deadline !== undefined && Date.now() >= deadline.at;
 };
 
 /** A call's answer when its preparation outlasted its deadline. */
@@ -3160,7 +3161,7 @@ figma.ui.onmessage = async (message) => {
         ? request.startBy
         : deadlineAt;
     // Checked again after the queue, once the call is prepared (snapshot, fonts).
-    const startBefore = startDeadline(callDeadline);
+    const startBefore = { at: startDeadline(callDeadline) };
     startDeadlines.set(request.requestId, startBefore);
     const relayJob = token !== undefined && relayKeepsJob(request);
     let response: PluginResponse;
