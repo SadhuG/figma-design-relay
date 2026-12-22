@@ -1,14 +1,16 @@
 # Release 0.15.0 live check: 2026-12-22 to 2026-12-23
 
-**Status: passed on the candidate, `b8e6015`**, in a design file, a FigJam board and a Slides deck.
-The rows marked † ran a few hours earlier on `8aad272`. The commits between the two change only the
-HTML import's page script, one word in the plan-limit hint, tool wording and docs, and each of
-those was run again on the candidate. "Not run" lists what was left out and why.
+**Status: passed**, in a design file, a FigJam board and a Slides deck. The full run was on `b8e6015`.
+Review then changed the page script of the HTML import, and nothing else that runs, up to the
+final build, `da6a41f`; the import and a few cases still open were run on that. The rows marked †
+ran a few hours earlier on `8aad272`. The commits from there to `b8e6015` change only the page
+script, one word in the plan-limit hint, tool wording and docs, and each of those was run again on
+`b8e6015`. "Not run" lists what was left out and why.
 
 ## Setup
 
-- **Candidate:** branch `feat/relay-polish` at `b8e6015`. Plugin build: `code.js` SHA-256
-  `30473c8525f76e06…`.
+- **Candidate:** branch `feat/relay-polish` at `b8e6015`, then `da6a41f`. Both give the same
+  plugin build: `code.js` SHA-256 `30473c8525f76e06…`.
 - **Relay:** the candidate's own leader on 127.0.0.1:1999 (`server/.smoke/hold-leader.mjs`,
   `FIGMA_DESIGN_RELAY_WAIT_MS=20000`), restarted after the build. The Dev plugin (**Dev: polish,
   port 1999**) was relaunched in each file.
@@ -87,6 +89,23 @@ The six scenarios for other editors passed in FigJam and in Slides †.
 | A job silent for two minutes       | PASS   | Reads `stalled` after 120 s, with the message that this is not a failure                                                                                                                        |
 | Plugin relaunched during a job     | PASS   | The status page shows it running, then lost                                                                                                                                                     |
 | Same requestKey, plugin now closed | PASS   | A script using a helper and an HTML import each get their stored answer; a failed script gets its own error and list of changes; a reused key is a conflict; a new key is refused, nothing sent |
+
+## The final build, `da6a41f`
+
+In DS, through a follower, on 2026-12-23 at 01:33 IST. The pages were exported in Chrome with this
+build's page script.
+
+| Case                                     | Result | What was seen                                                                                                                                                                                                                                             |
+| ---------------------------------------- | ------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The review's findings on one page        | PASS   | A selected wrapper with no box brings both its rows; an icon clipped by a zero-width box stays out; a positioned badge the browser shows stays in; `<picture>` brings the version the browser shows, and WebP where that is AVIF. All three images placed |
+| `github.com/about` and the fidelity page | PASS   | 669 and 38 layers, all placed                                                                                                                                                                                                                             |
+| Layers from another exporter             | PASS   | Import, with a note that the relay's own page script reports more                                                                                                                                                                                         |
+| Design context in parts, with icons      | PASS   | The icon is exported with the part that holds it; `depth` is kept; a selection of two large frames answers in parts                                                                                                                                       |
+| Plan limit in a long script              | PASS   | The script answers `running`, and `get_job` then gives the refusal with the hint                                                                                                                                                                          |
+| Error inside a helper's function         | —      | Figma gives the message but no line number                                                                                                                                                                                                                |
+
+GitHub's page changes between visits: 666 or 669 layers with the same script. Old and new script,
+run on one visit, gave the same layers.
 
 ## Older versions beside this one †
 
