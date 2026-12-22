@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
+import { createServer, type AddressInfo } from "node:net";
 import { Follower } from "./follower.js";
 import type { RPCRequest } from "./types.js";
 
@@ -122,4 +123,28 @@ test("advice the leader already added is not repeated", async () => {
   }));
   const message = await errorOf(follower.send("list_fonts", [], "k"));
   expect(message.split(ADVICE)).toHaveLength(2);
+});
+
+// The AI tool that runs the leader can close at any moment; "fetch failed" alone invites a retry
+// that draws everything twice.
+test("a call whose leader closes before answering says what may still be running", async () => {
+  const dropping = createServer((socket) => socket.once("data", () => socket.destroy()));
+  await new Promise<void>((resolve) => dropping.listen(0, "127.0.0.1", resolve));
+  const { port } = dropping.address() as AddressInfo;
+  const follower = new Follower(`http://127.0.0.1:${port}`);
+  try {
+    const script = await errorOf(follower.sendWithParams("run_script", [], { code: "1" }, "k"));
+    expect(script).toContain("ended before it answered this run_script call");
+    expect(script).toContain("Figma may still be running it");
+    expect(await errorOf(follower.send("create_frame", [], "k"))).toContain("may still finish");
+    expect(await errorOf(follower.send("get_node", ["1:1"], "k"))).toContain("send it again");
+    expect(await errorOf(follower.sendWithParams("cancel_job", [], { jobId: "j" }))).toContain(
+      "Whether the cancel arrived is not known"
+    );
+  } finally {
+    await new Promise((resolve) => dropping.close(resolve));
+  }
+  const refused = await errorOf(follower.sendWithParams("run_script", [], { code: "1" }, "k"));
+  expect(refused).toContain("Nothing was sent to Figma");
+  expect(refused).not.toContain("may still be running");
 });

@@ -1,4 +1,5 @@
 import { INSTANCE_HEADER, INSTANCE_ID } from "./activity.js";
+import { afterRelayClosed } from "./bridge.js";
 import { withOlderPluginAdvice } from "./older-plugin.js";
 import {
   cleanMatchedBy,
@@ -29,6 +30,20 @@ export const FOLLOWER_RPC_TIMEOUT_MS = 210_000;
  * word, so a keyed retry through it would run the call again.
  */
 const JOB_ONLY_PARAMS = ["requestKey"] as const;
+
+/**
+ * The error for a call whose leader gave no answer. fetch's own words ("fetch failed") say
+ * nothing of what an edit under way still does, and invite a blind retry.
+ */
+function noAnswerMessage(requestType: string, err: unknown): string {
+  const { code, cause } = (err ?? {}) as { code?: unknown; cause?: { code?: unknown } };
+  // Node says ECONNREFUSED on the cause, Bun ConnectionRefused on the error itself.
+  if (cause?.code === "ECONNREFUSED" || code === "ConnectionRefused") {
+    return "The relay leader session is not answering (the AI tool that ran it probably just closed). Nothing was sent to Figma. Another session takes over within seconds: send the call again.";
+  }
+  const why = err instanceof Error ? err.message : String(err);
+  return `The connection to the relay leader session ended before it answered this ${requestType} call (${why}). ${afterRelayClosed(requestType)}`;
+}
 
 /**
  * Follower proxies MCP tool calls to the leader via HTTP /rpc.
@@ -89,6 +104,8 @@ export class Follower {
       headers: { "Content-Type": "application/json", [INSTANCE_HEADER]: INSTANCE_ID },
       body: JSON.stringify(rpcReq),
       signal: AbortSignal.timeout(FOLLOWER_RPC_TIMEOUT_MS),
+    }).catch((err: unknown) => {
+      throw new Error(noAnswerMessage(requestType, err));
     });
     if (jobOnly !== undefined && response.status === 404) {
       const restart =

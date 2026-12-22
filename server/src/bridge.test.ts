@@ -3041,7 +3041,7 @@ describe("jobs for tracked tools", () => {
       }
       const job = leader.getBridge().jobs.get(id)!;
       expect(job.state).toBe("lost");
-      expect(job.reason).toBe("Bridge closed");
+      expect(job.reason).toContain("Bridge closed");
       expect(pendingOf().size).toBe(0);
       expect(cleared).toContain(1000 + WAIT_LIMIT_MS);
       expect(cleared).toContain(1000 + HARD_CEILING_MS);
@@ -3967,6 +3967,48 @@ describe("get_job", () => {
           data: { ok: true },
           note: "A cancel was requested, but the script ended on its own: it may have finished first, or stopped early on relay.cancelled(), so check whether its work is complete.",
         });
+      });
+    });
+
+    // The script may have stopped early on relay.cancelled(): a retry must not read as complete.
+    test("a keyed retry of a job that returned after a cancel carries its note", async () => {
+      await withManualTimers(async () => {
+        const { target, frames } = await plugin((jobId) => ({ jobId, outcome: "cancelled" }));
+        const bridge = leader.getBridge();
+        const params = { code: "1", requestKey: "k" };
+        const call = bridge.sendWithParams("run_script", undefined, params, "target");
+        await new Promise((r) => setTimeout(r, 30));
+        const id = frames.find((f) => f.type === "run_script")!.requestId;
+        await bridge.handleLocal("cancel_job", { jobId: id });
+        target.send(JSON.stringify({ type: "run_script", requestId: id, data: { ok: true } }));
+        const { notice } = await call;
+        const retry = await bridge.sendWithParams("run_script", undefined, params, "target");
+        expect(retry.data).toEqual({ ok: true, duplicate: true });
+        expect(notice).toContain("check whether its work is complete");
+        expect(retry.notice).toBe(notice!);
+        // Beside where the stored answer came from, when that is not the open file's own run.
+        (bridge as any).connections.get("target").session = "another-run";
+        const elsewhere = await bridge.sendWithParams("run_script", undefined, params, "target");
+        expect(elsewhere.notice).toContain(notice!);
+        expect(elsewhere.notice).toContain("now held by another run of the plugin");
+      });
+    });
+
+    test("cancel_job on a plugin from before jobs says to relaunch it", async () => {
+      await withManualTimers(async () => {
+        const target = await connect("target");
+        const bridge = leader.getBridge();
+        const ids: string[] = [];
+        target.on("message", (raw) => {
+          const { type, requestId } = JSON.parse(raw.toString());
+          ids.push(requestId);
+          const error = `Unknown request type: ${type}`;
+          if (type === "cancel_job") target.send(JSON.stringify({ type, requestId, error }));
+        });
+        bridge.sendWithParams("run_script", undefined, { code: "1" }, "target").catch(() => {});
+        await new Promise((r) => setTimeout(r, 30));
+        const answer = bridge.handleLocal("cancel_job", { jobId: ids[0] });
+        expect((await answer).error).toContain("Relaunch it in Figma");
       });
     });
 

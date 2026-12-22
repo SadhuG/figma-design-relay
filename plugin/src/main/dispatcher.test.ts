@@ -540,6 +540,28 @@ test("a script from an older relay (no startBy) gets the panel-based legacy dead
   }
 });
 
+// A 0.13 relay stops waiting 180 s after the panel got the call; the import must be over by then.
+test("an import that waited behind an older relay's calls gets only the time that is left", async () => {
+  const { currentPage } = api;
+  api.currentPage = { id: "1:0", selection: [], async loadAsync() {}, children: [] };
+  try {
+    messages.length = 0;
+    await api.ui.onmessage({
+      type: "server-request",
+      payload: {
+        type: "import_html_layers",
+        requestId: "legacy-import",
+        params: { layers: { type: "FRAME", width: 10, height: 10 } },
+        panelReceivedAt: Date.now() - 155_000,
+      },
+    });
+    const response = messages.find((m) => m.requestId === "legacy-import" && m.error);
+    expect(response.error).toContain("import_html_layers never started: its 150 s deadline passed");
+  } finally {
+    api.currentPage = currentPage;
+  }
+});
+
 // A 0.13 relay keeps no jobs, so an edit stuck behind its script must not be sent to get_job.
 test("an edit refused behind an older relay's script names the call, not a job", async () => {
   const g = globalThis as { __openGate?: () => void };

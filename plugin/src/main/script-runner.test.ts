@@ -200,6 +200,7 @@ describe("runScript", () => {
       expect(sources.map((s) => s.slice(0, s.indexOf("=>")))).toEqual([
         "(async (__relayFigma, __relayApi) ",
         "(async (__relayFigma) ",
+        "(async (__relayApi) ",
         "(async () ",
       ]);
     });
@@ -241,6 +242,23 @@ describe("runScript", () => {
       });
       expect(seen).toEqual([]);
       delete g.__r7Seen;
+    });
+
+    test("a script declaring its own figma still has relay", async () => {
+      const { relay } = makeRelay();
+      const seen: string[] = [];
+      const outcome = await runScript(
+        "const figma = 1; relay.progress(1, 2); return typeof relay.cancelled",
+        evaluate,
+        { figma: {}, relay, onUnguarded: () => seen.push("unguarded") }
+      );
+      expect(outcome).toEqual({ ok: true, value: "function", note: UNGUARDED_NOTE });
+      expect(seen).toEqual(["unguarded"]);
+      const both = await runScript("const figma = 1, relay = 2; return figma + relay", evaluate, {
+        figma: {},
+        relay,
+      });
+      expect(both).toEqual({ ok: true, value: 3, note: UNGUARDED_NOTE });
     });
 
     // `var figma` may legally redeclare a parameter: it must still take the unguarded form, or

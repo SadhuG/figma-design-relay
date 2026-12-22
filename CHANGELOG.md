@@ -18,7 +18,7 @@ with its tag.
 
 ## [Unreleased]
 
-## [0.14.0] - 2026-11-20
+## [0.14.0] - 2026-12-22
 
 Release 3 of the [relay reliability plan](https://github.com/SadhuG/figma-design-relay/blob/main/docs/superpowers/plans/2026-11-02-relay-reliability/00-overview.md):
 script jobs.

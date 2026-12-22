@@ -331,8 +331,8 @@ A call that can outlive one MCP call (`run_script`, `import_html_layers`, `gener
   windows has two fileKeys and two queues, so edits sent to both can interleave. A call can answer `queued` with a
   `queuePosition` (1 is next) and the job it waits behind. A quick editing call stuck behind a
   job is refused about 170 s after the relay sent it with "Not run ... Nothing was changed";
-  retry once that job finishes (`get_job` follows it, unless the relay restarted since: it then
-  reads `lost`, and only Figma shows when it ends). A call that reaches Figma only after the relay stopped waiting
+  retry once that job finishes (`get_job`; if it reads `lost` or `failed` there, its script may still be
+  running, and only Figma shows when it ends). A call that reaches Figma only after the relay stopped waiting
   (Figma was busy) is refused the same way and never runs. A relay older than 0.14 doesn't say
   when it sent a call, so with one the count starts when the plugin's panel received it: a call
   delayed before reaching the panel has no such guarantee. Cancelling a queued job removes it ("Nothing was changed"). A cancelled hung script

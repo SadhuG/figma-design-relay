@@ -23,6 +23,13 @@ afterEach(() => {
 
 // Figma's connection blip often surfaces on the getSizeAsync round trip, not on createImage,
 // so the HTML import retries both, as create_image does.
+// A relay from before jobs stops waiting for a queued import too: its deadline then counts.
+test("an import's deadline is never later than the one its relay sets", () => {
+  expect(newImportTally(() => 1_000, 6_000).deadline!.at).toBe(6_000);
+  expect(newImportTally(() => 1_000, 999_000).deadline!.at).toBe(151_000);
+  expect(newImportTally(() => 1_000).deadline!.at).toBe(151_000);
+});
+
 test("a blip on the size round trip is retried too", async () => {
   let sizeCalls = 0;
   globalThis.figma = {

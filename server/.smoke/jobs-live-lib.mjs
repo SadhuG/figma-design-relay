@@ -345,9 +345,13 @@ export function dropVerdict(key, events, finishedAt) {
     if (event.state === "lost") {
       sawDrop = true;
       backAt = undefined;
-      // A connection made before this loss is the one that dropped, however late a poll shows it.
-      if (event.lostAt !== undefined) lostAt = event.lostAt;
-      if (reconnectedAt < lostAt) reconnectedAt = undefined;
+      // A connection made before this loss is the one that dropped, however late a poll shows it;
+      // one made after it is the reconnect, however late this reading came.
+      if (event.lostAt !== undefined) {
+        lostAt = event.lostAt;
+        if (reconnectedAt < lostAt) reconnectedAt = undefined;
+        backAt = reconnectedAt;
+      }
     } else if (states.at(-2) === "lost") backAt ??= event.at;
     if (event.progressAt > lastProgressAt) lastProgressAt = event.progressAt;
     ended = isFinished(event.state) && event.state !== "lost";

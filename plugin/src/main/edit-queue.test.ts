@@ -186,7 +186,7 @@ describe("EditQueue", () => {
       expect(queue.length).toBe(2);
       fake.advance(1);
       expect(await outcome).toBe(
-        "Not run: it waited behind job req-job (run_script) for 170 s and never started. Nothing was changed. Retry once that job finishes: get_job follows it, unless the relay restarted since (it then reads lost, and only Figma shows when it ends)."
+        "Not run: it waited behind job req-job (run_script) for 170 s and never started. Nothing was changed. Retry once that job finishes (get_job). If it reads lost or failed there, its script may still be running: only Figma shows when it ends."
       );
       expect(queue.length).toBe(1);
       // The call behind it moved up.
@@ -233,7 +233,7 @@ describe("EditQueue", () => {
       g.open();
       await job;
       expect(await late).toBe(
-        "Not run: it waited behind job req-job (run_script) for 175 s and never started. Nothing was changed. Retry once that job finishes: get_job follows it, unless the relay restarted since (it then reads lost, and only Figma shows when it ends)."
+        "Not run: it waited behind job req-job (run_script) for 175 s and never started. Nothing was changed. Retry once that job finishes (get_job). If it reads lost or failed there, its script may still be running: only Figma shows when it ends."
       );
       expect(ran).toBe(false);
       expect(await after).toBe("after");

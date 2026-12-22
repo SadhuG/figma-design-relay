@@ -627,6 +627,21 @@ describe("dropVerdict", () => {
       );
     expect(delayed(760).ok).toBe(false);
     expect(delayed(1100).ok).toBe(true);
+    // The reconnect at 700 is known; a `lost` answer from before it (loss at 600) lands later.
+    const lateLost = (progressAt: number) =>
+      dropVerdict(
+        "k1",
+        [
+          state(50, "running", 40),
+          poll(100, ["k1"], 1),
+          poll(750, ["k1"], 700),
+          state(800, "lost", 40, 600),
+          state(2000, "done", progressAt),
+        ],
+        1500
+      );
+    expect(lateLost(760).ok).toBe(true);
+    expect(lateLost(650).ok).toBe(false);
   });
 
   test("a job still going at the cutoff is a timeout, not an end", () => {

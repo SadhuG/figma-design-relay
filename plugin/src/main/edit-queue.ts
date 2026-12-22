@@ -30,7 +30,7 @@ export interface Blocker {
 export const notRunMessage = (blocker: Blocker, waitedMs: number): string => {
   const waited = `for ${Math.round(waitedMs / 1000)} s and never started. Nothing was changed.`;
   return blocker.relayJob
-    ? `Not run: it waited behind job ${blocker.requestId} (${blocker.type}) ${waited} Retry once that job finishes: get_job follows it, unless the relay restarted since (it then reads lost, and only Figma shows when it ends).`
+    ? `Not run: it waited behind job ${blocker.requestId} (${blocker.type}) ${waited} Retry once that job finishes (get_job). If it reads lost or failed there, its script may still be running: only Figma shows when it ends.`
     : `Not run: it waited behind another editing call (${blocker.type}) ${waited} Retry once that call finishes.`;
 };
 

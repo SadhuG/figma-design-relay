@@ -62,11 +62,14 @@ export interface RetryTally {
   sleep?: (ms: number) => Promise<void>;
 }
 
-/** The tally for one HTML import: no retries yet, the whole retry budget, and its deadline. */
-export const newImportTally = (now: () => number = Date.now): RetryTally => ({
+/**
+ * The tally for one HTML import: no retries yet, the whole retry budget, and its deadline, never
+ * later than `latest` (when a relay that would time the call out must have its answer).
+ */
+export const newImportTally = (now: () => number = Date.now, latest = Infinity): RetryTally => ({
   imageRetries: 0,
   budget: { remainingMs: HTML_IMPORT_RETRY_BUDGET_MS },
-  deadline: { at: now() + HTML_IMPORT_DEADLINE_MS, now },
+  deadline: { at: Math.min(now() + HTML_IMPORT_DEADLINE_MS, latest), now },
 });
 
 /** What the import throws for work it does not start because its deadline has passed. */
@@ -200,7 +203,7 @@ export async function placeImportWrapper<W, P extends { appendChild(child: W): v
 ): Promise<W> {
   const neverStarted = (): Error =>
     new NotStartedError(
-      `import_html_layers never started: its ${HTML_IMPORT_DEADLINE_MS / 1000} s deadline passed while the parent was looked up, so nothing was created. Retry, or import into a parent on the current page.`
+      `import_html_layers never started: its ${HTML_IMPORT_DEADLINE_MS / 1000} s deadline passed while it waited in the queue or its parent was looked up, so nothing was created. Retry, or import into a parent on the current page.`
     );
   let parent: P | undefined;
   try {

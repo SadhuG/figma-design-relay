@@ -403,6 +403,18 @@ const MAY_STILL_RUN =
 /** Said of a quick edit whose connection dropped before its answer. */
 const EDIT_MAY_FINISH = `The edit may already be under way in Figma and may still finish. Before retrying, ${CHECK_QUICK_EDIT}`;
 
+/** What a caller does when its call went out and the relay closed before the answer came. */
+export function afterRelayClosed(requestType: string): string {
+  if (isReadRequest(requestType) || LOCAL_TOOLS.has(requestType)) {
+    return requestType === "cancel_job"
+      ? "Whether the cancel arrived is not known: check in Figma whether the script stopped."
+      : "It changes nothing in the file: send it again.";
+  }
+  return JOB_TRACKED_TOOLS.has(requestType)
+    ? `A new relay session would not know this call, so sending it again, even with the same requestKey, could run it twice. ${MAY_STILL_RUN}`
+    : EDIT_MAY_FINISH;
+}
+
 /** What replaces MAY_STILL_RUN once the plugin has answered after all. */
 const HAS_ENDED =
   "The script has since ended: make sure the file open now is the one it ran in, not a copy of it (ask the user if unsure), then inspect the file before re-running.";
@@ -2740,7 +2752,8 @@ ${notice}`);
   /**
    * A stored answer as its caller gets it, logged and marked delivered. It is labelled with the
    * job's own run (file, key and session), not with the connection the call found, and says so
-   * when the two differ (see jobRunNotice). `asked` is the key the call named, or the one a
+   * when the two differ (see jobRunNotice), beside the job's own note. `asked` is the key the call
+   * named, or the one a
    * name or stale key resolved to, with that connection's session and routing notice.
    */
   private storedReply(
@@ -2751,7 +2764,12 @@ ${notice}`);
   ): BridgeResponse {
     const { job, answer, delivers } = known;
     const where = { fileKey: routeKey(job), fileName: job.fileName };
-    const notice = this.jobRunNotice(job, asked.key) ?? asked.notice;
+    // A job that returned after a cancel may have done only part of its work.
+    const notes = [
+      delivers ? job.note : undefined,
+      this.jobRunNotice(job, asked.key) ?? asked.notice,
+    ];
+    const notice = notes.filter((n) => n !== undefined).join("\n\n") || undefined;
     const session = job.session ?? asked.session;
     if (delivers) this.jobs.markDelivered(job.jobId);
     this.activity.start(logged, origin, where)(answer.error);
@@ -2829,10 +2847,14 @@ ${notice}`);
     }
 
     // Reject all pending requests
-    for (const [id, { reject, timeout, ceiling }] of this.pending) {
+    for (const [id, { reject, timeout, ceiling, type }] of this.pending) {
       clearTimeout(timeout);
       clearTimeout(ceiling);
-      reject(new Error("Bridge closed"));
+      reject(
+        new Error(
+          `Bridge closed: the relay stopped before it had an answer. ${afterRelayClosed(type)}`
+        )
+      );
     }
     this.pending.clear();
     for (const id of [...this.lostPending.keys()]) this.dropLost(id);

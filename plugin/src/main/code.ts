@@ -3,6 +3,7 @@ import { CHECKPOINTS_PER_NODE, serializeNode, type SerializeOptions } from "./se
 import { countNodes, progressReporter, scriptProgress, type Countable } from "./read-progress";
 import { addLayersToFrame } from "../html-figma/figma";
 import {
+  HTML_IMPORT_DEADLINE_MS,
   findImportParent,
   newImportTally,
   partialImportWarning,
@@ -29,6 +30,7 @@ import {
   NotStartedError,
   PREPARED_TOO_LATE_MESSAGE,
   ReleasedJobs,
+  LEGACY_WAIT_MS,
   dispatchDeadline,
   startDeadline,
 } from "./edit-queue";
@@ -2014,8 +2016,14 @@ const handleRequest = async (
       }
       case "import_html_layers": {
         // The import's deadline and retry budget start now, as the request arrives and before
-        // any await: a slow parent lookup counts against the deadline too.
-        const tally: RetryTally = newImportTally();
+        // any await: a slow parent lookup counts against the deadline too. A relay from before
+        // jobs stops waiting 180 s after it sent the call, time in the queue included.
+        const tally: RetryTally = newImportTally(
+          Date.now,
+          relayKeepsJob(request)
+            ? undefined
+            : dispatchDeadline(request, Date.now()) - (LEGACY_WAIT_MS - HTML_IMPORT_DEADLINE_MS)
+        );
         const params = request.params ?? {};
         const root = params.layers as
           { type?: unknown; width?: unknown; height?: unknown } | undefined;

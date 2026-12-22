@@ -39,6 +39,7 @@ const PARAMETERS = { figma: "__relayFigma", relay: "__relayApi" } as const;
 const SCOPED_FORMS: ReadonlyArray<ReadonlyArray<"figma" | "relay">> = [
   ["figma", "relay"],
   ["figma"],
+  ["relay"],
   [],
 ];
 
@@ -52,10 +53,10 @@ const SCOPED_FORMS: ReadonlyArray<ReadonlyArray<"figma" | "relay">> = [
  * @param evaluate - Evaluator, injectable for tests. Defaults to direct eval.
  * @param scope - Optional `figma` and `relay` bound in the script's scope.
  *   On a SyntaxError (for example a script declaring its own `relay` or `figma`) it
- *   recompiles with `figma` only, then with neither, the old unguarded form. Only the
- *   wrapper is compiled each time; the script body runs once. A script that needed
- *   that one can't be cancelled, and its result says so in `note`. A real syntax error
- *   fails all three and is reported as the script's own.
+ *   recompiles with `figma` only, then `relay` only, then neither. Only the wrapper is
+ *   compiled each time; the script body runs once. A script that ran without `figma` bound
+ *   is unguarded: it can't be cancelled, and its result says so in `note`. A real syntax
+ *   error fails every form and is reported as the script's own.
  * @returns The sanitised script value, or a structured failure.
  */
 export const runScript = async (
@@ -105,7 +106,7 @@ export const runScript = async (
         continue;
       }
       args = params.map((name) => scope![name]);
-      if (scope && params.length === 0) {
+      if (scope && !params.includes("figma")) {
         note = UNGUARDED_NOTE;
         scope.onUnguarded?.();
       }
