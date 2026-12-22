@@ -33,7 +33,7 @@ Work it test-first (`superpowers:test-driven-development`). A tool is done when 
 
 ## Docs and proof
 
-- [ ] README Available Tools row; a guide under `docs/guides/` if the tool has a contract worth
+- [ ] README Available tools: the name in its row, and the total above the table; a guide under `docs/guides/` if the tool has a contract worth
       explaining.
 - [ ] Bump "N MCP tool registrations" in CLAUDE.md's Layout.
 - [ ] One live call through a follower (`live-figma-check` skill) — unit tests only see the direct
