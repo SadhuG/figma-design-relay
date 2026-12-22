@@ -3250,6 +3250,14 @@ describe("job progress", () => {
   test("a queued job's answers and progress note name the job it waits behind", async () => {
     await withClock(async ({ fire }) => {
       const { target, id, call } = await started();
+      leader.getBridge().jobs.create({
+        jobId: "req-090000-1-abcd",
+        tool: "run_script",
+        fileKey: "target",
+        fileName: "Target",
+        paramsHash: "",
+        preview: "",
+      });
       target.send(
         frame(id, {
           queuePosition: 1,
@@ -3276,6 +3284,20 @@ describe("job progress", () => {
       expect(job.state).toBe("running");
       expect(job.progress?.note).toBeUndefined();
       expect(job.progress?.waitingBehind).toBeUndefined();
+    });
+  });
+
+  // A script the plugin still runs from before a relay restart: this relay has no record of it.
+  test("a job this relay does not know is not named as the one ahead", async () => {
+    await withClock(async ({ fire }) => {
+      const { target, id, call } = await started();
+      const waitingBehind = { jobId: "req-old-leader", tool: "run_script" };
+      target.send(frame(id, { queuePosition: 1, waitingBehind }));
+      await settled(target);
+      fire(WAIT_LIMIT_MS);
+      const { message } = (await call).data as { message: string };
+      expect(message).toContain("behind other editing calls, position 1");
+      expect(message).not.toContain("req-old-leader");
     });
   });
 
@@ -3813,7 +3835,7 @@ describe("get_job", () => {
 
   describe("against a connected plugin", () => {
     const CANCELLED =
-      "Cancelled by request. Changes made before the cancel remain. One undo removes them only if nothing else (another window of the file included) edited the file while it ran or since and the script never called figma.commitUndo(); otherwise inspect the file before undoing.";
+      "Cancelled by request. Changes made before the cancel remain. One undo removes them only if it made any edits (a script stopped before its first one leaves nothing to undo, and an undo would take back earlier work), nothing else (another window of the file included) edited the file while it ran or since and the script never called figma.commitUndo(); otherwise inspect the file before undoing.";
 
     const until = async (done: () => boolean) => {
       while (!done()) await new Promise((resolve) => setTimeout(resolve, 5));
@@ -3936,12 +3958,14 @@ describe("get_job", () => {
         target.send(JSON.stringify({ type: "run_script", requestId: id, data: { ok: true } }));
         const job = await leader.getBridge().jobs.waitFor(id, 2000);
         expect(job.state).toBe("done");
-        expect(job.note).toBe("A cancel was requested, but the script finished first.");
+        expect(job.note).toBe(
+          "A cancel was requested, but the script ended on its own: it may have finished first, or stopped early on relay.cancelled(), so check whether its work is complete."
+        );
         const got = await leader.getBridge().handleLocal("get_job", { jobId: id });
         expect(got.data).toMatchObject({
           state: "done",
           data: { ok: true },
-          note: "A cancel was requested, but the script finished first.",
+          note: "A cancel was requested, but the script ended on its own: it may have finished first, or stopped early on relay.cancelled(), so check whether its work is complete.",
         });
       });
     });
@@ -3955,7 +3979,9 @@ describe("get_job", () => {
         const job = await leader.getBridge().jobs.waitFor(id, 2000);
         expect(job.state).toBe("failed");
         expect(job.response?.error).toBe("TypeError: x");
-        expect(job.note).toBe("A cancel was requested, but the script finished first.");
+        expect(job.note).toBe(
+          "A cancel was requested, but the script ended on its own: it may have finished first, or stopped early on relay.cancelled(), so check whether its work is complete."
+        );
       });
     });
 
@@ -3984,7 +4010,9 @@ describe("get_job", () => {
         target.send(JSON.stringify({ type: "run_script", requestId: id, data: { ok: true } }));
         const resp = await call;
         expect(resp.data).toEqual({ ok: true });
-        expect(resp.notice).toBe("A cancel was requested, but the script finished first.");
+        expect(resp.notice).toBe(
+          "A cancel was requested, but the script ended on its own: it may have finished first, or stopped early on relay.cancelled(), so check whether its work is complete."
+        );
       });
     });
 
@@ -6013,6 +6041,36 @@ describe("lost and re-attached jobs", () => {
       JSON.stringify({ type: "cancel_job", requestId, data: { jobId: id, outcome: "cancelled" } })
     );
     expect((await right).data).toMatchObject({ jobId: id, cancelRequested: true });
+  });
+
+  test("a file's job list holds its own run's jobs, and every row says whose it is", async () => {
+    const { id, bridge, copy } = await rekeyedRun();
+    copy.on("message", () => {});
+    bridge.sendWithParams("run_script", undefined, { code: "2" }, "target").catch(() => {});
+    await settled();
+    type Row = { jobId: string; fileKey: string; fileName: string; otherRun?: boolean };
+    const rows = async (key?: string) =>
+      ((await bridge.handleLocal("get_job", {}, key)).data as { jobs: Row[] }).jobs;
+    const ofCopy = await rows("target");
+    expect(ofCopy.map((row) => row.jobId)).not.toContain(id);
+    expect(ofCopy.map((row) => row.fileKey)).toEqual(["target"]);
+    expect((await rows("target-w1")).map((row) => row.jobId)).toEqual([id]);
+    const all = await rows();
+    expect(all.map((row) => row.fileKey)).toEqual(["target", "target-w1"]);
+    expect(all.every((row) => typeof row.fileName === "string")).toBe(true);
+    expect(all.some((row) => row.otherRun)).toBe(false);
+  });
+
+  test("a job from another run under the key open now is marked in the list", async () => {
+    const first = await connectWith("fileKey=target&session=s1&durable=1");
+    const received = frameOf(first);
+    const bridge = leader.getBridge();
+    bridge.sendWithParams("run_script", undefined, { code: "1" }, "target").catch(() => {});
+    const { requestId: id } = await received;
+    await closeAndWaitLost(first, id);
+    await connectWith("fileKey=target&session=s2&durable=1");
+    const { data } = await bridge.handleLocal("get_job", {}, "target");
+    expect((data as { jobs: unknown[] }).jobs).toMatchObject([{ jobId: id, otherRun: true }]);
   });
 
   // A copy lacks the job's edits, so finding them missing there must not lead to a retry.

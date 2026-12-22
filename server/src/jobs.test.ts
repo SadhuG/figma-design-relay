@@ -647,7 +647,16 @@ describe("JobStore", () => {
     const only = store.list("file-b");
     expect(only).toHaveLength(1);
     expect(Object.keys(only[0]!).sort()).toEqual(
-      ["createdAt", "finishedAt", "jobId", "preview", "state", "tool"].filter((k) => k in only[0]!)
+      [
+        "createdAt",
+        "fileKey",
+        "fileName",
+        "finishedAt",
+        "jobId",
+        "preview",
+        "state",
+        "tool",
+      ].filter((k) => k in only[0]!)
     );
     expect(only[0]).not.toHaveProperty("response");
   });

@@ -87,8 +87,11 @@ export interface FileJobsStatus {
 
 export type JobSummary = Pick<
   JobRecord,
-  "jobId" | "tool" | "state" | "createdAt" | "finishedAt" | "preview"
->;
+  "jobId" | "tool" | "state" | "createdAt" | "finishedAt" | "preview" | "fileKey" | "fileName"
+> & {
+  /** Another run of the plugin holds this job's file key now: a relaunch, or a copy of the file. */
+  otherRun?: true;
+};
 
 /** Tools that can outlive one MCP call and so run as jobs. */
 export const JOB_TRACKED_TOOLS: ReadonlySet<string> = new Set([
@@ -273,10 +276,19 @@ export class JobStore {
     return found;
   }
 
-  list(fileKey?: string): JobSummary[] {
+  /**
+   * A file's jobs, or every file's. A file open now (`holderOf` gives its connection) lists only
+   * those under its key today: a job's old key can be a copy's by now. Each row names its file.
+   */
+  list(
+    fileKey?: string,
+    holderOf: (fileKey: string) => { session?: string } | undefined = () => undefined
+  ): JobSummary[] {
     const out: JobSummary[] = [];
+    const open = fileKey !== undefined && holderOf(fileKey) !== undefined;
     for (const record of this.jobs.values()) {
-      if (fileKey !== undefined && !jobKeys(record).includes(fileKey)) continue;
+      const key = routeKey(record);
+      if (fileKey !== undefined && !(open ? [key] : jobKeys(record)).includes(fileKey)) continue;
       const v = this.view(record);
       const summary: JobSummary = {
         jobId: v.jobId,
@@ -284,7 +296,13 @@ export class JobStore {
         state: v.state,
         createdAt: v.createdAt,
         preview: v.preview,
+        fileKey: key,
+        fileName: v.fileName,
       };
+      const holder = holderOf(key);
+      if (holder && v.session !== undefined && holder.session !== v.session) {
+        summary.otherRun = true;
+      }
       if (v.finishedAt !== undefined) summary.finishedAt = v.finishedAt;
       out.push(summary);
     }

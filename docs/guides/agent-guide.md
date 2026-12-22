@@ -77,8 +77,8 @@ Every tip carries a mark:
   `run_script` only for what they cannot do. _fixed in v0.12.0_ (the instructions say so)
 - **Each editing call is one undo step.** A designer can undo a whole call with one Ctrl+Z, so
   prefer one batched call over many small ones. _fixed in v0.12.0_ Calls sent to one
-  `fileKey` queue up, so each keeps its own undo step (a released script is the exception, see
-  Queueing below). Two windows of the same file have separate queues: edits sent to both at once
+  `fileKey` queue up, so each keeps its own undo step (the exceptions: a released script, see Queueing
+  below, and a script that calls `figma.commitUndo()` itself). Two windows of the same file have separate queues: edits sent to both at once
   can share or split undo steps, so inspect the file before undoing. _fixed in v0.14.0_
 - **Scripts are not atomic.** If one throws or times out halfway, its earlier edits stay. Return
   the ids of everything you create, and clean up by id. See [`run-script.md`](run-script.md).
@@ -322,15 +322,17 @@ A call that can outlive one MCP call (`run_script`, `import_html_layers`, `gener
   sandbox, so the script does not stop. A script without pauses runs to the end: wait with
   `get_job`. A script that declares its own `figma` runs but cannot be cancelled. The guard is
   cooperative, not a security boundary. Changes made before a cancel stay. One undo removes
-  them only if nothing else (another window of the file included) edited the file while it ran or
-  since, the script never called
+  them only if the script made any edits (one stopped before its first edit leaves nothing to undo,
+  and an undo would take back earlier work), nothing else (another window of the file included)
+  edited the file while it ran or since, the script never called
   `figma.commitUndo()`, and `get_job` does not report the job's changes as unreliable (the queue
   released it, or an earlier job, while it ran). Otherwise inspect the file before undoing. Record: [`2026-11-14-release-3-live-check.md`](../reference/2026-11-14-release-3-live-check.md).
 - **Queueing.** One plugin window runs its editing calls one at a time. The same file open in two
   windows has two fileKeys and two queues, so edits sent to both can interleave. A call can answer `queued` with a
   `queuePosition` (1 is next) and the job it waits behind. A quick editing call stuck behind a
   job is refused about 170 s after the relay sent it with "Not run ... Nothing was changed";
-  retry once that job finishes. A call that reaches Figma only after the relay stopped waiting
+  retry once that job finishes (`get_job` follows it, unless the relay restarted since: it then
+  reads `lost`, and only Figma shows when it ends). A call that reaches Figma only after the relay stopped waiting
   (Figma was busy) is refused the same way and never runs. A relay older than 0.14 doesn't say
   when it sent a call, so with one the count starts when the plugin's panel received it: a call
   delayed before reaching the panel has no such guarantee. Cancelling a queued job removes it ("Nothing was changed"). A cancelled hung script

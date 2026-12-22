@@ -173,8 +173,10 @@ Tell your AI tool what you want in plain words, for example:
 - "Draw this sign-up flow as a diagram on my FigJam board."
 
 **It can change your files, including deleting layers.** The relay doesn't ask you first; whether you
-see a prompt depends on your AI tool's own settings. Figma's undo works on its edits: everything one
-request to Figma changed is undone together.
+see a prompt depends on your AI tool's own settings. Figma's undo works on its edits: one undo
+usually takes back everything one request to Figma changed. Look at the file before you undo if the
+request was cancelled, if other edits were made at the same time, or if a script saved undo steps of
+its own.
 
 **Copies of a file can be mixed up.** If you have duplicated a file, make sure only the one you mean
 is running the plugin before you ask for edits.

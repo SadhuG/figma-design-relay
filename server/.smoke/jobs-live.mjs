@@ -1214,7 +1214,13 @@ const DRIVEN = [
         let lostSince;
         while (Date.now() < deadline) {
           const { state, finishedAt, lastProgressAt } = await c.job(c.main, job.jobId);
-          events.push({ kind: "state", at: Date.now(), state, progressAt: lastProgressAt });
+          events.push({
+            kind: "state",
+            at: Date.now(),
+            state,
+            progressAt: lastProgressAt,
+            ...(state === "lost" ? { lostAt: finishedAt } : {}),
+          });
           if (state === "done") doneAt = finishedAt;
           if (state === "lost") lostSince ??= Date.now();
           else lostSince = undefined;

@@ -475,7 +475,7 @@ export const CANCEL_TIMEOUT_MS = 10_000;
 
 /** The error a cancelled job's late answer carries, and the reason its record keeps. */
 export const CANCELLED_MESSAGE =
-  "Cancelled by request. Changes made before the cancel remain. One undo removes them only if nothing else (another window of the file included) edited the file while it ran or since and the script never called figma.commitUndo(); otherwise inspect the file before undoing.";
+  "Cancelled by request. Changes made before the cancel remain. One undo removes them only if it made any edits (a script stopped before its first one leaves nothing to undo, and an undo would take back earlier work), nothing else (another window of the file included) edited the file while it ran or since and the script never called figma.commitUndo(); otherwise inspect the file before undoing.";
 
 /**
  * A cancelled job the plugin had released from its queue while it ran: its edits can't be told
@@ -500,14 +500,15 @@ const CANCEL_UNWRITTEN_MESSAGE = `The connection to Figma has not finished sendi
 
 /** cancel_job's answer once the plugin confirmed: the job stops later, not now. */
 const CANCEL_SENT_MESSAGE =
-  "Cancel sent. The script stops at its next call into figma; property writes on layers it already holds continue until then. Changes made before then remain. One undo removes them only if nothing else (another window of the file included) edited the file while it ran or since, the script never called figma.commitUndo() and get_job does not report its changes as unreliable; otherwise inspect the file before undoing. The job reads running until it stops: call get_job for the final state.";
+  "Cancel sent. The script stops at its next call into figma; property writes on layers it already holds continue until then. Changes made before then remain. One undo removes them only if it made any edits (a script stopped before its first one leaves nothing to undo, and an undo would take back earlier work), nothing else (another window of the file included) edited the file while it ran or since, the script never called figma.commitUndo() and get_job does not report its changes as unreliable; otherwise inspect the file before undoing. The job reads running until it stops: call get_job for the final state.";
 
 /** get_job's line for a job whose cancel the plugin confirmed. */
 const CANCEL_REQUESTED_LINE =
   "The plugin has confirmed a cancel: it takes effect at the script's next call into figma.";
 
-/** The note a job keeps when a cancel was asked for but the script answered first. */
-export const CANCEL_TOO_LATE_NOTE = "A cancel was requested, but the script finished first.";
+/** The note a job keeps when a cancel was asked for but the script was not stopped by it. */
+export const CANCEL_TOO_LATE_NOTE =
+  "A cancel was requested, but the script ended on its own: it may have finished first, or stopped early on relay.cancelled(), so check whether its work is complete.";
 
 /** The words a stopped script's error carries (the plugin's guard throws them). */
 const CANCELLED_BY_REQUEST = /Cancelled by request/;
@@ -1183,7 +1184,7 @@ export class Bridge {
       ...(finite(p.queuePosition) && p.queuePosition >= 0
         ? { queuePosition: Math.floor(p.queuePosition) }
         : {}),
-      ...waitingBehind(p.waitingBehind),
+      ...this.waitingBehind(p.waitingBehind),
     };
     if (Object.keys(update).length === 0) return;
     // A job the reconnect's hello left out (forwarded just before the drop, started after the
@@ -1967,7 +1968,7 @@ export class Bridge {
     if (jobId === undefined) {
       try {
         const { key, notice } = this.jobsFileKey(fileKey);
-        const all = this.jobs.list(key);
+        const all = this.jobs.list(key, (k) => this.connections.get(k));
         return {
           type: tool,
           requestId,
@@ -2175,7 +2176,7 @@ export class Bridge {
       }
       if (state === "cancelled") return answer(state, now?.reason ?? CANCELLED_MESSAGE);
       if (now && now.endedAt === undefined) return answer(state, await this.cancelFinished(now));
-      return answer(state, `Job ${jobId} ${state} before the cancel reached the script.`);
+      return answer(state, `Job ${jobId} is ${state}. ${CANCEL_TOO_LATE_NOTE}`);
     }
     return answer(
       state,
@@ -2203,6 +2204,18 @@ export class Bridge {
         ? `${sent === "sent" ? "A cancel has been sent to it" : "A cancel may have reached it (the connection did not say whether it went out)"}, which a script obeys only if it pauses (about 20 ms) between batches and then calls figma.`
         : `No cancel could be sent: the relay cannot reach the plugin run that has it${recoverable ? " (if get_job shows the job running again within 5 minutes, call cancel_job then)" : ""}.`;
     return `The relay stopped following job ${jobId} (${state}) without hearing that its script ended. ${cancel} ${MAY_STILL_RUN}`;
+  }
+
+  /**
+   * A progress frame's `waitingBehind`, kept only for a job this relay has: the plugin can still
+   * be running one from before a relay restart, which get_job could not look up.
+   */
+  private waitingBehind(value: unknown): { waitingBehind?: { jobId: string; tool: string } } {
+    const v = value as { jobId?: unknown; tool?: unknown } | null | undefined;
+    if (!v || typeof v !== "object") return {};
+    if (typeof v.jobId !== "string" || typeof v.tool !== "string") return {};
+    if (!this.jobs.get(v.jobId)) return {};
+    return { waitingBehind: { jobId: v.jobId, tool: v.tool.slice(0, 80) } };
   }
 
   /**
@@ -2991,12 +3004,4 @@ function absoluteCapReason(sentAt: number, ranFrom: number | undefined, now: num
     return `ran for ${minutes(now - ranFrom)} minutes after waiting ${minutes(ranFrom - sentAt)} in the queue, and reached the 60-minute limit, counted from when the call was sent, which neither the queue nor progress can extend. ${inspect}`;
   }
   return `ran for ${minutes(now - sentAt)} minutes and reached the 60-minute limit, counted from when the call was sent, which progress cannot extend. ${inspect}`;
-}
-
-/** A progress frame's `waitingBehind`, kept only as two short strings. */
-function waitingBehind(value: unknown): { waitingBehind?: { jobId: string; tool: string } } {
-  const v = value as { jobId?: unknown; tool?: unknown } | null | undefined;
-  if (!v || typeof v !== "object") return {};
-  if (typeof v.jobId !== "string" || typeof v.tool !== "string") return {};
-  return { waitingBehind: { jobId: v.jobId.slice(0, 80), tool: v.tool.slice(0, 80) } };
 }

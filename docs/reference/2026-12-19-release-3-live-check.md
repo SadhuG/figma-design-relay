@@ -19,7 +19,9 @@ recorded in [`2026-11-14-release-3-live-check.md`](2026-11-14-release-3-live-che
 - **Calls:** every call went through a follower, so each one crossed the follower hop.
 - **Figma:** the desktop app with the scratch files only: **DS** (design), an untitled FigJam board
   and an untitled Slides deck. The Dev plugin was relaunched in each file after the build.
-- **Cleanup:** the suite fails a scenario that leaves a `JOBS-LIVE-` layer behind. None did.
+- **Cleanup:** the suite fails a scenario whose own layers are still at the top of the current page
+  (in Slides, also in a slide) after it cleans up. None did. It does not look for layers from
+  earlier runs or on other pages.
 
 ## Design file
 

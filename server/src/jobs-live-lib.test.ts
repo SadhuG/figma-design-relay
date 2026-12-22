@@ -415,12 +415,14 @@ describe("dropVerdict", () => {
     keys,
     connectedAt,
   });
-  // `progressAt`: when the relay last heard the script report, by its own clock.
-  const state = (at: number, s: string, progressAt?: number) => ({
+  // `progressAt` and `lostAt`: when the relay last heard the script report, and when it lost the
+  // job, by its own clock.
+  const state = (at: number, s: string, progressAt?: number, lostAt?: number) => ({
     kind: "state" as const,
     at,
     state: s,
     ...(progressAt === undefined ? {} : { progressAt }),
+    ...(lostAt === undefined ? {} : { lostAt }),
   });
 
   test("the file dropping before the relay finished the job, then done, passes", () => {
@@ -608,6 +610,23 @@ describe("dropVerdict", () => {
       );
     expect(absent(760).ok).toBe(false);
     expect(absent(1100).ok).toBe(true);
+    // A poll delayed past the second loss (at 850) still shows the first connection: too old.
+    const delayed = (progressAt: number) =>
+      dropVerdict(
+        "k1",
+        [
+          state(50, "running", 40),
+          poll(100, ["k1"], 1),
+          poll(750, ["k1"], 700),
+          state(900, "lost", 760, 850),
+          poll(950, ["k1"], 700),
+          poll(1000, ["k1"]),
+          state(2000, "done", progressAt),
+        ],
+        1500
+      );
+    expect(delayed(760).ok).toBe(false);
+    expect(delayed(1100).ok).toBe(true);
   });
 
   test("a job still going at the cutoff is a timeout, not an end", () => {

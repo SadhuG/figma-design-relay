@@ -298,7 +298,8 @@ export function reconnectVerdict(key, polls) {
  * `lost` when the log stops timed out. A state event carries `progressAt`, when the relay last
  * heard the script report: one after the file was seen back proves the re-attached job is heard
  * (the last report before the drop can first show up after it, so its time decides). A poll
- * that shows the new connection gives the relay's own time for it, earlier than the poll's.
+ * that shows the new connection gives the relay's own time for it, earlier than the poll's. A
+ * `lost` event carries `lostAt`, the relay's time of the loss: connections before it don't count.
  */
 export function dropVerdict(key, events, finishedAt) {
   const dropped = dropWatcher(key);
@@ -307,6 +308,7 @@ export function dropVerdict(key, events, finishedAt) {
   let backAt;
   let connectedAt;
   let reconnectedAt;
+  let lostAt = -Infinity;
   let lastProgressAt = -Infinity;
   let ended = false;
   for (const event of events) {
@@ -326,7 +328,7 @@ export function dropVerdict(key, events, finishedAt) {
       }
       if (listed) {
         if (sawDrop && event.connectedAt === undefined) backAt ??= event.at;
-        else if (sawDrop) {
+        else if (sawDrop && event.connectedAt >= lostAt) {
           // The last connection the relay made before the finish is the one progress must
           // follow, also when a `lost` read during the outage arrived after it was seen.
           const inTime = finishedAt === undefined || event.connectedAt < finishedAt;
@@ -343,6 +345,9 @@ export function dropVerdict(key, events, finishedAt) {
     if (event.state === "lost") {
       sawDrop = true;
       backAt = undefined;
+      // A connection made before this loss is the one that dropped, however late a poll shows it.
+      if (event.lostAt !== undefined) lostAt = event.lostAt;
+      if (reconnectedAt < lostAt) reconnectedAt = undefined;
     } else if (states.at(-2) === "lost") backAt ??= event.at;
     if (event.progressAt > lastProgressAt) lastProgressAt = event.progressAt;
     ended = isFinished(event.state) && event.state !== "lost";
