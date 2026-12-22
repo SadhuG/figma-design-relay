@@ -613,12 +613,13 @@
         ><a class="" href="03d-live-suite.html"
           ><span>3d · Live suite and ship</span><small>0/6</small></a
         ><a class="cur" href="04a-scripts-images.html"
-          ><span>4a · Scripts and images</span><small>0/16</small></a
+          ><span>4a · Scripts and images</span><small>16/16</small></a
         ><a class="" href="04b-reads-canvas.html"
-          ><span>4b · Reads and canvas</span><small>0/20</small></a
-        ><a class="" href="04c-html-import.html"><span>4c · HTML import</span><small>0/17</small></a
+          ><span>4b · Reads and canvas</span><small>20/20</small></a
+        ><a class="" href="04c-html-import.html"
+          ><span>4c · HTML import</span><small>17/17</small></a
         ><a class="" href="04d-dashboard.html"
-          ><span>4d · Reliability dashboard and ship</span><small>0/12</small></a
+          ><span>4d · Reliability dashboard and ship</span><small>11/12</small></a
         ><b>Spec</b
         ><a href="../../specs/2026-11-02-relay-reliability-requirements.html">Requirements</a
         ><a href="../../specs/2026-11-02-relay-reliability-backlog.html">Backlog</a>
@@ -634,8 +635,8 @@
             below against the code at phase start, since releases 1–3 may have moved them.
           </p>
           <div class="meta">
-            <span class="chip s-todo">built, live check in 4d</span><span class="chip">4 tasks</span
-            ><span class="chip">0 of 16 steps done</span
+            <span class="chip s-done">done (0.15.0)</span><span class="chip">4 tasks</span
+            ><span class="chip">16 of 16 steps done</span
             ><a
               class="rq p-could"
               href="../../specs/2026-11-02-relay-reliability-requirements.html#R-SCRIPT-04"
@@ -661,7 +662,7 @@
               >R-IMG-03</a
             >
           </div>
-          <div class="sun todo" aria-hidden="true"></div>
+          <div class="sun" aria-hidden="true"></div>
         </div>
         <section class="viz">
           <h4>Where this phase works</h4>
@@ -716,26 +717,26 @@ docs/guides/agent-guide.md"
             are ticked. Click to jump.
           </p>
           <div class="strip">
-            <a class="seg" href="#task-0" style="flex: 1" title="Task 0: Worktree · 0/1 steps"
-              ><i style="width: 0%"></i><span>T0</span></a
+            <a class="seg" href="#task-0" style="flex: 1" title="Task 0: Worktree · 1/1 steps"
+              ><i style="width: 100%"></i><span>T0</span></a
             ><a
               class="seg"
               href="#task-1"
               style="flex: 5"
-              title="Task 1: script_helpers and run_script.use · 0/5 steps"
-              ><i style="width: 0%"></i><span>T1</span></a
+              title="Task 1: script_helpers and run_script.use · 5/5 steps"
+              ><i style="width: 100%"></i><span>T1</span></a
             ><a
               class="seg"
               href="#task-2"
               style="flex: 5"
-              title="Task 2: Upload once, fill an existing layer · 0/5 steps"
-              ><i style="width: 0%"></i><span>T2</span></a
+              title="Task 2: Upload once, fill an existing layer · 5/5 steps"
+              ><i style="width: 100%"></i><span>T2</span></a
             ><a
               class="seg"
               href="#task-3"
               style="flex: 5"
-              title="Task 3: Size check and downscale · 0/5 steps"
-              ><i style="width: 0%"></i><span>T3</span></a
+              title="Task 3: Size check and downscale · 5/5 steps"
+              ><i style="width: 100%"></i><span>T3</span></a
             >
           </div>
         </section>
@@ -888,14 +889,14 @@ docs/guides/agent-guide.md"
         </section>
         <section>
           <h2 id="tasks">Tasks</h2>
-          <article class="task" id="task-0">
+          <article class="task complete" id="task-0">
             <header>
               <span class="tn">TASK 0</span>
               <h3>Worktree</h3>
-              <span class="count">0/1 steps</span>
+              <span class="count">1/1 steps</span>
             </header>
             <ul>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 1: Claim the worktree.</strong> Run <code>start-feature</code> with
@@ -904,7 +905,7 @@ docs/guides/agent-guide.md"
               </li>
             </ul>
           </article>
-          <article class="task" id="task-1">
+          <article class="task complete" id="task-1">
             <header>
               <span class="tn">TASK 1</span>
               <h3><code>script_helpers</code> and <code>run_script.use</code></h3>
@@ -913,7 +914,7 @@ docs/guides/agent-guide.md"
                 href="../../specs/2026-11-02-relay-reliability-requirements.html#R-SCRIPT-04"
                 title="Saved helper library per file (could)"
                 >R-SCRIPT-04</a
-              ><span class="count">0/5 steps</span>
+              ><span class="count">5/5 steps</span>
             </header>
             <h4 class="lab">Files</h4>
             <ul>
@@ -953,7 +954,7 @@ docs/guides/agent-guide.md"
               </li>
             </ul>
             <ul>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 1: Write the failing tests:</strong>
@@ -968,7 +969,7 @@ docs/guides/agent-guide.md"
                   </ul>
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 2: Run them and see them fail.</strong>
@@ -987,14 +988,14 @@ docs/guides/agent-guide.md"
                   </ul>
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 3: Implement</strong> the store, <code>helperParams</code>,
                   <code>use</code> and the tool (<code>add-mcp-tool</code>).
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 4: Run them and see them pass.</strong>
@@ -1012,13 +1013,13 @@ docs/guides/agent-guide.md"
                   </ul>
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div><strong>Step 5: Commit</strong> <code>feat: saved script helpers</code>.</div>
               </li>
             </ul>
           </article>
-          <article class="task" id="task-2">
+          <article class="task complete" id="task-2">
             <header>
               <span class="tn">TASK 2</span>
               <h3>Upload once, fill an existing layer</h3>
@@ -1033,7 +1034,7 @@ docs/guides/agent-guide.md"
                 href="../../specs/2026-11-02-relay-reliability-requirements.html#R-IMG-02"
                 title="Fill an existing layer with an image (should)"
                 >R-IMG-02</a
-              ><span class="count">0/5 steps</span>
+              ><span class="count">5/5 steps</span>
             </header>
             <h4 class="lab">Files</h4>
             <ul>
@@ -1067,7 +1068,7 @@ docs/guides/agent-guide.md"
               </li>
             </ul>
             <ul>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 1: Write the failing tests:</strong>
@@ -1084,7 +1085,7 @@ docs/guides/agent-guide.md"
                   </ul>
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 2: Run them and see them fail.</strong>
@@ -1101,14 +1102,14 @@ docs/guides/agent-guide.md"
                   </ul>
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 3: Implement</strong> the cache, the hash path and
                   <code>targetNodeId</code>.
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 4: Run them and see them pass.</strong>
@@ -1128,7 +1129,7 @@ docs/guides/agent-guide.md"
                   </ul>
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 5: Commit</strong>
@@ -1137,7 +1138,7 @@ docs/guides/agent-guide.md"
               </li>
             </ul>
           </article>
-          <article class="task" id="task-3">
+          <article class="task complete" id="task-3">
             <header>
               <span class="tn">TASK 3</span>
               <h3>Size check and downscale</h3>
@@ -1146,7 +1147,7 @@ docs/guides/agent-guide.md"
                 href="../../specs/2026-11-02-relay-reliability-requirements.html#R-IMG-03"
                 title="Size check and downscale before upload (should)"
                 >R-IMG-03</a
-              ><span class="count">0/5 steps</span>
+              ><span class="count">5/5 steps</span>
             </header>
             <h4 class="lab">Files</h4>
             <ul>
@@ -1193,7 +1194,7 @@ docs/guides/agent-guide.md"
               </li>
             </ul>
             <ul>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 1: Write the failing tests:</strong>
@@ -1208,7 +1209,7 @@ docs/guides/agent-guide.md"
                   </ul>
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 2: Run them and see them fail.</strong>
@@ -1227,11 +1228,11 @@ docs/guides/agent-guide.md"
                   </ul>
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div><strong>Step 3: Implement</strong> the downscale path.</div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 4: Run them and see them pass.</strong>
@@ -1248,7 +1249,7 @@ docs/guides/agent-guide.md"
                   </ul>
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 5: Commit</strong>

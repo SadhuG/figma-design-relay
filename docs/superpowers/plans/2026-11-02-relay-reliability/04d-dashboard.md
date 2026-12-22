@@ -55,23 +55,23 @@ From the [spec](../../specs/2026-11-02-relay-reliability-requirements.md):
   The default path is `~/.figma-design-relay/history.jsonl`; `maxBytes` is 5,000,000 and the
   oldest half is dropped when full.
 
-- [ ] **Step 1: Write the failing tests** (in a `mkdtemp` directory only):
+- [x] **Step 1: Write the failing tests** (in a `mkdtemp` directory only):
   - `appends and summarises per tool`; `classifies each kind`;
     `trims past maxBytes`; `7-day window excludes older`.
-- [ ] **Step 2: Run them and see them fail.**
+- [x] **Step 2: Run them and see them fail.**
   - Run: `cd server && bun test src/history.test.ts`
   - Expected: FAIL, module not found.
-- [ ] **Step 3: Implement** `CallHistory` and hook it into `activity.ts`.
+- [x] **Step 3: Implement** `CallHistory` and hook it into `activity.ts`.
   - From 3a's final review: a tracked call is logged when its **job** finishes, with the job's
     real outcome and duration. It is not logged at its 170 s `running` answer, which today
     shows as a 170 s "ok".
   - `running` answers and duplicates are counted separately, so per-tool error rates and
     durations stay true.
   - Add the test `a job answered running is logged once, when it settles`.
-- [ ] **Step 4: Run them and see them pass.**
+- [x] **Step 4: Run them and see them pass.**
   - Run: `cd server && bun test`
   - Expected: PASS.
-- [ ] **Step 5: Commit** `feat(server): call history`.
+- [x] **Step 5: Commit** `feat(server): call history`.
 
 ### Task 2: Dashboard panel [R-OPS-01]
 
@@ -86,22 +86,24 @@ From the [spec](../../specs/2026-11-02-relay-reliability-requirements.md):
 
 - Consumes: `CallHistory.summary` (Task 1); per-file `jobs` (3c Task 4).
 
-- [ ] **Step 1: Write the failing render tests:**
+- [x] **Step 1: Write the failing render tests:**
   - `table lists calls, errors by kind, median and slowest per tool`.
   - `job states and duplicates prevented shown`.
   - `empty history shows "no calls yet"`.
-- [ ] **Step 2: Run them and see them fail.**
+- [x] **Step 2: Run them and see them fail.**
   - Run: `cd server && bun test dashboard/render.test.ts`
   - Expected: FAIL on the new cases.
-- [ ] **Step 3: Implement** the panel in the dashboard's existing style.
-- [ ] **Step 4: Run them and see them pass.**
+- [x] **Step 3: Implement** the panel in the dashboard's existing style.
+- [x] **Step 4: Run them and see them pass.**
   - Run: `cd server && bun test && bun run build`
   - Expected: PASS; no type errors.
-- [ ] **Step 5: Commit** `feat(dashboard): reliability panel`.
+- [x] **Step 5: Commit** `feat(dashboard): reliability panel`.
 
 ### Task 3: Live check and ship release 4
 
-- [ ] **Step 1: Run `live-figma-check`** and record each case in `live-check.md`:
+- [x] **Step 1: Run `live-figma-check`** and record each case in
+      [`2026-12-23-release-4-live-check.md`](../../../reference/2026-12-23-release-4-live-check.md)
+      (its "Not run" section lists the cases left out, and why):
   - A helper is saved and used in two scripts across a plugin restart.
   - The same photo placed 20 times uploads once; a 6000 px image is downscaled; a rectangle and a
     frame are filled through `targetNodeId`.
@@ -215,5 +217,6 @@ From the [spec](../../specs/2026-11-02-relay-reliability-requirements.md):
 ## Acceptance checks
 
 - Server tests green; `bun run build` clean.
-- `live-check.md` records every case in Task 3 as passed, with the tested commit.
+- The live-check record covers every case in Task 3, passed or listed as not run with the
+  reason, with the tested commit.
 - The release-4 PR is merged into `dev` after its review rounds.

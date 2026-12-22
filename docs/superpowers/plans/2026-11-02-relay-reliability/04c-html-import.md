@@ -93,10 +93,10 @@ and `retryTransient` in the Figma half's image upload.
 `NOTICE.md`, tests); modify `server/package.json`, `server/src/leader.ts`, `server/src/leader.test.ts`
 (or the dashboard-http test), `.gitignore` if needed.
 
-- [ ] **Step 1:** Vendor upstream `src/browser/*.ts` and the shared helpers at the 0.3.1 tag,
+- [x] **Step 1:** Vendor upstream `src/browser/*.ts` and the shared helpers at the 0.3.1 tag,
       unchanged, in its own commit `chore(html-import): vendor html-figma's browser serializer`.
       Remove the `file-type` import and the image-fetch helper that needs it.
-- [ ] **Step 2: Failing tests** for the patches, as pure functions:
+- [x] **Step 2: Failing tests** for the patches, as pure functions:
   - `paintOrder puts the top-most sibling first`: equal z-index → later DOM sibling first;
     higher z-index first; borders below `::before`, below children, below `::after` within a tie.
   - `text layers carry fontWeight` (`"600"` → 600; `"bold"` → 700; `"normal"` → 400).
@@ -105,13 +105,13 @@ and `retryTransient` in the Figma half's image upload.
   - `countSkipped` counts `gradient`, `transform`, `clip-path`, `filter`, `backdrop-filter`,
     `mix-blend-mode`, `text-shadow` and `pseudo-element` (a `::before`/`::after` with text
     content, or one with no box) from computed-style-like objects; `none`/`normal` count nothing.
-- [ ] **Step 3:** Implement the patches; the root layer gains `relaySerializer: 1` and
+- [x] **Step 3:** Implement the patches; the root layer gains `relaySerializer: 1` and
       `relaySkipped: { [feature]: count }`. `htmlToFigmaAsync(selector, { inlineImages: true })`
       fetches each image `url` in the page and swaps it for a data URL when it can (same-origin
       or CORS), leaving the url otherwise.
-- [ ] **Step 4: Failing test, then route:** `GET /html-to-figma.js` serves the built file with a
+- [x] **Step 4: Failing test, then route:** `GET /html-to-figma.js` serves the built file with a
       JavaScript content type; missing file → 404 naming the fix.
-- [ ] **Step 5:** `cd server && bun run build && bun test` → PASS; `dist/html-to-figma.js` exists
+- [x] **Step 5:** `cd server && bun run build && bun test` → PASS; `dist/html-to-figma.js` exists
       and defines `globalThis.htmlFigma`. Commit `feat(html-import): the relay serves its own
 html-to-figma serializer`.
 
@@ -121,15 +121,15 @@ html-to-figma serializer`.
 (`import_html_layers` handler), `plugin/src/html-figma/figma/images.ts`, `processLayer.ts` and
 their tests.
 
-- [ ] **Step 1: Failing tests** (server, `mkdtemp` workspace): `data URL fill gains bytesBase64`;
+- [x] **Step 1: Failing tests** (server, `mkdtemp` workspace): `data URL fill gains bytesBase64`;
       `same url loads once`; `file url inside the workspace loads`; `path outside the workspace is
 removed and counted`; `unreachable url is removed and counted`; `over 100 images or 48 MB
 the rest are removed and counted`; `a 6000 px image is shrunk`.
-- [ ] **Step 2: Failing tests** (plugin): `FRAME image fill uploads`; `bytesBase64 decodes`;
+- [x] **Step 2: Failing tests** (plugin): `FRAME image fill uploads`; `bytesBase64 decodes`;
       `fill without bytes or hash is dropped and other fills stay`.
-- [ ] **Step 3:** Implement. `resolveHtmlImages(root, deps)` returns
+- [x] **Step 3:** Implement. `resolveHtmlImages(root, deps)` returns
       `{ skipped: Record<string, number>, notes: string[] }`, counting `image-not-loaded`.
-- [ ] **Step 4:** `bun test` and `bun run build` in both packages → PASS; plugin typecheck zero.
+- [x] **Step 4:** `bun test` and `bun run build` in both packages → PASS; plugin typecheck zero.
       Commit `fix(html-import): image fills load from data URLs, files and web addresses`.
 
 ### Task 3: Report skipped CSS [R-CAP-02]
@@ -137,12 +137,12 @@ the rest are removed and counted`; `a 6000 px image is shrunk`.
 **Files:** modify `plugin/src/main/code.ts` (`import_html_layers` result), `server/src/tools.ts`
 (merge server counts, description), README row and `import_html_layers` note; tests beside.
 
-- [ ] **Step 1: Failing tests:** result gains `skipped: [{ feature, count }]` (sorted by count,
+- [x] **Step 1: Failing tests:** result gains `skipped: [{ feature, count }]` (sorted by count,
       then name) merging `relaySkipped`, the server's image counts and the Figma half's dropped
       fills; no `skipped` field when nothing was skipped; JSON without `relaySerializer` adds
       `note` naming `/html-to-figma.js`; the result is otherwise unchanged.
-- [ ] **Step 2–4:** FAIL → implement → PASS (`bun test`, typecheck, both builds).
-- [ ] **Step 5:** Commit `feat: import_html_layers reports skipped CSS`.
+- [x] **Step 2–4:** FAIL → implement → PASS (`bun test`, typecheck, both builds).
+- [x] **Step 5:** Commit `feat: import_html_layers reports skipped CSS`.
 
 ### Task 4: Fidelity fixture and re-test [R-CAP-02]
 
@@ -150,16 +150,16 @@ the rest are removed and counted`; `a 6000 px image is shrunk`.
 `fidelity.json`, and a test that imports the JSON through the Figma half's fakes; modify
 `docs/guides/agent-guide.md`, `docs/guides/` HTML-import notes.
 
-- [ ] **Step 1:** Build the page: image fills (data URL and file), z-index stacking and equal-z
+- [x] **Step 1:** Build the page: image fills (data URL and file), z-index stacking and equal-z
       siblings that overlap, weights 400/500/600/700, SVG polygons with `rgb()` fills, a linear
       gradient, `::before` with text, a rotated square, wrapped mixed inline text.
-- [ ] **Step 2:** Controller exports `fidelity.json` in a real browser with the built serializer
+- [x] **Step 2:** Controller exports `fidelity.json` in a real browser with the built serializer
       (`htmlToFigmaAsync('body', { inlineImages: true })`).
-- [ ] **Step 3: Test** on the JSON: weights present, paint order as Step 2 of Task 1 expects,
+- [x] **Step 3: Test** on the JSON: weights present, paint order as Step 2 of Task 1 expects,
       `relaySkipped` has `gradient`, `transform`, `pseudo-element`. PASS.
-- [ ] **Step 4:** Rewrite the guide's HTML section: use the relay's serializer; each old item
+- [x] **Step 4:** Rewrite the guide's HTML section: use the relay's serializer; each old item
       marked `fixed in v0.15.0` or `still needed`, pending the live import in 4d.
-- [ ] **Step 5:** Commit `test(html-import): fidelity fixture and guide re-test`.
+- [x] **Step 5:** Commit `test(html-import): fidelity fixture and guide re-test`.
 
 ## Acceptance checks
 

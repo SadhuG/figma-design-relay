@@ -613,12 +613,13 @@
         ><a class="" href="03d-live-suite.html"
           ><span>3d · Live suite and ship</span><small>0/6</small></a
         ><a class="" href="04a-scripts-images.html"
-          ><span>4a · Scripts and images</span><small>0/16</small></a
+          ><span>4a · Scripts and images</span><small>16/16</small></a
         ><a class="cur" href="04b-reads-canvas.html"
-          ><span>4b · Reads and canvas</span><small>0/20</small></a
-        ><a class="" href="04c-html-import.html"><span>4c · HTML import</span><small>0/17</small></a
+          ><span>4b · Reads and canvas</span><small>20/20</small></a
+        ><a class="" href="04c-html-import.html"
+          ><span>4c · HTML import</span><small>17/17</small></a
         ><a class="" href="04d-dashboard.html"
-          ><span>4d · Reliability dashboard and ship</span><small>0/12</small></a
+          ><span>4d · Reliability dashboard and ship</span><small>11/12</small></a
         ><b>Spec</b
         ><a href="../../specs/2026-11-02-relay-reliability-requirements.html">Requirements</a
         ><a href="../../specs/2026-11-02-relay-reliability-backlog.html">Backlog</a>
@@ -632,8 +633,8 @@
             limits are known before editing. Same branch as 4a.
           </p>
           <div class="meta">
-            <span class="chip s-todo">built, live check in 4d</span><span class="chip">4 tasks</span
-            ><span class="chip">0 of 20 steps done</span
+            <span class="chip s-done">done (0.15.0)</span><span class="chip">4 tasks</span
+            ><span class="chip">20 of 20 steps done</span
             ><a
               class="rq p-should"
               href="../../specs/2026-11-02-relay-reliability-requirements.html#R-VIS-02"
@@ -659,7 +660,7 @@
               >R-CAP-01</a
             >
           </div>
-          <div class="sun todo" aria-hidden="true"></div>
+          <div class="sun" aria-hidden="true"></div>
         </div>
         <section class="viz">
           <h4>Where this phase works</h4>
@@ -715,18 +716,18 @@ server/src/tools.ts"
             are ticked. Click to jump.
           </p>
           <div class="strip">
-            <a class="seg" href="#task-1" style="flex: 5" title="Task 1: Paged reads · 0/5 steps"
-              ><i style="width: 0%"></i><span>T1</span></a
+            <a class="seg" href="#task-1" style="flex: 5" title="Task 1: Paged reads · 5/5 steps"
+              ><i style="width: 100%"></i><span>T1</span></a
             ><a
               class="seg"
               href="#task-2"
               style="flex: 5"
-              title="Task 2: find_free_space · 0/5 steps"
-              ><i style="width: 0%"></i><span>T2</span></a
-            ><a class="seg" href="#task-3" style="flex: 5" title="Task 3: file_notes · 0/5 steps"
-              ><i style="width: 0%"></i><span>T3</span></a
-            ><a class="seg" href="#task-4" style="flex: 5" title="Task 4: Plan limits · 0/5 steps"
-              ><i style="width: 0%"></i><span>T4</span></a
+              title="Task 2: find_free_space · 5/5 steps"
+              ><i style="width: 100%"></i><span>T2</span></a
+            ><a class="seg" href="#task-3" style="flex: 5" title="Task 3: file_notes · 5/5 steps"
+              ><i style="width: 100%"></i><span>T3</span></a
+            ><a class="seg" href="#task-4" style="flex: 5" title="Task 4: Plan limits · 5/5 steps"
+              ><i style="width: 100%"></i><span>T4</span></a
             >
           </div>
         </section>
@@ -879,7 +880,7 @@ server/src/tools.ts"
         </section>
         <section>
           <h2 id="tasks">Tasks</h2>
-          <article class="task" id="task-1">
+          <article class="task complete" id="task-1">
             <header>
               <span class="tn">TASK 1</span>
               <h3>Paged reads</h3>
@@ -888,7 +889,7 @@ server/src/tools.ts"
                 href="../../specs/2026-11-02-relay-reliability-requirements.html#R-VIS-02"
                 title="Large reads in pages (should)"
                 >R-VIS-02</a
-              ><span class="count">0/5 steps</span>
+              ><span class="count">5/5 steps</span>
             </header>
             <h4 class="lab">Files</h4>
             <ul>
@@ -912,7 +913,7 @@ server/src/tools.ts"
               </li>
             </ul>
             <ul>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 1: Write the failing tests</strong> on a synthetic 5,000-node tree:
@@ -925,7 +926,7 @@ server/src/tools.ts"
                   </ul>
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 2: Run them and see them fail.</strong>
@@ -944,11 +945,11 @@ server/src/tools.ts"
                   </ul>
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div><strong>Step 3: Implement</strong> the budgeted walk and the cursor.</div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 4: Run them and see them pass.</strong>
@@ -966,13 +967,13 @@ server/src/tools.ts"
                   </ul>
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div><strong>Step 5: Commit</strong> <code>feat: paged reads</code>.</div>
               </li>
             </ul>
           </article>
-          <article class="task" id="task-2">
+          <article class="task complete" id="task-2">
             <header>
               <span class="tn">TASK 2</span>
               <h3><code>find_free_space</code></h3>
@@ -981,7 +982,7 @@ server/src/tools.ts"
                 href="../../specs/2026-11-02-relay-reliability-requirements.html#R-CANVAS-01"
                 title="Find free space on a page (could)"
                 >R-CANVAS-01</a
-              ><span class="count">0/5 steps</span>
+              ><span class="count">5/5 steps</span>
             </header>
             <h4 class="lab">Files</h4>
             <ul>
@@ -1017,7 +1018,7 @@ server/src/tools.ts"
               </li>
             </ul>
             <ul>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 1: Write the failing tests:</strong>
@@ -1031,7 +1032,7 @@ server/src/tools.ts"
                   </ul>
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 2: Run them and see them fail.</strong>
@@ -1050,14 +1051,14 @@ server/src/tools.ts"
                   </ul>
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 3: Implement</strong> the search and the tool
                   (<code>add-mcp-tool</code>).
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 4: Run them and see them pass.</strong>
@@ -1075,13 +1076,13 @@ server/src/tools.ts"
                   </ul>
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div><strong>Step 5: Commit</strong> <code>feat: find_free_space</code>.</div>
               </li>
             </ul>
           </article>
-          <article class="task" id="task-3">
+          <article class="task complete" id="task-3">
             <header>
               <span class="tn">TASK 3</span>
               <h3><code>file_notes</code></h3>
@@ -1090,7 +1091,7 @@ server/src/tools.ts"
                 href="../../specs/2026-11-02-relay-reliability-requirements.html#R-CANVAS-02"
                 title="Project notes kept in the file (could)"
                 >R-CANVAS-02</a
-              ><span class="count">0/5 steps</span>
+              ><span class="count">5/5 steps</span>
             </header>
             <h4 class="lab">Files</h4>
             <ul>
@@ -1120,7 +1121,7 @@ server/src/tools.ts"
               </li>
             </ul>
             <ul>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 1: Write the failing tests:</strong>
@@ -1132,7 +1133,7 @@ server/src/tools.ts"
                   </ul>
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 2: Run them and see them fail.</strong>
@@ -1151,14 +1152,14 @@ server/src/tools.ts"
                   </ul>
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 3: Implement</strong> the store, <code>hasNotes</code> and the tool
                   (<code>add-mcp-tool</code>).
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 4: Run them and see them pass.</strong>
@@ -1176,13 +1177,13 @@ server/src/tools.ts"
                   </ul>
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div><strong>Step 5: Commit</strong> <code>feat: file_notes</code>.</div>
               </li>
             </ul>
           </article>
-          <article class="task" id="task-4">
+          <article class="task complete" id="task-4">
             <header>
               <span class="tn">TASK 4</span>
               <h3>Plan limits</h3>
@@ -1191,7 +1192,7 @@ server/src/tools.ts"
                 href="../../specs/2026-11-02-relay-reliability-requirements.html#R-CAP-01"
                 title="Plan limits known before editing (should)"
                 >R-CAP-01</a
-              ><span class="count">0/5 steps</span>
+              ><span class="count">5/5 steps</span>
             </header>
             <h4 class="lab">Files</h4>
             <ul>
@@ -1217,7 +1218,7 @@ server/src/tools.ts"
               </li>
             </ul>
             <ul>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 1: Write the failing tests:</strong>
@@ -1230,7 +1231,7 @@ server/src/tools.ts"
                   </ul>
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 2: Run them and see them fail.</strong>
@@ -1250,14 +1251,14 @@ server/src/tools.ts"
                   </ul>
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 3: Implement</strong> the learner, <code>whoami</code>'s field and
                   the hint.
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 4: Run them and see them pass.</strong>
@@ -1276,7 +1277,7 @@ server/src/tools.ts"
                   </ul>
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 5: Commit</strong>

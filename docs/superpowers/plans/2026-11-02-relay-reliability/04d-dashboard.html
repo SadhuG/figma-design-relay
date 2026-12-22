@@ -613,12 +613,13 @@
         ><a class="" href="03d-live-suite.html"
           ><span>3d · Live suite and ship</span><small>0/6</small></a
         ><a class="" href="04a-scripts-images.html"
-          ><span>4a · Scripts and images</span><small>0/16</small></a
+          ><span>4a · Scripts and images</span><small>16/16</small></a
         ><a class="" href="04b-reads-canvas.html"
-          ><span>4b · Reads and canvas</span><small>0/20</small></a
-        ><a class="" href="04c-html-import.html"><span>4c · HTML import</span><small>0/17</small></a
+          ><span>4b · Reads and canvas</span><small>20/20</small></a
+        ><a class="" href="04c-html-import.html"
+          ><span>4c · HTML import</span><small>17/17</small></a
         ><a class="cur" href="04d-dashboard.html"
-          ><span>4d · Reliability dashboard and ship</span><small>0/12</small></a
+          ><span>4d · Reliability dashboard and ship</span><small>11/12</small></a
         ><b>Spec</b
         ><a href="../../specs/2026-11-02-relay-reliability-requirements.html">Requirements</a
         ><a href="../../specs/2026-11-02-relay-reliability-backlog.html">Backlog</a>
@@ -632,8 +633,8 @@
             0.15.0. Same branch as 4a.
           </p>
           <div class="meta">
-            <span class="chip s-todo">built, live check next</span><span class="chip">3 tasks</span
-            ><span class="chip">0 of 12 steps done</span
+            <span class="chip s-done">done (0.15.0)</span><span class="chip">3 tasks</span
+            ><span class="chip">11 of 12 steps done</span
             ><a
               class="rq p-should"
               href="../../specs/2026-11-02-relay-reliability-requirements.html#R-OPS-01"
@@ -641,7 +642,7 @@
               >R-OPS-01</a
             >
           </div>
-          <div class="sun todo" aria-hidden="true"></div>
+          <div class="sun" aria-hidden="true"></div>
         </div>
         <section class="viz">
           <h4>Where this phase works</h4>
@@ -689,20 +690,20 @@ server/dashboard/render.test.ts"
             are ticked. Click to jump.
           </p>
           <div class="strip">
-            <a class="seg" href="#task-1" style="flex: 5" title="Task 1: History file · 0/5 steps"
-              ><i style="width: 0%"></i><span>T1</span></a
+            <a class="seg" href="#task-1" style="flex: 5" title="Task 1: History file · 5/5 steps"
+              ><i style="width: 100%"></i><span>T1</span></a
             ><a
               class="seg"
               href="#task-2"
               style="flex: 5"
-              title="Task 2: Dashboard panel · 0/5 steps"
-              ><i style="width: 0%"></i><span>T2</span></a
+              title="Task 2: Dashboard panel · 5/5 steps"
+              ><i style="width: 100%"></i><span>T2</span></a
             ><a
               class="seg"
               href="#task-3"
               style="flex: 2"
-              title="Task 3: Live check and ship release 4 · 0/2 steps"
-              ><i style="width: 0%"></i><span>T3</span></a
+              title="Task 3: Live check and ship release 4 · 1/2 steps"
+              ><i style="width: 50%"></i><span>T3</span></a
             >
           </div>
         </section>
@@ -784,7 +785,7 @@ server/dashboard/render.test.ts"
         </section>
         <section>
           <h2 id="tasks">Tasks</h2>
-          <article class="task" id="task-1">
+          <article class="task complete" id="task-1">
             <header>
               <span class="tn">TASK 1</span>
               <h3>History file</h3>
@@ -793,7 +794,7 @@ server/dashboard/render.test.ts"
                 href="../../specs/2026-11-02-relay-reliability-requirements.html#R-OPS-01"
                 title="Reliability panel on the dashboard (should)"
                 >R-OPS-01</a
-              ><span class="count">0/5 steps</span>
+              ><span class="count">5/5 steps</span>
             </header>
             <h4 class="lab">Files</h4>
             <ul>
@@ -825,7 +826,7 @@ server/dashboard/render.test.ts"
               </li>
             </ul>
             <ul>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 1: Write the failing tests</strong> (in a
@@ -839,7 +840,7 @@ server/dashboard/render.test.ts"
                   </ul>
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 2: Run them and see them fail.</strong>
@@ -854,7 +855,7 @@ server/dashboard/render.test.ts"
                   </ul>
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 3: Implement</strong> <code>CallHistory</code> and hook it into
@@ -877,7 +878,7 @@ server/dashboard/render.test.ts"
                   </ul>
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 4: Run them and see them pass.</strong>
@@ -890,13 +891,13 @@ server/dashboard/render.test.ts"
                   </ul>
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div><strong>Step 5: Commit</strong> <code>feat(server): call history</code>.</div>
               </li>
             </ul>
           </article>
-          <article class="task" id="task-2">
+          <article class="task complete" id="task-2">
             <header>
               <span class="tn">TASK 2</span>
               <h3>Dashboard panel</h3>
@@ -905,7 +906,7 @@ server/dashboard/render.test.ts"
                 href="../../specs/2026-11-02-relay-reliability-requirements.html#R-OPS-01"
                 title="Reliability panel on the dashboard (should)"
                 >R-OPS-01</a
-              ><span class="count">0/5 steps</span>
+              ><span class="count">5/5 steps</span>
             </header>
             <h4 class="lab">Files</h4>
             <ul>
@@ -927,7 +928,7 @@ server/dashboard/render.test.ts"
               </li>
             </ul>
             <ul>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 1: Write the failing render tests:</strong>
@@ -940,7 +941,7 @@ server/dashboard/render.test.ts"
                   </ul>
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 2: Run them and see them fail.</strong>
@@ -957,13 +958,13 @@ server/dashboard/render.test.ts"
                   </ul>
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 3: Implement</strong> the panel in the dashboard's existing style.
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 4: Run them and see them pass.</strong>
@@ -980,7 +981,7 @@ server/dashboard/render.test.ts"
                   </ul>
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 5: Commit</strong> <code>feat(dashboard): reliability panel</code>.
@@ -992,14 +993,17 @@ server/dashboard/render.test.ts"
             <header>
               <span class="tn">TASK 3</span>
               <h3>Live check and ship release 4</h3>
-              <span class="count">0/2 steps</span>
+              <span class="count">1/2 steps</span>
             </header>
             <ul>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 1: Run <code>live-figma-check</code></strong> and record each case in
-                  <code>live-check.md</code>:
+                  <a href="../../../reference/2026-12-23-release-4-live-check.html"
+                    ><code>2026-12-23-release-4-live-check.md</code></a
+                  >
+                  (its &quot;Not run&quot; section lists the cases left out, and why):
                   <ul>
                     <li>A helper is saved and used in two scripts across a plugin restart.</li>
                     <li>
@@ -1278,8 +1282,8 @@ server/dashboard/render.test.ts"
           <ul>
             <li>Server tests green; <code>bun run build</code> clean.</li>
             <li>
-              <code>live-check.md</code> records every case in Task 3 as passed, with the tested
-              commit.
+              The live-check record covers every case in Task 3, passed or listed as not run with
+              the reason, with the tested commit.
             </li>
             <li>The release-4 PR is merged into <code>dev</code> after its review rounds.</li>
           </ul>

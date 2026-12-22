@@ -613,13 +613,13 @@
         ><a class="" href="03d-live-suite.html"
           ><span>3d · Live suite and ship</span><small>0/6</small></a
         ><a class="" href="04a-scripts-images.html"
-          ><span>4a · Scripts and images</span><small>0/16</small></a
+          ><span>4a · Scripts and images</span><small>16/16</small></a
         ><a class="" href="04b-reads-canvas.html"
-          ><span>4b · Reads and canvas</span><small>0/20</small></a
+          ><span>4b · Reads and canvas</span><small>20/20</small></a
         ><a class="cur" href="04c-html-import.html"
-          ><span>4c · HTML import</span><small>0/17</small></a
+          ><span>4c · HTML import</span><small>17/17</small></a
         ><a class="" href="04d-dashboard.html"
-          ><span>4d · Reliability dashboard and ship</span><small>0/12</small></a
+          ><span>4d · Reliability dashboard and ship</span><small>11/12</small></a
         ><b>Spec</b
         ><a href="../../specs/2026-11-02-relay-reliability-requirements.html">Requirements</a
         ><a href="../../specs/2026-11-02-relay-reliability-backlog.html">Backlog</a>
@@ -638,8 +638,8 @@
             >)
           </p>
           <div class="meta">
-            <span class="chip s-todo">built, live check in 4d</span><span class="chip">4 tasks</span
-            ><span class="chip">0 of 17 steps done</span
+            <span class="chip s-done">done (0.15.0)</span><span class="chip">4 tasks</span
+            ><span class="chip">17 of 17 steps done</span
             ><a
               class="rq p-could"
               href="../../specs/2026-11-02-relay-reliability-requirements.html#R-CAP-02"
@@ -647,7 +647,7 @@
               >R-CAP-02</a
             >
           </div>
-          <div class="sun todo" aria-hidden="true"></div>
+          <div class="sun" aria-hidden="true"></div>
         </div>
         <section class="viz">
           <h4>Where this phase works</h4>
@@ -703,26 +703,26 @@ docs/guides/"
               class="seg"
               href="#task-1"
               style="flex: 5"
-              title="Task 1: Vendored serializer, built and served · 0/5 steps"
-              ><i style="width: 0%"></i><span>T1</span></a
+              title="Task 1: Vendored serializer, built and served · 5/5 steps"
+              ><i style="width: 100%"></i><span>T1</span></a
             ><a
               class="seg"
               href="#task-2"
               style="flex: 4"
-              title="Task 2: Images load on the server · 0/4 steps"
-              ><i style="width: 0%"></i><span>T2</span></a
+              title="Task 2: Images load on the server · 4/4 steps"
+              ><i style="width: 100%"></i><span>T2</span></a
             ><a
               class="seg"
               href="#task-3"
               style="flex: 3"
-              title="Task 3: Report skipped CSS · 0/3 steps"
-              ><i style="width: 0%"></i><span>T3</span></a
+              title="Task 3: Report skipped CSS · 3/3 steps"
+              ><i style="width: 100%"></i><span>T3</span></a
             ><a
               class="seg"
               href="#task-4"
               style="flex: 5"
-              title="Task 4: Fidelity fixture and re-test · 0/5 steps"
-              ><i style="width: 0%"></i><span>T4</span></a
+              title="Task 4: Fidelity fixture and re-test · 5/5 steps"
+              ><i style="width: 100%"></i><span>T4</span></a
             >
           </div>
         </section>
@@ -899,7 +899,7 @@ docs/guides/"
         </section>
         <section>
           <h2 id="tasks">Tasks</h2>
-          <article class="task" id="task-1">
+          <article class="task complete" id="task-1">
             <header>
               <span class="tn">TASK 1</span>
               <h3>Vendored serializer, built and served</h3>
@@ -908,7 +908,7 @@ docs/guides/"
                 href="../../specs/2026-11-02-relay-reliability-requirements.html#R-CAP-02"
                 title="HTML import fidelity (could)"
                 >R-CAP-02</a
-              ><span class="count">0/5 steps</span>
+              ><span class="count">5/5 steps</span>
             </header>
             <p>
               <strong>Files:</strong> create <code>server/html-to-figma/</code> (vendored source,
@@ -918,7 +918,7 @@ docs/guides/"
               <code>.gitignore</code> if needed.
             </p>
             <ul>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 1:</strong> Vendor upstream <code>src/browser/*.ts</code> and the
@@ -927,7 +927,7 @@ docs/guides/"
                   the <code>file-type</code> import and the image-fetch helper that needs it.
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 2: Failing tests</strong> for the patches, as pure functions:
@@ -958,7 +958,7 @@ docs/guides/"
                   </ul>
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 3:</strong> Implement the patches; the root layer gains
@@ -969,7 +969,7 @@ docs/guides/"
                   or CORS), leaving the url otherwise.
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 4: Failing test, then route:</strong>
@@ -977,7 +977,7 @@ docs/guides/"
                   type; missing file → 404 naming the fix.
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 5:</strong>
@@ -990,7 +990,7 @@ docs/guides/"
             </ul>
             <p>html-to-figma serializer`.</p>
           </article>
-          <article class="task" id="task-2">
+          <article class="task complete" id="task-2">
             <header>
               <span class="tn">TASK 2</span>
               <h3>Images load on the server</h3>
@@ -999,7 +999,7 @@ docs/guides/"
                 href="../../specs/2026-11-02-relay-reliability-requirements.html#R-CAP-02"
                 title="HTML import fidelity (could)"
                 >R-CAP-02</a
-              ><span class="count">0/4 steps</span>
+              ><span class="count">4/4 steps</span>
             </header>
             <p>
               <strong>Files:</strong> create <code>server/src/html-images.ts</code>,
@@ -1010,7 +1010,7 @@ docs/guides/"
               <code>processLayer.ts</code> and their tests.
             </p>
             <ul>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 1: Failing tests</strong> (server, <code>mkdtemp</code> workspace):
@@ -1025,7 +1025,7 @@ docs/guides/"
               image is shrunk`.
             </p>
             <ul>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 2: Failing tests</strong> (plugin):
@@ -1033,7 +1033,7 @@ docs/guides/"
                   <code>fill without bytes or hash is dropped and other fills stay</code>.
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 3:</strong> Implement.
@@ -1042,7 +1042,7 @@ docs/guides/"
                   <code>image-not-loaded</code>.
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 4:</strong> <code>bun test</code> and <code>bun run build</code> in
@@ -1055,7 +1055,7 @@ docs/guides/"
               </li>
             </ul>
           </article>
-          <article class="task" id="task-3">
+          <article class="task complete" id="task-3">
             <header>
               <span class="tn">TASK 3</span>
               <h3>Report skipped CSS</h3>
@@ -1064,7 +1064,7 @@ docs/guides/"
                 href="../../specs/2026-11-02-relay-reliability-requirements.html#R-CAP-02"
                 title="HTML import fidelity (could)"
                 >R-CAP-02</a
-              ><span class="count">0/3 steps</span>
+              ><span class="count">3/3 steps</span>
             </header>
             <p>
               <strong>Files:</strong> modify <code>plugin/src/main/code.ts</code> (<code
@@ -1074,7 +1074,7 @@ docs/guides/"
               row and <code>import_html_layers</code> note; tests beside.
             </p>
             <ul>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 1: Failing tests:</strong> result gains
@@ -1085,14 +1085,14 @@ docs/guides/"
                   <code>/html-to-figma.js</code>; the result is otherwise unchanged.
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 2–4:</strong> FAIL → implement → PASS (<code>bun test</code>,
                   typecheck, both builds).
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 5:</strong> Commit
@@ -1101,7 +1101,7 @@ docs/guides/"
               </li>
             </ul>
           </article>
-          <article class="task" id="task-4">
+          <article class="task complete" id="task-4">
             <header>
               <span class="tn">TASK 4</span>
               <h3>Fidelity fixture and re-test</h3>
@@ -1110,7 +1110,7 @@ docs/guides/"
                 href="../../specs/2026-11-02-relay-reliability-requirements.html#R-CAP-02"
                 title="HTML import fidelity (could)"
                 >R-CAP-02</a
-              ><span class="count">0/5 steps</span>
+              ><span class="count">5/5 steps</span>
             </header>
             <p>
               <strong>Files:</strong> create
@@ -1120,7 +1120,7 @@ docs/guides/"
               <code>docs/guides/</code> HTML-import notes.
             </p>
             <ul>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 1:</strong> Build the page: image fills (data URL and file), z-index
@@ -1129,7 +1129,7 @@ docs/guides/"
                   a rotated square, wrapped mixed inline text.
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 2:</strong> Controller exports <code>fidelity.json</code> in a real
@@ -1138,7 +1138,7 @@ docs/guides/"
                   >).
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 3: Test</strong> on the JSON: weights present, paint order as Step 2
@@ -1146,7 +1146,7 @@ docs/guides/"
                   <code>transform</code>, <code>pseudo-element</code>. PASS.
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 4:</strong> Rewrite the guide's HTML section: use the relay's
@@ -1154,7 +1154,7 @@ docs/guides/"
                   <code>still needed</code>, pending the live import in 4d.
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 5:</strong> Commit
