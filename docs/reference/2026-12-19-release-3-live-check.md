@@ -10,7 +10,8 @@ recorded in [`2026-11-14-release-3-live-check.md`](2026-11-14-release-3-live-che
 ## Setup
 
 - **Candidate:** branch `feat/relay-script-jobs` at `0ba7f7f`. Plugin build: `code.js` SHA-256
-  `6b1d3bc072fcd703…`. Everything below ran on this build on 2026-12-20, 00:26 to 00:40 IST.
+  `6b1d3bc072fcd703…`. The results in "Design file" and "FigJam and Slides" ran on
+  this build on 2026-12-20, 00:26 to 00:40 IST. Checks made on other builds name them.
 - **Relay:** the candidate's own leader on 127.0.0.1:2017 (`server/.smoke/hold-leader.mjs`,
   `FIGMA_DESIGN_RELAY_WAIT_MS=20000`). The Dev plugin dials its slot's port, 1998, where a small
   proxy passes everything to 2017 and can cut the socket on demand.

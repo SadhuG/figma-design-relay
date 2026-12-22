@@ -2187,7 +2187,7 @@ test("a job runs without page following when Figma refuses the listener, and say
     // The tracker is let go: a later job tracks normally.
     api.on = on;
     const next = await dispatch("run_script", undefined, { code: "return 4;" });
-    expect(next.data.changes.note).toBeUndefined();
+    expect(next.data.changes.note ?? "").not.toContain("Page switches made outside the script");
   } finally {
     Object.assign(api, { on, currentPage });
   }

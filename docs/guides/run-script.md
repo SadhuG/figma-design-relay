@@ -103,8 +103,9 @@ other symbol → `"mixed"`; circular references → `"[circular]"`; functions �
   compared, by the script, by hand or by "show nodes"; other people's edits may appear as created
   or removed layers, and property changes are never listed. An error ends with a `Changes:` line
   only when something was created or removed, or may have been missed; the full list is in
-  `get_job`. `mayBeIncomplete: true` means a page was first compared part-way through, or added or
-  deleted uncompared, so layers may be missing even from empty lists: inspect the file. With
+  `get_job`. `mayBeIncomplete: true` means not every page was compared from the start (usual in a
+  file with several pages), so layers may be missing even from empty lists: inspect any other page
+  the script touched. With
   `mayIncludeMoved: true` some page was not compared from the start: a created id may be an existing layer moved
   in from it, and a removed one moved away, so check with `get_node` before deleting.
 

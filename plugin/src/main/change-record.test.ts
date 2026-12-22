@@ -366,7 +366,15 @@ describe("pages first compared part-way through", () => {
     expect(line).toContain("may be missing");
   });
 
-  test("a page made or deleted without being compared flags the lists too", async () => {
+  // A script can load a page and edit it without making it current: nothing shows it did.
+  test("a page never compared flags the lists, whether it was there, made or deleted", async () => {
+    const edited = await run(
+      { p1: ["a"], p2: ["x"] },
+      (doc) => void doc.live.get("p2")!.delete("x")
+    );
+    expect(edited.mayBeIncomplete).toBe(true);
+    expect(attachChanges({ error: "boom" }, edited).error).toContain("Changes: created 0");
+
     const made = await run({ p1: ["a"] }, (doc) => void doc.live.set("made", new Set(["f"])));
     expect(made.mayBeIncomplete).toBe(true);
     const gone = await run({ p1: ["a"], p2: ["x"] }, (doc) => void doc.live.delete("p2"));
@@ -384,10 +392,20 @@ describe("pages first compared part-way through", () => {
     expect(record.mayBeIncomplete).toBe(true);
   });
 
-  test("a page never reached that keeps its place, or one reached before any edit, flags nothing", async () => {
-    const other = await run({ p1: ["a"], p2: ["x"] }, () => {});
-    expect(other.mayBeIncomplete).toBeUndefined();
-    expect(other.note).toBeUndefined();
+  test("a skipped page flags the lists, on the error too", async () => {
+    const tracker = new ChangeTracker({ snapshot: async () => null, pageIds: () => ["p1"] });
+    await tracker.begin({ id: "p1" });
+    await tracker.ready();
+    const record = await tracker.finish();
+    expect(record.mayBeIncomplete).toBe(true);
+    expect(attachChanges({ error: "boom" }, record).error).toContain("may be missing");
+  });
+
+  test("with every page compared from the start, there is nothing to flag", async () => {
+    const only = await run({ p1: ["a"] }, () => {});
+    expect(only.mayBeIncomplete).toBeUndefined();
+    expect(only.note).toBeUndefined();
+    expect(attachChanges({ error: "boom" }, only).error).toBe("boom");
     const early = await run({ p1: ["a"], p2: ["x"] }, (doc, tracker) =>
       tracker.visit(doc.page("p2"), { untouched: true })
     );

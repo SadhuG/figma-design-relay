@@ -21,6 +21,7 @@ import {
   ABSOLUTE_CEILING_MS,
   HARD_CEILING_MS,
   STALL_MS,
+  WAIT_LIMIT_MS as FULL_WAIT_MS,
   JOB_TRACKED_TOOLS,
   JobStore,
   resolveWaitLimit,
@@ -54,14 +55,23 @@ export function timeoutMessage(requestType: string, requestId: string): string {
     requestType === "run_script" || requestType === RUN_SCRIPT_FONTS
       ? ` Request id: ${requestId}.`
       : "";
-  return (
+  const waited =
     "Request timed out (3 minutes). It may have waited in the plugin's queue behind a running " +
     "job (get_job lists them), or Figma may still be running it, and its edits may continue " +
-    "to appear. Do not re-run the same call blindly: inspect the result first (the ids you " +
-    "planned to create, or the page) before retrying." +
-    id
-  );
+    "to appear. Do not re-run the same call blindly: ";
+  // A quick edit has no job to ask about, and a plain read can answer before it ends.
+  if (!isReadRequest(requestType) && !JOB_TRACKED_TOOLS.has(requestType)) {
+    return `${waited}${CHECK_QUICK_EDIT}`;
+  }
+  return `${waited}inspect the result first (the ids you planned to create, or the page) before retrying.${id}`;
 }
+
+/**
+ * How to find out what a quick edit did once its answer is lost. Each run of the plugin has its
+ * own queue, so a script waits behind the edit only in the run that has it.
+ */
+const CHECK_QUICK_EDIT =
+  "a read can miss it while it runs, so check with a run_script that only reads: in the same window it waits behind the edit (get_node does not). If the plugin was relaunched there, the edit has ended. If another window or a copy of the file may be answering instead, close the plugin in the original window first. Then retry only if the edit is missing.";
 
 interface PendingRequest {
   resolve: (resp: BridgeResponse) => void;
@@ -389,8 +399,7 @@ const MAY_STILL_RUN =
   "Figma may still be running it: make sure it has ended (closing or relaunching the plugin in its window ends it, and any other job there), then inspect the file before re-running.";
 
 /** Said of a quick edit whose connection dropped before its answer. */
-const EDIT_MAY_FINISH =
-  "The edit may already be under way in Figma and may still finish, and a read can miss it while it runs: check the file with a run_script that only reads (it waits behind the edit, unlike get_node) before retrying it.";
+const EDIT_MAY_FINISH = `The edit may already be under way in Figma and may still finish. Before retrying: ${CHECK_QUICK_EDIT}`;
 
 /** What replaces MAY_STILL_RUN once the plugin has answered after all. */
 const HAS_ENDED = "The script has since ended: inspect the file before re-running.";
@@ -478,7 +487,7 @@ export const CANCELLED_OVERLAPPED_MESSAGE =
 
 /** What an unconfirmed cancel can still do, said whenever the relay can't tell if it arrived. */
 const CANCEL_IF_RECEIVED =
-  "If the plugin receives it, it takes effect only if the script pauses (about 20 ms) between batches and then calls figma: a script without such pauses runs to the end, and a search, import or diagram can't be stopped. Call get_job: it shows cancelRequested: true once the plugin confirms.";
+  "If the plugin receives it, a job still waiting in the queue is removed before it starts, and a running script stops only if it pauses (about 20 ms) between batches and then calls figma; without such pauses it runs to the end, as does a running search, import or diagram. Call get_job: it shows cancelRequested: true once the plugin confirms.";
 
 /** cancel_job's answer when the plugin did not confirm in time: Figma is probably still busy. */
 export const CANCEL_BUSY_MESSAGE = `The cancel was sent, but Figma has not confirmed the cancel within 10 seconds (it is probably busy with the job), so whether it will stop is not known. ${CANCEL_IF_RECEIVED}`;
@@ -530,6 +539,10 @@ function queuedLine(job: JobRecord | undefined): string {
 }
 
 /** The answer text of a job still in Figma: queued (naming what it waits behind) or running. */
+/** The same for a caller whose relay is from before jobs: it has no get_job to call. */
+const noJobToolsMessage = (jobId: string): string =>
+  `Figma has not finished this call after 170 seconds; it goes on as job ${jobId}. Do not re-run it: that could repeat its edits. This AI tool's relay session is older than the one it goes through and has no tool to follow a job. Restart this AI tool so both run the same relay version, then call get_job with that jobId; or wait for the edits to finish and inspect the file.`;
+
 function stillInFigma(jobId: string, job: JobRecord | undefined): string {
   const where =
     job?.state === "queued"
@@ -2490,7 +2503,9 @@ ${notice}`);
       if (params && Object.keys(params).length > 0) {
         request.params = params;
       }
-      const waitMs = tracked ? this.waitLimitMs : (options.timeoutMs ?? REQUEST_TIMEOUT_MS);
+      // A caller without job tools gets the full limit: it can't come back for the result.
+      const jobWaitMs = options.noJobTools ? FULL_WAIT_MS : this.waitLimitMs;
+      const waitMs = tracked ? jobWaitMs : (options.timeoutMs ?? REQUEST_TIMEOUT_MS);
       request.waitBudgetMs = waitMs;
       // Same machine, same clock: the plugin compares this to its own Date.now().
       if (!tracked) request.deadlineAt = Date.now() + waitMs;
@@ -2515,6 +2530,10 @@ ${notice}`);
         if (answered) return;
         answered = true;
         const now = this.jobs.get(requestId);
+        if (options.noJobTools) {
+          rejectLogged(new Error(noJobToolsMessage(requestId)));
+          return;
+        }
         resolveLogged({
           type: requestType,
           requestId,

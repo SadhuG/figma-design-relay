@@ -33,8 +33,9 @@ export interface ChangeRecord {
    */
   mayIncludeMoved?: true;
   /**
-   * The lists may lack layers, also when they are empty: a page was first compared part-way
-   * through the job, or was added or deleted without being compared.
+   * The lists may lack layers, also when they are empty: some page was not compared, or only
+   * from part-way through the job. A script can edit a page without making it current, and
+   * nothing tells the plugin that it did.
    */
   mayBeIncomplete?: true;
   /** Absent when nothing was created, removed, skipped or missed and the snapshots were quick. */
@@ -70,9 +71,8 @@ const MOVED_NOTE =
 
 /** Why a record's lists may lack layers (see `mayBeIncomplete`). */
 const INCOMPLETE_NOTE =
-  "Layers may be missing from these lists: a page was first compared part-way through the job, " +
-  "or was added or deleted without being compared, so what was created or removed there before " +
-  "is not listed. Inspect the file.";
+  "Layers may be missing from these lists: not every page was compared from the start. If the job " +
+  "touched another page, inspect it.";
 
 export interface SkippedPage {
   pageId: string;
@@ -85,10 +85,8 @@ export interface DiffOptions {
   elapsedMs?: number;
   /** Extra sentences for the note (a page-following failure, say). */
   notes?: string[];
-  /** Some page was not compared from the start: a listed id may be a moved layer. */
+  /** Some page was not compared from the start: ids may be missing, or be moved layers. */
   uncompared?: boolean;
-  /** Layers may have been created or removed unseen: the record says so, whatever it lists. */
-  incomplete?: boolean;
 }
 
 const BASE_NOTE =
@@ -100,7 +98,7 @@ const BASE_NOTE =
 const buildNote = (opts: DiffOptions, moved: boolean): string => {
   const parts = [BASE_NOTE];
   if (moved) parts.push(MOVED_NOTE);
-  if (opts.incomplete) parts.push(INCOMPLETE_NOTE);
+  if (opts.uncompared) parts.push(INCOMPLETE_NOTE);
   parts.push(...(opts.notes ?? []));
   for (const skip of opts.skipped ?? []) {
     parts.push(
@@ -155,7 +153,7 @@ export const diffSnapshots = (
   const quiet =
     createdCount === 0 &&
     removedCount === 0 &&
-    !opts.incomplete &&
+    !opts.uncompared &&
     (opts.skipped ?? []).length === 0 &&
     (opts.notes ?? []).length === 0 &&
     (opts.elapsedMs ?? 0) <= SLOW_SNAPSHOT_MS;
@@ -167,7 +165,7 @@ export const diffSnapshots = (
     counts: { created: createdCount, changed: null, removed: removedCount },
     truncated: createdCount > created.length || removedCount > removed.length,
     ...(moved ? { mayIncludeMoved: true as const } : {}),
-    ...(opts.incomplete ? { mayBeIncomplete: true as const } : {}),
+    ...(opts.uncompared ? { mayBeIncomplete: true as const } : {}),
     ...(quiet ? {} : { note: buildNote(opts, moved) }),
   };
 };
@@ -249,27 +247,13 @@ export class ChangeTracker {
     return this.add(page);
   }
 
-  /**
-   * Remembers the file's pages: a layer can have come from, or gone to, any of them. Returns
-   * those it has now.
-   */
-  private notePages(): Set<string> {
+  /** Remembers the file's pages: a layer can have come from, or gone to, any of them. */
+  private notePages(): void {
     try {
-      const ids = new Set(this.deps.pageIds?.() ?? []);
-      for (const id of ids) this.allPages?.add(id);
-      return ids;
+      for (const id of this.deps.pageIds?.() ?? []) this.allPages?.add(id);
     } catch {
       this.allPages = undefined;
-      return new Set();
     }
-  }
-
-  /** A page was added or deleted during the job and is in neither of the compared sets. */
-  private missedPages(now: Set<string>, after: Map<string, Set<string>>): boolean {
-    if (!this.allPages) return false;
-    return [...this.allPages].some(
-      (id) => !after.has(id) && this.firstPages.has(id) !== now.has(id)
-    );
   }
 
   /** Adds a sentence to the record's note. */
@@ -364,11 +348,13 @@ export class ChangeTracker {
       }
       after.set(id, ids);
     }
-    const pagesNow = this.notePages();
+    this.notePages();
     const record = diffSnapshots(this.before, after, {
       uncompared:
-        this.lateBaseline || !this.allPages || [...this.allPages].some((id) => !after.has(id)),
-      incomplete: this.lateBaseline || this.missedPages(pagesNow, after),
+        this.lateBaseline ||
+        this.skipped.length > 0 ||
+        !this.allPages ||
+        [...this.allPages].some((id) => !after.has(id)),
       skipped: this.skipped,
       elapsedMs: this.elapsed,
       notes: this.notes,

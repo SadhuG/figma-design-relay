@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { guardFigma } from "./script-guard";
-import { MAX_RESULT_CHARS, MAX_SCRIPT_CHARS, runScript } from "./script-runner";
+import { MAX_RESULT_CHARS, MAX_SCRIPT_CHARS, UNGUARDED_NOTE, runScript } from "./script-runner";
 
 /**
  * Test evaluator. `runScript`'s production default uses *direct* eval so the
@@ -198,8 +198,8 @@ describe("runScript", () => {
       expect(outcome.ok).toBe(false);
       expect((outcome as { error: string }).error).toContain("SyntaxError");
       expect(sources.map((s) => s.slice(0, s.indexOf("=>")))).toEqual([
-        "(async (figma, relay) ",
-        "(async (figma) ",
+        "(async (__relayFigma, __relayApi) ",
+        "(async (__relayFigma) ",
         "(async () ",
       ]);
     });
@@ -241,6 +241,46 @@ describe("runScript", () => {
       });
       expect(seen).toEqual([]);
       delete g.__r7Seen;
+    });
+
+    // `var figma` may legally redeclare a parameter: it must still take the unguarded form, or
+    // a cancel would be promised to a script that no longer calls the guard.
+    test("var figma and function figma count as declaring figma too", async () => {
+      const { relay } = makeRelay();
+      const sources = {
+        var: "var figma = { tag: 'own' }; return figma.tag",
+        nested: "if (true) { var figma = { tag: 'own' }; } return figma.tag",
+        function: "function figma() {} figma.tag = 'own'; return figma.tag",
+      };
+      for (const code of Object.values(sources)) {
+        const seen: string[] = [];
+        const outcome = await runScript(code, evaluate, {
+          figma: { tag: "guarded" },
+          relay,
+          onUnguarded: () => seen.push("unguarded"),
+        });
+        expect(outcome).toMatchObject({ ok: true, value: "own", note: UNGUARDED_NOTE });
+        expect(seen).toEqual(["unguarded"]);
+      }
+    });
+
+    test("assigning to figma fails instead of dropping the guard unseen", async () => {
+      const { relay } = makeRelay();
+      const outcome = await runScript("figma = { tag: 'own' }; return figma.tag", evaluate, {
+        figma: { tag: "guarded" },
+        relay,
+      });
+      expect(outcome).toMatchObject({ ok: false });
+      expect((outcome as { error: string }).error).toContain("TypeError");
+    });
+
+    test("a script with its own var relay keeps the guarded figma", async () => {
+      const { relay } = makeRelay();
+      const outcome = await runScript("var relay = 2; return figma.tag + relay", evaluate, {
+        figma: { tag: "guarded" },
+        relay,
+      });
+      expect(outcome).toEqual({ ok: true, value: "guarded2" });
     });
 
     test("a script declaring both figma and relay runs too", async () => {

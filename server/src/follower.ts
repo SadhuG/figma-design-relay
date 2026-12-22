@@ -54,7 +54,7 @@ export class Follower {
     agent?: string,
     options: SendOptions = {}
   ): Promise<BridgeResponse> {
-    const rpcReq: RPCRequest = { tool: requestType };
+    const rpcReq: RPCRequest = { tool: requestType, jobs: true };
     if (nodeIds && nodeIds.length > 0) rpcReq.nodeIds = nodeIds;
     if (params && Object.keys(params).length > 0) rpcReq.params = params;
     // Sent whenever given, blank included: the leader refuses a blank key rather than read it

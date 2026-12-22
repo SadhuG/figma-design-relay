@@ -24,7 +24,18 @@ export type ScriptOutcome =
 /** The note a script gets when it declared its own `figma` and so ran without the guard. */
 export const UNGUARDED_NOTE = "This script declares its own figma, so it can't be cancelled.";
 
-/** The parameter lists tried in order when a scope is given; each retry follows a SyntaxError. */
+/**
+ * How each scoped name reaches the script: a binding in the body's own scope, not a parameter,
+ * because `var figma` may legally redeclare a parameter and would drop the guard unseen. As
+ * `const`, assigning to figma fails too. All on the first line, so line numbers don't move.
+ */
+const BINDINGS = {
+  figma: "const figma = __relayFigma;",
+  relay: "let relay = __relayApi;",
+} as const;
+const PARAMETERS = { figma: "__relayFigma", relay: "__relayApi" } as const;
+
+/** The names bound in each form tried when a scope is given; each retry follows a SyntaxError. */
 const SCOPED_FORMS: ReadonlyArray<ReadonlyArray<"figma" | "relay">> = [
   ["figma", "relay"],
   ["figma"],
@@ -39,11 +50,11 @@ const SCOPED_FORMS: ReadonlyArray<ReadonlyArray<"figma" | "relay">> = [
  *
  * @param code - The script source.
  * @param evaluate - Evaluator, injectable for tests. Defaults to direct eval.
- * @param scope - Optional `figma` and `relay` handed to the script as arguments.
+ * @param scope - Optional `figma` and `relay` bound in the script's scope.
  *   On a SyntaxError (for example a script declaring its own `relay` or `figma`) it
- *   recompiles with `(figma)`, then with `()`, the old unguarded form. Only the
+ *   recompiles with `figma` only, then with neither, the old unguarded form. Only the
  *   wrapper is compiled each time; the script body runs once. A script that needed
- *   `()` can't be cancelled, and its result says so in `note`. A real syntax error
+ *   that one can't be cancelled, and its result says so in `note`. A real syntax error
  *   fails all three and is reported as the script's own.
  * @returns The sanitised script value, or a structured failure.
  */
@@ -53,7 +64,7 @@ export const runScript = async (
   scope?: {
     figma: unknown;
     relay: RelayScriptApi;
-    /** Hears, before the body runs, that the script fell back to the unguarded `()` form. */
+    /** Hears, before the body runs, that the script fell back to the unguarded form. */
     onUnguarded?: () => void;
     /**
      * Asked just before the body runs: false when the relay's deadline passed while the script
@@ -83,10 +94,12 @@ export const runScript = async (
     const forms = scope ? SCOPED_FORMS : [[]];
     for (const [index, params] of forms.entries()) {
       try {
-        factory = evaluate(`(async (${params.join(", ")}) => {\n${code}\n})`);
+        const names = params.map((name) => PARAMETERS[name]).join(", ");
+        const bindings = params.map((name) => ` ${BINDINGS[name]}`).join("");
+        factory = evaluate(`(async (${names}) => {${bindings}\n${code}\n})`);
       } catch (error) {
-        // Engines word a redeclared parameter differently (Figma: "invalid redefinition of
-        // parameter name"), so retry on any SyntaxError; a real one fails every form.
+        // Engines word a redeclaration differently, so retry on any SyntaxError; a real one
+        // fails every form.
         const last = index === forms.length - 1;
         if (last || (error as { name?: unknown } | null)?.name !== "SyntaxError") throw error;
         continue;

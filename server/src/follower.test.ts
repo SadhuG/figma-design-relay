@@ -47,6 +47,14 @@ test("a reserved relay- or window key is sent exact, other keys as given", async
   expect(seen.at(-1)!.exactForKey).toBeUndefined();
 });
 
+// The leader answers `running` only to a caller that can follow a job.
+test("every call says this relay knows jobs, beside the params", async () => {
+  const { follower, seen } = fakeLeader(() => ({ data: "ok" }));
+  await follower.sendWithParams("run_script", undefined, { code: "1" }, "k");
+  expect(seen[0]!.jobs).toBe(true);
+  expect(seen[0]!.params).toEqual({ code: "1" });
+});
+
 // A stored-answer-only call says so beside its params, so the leader never sends it on.
 test("storedOnly travels beside the params", async () => {
   const { follower, seen } = fakeLeader(() => ({ data: "ok" }));

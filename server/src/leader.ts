@@ -369,6 +369,7 @@ export class Leader {
               ? {}
               : { session: rpcSession(rpcReq.session) }),
             ...(rpcReq.storedOnly === true ? { storedOnly: true } : {}),
+            ...(rpcReq.jobs === true ? {} : { noJobTools: true }),
           }
         );
 

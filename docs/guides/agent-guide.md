@@ -346,8 +346,11 @@ A call that can outlive one MCP call (`run_script`, `import_html_layers`, `gener
   its window), then inspect the file (`get_node`, `get_screenshot`). A
   "Plugin disconnected" error ends with the job id: call `get_job`. For a quick edit
   (`create_frame`, say) there is no job: one still waiting in line is dropped, but one already under
-  way may still finish. Check the file before retrying it with a `run_script` that only reads: it
-  waits in line behind the edit, while `get_node` can answer before the edit ends and miss it.
+  way may still finish. Before retrying, check with a `run_script` that only reads: in the
+  same window it waits in line behind the edit, while `get_node` can answer before the edit ends and
+  miss it. Relaunching the plugin there ends the edit. If another window or a copy of the file may be
+  answering instead, close the plugin in the original window first. The same goes for a quick edit
+  that timed out after 3 minutes.
 - **Old results are dropped, not their jobs.** The relay keeps the last 100 finished results per
   file, plus up to 20 that no caller has read yet. An older job keeps its record, with
   `resultDropped: true` and no result, so `get_job` and a retry with its `requestKey` still find
@@ -365,10 +368,11 @@ A call that can outlive one MCP call (`run_script`, `import_html_layers`, `gener
   from the queue while running reports `changes: { unreliable: true, note }` with no ids. An
   error ends with a `Changes:` line only when something was created or removed, or may have been
   missed (never for a released job or a disconnect error); the full list is in `get_job`.
-- **Lists that may lack layers.** `mayBeIncomplete: true` means a page was first compared part-way
-  through the job, or was added or deleted without being compared: what the job did there before is
-  not listed, even when both lists are empty. Inspect the file. Pages the job makes and then makes
-  current are listed in full.
+- **Lists that may lack layers.** `mayBeIncomplete: true` means not every page was compared
+  from the start, which is usual in a file with several pages. A script can edit a page without
+  making it current, and the plugin can't tell, so layers may be missing even from empty lists. If
+  the job touched another page, inspect it. A page the job makes and then makes current is listed
+  in full.
 - **Moved layers.** A layer keeps its id when it moves, and only the pages above are compared.
   When the file has other pages, or the script reached one only after it began, the record says `mayIncludeMoved: true` (and an error's `Changes:`
   line says it too): a created id may be an existing layer the script moved in from another page,

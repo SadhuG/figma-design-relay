@@ -542,6 +542,39 @@ describe("dropVerdict", () => {
     expect(dropVerdict("k1", late, 375).ok).toBe(false);
   });
 
+  test("a lost reading that arrives after the reconnect was seen keeps the reconnect's time", () => {
+    // Back at 700 (seen at 750); get_job's "lost", sampled before that, lands at 800. Progress
+    // came at 760, before any later poll.
+    const v = dropVerdict(
+      "k1",
+      [
+        state(50, "running", 40),
+        poll(100, ["k1"], 1),
+        poll(750, ["k1"], 700),
+        state(800, "lost", 40),
+        poll(1000, ["k1"], 700),
+        state(1050, "running", 760),
+        state(2000, "done", 760),
+      ],
+      1500
+    );
+    expect(v.ok).toBe(true);
+    // A second real drop shows a new connection time, and progress must follow that one.
+    const twice = dropVerdict(
+      "k1",
+      [
+        state(50, "running", 40),
+        poll(100, ["k1"], 1),
+        poll(750, ["k1"], 700),
+        state(800, "lost", 760),
+        poll(1000, ["k1"], 900),
+        state(2000, "done", 760),
+      ],
+      1500
+    );
+    expect(twice.ok).toBe(false);
+  });
+
   test("a job still going at the cutoff is a timeout, not an end", () => {
     const v = dropVerdict("k1", [
       state(100, "running", 90),

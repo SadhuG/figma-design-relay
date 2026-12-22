@@ -306,6 +306,7 @@ export function dropVerdict(key, events, finishedAt) {
   let sawDrop = false;
   let backAt;
   let connectedAt;
+  let reconnectedAt;
   let lastProgressAt = -Infinity;
   let ended = false;
   for (const event of events) {
@@ -318,8 +319,11 @@ export function dropVerdict(key, events, finishedAt) {
       if (isDrop && finishedAt !== undefined && provenAt < finishedAt) sawDrop = true;
       if (listed) {
         if (sawDrop) {
-          const fresh = event.connectedAt !== undefined && event.connectedAt !== connectedAt;
-          backAt = Math.min(backAt ?? Infinity, fresh ? event.connectedAt : event.at);
+          if (event.connectedAt !== connectedAt) reconnectedAt = event.connectedAt;
+          // Also when a `lost` read during the outage arrived after the reconnect was seen: the
+          // same connection time says it has not dropped again since.
+          const known = event.connectedAt !== undefined && event.connectedAt === reconnectedAt;
+          backAt = Math.min(backAt ?? Infinity, known ? event.connectedAt : event.at);
         }
         connectedAt = event.connectedAt ?? connectedAt;
       }

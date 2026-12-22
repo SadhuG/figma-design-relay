@@ -222,6 +222,11 @@ export interface SendOptions {
    * marked read. A leader that predates it has no jobs, and refuses the lookup.
    */
   storedJobOf?: string;
+  /**
+   * Set by the leader for a follower from before jobs: it can't follow a `running` answer, so it
+   * waits the full limit and then gets an error that says how to go on.
+   */
+  noJobTools?: boolean;
 }
 
 /** The error code of a `storedOnly` call whose key has no stored job: nothing was sent. */
@@ -267,6 +272,8 @@ export interface RPCRequest {
   storedOnly?: boolean;
   /** `SendOptions.storedJobOf`, beside the params like `exact`. */
   storedJobOf?: unknown;
+  /** The follower has the job tools (0.14.0 on), so a long call may answer it `running`. */
+  jobs?: boolean;
   /** The follower's MCP client name. Untrusted: the leader cleans it with cleanAgentName. */
   agent?: unknown;
   /** `list_files` only: true asks for each file's plugin session (an internal listing). */

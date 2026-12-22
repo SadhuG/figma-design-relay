@@ -642,6 +642,79 @@ describe("timeout message", () => {
     );
   });
 
+  // A plain read can answer before the edit ends, and a script in another window never waits.
+  test("an edit that timed out is checked behind it, in its own plugin run; a read is not", () => {
+    const edit = timeoutMessage("create_image", "req-1");
+    expect(edit).toContain("a read can miss it");
+    expect(edit).toContain("run_script that only reads");
+    expect(edit).toContain("same window");
+    expect(edit).toContain("close the plugin in the original window");
+    expect(timeoutMessage("get_node", "req-1")).not.toContain("run_script");
+  });
+
+  /** A run_script sent to the leader's /rpc as a follower would, answered at the wait limit. */
+  async function rpcScriptAtLimit(extra: Record<string, unknown>) {
+    const target = await connect("target");
+    // Never answered: only the wait limit ends the call.
+    const frame = new Promise<BridgeRequest>((resolve) =>
+      target.once("message", (data) => resolve(JSON.parse(data.toString())))
+    );
+    let result!: { requestId: string; answer: { data?: any; error?: string } };
+    await withManualTimers(async (fire) => {
+      const sent = fetch(`http://127.0.0.1:${leader.address()!.port}/rpc`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          tool: "run_script",
+          params: { code: "1" },
+          fileKey: "target",
+          ...extra,
+        }),
+      });
+      const { requestId } = await frame;
+      fire(WAIT_LIMIT_MS);
+      result = { requestId, answer: (await (await sent).json()) as { data?: any; error?: string } };
+    });
+    return result;
+  }
+
+  test("a follower without job tools gets an error it can act on, never `running`", async () => {
+    const { requestId, answer } = await rpcScriptAtLimit({});
+    expect(answer.data).toBeUndefined();
+    expect(answer.error).toContain(requestId);
+    expect(answer.error).toContain("older");
+    expect(answer.error).toContain("Do not re-run");
+  });
+
+  test("a follower with job tools gets `running`", async () => {
+    const { requestId, answer } = await rpcScriptAtLimit({ jobs: true });
+    expect(answer.data).toMatchObject({ state: "running", jobId: requestId });
+  });
+
+  // A lowered limit suits the relay's own caller; an older follower can't come back for the rest.
+  test("a lowered wait limit does not shorten an older follower's call", async () => {
+    const target = await connect("target");
+    const bridge = leader.getBridge() as any;
+    const limit = bridge.waitLimitMs;
+    bridge.waitLimitMs = 10_000;
+    try {
+      const frame = nextRequest(target);
+      const done = bridge.sendWithParams(
+        "run_script",
+        undefined,
+        { code: "1" },
+        "target",
+        undefined,
+        { kind: "local" },
+        { noJobTools: true }
+      );
+      expect((await frame).waitBudgetMs).toBe(WAIT_LIMIT_MS);
+      await done;
+    } finally {
+      bridge.waitLimitMs = limit;
+    }
+  });
+
   test("each request carries the relay's wait budget", async () => {
     const target = await connect("target");
     const bridge = leader.getBridge();
@@ -3920,7 +3993,9 @@ describe("get_job", () => {
           expect(resp.data).toEqual({ jobId: id, state: "running", message: CANCEL_BUSY_MESSAGE });
           expect(CANCEL_BUSY_MESSAGE).toContain("has not confirmed the cancel");
           expect(CANCEL_BUSY_MESSAGE).not.toContain("3 minutes");
-          expect(CANCEL_BUSY_MESSAGE).not.toContain("queued");
+          // An import still waiting its turn is removed; only a running one can't be stopped.
+          expect(CANCEL_BUSY_MESSAGE).toContain("still waiting in the queue is removed");
+          expect(CANCEL_BUSY_MESSAGE).toContain("a running search, import or diagram");
           expect(bridge.jobs.get(id)!.cancelRequested).toBeUndefined();
           const before = await bridge.handleLocal("get_job", { jobId: id });
           expect(before.data).not.toHaveProperty("cancelRequested");
@@ -6591,10 +6666,13 @@ describe("lost and re-attached jobs", () => {
     await settled();
     target.close();
     expect(await edit).toContain("may still finish");
-    expect(await edit).toContain("before retrying");
+    expect(await edit).toContain("Before retrying");
     // A plain read can run before an edit already under way ends; a script waits its turn.
     expect(await edit).toContain("a read can miss it");
     expect(await edit).toContain("run_script that only reads");
+    // Another window's plugin has a queue of its own, which never waits for this edit.
+    expect(await edit).toContain("same window");
+    expect(await edit).toContain("close the plugin in the original window");
     expect(await read).toMatch(/^Plugin disconnected: [^.]*$/);
   });
 
