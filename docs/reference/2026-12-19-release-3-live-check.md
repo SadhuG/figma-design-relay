@@ -1,48 +1,66 @@
-# Release 0.14.0 live check (shipping pass): 2026-12-19 and 2026-12-20
+# Release 0.14.0 live check (shipping pass): 2026-12-19 to 2026-12-22
 
-**Status: a rerun is due.** The code changed after this pass (review rounds 33 to 35), so it must be
-repeated on the build that ships.
-
-**The complete run on `0ba7f7f` passed** in a design file, a FigJam board and a Slides deck: the
-tables under "Design file" and "FigJam and Slides". Earlier runs, their failures and the checks made
-on other builds are described after them. What was not run is listed at the end. This completes the automated part
-recorded in [`2026-11-14-release-3-live-check.md`](2026-11-14-release-3-live-check.md).
+**Status: passed on the build that ships.** Every check below ran on `8a6439e` on 2026-12-22 in a
+design file, a FigJam board and a Slides deck. Earlier runs, on `0ba7f7f` (2026-12-20) and on the
+commits of review rounds 35 to 39, are superseded; what they found is described after the tables.
+What was not run is listed at the end. This completes the automated part recorded in
+[`2026-11-14-release-3-live-check.md`](2026-11-14-release-3-live-check.md).
 
 ## Setup
 
-- **Candidate:** branch `feat/relay-script-jobs` at `0ba7f7f`. Plugin build: `code.js` SHA-256
-  `6b1d3bc072fcd703…`. The results in "Design file" and "FigJam and Slides" ran on
-  this build on 2026-12-20, 00:26 to 00:40 IST. Checks made on other builds name them.
+- **Candidate:** branch `feat/relay-script-jobs` at `8a6439e`. Plugin build: `code.js` SHA-256
+  `72c5bb821529433a…`. All times are IST, 11:00 to 11:18.
 - **Relay:** the candidate's own leader on 127.0.0.1:2017 (`server/.smoke/hold-leader.mjs`,
   `FIGMA_DESIGN_RELAY_WAIT_MS=20000`). The Dev plugin dials its slot's port, 1998, where a small
   proxy passes everything to 2017 and can cut the socket on demand.
-- **Calls:** every call went through a follower, so each one crossed the follower hop.
+- **Calls:** every call went through a follower, so each one crossed the follower hop, except in
+  the run where the suite was the leader itself.
 - **Figma:** the desktop app with the scratch files only: **DS** (design), an untitled FigJam board
   and an untitled Slides deck. The Dev plugin was relaunched in each file after the build.
-- **Cleanup:** in the file under test, the suite fails a scenario whose own layers are still at the top of the current page
-  (in Slides, also in a slide) after it cleans up. None did. Layers an earlier run left there are
-  reported and left in place, not counted. It does not look on other pages.
+- **Cleanup:** in the file under test, the suite fails a scenario whose own layers are still at the
+  top of the current page (in Slides, also in a slide) after it cleans up. None did. Layers an
+  earlier run left there are reported and left in place, not counted. A search of every page of DS
+  at the end of its checks found no test layers.
 
 ## Design file
 
-| Check                           | Result | Key evidence                                                                                                                                                                                                                      |
-| ------------------------------- | ------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Automated suite                 | PASS   | 19 scenarios pass; `quick-call-overhead` is skipped (no baseline)                                                                                                                                                                 |
-| Wait limit                      | PASS   | Answered `running` after 20,019 ms, then `get_job` returned the script's own result                                                                                                                                               |
-| Cancel                          | PASS   | The loop stopped 156 ms after `cancel_job`; the record lists exactly the 44 frames made                                                                                                                                           |
-| Queue                           | PASS   | The second script read `queued` at position 1 and started 18 ms after the first ended                                                                                                                                             |
-| Progress                        | PASS   | 30 updates reached the relay while the script ran, 4.9 a second on average                                                                                                                                                        |
-| Socket drop mid-job             | PASS   | running → lost → running → done                                                                                                                                                                                                   |
-| Plugin relaunch mid-job         | PASS   | Read `lost` at once                                                                                                                                                                                                               |
-| Import under another page       | PASS   | 4 created ids listed. A repeat with the same `requestKey` is marked duplicate and one wrapper exists. With the source file gone, the stored record is returned. A mistyped file key gives the source error                        |
-| Hung, cancelled script          | PASS   | The queue moved on after 10,050 ms. The next job's `changes` are marked unreliable and name the hung job. The status page no longer shows it as active. A failing script beside it says "Unreliable: …" in its error text         |
-| Stalled script                  | PASS   | Reads `stalled` after 120 s of silence, with the not-a-failure message                                                                                                                                                            |
-| Quick edit stuck in the queue   | PASS   | `create_frame` was refused after 170 s with "Not run", and never ran afterwards                                                                                                                                                   |
-| Socket drop with an edit queued | PASS   | A `create_frame` waiting behind a 20 s script when the socket dropped never ran. Its caller was told the edit "may still finish: check the file before retrying it"                                                               |
-| Layer moved between pages       | PASS   | A script moved a frame in from a page it never opened, then threw. The error's `Changes:` line and `get_job` (`mayIncludeMoved: true`) both say a created id may be an existing layer                                             |
-| Relay restart mid-job           | PASS   | The leader was stopped mid-job and a new one started. All three plugins reconnected with the same keys. The old job reads `lost` by id and `none` by its `requestKey`, both saying to make sure it has ended and inspect the file |
-| Design-system search, all files | PASS   | Searched DS and said it skipped the FigJam board and the Slides deck                                                                                                                                                              |
-| Relaunch after a hung script    | PASS   | The next record is clean again                                                                                                                                                                                                    |
+| Check                           | Result | Key evidence                                                                                                                                                                                               |
+| ------------------------------- | ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Automated suite                 | PASS   | 19 scenarios pass; `quick-call-overhead` is skipped (no baseline)                                                                                                                                          |
+| Suite as the leader itself      | PASS   | The same 19 pass with no follower in between                                                                                                                                                               |
+| Wait limit                      | PASS   | Answered `running` after 20,007 ms, then `get_job` returned the script's own result                                                                                                                        |
+| Cancel                          | PASS   | The loop stopped 86 ms after `cancel_job`; the record lists exactly the 56 frames made                                                                                                                     |
+| Cancel a script ran past        | PASS   | It ended by itself; its answer, and a retry with the same `requestKey`, both carry the note that a cancel was requested and its work may be incomplete                                                     |
+| Queue                           | PASS   | The second script read `queued` at position 1 and started 16 ms after the first ended                                                                                                                      |
+| Progress                        | PASS   | 29 updates reached the relay while the script ran, 4.9 a second on average                                                                                                                                 |
+| A script with its own `figma`   | PASS   | It runs, its `relay.progress` reaches `get_job`, and it says it can't be cancelled                                                                                                                         |
+| A script with fonts to load     | PASS   | The panel reads `Script 50% · tool-smoke`                                                                                                                                                                  |
+| Socket drop mid-job             | PASS   | running → lost → running → done, with progress heard after the reconnect                                                                                                                                   |
+| Plugin closed mid-job           | PASS   | Read `lost` at once                                                                                                                                                                                        |
+| Dev rebuild mid-job             | PASS   | Read `lost` at once; the plugin was relaunched afterwards                                                                                                                                                  |
+| Relay stopped mid-call          | PASS   | The script's caller was told that Figma may still be running it, and a queued `create_frame`'s that the edit may still finish                                                                              |
+| Relay restart                   | PASS   | All three plugins reconnected with the same keys. The old job reads `lost` by id and `none` by its `requestKey`, both saying to make sure it has ended and inspect the file                                |
+| Import under another page       | PASS   | 4 created ids listed. A repeat with the same `requestKey` is marked duplicate and one wrapper exists. With the source file gone, the stored record is returned. A mistyped file key gives the source error |
+| Hung, cancelled script          | PASS   | The queue moved on after 10,041 ms. The next job's `changes` are marked unreliable and name the hung job. A failing script beside it says "Unreliable: …" in its error text                                |
+| Stalled script                  | PASS   | Reads `stalled` after 120 s of silence, with the not-a-failure message                                                                                                                                     |
+| Quick edit stuck in the queue   | PASS   | `create_frame` was refused after 170 s with "Not run", and never ran afterwards                                                                                                                            |
+| Socket drop with an edit queued | PASS   | A `create_frame` waiting behind a 20 s script when the socket dropped never ran. Its caller was told the edit may still finish                                                                             |
+| Layer moved between pages       | PASS   | A script moved a frame in from a page it never opened, then threw. The error's `Changes:` line and `get_job` (`mayIncludeMoved: true`) both say a created id may be an existing layer                      |
+| Hand edits during a script      | PASS   | A rectangle drawn by hand during an 80-frame script: the record lists 81 created layers and says others' edits may be included                                                                             |
+| Undo                            | PASS   | One Ctrl+Z takes back one script's 5 frames; after two scripts sent together, each takes back one script's; after a cancelled script, one takes back all 71 frames it had made                             |
+| Design-system search, all files | PASS   | Searched DS and said it skipped the FigJam board and the Slides deck                                                                                                                                       |
+
+## Version mixes
+
+With a 0.13.0 leader (the stable release's build), this build's plugin and this build's follower:
+
+- All three plugins connected under the same keys, and `list_files` warned about both mismatches.
+- When the socket dropped, the 0.13.0 leader said only "Plugin disconnected". The follower added
+  that Figma may still be running the script, or that the quick edit may still finish.
+- The plugin reconnected and ran the next script.
+
+A request as a 0.13 follower sends it, to this build's leader, got the script's result after 24 s;
+a current follower's got `running` after 20 s.
 
 ## FigJam and Slides
 
@@ -50,13 +68,15 @@ recorded in [`2026-11-14-release-3-live-check.md`](2026-11-14-release-3-live-che
 `change-record` pass in both. In FigJam, `generate_diagram` sent twice with one `requestKey` drew
 the diagram once.
 
-## What the pass found in the suite
+## What the earlier passes found
 
 - In Slides, Figma moves a script's new layers from the page into a slide. The suite's cleanup now
   looks inside slides.
 - The FigJam colour check read a palette as if it were a colour. It now uses a real palette entry.
 - The progress check judged arrival times one second at a time, so one slow delivery could fail it.
   It now uses the average; unit tests hold the 200 ms gap where updates are sent.
+- **A relay killed mid-call** (found on `34159d2`): a follower's caller heard only "fetch failed",
+  which invites a blind retry. It now hears what may still be running (table above).
 
 ## A covered Figma window slows timers to one a minute
 
@@ -72,29 +92,13 @@ seconds, and a script's `figma.getNodeByIdAsync("0:0")` threw "Unable to establi
 Figma after 10 seconds". Of the 15 scenarios it reached, five failed: four with that error, and
 `progress-rate`, which saw no progress. Relaunching the plugin changed nothing. Minimising the
 Figma window and restoring it did: the same sleeps then took 100 to 107 ms, and the whole run was
-repeated from the start with the results above. Time a few sleeps before a live run.
-
-## Checks deferred by the first record
-
-[`2026-11-14-release-3-live-check.md`](2026-11-14-release-3-live-check.md) left these to the
-shipping pass. "By hand" means driven in Figma on 2026-12-18, on an earlier build of this branch
-(`291fa9d`), and not repeated on `0ba7f7f`.
-
-| Deferred check                                         | Where it stands                                                                |
-| ------------------------------------------------------ | ------------------------------------------------------------------------------ |
-| Closing the plugin mid-job                             | Run on `0ba7f7f` (table above)                                                 |
-| A forced socket drop                                   | Run on `0ba7f7f` (table above)                                                 |
-| `generate_diagram`, `import_html_layers` with a key    | Run on `0ba7f7f` (above)                                                       |
-| `stalled` and `hung-release`                           | Run on `0ba7f7f` (table above)                                                 |
-| A Dev rebuild mid-job                                  | By hand on `291fa9d`: PASS. Due again on the final build                       |
-| Hand edits during a script, and the undo boundaries    | By hand on `291fa9d`: PASS (three undo cases). Due again on the final build    |
-| Two windows of one file (the copy gets its own key)    | Run for release 2, which owns the re-keying; not run with a job on this branch |
-| The suite as the leader itself, not through a follower | **Not run.** Every pass so far went through a follower. Due on the final build |
-| Version mixes, timing baselines, the panel's look      | Not run: see below                                                             |
+repeated from the start and passed. Time a few sleeps before a live run.
 
 ## Not run
 
-- Older plugin with this relay, and this plugin with an older relay (covered by unit tests only).
+- An older plugin with this relay (covered by unit tests only).
+- Two windows of one file with a job running. Release 2, which owns the re-keying, was checked
+  with two windows; the job side is covered by unit tests only.
 - Client timeouts in Codex and Claude Code, and a follower held for 170 s at the default limit.
 - The timing comparisons that need a baseline relay: `quick-call-overhead`, `guard-overhead`,
   `change-record` cost and parameter hashing.
