@@ -1608,10 +1608,7 @@ export const toolInputSchemas = {
   }),
 
   cancel_job: z.object({
-    jobId: z
-      .string()
-      .min(1)
-      .describe("The jobId a `running` answer gave, or get_job lists for this file."),
+    jobId: z.string().min(1).describe("The jobId a `running` answer gave, or get_job lists."),
     fileKey: fileKeyField,
   }),
 
@@ -1621,7 +1618,7 @@ export const toolInputSchemas = {
       .min(1)
       .optional()
       .describe(
-        "Mode 1: the jobId a `running` answer gave; returns that job. Not with requestKey. Omit both jobId and requestKey to list this file's recent jobs (mode 3)."
+        "Mode 1: the jobId a `running` answer gave; returns that job. Not with requestKey. Omit both jobId and requestKey to list recent jobs (mode 3): one file's with fileKey, else every file's."
       ),
     waitMs: z
       .number()

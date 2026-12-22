@@ -296,20 +296,15 @@ export function reconnectVerdict(key, polls) {
  * from a poll answered before it. Without `finishedAt` only `lost` counts.
  * `lost` is recoverable (the job re-attaches), so the job must end `done`; one still running or
  * `lost` when the log stops timed out. A state event carries `progressAt`, when the relay last
- * heard the script report: one after the file was seen back proves the re-attached job is heard
- * (the last report before the drop can first show up after it, so its time decides). A poll
- * that shows the new connection gives the relay's own time for it, earlier than the poll's. A
- * `lost` event carries `lostAt`, the relay's time of the loss: connections before it don't count.
+ * heard the script report. The re-attached job was heard when that is later than every sign of a
+ * drop, whatever order the readings came in: a loss (`lostAt`, the relay's time of it, else when
+ * `lost` was read), a poll without the file, and any connection made before the finish.
  */
 export function dropVerdict(key, events, finishedAt) {
   const dropped = dropWatcher(key);
   const states = [];
   let sawDrop = false;
-  let backAt;
-  let connectedAt;
-  let reconnectedAt;
-  let lostAt = -Infinity;
-  let awayAt = -Infinity;
+  let heardAfter = -Infinity;
   let lastProgressAt = -Infinity;
   let ended = false;
   for (const event of events) {
@@ -318,26 +313,11 @@ export function dropVerdict(key, events, finishedAt) {
       const isDrop = dropped(event);
       const listed = Array.isArray(event.keys) && event.keys.includes(key);
       // Listed, it is a drop by its new connection time: the relay's word on when it was back.
-      const provenAt = listed ? event.connectedAt : event.at;
-      if (isDrop && finishedAt !== undefined && provenAt < finishedAt) {
-        sawDrop = true;
-        // Away again: any reconnect seen before is over, and progress must follow the next one.
-        if (!listed) {
-          backAt = undefined;
-          reconnectedAt = undefined;
-        }
+      const at = listed ? event.connectedAt : event.at;
+      if (isDrop && finishedAt !== undefined && at < finishedAt) sawDrop = true;
+      if ((listed || isDrop) && (finishedAt === undefined || at < finishedAt)) {
+        heardAfter = Math.max(heardAfter, at ?? -Infinity);
       }
-      if (listed) {
-        if (sawDrop && event.connectedAt === undefined) backAt ??= event.at;
-        else if (sawDrop && event.connectedAt >= lostAt) {
-          // The last connection the relay made before the finish is the one progress must
-          // follow, also when a `lost` read during the outage arrived after it was seen.
-          const inTime = finishedAt === undefined || event.connectedAt < finishedAt;
-          if (event.connectedAt !== connectedAt && inTime) reconnectedAt = event.connectedAt;
-          backAt = reconnectedAt ?? backAt ?? event.at;
-        }
-        connectedAt = event.connectedAt ?? connectedAt;
-      } else if (Array.isArray(event.keys)) awayAt = event.at;
       continue;
     }
     // A poll can land after the end and still time a reconnect before it; a state can't.
@@ -345,18 +325,8 @@ export function dropVerdict(key, events, finishedAt) {
     if (states.at(-1) !== event.state) states.push(event.state);
     if (event.state === "lost") {
       sawDrop = true;
-      backAt = undefined;
-      // A connection made before this loss is the one that dropped, however late a poll shows it;
-      // one made after it is the reconnect, however late this reading came.
-      if (event.lostAt !== undefined) {
-        lostAt = event.lostAt;
-        if (reconnectedAt < lostAt) reconnectedAt = undefined;
-        // The first poll to succeed can already show the reconnect, unproven until this loss time.
-        const inTime = finishedAt === undefined || connectedAt < finishedAt;
-        if (connectedAt >= lostAt && connectedAt > awayAt && inTime) reconnectedAt ??= connectedAt;
-        backAt = reconnectedAt;
-      }
-    } else if (states.at(-2) === "lost") backAt ??= event.at;
+      heardAfter = Math.max(heardAfter, event.lostAt ?? event.at);
+    }
     if (event.progressAt > lastProgressAt) lastProgressAt = event.progressAt;
     ended = isFinished(event.state) && event.state !== "lost";
   }
@@ -374,7 +344,7 @@ export function dropVerdict(key, events, finishedAt) {
       reason: `no drop was observed before the job finished: the file stayed connected and the job never read lost (${seen})`,
     };
   }
-  if (backAt === undefined || lastProgressAt <= backAt) {
+  if (lastProgressAt <= heardAfter) {
     return { ok: false, reason: `no progress was heard after the reconnect (${seen})` };
   }
   return { ok: true, states };

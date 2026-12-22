@@ -403,6 +403,21 @@ const MAY_STILL_RUN =
 /** Said of a quick edit whose connection dropped before its answer. */
 const EDIT_MAY_FINISH = `The edit may already be under way in Figma and may still finish. Before retrying, ${CHECK_QUICK_EDIT}`;
 
+/** How a relay before 0.14 words a connection that dropped under a call, with no code or advice. */
+const BARE_DROP = /^(Plugin disconnected: |Plugin connection error \(|Bridge closed(\n|$))/;
+
+/**
+ * An older leader's bare disconnect error with what may still be running added, since that leader
+ * doesn't say it. A current leader's own error (it names a job, or says so already), a tool's
+ * (it has a code) and a read's stand as they are.
+ */
+export function withDropAdvice(error: string, code: string | undefined, type: string): string {
+  if (code !== undefined || isReadRequest(type) || LOCAL_TOOLS.has(type)) return error;
+  if (!BARE_DROP.test(error) || /may still (finish|be running)/.test(error)) return error;
+  // It can end in a routing notice, which has its own full stop.
+  return `${error}${/[.!?]$/.test(error) ? "" : "."} ${JOB_TRACKED_TOOLS.has(type) ? MAY_STILL_RUN : EDIT_MAY_FINISH}`;
+}
+
 /** What a caller does when its call went out and the relay closed before the answer came. */
 export function afterRelayClosed(requestType: string): string {
   if (isReadRequest(requestType) || LOCAL_TOOLS.has(requestType)) {

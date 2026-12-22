@@ -553,7 +553,7 @@ describe("dropVerdict", () => {
         state(50, "running", 40),
         poll(100, ["k1"], 1),
         poll(750, ["k1"], 700),
-        state(800, "lost", 40),
+        state(800, "lost", 40, 600),
         poll(1000, ["k1"], 700),
         state(1050, "running", 760),
         state(2000, "done", 760),
@@ -660,6 +660,21 @@ describe("dropVerdict", () => {
     expect(firstPoll(650).ok).toBe(false);
     // Gone again before the `lost` answer lands: that connection is over, and nothing shows the next.
     expect(firstPoll(760, [poll(780, [])]).ok).toBe(false);
+    // The replacement socket (700) registers before the old one's close marks the job lost (730):
+    // only progress after that loss came over the replacement.
+    const lateClose = (progressAt: number) =>
+      dropVerdict(
+        "k1",
+        [
+          state(50, "running", 40),
+          poll(750, ["k1"], 700),
+          state(760, "lost", 40, 730),
+          state(2000, "done", progressAt),
+        ],
+        1500
+      );
+    expect(lateClose(780).ok).toBe(true);
+    expect(lateClose(720).ok).toBe(false);
   });
 
   test("a job still going at the cutoff is a timeout, not an end", () => {

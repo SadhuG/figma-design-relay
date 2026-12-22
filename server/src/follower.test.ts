@@ -115,6 +115,40 @@ test("with no code (an older leader), only a type older plugins lack gets the ad
   expect(await errorOf(follower.send("run_script", [], "k"))).not.toContain(ADVICE);
 });
 
+// A leader before 0.14 says only that the connection dropped, not that the edit may still land.
+test.each([
+  "Plugin disconnected: DS (k)",
+  "Plugin connection error (DS): reset",
+  "Bridge closed",
+  'Plugin disconnected: DS (k)\nNote: file "DS"',
+])("an older leader's bare %p says what may still be running", async (error) => {
+  const { follower } = fakeLeader(() => ({ error }));
+  const edit = await errorOf(follower.send("create_frame", [], "k"));
+  expect(edit).toStartWith(`${error}. `);
+  expect(edit).toContain("may still finish");
+  const script = await errorOf(follower.sendWithParams("run_script", [], { code: "1" }, "k"));
+  expect(script).toContain("Figma may still be running it");
+  // A read changes nothing, so its error stands as it is.
+  expect(await errorOf(follower.send("get_node", ["1:1"], "k"))).toBe(error);
+});
+
+test("a current leader's disconnect error, and a tool's own, are passed on as they are", async () => {
+  for (const reply of [
+    {
+      error:
+        "Plugin disconnected: DS (k). The edit may already be under way in Figma and may still finish.",
+    },
+    {
+      error:
+        "Plugin disconnected: DS (k) (job req-1; call get_job: it may still finish if the plugin reconnects)",
+    },
+    { error: "Plugin disconnected: my script threw this", code: "tool-error" },
+  ]) {
+    const { follower } = fakeLeader(() => reply);
+    expect(await errorOf(follower.send("run_script", [], "k"))).toBe(reply.error);
+  }
+});
+
 test("advice the leader already added is not repeated", async () => {
   const { follower } = fakeLeader(() => ({
     error:

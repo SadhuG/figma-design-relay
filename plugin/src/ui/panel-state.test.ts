@@ -596,6 +596,11 @@ describe("jobLine", () => {
     ));
   test("jobLine without total shows done", () =>
     expect(jobLine({ tool: "run_script", done: 120 }, 0)).toBe("Script 120 done"));
+  test("a script with fonts to load reads the same, in the line and the collapsed bar", () => {
+    const job = { tool: "run_script_fonts", agent: "Claude Code", percent: 45 };
+    expect(jobLine(job, 1)).toBe("Script 45% · Claude Code · +1");
+    expect(jobShort(job)).toBe("Script 45%");
+  });
   test("percent beats done when a total is known", () =>
     expect(jobLine({ tool: "import_html_layers", done: 3, total: 10 }, 0)).toBe("HTML 30%"));
   test("friendly tool names, unknown tools as sent", () => {

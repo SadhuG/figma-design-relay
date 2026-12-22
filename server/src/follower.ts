@@ -1,5 +1,5 @@
 import { INSTANCE_HEADER, INSTANCE_ID } from "./activity.js";
-import { afterRelayClosed } from "./bridge.js";
+import { afterRelayClosed, withDropAdvice } from "./bridge.js";
 import { withOlderPluginAdvice } from "./older-plugin.js";
 import {
   cleanMatchedBy,
@@ -153,11 +153,12 @@ export class Follower {
     }
 
     if (rpcResp.error) {
-      // An older leader adds no relaunch advice and passes no code: the follower adds it here,
-      // by the same rules as the bridge (once, whichever side adds it).
-      const error = withOlderPluginAdvice(
-        rpcResp.error,
-        typeof rpcResp.code === "string" ? rpcResp.code : undefined,
+      // An older leader adds no advice (to relaunch, or on what a dropped connection leaves
+      // running) and passes no code: the follower adds it here, once, whichever side adds it.
+      const code = typeof rpcResp.code === "string" ? rpcResp.code : undefined;
+      const error = withDropAdvice(
+        withOlderPluginAdvice(rpcResp.error, code, requestType),
+        code,
         requestType
       );
       // Names the file the request reached, when the leader said, as the bridge does locally.

@@ -1,3 +1,4 @@
+import { publicToolName } from "./jobs";
 import { isEditingRequest } from "./undo";
 
 /** The answer code that marks a call the plugin refused before its work began. */
@@ -277,7 +278,11 @@ export class EditQueue {
   private blocker(): Blocker | undefined {
     const { current } = this;
     return (
-      current && { requestId: current.requestId, type: current.type, relayJob: current.relayJob }
+      current && {
+        requestId: current.requestId,
+        type: publicToolName(current.type),
+        relayJob: current.relayJob,
+      }
     );
   }
 

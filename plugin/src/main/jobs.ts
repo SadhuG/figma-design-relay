@@ -63,6 +63,10 @@ export class PluginJobs {
   }
 }
 
+/** The tool a request type belongs to, as callers and the panel name it (the server has the same). */
+export const publicToolName = (requestType: string): string =>
+  requestType === "run_script_fonts" ? "run_script" : requestType;
+
 /** The tools the relay tracks as jobs (the server's JOB_TRACKED_TOOLS). */
 export const TRACKED_TOOLS: ReadonlySet<string> = new Set([
   "run_script",

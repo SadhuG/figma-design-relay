@@ -90,8 +90,10 @@ other symbol → `"mixed"`; circular references → `"[circular]"`; functions �
   ends, the jobs after it report `changes` with `unreliable: true`: some of the listed layers may
   be its, and one undo may take its edits too. If it never ends, relaunch the plugin.
 - **`lost` can be final.** Read the reason: after a disconnect it can return to `running` or
-  settle late (within 5 minutes, for a job the relay still knows); after a relay restart or
-  session change it is final for the relay. The script itself may still run on. Before re-running,
+  settle late (within 5 minutes, for a job the relay still knows); after a relay restart
+  it is final for the relay. "Another run of the plugin took this file's key..." means the plugin
+  restarted (then it is final) or the file was opened in another window (its run may still finish
+  it within 5 minutes). The script itself may still run on. Before re-running,
   make sure it has ended (close or relaunch the plugin in its window) and that the open file is
   the one it ran in, not a copy of it (ask the user if unsure), then inspect the file.
 - **Timers are throttled** in a background tab or a Figma window hidden behind another app (about

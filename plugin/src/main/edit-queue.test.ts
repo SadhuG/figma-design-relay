@@ -164,7 +164,8 @@ describe("EditQueue", () => {
       const reports: Array<[string, number]> = [];
       const queue = new EditQueue((id, n) => reports.push([id, n]), fake.timers);
       const g = gate();
-      const job = queue.run("req-job", "run_script", () => g.promise, {
+      // The wire type of a script with fonts; callers know the tool as run_script.
+      const job = queue.run("req-job", "run_script_fonts", () => g.promise, {
         tracked: true,
         relayJob: true,
       });

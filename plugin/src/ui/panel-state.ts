@@ -674,6 +674,8 @@ export interface JobView {
 // chip is too narrow for that, so it says "HTML". Change both together.
 const JOB_NAMES: Record<string, string> = {
   run_script: "script",
+  // A script with fonts to load, by the request type the panel sees; the status page gets run_script.
+  run_script_fonts: "script",
   import_html_layers: "HTML",
   render_diagram: "diagram",
   search_design_system: "search",

@@ -290,8 +290,8 @@ A call that can outlive one MCP call (`run_script`, `import_html_layers`, `gener
   the job fails saying its outcome is unknown. It may be running: end it the same way, then
   inspect the file before re-running.
 - **If your client timed out before the relay answered,** look the call up before re-sending
-  it: `get_job` with its `requestKey` and `fileKey`, or without a jobId to list this file's recent
-  jobs. A `requestKey` is forgotten
+  it: `get_job` with its `requestKey` and `fileKey`, or with only the `fileKey` to list that file's
+  recent jobs (without it, every file's). A `requestKey` is forgotten
   when the job expires (30 minutes after it ended), when the leader relay session changes, or,
   in a file with more than 1,000 finished jobs, when its record is removed (jobs without a
   `requestKey` go first, then the oldest keyed ones, the 20 newest unread last); after that a
