@@ -111,27 +111,27 @@ import { noMatchHint, pickFields } from "./fields.js";
 import { VERSION } from "./version.js";
 import { versionSummary } from "./versions.js";
 
-export const RUN_SCRIPT_DESCRIPTION = `Execute JavaScript in the connected file within this plugin's restricted Plugin API scope: dynamic-page document access (synchronous lookups throw), no network (fetch and figma.createImageAsync are blocked), team libraries only on an Organization or Enterprise plan, and no rollback. Within it, this is the escape hatch for what no dedicated tool covers: components, variants, variables, styles, boolean ops, vector edits, prototyping, per-segment text styles.
-
-Prefer a dedicated tool when one exists (create_frame, set_auto_layout, get_screenshot, ...); reach for run_script when none does.
+export const RUN_SCRIPT_DESCRIPTION = `Execute JavaScript in the connected file within this plugin's restricted Plugin API scope: dynamic-page document access (synchronous lookups throw), no network (fetch and figma.createImageAsync are blocked), team libraries only on an Organization or Enterprise plan, no rollback, and a cooperative cancel. It is the escape hatch for what no dedicated tool does. Prefer a dedicated tool when one exists.
 
 RULES — violating these is the usual cause of confusing failures:
-- \`return\` is your only output channel. console.log is discarded. Always return the ids of every node you create or mutate, e.g. \`return { createdNodeIds: [...], mutatedNodeIds: [...] }\`.
-- Top-level \`await\` and \`return\` are supported. Do NOT wrap your code in an async IIFE, and do NOT call figma.closePlugin().
-- Lookups are async: use \`await figma.getNodeByIdAsync(id)\`, \`await instance.getMainComponentAsync()\`, \`await figma.getStyleByIdAsync(id)\`, \`await figma.variables.getVariableByIdAsync(id)\`, and \`await page.loadAsync()\` before reading a page other than the current one.
-- Colors are 0-1, not 0-255: \`{ r: 1, g: 0, b: 0 }\` is red.
-- \`fills\`/\`strokes\` are read-only arrays — clone, modify, then reassign the whole array.
-- FONTS: before editing any text (characters, appendChild, setBoundVariable), collect every font the script needs (\`getStyledTextSegments(['fontName'])\`), dedupe by \`family|style\`, and load fonts once, before any edit: \`await Promise.all(fonts.map((f) => figma.loadFontAsync(f)))\`. Or pass the \`fonts\` parameter: they load in parallel first, and a missing one stops the script with that family's styles (call list_fonts to see them). Skipping this throws "Cannot write to node with unloaded font".
+- \`return\` is your only output channel; console.log is discarded. Return the ids of every node you create or mutate.
+- Top-level \`await\`/\`return\` work. No async IIFE; never call figma.closePlugin().
+- Lookups are async: \`await figma.getNodeByIdAsync(id)\`, \`instance.getMainComponentAsync()\`, \`figma.getStyleByIdAsync(id)\`, \`figma.variables.getVariableByIdAsync(id)\`, and \`await page.loadAsync()\` before reading another page.
+- Colors are 0-1, not 0-255. \`fills\`/\`strokes\` are read-only arrays: clone, modify, reassign.
+- FONTS: before editing text, collect every font the script needs, dedupe by \`family|style\`, and load fonts once, before any edit: \`await Promise.all(fonts.map((f) => figma.loadFontAsync(f)))\`. Or pass the \`fonts\` parameter (list_fonts shows styles). Skipping this throws "Cannot write to node with unloaded font".
 - SPEED: do not await inside a loop over many nodes. Batch the lookups first (\`await Promise.all(ids.map((id) => figma.getNodeByIdAsync(id)))\`), then edit synchronously.
-- IMAGES: use the create_image tool for web images.
-- Switch pages with \`await figma.setCurrentPageAsync(page)\`. The sync setter throws. The switch PERSISTS across calls and moves the user's viewport. Switch back when you are done, or read other pages with \`await page.loadAsync()\` and leave the current page alone.
-- \`await\` every promise. An unawaited \`loadFontAsync\` or \`setCurrentPageAsync\` fails silently.
-- SCRIPTS ARE NOT ATOMIC. The Plugin API has no rollback, so a script that throws halfway leaves its earlier mutations in the file. On an error, read the message, inspect the current state, and clean up before retrying — do not blindly re-run.
-- Work incrementally: several small scripts that you validate between beat one large one.
+- IMAGES: use create_image.
+- Switch pages with \`await figma.setCurrentPageAsync(page)\` (the sync \`currentPage\` setter throws); it PERSISTS across calls and moves the viewport. Switch back, or read with \`await page.loadAsync()\`.
+- \`await\` every promise; an unawaited \`loadFontAsync\` or \`setCurrentPageAsync\` fails silently.
+- NOT ATOMIC: a script that throws halfway leaves its earlier changes. Inspect and clean up before retrying; never blindly re-run.
+- Work incrementally: several small scripts you validate beat one large one.
+- Set a \`requestKey\` (per file: pass fileKey too), fresh per script, on scripts that create layers: a re-send never runs twice while the relay keeps the job. After a timeout, call get_job with both first. A forgotten key (30 minutes after its job, sooner in a busy file, or a leader change) runs again: make sure the first run ended, then inspect.
 
-RESULT SHAPE: \`{ ok: true, value }\` on success, or \`{ ok: true, truncated: true, valuePreview }\` when the serialised value exceeds 200000 characters. Figma nodes in the returned value collapse to \`{ id, name, type }\`. Return ids, not whole node objects.
+RESULT: \`{ ok: true, value }\`, or \`{ ok: true, truncated: true, valuePreview }\` past 200000 characters. Nodes collapse to \`{ id, name, type }\`. It carries \`changes\`: created and removed ids, never \`changed\` (always empty); get_job explains the rest.
 
-LIMITS: 100000 characters of source; results capped at depth 12 and 500 items per array; the relay stops waiting after 3 minutes, but the script still runs in Figma. Inspect the file (get_node, get_screenshot) before re-running. Runs in design files, FigJam boards and Slides decks, whose APIs differ — figma.createPage() exists only in design files, figma.createSticky() only in FigJam — so check figma.editorType before using an editor-specific call.`;
+JOBS: after about 170 s the relay answers \`running\` with a jobId and the script still runs in Figma. Call get_job; do not re-run. \`queued\` is the same: call get_job. relay.progress(done, total?, note?) (5 a second at most) keeps a long script alive; without progress it fails at 15 minutes. \`stalled\` means no progress for 2 minutes, not stuck. To be cancellable (cancel_job, relay.cancelled()) pause about 20 ms between batches (\`await new Promise(r => setTimeout(r, 20))\`), not per node, then call figma; throttled in a background tab. Without pauses the script runs to the end: wait with get_job. A Figma await or Promise.resolve() lets no cancel in; a 0 ms timer receives it but starves the sandbox. A script declaring its own \`figma\` cannot be cancelled; the guard is cooperative, not security.
+
+LIMITS: 100000 characters of source; results capped at depth 12 and 500 items per array. Runs in design files, FigJam and Slides, whose APIs differ (createPage only in design files, createSticky only in FigJam): check figma.editorType.`;
 
 export type ExportFormat = "PNG" | "SVG" | "JPG" | "PDF";
 
@@ -526,6 +526,33 @@ export function registerTools(
         };
       }
     }
+  );
+
+  server.tool(
+    "get_job",
+    "Check, wait for or list the calls the relay tracks as jobs (every run_script, import_html_layers, generate_diagram and search_design_system, whether it answered `running` or `queued` or finished at once). Narrower than a plain read: it reports only jobs this relay tracks. With jobId it returns that job's state (queued, running, stalled, done, failed, cancelled, lost or expired), progress, and the original call's result or error inline once finished; without jobId it lists recent tracked calls, every file's unless fileKey names one (newest first, at most 20, with a total count; generate_diagram appears as render_diagram; each row names its fileKey and fileName, and otherRun: true marks one from another run of the plugin on that key, a relaunch or a copy of the file). With requestKey and fileKey instead of jobId it returns the job that file's call with that requestKey started (state `none` when there is none or it expired: read its message before re-running), also while the file is disconnected. waitMs (up to 60000, a few seconds under the relay's wait limit) waits for a running job to finish; it returns at once for a lost one. A `running` or `queued` answer means: call get_job with this jobId before changing these layers or re-running. queued: the job waits behind another editing call in the same plugin window (queuePosition 1 is next; the answer names it; two windows of one file have separate fileKeys and queues, so their edits can interleave); a quick editing call stuck behind a job is refused after about 170 s with \"Not run ... Nothing was changed\": retry once the job finishes (if it reads lost or failed here, its script may still be running: only Figma shows when it ends). stalled: no progress for 2 minutes, including a job that never reports; not stuck, not a failure, do not re-run. A job with no progress fails at 15 minutes (the relay tries to cancel it); a report in the last 2 minutes extends it, to 60 minutes at most. Such a job may still be editing: before re-running it, make sure it has ended (closing or relaunching the plugin in its window ends it, and any other job there) and that the open file is the original, not a copy, then inspect the file. `lost`: the relay lost track; read its reason. After a disconnect it can come back to running or settle late for 5 minutes, only for a job this relay knows; after a relay restart, lost is final for the relay, but the script may still run. A reason \"Another run of the plugin took this file's key...\" means a restart (then final) or a copy in another window (its run may still finish it within 5 minutes). Before re-running a lost job, make sure its script has ended the same way and that the open file is the original, not a copy, then inspect it (get_node, get_screenshot). expired: a job's record 30 minutes after it finished or was given up, not an ending; its message says whether it had ended. A file keeps 100 finished results, plus up to 20 more while some are unread; past that the read ones go first, oldest first. Such a job keeps its record with resultDropped: true and no result: inspect the file rather than re-running it. Results carry `changes`: created and removed ids (`mayIncludeMoved: true`: not every page was compared from the start, so a created id may be an existing layer moved in from another page and a removed one moved away; check it with get_node before deleting it; `mayBeIncomplete: true`: layers may be missing from the lists, even empty ones, because not every page was compared from the start; inspect any other page the job touched) (`changed` always empty, `counts.changed` null); `changes.truncated` means an id list was cut at 2000 (the result's own `truncated` is a value over 200000 characters); `changes.note` says what was skipped (the result-level `note` says an unguarded script). Pages compared: the start page, any made current during the job (by script, by hand or by \"show nodes\") and the page of an import's parent. Edits by other people may appear as created or removed layers; property changes are never listed. A released job reports `changes: { unreliable: true, note }` with no ids; a job that ran beside one keeps its ids with `unreliable: true`: some may be the other job's, so inspect the file before undoing. An error ends with a `Changes:` line only when something was created or removed, or may have been missed; the full list is here. A \"Plugin disconnected\" error naming a job means call get_job; it has no Changes line. One for a quick edit means the edit may still finish: before retrying, make sure it has ended (closing or relaunching the plugin in its window ends it) and that the open file is the original, not a copy, then look for the edit. The file need not still be connected. When multiple files are connected, specify fileKey to list one file's jobs.",
+    toolInputSchemas.get_job.shape,
+    async ({ jobId, waitMs, requestKey, fileKey }): Promise<ToolResult> =>
+      renderResponse(() =>
+        node.sendWithParams(
+          "get_job",
+          undefined,
+          {
+            ...(jobId === undefined ? {} : { jobId }),
+            ...(waitMs ? { waitMs } : {}),
+            ...(requestKey === undefined ? {} : { requestKey }),
+          },
+          fileKey
+        )
+      )
+  );
+
+  server.tool(
+    "cancel_job",
+    'Stops a running script at its next call into figma, if it can receive the cancel; narrower than killing the script. Property writes on layers it already holds can continue until then. Only a script that pauses about 20 ms between batches (`await new Promise(r => setTimeout(r, 20))`) and then calls figma receives and obeys it (measured: stops in 0.3-1.3 s; up to a minute or more while the Figma window is hidden). A script without pauses, one that awaits only Figma calls or Promise.resolve(), or one that declares its own `figma` runs to the end. A 0 ms timer receives the cancel but starves the sandbox, so the script does not stop. A queued job is removed and the answer says "Nothing was changed". A cancelled hung script releases the queue after 10 s, but only once the plugin received the cancel: a synchronous loop never does, and an unguarded script is never released. It can still write to layers it holds. Changes made before the cancel remain. One undo removes them only if it made any edits (a script stopped before its first one leaves nothing to undo, and an undo would take back earlier work), nothing else (another window of the file included) edited the file while it ran or since, the script never called figma.commitUndo() and get_job does not report its changes as unreliable; otherwise inspect the file before undoing. It cannot stop import_html_layers, generate_diagram or search_design_system mid-way: it says so and the job finishes. Give it the jobId a `running` answer gave (get_job lists them). A job that already finished is returned unchanged; one the relay gave up on (lost, or failed at a time limit) may still be editing, and the answer says so and whether a cancel was sent. The answer is { jobId, state, message }: a cancel the plugin confirmed reads `running` with cancelRequested: true until the script stops; one not confirmed within 10 s says so, without cancelRequested, and may still take effect; so call get_job afterwards for the final state (cancelled, or done/failed with a note if the script ended on its own, finished or stopped early on relay.cancelled()). fileKey is optional: the relay finds the job\'s file from its jobId, and sends no cancel when fileKey names another file, another run of the plugin that holds the key now, or a name several open files share.',
+    toolInputSchemas.cancel_job.shape,
+    async ({ jobId, fileKey }): Promise<ToolResult> =>
+      renderResponse(() => node.sendWithParams("cancel_job", undefined, { jobId }, fileKey))
   );
 
   server.tool(
@@ -1185,11 +1212,41 @@ export function registerTools(
 
   server.tool(
     "import_html_layers",
-    "Import a DOM serialization (JSON produced by html-figma's browser htmlToFigma()) as editable Figma layers inside a new wrapper frame — frames, text, rectangles, and SVG vectors in one call. Source must be a JSON file path inside the MCP server working directory. Optionally append the wrapper into an existing frame/section via parentId. Requires the plugin to be open in the design editor. When multiple files are connected, specify fileKey.",
+    "Import a DOM serialization as editable Figma layers inside a new wrapper frame, in the design editor only (refused in FigJam, Slides and Dev Mode), reading it from a JSON file inside the MCP server's working directory — not from a URL or raw HTML. The JSON is what html-figma's browser htmlToFigma() produces; frames, text, rectangles, and SVG vectors arrive in one call. Optionally append the wrapper into an existing frame/section via parentId. Runs as a job: if it answers `running` or `queued`, call get_job; its result carries `changes`. When multiple files are connected, specify fileKey.",
     importHtmlLayersInput.shape,
     async ({ source, fileKey, ...params }): Promise<ToolResult> => {
       try {
-        const layers = await loadLayersJson(source, process.cwd());
+        // A keyed retry whose source file is gone (often a temporary file) is answered from its
+        // stored job when it has one: the source is read only for a call that will run.
+        let layers: unknown;
+        try {
+          layers = await loadLayersJson(source, process.cwd());
+        } catch (err) {
+          if (params.requestKey === undefined || fileKey === undefined) throw err;
+          // The relay's record of an import under exactly this key only: never another file's,
+          // whose import is not this call's (a relay without `storedJobOf` has no jobs at all).
+          const stored = await node
+            .sendWithParams("get_job", undefined, { requestKey: params.requestKey }, fileKey, {
+              storedJobOf: "import_html_layers",
+            })
+            .catch(() => undefined);
+          const job = stored?.data as
+            { state?: unknown; tool?: unknown; jobId?: unknown } | undefined;
+          if (
+            !stored ||
+            stored.error !== undefined ||
+            !job ||
+            job.tool !== "import_html_layers" ||
+            job.state === "none" ||
+            job.state === "expired"
+          ) {
+            throw err;
+          }
+          return renderResponse(async () => ({
+            ...stored,
+            notice: `The source file could not be read (${err instanceof Error ? err.message : String(err)}), so this is the stored record of job ${String(job.jobId)}, which has this requestKey; nothing was sent to Figma. Its parameters could not be compared with this call's.${stored.notice ? `\n\n${stored.notice}` : ""}`,
+          }));
+        }
         return await renderResponse(() =>
           node.sendWithParams("import_html_layers", undefined, { ...params, layers }, fileKey)
         );
@@ -1483,12 +1540,12 @@ export function registerTools(
     "run_script",
     RUN_SCRIPT_DESCRIPTION,
     toolInputSchemas.run_script.shape,
-    async ({ code, fonts, fontsOptional, fileKey }): Promise<ToolResult> => {
+    async ({ code, fonts, fontsOptional, requestKey, fileKey }): Promise<ToolResult> => {
       // Fonts to preload travel under their own request type: a plugin or leader that predates
       // them refuses it ("Unknown request type") rather than run the script without them.
       const type = fonts && fonts.length > 0 ? RUN_SCRIPT_FONTS : "run_script";
       return renderResponse(() =>
-        node.sendWithParams(type, undefined, { code, fonts, fontsOptional }, fileKey)
+        node.sendWithParams(type, undefined, { code, fonts, fontsOptional, requestKey }, fileKey)
       );
     }
   );
@@ -1564,9 +1621,9 @@ export function registerTools(
 
   server.tool(
     "search_design_system",
-    "Search a NARROW slice of the design system — much narrower than Figma's own server: only components and component instances in the open design files (each file's current page, or every page with allPages: true), plus published variable collections. The Figma Plugin API cannot full-text search an organisation's published component libraries, so an empty result does NOT mean the component does not exist; retry with allPages: true, then ask the user to open the library file with the plugin and search there. Every open design file is searched at once unless files names some (by name or fileKey) — when many files are open, check their names with list_files and pass only the relevant ones; fileKey still searches exactly one file. FigJam boards and Slides decks are skipped. Each component appears once: fileKey and fileName say where the hit is, pointing at the original when an open file holds it, and alsoIn lists every other file it appears in with that file's node id. Each hit carries its kind, its key, and remote: true when it comes from a library. Only a remote hit's key is known to be importable with import_library_asset: a local component's key imports only if that component has been published, which the Plugin API cannot tell — in its own file, use its node id. Hits are ranked and capped at limit (default 50); total says how many matched when some were cut (when several files were searched it can be a lower bound, and the note then says 'at least'). files.searched and files.skipped say which files answered and why any did not; a file that failed does not fail the search. libraryError says why collections were skipped, and instanceError (instanceErrors, per file, when several were searched) why instances were skipped. allPages loads every page of every searched file first, which is slow on large files.",
+    "Search a NARROW slice of the design system — much narrower than Figma's own server: only components and component instances in the open design files (each file's current page, or every page with allPages: true), plus published variable collections. The Figma Plugin API cannot full-text search an organisation's published component libraries, so an empty result does NOT mean the component does not exist; retry with allPages: true, then ask the user to open the library file with the plugin and search there. Every open design file is searched at once unless files names some (by name or fileKey) — when many files are open, check their names with list_files and pass only the relevant ones; fileKey still searches exactly one file. FigJam boards and Slides decks are skipped. Each component appears once: fileKey and fileName say where the hit is, pointing at the original when an open file holds it, and alsoIn lists every other file it appears in with that file's node id. Each hit carries its kind, its key, and remote: true when it comes from a library. Only a remote hit's key is known to be importable with import_library_asset: a local component's key imports only if that component has been published, which the Plugin API cannot tell — in its own file, use its node id. Hits are ranked and capped at limit (default 50); total says how many matched when some were cut (when several files were searched it can be a lower bound, and the note then says 'at least'). files.searched and files.skipped say which files answered and why any did not; a file that failed does not fail the search. A file still searching when the relay stops waiting (allPages on a large file) is listed under jobs with its jobId, even when it is the only file: call get_job with that jobId for its hits instead of searching again. While the relay keeps the earlier call's job, a repeated requestKey answers from it and says duplicate: true; with fileKey it does so even while that file is disconnected. A repeat across several files is answered per connected file: for one that disconnected since, get_job with that requestKey and its fileKey returns its stored result. libraryError says why collections were skipped, and instanceError (instanceErrors, per file, when several were searched) why instances were skipped. allPages loads every page of every searched file first, which is slow on large files.",
     toolInputSchemas.search_design_system.shape,
-    async ({ query, limit, allPages, fileKey, files }): Promise<ToolResult> => {
+    async ({ query, limit, allPages, requestKey, fileKey, files }): Promise<ToolResult> => {
       try {
         const result = await searchAcrossFiles(
           {
@@ -1575,7 +1632,7 @@ export function registerTools(
             send: (params, key, options) =>
               node.sendWithParams("search_design_system", undefined, params, key, options),
           },
-          { query, limit, allPages, fileKey, files }
+          { query, limit, allPages, requestKey, fileKey, files }
         );
         return { content: [{ type: "text", text: JSON.stringify(result) }] };
       } catch (err) {
@@ -1643,9 +1700,9 @@ export function registerTools(
 
   server.tool(
     "generate_diagram",
-    "Render Mermaid source as a native, editable diagram on a FigJam board — shapes-with-text joined by connectors, placed to the right of the board's existing content. FigJam boards only; refused in design files and Slides. Narrower than Mermaid itself, by design: flowchart/graph (node shapes A[ ], A( ), A([ ]), A[[ ]], A[( )], A(( )), A{ }, A{{ }}, A[/ /], A[\\ \\], A[/ \\]; links -->, ---, -.->, ==>, --o, <-->, with -->|label| or -- label --> text; chains), sequenceDiagram (participant/actor [as Label], autonumber, messages ->>, -->>, ->, -->, -), --) — drawn with lifelines, one row per message), erDiagram (attribute blocks, relationships with crow's-foot cardinality) and stateDiagram-v2 ([*], transitions with labels, state \"…\" as X, X : description, <<choice>>, direction). Anything else — subgraphs, classDef/style, notes, loop/alt blocks, composite states, other diagram types — is refused with the line number and nothing is drawn; there is no approximate rendering. Limit 200 nodes and 400 edges per call. When multiple files are connected, specify fileKey.",
+    "Render a strict subset of Mermaid as a native, editable diagram, on FigJam boards only (refused in design files and Slides) — four diagram types, refused with a line number outside the subset listed below. It draws shapes-with-text joined by connectors, placed to the right of the board's existing content. The subset: flowchart/graph (node shapes A[ ], A( ), A([ ]), A[[ ]], A[( )], A(( )), A{ }, A{{ }}, A[/ /], A[\\ \\], A[/ \\]; links -->, ---, -.->, ==>, --o, <-->, with -->|label| or -- label --> text; chains), sequenceDiagram (participant/actor [as Label], autonumber, messages ->>, -->>, ->, -->, -), --) — drawn with lifelines, one row per message), erDiagram (attribute blocks, relationships with crow's-foot cardinality) and stateDiagram-v2 ([*], transitions with labels, state \"…\" as X, X : description, <<choice>>, direction). Anything else — subgraphs, classDef/style, notes, loop/alt blocks, composite states, other diagram types — is refused with the line number and nothing is drawn; there is no approximate rendering. Limit 200 nodes and 400 edges per call. Runs as a job: if it answers `running` or `queued`, call get_job (listed there as render_diagram). Its progress (shapes and connectors drawn) may reach get_job only when drawing ends, since Figma delivers it only when the plugin pauses; a diagram within these limits is expected to finish well inside the wait limit. The result carries `changes`. When multiple files are connected, specify fileKey.",
     toolInputSchemas.generate_diagram.shape,
-    async ({ mermaid, fileKey }): Promise<ToolResult> => {
+    async ({ mermaid, requestKey, fileKey }): Promise<ToolResult> => {
       let diagram;
       try {
         // Parse and lay out here, where a failing test can reach it; the
@@ -1662,7 +1719,7 @@ export function registerTools(
         };
       }
       return renderResponse(() =>
-        node.sendWithParams("render_diagram", undefined, { diagram }, fileKey)
+        node.sendWithParams("render_diagram", undefined, { diagram, requestKey }, fileKey)
       );
     }
   );

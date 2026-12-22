@@ -859,6 +859,22 @@ server/dashboard/render.test.ts"
                 <div>
                   <strong>Step 3: Implement</strong> <code>CallHistory</code> and hook it into
                   <code>activity.ts</code>.
+                  <ul>
+                    <li>
+                      From 3a's final review: a tracked call is logged when its
+                      <strong>job</strong> finishes, with the job's real outcome and duration. It is
+                      not logged at its 170 s <code>running</code> answer, which today shows as a
+                      170 s &quot;ok&quot;.
+                    </li>
+                    <li>
+                      <code>running</code> answers and duplicates are counted separately, so
+                      per-tool error rates and durations stay true.
+                    </li>
+                    <li>
+                      Add the test
+                      <code>a job answered running is logged once, when it settles</code>.
+                    </li>
+                  </ul>
                 </div>
               </li>
               <li class="step">

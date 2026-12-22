@@ -12,12 +12,17 @@ export const OLD_PLUGIN_ADVICE =
   "This file's relay plugin is older than the relay server. Relaunch it in Figma; list_files shows its version.";
 
 /**
- * Request types a plugin from before 0.13.0 does not have. A reply without an error `code` comes
+ * Request types a plugin from before 0.13.0 does not have (cancel_job came with 0.14.0). A reply without an error `code` comes
  * from such a plugin (or through such a leader), so its refusal text is trusted only for these:
  * for any other type (a `run_script` that throws those words, say) it is the tool's own error.
  * Add a new request type here when an older plugin cannot know it.
  */
-export const TYPES_OLDER_PLUGINS_LACK = new Set(["check_layout", "list_fonts", RUN_SCRIPT_FONTS]);
+export const TYPES_OLDER_PLUGINS_LACK = new Set([
+  "check_layout",
+  "list_fonts",
+  "cancel_job",
+  RUN_SCRIPT_FONTS,
+]);
 
 /**
  * True when the plugin refused the request type itself, so it is older than the relay. A plugin

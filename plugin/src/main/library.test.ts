@@ -247,6 +247,21 @@ describe("searchDesignSystem", () => {
     expect(result.searched).not.toContain("published variable collections");
   });
 
+  test("reports progress after each batch of instances", async () => {
+    const many = Array.from({ length: 130 }, (_, i) => ({ ...instance, id: `40:${i}` }));
+    const reports: Array<[number, number]> = [];
+    await searchDesignSystem("ghost", {
+      nodes: many,
+      readTeamLibrary: stubTeamLibrary(),
+      onProgress: (done, total) => reports.push([done, total]),
+    });
+    expect(reports).toEqual([
+      [64, 130],
+      [128, 130],
+      [130, 130],
+    ]);
+  });
+
   test("always says an empty result is not proof of absence", async () => {
     const result = await searchDesignSystem("zzz", { nodes, readTeamLibrary: stubTeamLibrary() });
     expect(result.results).toEqual([]);

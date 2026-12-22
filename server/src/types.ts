@@ -7,6 +7,13 @@
  */
 export const LOOPBACK_HOST = "127.0.0.1";
 
+/**
+ * The leader's RPC route for calls carrying a requestKey: `/rpc` under another name. A leader
+ * from before jobs answers it 404 before dispatching anything, where its `/rpc` would strip the
+ * key and let a retry run twice.
+ */
+export const RPC_JOBS_PATH = "/rpc/jobs";
+
 export interface BridgeRequest {
   type: string;
   requestId: string;
@@ -14,6 +21,22 @@ export interface BridgeRequest {
   params?: Record<string, unknown>;
   /** The calling MCP client's name, for the plugin panel only (see agent.ts). */
   agent?: string;
+  /**
+   * How long the relay waits for the answer. An untracked editing call still queued in the
+   * plugin 10 s before it runs out is refused there, so it never runs after the relay gave up.
+   */
+  waitBudgetMs?: number;
+  /**
+   * When the relay stops waiting for an untracked call, in epoch ms, stamped as it is sent. The
+   * plugin refuses to start an editing call 10 s before then, whether it waited in its queue or
+   * reached Figma late because Figma was busy; a budget counted from arrival can't see that.
+   */
+  deadlineAt?: number;
+  /**
+   * A tracked job's latest start, in epoch ms: the 60-minute cap from when it was sent. The
+   * plugin refuses to start it from 10 s before, answering "Not run ... Nothing was changed".
+   */
+  startBy?: number;
 }
 
 export interface BridgeResponse {
@@ -23,11 +46,18 @@ export interface BridgeResponse {
   error?: string;
   /**
    * On an error from a plugin from 0.13.0 on: `"unknown-request-type"` when its dispatcher
-   * refused the request type, `"tool-error"` otherwise. Absent from older plugins.
+   * refused the request type, `"tool-error"` otherwise. From 0.14.0, `"not-started"` when the
+   * plugin refused to start the call (its work never began), and `"cancelled"` when its script
+   * guard stopped a cancelled script. Absent from older plugins.
    */
   code?: string;
   /** Set when the relay chose a different file than the fileKey named. */
   notice?: string;
+  /**
+   * A failed or cancelled tracked job's change record, from the plugin (each id list capped at
+   * 2,000). The error text names only the first 20 ids; get_job shows this in full.
+   */
+  changes?: unknown;
   /**
    * The connected file that answered, set by the bridge: what a caller labels the result with,
    * and the key to pin its later requests to. Absent on a response that never reached a file.
@@ -178,7 +208,29 @@ export interface SendOptions {
    * another session (the original closed and a copy took its key) is refused.
    */
   session?: string;
+  /** Replaces the default 3-minute wait of an untracked call (a job tool waits its own limit). */
+  timeoutMs?: number;
+  /**
+   * A keyed retry to exactly this key: answered only from the stored job (a duplicate or a
+   * refusal, labelled with the key its run is on now), never sent to Figma. With no such job
+   * the answer is an error with code NO_STORED_JOB_CODE. An older leader ignores it and sends.
+   */
+  storedOnly?: boolean;
+  /**
+   * `get_job` by requestKey only: a tool asking for the job its own call started. Only a job of
+   * this tool under exactly this fileKey is answered (else `none`), so no other job is shown or
+   * marked read. A leader that predates it has no jobs, and refuses the lookup.
+   */
+  storedJobOf?: string;
+  /**
+   * Set by the leader for a follower from before jobs: it can't follow a `running` answer, so it
+   * waits the full limit and then gets an error that says how to go on.
+   */
+  noJobTools?: boolean;
 }
+
+/** The error code of a `storedOnly` call whose key has no stored job: nothing was sent. */
+export const NO_STORED_JOB_CODE = "no-stored-job";
 
 /**
  * The leader route for a request pinned to a plugin session (`exact` plus `session`). An older
@@ -216,6 +268,12 @@ export interface RPCRequest {
   exactForKey?: boolean;
   /** `SendOptions.session`, beside the params like `exact`. Untrusted: a plain token or dropped. */
   session?: unknown;
+  /** `SendOptions.storedOnly`, beside the params like `exact`. */
+  storedOnly?: boolean;
+  /** `SendOptions.storedJobOf`, beside the params like `exact`. */
+  storedJobOf?: unknown;
+  /** The follower has the job tools (0.14.0 on), so a long call may answer it `running`. */
+  jobs?: boolean;
   /** The follower's MCP client name. Untrusted: the leader cleans it with cleanAgentName. */
   agent?: unknown;
   /** `list_files` only: true asks for each file's plugin session (an internal listing). */

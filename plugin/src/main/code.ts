@@ -1,8 +1,9 @@
 import { getLayoutTree } from "./layout-tree";
 import { CHECKPOINTS_PER_NODE, serializeNode, type SerializeOptions } from "./serializer";
-import { countNodes, progressReporter, type Countable } from "./read-progress";
+import { countNodes, progressReporter, scriptProgress, type Countable } from "./read-progress";
 import { addLayersToFrame } from "../html-figma/figma";
 import {
+  HTML_IMPORT_DEADLINE_MS,
   findImportParent,
   newImportTally,
   partialImportWarning,
@@ -11,6 +12,8 @@ import {
   type RetryTally,
 } from "../html-figma/figma/images";
 import { runScript } from "./script-runner";
+import { cancelJob, PluginJobs, readProgressMessages, TRACKED_TOOLS } from "./jobs";
+import { CancelledError, guardFigma, type CancelToken } from "./script-guard";
 import { FontCatalogue, listFonts, runScriptWithFonts } from "./fonts";
 import {
   loadColourSources,
@@ -21,7 +24,26 @@ import {
   type SourceNode,
 } from "./layout-check";
 import { assertEditorSupports, type EditorType } from "./capabilities";
-import { safeCommit, withUndoStep } from "./undo";
+import {
+  EditQueue,
+  NOT_STARTED_CODE,
+  NotStartedError,
+  PREPARED_TOO_LATE_MESSAGE,
+  ReleasedJobs,
+  LEGACY_WAIT_MS,
+  dispatchDeadline,
+  startDeadline,
+} from "./edit-queue";
+import { safeCommit, isEditingRequest, withUndoStep } from "./undo";
+import {
+  ChangeTracker,
+  attachChanges,
+  attachUnreliable,
+  followPageSwitches,
+  snapshotPage,
+  type ChangeRecord,
+  type UnreliableChanges,
+} from "./change-record";
 import { newRetrySpend, retryTransient, uploadImage, withSpentRetries } from "./retry";
 import {
   attachConnector,
@@ -132,6 +154,7 @@ export type RequestType =
   | "run_script_fonts"
   | "get_context_for_code_connect"
   | "whoami"
+  | "cancel_job"
   | "list_fonts"
   | "check_layout"
   | "get_libraries"
@@ -174,6 +197,18 @@ type ServerRequest = {
   requestId: string;
   nodeIds?: string[];
   params?: ServerRequestParams;
+  /** How long the relay waits for the answer; an untracked edit gives up in the queue before. */
+  waitBudgetMs?: number;
+  /** When the relay stops waiting (epoch ms, stamped at send); wins over waitBudgetMs. */
+  deadlineAt?: number;
+  /** When the panel received it (epoch ms); an older relay's wait counts from here. */
+  panelReceivedAt?: number;
+  /** A tracked job's latest start (epoch ms, the relay's 60-minute cap). */
+  startBy?: number;
+  /** The panel's tag for this request; echoed on the answer so it reaches the right socket. */
+  panelSeq?: number;
+  /** The panel's own word that the relay marked this request tracked; echoed with panelSeq. */
+  panelTracked?: boolean;
 };
 
 type PluginResponse = {
@@ -181,8 +216,10 @@ type PluginResponse = {
   requestId: string;
   data?: unknown;
   error?: string;
+  /** A failed tracked job's change record (see attachChanges and attachUnreliable). */
+  changes?: ChangeRecord | UnreliableChanges;
   /** On an error: whether the dispatcher refused the request type or the tool failed. */
-  code?: "unknown-request-type" | "tool-error";
+  code?: "unknown-request-type" | "tool-error" | "cancelled" | typeof NOT_STARTED_CODE;
 };
 
 /** The dispatcher's refusal of a request type it does not know. */
@@ -217,6 +254,12 @@ const sendStatus = () => {
       selectionCount: figma.currentPage.selection.length,
       /** Lets the panel tell whether the selection is still the one an agent just read. */
       selectionIds: figma.currentPage.selection.map((node) => node.id),
+      /** The tracked jobs running now: the panel lists them in its hello after a reconnect. */
+      // A released job may run on: it stays listed (the relay's hello must name it so a
+      // reconnect keeps its recovery), marked so the panel stops showing it.
+      runningJobs: pluginJobs
+        .running()
+        .map((job) => (releasedJobs.isReleased(job.requestId) ? { ...job, released: true } : job)),
     },
   });
 };
@@ -226,17 +269,37 @@ const sendStatus = () => {
  * visit, then posts the percent done as it goes and lets the walk yield so the posts arrive.
  */
 const readOptions = (
-  requestId: string,
+  request: { type: string; requestId: string },
   roots: readonly (SceneNode | PageNode)[],
   maxDepth?: number
 ): SerializeOptions => ({
   maxDepth,
   onNode: progressReporter(
     countNodes(roots as unknown as readonly Countable[], maxDepth) * CHECKPOINTS_PER_NODE,
-    (percent) => figma.ui.postMessage({ type: "read-progress", requestId, percent }),
+    (percent) => {
+      // A tracked request's percent also reaches the relay as job progress.
+      for (const message of readProgressMessages(request.type, request.requestId, percent)) {
+        figma.ui.postMessage(message);
+      }
+    },
     Date.now
   ),
 });
+
+/**
+ * A tracked built-in tool's progress (search batches, imported layers, diagram steps): the same
+ * throttled `job-progress` frames a script's relay.progress posts, so a long one is seen working
+ * and its ceiling extends. Untracked requests get a no-op.
+ */
+const toolProgress = (request: {
+  type: string;
+  requestId: string;
+}): ((done: number, total?: number, note?: string) => void) =>
+  TRACKED_TOOLS.has(request.type)
+    ? scriptProgress((progress) =>
+        figma.ui.postMessage({ type: "job-progress", jobId: request.requestId, progress })
+      )
+    : () => {};
 
 /** Tells the panel what an agent just read or drew. Posted before the response it belongs to. */
 const postPanelEvent = (
@@ -565,7 +628,171 @@ const styleConnector = async (
   }
 };
 
-const handleRequest = async (request: ServerRequest): Promise<PluginResponse> => {
+const pluginJobs = new PluginJobs();
+
+/** Jobs the queue moved on from while they still ran (a hung, cancelled script). */
+const releasedJobs = new ReleasedJobs();
+
+/** This plugin window's editing calls run one at a time; a tracked one tells the relay its place in line. */
+const editQueue = new EditQueue(
+  (requestId, queuePosition, behind) => {
+    if (!pluginJobs.setQueuePosition(requestId, queuePosition)) return;
+    // A waiting job names the job it waits behind, so the relay's answer can say so. An
+    // untracked call has no job to look up: the relay then says "behind other editing calls".
+    const waitingBehind =
+      queuePosition > 0 && behind?.relayJob
+        ? { waitingBehind: { jobId: behind.requestId, tool: behind.type } }
+        : {};
+    figma.ui.postMessage({
+      type: "job-progress",
+      jobId: requestId,
+      progress: { queuePosition, ...waitingBehind },
+    });
+    // The panel's running list feeds its hello after a reconnect: keep each job's place current.
+    sendStatus();
+  },
+  undefined,
+  (requestId) => {
+    releasedJobs.release(requestId);
+    // The panel stops showing it; the relay still hears of it; a late answer still goes through.
+    figma.ui.postMessage({ type: "job-released", requestId });
+    sendStatus();
+  }
+);
+
+/** Said in the change record when Figma refused the page-switch listener. */
+const NO_PAGE_FOLLOWING_NOTE =
+  "Page switches made outside the script couldn't be followed, so those pages are not compared.";
+
+/** The change tracker of the editing job now running; the edit queue keeps it to one at a time. */
+let activeTracker: ChangeTracker | undefined;
+
+/**
+ * Each call's start deadline (see startDeadline): the queue checks it before starting the call,
+ * and the call checks it again once prepared, right before its own work begins. Boxed, so a call
+ * can tell its own entry from a newer call's under the same id, even with an equal time.
+ */
+const startDeadlines = new Map<string, { at: number }>();
+
+/** True once the call may no longer start its work: the relay has (nearly) stopped waiting. */
+const pastStart = (requestId: string): boolean => {
+  const deadline = startDeadlines.get(requestId);
+  return deadline !== undefined && Date.now() >= deadline.at;
+};
+
+/** A call's answer when its preparation outlasted its deadline. */
+const preparedTooLate = (request: ServerRequest): PluginResponse => ({
+  type: request.type,
+  requestId: request.requestId,
+  error: PREPARED_TOO_LATE_MESSAGE,
+  code: NOT_STARTED_CODE,
+});
+
+/**
+ * Runs a tracked job (a script, an HTML import, a diagram) between a before and an after snapshot of the pages it touches, and
+ * puts the created and removed layers on its response. Quick editing calls skip it: two page walks
+ * would break their 10 ms overhead budget (R-X-06). A failure to snapshot never fails the job.
+ */
+/** A refusal to start (font preload, deadline, cancel before start): it changed nothing. */
+const notStarted = (response: PluginResponse): boolean => response.code === NOT_STARTED_CODE;
+
+/**
+ * Whether the relay keeps this job (0.14 and later, which send startBy). An older one has no
+ * get_job, so no answer may point to it.
+ */
+const relayKeepsJob = (request: ServerRequest): boolean => request.startBy !== undefined;
+
+const withChangeRecord = async (
+  request: ServerRequest,
+  run: () => Promise<PluginResponse>
+): Promise<PluginResponse> => {
+  if (!TRACKED_TOOLS.has(request.type) || !isEditingRequest(request.type)) return run();
+  // A tool this editor refuses (a write in Dev Mode) fails in `run` at once: never walk the page.
+  try {
+    assertEditorSupports(request.type, figma.editorType as EditorType);
+  } catch {
+    return run();
+  }
+  const tracker = new ChangeTracker({
+    snapshot: (page) => snapshotPage(page as PageNode, figma),
+    isRemoved: (page) => (page as PageNode).removed,
+    pageIds: () => figma.root.children.map((page) => page.id),
+  });
+  // A released script still running can edit the file beside this job until it ends.
+  const beside = releasedJobs.othersRunning(request.requestId);
+  tracker.markOverlapped(beside);
+  /** The answer of a job with no record: the overlap must be said all the same. */
+  const withoutRecord = (answer: PluginResponse): PluginResponse =>
+    beside.length > 0 && !notStarted(answer) ? attachUnreliable(answer, beside) : answer;
+  // Pages made current outside the script's guard (by hand, or "show nodes") are compared too,
+  // from before the opening snapshot: a switch while it is taken must not go unseen. A
+  // listener Figma refuses costs only that, never the job.
+  let stopFollowing = (): void => {};
+  try {
+    stopFollowing = followPageSwitches(figma, tracker);
+  } catch {
+    tracker.addNote(NO_PAGE_FOLLOWING_NOTE);
+  }
+  const letGo = (): void => {
+    stopFollowing();
+    // A hung job the queue moved on from may end while the next job's tracker is active.
+    if (activeTracker === tracker) activeTracker = undefined;
+  };
+  // Released from the queue at any point from here (a cancelled job whose baseline hangs
+  // included): the next job owns the file from then on, so stop following its pages at once.
+  const keepOnRelease = releasedJobs.atRelease(request.requestId, letGo);
+  /** Stop following pages and drop the release hook: every way out of this function. */
+  const done = (): void => {
+    keepOnRelease();
+    letGo();
+  };
+  try {
+    await tracker.begin(figma.currentPage);
+    // Every page made current meanwhile has its baseline before the job starts counting.
+    await tracker.ready();
+  } catch {
+    done();
+    return pastStart(request.requestId) ? preparedTooLate(request) : withoutRecord(await run());
+  }
+  // Released from the queue while the first snapshot was taken: the next job owns the file and
+  // its tracker now. Run without one; nothing this job could list can be told from the next's.
+  if (releasedJobs.isReleased(request.requestId)) {
+    done();
+    if (pastStart(request.requestId)) return preparedTooLate(request);
+    const answer = await run();
+    return notStarted(answer) ? answer : attachUnreliable(answer);
+  }
+  // The snapshot of a big page can take seconds: past the deadline now, the job never starts.
+  if (pastStart(request.requestId)) {
+    done();
+    return preparedTooLate(request);
+  }
+  activeTracker = tracker;
+  let response: PluginResponse;
+  try {
+    response = await run();
+  } finally {
+    done();
+  }
+  // Its work never began: whatever the snapshots differ by is someone else's.
+  if (notStarted(response)) return response;
+  // Its after-snapshot would hold the next job's edits too: say so instead of listing ids.
+  if (releasedJobs.isReleased(request.requestId)) return attachUnreliable(response);
+  let record: Awaited<ReturnType<ChangeTracker["finish"]>>;
+  try {
+    record = await tracker.finish();
+  } catch {
+    return withoutRecord(response);
+  }
+  // Released while the last snapshot was taken: it may hold the next job's layers.
+  if (releasedJobs.isReleased(request.requestId)) return attachUnreliable(response);
+  return attachChanges(response, record, relayKeepsJob(request));
+};
+
+const handleRequest = async (
+  request: ServerRequest,
+  token?: CancelToken
+): Promise<PluginResponse> => {
   try {
     // Refuses a tool the current editor cannot run — Dev Mode writes, design-only
     // APIs in FigJam or Slides, FigJam-only nodes elsewhere — before any of it
@@ -576,14 +803,11 @@ const handleRequest = async (request: ServerRequest): Promise<PluginResponse> =>
         return {
           type: request.type,
           requestId: request.requestId,
-          data: await serializeNode(
-            figma.currentPage,
-            readOptions(request.requestId, [figma.currentPage])
-          ),
+          data: await serializeNode(figma.currentPage, readOptions(request, [figma.currentPage])),
         };
       case "get_selection": {
         const selection = [...figma.currentPage.selection];
-        const options = readOptions(request.requestId, selection);
+        const options = readOptions(request, selection);
         const data = await Promise.all(selection.map((node) => serializeNode(node, options)));
         postPanelEvent("selection-sent", request.requestId, selection);
         return { type: request.type, requestId: request.requestId, data };
@@ -621,7 +845,7 @@ const handleRequest = async (request: ServerRequest): Promise<PluginResponse> =>
         }
         const data = await serializeNode(
           node as SceneNode,
-          readOptions(request.requestId, [node as SceneNode | PageNode])
+          readOptions(request, [node as SceneNode | PageNode])
         );
         if (!includePrototype) {
           return { type: request.type, requestId: request.requestId, data };
@@ -785,7 +1009,7 @@ const handleRequest = async (request: ServerRequest): Promise<PluginResponse> =>
           : selection.length > 0
             ? selection
             : [figma.currentPage];
-        const options = readOptions(request.requestId, roots, depth);
+        const options = readOptions(request, roots, depth);
         const contextNodes = await Promise.all(roots.map((node) => serializeNode(node, options)));
         if (!requested) postPanelEvent("selection-sent", request.requestId, selection);
 
@@ -1793,8 +2017,14 @@ const handleRequest = async (request: ServerRequest): Promise<PluginResponse> =>
       }
       case "import_html_layers": {
         // The import's deadline and retry budget start now, as the request arrives and before
-        // any await: a slow parent lookup counts against the deadline too.
-        const tally: RetryTally = newImportTally();
+        // any await: a slow parent lookup counts against the deadline too. A relay from before
+        // jobs stops waiting 180 s after it sent the call, time in the queue included.
+        const tally: RetryTally = newImportTally(
+          Date.now,
+          relayKeepsJob(request)
+            ? undefined
+            : dispatchDeadline(request, Date.now()) - (LEGACY_WAIT_MS - HTML_IMPORT_DEADLINE_MS)
+        );
         const params = request.params ?? {};
         const root = params.layers as
           { type?: unknown; width?: unknown; height?: unknown } | undefined;
@@ -1818,6 +2048,8 @@ const handleRequest = async (request: ServerRequest): Promise<PluginResponse> =>
                   {
                     getNodeByIdAsync: (id) => figma.getNodeByIdAsync(id),
                     supportsChildren: (node: BaseNode) => supportsChildren(node),
+                    visitPage: (page) =>
+                      activeTracker?.visit(page as PageNode, { untouched: true }),
                   },
                   tally
                 )
@@ -1836,7 +2068,9 @@ const handleRequest = async (request: ServerRequest): Promise<PluginResponse> =>
             return frame;
           },
           // Positioned in the same deadline-checked step that creates and appends it.
-          (frame) => positionNode(frame, params.x, params.y)
+          (frame) => positionNode(frame, params.x, params.y),
+          // The lookup may have outlasted the job's own start deadline, which is the relay's.
+          () => !pastStart(request.requestId)
         );
 
         // html-figma catches per-layer render errors internally and keeps
@@ -1854,6 +2088,7 @@ const handleRequest = async (request: ServerRequest): Promise<PluginResponse> =>
         const expectedLayerCount = countLayers(root);
 
         let layerCount = 0;
+        const progress = toolProgress(request);
         // html-figma renderer: walks the tree, creates frames/text/rects/SVG
         // vectors, matches installed fonts (including weights carried by the
         // serialization), and resolves image fills.
@@ -1863,6 +2098,7 @@ const handleRequest = async (request: ServerRequest): Promise<PluginResponse> =>
           wrapper,
           () => {
             layerCount += 1;
+            progress(layerCount, expectedLayerCount, "layers imported");
           },
           tally
         );
@@ -2275,14 +2511,40 @@ const handleRequest = async (request: ServerRequest): Promise<PluginResponse> =>
           {
             load: (font) => figma.loadFontAsync(font),
             catalogue: fontCatalogue,
-            run: (source) => runScript(source),
+            run: (source) =>
+              token
+                ? runScript(source, undefined, {
+                    figma: guardFigma(figma, token, {
+                      onSetCurrentPage: (page) => activeTracker?.visit(page as PageNode),
+                    }),
+                    relay: {
+                      progress: scriptProgress((progress) =>
+                        figma.ui.postMessage({
+                          type: "job-progress",
+                          jobId: request.requestId,
+                          progress,
+                        })
+                      ),
+                      cancelled: () => token.cancelled,
+                    },
+                    // Declared its own figma: no guard, so no cancel and no early queue release.
+                    onUnguarded: () => pluginJobs.markUnguarded(request.requestId),
+                    // Checked after its fonts loaded, just before the body runs.
+                    mayStart: () => !pastStart(request.requestId),
+                    tooLate: PREPARED_TOO_LATE_MESSAGE,
+                  })
+                : runScript(source),
           }
         );
         // Surface failures on the response's `error` channel so the MCP layer
         // marks the tool result as an error instead of a successful payload
         // that happens to contain a failure.
         if (!outcome.ok) {
-          throw new Error(outcome.error);
+          throw outcome.notStarted
+            ? new NotStartedError(outcome.error)
+            : outcome.cancelled
+              ? new CancelledError(outcome.error)
+              : new Error(outcome.error);
         }
         return {
           type: request.type,
@@ -2525,6 +2787,9 @@ const handleRequest = async (request: ServerRequest): Promise<PluginResponse> =>
         const shapes = new Map<string, ShapeWithTextNode>();
         // Every new shape and connector starts in the same default font.
         const loadFont = fontLoader((font) => figma.loadFontAsync(font));
+        const progress = toolProgress(request);
+        const steps = diagram.nodes.length + diagram.edges.length + diagram.segments.length;
+        const drawn = (): void => progress(created.length, steps, "shapes and connectors drawn");
         try {
           // Scripts are not atomic, but this tool can be: take back everything
           // it drew so a failure never leaves half a diagram on the board.
@@ -2542,6 +2807,7 @@ const handleRequest = async (request: ServerRequest): Promise<PluginResponse> =>
                 shape.fills = [{ type: "SOLID", color: { r: 0.12, g: 0.12, b: 0.12 } }];
               }
               shapes.set(item.id, shape);
+              drawn();
             }
 
             for (const edge of diagram.edges) {
@@ -2551,6 +2817,7 @@ const handleRequest = async (request: ServerRequest): Promise<PluginResponse> =>
               const end = (shapes.get(edge.to) as ShapeWithTextNode).id;
               attachConnector(connector, start, end);
               await styleConnector(connector, edge, loadFont);
+              drawn();
             }
 
             for (const segment of diagram.segments) {
@@ -2564,6 +2831,7 @@ const handleRequest = async (request: ServerRequest): Promise<PluginResponse> =>
                 position: { x: origin.x + segment.end.x, y: origin.y + segment.end.y },
               };
               await styleConnector(connector, segment, loadFont);
+              drawn();
             }
           });
         } catch (err) {
@@ -2640,6 +2908,33 @@ const handleRequest = async (request: ServerRequest): Promise<PluginResponse> =>
           }),
         };
       }
+      case "cancel_job": {
+        // Not an editing request (no CAPABILITIES entry), so it opens no undo step and never
+        // waits behind the job it stops: each request runs on its own. A job still waiting in
+        // the edit queue is simply removed; it never starts.
+        const jobId = request.params?.jobId;
+        const removed =
+          typeof jobId === "string" && editQueue.remove(jobId)
+            ? {
+                jobId,
+                outcome: "cancelled" as const,
+                message: "Removed from the queue before it started. Nothing was changed.",
+              }
+            : undefined;
+        const answer = removed ?? cancelJob(pluginJobs, jobId);
+        // A running script that ignores the cancel (stuck before its next figma call) must not
+        // hold the file's queue: 10 s on, the next editing call starts anyway.
+        if (!removed && answer.outcome === "cancelled") {
+          const id = answer.jobId;
+          // The script may compile into the unguarded form after the cancel: check at release.
+          editQueue.cancelRequested(id, () => !pluginJobs.unguarded(id));
+        }
+        return {
+          type: request.type,
+          requestId: request.requestId,
+          data: answer,
+        };
+      }
       case "whoami":
         // A read, so absent from CAPABILITIES: it works in every editor.
         return {
@@ -2673,23 +2968,27 @@ const handleRequest = async (request: ServerRequest): Promise<PluginResponse> =>
             request.params?.key
           ),
         };
-      case "search_design_system":
+      case "search_design_system": {
+        const allPages = request.params?.allPages === true;
+        const progress = toolProgress(request);
+        // Loading every page can take minutes on a large file: say it has begun.
+        if (allPages) progress(0, undefined, "loading every page");
+        const nodes = await findSearchableNodes(figma as unknown as SearchRoots, allPages);
         return {
           type: request.type,
           requestId: request.requestId,
           data: await searchDesignSystem(
             request.params?.query,
             {
-              nodes: await findSearchableNodes(
-                figma as unknown as SearchRoots,
-                request.params?.allPages === true
-              ),
-              allPages: request.params?.allPages === true,
+              nodes,
+              allPages,
               readTeamLibrary: () => figma.teamLibrary,
+              onProgress: (done, total) => progress(done, total, "instances resolved"),
             },
             request.params?.limit
           ),
         };
+      }
       default:
         throw new UnknownRequestType(request.type);
     }
@@ -2700,7 +2999,14 @@ const handleRequest = async (request: ServerRequest): Promise<PluginResponse> =>
       error: withHint(error instanceof Error ? error.message : String(error)),
       // The relay trusts this code, not the message, to tell this plugin's own refusal of a
       // request type (it is older than the relay) from a tool error that uses the same words.
-      code: error instanceof UnknownRequestType ? "unknown-request-type" : "tool-error",
+      code:
+        error instanceof UnknownRequestType
+          ? "unknown-request-type"
+          : error instanceof NotStartedError
+            ? NOT_STARTED_CODE
+            : error instanceof CancelledError
+              ? "cancelled"
+              : "tool-error",
     };
   }
 };
@@ -2804,6 +3110,13 @@ figma.ui.onmessage = async (message) => {
     return;
   }
 
+  if (message.type === "relay-socket-gone") {
+    // Every call the panel passed on before this came on that socket. The relay has already told
+    // their callers "Plugin disconnected", so an edit still in line would double a retry.
+    editQueue.dropOrphans();
+    return;
+  }
+
   if (message.type === "request-ui-state") {
     postUiCollapseState();
     postUiThemeOverride();
@@ -2832,18 +3145,76 @@ figma.ui.onmessage = async (message) => {
 
   if (message.type === "server-request") {
     const request = message.payload as ServerRequest;
-    const response = await withUndoStep(
-      request.type,
-      figma.editorType as EditorType,
-      () => handleRequest(request),
-      safeCommit(figma.editorType, () => figma.commitUndo())
-    );
+    // Read first: the relay's deadline can already be near if Figma was busy when it arrived.
+    const deadlineAt = dispatchDeadline(request, Date.now());
+    const token = TRACKED_TOOLS.has(request.type)
+      ? pluginJobs.start(request.requestId, request.type)
+      : undefined;
+    if (token) sendStatus();
+    // Neither starts past its deadline, whether it waited in line or arrived late. An
+    // untracked call's is when the relay stops waiting. A tracked job outlives that on a
+    // relay with jobs, so its own is that relay's 60-minute cap (startBy). An older relay
+    // sends no startBy and times the call out like any other, so it gets the same deadline
+    // as an untracked call; the plugin still keeps it as a job (cancel, progress).
+    const callDeadline =
+      token && typeof request.startBy === "number" && Number.isFinite(request.startBy)
+        ? request.startBy
+        : deadlineAt;
+    // Checked again after the queue, once the call is prepared (snapshot, fonts).
+    const startBefore = { at: startDeadline(callDeadline) };
+    startDeadlines.set(request.requestId, startBefore);
+    const relayJob = token !== undefined && relayKeepsJob(request);
+    let response: PluginResponse;
     try {
-      figma.ui.postMessage(response);
+      response = await editQueue.run(
+        request.requestId,
+        request.type,
+        () =>
+          withUndoStep(
+            request.type,
+            figma.editorType as EditorType,
+            () => withChangeRecord(request, () => handleRequest(request, token)),
+            // A released job's late end must not close the next job's undo step.
+            safeCommit(figma.editorType, () => {
+              if (!releasedJobs.isReleased(request.requestId)) figma.commitUndo();
+            })
+          ),
+        token ? { tracked: true, deadlineAt: callDeadline, relayJob } : { deadlineAt: callDeadline }
+      );
+    } catch (err) {
+      // A task removed from the queue, or an error handleRequest did not answer itself.
+      response = {
+        type: request.type,
+        requestId: request.requestId,
+        error: err instanceof Error ? err.message : String(err),
+        // A call the queue refused to start says so in a code the relay trusts.
+        ...(err instanceof NotStartedError ? { code: NOT_STARTED_CODE } : {}),
+      };
+    } finally {
+      if (token) pluginJobs.finish(request.requestId, token);
+      releasedJobs.forget(request.requestId);
+      // A newer call under the same id has set its own.
+      if (startDeadlines.get(request.requestId) === startBefore) {
+        startDeadlines.delete(request.requestId);
+      }
+    }
+    // Posted after the finish and before the response, so the panel's list never names a job
+    // whose answer it already holds.
+    if (token) sendStatus();
+    // The panel's own tag for the request: it sends the answer only on the socket that brought
+    // the request (a reused requestId from a restarted leader must not get it).
+    // With it, whether the relay marked it tracked: a tracked answer goes on any socket.
+    const seq = {
+      ...(request.panelSeq === undefined ? {} : { panelSeq: request.panelSeq }),
+      ...(request.panelTracked === true ? { panelTracked: true } : {}),
+    };
+    try {
+      figma.ui.postMessage({ ...response, ...seq });
     } catch (err) {
       figma.ui.postMessage({
         type: response.type,
         requestId: response.requestId,
+        ...seq,
         error: err instanceof Error ? err.message : String(err),
       });
     }

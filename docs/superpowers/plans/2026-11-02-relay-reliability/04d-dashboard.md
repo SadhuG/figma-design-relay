@@ -62,6 +62,12 @@ From the [spec](../../specs/2026-11-02-relay-reliability-requirements.md):
   - Run: `cd server && bun test src/history.test.ts`
   - Expected: FAIL, module not found.
 - [ ] **Step 3: Implement** `CallHistory` and hook it into `activity.ts`.
+  - From 3a's final review: a tracked call is logged when its **job** finishes, with the job's
+    real outcome and duration. It is not logged at its 170 s `running` answer, which today
+    shows as a 170 s "ok".
+  - `running` answers and duplicates are counted separately, so per-tool error rates and
+    durations stay true.
+  - Add the test `a job answered running is logged once, when it settles`.
 - [ ] **Step 4: Run them and see them pass.**
   - Run: `cd server && bun test`
   - Expected: PASS.

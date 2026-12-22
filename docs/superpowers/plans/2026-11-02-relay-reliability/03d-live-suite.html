@@ -632,7 +632,7 @@
             results, then release 0.14.0.
           </p>
           <div class="meta">
-            <span class="chip s-todo">not started</span><span class="chip">2 tasks</span
+            <span class="chip s-done">done (0.14.0)</span><span class="chip">2 tasks</span
             ><span class="chip">0 of 6 steps done</span
             ><a
               class="rq p-must"
@@ -642,7 +642,7 @@
             >
             R-X-06
           </div>
-          <div class="sun todo" aria-hidden="true"></div>
+          <div class="sun" aria-hidden="true"></div>
         </div>
         <section class="viz">
           <h4>Where this phase works</h4>
@@ -674,8 +674,12 @@ server/.smoke/README.md"
             >
               <span class="n">2</span><b>Live tests</b><small>2 files</small>
             </div>
-            <div class="lane" title="docs/guides/agent-guide.md">
-              <span class="n">1</span><b>Docs and rules</b><small>1 file</small>
+            <div
+              class="lane"
+              title="docs/guides/agent-guide.md
+docs/guides/run-script.md"
+            >
+              <span class="n">2</span><b>Docs and rules</b><small>2 files</small>
             </div>
           </div>
         </section>
@@ -821,6 +825,262 @@ server/.smoke/README.md"
                 <code>get_selection</code> calls, compared with <code>--baseline</code>; fails when
                 more than 10 ms slower).
               </li>
+              <li>
+                From 3a's final review, also exercise these. Agent-client and UI ones run by hand
+                and are recorded in <code>live-check.md</code>:
+                <ul>
+                  <li>
+                    <strong>Codex at its default MCP tool timeout:</strong> a 90 s script. Record
+                    what the agent sees. Then <code>get_job</code> without a
+                    <code>jobId</code> finds it, and <code>get_job</code> with the largest
+                    <code>waitMs</code> survives the client.
+                  </li>
+                  <li>
+                    <strong>Claude Code:</strong> record the effective
+                    <code>MCP_TOOL_TIMEOUT</code>. Press Esc mid-script, then re-send with the same
+                    <code>requestKey</code>: the answer is a duplicate.
+                  </li>
+                  <li>
+                    <strong>Real time through a follower:</strong> a real 170 s follower call
+                    reaches <code>running</code>, then <code>get_job</code> with
+                    <code>waitMs</code> through the follower.
+                  </li>
+                  <li>
+                    <strong>A blocking script with no awaits, over 60 s:</strong> does the 30 s
+                    heartbeat drop the socket and mark the job <code>lost</code> while Figma still
+                    finishes?
+                  </li>
+                  <li>
+                    <strong>Leader handover mid-job:</strong> <code>get_job</code> reads
+                    <code>lost</code> with the inspect-first text.
+                  </li>
+                  <li>
+                    <strong>Mixed versions:</strong> a new follower with a 0.13 leader, using
+                    <code>get_job</code> and <code>requestKey</code>.
+                  </li>
+                  <li>
+                    <strong>Search over the limit:</strong> <code>search_design_system</code> with
+                    <code>allPages</code> over 170 s gives a &quot;still running as job&quot; entry,
+                    then a <code>get_job</code> result.
+                  </li>
+                  <li>
+                    <strong><code>requestKey</code> on other tools:</strong>
+                    <code>generate_diagram</code> and <code>import_html_layers</code> sent twice
+                    with one <code>requestKey</code> produce one result.
+                  </li>
+                  <li>
+                    <strong>Two sessions:</strong> the same key re-sent from a second session while
+                    the first job runs.
+                  </li>
+                  <li>
+                    <strong>Hashing cost:</strong> <code>canonicalParamsHash</code> on a
+                    multi-megabyte <code>import_html_layers</code> with a key. Record the leader's
+                    time.
+                  </li>
+                </ul>
+              </li>
+              <li>
+                From 3b's final review:
+                <ul>
+                  <li>
+                    <strong>Cancel an awaiting loop:</strong> a 500-frame loop that pauses about 20
+                    ms and calls Figma each step, cancelled at 2 s, stops within one iteration, and
+                    one undo removes all of it.
+                  </li>
+                  <li>
+                    <strong>Cancel a synchronous loop:</strong> a loop with no await, cancelled.
+                    Record the cancel answer, the job's final state, and whether the queued cancel
+                    lands later.
+                  </li>
+                  <li>
+                    <strong>Which awaits let a cancel through:</strong>
+                    <ul>
+                      <li>
+                        Try <code>await Promise.resolve()</code>,
+                        <code>await figma.getNodeByIdAsync(…)</code>,
+                        <code>await figma.loadFontAsync(…)</code>, and <code>setTimeout(0)</code>.
+                      </li>
+                      <li>
+                        Test each with the tab active and in the background, and record the cost of
+                        each.
+                      </li>
+                    </ul>
+                  </li>
+                  <li>
+                    <strong>Progress from a synchronous loop:</strong> does
+                    <code>get_job</code> show progress before the end?
+                  </li>
+                  <li>
+                    <strong>Background tab:</strong> progress still arrives, at most 5 a second.
+                  </li>
+                  <li>
+                    <strong>Figma APIs through the guard</strong>, in design, FigJam, Slides and Dev
+                    Mode:
+                    <ul>
+                      <li><code>figma.ui.postMessage</code>;</li>
+                      <li>
+                        <code>figma.on</code> / <code>figma.off</code> with the same handler
+                        actually removes it;
+                      </li>
+                      <li><code>loadFontAsync(node.fontName)</code>;</li>
+                      <li><code>setCurrentPageAsync</code>;</li>
+                      <li>read <code>viewport.center</code> and write it back;</li>
+                      <li><code>scrollAndZoomIntoView</code>;</li>
+                      <li><code>Object.keys(figma)</code>;</li>
+                      <li>a <code>figma.constants</code> colour on a sticky's fill;</li>
+                      <li>return <code>figma.viewport.bounds</code>;</li>
+                      <li>a held <code>figma.variables</code> throws after a cancel.</li>
+                    </ul>
+                  </li>
+                  <li>
+                    <strong>Redeclarations in Figma's engine:</strong> <code>const relay</code>,
+                    <code>function relay</code>, <code>const figma</code>. The last one runs
+                    uncancellable, with a note.
+                  </li>
+                  <li>
+                    <strong>Mixed versions:</strong>
+                    <ul>
+                      <li>
+                        The new Dev plugin against the stable 1994 leader: a big
+                        <code>get_document</code>, and a script calling <code>relay.progress</code>.
+                        Neither answer may be broken.
+                      </li>
+                      <li>The Dev leader sending <code>cancel_job</code> to an older plugin.</li>
+                    </ul>
+                  </li>
+                  <li>
+                    <strong>Follower:</strong> <code>cancel_job</code> through a follower on a
+                    really running script.
+                  </li>
+                  <li>
+                    <strong>Guard overhead:</strong> 10,000 <code>createFrame</code> calls and
+                    100,000 <code>figma.mixed</code> reads, guarded against the stable build. Median
+                    of 5 runs.
+                  </li>
+                  <li>
+                    <strong>Cancel during the font preload:</strong> <code>run_script</code> with
+                    <code>fonts</code>; the body never runs.
+                  </li>
+                  <li>
+                    <strong>Cancel, then re-run at once on the same layers:</strong> no
+                    interleaving, and no split undo.
+                  </li>
+                  <li>
+                    <strong>What the guard actually covers</strong> (after the 3b fix wave):
+                    <ul>
+                      <li>
+                        <strong>Inspect the real objects.</strong> A script that declares its own
+                        <code>figma</code> (<code>const figma = globalThis.figma</code>) runs
+                        unguarded with the note. It reports, for <code>viewport</code>,
+                        <code>variables</code>, <code>ui</code>, <code>clientStorage</code>,
+                        <code>util</code>, <code>constants</code> and <code>teamLibrary</code>:
+                        <ul>
+                          <li>the prototype: <code>Object.prototype</code> or null;</li>
+                          <li>the number of own keys;</li>
+                          <li>how many own keys hold functions, getters and setters.</li>
+                        </ul>
+                      </li>
+                    </ul>
+                  </li>
+                </ul>
+              </li>
+            </ul>
+            <p>Any namespace showing none of these is no longer guarded, which is a regression.</p>
+            <p>
+              - <strong>Behaviour.</strong> Take
+              <code>const vars = figma.variables; const vp = figma.viewport</code>, then loop on
+              <code>await vars.getLocalVariableCollectionsAsync()</code> and read
+              <code>vp.zoom</code>. Cancel it mid-run; the job ends <code>cancelled</code>. -
+              <strong>Plain data passes through:</strong> <code>figma.viewport.center</code> is a
+              plain <code>{x, y}</code>, and so on.
+            </p>
+            <ul>
+              <li>
+                From 3c's final review:
+                <ul>
+                  <li>
+                    <strong>Two agents on one file:</strong>
+                    <ul>
+                      <li>their scripts run in order, without interleaving;</li>
+                      <li>each queued script's position is reported;</li>
+                      <li>two undos remove B's work, then A's;</li>
+                      <li>
+                        a follower call answers <code>queued</code> before its 210 s wait ends.
+                      </li>
+                    </ul>
+                  </li>
+                  <li>
+                    <strong
+                      ><code>create_frame</code> behind a script that runs longer than 3
+                      minutes:</strong
+                    >
+                    it is refused before the timeout with &quot;Not run … Nothing was changed&quot;,
+                    and it never runs later.
+                  </li>
+                  <li>
+                    <strong>Hand edits during a script:</strong>
+                    <ul>
+                      <li>the undo boundaries hold;</li>
+                      <li>the change record includes layers made by hand, and its note says so;</li>
+                      <li>
+                        a hand page switch and the panel's &quot;show nodes&quot; are both compared.
+                      </li>
+                    </ul>
+                  </li>
+                  <li>
+                    <strong>Cancel in four states</strong> (queued, running, lost after a relaunch,
+                    re-attached): each final state is honest, and a cancelled job's record still
+                    lists its changes, both in the answer and in <code>get_job</code>.
+                  </li>
+                  <li>
+                    <strong>A Dev rebuild mid-script:</strong>
+                    <ul>
+                      <li>
+                        the job is <code>lost</code> within 5 s; time whether the close frame or the
+                        heartbeat caused it;
+                      </li>
+                      <li>the next hello, from the new session, finalises it;</li>
+                      <li>note what Figma's undo does with the partial edits.</li>
+                    </ul>
+                  </li>
+                  <li>
+                    <strong>A panel-only socket drop</strong> (force one):
+                    <ul>
+                      <li>the job re-attaches, and the buffered answers flush;</li>
+                      <li>a job that started during the drop reads <code>running</code>;</li>
+                      <li>the chip line returns.</li>
+                    </ul>
+                  </li>
+                  <li>
+                    <strong>Change-record cost:</strong>
+                    <ul>
+                      <li>a 20k-node page and a page over 50k nodes;</li>
+                      <li><code>dynamic-page</code> with a guarded page switch;</li>
+                      <li>a page deleted mid-job;</li>
+                      <li>FigJam and Slides.</li>
+                    </ul>
+                  </li>
+                  <li>
+                    <strong>The panel chip at 200 px:</strong>
+                    <ul>
+                      <li>a long agent name, &quot;+10&quot; and &quot;1234 done&quot;;</li>
+                      <li>the collapsed bar and the dark theme;</li>
+                      <li>the dashboard jobs line (the user's design check).</li>
+                    </ul>
+                  </li>
+                  <li>
+                    <strong>Version mixes:</strong>
+                    <ul>
+                      <li>a 0.13 leader with the new plugin: stderr noise, queue refusals;</li>
+                      <li>a 0.13 plugin with the new leader.</li>
+                    </ul>
+                  </li>
+                  <li>
+                    <strong>A hung script that is cancelled:</strong> it releases the queue after 10
+                    s.
+                  </li>
+                </ul>
+              </li>
             </ul>
             <ul>
               <li class="step">
@@ -890,10 +1150,105 @@ server/.smoke/README.md"
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 1: Update the texts.</strong> <code>RUN_SCRIPT_DESCRIPTION</code>,
-                  <code>RELAY_INSTRUCTIONS</code> and the agent guide now describe jobs,
-                  <code>get_job</code>, <code>cancel_job</code>, <code>requestKey</code> and
-                  <code>relay.progress</code>.
+                  <code>RELAY_INSTRUCTIONS</code>, the agent guide and
+                  <code>docs/guides/run-script.md</code> now describe jobs, <code>get_job</code>,
+                  <code>cancel_job</code>, <code>requestKey</code> and <code>relay.progress</code>.
                   <ul>
+                    <li>
+                      Replace the old TIMEOUTS rule (&quot;after 3 minutes&quot;), and
+                      <code>run-script.md</code>'s line 47.
+                    </li>
+                    <li>
+                      Add: &quot;If your client timed out before the relay answered, call get_job
+                      without a jobId, or re-send with the same requestKey. A requestKey is
+                      forgotten when the leader relay session changes.&quot;
+                    </li>
+                    <li>Add: &quot;Use a fresh requestKey for each distinct script.&quot;</li>
+                    <li>
+                      From 3b's final review, also cover:
+                      <ul>
+                        <li><code>relay.cancelled()</code>;</li>
+                        <li>
+                          that a script must pause about 20 ms on a timer between steps, then call
+                          Figma, to be cancellable (the live check showed that awaiting a Figma call
+                          alone lets no cancel in), which replaces the guide's &quot;a script cannot
+                          be stopped from outside&quot; and &quot;avoid awaits in loops&quot; lines;
+                        </li>
+                        <li>progress is throttled to 5 a second;</li>
+                        <li>
+                          <code>stalled</code> also appears for jobs that never report progress, and
+                          means &quot;not reporting&quot;, not &quot;stuck&quot;;
+                        </li>
+                        <li>
+                          a script that declares its own <code>figma</code> runs but can't be
+                          cancelled;
+                        </li>
+                        <li>the guard is cooperative, not a security boundary.</li>
+                      </ul>
+                    </li>
+                    <li>
+                      From 3c's final review, also cover:
+                      <ul>
+                        <li>
+                          <strong><code>run_script</code> results</strong> gain
+                          <code>changes</code>:
+                          <ul>
+                            <li>
+                              <code>changed</code> is always empty, with
+                              <code>counts.changed: null</code>; also cover
+                              <code>truncated</code> and the note;
+                            </li>
+                            <li>which pages are compared;</li>
+                            <li>that hand edits and other people's edits are included.</li>
+                          </ul>
+                        </li>
+                        <li>
+                          <strong>Errors</strong> end with a <code>Changes:</code> line; the full
+                          list is in <code>get_job</code>.
+                        </li>
+                        <li>
+                          <strong>Queueing:</strong>
+                          <ul>
+                            <li>editing calls to one file run one at a time;</li>
+                            <li>
+                              a call can answer <code>queued</code>, with
+                              <code>queuePosition</code> and the job it waits behind;
+                            </li>
+                            <li>
+                              a quick editing call stuck behind a job is refused with &quot;Not run
+                              … Nothing was changed&quot;;
+                            </li>
+                            <li>
+                              a hung script, once cancelled, releases the queue after 10 s, and it
+                              can still write to layers it already holds.
+                            </li>
+                          </ul>
+                        </li>
+                        <li>
+                          <strong><code>get_job</code>:</strong>
+                          <ul>
+                            <li>explain <code>queued</code> and <code>queuePosition</code>;</li>
+                            <li>
+                              a <code>lost</code> job can return to <code>running</code> or settle
+                              late, so <code>lost</code> isn't a verdict;
+                            </li>
+                            <li>a restarted plugin finalises its lost jobs.</li>
+                          </ul>
+                        </li>
+                        <li>
+                          <strong><code>cancel_job</code>:</strong> a queued job is removed, and the
+                          answer says &quot;Nothing was changed&quot;.
+                        </li>
+                        <li>
+                          <strong
+                            ><code>import_html_layers</code> and
+                            <code>render_diagram</code>:</strong
+                          >
+                          their results gain <code>changes</code>.
+                        </li>
+                        <li><strong>The disconnect error's job suffix.</strong></li>
+                      </ul>
+                    </li>
                     <li class="run">
                       <span class="k">Run</span
                       ><span

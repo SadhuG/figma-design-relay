@@ -1,5 +1,6 @@
 import type http from "node:http";
 import type { ActivityEntry, FollowerSeen } from "./activity.js";
+import type { FileJobsStatus } from "./jobs.js";
 import type { ConnectedFile } from "./types.js";
 
 /** What GET /api/status returns; the dashboard page renders exactly this. */
@@ -9,7 +10,7 @@ export interface RelayStatus {
   pid: number;
   startedAt: number;
   now: number;
-  files: Array<ConnectedFile & { connectedAt: number; lastCallAt?: number }>;
+  files: Array<ConnectedFile & { connectedAt: number; lastCallAt?: number; jobs: FileJobsStatus }>;
   followers: FollowerSeen[];
   activity: ActivityEntry[];
 }

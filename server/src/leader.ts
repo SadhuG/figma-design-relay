@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { FollowerRegistry, INSTANCE_HEADER, readInstance } from "./activity.js";
 import type { CallOrigin } from "./activity.js";
 import { cleanAgentName } from "./agent.js";
-import { Bridge } from "./bridge.js";
+import { Bridge, LOCAL_TOOLS, withoutJobTools } from "./bridge.js";
 import {
   DASHBOARD_DIR,
   DASHBOARD_FILES,
@@ -25,6 +25,7 @@ import {
   isReservedRelayKey,
   LOOPBACK_HOST,
   PINNED_RPC_PATH,
+  RPC_JOBS_PATH,
 } from "./types.js";
 import type { RPCRequest, RPCResponse } from "./types.js";
 import { VERSION } from "./version.js";
@@ -87,7 +88,11 @@ export class Leader {
           return;
         }
 
-        const rpcRoute = req.url === "/rpc" || req.url === PINNED_RPC_PATH;
+        // `/rpc/jobs` is `/rpc` for calls carrying a requestKey. A leader from before jobs has no
+        // such route and answers 404 before dispatching anything, where its `/rpc` would strip
+        // the key and run a retry twice. A pin on it is held by the bridge (exact + session).
+        const rpcRoute =
+          req.url === "/rpc" || req.url === PINNED_RPC_PATH || req.url === RPC_JOBS_PATH;
         if (rpcRoute && req.method === "POST") {
           // Only another relay process on this machine may call /rpc. A browser
           // cannot forge either of these: it always attaches Origin to a
@@ -188,8 +193,11 @@ export class Leader {
       body += chunk.toString();
     });
     req.on("end", async () => {
+      // A follower from before jobs is told what an error's mention of get_job means for it.
+      let forCaller = (error: string): string => error;
       try {
         const rpcReq: RPCRequest = JSON.parse(body);
+        if (rpcReq.jobs !== true && !LOCAL_TOOLS.has(rpcReq.tool)) forCaller = withoutJobTools;
 
         // A listing targets no plugin session, so the pinned route has nothing to hold it to.
         if (pinned && rpcReq.tool === "list_files") {
@@ -199,7 +207,28 @@ export class Leader {
           return;
         }
 
-        // Handle list_files as a special RPC (not forwarded to plugin)
+        // A supplied session is checked once, here, for every route: a value that is not a
+        // usable token pins nothing, so the call is refused rather than sent unpinned.
+        if (rpcReq.session !== undefined && rpcSession(rpcReq.session) === undefined) {
+          this.sendJSON(res, 400, {
+            error:
+              "session is not a usable plugin session token (1 to 64 letters, digits or . : + - _), so this pinned request was not sent. Pass the session the relay returned, or none.",
+          });
+          return;
+        }
+
+        // list_files, get_job and cancel_job answer from the relay's own state (its file list and
+        // job records), which no session can hold: a pin on them would be ignored, so it is refused.
+        if (rpcReq.session !== undefined && LOCAL_TOOLS.has(rpcReq.tool)) {
+          this.sendJSON(res, 400, {
+            error: `${rpcReq.tool} answers from the relay's own state (its file list and job records) and is not held to a plugin session, so it is not sent with one. Call it without session.`,
+          });
+          return;
+        }
+
+        // list_files answers before validation so every reply carries `serverVersion`, which a
+        // follower reads to spot an older leader. Only the session checks above come
+        // first; the other LOCAL_TOOLS (get_job, cancel_job) are validated and answered below.
         if (rpcReq.tool === "list_files") {
           this.sendJSON(res, 200, {
             data: this.bridge.listConnectedFiles(rpcReq.sessions === true),
@@ -218,6 +247,16 @@ export class Leader {
           return;
         }
 
+        // A session pins a call on any route, the jobs route included: the bridge holds a pin
+        // only on an exact call, so one without exact is refused rather than sent unpinned.
+        if (!pinned && rpcReq.session !== undefined && rpcReq.exact !== true) {
+          this.sendJSON(res, 400, {
+            error:
+              "A request pinned to a plugin session (session) needs exact: true, on every route, so a session that took the key since never receives it.",
+          });
+          return;
+        }
+
         // A blank fileKey names no file; read as omitted it would reach the only open file.
         if (isBlankFileKey(rpcReq.fileKey)) {
           this.sendJSON(res, 400, { error: BLANK_FILE_KEY });
@@ -227,6 +266,23 @@ export class Leader {
         const validation = validateRpc(rpcReq.tool, rpcReq.nodeIds, rpcReq.params);
         if (validation.error) {
           this.sendJSON(res, 400, { error: validation.error });
+          return;
+        }
+
+        if (LOCAL_TOOLS.has(rpcReq.tool)) {
+          const local = await this.bridge.handleLocal(
+            rpcReq.tool,
+            validation.params ?? rpcReq.params,
+            rpcReq.fileKey,
+            typeof rpcReq.storedJobOf === "string" ? { storedJobOf: rpcReq.storedJobOf } : {}
+          );
+          this.sendJSON(
+            res,
+            200,
+            local.error
+              ? { error: local.error }
+              : { data: local.data, ...(local.notice ? { notice: local.notice } : {}) }
+          );
           return;
         }
 
@@ -242,6 +298,15 @@ export class Leader {
         // Server-only tools such as process_image were refused by validateRpc above.
         if (rpcReq.tool === "save_screenshots") {
           const params = validatedParams ?? {};
+          const session = rpcSession(rpcReq.session);
+          // A pin needs the key it holds: with none, the only open file would be a guess.
+          if (session !== undefined && fileKey === undefined) {
+            this.sendJSON(res, 200, {
+              error:
+                "Exact routing needs a fileKey, and none was given, so this request was not sent to a guessed file. Pass the fileKey with the session.",
+            });
+            return;
+          }
           // Every export after the first goes to the file that answered it (sameFileSender).
           const sender = sameFileSender(
             (requestType, nodeIds, sendParams, key, options) =>
@@ -258,9 +323,9 @@ export class Leader {
             // The exports are written to disk, so a supplied key is exact from the first export
             // (as in the MCP tool), and so is an exact RPC; with neither, the only file is used.
             rpcReq.exact === true || fileKey !== undefined,
-            // On /rpc/pinned the call's session holds from the first export, never a
+            // A supplied session (on any route) holds from the first export, never a
             // replacement session that took the key since.
-            pinned ? rpcSession(rpcReq.session) : undefined
+            session
           );
           const result = await executeSaveScreenshots(
             sender,
@@ -275,9 +340,9 @@ export class Leader {
             ...(notice ? { notice } : {}),
             // A pinned batch answers for the key and session it was held to, which the follower
             // checks; every export was sent and checked against them.
-            ...(pinned && fileKey !== undefined
+            ...(session !== undefined && fileKey !== undefined
               ? // The canonical key, as the bridge routed every export: trimmed.
-                { fileKey: fileKey.trim(), session: rpcSession(rpcReq.session) }
+                { fileKey: fileKey.trim(), session }
               : {}),
           });
           return;
@@ -306,6 +371,8 @@ export class Leader {
             ...(rpcSession(rpcReq.session) === undefined
               ? {}
               : { session: rpcSession(rpcReq.session) }),
+            ...(rpcReq.storedOnly === true ? { storedOnly: true } : {}),
+            ...(rpcReq.jobs === true ? {} : { noJobTools: true }),
           }
         );
 
@@ -321,7 +388,7 @@ export class Leader {
           200,
           resp.error
             ? // The plugin's code tells a follower a dispatcher refusal from a tool error.
-              { error: resp.error, ...(resp.code ? { code: resp.code } : {}), ...file }
+              { error: forCaller(resp.error), ...(resp.code ? { code: resp.code } : {}), ...file }
             : {
                 data: resp.data,
                 ...(resp.notice ? { notice: resp.notice } : {}),
@@ -330,7 +397,7 @@ export class Leader {
         );
       } catch (err) {
         this.sendJSON(res, 200, {
-          error: err instanceof Error ? err.message : String(err),
+          error: forCaller(err instanceof Error ? err.message : String(err)),
           ...fileOfError(err),
         });
       }

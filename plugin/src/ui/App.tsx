@@ -13,16 +13,25 @@ import {
 } from "./icons";
 import {
   ActivityLog,
+  AnswerRouter,
+  panelTag,
   CONNECT_TIMEOUT_MS,
   isRelayLive,
   LIVE_FALLBACK_MS,
   NoticeBoard,
+  JobProgressLog,
   ReadProgressLog,
   agentDisplayName,
   agentTooltip,
   chipState,
   buildLabel,
   relayAddress,
+  relayHelloFrame,
+  relayProgressFrame,
+  AnnouncedJobs,
+  stampPanelReceipt,
+  UndeliveredResponses,
+  type RunningJob,
   relaySocketUrl,
   relayPort,
   relayRowText,
@@ -73,6 +82,8 @@ type ServerRequest = {
   params?: Record<string, unknown>;
   /** The calling MCP client's name, when the relay knows it. Display-only. */
   agent?: string;
+  /** Set by a relay with jobs on a tracked request: its answer may be kept and replayed. */
+  startBy?: number;
 };
 
 type PluginResponse = {
@@ -96,10 +107,15 @@ type PluginStatus = {
   selectionCount: number;
   /** The selection's node ids, to tell whether it is still what an agent just read. */
   selectionIds?: string[];
+  /** The tracked jobs this plugin is running now, listed in the hello after a reconnect. */
+  runningJobs?: RunningJob[];
 };
 
 /** The relay found another live copy of this file under our key and closed this socket. */
 type RelayRekey = { type: "relay-rekey" };
+
+/** The relay has settled a tracked job from its answer; sent to panels that dial `settledAcks=1`. */
+type RelaySettled = { type: "relay-settled"; jobId?: unknown };
 
 /** The leader's follower count, pushed to plugins that dial with `relayStatus=1`. */
 type RelayStatus = { type: "relay-status"; followers: number };
@@ -198,6 +214,13 @@ export default function App() {
     selectionCount: 0,
   });
   const socketRef = useRef<WebSocket | null>(null);
+  /** The jobs running in the plugin, as of its last status. */
+  const runningJobs = useRef<RunningJob[]>([]);
+  const announced = useRef(new AnnouncedJobs<WebSocket>());
+  /** Answers that finished while the socket was down; sent after the next hello. */
+  const undelivered = useRef(new UndeliveredResponses());
+  /** Ties each request to the socket that brought it, so its answer goes back only there. */
+  const answers = useRef(new AnswerRouter<WebSocket>());
   const reconnectTimer = useRef<number | null>(null);
   /** Gives up on a handshake that neither opens nor fails within CONNECT_TIMEOUT_MS. */
   const connectTimer = useRef<number | null>(null);
@@ -220,6 +243,8 @@ export default function App() {
   const notices = useRef(new NoticeBoard());
   /** Long layer-tree reads and how far they have got (05). */
   const progress = useRef(new ReadProgressLog());
+  /** Tracked jobs (script, import, diagram, search) and their progress. */
+  const jobs = useRef(new JobProgressLog());
   const [followers, setFollowers] = useState(0);
   const [retryInSeconds, setRetryInSeconds] = useState<number | null>(null);
   // Bumped whenever the activity log changes or an entry leaves its window.
@@ -255,6 +280,7 @@ export default function App() {
     port: RELAY_PORT,
     workingLabel: workingLabel(agents.map(agentDisplayName)),
     retryInSeconds,
+    job: jobs.current.line(now),
     syncingPercent: progress.current.percent(now),
     notice: notice.diagram ? "diagram" : notice.sent ? "sent" : null,
     followers,
@@ -275,6 +301,7 @@ export default function App() {
       activity.current.nextExpiry(at),
       notices.current.nextExpiry(at),
       progress.current.nextReveal(at),
+      jobs.current.nextReveal(at),
     ].filter((left): left is number => left !== null);
     if (waits.length === 0) return;
     const wait = Math.min(...waits);
@@ -313,6 +340,19 @@ export default function App() {
       if (!msg) return;
 
       if (msg.type === "plugin-status") {
+        runningJobs.current = Array.isArray(msg.payload?.runningJobs)
+          ? msg.payload.runningJobs
+          : [];
+        // A released job stays in the hello (for the relay), never in the chip.
+        jobs.current.noteRunning(runningJobs.current.filter((job) => !job.released));
+        // A job restored within the first moments shows a little later: that needs its own render.
+        bumpActivity();
+        // A job forwarded just before a reconnect can start after its hello: tell the relay now.
+        const ws = socketRef.current;
+        if (ws?.readyState === WebSocket.OPEN) {
+          const missing = announced.current.missing(ws, runningJobs.current);
+          if (missing.length > 0) ws.send(relayHelloFrame(missing));
+        }
         setStatus(msg.payload);
         return;
       }
@@ -327,9 +367,41 @@ export default function App() {
         return;
       }
 
+      // The plugin moved on from a job that still runs (a cancelled script that hung): the panel
+      // stops showing it. The relay still hears of it in hellos (the plugin keeps it listed), so
+      // its announcement stays; its answer, if it ever comes, still goes through.
+      if (msg.type === "job-released") {
+        if (typeof msg.requestId === "string") {
+          const at = Date.now();
+          activity.current.finish(msg.requestId, at);
+          notices.current.requestFinished(msg.requestId, at);
+          progress.current.finish(msg.requestId);
+          jobs.current.finish(msg.requestId);
+          bumpActivity();
+          // The status page stops showing it too. A relay too old to know the field ignores it.
+          if (socketRef.current?.readyState === WebSocket.OPEN) {
+            socketRef.current.send(relayProgressFrame(msg.requestId, { released: true }));
+          }
+        }
+        return;
+      }
+
       if (msg.type === "read-progress") {
         progress.current.progress(msg.requestId, msg.percent);
         bumpActivity();
+        return;
+      }
+
+      // Progress from a running job goes to the relay as its own frame, never as a response:
+      // it carries jobId and no requestId.
+      if (msg.type === "job-progress") {
+        if (typeof msg.jobId === "string") {
+          jobs.current.progress(msg.jobId, msg.progress);
+          bumpActivity();
+        }
+        if (socketRef.current?.readyState === WebSocket.OPEN && typeof msg.jobId === "string") {
+          socketRef.current.send(relayProgressFrame(msg.jobId, msg.progress));
+        }
         return;
       }
 
@@ -349,12 +421,28 @@ export default function App() {
       activity.current.finish(msg.requestId, finishedAt);
       notices.current.requestFinished(msg.requestId, finishedAt);
       progress.current.finish(msg.requestId);
+      jobs.current.finish(msg.requestId);
+      announced.current.answered(msg.requestId);
       bumpActivity();
 
-      if (!socketRef.current || socketRef.current.readyState !== WebSocket.OPEN) {
-        return;
+      // The panel's own tag is not the relay's business: it only picks the socket.
+      const {
+        panelSeq: _panelSeq,
+        panelTracked,
+        ...answer
+      } = msg as typeof msg & { panelSeq?: unknown; panelTracked?: unknown };
+      const frame = JSON.stringify(answer);
+      // A tracked job's answer is kept before it is sent, until the relay says it settled the
+      // job: a socket that died but still reads open swallows it, and the next one resends it.
+      undelivered.current.keep(msg.requestId, frame, Date.now(), panelTracked === true);
+      // An untracked answer goes only on the socket that brought its request, else it is dropped,
+      // since a restarted older leader can reuse its request id for a new call. A tracked one
+      // goes on the socket open now (the relay may have re-attached its job there), and also
+      // waits in `undelivered` until the relay says it settled it.
+      const route = answers.current.route(msg, socketRef.current ?? undefined);
+      if (route.to === "socket" && route.socket.readyState === WebSocket.OPEN) {
+        route.socket.send(frame);
       }
-      socketRef.current.send(JSON.stringify(msg));
     };
 
     window.addEventListener("message", handleMessage);
@@ -379,15 +467,22 @@ export default function App() {
   };
 
   /**
-   * Forgets every request of the socket that is going away: their responses will never reach the
-   * agent, so neither their working state nor a late Sent, Diagram or progress event may show.
-   * Runs whenever a socket closes or is replaced, including the deliberate replacements below,
-   * which detach the old socket's onclose first.
+   * Forgets every request of the socket that is going away: a plain call's response will never
+   * reach the agent, so neither its working state nor a late Sent, Diagram or progress event may
+   * show. Tracked jobs are forgotten here too, but they outlive the socket: the plugin's next
+   * status lists the ones still running and `JobProgressLog.noteRunning` puts them back on the
+   * chip, while their answers wait in `undelivered` for the relay to re-attach them. Runs
+   * whenever a socket closes or is replaced, including the deliberate replacements below, which
+   * detach the old socket's onclose first.
    */
   const forgetRequests = () => {
+    // Its quick edits still in the plugin's queue must never run: their callers were told the
+    // plugin disconnected, and may have sent them again.
+    parent.postMessage({ pluginMessage: { type: "relay-socket-gone" } }, "*");
     activity.current.clear();
     notices.current.clear();
     progress.current.clear();
+    jobs.current.clear();
     setFollowers(0);
     bumpActivity();
   };
@@ -458,6 +553,13 @@ export default function App() {
           connectTimer.current = null;
           if (socketRef.current === ws) showLive();
         }, LIVE_FALLBACK_MS);
+        // First the hello, so the relay re-attaches jobs it marked lost; then the answers that
+        // finished meanwhile, again on every reconnect until they expire, since this socket may
+        // drop before carrying them. A socket the relay re-keys is closed before it is filed, so
+        // these frames are dropped there and sent again on the next connection; the bridge
+        // ignores an answer for a job it already settled.
+        ws.send(relayHelloFrame(announced.current.hello(ws, runningJobs.current)));
+        for (const frame of undelivered.current.take(Date.now())) ws.send(frame);
         parent.postMessage({ pluginMessage: { type: "ui-ready" } }, "*");
       };
 
@@ -487,7 +589,8 @@ export default function App() {
 
       ws.onmessage = (event) => {
         if (disposed || socketRef.current !== ws) return;
-        const payload = JSON.parse(event.data) as ServerRequest | RelayStatus | RelayRekey;
+        const payload = JSON.parse(event.data) as
+          ServerRequest | RelayStatus | RelayRekey | RelaySettled;
         if (payload.type === "relay-rekey") {
           // Another live copy of this file holds our key: the plugin takes a session key and
           // re-sends its status, which reconnects this panel.
@@ -503,13 +606,31 @@ export default function App() {
           }
           return;
         }
+        if (payload.type === "relay-settled") {
+          // The relay has this job's answer: the kept copy can go.
+          if (typeof payload.jobId === "string") undelivered.current.settled(payload.jobId);
+          return;
+        }
         const agent = typeof payload.agent === "string" && payload.agent ? payload.agent : null;
         const startedAt = Date.now();
         activity.current.start(payload.requestId, agent, startedAt);
         notices.current.requestStarted(payload.requestId, startedAt);
         progress.current.start(payload.requestId, startedAt);
+        jobs.current.start(payload.requestId, payload.type, agent, startedAt);
+        if (typeof payload.requestId === "string") {
+          announced.current.arrived(ws, payload.requestId);
+        }
+        const panelSeq = answers.current.noteRequest(payload, ws);
         bumpActivity();
-        parent.postMessage({ pluginMessage: { type: "server-request", payload } }, "*");
+        parent.postMessage(
+          {
+            pluginMessage: {
+              type: "server-request",
+              payload: { ...stampPanelReceipt(payload, startedAt), ...panelTag(payload, panelSeq) },
+            },
+          },
+          "*"
+        );
       };
     };
 

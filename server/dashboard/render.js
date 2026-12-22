@@ -51,6 +51,47 @@ export function renderHeader(status) {
 <p class="meta">v${escapeHtml(status.version)} · port ${escapeHtml(status.port)} · leader process ${escapeHtml(status.pid)}, running since ${formatClock(status.startedAt)}</p>`;
 }
 
+// Same names as JOB_NAMES in plugin/src/ui/panel-state.ts: change both together.
+const JOB_NAMES = {
+  run_script: "script",
+  import_html_layers: "HTML import",
+  render_diagram: "diagram",
+  search_design_system: "search",
+};
+// Same names as AGENT_DISPLAY_NAMES in plugin/src/ui/panel-state.ts: change both together.
+const AGENT_NAMES = {
+  "claude-code": "Claude Code",
+  "cursor-vscode": "Cursor",
+  "Visual Studio Code": "VS Code",
+  "codex-mcp-client": "Codex",
+};
+
+/** Look a name up in a table without picking up Object.prototype. */
+const named = (table, key) => (Object.hasOwn(table, key) ? table[key] : key);
+
+/**
+ * The jobs cell: the running job with its progress and agent, then the queue length, or an
+ * empty dash when idle. Every part is escaped; agent and tool names come from the plugin.
+ * @param {{ running?: { tool: string, agent?: string, progress?: { percent?: number, done?: number, total?: number } }, queued?: number } | undefined} jobs
+ */
+export function renderJobs(jobs) {
+  const parts = [];
+  const running = jobs?.running;
+  if (running) {
+    const p = running.progress ?? {};
+    let amount = null;
+    if (typeof p.percent === "number") amount = `${Math.round(p.percent)}%`;
+    else if (typeof p.done === "number" && typeof p.total === "number" && p.total > 0)
+      amount = `${Math.min(100, Math.floor((p.done / p.total) * 100))}%`;
+    else if (typeof p.done === "number") amount = `${p.done} done`;
+    parts.push(`${named(JOB_NAMES, running.tool)}${amount ? ` ${amount}` : ""}`);
+    if (running.agent) parts.push(named(AGENT_NAMES, running.agent));
+  }
+  if (jobs && jobs.queued > 0) parts.push(`${jobs.queued} waiting`);
+  if (parts.length === 0) return `<p class="jobs idle" title="Jobs">—</p>`;
+  return `<p class="jobs running" title="Jobs">${parts.map(escapeHtml).join(" · ")}</p>`;
+}
+
 /** Render connected-file cards with dispatch timestamps, or instructions for connecting a file. */
 export function renderFiles(status) {
   if (status.files.length === 0) {
@@ -64,6 +105,7 @@ export function renderFiles(status) {
 <span class="badge badge-${escapeHtml(file.editorType ?? "unknown")}">${escapeHtml(editorLabel(file.editorType))}</span>
 <h3>${escapeHtml(file.fileName)}</h3>
 <p>Connected ${relativeTime(file.connectedAt, status.now)} · ${lastText}</p>
+${renderJobs(file.jobs)}
 <code title="The key the relay addresses this file by">${escapeHtml(file.fileKey)}</code>
 </li>`;
   });

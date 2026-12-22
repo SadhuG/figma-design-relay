@@ -95,6 +95,15 @@ const fileKeyField = z
     "The fileKey of the Figma file to query. Required when multiple files are connected. Use list_files to see connected files."
   );
 
+const requestKeyField = z
+  .string()
+  .min(1)
+  .max(128)
+  .optional()
+  .describe(
+    "A key you choose for this call. Repeating the same key with the same parameters returns the first call's answer (marked duplicate: true) without running it again, while the relay keeps that job. It forgets a key 30 minutes after the job ended, sooner in a file with over 1,000 finished jobs, and when the relay restarts; the same key then runs the call again, so first make sure the first run has ended, then inspect the file. Keys are per file: pass fileKey with it, so a retry reaches the same file; without fileKey, a key that another file's job holds is refused."
+  );
+
 /** Wire-free `fields` filter shared by the JSON read tools; the server applies it after the reply. */
 const fieldsListSchema = z
   .array(
@@ -979,6 +988,7 @@ export const importHtmlLayersInput = z.object({
     ),
   x: z.number().optional().describe("Optional x position of the wrapper frame"),
   y: z.number().optional().describe("Optional y position of the wrapper frame"),
+  requestKey: requestKeyField,
   fileKey: fileKeyField,
 });
 
@@ -1407,7 +1417,7 @@ export const toolInputSchemas = {
         "code must be at most 100000 characters — split it into smaller run_script calls"
       )
       .describe(
-        "JavaScript executed inside the Figma plugin sandbox with the full Plugin API in scope as `figma`. Top-level `await` and top-level `return` are supported."
+        "JavaScript executed inside the Figma plugin sandbox with the full Plugin API in scope as `figma`. Top-level `await` and top-level `return` are supported. A `relay` object offers relay.progress(done, total?, note?) and relay.cancelled()."
       ),
     fonts: z
       .array(z.object({ family: z.string().min(1), style: z.string().min(1) }))
@@ -1422,6 +1432,7 @@ export const toolInputSchemas = {
       .describe(
         "With fonts: run the script even if some fail to load; the result then carries fontWarnings."
       ),
+    requestKey: requestKeyField,
     fileKey: fileKeyField,
   }),
 
@@ -1575,6 +1586,7 @@ export const toolInputSchemas = {
       .describe(
         "Only search these open files, by name (as list_files shows it, ignoring case) or fileKey. Omit to search every open design file. When many files are open, check their names with list_files and pass only the relevant ones. Cannot be combined with fileKey."
       ),
+    requestKey: requestKeyField,
     fileKey: fileKeyField,
   }),
 
@@ -1590,6 +1602,40 @@ export const toolInputSchemas = {
       .max(100_000)
       .describe(
         "Mermaid source. Supported: flowchart (or graph), sequenceDiagram, erDiagram, stateDiagram-v2 — see the tool description for the exact subset."
+      ),
+    requestKey: requestKeyField,
+    fileKey: fileKeyField,
+  }),
+
+  cancel_job: z.object({
+    jobId: z.string().min(1).describe("The jobId a `running` answer gave, or get_job lists."),
+    fileKey: fileKeyField,
+  }),
+
+  get_job: z.object({
+    jobId: z
+      .string()
+      .min(1)
+      .optional()
+      .describe(
+        "Mode 1: the jobId a `running` answer gave; returns that job. Not with requestKey. Omit both jobId and requestKey to list recent jobs (mode 3): one file's with fileKey, else every file's."
+      ),
+    waitMs: z
+      .number()
+      .int()
+      .min(0)
+      .max(60_000)
+      .default(0)
+      .describe(
+        "With jobId or requestKey: wait up to this many milliseconds (at most 60000) for the job to finish. Default 0 answers at once. Ignored when listing."
+      ),
+    requestKey: z
+      .string()
+      .min(1)
+      .max(128)
+      .optional()
+      .describe(
+        "Mode 2: find the job that file's call with this requestKey started, also while the file is disconnected; state `none` means no such job is on record. Needs fileKey (keys are per file). Not with jobId."
       ),
     fileKey: fileKeyField,
   }),
@@ -1738,6 +1784,8 @@ const rpcToArgs: Record<
   create_connector: (_nodeIds, params) => ({ ...params }),
   create_section: (_nodeIds, params) => ({ ...params }),
   generate_diagram: (_nodeIds, params) => ({ ...params }),
+  get_job: (_nodeIds, params) => ({ ...params }),
+  cancel_job: (_nodeIds, params) => ({ ...params }),
 };
 
 /**

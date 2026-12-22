@@ -119,3 +119,63 @@ export function progressReporter(
     return undefined;
   };
 }
+
+/** What a script's `relay.progress` sends: the numbers it gave, plus a percent when it knows the total. */
+export interface ScriptProgress {
+  done?: number;
+  total?: number;
+  percent?: number;
+  note?: string;
+}
+
+/**
+ * The function behind a script's `relay.progress(done, total?, note?)`. It posts at most once per
+ * PROGRESS_INTERVAL_MS and always keeps the latest value: a call inside the interval is held and
+ * posted when the interval ends. A final value may be lost if the script ends first. A call whose
+ * `done` is not finite is ignored, as is a `total` that is not.
+ */
+export function scriptProgress(
+  post: (progress: ScriptProgress) => void,
+  now: () => number = Date.now,
+  schedule: (fn: () => void, ms: number) => void = (fn, ms) => void setTimeout(fn, ms)
+): (done: unknown, total?: unknown, note?: unknown) => void {
+  let lastPostAt = -Infinity;
+  let held: ScriptProgress | null = null;
+  let timerSet = false;
+  const flush = () => {
+    if (!held) return;
+    const out = held;
+    held = null;
+    lastPostAt = now();
+    post(out);
+  };
+  // A timer can fire late (Figma was busy in the script) after an immediate post: re-check
+  // the spacing, and wait out the rest of the interval rather than post too soon.
+  const onTimer = () => {
+    timerSet = false;
+    if (!held) return;
+    const wait = lastPostAt + PROGRESS_INTERVAL_MS - now();
+    if (wait > 0) {
+      timerSet = true;
+      schedule(onTimer, wait);
+      return;
+    }
+    flush();
+  };
+  return (done, total, note) => {
+    if (typeof done !== "number" || !Number.isFinite(done)) return;
+    const progress: ScriptProgress = { done };
+    if (typeof total === "number" && Number.isFinite(total)) progress.total = total;
+    if (progress.total !== undefined && progress.total > 0) {
+      progress.percent = Math.max(0, Math.min(100, Math.floor((done / progress.total) * 100)));
+    }
+    if (typeof note === "string") progress.note = note.slice(0, 200);
+    held = progress;
+    const wait = lastPostAt + PROGRESS_INTERVAL_MS - now();
+    if (wait <= 0) flush();
+    else if (!timerSet) {
+      timerSet = true;
+      schedule(onTimer, wait);
+    }
+  };
+}

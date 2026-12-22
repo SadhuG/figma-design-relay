@@ -632,7 +632,7 @@
             restarts mark jobs lost or re-attach them; jobs are visible. Same branch as 3a.
           </p>
           <div class="meta">
-            <span class="chip s-todo">not started</span><span class="chip">4 tasks</span
+            <span class="chip s-done">done (0.14.0)</span><span class="chip">4 tasks</span
             ><span class="chip">0 of 21 steps done</span
             ><a
               class="rq p-should"
@@ -659,7 +659,7 @@
               >R-JOB-05</a
             >
           </div>
-          <div class="sun todo" aria-hidden="true"></div>
+          <div class="sun" aria-hidden="true"></div>
         </div>
         <section class="viz">
           <h4>Where this phase works</h4>
@@ -873,15 +873,22 @@ server/dashboard/render.test.ts"
               <code>server/src/leader.ts</code>, <code>server/dashboard/render.js</code>.
             </li>
             <li>
-              Spec choice for
+              As shipped for
               <a
                 class="rq p-should"
                 href="../../specs/2026-11-02-relay-reliability-requirements.html#R-JOB-06"
                 title="What a job changed (should)"
                 >R-JOB-06</a
-              >: page-level <code>nodechange</code> on the pages a job touches, not a one-off
-              <code>loadAllPagesAsync</code>. It works under <code>dynamic-page</code> without
-              loading every page; Task 2's spike measures it on the brand file.
+              >: snapshots, not <code>nodechange</code> subscriptions. Figma delivers no
+              <code>nodechange</code> or <code>documentchange</code> events for a plugin's own
+              edits, so Task 2's spike ruled the spec's choice out. A tracked editing job takes a
+              snapshot of the node ids on each page it touches (the start page, and every page made
+              current during the job) before and after it runs, and diffs them:
+              <code>created</code> and <code>removed</code> ids, capped at 2,000. Property changes
+              can't be seen from ids, so <code>changed</code> is always empty and
+              <code>counts.changed</code> is <code>null</code>; the note says so. It works under
+              <code>dynamic-page</code> without loading every page. Quick untracked edits take no
+              snapshot (R-X-06).
             </li>
             <li>
               The queue wraps <code>withUndoStep</code>, so a queued job's undo step starts when it
@@ -1059,6 +1066,15 @@ server/dashboard/render.test.ts"
                 with more than 50,000 nodes or one it cannot read (named in the note), and its note
                 states that layers made on any other page are not listed.
               </li>
+              <li>
+                As shipped, the spike's fallback:
+                <code>ChangeTracker</code> (<code>change-record.ts</code>) snapshots page ids before
+                and after, follows <code>currentpagechange</code> and the guard's
+                <code>setCurrentPageAsync</code>, and <code>diffSnapshots</code> reports created and
+                removed ids only (<code>changed: []</code>, <code>counts.changed: null</code>). A
+                job released from the queue while still running reports
+                <code>{ unreliable: true }</code> instead.
+              </li>
             </ul>
             <ul>
               <li class="step">
@@ -1193,6 +1209,28 @@ server/dashboard/render.test.ts"
                 removed in review), so an accepted socket has its message listener before any frame
                 arrives, and a re-keyed one is closed and sends <code>relay-hello</code> again on
                 its new connection.
+              </li>
+              <li>
+                From 3a's final review: three things in 3a's bridge block a late answer from
+                settling a <code>lost</code> job, and this task must relax all three:
+                <ul>
+                  <li>
+                    <code>JobStore.settle</code> ignores finished jobs, <code>lost</code> included.
+                    <code>lost</code> must accept a late settle.
+                  </li>
+                  <li>
+                    <code>rejectPendingForSocket</code> deletes the pending entry. A lost job's
+                    entry must be kept, or found again by its request id.
+                  </li>
+                  <li>
+                    The <code>pending.ws === ws</code> check (around <code>bridge.ts:315</code>)
+                    drops an answer that arrives on the reconnected socket.
+                  </li>
+                  <li>
+                    A disconnect before the wait limit marks the job <code>failed</code>. It should
+                    be <code>lost</code>, because the outcome is unknown.
+                  </li>
+                </ul>
               </li>
             </ul>
             <ul>

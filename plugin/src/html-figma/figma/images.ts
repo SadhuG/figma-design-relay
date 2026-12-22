@@ -6,6 +6,7 @@ import {
   type Deadline,
   type RetryBudget,
 } from "../../main/retry";
+import { NotStartedError, PREPARED_TOO_LATE_MESSAGE } from "../../main/edit-queue";
 
 /**
  * The most an HTML import may wait, in total, retrying image uploads on Figma's connection
@@ -61,11 +62,14 @@ export interface RetryTally {
   sleep?: (ms: number) => Promise<void>;
 }
 
-/** The tally for one HTML import: no retries yet, the whole retry budget, and its deadline. */
-export const newImportTally = (now: () => number = Date.now): RetryTally => ({
+/**
+ * The tally for one HTML import: no retries yet, the whole retry budget, and its deadline, never
+ * later than `latest` (when a relay that would time the call out must have its answer).
+ */
+export const newImportTally = (now: () => number = Date.now, latest = Infinity): RetryTally => ({
   imageRetries: 0,
   budget: { remainingMs: HTML_IMPORT_RETRY_BUDGET_MS },
-  deadline: { at: now() + HTML_IMPORT_DEADLINE_MS, now },
+  deadline: { at: Math.min(now() + HTML_IMPORT_DEADLINE_MS, latest), now },
 });
 
 /** What the import throws for work it does not start because its deadline has passed. */
@@ -128,6 +132,14 @@ export interface ImportParent {
   type: string;
   appendChild(child: never): void;
   loadAsync?: () => Promise<void>;
+  parent?: unknown;
+}
+
+/** The page a node is on, itself when it is one; undefined for a node on no page. */
+function owningPage(node: unknown): unknown {
+  let current = node as { type?: string; parent?: unknown } | null | undefined;
+  while (current && current.type !== "PAGE") current = current.parent as typeof current;
+  return current ?? undefined;
 }
 
 /**
@@ -136,7 +148,9 @@ export interface ImportParent {
  * are raced separately, and the load is never started once the deadline has passed: a page that
  * arrives late is not loaded after the import has answered.
  * @param parentId - The parent's node id.
- * @param lookups - Figma's node lookup and the check that a node can hold children.
+ * @param lookups - Figma's node lookup and the check that a node can hold children. `visitPage`
+ *   is given the parent's page before anything is created there: the change record takes the
+ *   page's first snapshot then, or the import's layers would go unlisted. It is raced too.
  * @param tally - The import's tally, carrying its deadline.
  * @throws When the parent cannot hold children, or the deadline passed.
  */
@@ -145,6 +159,7 @@ export async function findImportParent<P extends ImportParent>(
   lookups: {
     getNodeByIdAsync: (id: string) => Promise<unknown>;
     supportsChildren: (node: never) => boolean;
+    visitPage?: (page: unknown) => Promise<void> | undefined;
   },
   tally: RetryTally
 ): Promise<P> {
@@ -158,6 +173,11 @@ export async function findImportParent<P extends ImportParent>(
     checkDeadline(tally);
     await raceDeadline(parent.loadAsync(), tally);
   }
+  const page = lookups.visitPage && owningPage(parent);
+  if (page) {
+    checkDeadline(tally);
+    await raceDeadline(Promise.resolve(lookups.visitPage!(page)), tally);
+  }
   return parent;
 }
 
@@ -170,17 +190,20 @@ export async function findImportParent<P extends ImportParent>(
  * @param findParent - Looks up the parent, or resolves undefined when none was given.
  * @param createWrapper - Creates the wrapper (on the current page) and sets it up.
  * @param placeWrapper - Positions the wrapper once it is in its parent.
- * @throws When the deadline passed during the lookup: the import never started.
+ * @param mayStart - Asked right before the wrapper is created: false once the relay has (nearly)
+ *   given up on the job (its 60-minute cap), however much of the import's own time is left.
+ * @throws `NotStartedError` when either deadline passed during the lookup: nothing was created.
  */
 export async function placeImportWrapper<W, P extends { appendChild(child: W): void }>(
   tally: RetryTally,
   findParent: () => Promise<P | undefined>,
   createWrapper: () => W,
-  placeWrapper?: (wrapper: W) => void
+  placeWrapper?: (wrapper: W) => void,
+  mayStart: () => boolean = () => true
 ): Promise<W> {
   const neverStarted = (): Error =>
-    new Error(
-      `import_html_layers never started: its ${HTML_IMPORT_DEADLINE_MS / 1000} s deadline passed while the parent was looked up, so nothing was created. Retry, or import into a parent on the current page.`
+    new NotStartedError(
+      `import_html_layers never started: its ${HTML_IMPORT_DEADLINE_MS / 1000} s deadline passed while it waited in the queue or its parent was looked up, so nothing was created. Retry, or import into a parent on the current page.`
     );
   let parent: P | undefined;
   try {
@@ -190,6 +213,7 @@ export async function placeImportWrapper<W, P extends { appendChild(child: W): v
     throw error;
   }
   if (deadlinePassed(tally)) throw neverStarted();
+  if (!mayStart()) throw new NotStartedError(PREPARED_TOO_LATE_MESSAGE);
   const wrapper = createWrapper();
   parent?.appendChild(wrapper);
   placeWrapper?.(wrapper);

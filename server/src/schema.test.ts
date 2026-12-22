@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { processImageInput, toolInputSchemas, validateRpc } from "./schema.js";
+import { canonicalParamsHash } from "./jobs.js";
 
 // A blank fileKey is not "no fileKey": treated as omitted, it would send an edit to the only
 // open file. Only an omitted key may use implicit routing.
@@ -715,5 +716,82 @@ describe("fields on JSON read tools", () => {
       expect(ok(["a".repeat(64)]), tool).toBe(true);
       expect(ok(["a".repeat(65)]), tool).toBe(false);
     }
+  });
+});
+
+describe("get_job input", () => {
+  test("waitMs above 60000 is refused by the schema", () => {
+    expect(toolInputSchemas.get_job.safeParse({ jobId: "j", waitMs: 60_001 }).success).toBe(false);
+    expect(validateRpc("get_job", undefined, { jobId: "j", waitMs: 60_001 }).error).not.toBeNull();
+  });
+  test("waitMs defaults to 0 and 60000 is allowed", () => {
+    expect(toolInputSchemas.get_job.parse({}).waitMs).toBe(0);
+    expect(toolInputSchemas.get_job.safeParse({ waitMs: 60_000 }).success).toBe(true);
+    expect(toolInputSchemas.get_job.safeParse({ waitMs: -1 }).success).toBe(false);
+  });
+  test("the fields describe the three modes and when waitMs applies", () => {
+    const shape = toolInputSchemas.get_job.shape;
+    expect(shape.jobId.description).toContain("Not with requestKey");
+    expect(shape.requestKey.description).toContain("Needs fileKey");
+    expect(shape.requestKey.description).toContain("Not with jobId");
+    expect(shape.waitMs.description).toContain("jobId or requestKey");
+    expect(shape.jobId.description).toContain("Omit both");
+  });
+
+  test("requestKey survives the follower hop", () => {
+    const v = validateRpc("get_job", undefined, { requestKey: "k" });
+    expect(v.error).toBeNull();
+    expect(v.params).toMatchObject({ requestKey: "k" });
+  });
+});
+
+describe("requestKey", () => {
+  test.each(["run_script", "import_html_layers", "generate_diagram", "search_design_system"])(
+    "%s accepts a requestKey and rejects an empty or oversized one",
+    (tool) => {
+      const shape = (toolInputSchemas as Record<string, { shape: Record<string, any> }>)[tool]
+        .shape;
+      expect(shape.requestKey.safeParse("k").success).toBe(true);
+      expect(shape.requestKey.safeParse(undefined).success).toBe(true);
+      expect(shape.requestKey.safeParse("").success).toBe(false);
+      expect(shape.requestKey.safeParse("x".repeat(129)).success).toBe(false);
+    }
+  );
+
+  test("run_script requestKey survives the follower hop validation", () => {
+    const result = validateRpc("run_script", undefined, { code: "1", requestKey: "k" });
+    expect(result.error).toBeNull();
+    expect(result.params).toMatchObject({ code: "1", requestKey: "k" });
+  });
+});
+
+describe("requestKey on every tracked tool's RPC path", () => {
+  const cases: Array<[string, Record<string, unknown>]> = [
+    ["run_script", { code: "1", requestKey: "k" }],
+    ["import_html_layers", { layers: { type: "FRAME" }, requestKey: "k" }],
+    ["render_diagram", { diagram: { nodes: [] }, requestKey: "k" }],
+    ["search_design_system", { query: "button", requestKey: "k" }],
+  ];
+
+  test.each(cases)("%s keeps requestKey after validateRpc", (tool, params) => {
+    const result = validateRpc(tool, undefined, params);
+    expect(result.error).toBeNull();
+    // No schema means the leader forwards the caller's own params.
+    expect((result.params ?? params).requestKey).toBe("k");
+  });
+
+  test.each(cases)("%s validation fills no defaults, so the hash matches", (tool, params) => {
+    const result = validateRpc(tool, undefined, params);
+    expect(canonicalParamsHash(result.params ?? params)).toBe(canonicalParamsHash(params));
+  });
+});
+
+describe("cancel_job input", () => {
+  test("needs a jobId and takes an optional fileKey", () => {
+    expect(toolInputSchemas.cancel_job.safeParse({}).success).toBe(false);
+    expect(toolInputSchemas.cancel_job.safeParse({ jobId: "" }).success).toBe(false);
+    expect(toolInputSchemas.cancel_job.safeParse({ jobId: "j", fileKey: "k" }).success).toBe(true);
+    expect(validateRpc("cancel_job", undefined, {}).error).not.toBeNull();
+    expect(validateRpc("cancel_job", undefined, { jobId: "j" }).error).toBeNull();
   });
 });

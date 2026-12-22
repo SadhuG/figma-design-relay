@@ -44,9 +44,14 @@ From the [spec](../../specs/2026-11-02-relay-reliability-requirements.md):
 - **Plugin:** `plugin/src/main/edit-queue.ts`, `plugin/src/main/change-record.ts` (new),
   `plugin/src/main/code.ts`, `plugin/src/ui/App.tsx`, `plugin/src/ui/panel-state.ts`.
 - **Server:** `server/src/bridge.ts`, `server/src/leader.ts`, `server/dashboard/render.js`.
-- Spec choice for R-JOB-06: page-level `nodechange` on the pages a job touches, not a one-off
-  `loadAllPagesAsync`. It works under `dynamic-page` without loading every page; Task 2's spike
-  measures it on the brand file.
+- As shipped for R-JOB-06: snapshots, not `nodechange` subscriptions. Figma delivers no
+  `nodechange` or `documentchange` events for a plugin's own edits, so Task 2's spike ruled the
+  spec's choice out. A tracked editing job takes a snapshot of the node ids on each page it
+  touches (the start page, and every page made current during the job) before and after it runs,
+  and diffs them: `created` and `removed` ids, capped at 2,000. Property changes can't be seen
+  from ids, so `changed` is always empty and `counts.changed` is `null`; the note says so. It
+  works under `dynamic-page` without loading every page. Quick untracked edits take no snapshot
+  (R-X-06).
 - The queue wraps `withUndoStep`, so a queued job's undo step starts when it runs, not when it
   arrives.
 
@@ -105,6 +110,10 @@ From the [spec](../../specs/2026-11-02-relay-reliability-requirements.md):
   each page made current during the job (`followPageSwitches`, including switches made by hand),
   skips a page with more than 50,000 nodes or one it cannot read (named in the note), and its
   note states that layers made on any other page are not listed.
+- As shipped, the spike's fallback: `ChangeTracker` (`change-record.ts`) snapshots page ids
+  before and after, follows `currentpagechange` and the guard's `setCurrentPageAsync`, and
+  `diffSnapshots` reports created and removed ids only (`changed: []`, `counts.changed: null`).
+  A job released from the queue while still running reports `{ unreliable: true }` instead.
 
 - [ ] **Step 1: Spike (spec open question 4).** In the Dev plugin, check that `nodechange` events
       for a 3-create, 2-change, 1-delete script arrive before the next macrotask, and time the
@@ -145,6 +154,15 @@ From the [spec](../../specs/2026-11-02-relay-reliability-requirements.md):
 - From 2b: a newcomer is accepted or re-keyed the moment it connects (the 2 s wait was removed in
   review), so an accepted socket has its message listener before any frame arrives, and a re-keyed
   one is closed and sends `relay-hello` again on its new connection.
+- From 3a's final review: three things in 3a's bridge block a late answer from settling a `lost`
+  job, and this task must relax all three:
+  - `JobStore.settle` ignores finished jobs, `lost` included. `lost` must accept a late settle.
+  - `rejectPendingForSocket` deletes the pending entry. A lost job's entry must be kept, or
+    found again by its request id.
+  - The `pending.ws === ws` check (around `bridge.ts:315`) drops an answer that arrives on the
+    reconnected socket.
+  - A disconnect before the wait limit marks the job `failed`. It should be `lost`, because
+    the outcome is unknown.
 
 - [ ] **Step 1: Write the failing tests:**
   - `closing the socket marks its running jobs lost within one tick`.

@@ -5,6 +5,7 @@ import {
   SLOW_PAUSE_MS,
   countNodes,
   progressReporter,
+  scriptProgress,
   type Countable,
 } from "./read-progress";
 
@@ -203,5 +204,79 @@ describe("progressReporter", () => {
       // 500 steps in 200 ms of work: 500 per interval, not 500 * 200 / 1100 = 90.
       expect(through).toBe(500);
     });
+  });
+});
+
+describe("scriptProgress", () => {
+  const setup = () => {
+    let clock = 0;
+    const posts: object[] = [];
+    const timers: Array<{ at: number; fn: () => void }> = [];
+    const report = scriptProgress(
+      (p) => posts.push(p),
+      () => clock,
+      (fn, ms) => timers.push({ at: clock + ms, fn })
+    );
+    const advance = (to: number) => {
+      clock = to;
+      const due = timers.filter((t) => t.at <= to);
+      for (const t of due) timers.splice(timers.indexOf(t), 1);
+      for (const t of due) t.fn();
+    };
+    return { report, posts, advance, tick: (ms: number) => (clock = ms) };
+  };
+
+  test("progress throttled to one per PROGRESS_INTERVAL_MS, keeping the latest", () => {
+    const { report, posts, advance } = setup();
+    report(1, 10, "a");
+    report(2, 10, "b");
+    report(3, 10, "c");
+    expect(posts).toEqual([{ done: 1, total: 10, percent: 10, note: "a" }]);
+    advance(PROGRESS_INTERVAL_MS);
+    expect(posts).toEqual([
+      { done: 1, total: 10, percent: 10, note: "a" },
+      { done: 3, total: 10, percent: 30, note: "c" },
+    ]);
+  });
+
+  test("a call after the interval posts at once", () => {
+    const { report, posts, tick } = setup();
+    report(1);
+    tick(PROGRESS_INTERVAL_MS);
+    report(2, 4);
+    expect(posts).toEqual([{ done: 1 }, { done: 2, total: 4, percent: 50 }]);
+  });
+
+  test("a late timer never posts within the interval of an immediate post", () => {
+    const { report, posts, advance, tick } = setup();
+    const at: number[] = [];
+    let clock = 0;
+    const log = () => at.push(clock);
+    report(1);
+    log();
+    report(2); // held; a timer is set for 200
+    clock = 300;
+    tick(300); // the script kept Figma busy, so the timer has not fired yet
+    report(3); // the interval is over: posts at once
+    log();
+    report(4); // held again
+    clock = 320;
+    advance(320); // the stale timer fires now, 20 ms after the last post
+    expect(posts).toHaveLength(2);
+    clock = 500;
+    advance(500);
+    log();
+    expect(posts).toEqual([{ done: 1 }, { done: 3 }, { done: 4 }]);
+    for (let i = 1; i < at.length; i++) {
+      expect(at[i]! - at[i - 1]!).toBeGreaterThanOrEqual(PROGRESS_INTERVAL_MS);
+    }
+  });
+
+  test("non-finite numbers are ignored", () => {
+    const { report, posts } = setup();
+    report(NaN, 10);
+    report(Infinity);
+    report(1, Infinity, "x");
+    expect(posts).toEqual([{ done: 1, note: "x" }]);
   });
 });

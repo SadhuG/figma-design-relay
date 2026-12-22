@@ -115,8 +115,12 @@ claude mcp add --scope user figma-design-relay -- node "/full/path/to/figma-desi
 codex mcp add figma-design-relay -- node "/full/path/to/figma-design-relay/server/dist/index.js"
 ```
 
-Codex stops waiting for a tool after 60 seconds by default, while the relay allows 3 minutes. To match
-them, add `tool_timeout_sec = 180` under `[mcp_servers.figma-design-relay]` in `~/.codex/config.toml`.
+Codex stops waiting for a tool after 60 seconds by default, while the relay can take up to 3 minutes to
+answer. Add `tool_timeout_sec = 200` under `[mcp_servers.figma-design-relay]` in `~/.codex/config.toml`.
+
+If your AI tool has a shorter limit you can't raise, set the environment variable
+`FIGMA_DESIGN_RELAY_WAIT_MS` for the relay to less than that limit, in milliseconds (10000 to 170000). A
+long job then answers `running` sooner, and your AI tool checks on it until it is done.
 
 **Claude Desktop, Cursor and others** use a settings file. Add the `figma-design-relay` entry, and
 keep any servers already listed:
@@ -169,8 +173,10 @@ Tell your AI tool what you want in plain words, for example:
 - "Draw this sign-up flow as a diagram on my FigJam board."
 
 **It can change your files, including deleting layers.** The relay doesn't ask you first; whether you
-see a prompt depends on your AI tool's own settings. Figma's undo works on its edits: everything one
-request to Figma changed is undone together.
+see a prompt depends on your AI tool's own settings. Figma's undo works on its edits: one undo
+usually takes back everything one request to Figma changed. Look at the file before you undo if the
+request was cancelled, if other edits were made at the same time, or if a script saved undo steps of
+its own.
 
 **Copies of a file can be mixed up.** If you have duplicated a file, make sure only the one you mean
 is running the plugin before you ask for edits.
@@ -206,7 +212,7 @@ The plugin does not run in Dev Mode. Editing needs edit access to the file.
 
 ## Available tools
 
-Your AI tool picks these itself; you don't need to know their names. There are 67.
+Your AI tool picks these itself; you don't need to know their names. There are 69.
 
 | For                  | Tools                                                                                                                                                                                                               |
 | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -226,6 +232,7 @@ Your AI tool picks these itself; you don't need to know their names. There are 6
 | Libraries            | `get_libraries`, `import_library_asset`, `search_design_system`                                                                                                                                                     |
 | Local Code Connect   | `get_code_connect_map`, `get_code_connect_suggestions`, `get_context_for_code_connect`, `add_code_connect_map`                                                                                                      |
 | Images outside Figma | `process_image`                                                                                                                                                                                                     |
+| Long jobs            | `get_job` (check on one, or list them), `cancel_job` (stop a script)                                                                                                                                                |
 | Anything else        | `run_script`                                                                                                                                                                                                        |
 
 ## Updating

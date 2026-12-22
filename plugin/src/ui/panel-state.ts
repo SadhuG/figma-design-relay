@@ -87,6 +87,8 @@ export function relaySocketUrl(base: string, identity: SocketIdentity): string {
     fileName: identity.fileName,
     editorType: identity.editorType ?? "",
     relayStatus: "1",
+    // This panel understands `relay-settled` frames: a relay may acknowledge job answers.
+    settledAcks: "1",
     build: identity.build,
   });
   if (relayKey) query.set("relayKey", relayKey);
@@ -119,6 +121,8 @@ export type ChipTone =
 export type ChipInput = {
   /** From ReadProgressLog.percent; null when no long read is showing progress. */
   syncingPercent?: number | null;
+  /** From JobProgressLog.line; a running job wins over a read's progress in the shared row. */
+  job?: { text: string; short: string } | null;
   /** The notice to show, from NoticeBoard; diagram wins when both are current. */
   notice?: NoticeKind | null;
   /** Followers the leader heard from in the last minute. */
@@ -136,7 +140,7 @@ export type ChipInput = {
 
 /**
  * `text` is for the open panel, `short` for the collapsed bar. Connecting beats lost, so a launch
- * doesn't flash "Relay lost"; then lost > syncing > diagram > working > sent > leader > live.
+ * doesn't flash "Relay lost"; then lost > job > syncing > diagram > working > sent > leader > live.
  */
 export function chipState(input: ChipInput): { tone: ChipTone; text: string; short: string } {
   if (!input.connected && input.connecting) {
@@ -148,6 +152,9 @@ export function chipState(input: ChipInput): { tone: ChipTone; text: string; sho
       ? `Relay lost · retry in ${input.retryInSeconds} s`
       : "Relay lost · retrying…";
     return { tone: "lost", text, short: "Retrying…" };
+  }
+  if (input.job) {
+    return { tone: "syncing", text: input.job.text, short: input.job.short };
   }
   if (input.syncingPercent != null) {
     const percent = `${input.syncingPercent}%`;
@@ -436,4 +443,381 @@ export function sameNodes(a: readonly string[], b: readonly string[]): boolean {
   if (a.length === 0 || a.length !== b.length) return false;
   const set = new Set(a);
   return b.every((id) => set.has(id));
+}
+
+/**
+ * The WebSocket frame that carries a job's progress to the relay. The id rides as `jobId`,
+ * never `requestId`, so an older leader logs the frame as invalid instead of taking it for
+ * the job's answer.
+ */
+export function relayProgressFrame(jobId: string, progress: unknown): string {
+  return JSON.stringify({ type: "relay-progress", jobId, progress });
+}
+
+/**
+ * A relay request as the panel hands it to the sandbox: stamped with when the panel received
+ * it, so an edit from an older relay (which stamps no deadline) counts its wait from here, not
+ * from whenever a busy Figma let the sandbox read it.
+ */
+export function stampPanelReceipt<T extends object>(
+  request: T,
+  now: number
+): T & { panelReceivedAt: number } {
+  return { ...request, panelReceivedAt: now };
+}
+
+/** The jobs the plugin is running, as its status reports them. */
+export interface RunningJob {
+  requestId: string;
+  type: string;
+  startedAt: number;
+  /** Its place in the plugin's edit queue, 0 once it runs; absent from older plugins. */
+  queuePosition?: number;
+  /** The plugin's queue moved on from it while it still runs: not shown in the chip. */
+  released?: boolean;
+}
+
+/**
+ * The frame a reconnected panel sends first: the jobs it is still running, so the relay can
+ * re-attach the ones it marked lost when the socket dropped.
+ */
+export function relayHelloFrame(running: readonly RunningJob[]): string {
+  return JSON.stringify({ type: "relay-hello", running });
+}
+
+/**
+ * Which running jobs the relay has heard of on the current socket. The hello lists the jobs the
+ * plugin reported before the reconnect; a request forwarded on the old socket just before it
+ * dropped can start after that, so the plugin's next status names a job the hello left out. It
+ * then goes out in a follow-up hello, once, so the relay re-attaches it instead of leaving it
+ * `lost`. A job announced this way is announced again when its place in line changes: the
+ * frame saying it started may have been lost in the drop. A request that arrived on this
+ * socket is the relay's own (its progress reaches the relay directly) and is never announced.
+ */
+export class AnnouncedJobs<S> {
+  private socket: S | undefined;
+  /** Each known job's place in line as last announced; null for one that arrived here. */
+  private readonly known = new Map<string, number | undefined | null>();
+
+  /** The hello on a new socket: returns the jobs to list in it. */
+  hello(socket: S, running: readonly RunningJob[]): RunningJob[] {
+    this.socket = socket;
+    this.known.clear();
+    for (const job of running) this.known.set(job.requestId, job.queuePosition);
+    return [...running];
+  }
+
+  /** A request arrived on `socket`: the relay already knows its job is there. */
+  arrived(socket: S, requestId: string): void {
+    if (socket === this.socket) this.known.set(requestId, null);
+  }
+
+  /** A request was answered: nothing more to announce about it. */
+  answered(requestId: string): void {
+    this.known.delete(requestId);
+  }
+
+  /** How many requests it remembers (for tests). */
+  get size(): number {
+    return this.known.size;
+  }
+
+  /**
+   * The running jobs the relay hasn't heard of on `socket`, or whose place in line changed since
+   * they were announced, marked as announced; empty when `socket` has had no hello (it can't
+   * carry a follow-up before its first hello).
+   */
+  missing(socket: S, running: readonly RunningJob[]): RunningJob[] {
+    if (socket !== this.socket) return [];
+    const fresh = running.filter((job) => {
+      if (!this.known.has(job.requestId)) return true;
+      const last = this.known.get(job.requestId);
+      return last !== null && last !== job.queuePosition;
+    });
+    for (const job of fresh) this.known.set(job.requestId, job.queuePosition);
+    return fresh;
+  }
+}
+
+const UNDELIVERED_LIMIT = 20;
+const UNDELIVERED_MS = 300_000;
+
+/** Where an answer from the plugin goes; see AnswerRouter. */
+export type AnswerRoute<S> =
+  { to: "socket"; socket: S; tracked: boolean } | { to: "keep" } | { to: "drop" };
+
+/** Untracked requests awaiting an answer, at most; the oldest is forgotten past it. */
+const OPEN_REQUEST_LIMIT = 1000;
+
+/** Whether the relay marked a request tracked: it sent `startBy`, which only a relay with jobs sends. */
+const isTrackedRequest = (request: { startBy?: unknown }): boolean =>
+  typeof request.startBy === "number" && Number.isFinite(request.startBy);
+
+/**
+ * The panel's own tag for a request, sent to the plugin with it and echoed on its answer: its
+ * sequence number, and whether the relay marked it tracked. Always set from the request's
+ * `startBy`, never from a `panelTracked` the relay may have sent.
+ */
+export const panelTag = (
+  request: { startBy?: unknown },
+  panelSeq: number
+): { panelSeq: number; panelTracked: boolean } => ({
+  panelSeq,
+  panelTracked: isTrackedRequest(request),
+});
+
+/**
+ * Ties each untracked request to the socket it arrived on, by a panel-local sequence number the
+ * plugin echoes on its answer (`panelSeq`). The wire `requestId` alone can't: a 0.13 leader
+ * restarted within the same second can mint the same id again, and must not get the old call's
+ * answer. An untracked answer goes back only on its request's socket, else it is dropped.
+ * A tracked answer (the relay sent `startBy`; the plugin echoes the panel's `panelTracked`) goes
+ * on whatever socket is open now: the relay may have re-attached the job there, and its ids are
+ * its own (never reused), so it can't pass for a new call's. With no socket open it waits in the
+ * replay buffer for the next hello. Nothing is kept for a tracked request, so a job that never
+ * answers (one released after a cancel) leaves nothing behind.
+ */
+export class AnswerRouter<S> {
+  private seq = 0;
+  private readonly open = new Map<number, S>();
+
+  /** A request arrived on `socket`: returns the `panelSeq` to send to the plugin with it. */
+  noteRequest(request: { startBy?: unknown }, socket: S): number {
+    this.seq += 1;
+    if (isTrackedRequest(request)) return this.seq;
+    this.open.set(this.seq, socket);
+    // The oldest untracked request goes first (a Map iterates in insertion order).
+    if (this.open.size > OPEN_REQUEST_LIMIT) {
+      this.open.delete(this.open.keys().next().value as number);
+    }
+    return this.seq;
+  }
+
+  /** Untracked requests still awaiting an answer. */
+  get openCount(): number {
+    return this.open.size;
+  }
+
+  /** Where the plugin's answer goes, with `current` the panel's socket now. Each seq routes once. */
+  route(
+    answer: { panelSeq?: unknown; panelTracked?: unknown },
+    current: S | undefined
+  ): AnswerRoute<S> {
+    if (answer.panelTracked === true) {
+      return current !== undefined
+        ? { to: "socket", socket: current, tracked: true }
+        : { to: "keep" };
+    }
+    const seq = answer.panelSeq;
+    const socket = typeof seq === "number" ? this.open.get(seq) : undefined;
+    if (socket === undefined) return { to: "drop" };
+    this.open.delete(seq as number);
+    return current !== undefined && socket === current
+      ? { to: "socket", socket: current, tracked: false }
+      : { to: "drop" };
+  }
+}
+
+/**
+ * Responses that finished while the socket was down: up to 20, for 5 minutes. The panel sends
+ * them after its hello on the next connection, so a job's late answer still settles it.
+ */
+export class UndeliveredResponses {
+  private items: Array<{ frame: string; at: number; requestId?: string }> = [];
+  /**
+   * Keep a tracked job's answer, before it is sent: a socket that died but still reads open
+   * swallows a frame without a word. It stays until the relay says it settled the job (or it
+   * expires). `tracked` is the plugin's echo of the panel's own tag (panelTag): only a request
+   * the relay marked tracked (`startBy`, which only a relay with jobs sends) is kept and
+   * replayed. A 0.13 relay keeps no jobs, and one restarted within the same second can reuse a
+   * request id, so a replayed answer could pass for a new call's result. Nothing is remembered
+   * per request, so a job that never answers leaves nothing behind.
+   */
+  keep(requestId: string, frame: string, now: number, tracked: boolean): void {
+    if (!tracked) return;
+    this.add(frame, now, requestId);
+  }
+
+  /** The relay settled this job (`relay-settled`): its kept answer is no longer needed. */
+  settled(requestId: string): void {
+    this.items = this.items.filter((item) => item.requestId !== requestId);
+  }
+
+  add(frame: string, now: number, requestId?: string): void {
+    this.items.push({ frame, at: now, ...(requestId === undefined ? {} : { requestId }) });
+    if (this.items.length > UNDELIVERED_LIMIT) {
+      this.items.splice(0, this.items.length - UNDELIVERED_LIMIT);
+    }
+  }
+
+  /**
+   * The frames still fresh at `now`, oldest first, to send on a new socket. They stay kept until
+   * they expire: that socket can drop before carrying them, so each reconnect sends them again,
+   * and the relay ignores an answer for a job it has already settled. Expired ones are dropped.
+   */
+  take(now: number): string[] {
+    this.items = this.items.filter((item) => now - item.at <= UNDELIVERED_MS);
+    return this.items.map((item) => item.frame);
+  }
+}
+
+/** What a tracked job's line says about it; every field is optional. */
+export interface JobView {
+  tool: string;
+  agent?: string;
+  percent?: number;
+  done?: number;
+  total?: number;
+}
+
+// Same tools as JOB_NAMES in server/dashboard/render.js, which spells out "HTML import"; the
+// chip is too narrow for that, so it says "HTML". Change both together.
+const JOB_NAMES: Record<string, string> = {
+  run_script: "script",
+  // A script with fonts to load, by the request type the panel sees; the status page gets run_script.
+  run_script_fonts: "script",
+  import_html_layers: "HTML",
+  render_diagram: "diagram",
+  search_design_system: "search",
+};
+
+/** The panel chip's label for a tool: capitalised, so "script" reads "Script". */
+function jobName(tool: string): string {
+  const name = Object.prototype.hasOwnProperty.call(JOB_NAMES, tool) ? JOB_NAMES[tool] : tool;
+  return name.charAt(0).toUpperCase() + name.slice(1);
+}
+
+/** The chip is about 200 px wide, so an agent name longer than this is cut with an ellipsis. */
+export const JOB_AGENT_MAX = 11;
+
+function shortAgent(agent: string): string {
+  return agent.length > JOB_AGENT_MAX ? `${agent.slice(0, JOB_AGENT_MAX - 1)}…` : agent;
+}
+
+/** "45%" from a percent or a done/total pair, "120 done" without a total, else null. */
+function jobAmount(job: JobView): string | null {
+  if (typeof job.percent === "number") return `${Math.round(job.percent)}%`;
+  if (typeof job.done === "number" && typeof job.total === "number" && job.total > 0) {
+    return `${Math.min(100, Math.floor((job.done / job.total) * 100))}%`;
+  }
+  if (typeof job.done === "number") return `${job.done} done`;
+  return null;
+}
+
+/**
+ * The progress row's text for the running job, for example `Script 45% · Claude Code · +1`. It
+ * has to fit the chip (about 32 characters), so there is no "Running" (the tone says it) and
+ * the queue is `+N`.
+ */
+export function jobLine(job: JobView, waiting: number): string {
+  const parts = [[jobName(job.tool), jobAmount(job)].filter(Boolean).join(" ")];
+  if (job.agent) parts.push(shortAgent(job.agent));
+  if (waiting > 0) parts.push(`+${waiting}`);
+  return parts.join(" · ");
+}
+
+/** The collapsed bar's version of the job line: tool and amount only. */
+export function jobShort(job: JobView): string {
+  return [jobName(job.tool), jobAmount(job)].filter(Boolean).join(" ");
+}
+
+interface TrackedJob {
+  tool: string;
+  agent: string | null;
+  startedAt: number;
+  tracked: boolean;
+  progress: { percent?: number; done?: number; total?: number; queuePosition?: number };
+}
+
+/**
+ * The jobs this panel's plugin is running or has queued, from `job-progress` and the status's
+ * running list. A request only counts once either names it, so plain calls never show here.
+ */
+export class JobProgressLog {
+  private jobs = new Map<string, TrackedJob>();
+
+  /** Every request starts here; it becomes a job when progress or the running list names it. */
+  start(requestId: string, tool: string, agent: string | null, now: number): void {
+    this.jobs.set(requestId, { tool, agent, startedAt: now, tracked: false, progress: {} });
+  }
+
+  /** Merge a `job-progress` payload; ignore updates for requests this log never saw. */
+  progress(jobId: string, update: unknown): void {
+    const job = this.jobs.get(jobId);
+    if (!job || typeof update !== "object" || update === null) return;
+    const next = update as Record<string, unknown>;
+    const number = (key: string): number | undefined => {
+      const value = next[key];
+      return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+    };
+    // One report's counters replace the last one's as a group: "1 done" after "100 of 100" must
+    // not still read 100%. A queue update leaves them.
+    const counters = ["percent", "done", "total"] as const;
+    if (counters.some((key) => number(key) !== undefined)) {
+      for (const key of counters) delete job.progress[key];
+    }
+    for (const key of [...counters, "queuePosition"] as const) {
+      const value = number(key);
+      if (value !== undefined) job.progress[key] = value;
+    }
+    job.tracked = true;
+  }
+
+  /**
+   * The plugin's own list of tracked jobs: mark each as a job. A job the log doesn't know (it
+   * was forgotten when the socket dropped, and the relay re-attached it) is added again, from
+   * the plugin's start time and queue place; its agent is no longer known.
+   */
+  noteRunning(running: readonly RunningJob[]): void {
+    for (const { requestId, type, startedAt, queuePosition } of running) {
+      const job = this.jobs.get(requestId);
+      if (job) {
+        job.tracked = true;
+        continue;
+      }
+      this.jobs.set(requestId, {
+        tool: type,
+        agent: null,
+        startedAt,
+        tracked: true,
+        progress: typeof queuePosition === "number" ? { queuePosition } : {},
+      });
+    }
+  }
+
+  finish(requestId: string): void {
+    this.jobs.delete(requestId);
+  }
+
+  clear(): void {
+    this.jobs.clear();
+  }
+
+  /** The running job's line plus the queue length, once past SYNC_DELAY_MS; else null. */
+  line(now: number): { text: string; short: string } | null {
+    let running: TrackedJob | null = null;
+    let waiting = 0;
+    for (const job of this.jobs.values()) {
+      if (!job.tracked) continue;
+      if ((job.progress.queuePosition ?? 0) > 0) waiting += 1;
+      else if (!running && now - job.startedAt >= SYNC_DELAY_MS) running = job;
+    }
+    if (!running) return null;
+    const view: JobView = {
+      tool: running.tool,
+      ...(running.agent ? { agent: agentDisplayName(running.agent) ?? undefined } : {}),
+      ...running.progress,
+    };
+    return { text: jobLine(view, waiting), short: jobShort(view) };
+  }
+
+  /** Milliseconds until the next job crosses SYNC_DELAY_MS, or null. */
+  nextReveal(now: number): number | null {
+    let next: number | null = null;
+    for (const { startedAt } of this.jobs.values()) {
+      const left = startedAt + SYNC_DELAY_MS - now;
+      if (left > 0 && (next === null || left < next)) next = left;
+    }
+    return next;
+  }
 }
