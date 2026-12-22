@@ -38,7 +38,7 @@ describe("PluginJobs", () => {
     ]);
     expect(jobs.cancel("req-1")).toBe("cancelled");
     expect(token.cancelled).toBe(true);
-    jobs.finish("req-1");
+    jobs.finish("req-1", token);
     expect(jobs.running()).toEqual([]);
     expect(jobs.cancel("req-1")).toBe("not-running");
   });
@@ -63,7 +63,7 @@ describe("PluginJobs", () => {
 
   test("finish of an unknown id is harmless, and jobs are independent", () => {
     const jobs = new PluginJobs();
-    jobs.finish("nope");
+    jobs.finish("nope", { cancelled: false });
     const a = jobs.start("a", "run_script");
     const b = jobs.start("b", "render_diagram");
     jobs.cancel("a");
@@ -107,4 +107,15 @@ describe("cancelJob", () => {
     expect(cancelJob(new PluginJobs(), "x").outcome).toBe("not-running");
     expect(() => cancelJob(new PluginJobs(), undefined)).toThrow("jobId");
   });
+});
+
+// A 0.13 relay restarted while a script runs can send a new call under the same request id.
+test("a finished call leaves a newer job under the same id alone", () => {
+  const jobs = new PluginJobs();
+  const first = jobs.start("req-1", "run_script");
+  const second = jobs.start("req-1", "run_script");
+  jobs.finish("req-1", first);
+  expect(jobs.running().map((job) => job.requestId)).toEqual(["req-1"]);
+  jobs.finish("req-1", second);
+  expect(jobs.running()).toEqual([]);
 });

@@ -118,6 +118,7 @@ test("with no code (an older leader), only a type older plugins lack gets the ad
 // A leader before 0.14 says only that the connection dropped, not that the edit may still land.
 test.each([
   "Plugin disconnected: DS (k)",
+  "Plugin disconnected: Designs that may still finish (k)",
   "Plugin connection error (DS): reset",
   "Bridge closed",
   'Plugin disconnected: DS (k)\nNote: file "DS"',

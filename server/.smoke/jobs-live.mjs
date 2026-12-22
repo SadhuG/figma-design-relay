@@ -1114,6 +1114,9 @@ function watchFile(c, key, events) {
         Array.isArray(json) || Array.isArray(json?.files)
           ? filesOf(json).map((f) => f.fileKey)
           : undefined;
+      // When the file list came: a poll without the file dates the drop by it. With the file, the
+      // connection time dates it.
+      const at = Date.now();
       let connectedAt;
       try {
         const res = await fetch(`http://127.0.0.1:${c.opts.port}/api/status`, {
@@ -1124,8 +1127,7 @@ function watchFile(c, key, events) {
         connectedAt = undefined;
       }
       polls.push({ keys, connectedAt });
-      // Stamped once both answers are in: a drop they show happened no later than this.
-      events?.push({ kind: "poll", at: Date.now(), keys, connectedAt });
+      events?.push({ kind: "poll", at, keys, connectedAt });
       if (!last) await sleep(250);
     }
     return polls;
@@ -1194,6 +1196,7 @@ const DRIVEN = [
       const { job: end, seconds } = await waitLost(c, job.jobId, Date.now(), 60_000);
       await ask("If the plugin did not come back, run it again from the Development menu.");
       expect(end.state === "lost", `the job read ${end.state} after ${seconds.toFixed(1)} s`);
+      expect(seconds <= 5, `the job read lost only after ${seconds.toFixed(1)} s (expected 5 s)`);
       return `lost ${seconds.toFixed(1)} s after the build started (record whether the close frame or the 30 s heartbeat caused it); reason: ${String(end.reason ?? "").slice(0, 100)}`;
     },
   },

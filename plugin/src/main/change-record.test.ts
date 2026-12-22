@@ -581,6 +581,21 @@ describe("snapshotPage", () => {
     expect(reads()).toBeLessThan(100); // far fewer reads than a full walk of 100 branches' nodes
   });
 
+  // With the flag on, Figma leaves hidden layers inside instances out of `children`: a script that
+  // turned it on would otherwise seem to have removed them.
+  test("hidden layers in instances are walked even when a script skips them, and its flag is kept", async () => {
+    const host = { skipInvisibleInstanceChildren: true };
+    const page = {
+      id: "p",
+      async loadAsync() {},
+      get children() {
+        return host.skipInvisibleInstanceChildren ? [{ id: "1" }] : [{ id: "1" }, { id: "hidden" }];
+      },
+    };
+    expect(await snapshotPage(page, host)).toEqual(new Set(["1", "hidden"]));
+    expect(host.skipInvisibleInstanceChildren).toBe(true);
+  });
+
   test("a page of exactly 50,000 nodes is kept", async () => {
     const small = wideFakePage("ok", 1, 49_999).page; // 1 + 49,999 = 50,000
     expect((await snapshotPage(small))?.size).toBe(50_000);

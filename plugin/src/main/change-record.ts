@@ -190,9 +190,26 @@ export interface FindablePage extends SnapshotPage {
 /**
  * The node ids of a page, or null past the node limit. A depth-first walk of `children` that
  * stops at the first node over the limit, so an oversized page never pays for a full walk.
+ *
+ * `host` is `figma`: with its `skipInvisibleInstanceChildren` on, `children` leaves out hidden
+ * layers inside instances. A script that turned it on would seem to have removed them, so the walk
+ * turns it off and puts it back before anything else runs.
  */
-export const snapshotPage = async (page: FindablePage): Promise<Set<string> | null> => {
+export const snapshotPage = async (
+  page: FindablePage,
+  host?: { skipInvisibleInstanceChildren: boolean }
+): Promise<Set<string> | null> => {
   await page.loadAsync();
+  if (!host?.skipInvisibleInstanceChildren) return walkIds(page);
+  host.skipInvisibleInstanceChildren = false;
+  try {
+    return walkIds(page);
+  } finally {
+    host.skipInvisibleInstanceChildren = true;
+  }
+};
+
+const walkIds = (page: FindablePage): Set<string> | null => {
   const ids = new Set<string>();
   const stack: WalkNode[] = [...page.children].reverse();
   for (let node = stack.pop(); node !== undefined; node = stack.pop()) {

@@ -48,8 +48,9 @@ export class PluginJobs {
     return "cancelled";
   }
 
-  finish(requestId: string): void {
-    this.entries.delete(requestId);
+  /** Forgets the job `start` gave `token` for; a newer one under the same id (reused by a restarted older relay) stays. */
+  finish(requestId: string, token: CancelToken): void {
+    if (this.entries.get(requestId)?.token === token) this.entries.delete(requestId);
   }
 
   /** The jobs, each with its current queue place, so a reconnect's hello re-attaches it right. */

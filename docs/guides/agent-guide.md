@@ -281,7 +281,8 @@ A call that can outlive one MCP call (`run_script`, `import_html_layers`, `gener
   disconnected; re-sent across several files, a file that disconnected since has its result in
   `get_job` with the `requestKey` and that `fileKey`.
 - **Ceilings.** A job that never reports progress fails at 15 minutes and the relay tries to
-  cancel it. Progress extends that, up to 60 minutes. A job ended this way may still be editing the
+  cancel it. Past that it goes on while its last report is under 2 minutes old, up to 60 minutes:
+  keep reporting, one early report is not enough. A job ended this way may still be editing the
   file: make sure it has ended (closing or relaunching the plugin in its window ends it, and any
   other job there) and that the open file is the one it ran in, not a copy, then inspect the file
   before running it again. `stalled` means no progress for 2 minutes.
@@ -357,8 +358,9 @@ A call that can outlive one MCP call (`run_script`, `import_html_layers`, `gener
   plugin in the window it went to ends it. Then make sure the open file is that document, not a copy
   of it (ask the user if unsure), look for the edit there, and retry only if it is missing. The same
   goes for a quick edit that timed out after 3 minutes.
-- **Old results are dropped, not their jobs.** The relay keeps the last 100 finished results per
-  file, plus up to 20 that no caller has read yet. An older job keeps its record, with
+- **Old results are dropped, not their jobs.** The relay keeps 100 finished results per
+  file, plus up to 20 more while some are unread. Past that, results already read go first, oldest
+  first, then the oldest unread. Such a job keeps its record, with
   `resultDropped: true` and no result, so `get_job` and a retry with its `requestKey` still find
   it: inspect the file for its outcome instead of re-running it. A search changes nothing, so
   one whose hits were dropped is simply run again with a new `requestKey`.

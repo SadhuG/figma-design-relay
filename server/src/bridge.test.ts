@@ -5960,6 +5960,7 @@ describe("lost and re-attached jobs", () => {
       await settled();
       expect((bridge as any).expiredLost.has(id)).toBe(true);
       expect(bridge.jobs.get(id)!.reason).toContain("ran for");
+      expect(bridge.jobs.get(id)!.endedAt).toBeUndefined();
     } finally {
       setSystemTime();
     }

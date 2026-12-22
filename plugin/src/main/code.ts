@@ -713,7 +713,7 @@ const withChangeRecord = async (
     return run();
   }
   const tracker = new ChangeTracker({
-    snapshot: (page) => snapshotPage(page as PageNode),
+    snapshot: (page) => snapshotPage(page as PageNode, figma),
     isRemoved: (page) => (page as PageNode).removed,
     pageIds: () => figma.root.children.map((page) => page.id),
   });
@@ -3160,7 +3160,8 @@ figma.ui.onmessage = async (message) => {
         ? request.startBy
         : deadlineAt;
     // Checked again after the queue, once the call is prepared (snapshot, fonts).
-    startDeadlines.set(request.requestId, startDeadline(callDeadline));
+    const startBefore = startDeadline(callDeadline);
+    startDeadlines.set(request.requestId, startBefore);
     const relayJob = token !== undefined && relayKeepsJob(request);
     let response: PluginResponse;
     try {
@@ -3189,9 +3190,12 @@ figma.ui.onmessage = async (message) => {
         ...(err instanceof NotStartedError ? { code: NOT_STARTED_CODE } : {}),
       };
     } finally {
-      pluginJobs.finish(request.requestId);
+      if (token) pluginJobs.finish(request.requestId, token);
       releasedJobs.forget(request.requestId);
-      startDeadlines.delete(request.requestId);
+      // A newer call under the same id has set its own.
+      if (startDeadlines.get(request.requestId) === startBefore) {
+        startDeadlines.delete(request.requestId);
+      }
     }
     // Posted after the finish and before the response, so the panel's list never names a job
     // whose answer it already holds.

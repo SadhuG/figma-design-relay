@@ -1,4 +1,13 @@
-import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from "bun:test";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  setSystemTime,
+  spyOn,
+  test,
+} from "bun:test";
 import { PROGRESS_INTERVAL_MS } from "./read-progress";
 
 const previousFigma = globalThis.figma;
@@ -578,6 +587,8 @@ test("an edit refused behind an older relay's script names the call, not a job",
       },
     });
     while (!g.__openGate) await new Promise((r) => setTimeout(r, 1));
+    // Held until the queue's own timer fires, so a slow machine can't make the edit arrive late.
+    setSystemTime(new Date());
     await api.ui.onmessage({
       type: "server-request",
       payload: {
@@ -589,6 +600,7 @@ test("an edit refused behind an older relay's script names the call, not a job",
         deadlineAt: Date.now() + 10_020,
       },
     });
+    setSystemTime();
     g.__openGate();
     delete g.__openGate;
     await script;
@@ -603,6 +615,7 @@ test("an edit refused behind an older relay's script names the call, not a job",
     expect(current).toContain("behind job current-script (run_script)");
     expect(current).toContain("get_job");
   } finally {
+    setSystemTime();
     delete g.__openGate;
     api.currentPage = currentPage;
   }

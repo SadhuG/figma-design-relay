@@ -30,9 +30,10 @@ export interface Blocker {
 /** What an untracked call that gave up in the queue rejects with. */
 export const notRunMessage = (blocker: Blocker, waitedMs: number): string => {
   const waited = `for ${Math.round(waitedMs / 1000)} s and never started. Nothing was changed.`;
+  const tool = publicToolName(blocker.type);
   return blocker.relayJob
-    ? `Not run: it waited behind job ${blocker.requestId} (${blocker.type}) ${waited} Retry once that job finishes (get_job). If it reads lost or failed there, its script may still be running: only Figma shows when it ends.`
-    : `Not run: it waited behind another editing call (${blocker.type}) ${waited} Retry once that call finishes.`;
+    ? `Not run: it waited behind job ${blocker.requestId} (${tool}) ${waited} Retry once that job finishes (get_job). If it reads lost or failed there, its script may still be running: only Figma shows when it ends.`
+    : `Not run: it waited behind another editing call (${tool}) ${waited} Retry once that call finishes.`;
 };
 
 /** What an untracked call that reached the queue with its deadline (nearly) spent rejects with. */

@@ -221,7 +221,7 @@ describe("EditQueue", () => {
       const timers = { ...fake.timers, now: () => clock };
       const queue = new EditQueue(() => {}, timers);
       const g = gate();
-      const job = queue.run("req-job", "run_script", () => g.promise, {
+      const job = queue.run("req-job", "run_script_fonts", () => g.promise, {
         tracked: true,
         relayJob: true,
       });

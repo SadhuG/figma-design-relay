@@ -345,6 +345,8 @@ export default function App() {
           : [];
         // A released job stays in the hello (for the relay), never in the chip.
         jobs.current.noteRunning(runningJobs.current.filter((job) => !job.released));
+        // A job restored within the first moments shows a little later: that needs its own render.
+        bumpActivity();
         // A job forwarded just before a reconnect can start after its hello: tell the relay now.
         const ws = socketRef.current;
         if (ws?.readyState === WebSocket.OPEN) {

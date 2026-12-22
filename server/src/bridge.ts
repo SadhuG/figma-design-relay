@@ -406,6 +406,9 @@ const EDIT_MAY_FINISH = `The edit may already be under way in Figma and may stil
 /** How a relay before 0.14 words a connection that dropped under a call, with no code or advice. */
 const BARE_DROP = /^(Plugin disconnected: |Plugin connection error \(|Bridge closed(\n|$))/;
 
+/** What a leader from 0.14 on adds to it: the job to ask about, or a quick edit's advice. */
+const CURRENT_DROP = /\(job [\w-]+; call get_job|\. The edit may already be under way in Figma/;
+
 /**
  * An older leader's bare disconnect error with what may still be running added, since that leader
  * doesn't say it. A current leader's own error (it names a job, or says so already), a tool's
@@ -413,7 +416,7 @@ const BARE_DROP = /^(Plugin disconnected: |Plugin connection error \(|Bridge clo
  */
 export function withDropAdvice(error: string, code: string | undefined, type: string): string {
   if (code !== undefined || isReadRequest(type) || LOCAL_TOOLS.has(type)) return error;
-  if (!BARE_DROP.test(error) || /may still (finish|be running)/.test(error)) return error;
+  if (!BARE_DROP.test(error) || CURRENT_DROP.test(error)) return error;
   // It can end in a routing notice, which has its own full stop.
   return `${error}${/[.!?]$/.test(error) ? "" : "."} ${JOB_TRACKED_TOOLS.has(type) ? MAY_STILL_RUN : EDIT_MAY_FINISH}`;
 }
@@ -1085,11 +1088,12 @@ export class Bridge {
           if (gone.capped && isPreStartRefusal(resp)) this.jobs.notStarted(resp.requestId, resp);
           this.forgetExpired(resp.requestId);
         }
-        // Whatever the relay still keeps of the call, an answer from the job's own run says the
-        // script is over.
+        // Whatever the relay still keeps of the call, an answer to it from the job's own run says
+        // the script is over. One of another type answers some other call.
         const answered = this.jobs.get(resp.requestId);
         if (
           answered?.session !== undefined &&
+          answered.tool === publicToolName(resp.type) &&
           answered.session === runSession &&
           FINISHED_STATES.has(answered.state) &&
           !this.lostPending.has(resp.requestId) &&

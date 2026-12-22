@@ -795,12 +795,12 @@ export const MANUAL = [
   {
     name: "guard-apis-editors",
     steps:
-      "Run `--only guard-apis,guard-basics,guard-namespaces` once per editor: a design file, FigJam, Slides, and Dev Mode (a paid seat; if unavailable, say so), each with `--file <key>`. Record every `ok: false`.",
+      "Run `--only guard-apis,guard-basics,guard-namespaces` once per editor it can edit in: a design file, FigJam and Slides, each with `--file <key>`. Record every `ok: false`. In Dev Mode (a paid seat; if unavailable, say so) run_script is refused before the script runs: check the refusal only.",
   },
   {
     name: "guard-overhead",
     steps:
-      "Run `--slow --only guard-overhead --baseline 1994` five times. Record the median of each, and the ratio against the stable build (10,000 createFrame and 100,000 figma.mixed reads).",
+      "Run `--slow --only guard-overhead --baseline 1994 --baseline-file <key>` five times, naming a scratch file on the baseline relay: the test layers are made there too. Record the median of each, and the ratio against the stable build (10,000 createFrame and 100,000 figma.mixed reads).",
   },
   {
     name: "change-record-cost",

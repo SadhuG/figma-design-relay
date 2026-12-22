@@ -883,9 +883,9 @@ docs/guides/run-script.md"
                 From 3b's final review:
                 <ul>
                   <li>
-                    <strong>Cancel an awaiting loop:</strong> a 500-frame loop that awaits a Figma
-                    call each step, cancelled at 2 s, stops within one iteration, and one undo
-                    removes all of it.
+                    <strong>Cancel an awaiting loop:</strong> a 500-frame loop that pauses about 20
+                    ms and calls Figma each step, cancelled at 2 s, stops within one iteration, and
+                    one undo removes all of it.
                   </li>
                   <li>
                     <strong>Cancel a synchronous loop:</strong> a loop with no await, cancelled.
@@ -1169,10 +1169,10 @@ docs/guides/run-script.md"
                       <ul>
                         <li><code>relay.cancelled()</code>;</li>
                         <li>
-                          that a script must await a Figma call between steps to be cancellable
-                          (name the await the live check proved cheapest), which replaces the
-                          guide's &quot;a script cannot be stopped from outside&quot; and
-                          &quot;avoid awaits in loops&quot; lines;
+                          that a script must pause about 20 ms on a timer between steps, then call
+                          Figma, to be cancellable (the live check showed that awaiting a Figma call
+                          alone lets no cancel in), which replaces the guide's &quot;a script cannot
+                          be stopped from outside&quot; and &quot;avoid awaits in loops&quot; lines;
                         </li>
                         <li>progress is throttled to 5 a second;</li>
                         <li>

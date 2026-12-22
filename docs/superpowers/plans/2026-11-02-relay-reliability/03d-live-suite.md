@@ -81,7 +81,7 @@ From the [spec](../../specs/2026-11-02-relay-reliability-requirements.md):
   - **Hashing cost:** `canonicalParamsHash` on a multi-megabyte `import_html_layers` with a
     key. Record the leader's time.
 - From 3b's final review:
-  - **Cancel an awaiting loop:** a 500-frame loop that awaits a Figma call each step, cancelled
+  - **Cancel an awaiting loop:** a 500-frame loop that pauses about 20 ms and calls Figma each step, cancelled
     at 2 s, stops within one iteration, and one undo removes all of it.
   - **Cancel a synchronous loop:** a loop with no await, cancelled. Record the cancel answer,
     the job's final state, and whether the queued cancel lands later.
@@ -185,8 +185,8 @@ From the [spec](../../specs/2026-11-02-relay-reliability-requirements.md):
   - Add: "Use a fresh requestKey for each distinct script."
   - From 3b's final review, also cover:
     - `relay.cancelled()`;
-    - that a script must await a Figma call between steps to be cancellable (name the await the
-      live check proved cheapest), which replaces the guide's "a script cannot be stopped from
+    - that a script must pause about 20 ms on a timer between steps, then call Figma, to be
+      cancellable (the live check showed that awaiting a Figma call alone lets no cancel in), which replaces the guide's "a script cannot be stopped from
       outside" and "avoid awaits in loops" lines;
     - progress is throttled to 5 a second;
     - `stalled` also appears for jobs that never report progress, and means "not reporting", not
