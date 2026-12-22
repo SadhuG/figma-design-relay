@@ -5,7 +5,7 @@ import {
   deleteHelper,
   evaluateHelpers,
   helperAt,
-  helperLine,
+  helperAt,
   helperParams,
   listHelpers,
   loadHelpers,
@@ -117,7 +117,7 @@ describe("helperParams", () => {
   );
 });
 
-describe("helperLine", () => {
+describe("helperAt", () => {
   const withStack = (error: Error, frames: string[]): Error => {
     error.stack = [`${error.name}: ${error.message}`, ...frames].join("\n");
     return error;
@@ -128,7 +128,7 @@ describe("helperLine", () => {
       "    at runScript (script-runner.ts:90:5)",
       "    at eval (eval at <anonymous> (a.js:1:1), <anonymous>:4:9)",
     ]);
-    expect(helperLine(error, "boom")).toBeUndefined();
+    expect(helperAt(error, ["boom"])?.line).toBeUndefined();
   });
 
   test("a frame naming the helper's source gives its line, less the wrapper line", () => {
@@ -136,18 +136,18 @@ describe("helperLine", () => {
       "    at eval (relay-helper-boom:5:3)",
       "    at runScript (script-runner.ts:90:5)",
     ]);
-    expect(helperLine(error, "boom")).toBe(4);
-    expect(helperLine(error, "other")).toBeUndefined();
+    expect(helperAt(error, ["boom"])?.line).toBe(4);
+    expect(helperAt(error, ["other"])?.line).toBeUndefined();
   });
 
   test("a SyntaxError thrown while a helper runs (JSON.parse) keeps its helper line", () => {
     const error = withStack(new SyntaxError("bad"), ["    at eval (relay-helper-boom:5:3)"]);
-    expect(helperLine(error, "boom")).toBe(4);
+    expect(helperAt(error, ["boom"])?.line).toBe(4);
   });
 
   test("a SyntaxError with no helper frame gets no line", () => {
     const error = withStack(new SyntaxError("bad"), ["    at runScript (script-runner.ts:90:5)"]);
-    expect(helperLine(error, "boom")).toBeUndefined();
+    expect(helperAt(error, ["boom"])?.line).toBeUndefined();
   });
 });
 
