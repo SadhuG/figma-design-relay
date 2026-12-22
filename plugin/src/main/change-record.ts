@@ -427,8 +427,13 @@ export const attachUnreliable = <T extends ResponseLike>(
  * object (R-X-01). A failure gains the whole record as `changes` (each list capped at
  * CHANGE_ID_LIMIT), plus one line of error text with the counts and the first 20 ids, and on it
  * the doubt that they may be moved layers or lack some (that line comes with no ids too). A record marked unreliable says so there too.
+ * A relay that keeps no jobs (`relayKeepsJob` false) has no get_job to name.
  */
-export const attachChanges = <T extends ResponseLike>(response: T, record: ChangeRecord): T => {
+export const attachChanges = <T extends ResponseLike>(
+  response: T,
+  record: ChangeRecord,
+  relayKeepsJob = true
+): T => {
   if (response.error !== undefined) {
     const withRecord: T = { ...response, changes: record };
     const { created, removed } = record.counts;
@@ -446,7 +451,7 @@ export const attachChanges = <T extends ResponseLike>(response: T, record: Chang
     const ids = [...record.created, ...record.removed].slice(0, ERROR_ID_LIMIT).join(", ");
     return {
       ...withRecord,
-      error: `${response.error}\nChanges: created ${created}, removed ${removed} (ids: ${ids}) (full list: get_job)${record.mayIncludeMoved ? `. ${MOVED_NOTE}` : ""}${missing}${doubt}`,
+      error: `${response.error}\nChanges: created ${created}, removed ${removed} (ids: ${ids})${relayKeepsJob ? " (full list: get_job)" : ""}${record.mayIncludeMoved ? `. ${MOVED_NOTE}` : ""}${missing}${doubt}`,
     };
   }
   const { data } = response;

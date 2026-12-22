@@ -316,7 +316,14 @@ export function dropVerdict(key, events, finishedAt) {
       const listed = Array.isArray(event.keys) && event.keys.includes(key);
       // Listed, it is a drop by its new connection time: the relay's word on when it was back.
       const provenAt = listed ? event.connectedAt : event.at;
-      if (isDrop && finishedAt !== undefined && provenAt < finishedAt) sawDrop = true;
+      if (isDrop && finishedAt !== undefined && provenAt < finishedAt) {
+        sawDrop = true;
+        // Away again: any reconnect seen before is over, and progress must follow the next one.
+        if (!listed) {
+          backAt = undefined;
+          reconnectedAt = undefined;
+        }
+      }
       if (listed) {
         if (sawDrop && event.connectedAt === undefined) backAt ??= event.at;
         else if (sawDrop) {

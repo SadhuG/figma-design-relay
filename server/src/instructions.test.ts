@@ -7,7 +7,9 @@ const OLD_LENGTH = 3169;
 
 describe("agent rules on connect", () => {
   test("a lost job's script must have ended before it is inspected and re-run", () => {
-    expect(RELAY_INSTRUCTIONS).toContain("before a re-run, make sure it ended, then inspect");
+    expect(RELAY_INSTRUCTIONS).toContain(
+      "before a re-run, make sure it ended and the open file is no copy, then inspect"
+    );
   });
 
   test("a timed-out call is looked up before it is re-sent", () => {

@@ -22,14 +22,14 @@ export const QUEUE_GIVE_UP_MARGIN_MS = 10_000;
 export interface Blocker {
   requestId: string;
   type: string;
-  /** A job the relay tracks, so get_job knows it; an untracked call has no job to name. */
-  tracked?: boolean;
+  /** A job the relay keeps, so get_job knows it; any other call has no job to name. */
+  relayJob?: boolean;
 }
 
 /** What an untracked call that gave up in the queue rejects with. */
 export const notRunMessage = (blocker: Blocker, waitedMs: number): string => {
   const waited = `for ${Math.round(waitedMs / 1000)} s and never started. Nothing was changed.`;
-  return blocker.tracked
+  return blocker.relayJob
     ? `Not run: it waited behind job ${blocker.requestId} (${blocker.type}) ${waited} Retry once that job finishes (get_job).`
     : `Not run: it waited behind another editing call (${blocker.type}) ${waited} Retry once that call finishes.`;
 };
@@ -115,10 +115,13 @@ export interface RunOptions {
    * with nothing ahead of it.
    */
   deadlineAt?: number;
-  /** The call is a tracked job: tasks behind it name it as one. */
+  /** The plugin runs the call as a job: a read then keeps its start deadline too. */
   tracked?: boolean;
-  /** The relay takes the call back if its socket drops, so it keeps its place in line. */
-  outlivesSocket?: boolean;
+  /**
+   * The relay keeps the call as a job too (0.14 and later). It takes the call back if its socket
+   * drops, so the call keeps its place in line, and tasks behind it can point to get_job.
+   */
+  relayJob?: boolean;
 }
 
 interface Running extends Blocker {
@@ -138,7 +141,7 @@ interface Waiting {
   giveUp?: unknown;
   /** When that timer is due: a call still waiting then never starts, even if the timer is late. */
   giveUpAt?: number;
-  outlivesSocket: boolean;
+  relayJob: boolean;
 }
 
 /**
@@ -185,7 +188,7 @@ export class EditQueue {
     }
     return new Promise<T>((resolve, reject) => {
       const start = (): void => {
-        const running: Running = { requestId, type, tracked: options.tracked === true };
+        const running: Running = { requestId, type, relayJob: options.relayJob === true };
         this.current = running;
         // `then(task)` turns a synchronous throw into a rejection, so the queue always moves on.
         // The chain ends in a settled promise, so a task that rejects after being released is
@@ -225,7 +228,7 @@ export class EditQueue {
         start,
         reject,
         joinedAt,
-        outlivesSocket: options.outlivesSocket === true,
+        relayJob: options.relayJob === true,
       };
       if (giveUpAt !== undefined) {
         waiting.giveUpAt = giveUpAt;
@@ -250,7 +253,7 @@ export class EditQueue {
    */
   dropOrphans(): void {
     for (let i = this.waiting.length - 1; i >= 0; i--) {
-      if (!this.waiting[i].outlivesSocket) this.drop(i, new NotStartedError(ORPHANED_MESSAGE));
+      if (!this.waiting[i].relayJob) this.drop(i, new NotStartedError(ORPHANED_MESSAGE));
     }
   }
 
@@ -274,7 +277,7 @@ export class EditQueue {
   private blocker(): Blocker | undefined {
     const { current } = this;
     return (
-      current && { requestId: current.requestId, type: current.type, tracked: current.tracked }
+      current && { requestId: current.requestId, type: current.type, relayJob: current.relayJob }
     );
   }
 

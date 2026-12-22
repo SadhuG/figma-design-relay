@@ -631,14 +631,14 @@ const pluginJobs = new PluginJobs();
 /** Jobs the queue moved on from while they still ran (a hung, cancelled script). */
 const releasedJobs = new ReleasedJobs();
 
-/** Editing calls to this file run one at a time; a tracked one tells the relay its place in line. */
+/** This plugin window's editing calls run one at a time; a tracked one tells the relay its place in line. */
 const editQueue = new EditQueue(
   (requestId, queuePosition, behind) => {
     if (!pluginJobs.setQueuePosition(requestId, queuePosition)) return;
     // A waiting job names the job it waits behind, so the relay's answer can say so. An
     // untracked call has no job to look up: the relay then says "behind other editing calls".
     const waitingBehind =
-      queuePosition > 0 && behind?.tracked
+      queuePosition > 0 && behind?.relayJob
         ? { waitingBehind: { jobId: behind.requestId, tool: behind.type } }
         : {};
     figma.ui.postMessage({
@@ -692,6 +692,12 @@ const preparedTooLate = (request: ServerRequest): PluginResponse => ({
  */
 /** A refusal to start (font preload, deadline, cancel before start): it changed nothing. */
 const notStarted = (response: PluginResponse): boolean => response.code === NOT_STARTED_CODE;
+
+/**
+ * Whether the relay keeps this job (0.14 and later, which send startBy). An older one has no
+ * get_job, so no answer may point to it.
+ */
+const relayKeepsJob = (request: ServerRequest): boolean => request.startBy !== undefined;
 
 const withChangeRecord = async (
   request: ServerRequest,
@@ -777,7 +783,7 @@ const withChangeRecord = async (
   }
   // Released while the last snapshot was taken: it may hold the next job's layers.
   if (releasedJobs.isReleased(request.requestId)) return attachUnreliable(response);
-  return attachChanges(response, record);
+  return attachChanges(response, record, relayKeepsJob(request));
 };
 
 const handleRequest = async (
@@ -3147,8 +3153,7 @@ figma.ui.onmessage = async (message) => {
         : deadlineAt;
     // Checked again after the queue, once the call is prepared (snapshot, fonts).
     startDeadlines.set(request.requestId, startDeadline(callDeadline));
-    // Only a relay with jobs takes a call back on the panel's next socket.
-    const outlivesSocket = token !== undefined && request.startBy !== undefined;
+    const relayJob = token !== undefined && relayKeepsJob(request);
     let response: PluginResponse;
     try {
       response = await editQueue.run(
@@ -3164,9 +3169,7 @@ figma.ui.onmessage = async (message) => {
               if (!releasedJobs.isReleased(request.requestId)) figma.commitUndo();
             })
           ),
-        token
-          ? { tracked: true, deadlineAt: callDeadline, outlivesSocket }
-          : { deadlineAt: callDeadline }
+        token ? { tracked: true, deadlineAt: callDeadline, relayJob } : { deadlineAt: callDeadline }
       );
     } catch (err) {
       // A task removed from the queue, or an error handleRequest did not answer itself.

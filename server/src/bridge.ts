@@ -394,16 +394,18 @@ export const LOCAL_TOOLS: ReadonlySet<string> = new Set(["list_files", "get_job"
 
 /**
  * Said of every script whose end the relay has not heard of: an inspection while it may still
- * run proves nothing, because it can go on editing afterwards.
+ * run proves nothing, because it can go on editing afterwards. A copy of the file can take its key
+ * meanwhile, and there the work would only look missing.
  */
 const MAY_STILL_RUN =
-  "Figma may still be running it: make sure it has ended (closing or relaunching the plugin in its window ends it, and any other job there), then inspect the file before re-running.";
+  "Figma may still be running it: make sure it has ended (closing or relaunching the plugin in its window ends it, and any other job there) and that the file open now is the one it ran in, not a copy of it (ask the user if unsure), then inspect the file before re-running.";
 
 /** Said of a quick edit whose connection dropped before its answer. */
 const EDIT_MAY_FINISH = `The edit may already be under way in Figma and may still finish. Before retrying, ${CHECK_QUICK_EDIT}`;
 
 /** What replaces MAY_STILL_RUN once the plugin has answered after all. */
-const HAS_ENDED = "The script has since ended: inspect the file before re-running.";
+const HAS_ENDED =
+  "The script has since ended: make sure the file open now is the one it ran in, not a copy of it (ask the user if unsure), then inspect the file before re-running.";
 
 /** A lost job's reason once its run has answered after all, too late for its result to be kept. */
 const LOST_ENDED_REASON =
@@ -454,7 +456,7 @@ const LOST_REASON = `unknown to this relay — it may have restarted, or another
  * run's to take back until its recovery window closes.
  */
 export const RELAUNCHED_REASON =
-  "Another run of the plugin took this file's key: the plugin restarted (then this job is no longer running), or the file was opened in another window (then its script may still be running there, and the job may still finish if that window reconnects within 5 minutes). Call get_job. Before re-running, make sure the old run has ended (close the other window or relaunch the plugin in it), then inspect the file.";
+  "Another run of the plugin took this file's key: the plugin restarted (then this job is no longer running), or the file was opened in another window (then its script may still be running there, and the job may still finish if that window reconnects within 5 minutes). Call get_job. Before re-running, make sure the old run has ended (close the other window or relaunch the plugin in it) and that the file open now is the one it ran in, not a copy of it (ask the user if unsure), then inspect the file.";
 
 /** Read once at startup: the env var can only lower the 170 s default. */
 const WAIT_LIMIT_MS = resolveWaitLimit(process.env);
@@ -473,7 +475,7 @@ export const CANCEL_TIMEOUT_MS = 10_000;
 
 /** The error a cancelled job's late answer carries, and the reason its record keeps. */
 export const CANCELLED_MESSAGE =
-  "Cancelled by request. Changes made before the cancel remain. One undo removes them only if nothing else has edited the file since and the script never called figma.commitUndo(); otherwise inspect the file before undoing.";
+  "Cancelled by request. Changes made before the cancel remain. One undo removes them only if nothing else (another window of the file included) edited the file while it ran or since and the script never called figma.commitUndo(); otherwise inspect the file before undoing.";
 
 /**
  * A cancelled job the plugin had released from its queue while it ran: its edits can't be told
@@ -498,7 +500,7 @@ const CANCEL_UNWRITTEN_MESSAGE = `The connection to Figma has not finished sendi
 
 /** cancel_job's answer once the plugin confirmed: the job stops later, not now. */
 const CANCEL_SENT_MESSAGE =
-  "Cancel sent. The script stops at its next call into figma; property writes on layers it already holds continue until then. Changes made before then remain. One undo removes them only if nothing else has edited the file since, the script never called figma.commitUndo() and get_job does not report its changes as unreliable; otherwise inspect the file before undoing. The job reads running until it stops: call get_job for the final state.";
+  "Cancel sent. The script stops at its next call into figma; property writes on layers it already holds continue until then. Changes made before then remain. One undo removes them only if nothing else (another window of the file included) edited the file while it ran or since, the script never called figma.commitUndo() and get_job does not report its changes as unreliable; otherwise inspect the file before undoing. The job reads running until it stops: call get_job for the final state.";
 
 /** get_job's line for a job whose cancel the plugin confirmed. */
 const CANCEL_REQUESTED_LINE =
@@ -550,7 +552,7 @@ const noJobToolsMessage = (jobId: string): string =>
  */
 export const withoutJobTools = (error: string): string =>
   /\b(?:get|cancel)_job\b/.test(error)
-    ? `${error}\n\nThis AI tool's relay session is older than the one it goes through, so it has no get_job: restart this AI tool so both run the same relay version, then call it. Or make sure the work in Figma has ended, and inspect the file.`
+    ? `${error}\n\nThis AI tool's relay session is older than the one it goes through, so it has no get_job: restart this AI tool so both run the same relay version, then call it. Or make sure the work in Figma has ended and the file open now is the one it ran in, not a copy, then inspect the file.`
     : error;
 
 function stillInFigma(jobId: string, job: JobRecord | undefined): string {
@@ -595,7 +597,7 @@ function lostNext(job: JobRecord): string {
 function expiredNext(job: JobRecord): string {
   if (editsNothing(job)) return "A search changes nothing, so it can be run again.";
   if (job.endedAt !== undefined) {
-    return "It had ended: inspect the file for its outcome before re-running.";
+    return "It had ended: make sure the file open now is the one it ran in, not a copy of it (ask the user if unsure), then inspect the file for its outcome before re-running.";
   }
   return `The relay never heard how it ended. ${MAY_STILL_RUN}`;
 }
@@ -2002,7 +2004,9 @@ export class Bridge {
     // Its caller now has the result.
     if (response) this.jobs.markDelivered(jobId);
     // Whose node ids a stored outcome holds, when not simply the open file's.
-    const notice = (response && this.jobRunNotice(record, askedKey)) ?? keyNotice;
+    const notice =
+      (response || record.resultDropped ? this.jobRunNotice(record, askedKey) : undefined) ??
+      keyNotice;
     const running =
       record.state === "running" || record.state === "stalled" || record.state === "queued"
         ? {
@@ -2061,11 +2065,15 @@ export class Bridge {
     // The jobId is enough, but a file named beside it must be the job's: one of the two is
     // wrong otherwise, and guessing could stop another file's work.
     const asked = fileKey?.trim();
-    if (asked && !jobKeys(record).includes(asked) && asked !== record.fileName) {
+    if (asked && !this.namesJobsRun(record, asked)) {
+      const key = routeKey(record);
+      const pass = this.namesJobsRun(record, key)
+        ? `fileKey ${JSON.stringify(key)}, or none`
+        : "no fileKey";
       return {
         type,
         requestId,
-        error: `Job ${jobId} runs in ${JSON.stringify(record.fileName)} (fileKey ${JSON.stringify(routeKey(record))}), not in the file given (${JSON.stringify(asked)}), so no cancel was sent. Check the jobId with get_job; to cancel this job, pass its fileKey or none.`,
+        error: `Job ${jobId} was sent to ${JSON.stringify(record.fileName)} (now fileKey ${JSON.stringify(key)}). ${JSON.stringify(asked)} names another file, another run of the plugin or several open files, so no cancel was sent. Check the jobId with get_job; to cancel this job, pass ${pass}.`,
       };
     }
     if (FINISHED_STATES.has(record.state)) {
@@ -2195,6 +2203,22 @@ export class Bridge {
         ? `${sent === "sent" ? "A cancel has been sent to it" : "A cancel may have reached it (the connection did not say whether it went out)"}, which a script obeys only if it pauses (about 20 ms) between batches and then calls figma.`
         : `No cancel could be sent: the relay cannot reach the plugin run that has it${recoverable ? " (if get_job shows the job running again within 5 minutes, call cancel_job then)" : ""}.`;
     return `The relay stopped following job ${jobId} (${state}) without hearing that its script ended. ${cancel} ${MAY_STILL_RUN}`;
+  }
+
+  /**
+   * Whether `asked` (a file key or name) means the job's own run and nothing else. A key the job
+   * had can belong to a copy or a relaunch by now, and open files can share a name.
+   */
+  private namesJobsRun(job: JobRecord, asked: string): boolean {
+    const isItsRun = (entry: ConnectionEntry): boolean =>
+      job.session === undefined ? entry.fileKey === routeKey(job) : entry.session === job.session;
+    const holder = this.connections.get(asked);
+    if (holder) return isItsRun(holder);
+    if (jobKeys(job).includes(asked)) return true;
+    if (asked !== job.fileName.trim()) return false;
+    return [...this.connections.values()]
+      .filter((entry) => entry.fileName.trim() === asked)
+      .every(isItsRun);
   }
 
   /** Ask the run of a job the relay no longer follows to stop; whether the cancel left. */
@@ -2958,7 +2982,7 @@ const CANCELLED_CODE = "cancelled";
 
 /** A lost job's answer came after its cap; when it started is unknown, so no running time. */
 const LATE_ANSWER_CAP_REASON =
-  "Its answer arrived after the 60-minute limit, counted from when the call was sent (the plugin was disconnected meanwhile), so the job ended failed, not done. The script may have run to the end: inspect the file before re-running.";
+  "Its answer arrived after the 60-minute limit, counted from when the call was sent (the plugin was disconnected meanwhile), so the job ended failed, not done. The script may have run to the end: make sure the file open now is the one it ran in, not a copy of it (ask the user if unsure), then inspect the file before re-running.";
 
 function absoluteCapReason(sentAt: number, ranFrom: number | undefined, now: number): string {
   const minutes = (ms: number): number => Math.round(ms / 60_000);

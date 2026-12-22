@@ -1,5 +1,5 @@
 /** Rules every agent receives when it connects (MCP `instructions`). Keep under 2,500 characters. */
-export const RELAY_INSTRUCTIONS = `Figma Design Relay rules. Follow them to avoid common failures.
+export const RELAY_INSTRUCTIONS = `Figma Design Relay rules.
 
 START
 - Call list_files first. It lists the files whose relay plugin is connected, with their editor type (design, FigJam, Slides). File keys last across restarts, except those list_files marks session-only; call it again if a key stops working. A copy of a file that keeps the name stored with its id can take that file's key, and no check can tell them apart: when editing the wrong file would matter, ask the user which file is open and that no copy of it is.
@@ -18,9 +18,9 @@ SCRIPTS
 - Figma runs scripts slower when its window is minimised or hidden (timers throttle). For long ones, ask the user to keep Figma restored.
 
 JOBS
-- After about 170 s a call answers running with a jobId: the script is still running. Call get_job; do not re-run. queued means the same (editing calls to one file run one at a time): call get_job. A quick editing call stuck behind a job answers "Not run ... Nothing was changed" after about 170 s: retry once the job finishes.
+- After about 170 s a call answers running with a jobId: the script is still running. Call get_job; do not re-run. queued means the same (each plugin window runs its edits one at a time): call get_job. A quick editing call stuck behind a job answers "Not run ... Nothing was changed" after about 170 s: retry once the job finishes.
 - Set a requestKey on scripts that create layers, a fresh one per distinct script. If your client timed out first, call get_job with its requestKey and fileKey before re-sending.
-- To cancel (cancel_job), a script must pause about 20 ms between batches and then call figma; without pauses it runs to the end: wait with get_job. stalled means not reporting. lost: read its reason; before a re-run, make sure it ended, then inspect.
+- To cancel (cancel_job), a script must pause about 20 ms between batches and then call figma; without pauses it runs to the end: wait with get_job. stalled means not reporting. lost: read its reason; before a re-run, make sure it ended and the open file is no copy, then inspect.
 
 MORE
 - Workflow guide and gotchas: docs/guides/agent-guide.md in the figma-design-relay repository.`;

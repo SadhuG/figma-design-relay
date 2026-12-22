@@ -76,9 +76,10 @@ Every tip carries a mark:
   `set_node_properties`, the placement helpers in [`layout.md`](layout.md)). Reach for
   `run_script` only for what they cannot do. _fixed in v0.12.0_ (the instructions say so)
 - **Each editing call is one undo step.** A designer can undo a whole call with one Ctrl+Z, so
-  prefer one batched call over many small ones. _fixed in v0.12.0_ This holds while one agent
-  edits at a time. Two agents editing the same file at once can split each other's undo steps
-  until call queueing ships. _still needed_
+  prefer one batched call over many small ones. _fixed in v0.12.0_ Calls sent to one
+  `fileKey` queue up, so each keeps its own undo step (a released script is the exception, see
+  Queueing below). Two windows of the same file have separate queues: edits sent to both at once
+  can share or split undo steps, so inspect the file before undoing. _fixed in v0.14.0_
 - **Scripts are not atomic.** If one throws or times out halfway, its earlier edits stay. Return
   the ids of everything you create, and clean up by id. See [`run-script.md`](run-script.md).
   _fixed in v0.12.0_ (documented; no rollback exists in Figma)
@@ -282,7 +283,8 @@ A call that can outlive one MCP call (`run_script`, `import_html_layers`, `gener
 - **Ceilings.** A job that never reports progress fails at 15 minutes and the relay tries to
   cancel it. Progress extends that, up to 60 minutes. A job ended this way may still be editing the
   file: make sure it has ended (closing or relaunching the plugin in its window ends it, and any
-  other job there), then inspect the file before running it again. `stalled` means no progress for 2 minutes.
+  other job there) and that the open file is the one it ran in, not a copy, then inspect the file
+  before running it again. `stalled` means no progress for 2 minutes.
   The 60 minutes count from when the call was sent, queue time included: a job still queued
   then is refused by the plugin ("Not run ... Nothing was changed"); if that answer never came,
   the job fails saying its outcome is unknown. It may be running: end it the same way, then
@@ -320,10 +322,12 @@ A call that can outlive one MCP call (`run_script`, `import_html_layers`, `gener
   sandbox, so the script does not stop. A script without pauses runs to the end: wait with
   `get_job`. A script that declares its own `figma` runs but cannot be cancelled. The guard is
   cooperative, not a security boundary. Changes made before a cancel stay. One undo removes
-  them only if nothing else has edited the file since, the script never called
+  them only if nothing else (another window of the file included) edited the file while it ran or
+  since, the script never called
   `figma.commitUndo()`, and `get_job` does not report the job's changes as unreliable (the queue
   released it, or an earlier job, while it ran). Otherwise inspect the file before undoing. Record: [`2026-11-14-release-3-live-check.md`](../reference/2026-11-14-release-3-live-check.md).
-- **Queueing.** Editing calls to one file run one at a time. A call can answer `queued` with a
+- **Queueing.** One plugin window runs its editing calls one at a time. The same file open in two
+  windows has two fileKeys and two queues, so edits sent to both can interleave. A call can answer `queued` with a
   `queuePosition` (1 is next) and the job it waits behind. A quick editing call stuck behind a
   job is refused about 170 s after the relay sent it with "Not run ... Nothing was changed";
   retry once that job finishes. A call that reaches Figma only after the relay stopped waiting
@@ -343,7 +347,8 @@ A call that can outlive one MCP call (`run_script`, `import_html_layers`, `gener
   it is final) or the file was opened in another window (its run may still finish it within 5
   minutes). The 5 minutes limit only what the relay takes back: the script itself can run on
   after them. Before re-running a lost job, make sure it has ended (close or relaunch the plugin in
-  its window), then inspect the file (`get_node`, `get_screenshot`). A
+  its window) and that the open file is the one it ran in, not a copy of it (ask the user if
+  unsure), then inspect the file (`get_node`, `get_screenshot`). A
   "Plugin disconnected" error ends with the job id: call `get_job`. For a quick edit
   (`create_frame`, say) there is no job: one still waiting in line is dropped, but one already under
   way may still finish. Before retrying, make sure it has ended: closing or relaunching the

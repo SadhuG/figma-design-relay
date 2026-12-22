@@ -540,6 +540,52 @@ test("a script from an older relay (no startBy) gets the panel-based legacy dead
   }
 });
 
+// A 0.13 relay keeps no jobs, so an edit stuck behind its script must not be sent to get_job.
+test("an edit refused behind an older relay's script names the call, not a job", async () => {
+  const g = globalThis as { __openGate?: () => void };
+  const { currentPage } = api;
+  api.currentPage = { id: "1:0", selection: [], async loadAsync() {}, children: [] };
+  const refusalBehind = async (id: string, extra: Record<string, unknown>) => {
+    const script = api.ui.onmessage({
+      type: "server-request",
+      payload: {
+        type: "run_script",
+        requestId: `${id}-script`,
+        params: { code: "await new Promise((r) => { globalThis.__openGate = r; }); return 1;" },
+        ...extra,
+      },
+    });
+    while (!g.__openGate) await new Promise((r) => setTimeout(r, 1));
+    await api.ui.onmessage({
+      type: "server-request",
+      payload: {
+        type: "set_node_visibility",
+        requestId: `${id}-edit`,
+        nodeIds: ["4:7"],
+        params: { visible: false },
+        // Gives up 10 s before its deadline: 20 ms from now.
+        deadlineAt: Date.now() + 10_020,
+      },
+    });
+    g.__openGate();
+    delete g.__openGate;
+    await script;
+    return messages.find((m) => m.requestId === `${id}-edit`).error as string;
+  };
+  try {
+    messages.length = 0;
+    const older = await refusalBehind("older", {});
+    expect(older).toContain("behind another editing call (run_script)");
+    expect(older).not.toContain("get_job");
+    const current = await refusalBehind("current", { startBy: Date.now() + 3_600_000 });
+    expect(current).toContain("behind job current-script (run_script)");
+    expect(current).toContain("get_job");
+  } finally {
+    delete g.__openGate;
+    api.currentPage = currentPage;
+  }
+});
+
 /**
  * Runs `body` with Date.now moved forward by whatever `advance` adds: preparation steps (a
  * snapshot, a font load) call it to take that long.

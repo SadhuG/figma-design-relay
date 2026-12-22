@@ -34,7 +34,8 @@ script jobs.
   between batches); a queued job is removed before it starts.
 - Scripts receive `relay.progress(done, total, note)`; progress keeps a healthy job alive past
   the wait limit and shows on the plugin panel and the status page.
-- Editing calls to one file run one at a time; a later one answers `queued` with its position.
+- Editing calls in one plugin window run one at a time; a later one answers `queued` with its
+  position. Two windows of the same file have separate queues.
 - Editing jobs report `changes`: the layers they created and removed.
 - `server/.smoke/jobs-live.mjs`: a live suite for every job path, as leader or follower.
 

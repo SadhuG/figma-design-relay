@@ -164,7 +164,10 @@ describe("EditQueue", () => {
       const reports: Array<[string, number]> = [];
       const queue = new EditQueue((id, n) => reports.push([id, n]), fake.timers);
       const g = gate();
-      const job = queue.run("req-job", "run_script", () => g.promise, { tracked: true });
+      const job = queue.run("req-job", "run_script", () => g.promise, {
+        tracked: true,
+        relayJob: true,
+      });
       let ran = false;
       const edit = queue.run(
         "req-edit",
@@ -217,7 +220,10 @@ describe("EditQueue", () => {
       const timers = { ...fake.timers, now: () => clock };
       const queue = new EditQueue(() => {}, timers);
       const g = gate();
-      const job = queue.run("req-job", "run_script", () => g.promise, { tracked: true });
+      const job = queue.run("req-job", "run_script", () => g.promise, {
+        tracked: true,
+        relayJob: true,
+      });
       let ran = false;
       const late = queue
         .run("req-late", "create_frame", async () => void (ran = true), { waitBudgetMs: 180_000 })
@@ -291,7 +297,10 @@ describe("EditQueue", () => {
       expect(ran).toBe(false);
       // On time, a tracked read runs at once, even behind a running edit.
       const g = gate();
-      const job = queue.run("req-job", "run_script", () => g.promise, { tracked: true });
+      const job = queue.run("req-job", "run_script", () => g.promise, {
+        tracked: true,
+        relayJob: true,
+      });
       expect(
         await queue.run("req-search-2", "search_design_system", async () => "found", {
           tracked: true,
@@ -306,7 +315,10 @@ describe("EditQueue", () => {
       const fake = fakeTimers();
       const queue = new EditQueue(() => {}, fake.timers);
       const g = gate();
-      const job = queue.run("req-job", "run_script", () => g.promise, { tracked: true });
+      const job = queue.run("req-job", "run_script", () => g.promise, {
+        tracked: true,
+        relayJob: true,
+      });
       // Sent at 0 with 180 s to wait, but it reached the queue only at 100 s (Figma was busy).
       fake.advance(100_000);
       let ran = false;
@@ -328,7 +340,10 @@ describe("EditQueue", () => {
       let clock = 0;
       const queue = new EditQueue(() => {}, { ...fake.timers, now: () => clock });
       const g = gate();
-      const ahead = queue.run("req-ahead", "run_script", () => g.promise, { tracked: true });
+      const ahead = queue.run("req-ahead", "run_script", () => g.promise, {
+        tracked: true,
+        relayJob: true,
+      });
       let ran = false;
       const late = queue
         .run("req-late", "run_script", async () => void (ran = true), {

@@ -590,6 +590,24 @@ describe("dropVerdict", () => {
     expect(unseen(760).ok).toBe(false);
     // A reconnect after the finish (1600) says nothing about the job.
     expect(unseen(950).ok).toBe(true);
+    // A second outage seen as an absent file, back with no connection time: progress between the
+    // two outages proves nothing.
+    const absent = (progressAt: number) =>
+      dropVerdict(
+        "k1",
+        [
+          state(50, "running", 40),
+          poll(100, ["k1"], 1),
+          poll(750, ["k1"], 700),
+          state(800, "running", 760),
+          poll(900, []),
+          poll(1000, ["k1"]),
+          state(2000, "done", progressAt),
+        ],
+        1500
+      );
+    expect(absent(760).ok).toBe(false);
+    expect(absent(1100).ok).toBe(true);
   });
 
   test("a job still going at the cutoff is a timeout, not an end", () => {

@@ -3813,7 +3813,7 @@ describe("get_job", () => {
 
   describe("against a connected plugin", () => {
     const CANCELLED =
-      "Cancelled by request. Changes made before the cancel remain. One undo removes them only if nothing else has edited the file since and the script never called figma.commitUndo(); otherwise inspect the file before undoing.";
+      "Cancelled by request. Changes made before the cancel remain. One undo removes them only if nothing else (another window of the file included) edited the file while it ran or since and the script never called figma.commitUndo(); otherwise inspect the file before undoing.";
 
     const until = async (done: () => boolean) => {
       while (!done()) await new Promise((resolve) => setTimeout(resolve, 5));
@@ -5991,6 +5991,50 @@ describe("lost and re-attached jobs", () => {
     );
     await cancel;
     expect(copyFrames.some((f) => f.type === "cancel_job")).toBe(false);
+  });
+
+  // The key the job was sent to is the copy's by now, and both files share a name.
+  test("a cancel naming the copy's key, or a name both files share, is not sent", async () => {
+    const { id, bridge, moved, frames, copyFrames } = await rekeyedRun();
+    moved.send(hello(id));
+    await until(() => bridge.jobs.get(id)!.state === "running");
+    const { fileName } = bridge.jobs.get(id)!;
+    for (const asked of ["target", fileName]) {
+      const wrong = await bridge.handleLocal("cancel_job", { jobId: id }, asked);
+      expect(wrong.error).toContain("no cancel was sent");
+      expect(wrong.error).toContain('pass fileKey "target-w1", or none');
+    }
+    await settled();
+    expect([...frames, ...copyFrames].some((f) => f.type === "cancel_job")).toBe(false);
+    const right = bridge.handleLocal("cancel_job", { jobId: id }, "target-w1");
+    await until(() => frames.some((f) => f.type === "cancel_job"));
+    const { requestId } = frames.find((f) => f.type === "cancel_job")!;
+    moved.send(
+      JSON.stringify({ type: "cancel_job", requestId, data: { jobId: id, outcome: "cancelled" } })
+    );
+    expect((await right).data).toMatchObject({ jobId: id, cancelRequested: true });
+  });
+
+  // A copy lacks the job's edits, so finding them missing there must not lead to a retry.
+  test("every word on a job of unknown outcome has the open file checked for a copy", async () => {
+    const { id, bridge } = await rekeyedRun({ code: "1", requestKey: "k" });
+    const got = (await bridge.handleLocal("get_job", { jobId: id })).data as {
+      reason: string;
+      message: string;
+    };
+    expect(got.reason).toContain("not a copy of it");
+    expect(got.message).toContain("not a copy of it");
+    const retry = await bridge.sendWithParams(
+      "run_script",
+      undefined,
+      { code: "1", requestKey: "k" },
+      "target"
+    );
+    expect(retry.error).toContain("not a copy of it");
+    const unknown = (await bridge.handleLocal("get_job", { jobId: "gone" })).data as {
+      reason: string;
+    };
+    expect(unknown.reason).toContain("not a copy of it");
   });
 
   test("a re-keyed run's job that reaches its ceiling is asked to stop where the run is", async () => {

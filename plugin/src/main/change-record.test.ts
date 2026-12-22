@@ -607,6 +607,10 @@ describe("attachChanges", () => {
     expect(out.error).toBe(
       "boom\nChanges: created 2, removed 1 (ids: b, c, a) (full list: get_job)"
     );
+    // A relay from before jobs has no get_job to name.
+    expect(attachChanges({ type: "t", requestId: "r", error: "boom" }, record, false).error).toBe(
+      "boom\nChanges: created 2, removed 1 (ids: b, c, a)"
+    );
   });
 
   test("a failure carries the full record as a structured changes field", () => {
