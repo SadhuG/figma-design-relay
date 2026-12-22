@@ -187,3 +187,21 @@ test.each([
   expect(refused).toContain("Nothing was sent to Figma");
   expect(refused).not.toContain("may still be running");
 });
+
+// Each runtime words a refused connection its own way; CI's Bun and Windows' Bun differ.
+const refusedBy = (code: string, message = "Unable to connect") =>
+  Object.assign(new Error(message), { code });
+test.each([
+  ["Node", Object.assign(new TypeError("fetch failed"), { cause: refusedBy("ECONNREFUSED") })],
+  ["Bun on Windows", refusedBy("ConnectionRefused")],
+  ["Bun on Linux", refusedBy("ECONNREFUSED")],
+])("a refused connection as %s reports it says nothing was sent", async (_runtime, error) => {
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (() => Promise.reject(error)) as unknown as typeof fetch;
+  try {
+    const message = await errorOf(new Follower("http://127.0.0.1:9").send("run_script", [], "k"));
+    expect(message).toContain("Nothing was sent to Figma");
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});

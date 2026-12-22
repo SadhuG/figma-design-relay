@@ -37,8 +37,8 @@ const JOB_ONLY_PARAMS = ["requestKey"] as const;
  */
 function noAnswerMessage(requestType: string, err: unknown): string {
   const { code, cause } = (err ?? {}) as { code?: unknown; cause?: { code?: unknown } };
-  // Node says ECONNREFUSED on the cause, Bun ConnectionRefused on the error itself.
-  if (cause?.code === "ECONNREFUSED" || code === "ConnectionRefused") {
+  // Node says ECONNREFUSED on the cause; Bun, on the error itself, that or ConnectionRefused.
+  if ([cause?.code, code].some((c) => c === "ECONNREFUSED" || c === "ConnectionRefused")) {
     return "The relay leader session is not answering (the AI tool that ran it probably just closed). Nothing was sent to Figma. Another session takes over within seconds: send the call again.";
   }
   const why = err instanceof Error ? err.message : String(err);
