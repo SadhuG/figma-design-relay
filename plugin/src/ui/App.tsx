@@ -13,7 +13,11 @@ import {
 } from "./icons";
 import {
   ActivityLog,
+  AnswerRouter,
+  panelTag,
   CONNECT_TIMEOUT_MS,
+  isRelayLive,
+  LIVE_FALLBACK_MS,
   NoticeBoard,
   JobProgressLog,
   ReadProgressLog,
@@ -26,6 +30,8 @@ import {
   relayFileStateFrame,
   fileStateChanged,
   relayProgressFrame,
+  AnnouncedJobs,
+  stampPanelReceipt,
   UndeliveredResponses,
   type RunningJob,
   relaySocketUrl,
@@ -78,6 +84,8 @@ type ServerRequest = {
   params?: Record<string, unknown>;
   /** The calling MCP client's name, when the relay knows it. Display-only. */
   agent?: string;
+  /** Set by a relay with jobs on a tracked request: its answer may be kept and replayed. */
+  startBy?: number;
 };
 
 type PluginResponse = {
@@ -109,6 +117,9 @@ type PluginStatus = {
 
 /** The relay found another live copy of this file under our key and closed this socket. */
 type RelayRekey = { type: "relay-rekey" };
+
+/** The relay has settled a tracked job from its answer; sent to panels that dial `settledAcks=1`. */
+type RelaySettled = { type: "relay-settled"; jobId?: unknown };
 
 /** The leader's follower count, pushed to plugins that dial with `relayStatus=1`. */
 type RelayStatus = { type: "relay-status"; followers: number };
@@ -213,8 +224,11 @@ export default function App() {
   const hasNotesRef = useRef<boolean | undefined>(undefined);
   /** The hasNotes last sent on the current socket; reset when a socket opens. */
   const hasNotesSent = useRef<boolean | undefined>(undefined);
+  const announced = useRef(new AnnouncedJobs<WebSocket>());
   /** Answers that finished while the socket was down; sent after the next hello. */
   const undelivered = useRef(new UndeliveredResponses());
+  /** Ties each request to the socket that brought it, so its answer goes back only there. */
+  const answers = useRef(new AnswerRouter<WebSocket>());
   const reconnectTimer = useRef<number | null>(null);
   /** Gives up on a handshake that neither opens nor fails within CONNECT_TIMEOUT_MS. */
   const connectTimer = useRef<number | null>(null);
@@ -224,6 +238,8 @@ export default function App() {
       connectTimer.current = null;
     }
   };
+  /** Connection attempts this plugin run has made; each carries its number to the relay. */
+  const dialCount = useRef(0);
   /** Retries since the last successful connect; picks the next delay. */
   const retryAttempt = useRef(0);
   /** When the pending retry fires, or null while an attempt is under way. */
@@ -335,19 +351,22 @@ export default function App() {
         runningJobs.current = Array.isArray(msg.payload?.runningJobs)
           ? msg.payload.runningJobs
           : [];
-        undelivered.current.noteRunning(runningJobs.current);
-        jobs.current.noteRunning(runningJobs.current);
+        // A released job stays in the hello (for the relay), never in the chip.
+        jobs.current.noteRunning(runningJobs.current.filter((job) => !job.released));
+        // A job restored within the first moments shows a little later: that needs its own render.
+        bumpActivity();
         const notes = typeof msg.payload?.hasNotes === "boolean" ? msg.payload.hasNotes : undefined;
         hasNotesRef.current = notes;
-        // A change after the socket opened reaches the relay without a reconnect.
-        const open = socketRef.current;
-        if (
-          open &&
-          open.readyState === WebSocket.OPEN &&
-          fileStateChanged(hasNotesSent.current, notes)
-        ) {
-          open.send(relayFileStateFrame(notes as boolean));
-          hasNotesSent.current = notes;
+        const ws = socketRef.current;
+        if (ws?.readyState === WebSocket.OPEN) {
+          // A job forwarded just before a reconnect can start after its hello: tell the relay now.
+          const missing = announced.current.missing(ws, runningJobs.current);
+          if (missing.length > 0) ws.send(relayHelloFrame(missing));
+          // A change after the socket opened reaches the relay without a reconnect.
+          if (fileStateChanged(hasNotesSent.current, notes)) {
+            ws.send(relayFileStateFrame(notes as boolean));
+            hasNotesSent.current = notes;
+          }
         }
         setStatus(msg.payload);
         return;
@@ -360,6 +379,25 @@ export default function App() {
 
       if (msg.type === "ui-theme-override") {
         if (DEV_SLOT) setThemeOverride(parseThemeOverride(msg.payload?.override));
+        return;
+      }
+
+      // The plugin moved on from a job that still runs (a cancelled script that hung): the panel
+      // stops showing it. The relay still hears of it in hellos (the plugin keeps it listed), so
+      // its announcement stays; its answer, if it ever comes, still goes through.
+      if (msg.type === "job-released") {
+        if (typeof msg.requestId === "string") {
+          const at = Date.now();
+          activity.current.finish(msg.requestId, at);
+          notices.current.requestFinished(msg.requestId, at);
+          progress.current.finish(msg.requestId);
+          jobs.current.finish(msg.requestId);
+          bumpActivity();
+          // The status page stops showing it too. A relay too old to know the field ignores it.
+          if (socketRef.current?.readyState === WebSocket.OPEN) {
+            socketRef.current.send(relayProgressFrame(msg.requestId, { released: true }));
+          }
+        }
         return;
       }
 
@@ -399,16 +437,27 @@ export default function App() {
       notices.current.requestFinished(msg.requestId, finishedAt);
       progress.current.finish(msg.requestId);
       jobs.current.finish(msg.requestId);
+      announced.current.answered(msg.requestId);
       bumpActivity();
 
-      const frame = JSON.stringify(msg);
-      if (!socketRef.current || socketRef.current.readyState !== WebSocket.OPEN) {
-        // The relay may still be waiting for this (a tracked job that outlived the socket): keep it.
-        undelivered.current.keep(msg.requestId, frame, Date.now());
-        return;
+      // The panel's own tag is not the relay's business: it only picks the socket.
+      const {
+        panelSeq: _panelSeq,
+        panelTracked,
+        ...answer
+      } = msg as typeof msg & { panelSeq?: unknown; panelTracked?: unknown };
+      const frame = JSON.stringify(answer);
+      // A tracked job's answer is kept before it is sent, until the relay says it settled the
+      // job: a socket that died but still reads open swallows it, and the next one resends it.
+      undelivered.current.keep(msg.requestId, frame, Date.now(), panelTracked === true);
+      // An untracked answer goes only on the socket that brought its request, else it is dropped,
+      // since a restarted older leader can reuse its request id for a new call. A tracked one
+      // goes on the socket open now (the relay may have re-attached its job there), and also
+      // waits in `undelivered` until the relay says it settled it.
+      const route = answers.current.route(msg, socketRef.current ?? undefined);
+      if (route.to === "socket" && route.socket.readyState === WebSocket.OPEN) {
+        route.socket.send(frame);
       }
-      socketRef.current.send(frame);
-      undelivered.current.delivered(msg.requestId);
     };
 
     window.addEventListener("message", handleMessage);
@@ -442,6 +491,9 @@ export default function App() {
    * detach the old socket's onclose first.
    */
   const forgetRequests = () => {
+    // Its quick edits still in the plugin's queue must never run: their callers were told the
+    // plugin disconnected, and may have sent them again.
+    parent.postMessage({ pluginMessage: { type: "relay-socket-gone" } }, "*");
     activity.current.clear();
     notices.current.clear();
     progress.current.clear();
@@ -474,6 +526,7 @@ export default function App() {
         fileName: status.fileName,
         editorType: status.editorType,
         session: status.session,
+        attempt: ++dialCount.current,
         durable: status.durable,
         keyReason: status.keyReason,
         pluginVersion: VERSION,
@@ -491,15 +544,36 @@ export default function App() {
         if (socketRef.current === ws && ws.readyState === WebSocket.CONNECTING) ws.close();
       }, CONNECT_TIMEOUT_MS);
 
+      // Open is not Live: the leader may accept this socket only to re-key it (a second copy of an
+      // open file). Its first relay-status says it filed it; a leader too old to send one counts
+      // as Live after LIVE_FALLBACK_MS.
+      let openedAt = 0;
+      let statusSeen = false;
+      const showLive = () =>
+        setConnected(
+          isRelayLive({
+            open: ws.readyState === WebSocket.OPEN,
+            statusSeen,
+            openForMs: Date.now() - openedAt,
+          })
+        );
+
       ws.onopen = () => {
         clearConnectTimer();
         retryAttempt.current = 0;
         retryDeadline.current = null;
         setRetryInSeconds(null);
-        setConnected(true);
+        openedAt = Date.now();
+        connectTimer.current = window.setTimeout(() => {
+          connectTimer.current = null;
+          if (socketRef.current === ws) showLive();
+        }, LIVE_FALLBACK_MS);
         // First the hello, so the relay re-attaches jobs it marked lost; then the answers that
-        // finished meanwhile. The bridge holds these frames while it probes a duplicate key.
-        ws.send(relayHelloFrame(runningJobs.current));
+        // finished meanwhile, again on every reconnect until they expire, since this socket may
+        // drop before carrying them. A socket the relay re-keys is closed before it is filed, so
+        // these frames are dropped there and sent again on the next connection; the bridge
+        // ignores an answer for a job it already settled.
+        ws.send(relayHelloFrame(announced.current.hello(ws, runningJobs.current)));
         hasNotesSent.current = undefined;
         if (hasNotesRef.current !== undefined) {
           ws.send(relayFileStateFrame(hasNotesRef.current));
@@ -535,7 +609,8 @@ export default function App() {
 
       ws.onmessage = (event) => {
         if (disposed || socketRef.current !== ws) return;
-        const payload = JSON.parse(event.data) as ServerRequest | RelayStatus | RelayRekey;
+        const payload = JSON.parse(event.data) as
+          ServerRequest | RelayStatus | RelayRekey | RelaySettled;
         if (payload.type === "relay-rekey") {
           // Another live copy of this file holds our key: the plugin takes a session key and
           // re-sends its status, which reconnects this panel.
@@ -544,6 +619,16 @@ export default function App() {
         }
         if (payload.type === "relay-status") {
           setFollowers(typeof payload.followers === "number" ? payload.followers : 0);
+          if (!statusSeen) {
+            statusSeen = true;
+            clearConnectTimer();
+            showLive();
+          }
+          return;
+        }
+        if (payload.type === "relay-settled") {
+          // The relay has this job's answer: the kept copy can go.
+          if (typeof payload.jobId === "string") undelivered.current.settled(payload.jobId);
           return;
         }
         const agent = typeof payload.agent === "string" && payload.agent ? payload.agent : null;
@@ -552,8 +637,20 @@ export default function App() {
         notices.current.requestStarted(payload.requestId, startedAt);
         progress.current.start(payload.requestId, startedAt);
         jobs.current.start(payload.requestId, payload.type, agent, startedAt);
+        if (typeof payload.requestId === "string") {
+          announced.current.arrived(ws, payload.requestId);
+        }
+        const panelSeq = answers.current.noteRequest(payload, ws);
         bumpActivity();
-        parent.postMessage({ pluginMessage: { type: "server-request", payload } }, "*");
+        parent.postMessage(
+          {
+            pluginMessage: {
+              type: "server-request",
+              payload: { ...stampPanelReceipt(payload, startedAt), ...panelTag(payload, panelSeq) },
+            },
+          },
+          "*"
+        );
       };
     };
 

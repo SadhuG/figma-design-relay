@@ -147,7 +147,7 @@ Drive it with `superpowers:subagent-driven-development` or `superpowers:executin
   live check in `live-check.md` beside the plan.
 - [`plans/2026-11-02-relay-reliability/`](plans/2026-11-02-relay-reliability/00-overview.md):
   script jobs (no more timeouts and duplicate frames), screenshots that fit, a lasting file key,
-  plain error hints and the agent guide, in four releases (0.12.0–0.15.0) and twelve phases. It
+  plain error hints and the agent guide, in four releases (0.12.0–0.15.0) and thirteen phases. It
   implements
   [`specs/2026-11-02-relay-reliability-requirements.md`](specs/2026-11-02-relay-reliability-requirements.md)
   (35 requirements), built from
@@ -156,4 +156,6 @@ Drive it with `superpowers:subagent-driven-development` or `superpowers:executin
   `build-folder-plan.mjs`. Releases 1–4 (0.12.0–0.15.0) delivered; live checks in
   `docs/reference/2026-11-13-relay-quick-wins-live-check.md`,
   `docs/reference/2026-11-13-release-2-live-check.md` and
-  `docs/reference/2026-11-14-release-3-live-check.md`.
+  `docs/reference/2026-11-14-release-3-live-check.md`, with release 3's shipping pass in
+  `docs/reference/2026-12-19-release-3-live-check.md`. R-ENV-01 (installing ImageMagick and jq)
+  is deferred until the user approves installing software.

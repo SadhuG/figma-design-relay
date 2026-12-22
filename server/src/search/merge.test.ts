@@ -317,6 +317,26 @@ describe("mergeSearchResults after the second review", () => {
     expect(merged.files.skipped[0].reason).toContain("without allPages");
   });
 
+  test("a file never appears in its own alsoIn, however its answers arrive", () => {
+    const merged = mergeSearchResults({
+      outcomes: [answered(system, [button("s1")]), answered(system, [button("s1", true)])],
+      skipped: [],
+    });
+    expect(merged.results).toHaveLength(1);
+    expect(merged.results[0].alsoIn).toBeUndefined();
+  });
+
+  test("a bridge refusal that already says what to do gets no second next step", () => {
+    const error =
+      '"Checkout Screens" (fileKey: k-co) disconnected, so this call was not sent to another ' +
+      'file. Relaunch the relay plugin in "Checkout Screens", then retry.';
+    const merged = mergeSearchResults({
+      outcomes: [answered(system, []), { file: checkout, error }],
+      skipped: [],
+    });
+    expect(merged.files.skipped[0].reason).toBe(error);
+  });
+
   test("a dropped connection does not get the allPages advice", () => {
     const merged = mergeSearchResults({
       outcomes: [answered(system, []), { file: checkout, error: "Plugin disconnected" }],

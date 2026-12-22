@@ -1,16 +1,21 @@
 import { describe, expect, test } from "bun:test";
 import {
   DEFAULT_BUDGET,
+  MAX_EXPORT_MESSAGE_BYTES,
+  MAX_FULL_EXPORT_BYTES,
   MAX_TILED_EXPORT_BYTES,
   MAX_TILED_PIXELS,
+  MAX_TILED_SIDE_PX,
   bandTiles,
   createTotalGuard,
+  encodedSize,
   gridTiles,
   exportFitted,
   exportWithinBudget,
   fitScale,
   planTiles,
   readPngSize,
+  utf8Length,
 } from "./screenshot-budget";
 
 describe("fitScale", () => {
@@ -20,6 +25,66 @@ describe("fitScale", () => {
 
   test("1440x900 at 2 drops to 2000/1440", () => {
     expect(fitScale(1440, 900, 2, DEFAULT_BUDGET)).toBeCloseTo(2000 / 1440, 10);
+  });
+});
+
+// The relay decodes an export to cut its tiles, and it decodes nothing over 32,767 px on a side
+// (Figma's own decode limit) as well as 40 million pixels. A plan must fit both.
+describe("planTiles and the 32,767 px side limit", () => {
+  test("a very tall frame is scaled so its export is at most 32,767 px tall", () => {
+    // 1,000×60,000 is 60 MP: the pixel cap alone allows 48,990 px of height.
+    const { scale, tiles } = planTiles(1000, 60000, 1, DEFAULT_BUDGET);
+    expect(Math.round(60000 * scale)).toBeLessThanOrEqual(MAX_TILED_SIDE_PX);
+    expect(Math.round(1000 * scale) * Math.round(60000 * scale)).toBeLessThanOrEqual(
+      MAX_TILED_PIXELS
+    );
+    const bottom = Math.max(...tiles.map((tile) => tile.y + tile.height));
+    expect(bottom).toBeLessThanOrEqual(MAX_TILED_SIDE_PX);
+  });
+
+  test("a frame that would drop under half size to fit the side limit is refused, naming it", () => {
+    // 400×200,000 is only 80 MP, but 200,000 px tall: half size is still 100,000 px.
+    expect(() => planTiles(400, 200000, 1, DEFAULT_BUDGET, "Feed (1:2)")).toThrow(/32,767 px/);
+  });
+
+  // Round 6: 100 × 65,534.8 at half scale rounds to 50 × 32,767, inside both limits, but the
+  // unrounded side cap (just under 0.5) refused it and blamed the 40 MP limit.
+  // Round 7: the band width lowered the scale to 0.4 and the 40 MP cap then forced 0.283; a
+  // check on the lowered scale took that for the caller's own choice and planned it silently.
+  test("a default request the limits force under half scale is refused (5000 × 100000)", () => {
+    expect(() => planTiles(5000, 100000, 1, DEFAULT_BUDGET)).toThrow(/Even at half size/);
+  });
+
+  test("a caller's explicit sub-half scale is still honoured", () => {
+    // 0.25 keeps 5000 × 100000 at 1250 × 25000: inside both limits, so nothing is forced.
+    const plan = planTiles(5000, 100000, 0.25, DEFAULT_BUDGET);
+    expect(plan.scale).toBeCloseTo(0.25, 10);
+    // And when the caller asked for under half, a further nudge by the limits is not a refusal.
+    expect(planTiles(5000, 100000, 0.3, DEFAULT_BUDGET).scale).toBeLessThan(0.3);
+  });
+
+  test("a fractional size that fits at half scale once rounded is planned, not refused", () => {
+    const plan = planTiles(100, 65534.8, 1, DEFAULT_BUDGET);
+    expect(plan.scale).toBeGreaterThanOrEqual(0.5);
+    expect(Math.round(65534.8 * plan.scale)).toBeLessThanOrEqual(MAX_TILED_SIDE_PX);
+    const bottom = Math.max(...plan.tiles.map((tile) => tile.y + tile.height));
+    expect(bottom).toBeLessThanOrEqual(MAX_TILED_SIDE_PX);
+  });
+
+  test("a refusal names only the limit the rounded half-size export breaks", () => {
+    // 100 × 65,540 at half scale is 50 × 32,770: over the side limit, far under 40 MP.
+    let message = "";
+    try {
+      planTiles(100, 65540, 1, DEFAULT_BUDGET);
+    } catch (err) {
+      message = (err as Error).message;
+    }
+    expect(message).toContain("32,767 px on a side");
+    expect(message).not.toContain("40 million");
+  });
+
+  test("the side limit is 32,767 px", () => {
+    expect(MAX_TILED_SIDE_PX).toBe(32_767);
   });
 });
 
@@ -69,9 +134,19 @@ describe("planTiles", () => {
     expect(total).toBeLessThanOrEqual(MAX_TILED_PIXELS);
   });
 
-  test("1440x120000 is refused with the child-frame step", () => {
+  test("1440x120000 is refused with the child-layer step", () => {
     expect(() => planTiles(1440, 120000, 2, DEFAULT_BUDGET)).toThrow(
-      "This frame is 1440×120000. Even at half size it is over 40 million pixels, too large to cut into tiles. Screenshot a child frame or section instead."
+      "This frame is 1440×120000. Even at half size it is over 32,767 px on a side (the most Figma and the relay decode) and 40 million pixels, too large to cut into tiles. Screenshot a child layer instead, or pass a scale under 0.5."
+    );
+  });
+
+  test("a layer with no child layers is told only to pass a scale under half", () => {
+    expect(() => planTiles(14000, 14000, 2, DEFAULT_BUDGET, '"Art" (1:3)', false)).toThrow(
+      /^"Art" \(1:3\) is 14000×14000\. Even at half size it is over 40 million pixels, too large to cut into tiles\. Pass a scale under 0\.5 instead\.$/
+    );
+    // The advice holds: under half, the same layer is planned.
+    expect(planTiles(14000, 14000, 0.4, DEFAULT_BUDGET, '"Art" (1:3)', false).scale).toBeLessThan(
+      0.5
     );
   });
 
@@ -258,8 +333,100 @@ describe("createTotalGuard", () => {
     add(MAX_TILED_EXPORT_BYTES / 2);
     add(MAX_TILED_EXPORT_BYTES / 2);
     expect(() => add(2_000_000)).toThrow(
-      "These 3 frames export to 62 MB together, too large to send at once. Screenshot them in separate calls."
+      "These 3 layers export to 62 MB together, too large to send at once. Screenshot them in separate calls."
     );
+  });
+
+  // The socket carries base64 (a third larger) and each export's details, not the raw bytes.
+  // The guard's limit is 1 MB under the socket's 100 MiB, leaving room for the reply's wrapping.
+  test("refuses a reply past the guard's limit, even under the byte cap", () => {
+    const add = createTotalGuard(2, MAX_FULL_EXPORT_BYTES, false);
+    add(70_000_000, 200);
+    expect(() => add(1_000_000, 10_000_000)).toThrow(
+      "These 2 layers come to 105 MB to send together, too large to send at once. Screenshot them in separate calls."
+    );
+    expect(70_000_000 + 1_000_000).toBeLessThan(MAX_FULL_EXPORT_BYTES);
+  });
+
+  // Refused before the rest are exported, so the size covers only the frames measured so far.
+  test("a refusal partway through names how many frames it measured", () => {
+    const bytes = createTotalGuard(3);
+    bytes(MAX_TILED_EXPORT_BYTES);
+    expect(() => bytes(2_000_000)).toThrow(
+      "The first 2 of these 3 layers already export to 62 MB together, too large to send at once. Screenshot them in separate calls."
+    );
+    const message = createTotalGuard(3, MAX_FULL_EXPORT_BYTES, false);
+    message(70_000_000, 200);
+    expect(() => message(1_000_000, 10_000_000)).toThrow(
+      "The first 2 of these 3 layers already come to 105 MB to send together, too large to send at once. Screenshot them in separate calls."
+    );
+  });
+
+  // Wherever it sits in the batch, a frame over a limit by itself gets the one-frame advice.
+  test("a later frame too large on its own is named, with the one-frame advice", () => {
+    const bytes = createTotalGuard(3, MAX_FULL_EXPORT_BYTES, true);
+    bytes(1_000_000, 0, "1:1");
+    expect(() => bytes(76_000_000, 0, "1:2")).toThrow(
+      "Layer 1:2 is 76 MB on its own, too large to send. Export a child layer, or pass a smaller scale."
+    );
+    const message = createTotalGuard(3, MAX_FULL_EXPORT_BYTES, false);
+    message(1_000, 100, "1:1");
+    expect(() => message(74_000_000, 6_000_000, "1:2")).toThrow(
+      "Layer 1:2 comes to 105 MB to send on its own, too large to send. Export a child layer."
+    );
+  });
+
+  // Separate calls would not help a frame too large on its own, so it gets the one-frame advice.
+  test("a first frame too large on its own is named alone, with the one-frame advice", () => {
+    const bytes = createTotalGuard(3, MAX_FULL_EXPORT_BYTES, true);
+    expect(() => bytes(76_000_000)).toThrow(
+      "Layer 1 of these 3 is 76 MB on its own, too large to send. Export a child layer, or pass a smaller scale."
+    );
+    const message = createTotalGuard(3, MAX_FULL_EXPORT_BYTES, false);
+    expect(() => message(74_000_000, 6_000_000)).toThrow(
+      "Layer 1 of these 3 comes to 105 MB to send on its own, too large to send. Export a child layer."
+    );
+  });
+
+  test("a single export over the message limit is refused with the same advice", () => {
+    const add = createTotalGuard(1, MAX_FULL_EXPORT_BYTES, true);
+    expect(() => add(74_000_000, 6_000_000)).toThrow(
+      "This export comes to 105 MB to send, too large to send. Export a child layer, or pass a smaller scale."
+    );
+  });
+
+  test("a layer with no children is told what it can do instead", () => {
+    const vector = createTotalGuard(1, MAX_FULL_EXPORT_BYTES, false);
+    expect(() => vector(76_000_000, 0, "1:3", false)).toThrow(
+      "Layer 1:3 is 76 MB, too large to send. It has no child layers to export instead: export it as PNG or JPG at a smaller scale."
+    );
+    const raster = createTotalGuard(1, MAX_FULL_EXPORT_BYTES, true);
+    expect(() => raster(76_000_000, 0, "1:3", false)).toThrow(
+      "Layer 1:3 is 76 MB, too large to send. Pass a smaller scale."
+    );
+  });
+
+  test("the message limit leaves room under the socket's 100 MiB", () => {
+    expect(MAX_EXPORT_MESSAGE_BYTES).toBeLessThan(100 * 1024 * 1024);
+    expect(encodedSize(MAX_FULL_EXPORT_BYTES)).toBeLessThan(MAX_EXPORT_MESSAGE_BYTES);
+  });
+});
+
+describe("encodedSize and utf8Length", () => {
+  test("base64 rounds up to whole groups of four", () => {
+    expect([0, 1, 2, 3, 4].map(encodedSize)).toEqual([0, 4, 4, 4, 8]);
+  });
+
+  test("counts the bytes a name takes in UTF-8, not its characters", () => {
+    expect(utf8Length("a")).toBe(1);
+    expect(utf8Length("é")).toBe(2);
+    expect(utf8Length("€")).toBe(3);
+    expect(utf8Length("😀")).toBe(4);
+    // An unpaired half is sent as the replacement character, three bytes.
+    expect(utf8Length("\ud83d")).toBe(3);
+    expect(utf8Length("a\ude00b")).toBe(5);
+    expect(utf8Length("\ude00\ud83d")).toBe(6);
+    expect(utf8Length('{"nodeName":"Card é"}')).toBe(22);
   });
 });
 
@@ -365,7 +532,29 @@ describe("exportFitted", () => {
       },
     });
     await expect(promise).rejects.toThrow(
-      '"Page" (1:2) exports to 60 MB, too large to send. Screenshot a child frame, or pass a smaller scale.'
+      '"Page" (1:2) exports to 60 MB, too large to send. Screenshot a child layer, or pass a smaller scale.'
+    );
+  });
+
+  test("a tall export over the byte cap with no child layers is told only to pass a smaller scale", async () => {
+    const promise = exportFitted({
+      ...base,
+      width: 1440,
+      height: 9000,
+      requested: 2,
+      format: "PNG",
+      fit: "tiles",
+      subject: '"Poster" (1:3)',
+      hasChildren: false,
+      exportAt: async () => {
+        const bytes = pngHeader(2000, 12500);
+        const big = new Uint8Array(MAX_TILED_EXPORT_BYTES + 1);
+        big.set(bytes);
+        return big;
+      },
+    });
+    await expect(promise).rejects.toThrow(
+      /^"Poster" \(1:3\) exports to 60 MB, too large to send\. Pass a smaller scale\.$/
     );
   });
 });

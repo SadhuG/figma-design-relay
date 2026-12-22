@@ -43,7 +43,9 @@
         border-bottom: 2px solid var(--ink);
         margin-bottom: 48px;
       }
-      .sun {
+      /* The decorative sun belongs to the header only; the "A" badge's .sun colour class must not
+         pick up its absolute positioning. */
+      header > .sun {
         position: absolute;
         right: 0;
         bottom: -2px;

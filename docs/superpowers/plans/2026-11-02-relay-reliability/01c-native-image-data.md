@@ -335,8 +335,8 @@ A 40 MP near-full JPEG → WebP takes about 0.7 s decode, 5 s resize and 15 s en
   - Run: `git grep -n -e "ui-task" -e "requestUiTask" -e "image-tasks" -e "process-image" -- plugin/`
   - Expected: no output.
 - [x] **Step 3: Run everything.**
-  - Run: `cd plugin && bun test && bun run typecheck && bun run build`, then
-    `cd ../server && bun test`
+  - Run: `(cd plugin && bun test && bun run typecheck && bun run build)`, then
+    `(cd server && bun test)`
   - Expected: PASS; zero type errors.
 - [x] **Step 4: Commit** `refactor(plugin): remove the panel image toolkit`.
 

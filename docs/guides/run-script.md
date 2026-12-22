@@ -53,14 +53,29 @@ other symbol → `"mixed"`; circular references → `"[circular]"`; functions �
 ## Jobs
 
 - **`running` is not a failure.** Call `get_job` (with `waitMs`); do not re-run. `queued` means
-  the same. If your client timed out first, call `get_job` without a jobId, or re-send with the
-  same `requestKey`. A `requestKey` is forgotten 30 minutes after its job finished, when the job
-  is evicted (past 100 per file) or when the leader relay session changes; then a re-send runs
-  again. Use a fresh one for each distinct script.
-- **Ceilings.** Without progress a job fails at 15 minutes (a cancel is sent); progress extends
-  it, up to 60 minutes. `stalled` means no progress for 2 minutes.
+  the same. If your client timed out first, look the call up before re-sending it: `get_job` with
+  its `requestKey` and `fileKey`, or without a jobId. A `requestKey` is forgotten 30 minutes after
+  its job ended, when the leader relay session changes, or sooner in a file with more than 1,000
+  finished jobs (jobs without a `requestKey` are removed first, then the oldest keyed ones). A
+  forgotten key runs again, so make sure the first run has ended, then inspect the file. If the
+  relay never heard the first run end, it refuses a re-send past the 30 minutes too, but only
+  while it keeps the record. Use a fresh key for each distinct script. Keys are per file, so pass
+  `fileKey` with one: without it, a key another file's job holds is refused, not run here.
+- **Results are kept for less than records.** A file keeps 100 finished results, plus up to 20
+  more while some are unread. Past that, results already read go first, oldest first, then the
+  oldest unread. The job's record stays: `get_job` and a re-send say its result is no longer
+  kept, and the script does not run again.
+- **A failed or cancelled script keeps the edits it made.** A cancelled one can run on until
+  it stops (see Queueing), so make sure it has ended first. Then inspect the file, and remove or
+  finish that work before running it again with a new `requestKey`.
+- **Ceilings.** Without progress a job fails at 15 minutes (the relay tries to cancel it). Past that it
+  goes on while its last report is under 2 minutes old, up to 60 minutes, so keep reporting. A job ended this way may still be editing: make sure it has ended (closing
+  or relaunching the plugin in its window ends it, and any other job there) and that the open file is
+  the one it ran in, not a copy, then inspect the file before running it again. `stalled` means no progress for
+  2 minutes.
 - **`relay.progress(done, total?, note?)`** reports progress (at most 5 a second).
-  `relay.cancelled()` is true once a cancel is pending. `stalled` means "not reporting", also for
+  `relay.cancelled()` is true once a cancel is pending; the job shows `cancelRequested: true` only
+  once the plugin confirmed it. `stalled` means "not reporting", also for
   a job that never reports; it is not "stuck".
 - **To be cancellable,** pause about 20 ms between batches (not per node) and then call `figma`:
   `await new Promise((r) => setTimeout(r, 20))`. Awaiting Figma's async calls or
@@ -68,23 +83,37 @@ other symbol → `"mixed"`; circular references → `"[circular]"`; functions �
   script does not stop. A script without pauses runs to the end; wait with `get_job`. A script
   that declares its own `figma` runs but cannot be cancelled. The guard is cooperative, not a
   security boundary.
-- **Queueing.** Editing calls to one file run one at a time. A call can answer `queued` (with
+- **Queueing.** One plugin window runs its editing calls one at a time. The same file open in two
+  windows has two fileKeys and two queues, so edits sent to both can interleave. A call can answer `queued` (with
   `queuePosition` and the job it waits behind). A quick editing call stuck behind a job is
   refused after about 170 s with "Not run ... Nothing was changed". A cancelled hung script
   releases the queue 10 s after the plugin receives the cancel (a synchronous loop never does;
-  an unguarded script is never released), and it can still write to layers it holds.
+  an unguarded script is never released), and it can still write to layers it holds. Until it
+  ends, the jobs after it report `changes` with `unreliable: true`: some of the listed layers may
+  be its, and one undo may take its edits too. If it never ends, relaunch the plugin.
 - **`lost` can be final.** Read the reason: after a disconnect it can return to `running` or
-  settle late (within 5 minutes, for a job the relay still knows); after a relay restart or
-  session change, or with the reason "The plugin restarted...", it is final.
+  settle late (within 5 minutes, for a job the relay still knows); after a relay restart
+  it is final for the relay. "Another run of the plugin took this file's key..." means the plugin
+  restarted (then it is final) or the file was opened in another window (its run may still finish
+  it within 5 minutes). The script itself may still run on. Before re-running,
+  make sure it has ended (close or relaunch the plugin in its window) and that the open file is
+  the one it ran in, not a copy of it (ask the user if unsure), then inspect the file.
 - **Timers are throttled** in a background tab or a Figma window hidden behind another app (about
-  0.9 s per 100 ms sleep), so long scripts and their progress run slower there.
+  0.9 s per 100 ms sleep, and a whole minute once a full-screen app has covered Figma for a few
+  minutes), so long scripts and their progress run slower there and can read `stalled`. If Figma
+  stays slow once it is back in front, minimise its window and restore it.
 - **`changes`.** The result lists `created` and `removed` ids with `counts`. `changed` is always
   empty (`counts.changed` is `null`). `changes.truncated` is an id list cut at 2,000, not the
   result's own `truncated`; `changes.note` says what was skipped, and the result-level `note`
   says the script is unguarded. The start page and pages made current during the job are
   compared, by the script, by hand or by "show nodes"; other people's edits may appear as created
   or removed layers, and property changes are never listed. An error ends with a `Changes:` line
-  only when something was created or removed; the full list is in `get_job`.
+  only when something was created or removed, or may have been missed; the full list is in
+  `get_job`. `mayBeIncomplete: true` means not every page was compared from the start (usual in a
+  file with several pages), so layers may be missing even from empty lists: inspect any other page
+  the script touched. With
+  `mayIncludeMoved: true` some page was not compared from the start: a created id may be an existing layer moved
+  in from it, and a removed one moved away, so check with `get_node` before deleting.
 
 ## Gotchas
 
@@ -105,12 +134,19 @@ other symbol → `"mixed"`; circular references → `"[circular]"`; functions �
 - **Load fonts before touching text.** Any write to a text node — including
   `appendChild` and `setBoundVariable` — throws
   `Cannot write to node with unloaded font "<family> <style>"` unless the node's
-  _current_ fonts are loaded first:
+  _current_ fonts are loaded first. Collect every font the script will touch, dedupe by family
+  and style, and load them in one `Promise.all` before the first edit. Loading per segment
+  repeats the same font many times over and is much slower on large text:
   ```js
-  const segments = node.getStyledTextSegments(["fontName"]);
-  await Promise.all(segments.map((s) => figma.loadFontAsync(s.fontName)));
-  node.characters = "Hello";
-  return { mutatedNodeIds: [node.id] };
+  const fonts = new Map();
+  for (const text of textNodes) {
+    for (const { fontName } of text.getStyledTextSegments(["fontName"])) {
+      fonts.set(`${fontName.family}|${fontName.style}`, fontName);
+    }
+  }
+  await Promise.all([...fonts.values()].map((font) => figma.loadFontAsync(font)));
+  for (const text of textNodes) text.characters = "Hello";
+  return { mutatedNodeIds: textNodes.map((text) => text.id) };
   ```
 - **Switch pages with `await figma.setCurrentPageAsync(page)`.** The synchronous
   `figma.currentPage = page` setter throws. The switch **persists**: the plugin

@@ -2,6 +2,35 @@ import { describe, expect, test } from "bun:test";
 import { processImageInput, toolInputSchemas, validateRpc } from "./schema.js";
 import { canonicalParamsHash } from "./jobs.js";
 
+// A blank fileKey is not "no fileKey": treated as omitted, it would send an edit to the only
+// open file. Only an omitted key may use implicit routing.
+describe("a blank fileKey", () => {
+  test("is refused by every tool schema that takes a fileKey, with what to do", () => {
+    let checked = 0;
+    for (const [name, schema] of Object.entries(toolInputSchemas)) {
+      // Every advertised schema is an object, or refinements wrapping one; read its fileKey field.
+      let inner: any = schema;
+      while (inner && !inner.shape && inner._def?.schema) inner = inner._def.schema;
+      const shape = inner?.shape as
+        Record<string, { safeParse: (value: unknown) => any }> | undefined;
+      expect(shape, `${name} has no object shape`).toBeDefined();
+      if (!shape || !("fileKey" in shape)) continue;
+      checked += 1;
+      for (const fileKey of ["", "   "]) {
+        const result = shape.fileKey.safeParse(fileKey);
+        expect(result.success, `${name} accepted ${JSON.stringify(fileKey)}`).toBe(false);
+        if (!result.success) {
+          expect(result.error.issues[0].message).toContain("omit fileKey");
+          expect(result.error.issues[0].message).toContain("list_files");
+        }
+      }
+      expect(shape.fileKey.safeParse(undefined).success).toBe(true);
+      expect(shape.fileKey.safeParse("k-1").success).toBe(true);
+    }
+    expect(checked).toBeGreaterThan(40);
+  });
+});
+
 describe("validateRpc get_layout_tree", () => {
   test("retains the root and bounded budget on the follower hop", () => {
     const result = validateRpc("get_layout_tree", ["3:0"], { maxNodes: 2 });
@@ -18,6 +47,12 @@ describe("validateRpc get_layout_tree", () => {
 });
 
 describe("validateRpc", () => {
+  test("refuses process_image, which runs on the server, even with valid params", () => {
+    const result = validateRpc("process_image", undefined, { source: { path: "a.png" } });
+    expect(result.error).toContain("runs in the MCP server process");
+    expect(result.params).toBeUndefined();
+  });
+
   test("accepts a well-formed get_node request", () => {
     const result = validateRpc("get_node", ["4029:12345"]);
     expect(result.error).toBeNull();
@@ -785,6 +820,20 @@ describe("get_job input", () => {
     expect(toolInputSchemas.get_job.parse({}).waitMs).toBe(0);
     expect(toolInputSchemas.get_job.safeParse({ waitMs: 60_000 }).success).toBe(true);
     expect(toolInputSchemas.get_job.safeParse({ waitMs: -1 }).success).toBe(false);
+  });
+  test("the fields describe the three modes and when waitMs applies", () => {
+    const shape = toolInputSchemas.get_job.shape;
+    expect(shape.jobId.description).toContain("Not with requestKey");
+    expect(shape.requestKey.description).toContain("Needs fileKey");
+    expect(shape.requestKey.description).toContain("Not with jobId");
+    expect(shape.waitMs.description).toContain("jobId or requestKey");
+    expect(shape.jobId.description).toContain("Omit both");
+  });
+
+  test("requestKey survives the follower hop", () => {
+    const v = validateRpc("get_job", undefined, { requestKey: "k" });
+    expect(v.error).toBeNull();
+    expect(v.params).toMatchObject({ requestKey: "k" });
   });
 });
 

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { BLANK_FILE_KEY, publicToolName, RUN_SCRIPT_FONTS } from "./types.js";
 import type { ShapeWithTextNode } from "@figma/plugin-typings/plugin-api-standalone.js";
 
 export const MAX_SVG_BYTES = 2 * 1024 * 1024;
@@ -85,8 +86,10 @@ const allShapeTypesListed: [UnlistedShapeType] extends [never] ? true : Unlisted
 const figJamShapeType = z.enum(FIGJAM_SHAPE_TYPES);
 const imageScaleMode = z.enum(["FILL", "FIT"]);
 
+// A blank key is refused, never read as omitted: only an omitted key may use implicit routing.
 const fileKeyField = z
   .string()
+  .refine((key) => key.trim() !== "", { message: BLANK_FILE_KEY })
   .optional()
   .describe(
     "The fileKey of the Figma file to query. Required when multiple files are connected. Use list_files to see connected files."
@@ -109,7 +112,7 @@ const requestKeyField = z
   .max(128)
   .optional()
   .describe(
-    "A key you choose for this call. Repeating the same key with the same parameters returns the first call's answer (marked duplicate: true) without running it again."
+    "A key you choose for this call. Repeating the same key with the same parameters returns the first call's answer (marked duplicate: true) without running it again, while the relay keeps that job. It forgets a key 30 minutes after the job ended, sooner in a file with over 1,000 finished jobs, and when the relay restarts; the same key then runs the call again, so first make sure the first run has ended, then inspect the file. Keys are per file: pass fileKey with it, so a retry reaches the same file; without fileKey, a key that another file's job holds is refused."
   );
 
 /** Wire-free `fields` filter shared by the JSON read tools; the server applies it after the reply. */
@@ -1743,10 +1746,7 @@ export const toolInputSchemas = {
   }),
 
   cancel_job: z.object({
-    jobId: z
-      .string()
-      .min(1)
-      .describe("The jobId a `running` answer gave, or get_job lists for this file."),
+    jobId: z.string().min(1).describe("The jobId a `running` answer gave, or get_job lists."),
     fileKey: fileKeyField,
   }),
 
@@ -1756,7 +1756,7 @@ export const toolInputSchemas = {
       .min(1)
       .optional()
       .describe(
-        "The jobId a `running` answer gave. Omit it to list this file's recent jobs instead."
+        "Mode 1: the jobId a `running` answer gave; returns that job. Not with requestKey. Omit both jobId and requestKey to list recent jobs (mode 3): one file's with fileKey, else every file's."
       ),
     waitMs: z
       .number()
@@ -1765,7 +1765,15 @@ export const toolInputSchemas = {
       .max(60_000)
       .default(0)
       .describe(
-        "With jobId: wait up to this many milliseconds (at most 60000) for the job to finish. Default 0 answers at once."
+        "With jobId or requestKey: wait up to this many milliseconds (at most 60000) for the job to finish. Default 0 answers at once. Ignored when listing."
+      ),
+    requestKey: z
+      .string()
+      .min(1)
+      .max(128)
+      .optional()
+      .describe(
+        "Mode 2: find the job that file's call with this requestKey started, also while the file is disconnected; state `none` means no such job is on record. Needs fileKey (keys are per file). Not with jobId."
       ),
     fileKey: fileKeyField,
   }),
@@ -1985,14 +1993,28 @@ export interface RpcValidation {
 
 /**
  * A follower's `tool` as it may be logged: the name itself when it is one of the RPC
- * schemas' own keys, else `unknown`. The field is untrusted, so it can be any JSON value
- * of any length, or an inherited name such as `toString`.
+ * schemas' own keys (a wire-only type goes by its tool's name), else `unknown`. The field is
+ * untrusted, so it can be any JSON value of any length, or an inherited name such as `toString`.
  */
 export function rpcToolLabel(tool: unknown): string {
-  return typeof tool === "string" && Object.prototype.hasOwnProperty.call(rpcInputSchemas, tool)
-    ? tool
-    : "unknown";
+  if (typeof tool !== "string") return "unknown";
+  const name = publicToolName(tool);
+  return Object.prototype.hasOwnProperty.call(rpcInputSchemas, name) ? name : "unknown";
 }
+
+/** Wire request types that are not tools, by the tool whose schema validates them. */
+const RPC_SCHEMA_ALIASES: Readonly<Record<string, ToolName>> = {
+  [RUN_SCRIPT_FONTS]: "run_script",
+};
+
+/**
+ * Tools that run in the MCP server process and never reach Figma, so the leader's `/rpc` must
+ * not forward them to a plugin. A follower runs them itself; `/rpc` answers with what to do.
+ */
+export const SERVER_ONLY_RPC_REFUSALS: Readonly<Record<string, string>> = {
+  process_image:
+    "process_image runs in the MCP server process, not in Figma, so the relay's /rpc does not forward it to the plugin. Call process_image over MCP stdio, through the figma-design-relay server your client started.",
+};
 
 /**
  * Validate an RPC request against the corresponding tool's input schema.
@@ -2005,9 +2027,13 @@ export function validateRpc(
   nodeIds?: string[],
   params?: Record<string, unknown>
 ): RpcValidation {
-  if (!(tool in rpcInputSchemas)) return { error: null };
+  const serverOnly = SERVER_ONLY_RPC_REFUSALS[tool];
+  if (serverOnly) return { error: serverOnly };
+  // A wire-only request type is validated with the tool schema it stands for.
+  const schemaTool = RPC_SCHEMA_ALIASES[tool] ?? tool;
+  if (!(schemaTool in rpcInputSchemas)) return { error: null };
 
-  const name = tool as ToolName;
+  const name = schemaTool as ToolName;
   const result = rpcInputSchemas[name].safeParse(rpcToArgs[name](nodeIds, params));
   if (!result.success) {
     return { error: result.error.issues[0].message };

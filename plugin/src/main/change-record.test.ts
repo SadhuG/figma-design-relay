@@ -3,6 +3,7 @@ import {
   ChangeTracker,
   attachChanges,
   attachUnreliable,
+  overlapNote,
   diffSnapshots,
   followPageSwitches,
   snapshotPage,
@@ -47,6 +48,26 @@ const wideFakePage = (id: string, branches: number, leaves: number) => {
 };
 
 describe("diffSnapshots", () => {
+  test("a layer moved between two compared pages is neither created nor removed", () => {
+    const record = diffSnapshots(
+      pageMap({ p1: ["a", "moved"], p2: ["b"] }),
+      pageMap({ p1: ["a"], p2: ["b", "moved", "new"] })
+    );
+    expect(record.created).toEqual(["new"]);
+    expect(record.removed).toEqual([]);
+    expect(record.counts).toEqual({ created: 1, changed: null, removed: 0 });
+  });
+
+  test("a layer moved to a page that wasn't compared still reads as removed", () => {
+    // p2 has no before snapshot, so it is out of the compared scope.
+    const record = diffSnapshots(
+      pageMap({ p1: ["a", "moved"] }),
+      pageMap({ p1: ["a"], p2: ["moved"] })
+    );
+    expect(record.removed).toEqual(["moved"]);
+    expect(record.created).toEqual([]);
+  });
+
   test("lists created and removed ids, and no changed list", () => {
     const record = diffSnapshots(pageMap({ p1: ["a", "b"] }), pageMap({ p1: ["b", "c"] }));
     expect(record.created).toEqual(["c"]);
@@ -103,6 +124,33 @@ describe("diffSnapshots", () => {
 });
 
 describe("ChangeTracker", () => {
+  // A manual switch starts the page's baseline; the guard's own switch to the same page must
+  // wait for it, or a layer the job makes there is taken into the baseline.
+  test("a second visit to a page waits for its first snapshot", async () => {
+    const file = makeFile({ p1: ["a"], p2: ["x"] });
+    let open!: () => void;
+    const gate = new Promise<void>((resolve) => (open = resolve));
+    const tracker = new ChangeTracker({
+      snapshot: async (page) => {
+        if (page.id === "p2") await gate;
+        return file.snapshot(page);
+      },
+    });
+    await tracker.begin(file.page("p1"));
+    void tracker.visit(file.page("p2"));
+    let second = false;
+    const again = tracker.visit(file.page("p2")).then(() => {
+      second = true;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(second).toBe(false);
+    open();
+    await again;
+    file.live.get("p2")!.add("y");
+    const record = await tracker.finish();
+    expect(record.created).toEqual(["y"]);
+  });
+
   test("diffs the start page across the job", async () => {
     const file = makeFile({ p1: ["a", "b"] });
     const tracker = new ChangeTracker({ snapshot: file.snapshot });
@@ -195,6 +243,176 @@ describe("ChangeTracker", () => {
   });
 });
 
+// A layer keeps its id when it moves, and only the touched pages are compared: one that came from
+// another page looks exactly like a new one, and deleting it would lose existing work.
+describe("layers moved between pages", () => {
+  const run = async (pageIds: string[], edit: (live: Map<string, Set<string>>) => void) => {
+    const doc = makeFile({ p1: ["a", "gone"], p2: ["existing"] });
+    const tracker = new ChangeTracker({ snapshot: doc.snapshot, pageIds: () => pageIds });
+    await tracker.begin(doc.page("p1"));
+    edit(doc.live);
+    return tracker.finish();
+  };
+  const moveIn = (live: Map<string, Set<string>>) => {
+    live.get("p2")!.delete("existing");
+    live.get("p1")!.add("existing");
+  };
+
+  test("with a page not compared, the record and the error say ids may be moved layers", async () => {
+    const record = await run(["p1", "p2"], moveIn);
+    expect(record.created).toEqual(["existing"]);
+    expect(record.mayIncludeMoved).toBe(true);
+    expect(record.note).toContain("moved in from another page");
+    const failed = attachChanges({ error: "boom" }, record);
+    const line = failed.error!.split("\n").find((l) => l.startsWith("Changes: "))!;
+    expect(line).toContain("moved in from another page");
+    expect(line).toContain("before deleting");
+  });
+
+  test("a layer moved away gets the same doubt", async () => {
+    const record = await run(["p1", "p2"], (live) => {
+      live.get("p1")!.delete("gone");
+      live.get("p2")!.add("gone");
+    });
+    expect(record.removed).toEqual(["gone"]);
+    expect(record.mayIncludeMoved).toBe(true);
+    expect(record.note).toContain("moved away");
+  });
+
+  test("with every page compared, or nothing listed, there is no doubt to state", async () => {
+    const one = await run(["p1"], (live) => live.get("p1")!.add("new"));
+    expect(one.mayIncludeMoved).toBeUndefined();
+    expect(attachChanges({ error: "boom" }, one).error).not.toContain("moved in");
+    const none = await run(["p1", "p2"], () => {});
+    expect(none.mayIncludeMoved).toBeUndefined();
+  });
+
+  // Both pages end up compared, but p2's first snapshot already lacks the layer that left it.
+  test("a page first reached after the work began may be where a layer came from", async () => {
+    const visitLate = async (untouched: boolean) => {
+      const doc = makeFile({ p1: ["a"], p2: ["existing"] });
+      const tracker = new ChangeTracker({
+        snapshot: doc.snapshot,
+        pageIds: () => ["p1", "p2"],
+      });
+      await tracker.begin(doc.page("p1"));
+      await tracker.ready();
+      if (!untouched) moveIn(doc.live);
+      await tracker.visit(doc.page("p2"), { untouched });
+      if (untouched) moveIn(doc.live);
+      doc.live.get("p1")!.add("new");
+      return tracker.finish();
+    };
+    const late = await visitLate(false);
+    expect(late.created).toEqual(["existing", "new"]);
+    expect(late.mayIncludeMoved).toBe(true);
+    // Reached before any edit (an import's parent page), its snapshot is as good as the first.
+    const early = await visitLate(true);
+    expect(early.created).toEqual(["new"]);
+    expect(early.mayIncludeMoved).toBeUndefined();
+  });
+
+  test("a page deleted during the job still counts as not compared", async () => {
+    const pages = ["p1", "p2"];
+    const record = await run(pages, (live) => {
+      moveIn(live);
+      pages.pop();
+    });
+    expect(record.mayIncludeMoved).toBe(true);
+  });
+});
+
+// A list that may lack layers says so, even (above all) when it is empty.
+describe("pages first compared part-way through", () => {
+  /** A job on p1 whose `edit` runs after the work began; `pageIds` is the file's live list. */
+  const run = async (
+    initial: Record<string, string[]>,
+    edit: (doc: ReturnType<typeof makeFile>, tracker: ChangeTracker) => Promise<void> | void,
+    pageIds: (live: Map<string, Set<string>>) => string[] = (live) => [...live.keys()]
+  ) => {
+    const doc = makeFile(initial);
+    const tracker = new ChangeTracker({
+      snapshot: doc.snapshot,
+      pageIds: () => pageIds(doc.live),
+      isRemoved: (page) => !doc.live.has(page.id),
+    });
+    await tracker.begin(doc.page("p1"));
+    await tracker.ready();
+    await edit(doc, tracker);
+    return tracker.finish();
+  };
+
+  test("layers on a page the job made are listed, also those added before it was current", async () => {
+    const record = await run({ p1: ["a"] }, async (doc, tracker) => {
+      doc.live.set("made", new Set(["early"]));
+      await tracker.visit({ id: "made" });
+      doc.live.get("made")!.add("later");
+    });
+    expect(record.created).toEqual(["early", "later"]);
+    expect(record.mayBeIncomplete).toBeUndefined();
+    expect(record.mayIncludeMoved).toBeUndefined();
+  });
+
+  test("an existing page reached after a deletion there flags the empty lists", async () => {
+    const record = await run({ p1: ["a"], p2: ["x", "gone"] }, async (doc, tracker) => {
+      doc.live.get("p2")!.delete("gone");
+      await tracker.visit(doc.page("p2"));
+    });
+    expect(record.counts).toEqual({ created: 0, changed: null, removed: 0 });
+    expect(record.mayBeIncomplete).toBe(true);
+    expect(record.note).toContain("may be missing");
+    const line = attachChanges({ error: "boom" }, record).error!.split("\n")[1]!;
+    expect(line).toStartWith("Changes: created 0, removed 0");
+    expect(line).toContain("may be missing");
+  });
+
+  // A script can load a page and edit it without making it current: nothing shows it did.
+  test("a page never compared flags the lists, whether it was there, made or deleted", async () => {
+    const edited = await run(
+      { p1: ["a"], p2: ["x"] },
+      (doc) => void doc.live.get("p2")!.delete("x")
+    );
+    expect(edited.mayBeIncomplete).toBe(true);
+    expect(attachChanges({ error: "boom" }, edited).error).toContain("Changes: created 0");
+
+    const made = await run({ p1: ["a"] }, (doc) => void doc.live.set("made", new Set(["f"])));
+    expect(made.mayBeIncomplete).toBe(true);
+    const gone = await run({ p1: ["a"], p2: ["x"] }, (doc) => void doc.live.delete("p2"));
+    expect(gone.mayBeIncomplete).toBe(true);
+  });
+
+  test("a page list that can't be read makes a late page's lists incomplete", async () => {
+    const record = await run(
+      { p1: ["a"], p2: ["x"] },
+      async (doc, tracker) => void (await tracker.visit(doc.page("p2"))),
+      () => {
+        throw new Error("no page list");
+      }
+    );
+    expect(record.mayBeIncomplete).toBe(true);
+  });
+
+  test("a skipped page flags the lists, on the error too", async () => {
+    const tracker = new ChangeTracker({ snapshot: async () => null, pageIds: () => ["p1"] });
+    await tracker.begin({ id: "p1" });
+    await tracker.ready();
+    const record = await tracker.finish();
+    expect(record.mayBeIncomplete).toBe(true);
+    expect(attachChanges({ error: "boom" }, record).error).toContain("may be missing");
+  });
+
+  test("with every page compared from the start, there is nothing to flag", async () => {
+    const only = await run({ p1: ["a"] }, () => {});
+    expect(only.mayBeIncomplete).toBeUndefined();
+    expect(only.note).toBeUndefined();
+    expect(attachChanges({ error: "boom" }, only).error).toBe("boom");
+    const early = await run({ p1: ["a"], p2: ["x"] }, (doc, tracker) =>
+      tracker.visit(doc.page("p2"), { untouched: true })
+    );
+    expect(early.mayBeIncomplete).toBeUndefined();
+  });
+});
+
 describe("followPageSwitches", () => {
   /** A fake `figma` with one currentpagechange listener slot. */
   const fakeFigma = (start: SnapshotPage) => {
@@ -252,7 +470,7 @@ describe("followPageSwitches", () => {
   test("the note says which pages are compared", async () => {
     const record = diffSnapshots(pageMap({ p1: ["a"] }), pageMap({ p1: ["a", "b"] }));
     expect(record.note).toContain(
-      "Only the start page and the pages made current during the job are compared"
+      "Only the start page, the pages made current during the job and the page of an import's parent are compared"
     );
   });
 });
@@ -263,9 +481,10 @@ describe("released jobs and notes", () => {
     note: "This job was released from the queue while still running; its changes can't be told apart from the next job's.",
   };
 
-  test("a released job's failure carries no ids and no Changes line", () => {
+  // A caller that gets an error sees only its text, so the doubt is said there too.
+  test("a released job's failure carries no ids and no Changes line, and says why", () => {
     const out = attachUnreliable({ type: "t", requestId: "r", error: "Cancelled by request" });
-    expect(out.error).toBe("Cancelled by request");
+    expect(out.error).toBe(`Cancelled by request\n${unreliable.note}`);
     expect(out.changes).toEqual(unreliable);
   });
 
@@ -275,6 +494,50 @@ describe("released jobs and notes", () => {
       changes: unreliable,
     });
     expect(attachUnreliable({ type: "t", requestId: "r", data: 5 }).data).toBe(5);
+  });
+
+  // A released script still running beside the next job can add layers the next job's snapshots
+  // pick up, and its edits join that job's undo step.
+  test("a job that ran beside a released one keeps its ids, marked unreliable", async () => {
+    const file = makeFile({ p1: ["a"] });
+    const tracker = new ChangeTracker({ snapshot: file.snapshot });
+    tracker.markOverlapped(["req-9"]);
+    await tracker.begin(file.page("p1"));
+    const record = await tracker.finish();
+    expect(record.unreliable).toBe(true);
+    expect(record.created).toEqual([]);
+    expect(record.note).toContain("req-9");
+    expect(record.note).toContain("inspect the file before undoing");
+    // A failure's line of ids says the doubt too.
+    const withIds = { ...record, created: ["1:2"], counts: { ...record.counts, created: 1 } };
+    const failed = attachChanges({ type: "t", requestId: "r", error: "boom" }, withIds);
+    expect(failed.error).toContain("(ids: 1:2) (full list: get_job)\nUnreliable:");
+    expect(failed.changes).toBe(withIds);
+    // Nothing created or removed: the other job may still have edited what is there.
+    const none = attachChanges({ type: "t", requestId: "r", error: "boom" }, record);
+    expect(none.error).toMatch(/^boom\nUnreliable: .*inspect the file before undoing/);
+  });
+
+  test("a job that overlapped nothing carries no unreliable mark", async () => {
+    const file = makeFile({ p1: ["a"] });
+    const tracker = new ChangeTracker({ snapshot: file.snapshot });
+    tracker.markOverlapped([]);
+    await tracker.begin(file.page("p1"));
+    expect("unreliable" in (await tracker.finish())).toBe(false);
+  });
+
+  test("with no record to give, the overlap is still said", () => {
+    const out = attachUnreliable({ type: "t", requestId: "r", data: { ok: 1 } }, ["req-9"]);
+    expect(out.data).toEqual({
+      ok: 1,
+      changes: { unreliable: true, overlapped: true, note: overlapNote(["req-9"]) },
+    });
+  });
+
+  test("a failure with no record to give says the overlap in its text", () => {
+    const out = attachUnreliable({ type: "t", requestId: "r", error: "boom" }, ["req-9"]);
+    expect(out.error).toMatch(/^boom\nUnreliable: /);
+    expect(out.changes).toMatchObject({ unreliable: true, overlapped: true });
   });
 
   test("a note added to the tracker always shows, even when nothing changed", async () => {
@@ -318,6 +581,21 @@ describe("snapshotPage", () => {
     expect(reads()).toBeLessThan(100); // far fewer reads than a full walk of 100 branches' nodes
   });
 
+  // With the flag on, Figma leaves hidden layers inside instances out of `children`: a script that
+  // turned it on would otherwise seem to have removed them.
+  test("hidden layers in instances are walked even when a script skips them, and its flag is kept", async () => {
+    const host = { skipInvisibleInstanceChildren: true };
+    const page = {
+      id: "p",
+      async loadAsync() {},
+      get children() {
+        return host.skipInvisibleInstanceChildren ? [{ id: "1" }] : [{ id: "1" }, { id: "hidden" }];
+      },
+    };
+    expect(await snapshotPage(page, host)).toEqual(new Set(["1", "hidden"]));
+    expect(host.skipInvisibleInstanceChildren).toBe(true);
+  });
+
   test("a page of exactly 50,000 nodes is kept", async () => {
     const small = wideFakePage("ok", 1, 49_999).page; // 1 + 49,999 = 50,000
     expect((await snapshotPage(small))?.size).toBe(50_000);
@@ -343,6 +621,10 @@ describe("attachChanges", () => {
     const out = attachChanges({ type: "t", requestId: "r", error: "boom" }, record);
     expect(out.error).toBe(
       "boom\nChanges: created 2, removed 1 (ids: b, c, a) (full list: get_job)"
+    );
+    // A relay from before jobs has no get_job to name.
+    expect(attachChanges({ type: "t", requestId: "r", error: "boom" }, record, false).error).toBe(
+      "boom\nChanges: created 2, removed 1 (ids: b, c, a)"
     );
   });
 

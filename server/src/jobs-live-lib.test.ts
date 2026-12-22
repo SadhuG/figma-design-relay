@@ -5,7 +5,11 @@ import {
   awaitKindScript,
   bareAwaitScript,
   cleanupScript,
+  cleanupVerdict,
+  otherRunsScript,
+  dropVerdict,
   formatLine,
+  reconnectVerdict,
   framesScript,
   guardApisScript,
   guardBasicsScript,
@@ -15,7 +19,7 @@ import {
   isFinished,
   listNamesScript,
   manualChecklist,
-  maxPerWindow,
+  ratePerSecond,
   median,
   namesInOrder,
   normalizeResult,
@@ -91,11 +95,12 @@ describe("statistics", () => {
     expect(median([])).toBeNaN();
   });
 
-  test("maxPerWindow counts the busiest second", () => {
-    expect(maxPerWindow([0, 200, 400, 600, 800, 1000])).toBe(5);
-    expect(maxPerWindow([0, 1000, 2000])).toBe(1);
-    expect(maxPerWindow([900, 0, 100, 200, 300, 400])).toBe(6);
-    expect(maxPerWindow([])).toBe(0);
+  test("ratePerSecond is the average over the whole span, whatever one delivery's delay", () => {
+    expect(ratePerSecond([0, 200, 400, 600, 800, 1000])).toBe(5);
+    expect(ratePerSecond([1000, 0, 250, 400, 600, 800])).toBe(5);
+    expect(ratePerSecond([0, 100, 200, 300])).toBe(10);
+    expect(ratePerSecond([5])).toBe(0);
+    expect(ratePerSecond([])).toBe(0);
   });
 
   test("runsInOrder rejects overlap and accepts touching runs", () => {
@@ -183,6 +188,12 @@ describe("resolveRunning", () => {
     expect(out.json.value).toEqual({ n: 1 });
     expect(out.isError).toBe(false);
     expect(out.changes).toEqual({ created: [] });
+  });
+
+  test("a queued answer is followed the same way", async () => {
+    const queued = { isError: false, text: "", json: { state: "queued", jobId: "j3" } };
+    const out = await resolveRunning(queued, async () => ({ state: "done", data: { value: 2 } }));
+    expect(out.json.value).toBe(2);
   });
 
   test("a job that failed comes back as an error with its text", async () => {
@@ -291,6 +302,35 @@ describe("script sources", () => {
     expect(names).toEqual([`${PREFIX}a`, `${PREFIX}b`]);
   });
 
+  // Another run (a second client, or one that died) may have layers here too: they are its.
+  test("cleanup leaves another run's layers, and lists them apart", async () => {
+    expect(PREFIX).toMatch(/^JOBS-LIVE-[a-z0-9]{6,}-$/);
+    const removed: string[] = [];
+    const layer = (name: string) => ({ name, remove: () => removed.push(name) });
+    const other = "JOBS-LIVE-otherrun-a";
+    const figma = { currentPage: { children: [layer(other), layer(`${PREFIX}a`), layer("Hero")] } };
+    expect(await compiles(otherRunsScript())(figma, undefined)).toEqual([other]);
+    await compiles(cleanupScript())(figma, undefined);
+    expect(removed).toEqual([`${PREFIX}a`]);
+  });
+
+  // Slides moves a script's new layers off the page into a slide.
+  test("in Slides, listing and cleanup reach the layers inside each slide", async () => {
+    const removed: string[] = [];
+    const layer = (name: string) => ({ name, remove: () => removed.push(name) });
+    const slide = { type: "SLIDE", name: "1", children: [layer("Hero"), layer(`${PREFIX}a`)] };
+    const figma = {
+      editorType: "slides",
+      currentPage: {
+        children: [{ type: "SLIDE_GRID", name: "grid" }],
+        findAll: (match: (n: unknown) => boolean) => [slide].filter(match),
+      },
+    };
+    expect(await compiles(listNamesScript())(figma, undefined)).toEqual([`${PREFIX}a`]);
+    expect(await compiles(cleanupScript())(figma, undefined)).toEqual({ removed: 1 });
+    expect(removed).toEqual([`${PREFIX}a`]);
+  });
+
   test("bad script kinds are refused", () => {
     expect(() => awaitKindScript("t", "nope", 1)).toThrow("unknown await kind");
     expect(() => redeclareScript("nope")).toThrow("unknown redeclaration");
@@ -305,5 +345,354 @@ describe("script sources", () => {
 
   test("--baseline-file parses", () => {
     expect(parseArgs(["--port", "1995", "--baseline-file", "k"]).baselineFile).toBe("k");
+  });
+});
+
+describe("cleanupVerdict", () => {
+  test("a clean file passes", () => {
+    expect(cleanupVerdict(0)).toEqual({ ok: true });
+  });
+
+  test("layers left over fail, counted", () => {
+    const v = cleanupVerdict(3);
+    expect(v.ok).toBe(false);
+    expect(v.reason).toContain("3 JOBS-LIVE layers");
+  });
+
+  test("a sweep that couldn't read the file fails too: the fixture is unknown", () => {
+    const v = cleanupVerdict(-1);
+    expect(v.ok).toBe(false);
+    expect(v.reason).toContain("could not be checked");
+  });
+});
+
+describe("reconnectVerdict", () => {
+  const poll = (keys: string[], connectedAt?: number) => ({ keys, connectedAt });
+
+  test("passes when the file's own key disappears and comes back", () => {
+    const v = reconnectVerdict("k1", [poll(["k1", "k2"], 1), poll(["k2"]), poll(["k1", "k2"], 9)]);
+    expect(v.ok).toBe(true);
+  });
+
+  test("passes when its connection time changed between polls (a drop faster than a poll)", () => {
+    expect(reconnectVerdict("k1", [poll(["k1"], 1), poll(["k1"], 5)]).ok).toBe(true);
+  });
+
+  test("fails when only another file stayed connected and the selected one never dropped", () => {
+    const v = reconnectVerdict("k1", [poll(["k1", "k2"], 1), poll(["k1", "k2"], 1)]);
+    expect(v.ok).toBe(false);
+    expect(v.reason).toContain("never saw k1 disconnect");
+  });
+
+  test("fails when the file came back under another key, even with others still connected", () => {
+    const v = reconnectVerdict("k1", [poll(["k1", "k2"], 1), poll(["k2"]), poll(["k2", "k9"])]);
+    expect(v.ok).toBe(false);
+    expect(v.reason).toContain("never came back");
+    expect(v.reason).toContain("k2,k9");
+  });
+
+  test("a failed list_files poll is unknown, never an observed absence", () => {
+    const failed = { keys: undefined, connectedAt: undefined };
+    const v = reconnectVerdict("k1", [poll(["k1"], 1), failed, poll(["k1"], 1)]);
+    expect(v.ok).toBe(false);
+    expect(v.reason).toContain("never saw k1 disconnect");
+    expect(v.reason).toContain("1 poll failed");
+  });
+
+  test("a failed poll between a real absence and the return doesn't hide either", () => {
+    const failed = { keys: undefined };
+    expect(reconnectVerdict("k1", [poll(["k1"], 1), poll([]), failed, poll(["k1"], 7)]).ok).toBe(
+      true
+    );
+  });
+});
+
+describe("dropVerdict", () => {
+  // Every event carries `at`, when the harness got it; `finishedAt` is the relay's own time.
+  const poll = (at: number, keys: string[] | undefined, connectedAt?: number) => ({
+    kind: "poll" as const,
+    at,
+    keys,
+    connectedAt,
+  });
+  // `progressAt` and `lostAt`: when the relay last heard the script report, and when it lost the
+  // job, by its own clock.
+  const state = (at: number, s: string, progressAt?: number, lostAt?: number) => ({
+    kind: "state" as const,
+    at,
+    state: s,
+    ...(progressAt === undefined ? {} : { progressAt }),
+    ...(lostAt === undefined ? {} : { lostAt }),
+  });
+
+  test("the file dropping before the relay finished the job, then done, passes", () => {
+    const v = dropVerdict(
+      "k1",
+      [
+        state(100, "running", 90),
+        poll(200, ["k1"], 1),
+        poll(900, []),
+        poll(1000, ["k1"], 2),
+        state(1200, "running", 1150),
+        state(2000, "done"),
+      ],
+      1500
+    );
+    expect(v.ok).toBe(true);
+  });
+
+  test("a drop after the job finished, seen before get_job said so, is not a pass", () => {
+    // Done at 1500 by the relay's clock; the harness saw the file gone at 1800 and done at 2000.
+    const v = dropVerdict(
+      "k1",
+      [state(100, "running"), poll(200, ["k1"], 1), poll(1800, []), state(2000, "done")],
+      1500
+    );
+    expect(v.ok).toBe(false);
+    expect(v.reason).toContain("no drop was observed before the job finished");
+  });
+
+  test("without the relay's finish time only a lost reading counts", () => {
+    const v = dropVerdict("k1", [state(100, "running"), poll(900, []), state(2000, "done")]);
+    expect(v.ok).toBe(false);
+    expect(v.reason).toContain("no drop was observed");
+  });
+
+  test("lost, then re-attached, then done passes: lost is recoverable", () => {
+    const v = dropVerdict(
+      "k1",
+      [
+        state(100, "running", 90),
+        state(400, "lost", 90),
+        state(900, "running", 90),
+        state(1200, "running", 1100),
+        state(2000, "done", 1800),
+      ],
+      1900
+    );
+    expect(v.ok).toBe(true);
+  });
+
+  test("a failed poll before the finish is not a drop", () => {
+    const v = dropVerdict(
+      "k1",
+      [state(100, "running"), poll(200, ["k1"], 1), poll(800, undefined), state(2000, "done")],
+      1500
+    );
+    expect(v.ok).toBe(false);
+    expect(v.reason).toContain("no drop was observed");
+  });
+
+  test("a new connection time before the finish counts as a drop", () => {
+    const v = dropVerdict(
+      "k1",
+      [
+        state(50, "running", 40),
+        poll(100, ["k1"], 1),
+        poll(700, ["k1"], 4),
+        state(900, "running", 850),
+        state(2000, "done"),
+      ],
+      1500
+    );
+    expect(v.ok).toBe(true);
+  });
+
+  // The last report before the drop (380) is first seen after it: it proves nothing.
+  test("a job that ends with no progress heard after the reconnect fails", () => {
+    const v = dropVerdict(
+      "k1",
+      [
+        state(100, "running", 90),
+        state(400, "lost", 90),
+        state(900, "running", 380),
+        state(2000, "done"),
+      ],
+      1900
+    );
+    expect(v.ok).toBe(false);
+    expect(v.reason).toContain("no progress was heard after the reconnect");
+  });
+
+  test("progress between the reconnect and the poll that saw it counts", () => {
+    // Connected again at 700 by the relay's clock, progress at 800, the harness's poll at 900.
+    const v = dropVerdict(
+      "k1",
+      [
+        state(50, "running", 40),
+        poll(100, ["k1"], 1),
+        poll(900, ["k1"], 700),
+        state(950, "running", 800),
+        state(2000, "done", 800),
+      ],
+      1500
+    );
+    expect(v.ok).toBe(true);
+  });
+
+  test("a reconnect the relay timed before the finish counts, however late its poll came", () => {
+    // Connected again at 320, progress at 350, done at 375 by the relay; the poll landed at 480.
+    const events = [
+      state(50, "running", 40),
+      poll(100, ["k1"], 1),
+      state(400, "done", 350),
+      poll(480, ["k1"], 320),
+    ];
+    expect(dropVerdict("k1", events, 375).ok).toBe(true);
+    // Connected again only after the finish: that drop proves nothing.
+    const late = [...events.slice(0, 3), poll(480, ["k1"], 380)];
+    expect(dropVerdict("k1", late, 375).ok).toBe(false);
+  });
+
+  test("a lost reading that arrives after the reconnect was seen keeps the reconnect's time", () => {
+    // Back at 700 (seen at 750); get_job's "lost", sampled before that, lands at 800. Progress
+    // came at 760, before any later poll.
+    const v = dropVerdict(
+      "k1",
+      [
+        state(50, "running", 40),
+        poll(100, ["k1"], 1),
+        poll(750, ["k1"], 700),
+        state(800, "lost", 40, 600),
+        poll(1000, ["k1"], 700),
+        state(1050, "running", 760),
+        state(2000, "done", 760),
+      ],
+      1500
+    );
+    expect(v.ok).toBe(true);
+    // A second real drop shows a new connection time, and progress must follow that one.
+    const twice = dropVerdict(
+      "k1",
+      [
+        state(50, "running", 40),
+        poll(100, ["k1"], 1),
+        poll(750, ["k1"], 700),
+        state(800, "lost", 760),
+        poll(1000, ["k1"], 900),
+        state(2000, "done", 760),
+      ],
+      1500
+    );
+    expect(twice.ok).toBe(false);
+    // The same with neither drop sampled as `lost`: the last reconnect still decides.
+    const unseen = (progressAt: number) =>
+      dropVerdict(
+        "k1",
+        [
+          state(50, "running", 40),
+          poll(100, ["k1"], 1),
+          poll(750, ["k1"], 700),
+          poll(1000, ["k1"], 900),
+          state(2000, "done", progressAt),
+          poll(2100, ["k1"], 1600),
+        ],
+        1500
+      );
+    expect(unseen(760).ok).toBe(false);
+    // A reconnect after the finish (1600) says nothing about the job.
+    expect(unseen(950).ok).toBe(true);
+    // A second outage seen as an absent file, back with no connection time: progress between the
+    // two outages proves nothing.
+    const absent = (progressAt: number) =>
+      dropVerdict(
+        "k1",
+        [
+          state(50, "running", 40),
+          poll(100, ["k1"], 1),
+          poll(750, ["k1"], 700),
+          state(800, "running", 760),
+          poll(900, []),
+          poll(1000, ["k1"]),
+          state(2000, "done", progressAt),
+        ],
+        1500
+      );
+    expect(absent(760).ok).toBe(false);
+    expect(absent(1100).ok).toBe(true);
+    // A poll delayed past the second loss (at 850) still shows the first connection: too old.
+    const delayed = (progressAt: number) =>
+      dropVerdict(
+        "k1",
+        [
+          state(50, "running", 40),
+          poll(100, ["k1"], 1),
+          poll(750, ["k1"], 700),
+          state(900, "lost", 760, 850),
+          poll(950, ["k1"], 700),
+          poll(1000, ["k1"]),
+          state(2000, "done", progressAt),
+        ],
+        1500
+      );
+    expect(delayed(760).ok).toBe(false);
+    expect(delayed(1100).ok).toBe(true);
+    // The reconnect at 700 is known; a `lost` answer from before it (loss at 600) lands later.
+    const lateLost = (progressAt: number) =>
+      dropVerdict(
+        "k1",
+        [
+          state(50, "running", 40),
+          poll(100, ["k1"], 1),
+          poll(750, ["k1"], 700),
+          state(800, "lost", 40, 600),
+          state(2000, "done", progressAt),
+        ],
+        1500
+      );
+    expect(lateLost(760).ok).toBe(true);
+    expect(lateLost(650).ok).toBe(false);
+    // The same, but the first poll to succeed already shows the reconnect, so only the loss time
+    // tells it from the connection that dropped.
+    const firstPoll = (progressAt: number, between: ReturnType<typeof poll>[] = []) =>
+      dropVerdict(
+        "k1",
+        [
+          state(50, "running", 40),
+          poll(750, ["k1"], 700),
+          ...between,
+          state(800, "lost", 40, 600),
+          state(2000, "done", progressAt),
+        ],
+        1500
+      );
+    expect(firstPoll(760).ok).toBe(true);
+    expect(firstPoll(650).ok).toBe(false);
+    // Gone again before the `lost` answer lands: that connection is over, and nothing shows the next.
+    expect(firstPoll(760, [poll(780, [])]).ok).toBe(false);
+    // The replacement socket (700) registers before the old one's close marks the job lost (730):
+    // only progress after that loss came over the replacement.
+    const lateClose = (progressAt: number) =>
+      dropVerdict(
+        "k1",
+        [
+          state(50, "running", 40),
+          poll(750, ["k1"], 700),
+          state(760, "lost", 40, 730),
+          state(2000, "done", progressAt),
+        ],
+        1500
+      );
+    expect(lateClose(780).ok).toBe(true);
+    expect(lateClose(720).ok).toBe(false);
+  });
+
+  test("a job still going at the cutoff is a timeout, not an end", () => {
+    const v = dropVerdict("k1", [
+      state(100, "running", 90),
+      state(400, "lost", 90),
+      state(900, "running", 850),
+      state(180_000, "stalled", 950),
+    ]);
+    expect(v.ok).toBe(false);
+    expect(v.reason).toContain("timed out with the job still stalled");
+    expect(v.reason).not.toContain("ended");
+  });
+
+  test("a job still lost at the cutoff timed out: it could yet re-attach", () => {
+    const v = dropVerdict("k1", [state(100, "running"), state(500, "lost")]);
+    expect(v.ok).toBe(false);
+    expect(v.reason).toContain("timed out with the job still lost");
+    expect(v.reason).not.toContain("ended");
   });
 });

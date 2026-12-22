@@ -37,16 +37,16 @@ Some facts describe the code rather than a decision about it, so they go stale w
 thinks of as docs changes. Check whichever triggers the task touched and fix what moved **in the
 task's own last commit**:
 
-| When you…                                               | Re-check                                                                                                                                        |
-| ------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| ran `bun test` in either package                        | test counts in CLAUDE.md's Commands table — from the `Ran N tests` line, never an estimate                                                      |
-| edited a file named under a Landmarks list              | that landmark's line (`grep -n` the symbol) in `.claude/rules/server.md` or `plugin.md`, and any claim beside it ("awaited at four call sites") |
-| added, removed or split a source module                 | CLAUDE.md's Layout tree **and** README's Structure tree                                                                                         |
-| added or removed an MCP tool                            | "N MCP tool registrations" in CLAUDE.md's Layout, and README's Available Tools table                                                            |
-| added a test file or a new kind of test                 | README's "Tests and type-checking" comments                                                                                                     |
-| finished or started a plan step                         | its checkbox in the plan markdown, then rebuild the HTML (`.claude/rules/docs.md`)                                                              |
-| finished a phase                                        | the plan-set table in `docs/superpowers/README.md` and the card in `docs/superpowers/index.html`                                                |
-| learned something a probe, live check or failure taught | the rule file or skill it belongs in; a surprise that cost time goes in with the symptom first                                                  |
+| When you…                                                           | Re-check                                                                                                                                        |
+| ------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| ran `bun test` in either package                                    | test counts in CLAUDE.md's Commands table — from the `Ran N tests` line, never an estimate                                                      |
+| edited a file named under a Landmarks list                          | that landmark's line (`grep -n` the symbol) in `.claude/rules/server.md` or `plugin.md`, and any claim beside it ("awaited at four call sites") |
+| added, removed or split a source module                             | CLAUDE.md's Layout tree                                                                                                                         |
+| added or removed an MCP tool                                        | "N MCP tool registrations" in CLAUDE.md's Layout, and README's Available tools table and its total                                              |
+| changed setup, updating, the panel's wording or the release archive | README and `docs/guides/agent-setup.md`, which repeat those steps                                                                               |
+| finished or started a plan step                                     | its checkbox in the plan markdown, then rebuild the HTML (`.claude/rules/docs.md`)                                                              |
+| finished a phase                                                    | the plan-set table in `docs/superpowers/README.md` and the card in `docs/superpowers/index.html`                                                |
+| learned something a probe, live check or failure taught             | the rule file or skill it belongs in; a surprise that cost time goes in with the symptom first                                                  |
 
 Take every number from a command run in this session. Add as few volatile facts as you can: before
 writing one down, ask what a reader would do differently knowing it. If nothing moved, leave the

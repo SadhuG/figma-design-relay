@@ -10,6 +10,7 @@ import { CallHistory } from "./history.js";
 import { Leader } from "./leader.js";
 import { Node } from "./node.js";
 import { registerTools } from "./tools.js";
+import { RUN_SCRIPT_FONTS } from "./types.js";
 import { VERSION } from "./version.js";
 
 /**
@@ -139,6 +140,26 @@ test("a current leader serves /rpc/v15 like /rpc", async () => {
   }
 });
 
+/**
+ * Waits for the plugin socket to open. If it never does, stops the socket and everything given
+ * before rethrowing, so a failed handshake leaves no leader holding a port.
+ */
+async function openOrStop(
+  socket: WebSocket,
+  ...running: Array<{ stop(): unknown } | undefined>
+): Promise<void> {
+  try {
+    await new Promise<void>((resolve, reject) => {
+      socket.once("open", resolve);
+      socket.once("error", reject);
+    });
+  } catch (error) {
+    socket.terminate();
+    for (const item of running) item?.stop();
+    throw error;
+  }
+}
+
 test("failed leader attempts release their heartbeat intervals", async () => {
   const leader = new Leader(0);
   await leader.start();
@@ -175,10 +196,7 @@ test("follower sees the same timeout message", async () => {
   await leader.start();
   const port = leader.address()!.port;
   const plugin = new WebSocket(`ws://127.0.0.1:${port}/ws?fileKey=silent`);
-  await new Promise<void>((resolve, reject) => {
-    plugin.once("open", resolve);
-    plugin.once("error", reject);
-  });
+  await openOrStop(plugin, leader);
   const received = new Promise<{ requestId: string }>((resolve) =>
     plugin.once("message", (data) => resolve(JSON.parse(data.toString())))
   );
@@ -261,10 +279,7 @@ test("notice survives the follower hop", async () => {
   await leader.start();
   const port = leader.address()!.port;
   const plugin = new WebSocket(`ws://127.0.0.1:${port}/ws?fileKey=real&fileName=Real%20File`);
-  await new Promise<void>((resolve, reject) => {
-    plugin.once("open", resolve);
-    plugin.once("error", reject);
-  });
+  await openOrStop(plugin, leader);
   plugin.once("message", (raw) => {
     const request = JSON.parse(raw.toString());
     plugin.send(JSON.stringify({ ...request, data: { shape: "unchanged" } }));
@@ -286,16 +301,14 @@ test("a follower is refused an unknown relay- key", async () => {
   await leader.start();
   const port = leader.address()!.port;
   const plugin = new WebSocket(`ws://127.0.0.1:${port}/ws?fileKey=real&fileName=Real%20File`);
-  await new Promise<void>((resolve, reject) => {
-    plugin.once("open", resolve);
-    plugin.once("error", reject);
-  });
+  await openOrStop(plugin, leader);
   try {
     const node = new Node(port);
     const err = await node
       .sendWithParams("get_node", ["1:1"], undefined, "relay-zzz-1")
       .catch((e: Error) => e);
     expect(err).toBeInstanceOf(Error);
+    // The same refusal as on the leader itself, listing what is open.
     expect((err as Error).message).toContain("That file is not open in Figma");
     expect((err as Error).message).toContain("Real File (real)");
   } finally {
@@ -332,6 +345,46 @@ test("a follower reports and compares against the leader's version, not its own"
     fakeLeader.stop(true);
   }
 });
+
+// A blank fileKey names no file; it must not fall through to "the only open file".
+for (const role of ["leader", "follower"] as const) {
+  test(`search_design_system refuses a blank fileKey on a ${role}`, async () => {
+    const probe = new Leader(0);
+    await probe.start();
+    const port = probe.address()!.port;
+    let leader: Leader | undefined = probe;
+    const node = new Node(port);
+    if (role === "leader") {
+      probe.stop();
+      leader = undefined;
+      await node.becomeLeader();
+    }
+    const plugin = new WebSocket(`ws://127.0.0.1:${port}/ws?fileKey=only&fileName=Only`);
+    await openOrStop(plugin, node, leader);
+    let received = false;
+    plugin.on("message", () => {
+      received = true;
+    });
+    try {
+      const handlers = new Map<string, (...args: any[]) => Promise<any>>();
+      registerTools(
+        { tool: (name: string, ...args: any[]) => handlers.set(name, args.at(-1)) } as any,
+        node,
+        port
+      );
+      for (const fileKey of ["", "   "]) {
+        const result = await handlers.get("search_design_system")!({ query: "button", fileKey });
+        expect(result.isError).toBe(true);
+        expect(result.content[0].text).toContain("fileKey is empty");
+      }
+      expect(received).toBe(false);
+    } finally {
+      plugin.terminate();
+      node.stop();
+      leader?.stop();
+    }
+  });
+}
 
 test("a real leader answers list_files with its own version", async () => {
   const leader = new Leader(0);
@@ -386,10 +439,7 @@ test("fonts, fontsOptional, family and refresh survive the follower hop", async 
   const plugin = new WebSocket(
     `ws://127.0.0.1:${port}/ws?fileKey=real&fileName=Real%20File&pluginVersion=${VERSION}`
   );
-  await new Promise<void>((resolve, reject) => {
-    plugin.once("open", resolve);
-    plugin.once("error", reject);
-  });
+  await openOrStop(plugin, leader);
   const seen: any[] = [];
   plugin.on("message", (raw) => {
     const request = JSON.parse(raw.toString());
@@ -399,8 +449,9 @@ test("fonts, fontsOptional, family and refresh survive the follower hop", async 
   try {
     const node = new Node(port); // never became leader, so it proxies over /rpc
     const fonts = [{ family: "Inter", style: "Bold" }];
+    // A script that names fonts always travels as run_script_fonts, never as plain run_script.
     await node.sendWithParams(
-      "run_script",
+      RUN_SCRIPT_FONTS,
       undefined,
       { code: "1", fonts, fontsOptional: true },
       "real"
@@ -425,7 +476,7 @@ test("fonts, fontsOptional, family and refresh survive the follower hop", async 
       { pageId: "0:1", width: 300, height: 200, nearNodeId: "1:5", prefer: "below", gap: 80 },
       "real"
     );
-    const script = seen.find((r) => r.type === "run_script");
+    const script = seen.find((r) => r.type === RUN_SCRIPT_FONTS);
     expect(script.params).toMatchObject({ code: "1", fonts, fontsOptional: true });
     const helper = seen.find((r) => r.type === "script_helpers");
     expect(helper.params).toMatchObject({ action: "save", name: "slug-tools", code: "return {};" });
@@ -701,6 +752,88 @@ test("import_html_layers through a follower: images, report and text arrive; a r
     process.chdir(previousCwd);
     await rm(dir, { recursive: true, force: true });
     plugin.terminate();
+    leader.stop();
+  }
+});
+
+test("a keyed call is refused before it reaches a leader that predates jobs", async () => {
+  // A 0.13 leader: its /ping has a version but no jobs flag, and its validation would strip
+  // requestKey, so a retry could run the script twice.
+  // Its /ping even claims jobs, as a newer leader's did a moment before an old one took the
+  // port: only the route the keyed call travels on can tell.
+  const rpcCalls: unknown[] = [];
+  const old = Bun.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    fetch: async (req) => {
+      const { pathname } = new URL(req.url);
+      if (pathname === "/ping") {
+        return Response.json({ status: "ok", version: "0.13.0", jobs: true });
+      }
+      // A 0.13 leader's router: anything but its own routes is a 404, before any dispatch.
+      if (pathname !== "/rpc") return new Response("Not found", { status: 404 });
+      rpcCalls.push(await req.json());
+      return Response.json({ data: { ran: true } });
+    },
+  });
+  try {
+    const node = new Node(old.port); // a follower
+    const err = (await node
+      .sendWithParams("run_script", undefined, { code: "1", requestKey: "k" }, "f")
+      .catch((e: Error) => e)) as Error;
+    expect(err).toBeInstanceOf(Error);
+    expect(err.message).toContain("requestKey");
+    expect(err.message).toContain("older");
+    expect(err.message).toContain("Restart");
+    expect(err.message).toContain("This attempt was not sent to Figma");
+    // An earlier attempt may still be editing: no way round the key, and its end comes first.
+    expect(err.message).not.toContain("without requestKey");
+    expect(err.message).toMatch(/make sure that run has ended .* inspect the file before retrying/);
+    // A search changes nothing, so it may go without its key.
+    const search = (await node
+      .sendWithParams("search_design_system", undefined, { query: "x", requestKey: "k" }, "f")
+      .catch((e: Error) => e)) as Error;
+    expect(search.message).toContain("send the search without requestKey");
+    expect(rpcCalls).toHaveLength(0);
+    // A keyed get_job is a lookup the old leader lacks: it must say so, never fall back to a list.
+    const lookup = (await node
+      .sendWithParams("get_job", undefined, { requestKey: "k" }, "f")
+      .catch((e: Error) => e)) as Error;
+    expect(lookup).toBeInstanceOf(Error);
+    expect(lookup.message).toContain("can't look up a job by requestKey");
+    expect(lookup.message).toContain("Restart the older relay session");
+    // A 0.13 leader has no get_job at all: don't send the agent there.
+    expect(lookup.message).not.toContain("call get_job");
+    expect(lookup.message).not.toContain("run this get_job call twice");
+    expect(rpcCalls).toHaveLength(0);
+    // An unkeyed call still goes through: the old leader handles it as before.
+    const plain = await node.sendWithParams("run_script", undefined, { code: "1" }, "f");
+    expect(plain.data).toEqual({ ran: true });
+    expect(rpcCalls).toHaveLength(1);
+  } finally {
+    old.stop(true);
+  }
+});
+
+test("a real leader takes keyed calls on /rpc/jobs, with /rpc's browser guards", async () => {
+  const leader = new Leader(0);
+  await leader.start();
+  const url = `http://127.0.0.1:${leader.address()!.port}/rpc/jobs`;
+  try {
+    const ok = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ tool: "get_job", params: { jobId: "nope" } }),
+    });
+    expect(ok.status).toBe(200);
+    expect((await ok.json()).data).toMatchObject({ state: "lost" });
+    const browser = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: "http://evil.example" },
+      body: "{}",
+    });
+    expect(browser.status).toBe(403);
+  } finally {
     leader.stop();
   }
 });

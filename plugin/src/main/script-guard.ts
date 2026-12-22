@@ -19,7 +19,14 @@ export interface RelayScriptApi {
   cancelled(): boolean;
 }
 
-const CANCEL_MESSAGE = "Cancelled by request";
+/** What a cancelled script throws; the relay recognises a cancelled job by these words. */
+export const CANCEL_MESSAGE = "Cancelled by request";
+
+/**
+ * What the guard throws when a cancel lands mid-run. Its answer carries the code "cancelled",
+ * which the relay trusts over the words: a script can throw the same text on its own.
+ */
+export class CancelledError extends Error {}
 
 /**
  * True for an API namespace worth guarding: a plain object (not a node) with at least one
@@ -78,7 +85,7 @@ export const guardFigma = <T extends object>(
   const methods = new WeakMap<object, WeakMap<object, unknown>>();
 
   const check = (): void => {
-    if (token.cancelled) throw new Error(CANCEL_MESSAGE);
+    if (token.cancelled) throw new CancelledError(CANCEL_MESSAGE);
   };
 
   const unwrap = (value: unknown): unknown => {

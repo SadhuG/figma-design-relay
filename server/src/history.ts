@@ -105,10 +105,10 @@ const EDITOR_REFUSAL = /\bbut the plugin is currently in\b/;
 // The bridge's timeout, a cancel the busy plugin didn't confirm in time, and the job ceilings
 // (bridge.ts timeoutMessage, CANCEL_BUSY_MESSAGE, ceilingReason, QUEUED_CAP_REASON).
 const TIMEOUT =
-  /\btimed out\b|\bthe cancel couldn't be confirmed\b|\bexceeded \d+ minutes\b|\b\d+-minute limit\b|\bWaited in the queue for \d+ minutes\b|\bstopped reporting progress\b/i;
+  /\btimed out\b|\bhas not confirmed the cancel\b|\bhas not finished sending the cancel\b|\bexceeded \d+ minutes\b|\b\d+-minute limit\b|\bWaited in the queue for \d+ minutes\b|\bstopped reporting progress\b/i;
 // No socket for the file, or it closed under the call (bridge.ts resolveConnection, matchFile).
 const NOT_CONNECTED =
-  /\bNo plugin connected\b|\bPlugin not connected\b|\bPlugin disconnected\b|\bPlugin connection error\b|\bThat file is not open in Figma\b|^Bridge closed$|\bThe plugin restarted\b/i;
+  /\bNo plugin connected\b|\bPlugin not connected\b|\bPlugin disconnected\b|\bPlugin connection error\b|\bThat file is not open in Figma\b|^Bridge closed\b|\bThe plugin restarted\b/i;
 // /rpc schema refusals (Zod) and refusals that name a missing or invalid input.
 const VALIDATION =
   /\b(?:is|are) required\b|^Required$|\brequires\b|\bmust (?:be|not|have|contain)\b|\bInvalid\b|^Expected .+, received\b|\bUnrecognized key|\bwas already used for job\b|\bSpecify a fileKey\b|\btakes at most\b/i;
@@ -377,7 +377,10 @@ export class CallHistory {
     try {
       text = this.readFile(this.path);
     } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
+      // No file yet. ENOTDIR (Linux and macOS): a file stands where its folder would be, which
+      // the next write reports in its own words; Windows says ENOENT for both.
+      const code = (err as NodeJS.ErrnoException).code;
+      if (code !== "ENOENT" && code !== "ENOTDIR") {
         this.readError = `Could not read the call history at ${this.path}: ${
           err instanceof Error ? err.message : String(err)
         }`;

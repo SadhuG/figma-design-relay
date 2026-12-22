@@ -1,4 +1,4 @@
-import type { RelayScriptApi } from "./script-guard";
+import { CancelledError, type RelayScriptApi } from "./script-guard";
 
 /** Plugin-data key prefix on `figma.root`, one entry per saved helper. */
 export const HELPER_KEY_PREFIX = "relayHelper:";
@@ -114,7 +114,7 @@ const RESERVED_WORDS = new Set(
     "break case catch class const continue debugger default delete do else enum export extends " +
     "false finally for function if import in instanceof new null return super switch this throw " +
     "true try typeof var void while with yield let static implements interface package private " +
-    "protected public await arguments eval figma relay"
+    "protected public await arguments eval figma relay __relayFigma __relayApi"
   ).split(" ")
 );
 
@@ -148,6 +148,18 @@ export const helperParams = (
   }
   return { names, values };
 };
+
+/**
+ * How each scoped name reaches a script or helper: a binding in the body's own scope, not a parameter,
+ * because `var figma` may legally redeclare a parameter and would drop the guard unseen. As
+ * `const`, assigning to figma fails too. All on the first line, so line numbers don't move.
+ */
+export const BINDINGS = {
+  figma: "const figma = __relayFigma;",
+  relay: "let relay = __relayApi;",
+} as const;
+/** The parameters those bindings read. */
+export const PARAMETERS = { figma: "__relayFigma", relay: "__relayApi" } as const;
 
 /** The sourceURL prefix that marks a helper's compiled source in stack frames. */
 const SOURCE_TAG = "relay-helper-";
@@ -190,11 +202,17 @@ const describeError = (error: unknown): string =>
       : String(error);
 
 export type HelperOutcome =
-  { ok: true; names: string[]; values: unknown[] } | { ok: false; error: string };
+  | { ok: true; names: string[]; values: unknown[] }
+  | {
+      ok: false;
+      error: string;
+      /** The guard stopped the helper on a cancel: what ran before it remains. */
+      cancelled?: true;
+    };
 
 /**
- * Runs each helper as `(async (figma, relay) => {<helper>})` with the script's own (guarded)
- * `figma`, in order, and gathers their exports. A failure names the helper and, when the
+ * Runs each helper as an async function with the script's own (guarded) `figma` and `relay`
+ * bound in its scope, in order, and gathers their exports. A failure names the helper and, when the
  * engine's stack gives one, the line.
  */
 export const evaluateHelpers = async (
@@ -207,7 +225,7 @@ export const evaluateHelpers = async (
   for (const helper of helpers) {
     try {
       const factory = evaluate(
-        `(async (figma, relay) => {\n${helper.code}\n})\n//# sourceURL=${SOURCE_TAG}${helper.name}`
+        `(async (${PARAMETERS.figma}, ${PARAMETERS.relay}) => { ${BINDINGS.figma} ${BINDINGS.relay}\n${helper.code}\n})\n//# sourceURL=${SOURCE_TAG}${helper.name}`
       );
       if (typeof factory !== "function") {
         return { ok: false, error: `helper "${helper.name}" did not compile to a function.` };
@@ -227,6 +245,7 @@ export const evaluateHelpers = async (
       return {
         ok: false,
         error: `helper "${helper.name}"${line === undefined ? "" : ` line ${line}`}: ${describeError(error)}`,
+        ...(error instanceof CancelledError ? { cancelled: true as const } : {}),
       };
     }
   }

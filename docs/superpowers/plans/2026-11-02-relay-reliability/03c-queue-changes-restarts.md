@@ -44,9 +44,14 @@ From the [spec](../../specs/2026-11-02-relay-reliability-requirements.md):
 - **Plugin:** `plugin/src/main/edit-queue.ts`, `plugin/src/main/change-record.ts` (new),
   `plugin/src/main/code.ts`, `plugin/src/ui/App.tsx`, `plugin/src/ui/panel-state.ts`.
 - **Server:** `server/src/bridge.ts`, `server/src/leader.ts`, `server/dashboard/render.js`.
-- Spec choice for R-JOB-06: page-level `nodechange` on the pages a job touches, not a one-off
-  `loadAllPagesAsync`. It works under `dynamic-page` without loading every page; Task 2's spike
-  measures it on the brand file.
+- As shipped for R-JOB-06: snapshots, not `nodechange` subscriptions. Figma delivers no
+  `nodechange` or `documentchange` events for a plugin's own edits, so Task 2's spike ruled the
+  spec's choice out. A tracked editing job takes a snapshot of the node ids on each page it
+  touches (the start page, and every page made current during the job) before and after it runs,
+  and diffs them: `created` and `removed` ids, capped at 2,000. Property changes can't be seen
+  from ids, so `changed` is always empty and `counts.changed` is `null`; the note says so. It
+  works under `dynamic-page` without loading every page. Quick untracked edits take no snapshot
+  (R-X-06).
 - The queue wraps `withUndoStep`, so a queued job's undo step starts when it runs, not when it
   arrives.
 
@@ -98,12 +103,27 @@ From the [spec](../../specs/2026-11-02-relay-reliability-requirements.md):
   `currentpagechange`. Before `stop()`, wait one `setTimeout(0)` so pending events arrive. `note`
   says edits by other people during the job may be included. Every editing response's `data`
   gains `changes`; on failure or cancel the error text appends the counts and ids.
+- **Pages covered.** Either way (events or the fallback below), only the page current when the
+  job starts and the pages made current during it are watched. A script that edits another page
+  without making it current (say `otherPage.appendChild(frame)`) has those changes left out, and
+  the `note` must say so. Release 3's build does exactly this: it compares the start page and
+  each page made current during the job (`followPageSwitches`, including switches made by hand),
+  skips a page with more than 50,000 nodes or one it cannot read (named in the note), and its
+  note states that layers made on any other page are not listed.
+- As shipped, the spike's fallback: `ChangeTracker` (`change-record.ts`) snapshots page ids
+  before and after, follows `currentpagechange` and the guard's `setCurrentPageAsync`, and
+  `diffSnapshots` reports created and removed ids only (`changed: []`, `counts.changed: null`).
+  A job released from the queue while still running reports `{ unreliable: true }` instead.
 
 - [ ] **Step 1: Spike (spec open question 4).** In the Dev plugin, check that `nodechange` events
       for a 3-create, 2-change, 1-delete script arrive before the next macrotask, and time the
       subscription on the brand file. Record both in `live-check.md`.
   - Expected: all six events arrive. If not, fall back to diffing `findAll` ids on the touched
-    page and record why.
+    pages and record why. Ids alone cannot show a property change, so with the fallback the
+    record reports `created` and `removed` only; `changed` is best effort (empty, its count
+    unknown), and the `note` says changed layers are not listed. Release 3 took this fallback:
+    Figma sends no `nodechange` events for a plugin's own edits, so its record diffs before and
+    after id snapshots, and `counts.changed` is `null`.
 - [ ] **Step 2: Write the failing tests:**
   - `create then delete reports neither`; `change after create stays created`.
   - `caps at 2000 ids and keeps counts`.
@@ -131,10 +151,9 @@ From the [spec](../../specs/2026-11-02-relay-reliability-requirements.md):
 
 - Consumes: `PluginJobs.running()` (3b); `JobStore.fail`, `JobStore.settle` (3a).
 - Produces: the WebSocket frame `{ type: "relay-hello", running: Array<{ requestId: string; type: string; startedAt: number }> }`.
-- From 2b: a newcomer whose key is already live is held for up to `REKEY_PROBE_MS` (2 s) while the
-  bridge probes the old socket, and it has no message listener during that time. Frames sent on
-  open, such as `relay-hello`, must be buffered by the bridge until the probe settles, or the
-  panel must send `relay-hello` again once the connection is accepted.
+- From 2b: a newcomer is accepted or re-keyed the moment it connects (the 2 s wait was removed in
+  review), so an accepted socket has its message listener before any frame arrives, and a re-keyed
+  one is closed and sends `relay-hello` again on its new connection.
 - From 3a's final review: three things in 3a's bridge block a late answer from settling a `lost`
   job, and this task must relax all three:
   - `JobStore.settle` ignores finished jobs, `lost` included. `lost` must accept a late settle.
@@ -147,7 +166,7 @@ From the [spec](../../specs/2026-11-02-relay-reliability-requirements.md):
 
 - [ ] **Step 1: Write the failing tests:**
   - `closing the socket marks its running jobs lost within one tick`.
-  - `a relay-hello sent during the rekey probe is not lost`.
+  - `a re-keyed panel's relay-hello on its new connection is not lost`.
   - `relay-hello re-attaches a lost job and its late answer settles it`.
   - `a flushed late response settles a lost job`.
   - `hello for an unknown id is ignored`.
@@ -156,7 +175,7 @@ From the [spec](../../specs/2026-11-02-relay-reliability-requirements.md):
   - Expected: FAIL on the new cases.
 - [ ] **Step 3: Implement** both sides.
 - [ ] **Step 4: Run them and see them pass.**
-  - Run: `cd server && bun test`, then `cd plugin && bun test && bun run build`
+  - Run: `(cd server && bun test)`, then `(cd plugin && bun test && bun run build)`
   - Expected: PASS; the build succeeds.
 - [ ] **Step 5: Commit** `feat: jobs survive plugin reconnects honestly`.
 
@@ -179,12 +198,12 @@ From the [spec](../../specs/2026-11-02-relay-reliability-requirements.md):
   - Panel: `jobLine shows percent, agent and waiting count`; `jobLine without total shows done`.
   - Dashboard: `file row shows the running job, its agent and the queue length`.
 - [ ] **Step 2: Run them and see them fail.**
-  - Run: `cd plugin && bun test src/ui/panel-state.test.ts`, then
-    `cd server && bun test dashboard/render.test.ts`
+  - Run: `(cd plugin && bun test src/ui/panel-state.test.ts)`, then
+    `(cd server && bun test dashboard/render.test.ts)`
   - Expected: FAIL, `jobLine` missing and no jobs column.
 - [ ] **Step 3: Implement** the panel line in the existing progress row and the dashboard column.
 - [ ] **Step 4: Run them and see them pass.**
-  - Run: `cd plugin && bun test && bun run build`, then `cd server && bun test`
+  - Run: `(cd plugin && bun test && bun run build)`, then `(cd server && bun test)`
   - Expected: PASS everywhere.
 - [ ] **Step 5: Commit** `feat: running jobs on the panel and status page`.
 

@@ -21,11 +21,12 @@
 // refuses to start without one. Two sessions are used for the "two agents" scenarios; the second
 // always joins the first as a follower.
 //
-// CLEANUP. Every layer a scenario makes is named JOBS-LIVE-*; each scenario removes them in a
+// CLEANUP. Every layer a scenario makes is named JOBS-LIVE-<run id>-*; each scenario removes them in a
 // `finally`, after cancelling any job it left running, and the run sweeps once more at the end.
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { fileURLToPath } from "node:url";
+import { statSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { connect as netConnect } from "node:net";
 import { createInterface } from "node:readline/promises";
@@ -35,18 +36,23 @@ import {
   awaitKindScript,
   bareAwaitScript,
   cleanupScript,
+  cleanupVerdict,
+  dropVerdict,
   framesScript,
   formatLine,
   guardApisScript,
   guardBasicsScript,
   guardedInspectScript,
   realFigmaScript,
+  reconnectVerdict,
   heldNamespaceScript,
   hungScript,
   isFinished,
+  isUnfinished,
   listNamesScript,
+  otherRunsScript,
   manualChecklist,
-  maxPerWindow,
+  ratePerSecond,
   median,
   namesInOrder,
   normalizeResult,
@@ -67,6 +73,7 @@ import {
 
 const here = dirname(fileURLToPath(import.meta.url));
 const serverEntry = resolve(here, "../dist/index.js");
+const BUILT_PANEL = resolve(here, "../../plugin/dist/index.html"); // the build writes it first
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 class SkipError extends Error {}
@@ -254,11 +261,11 @@ class Context {
 
   /** Follows a `running` answer through get_job (shared by every scenario that reads a value). */
   settle(session, res) {
-    if (res.json?.state === "running" && res.json.jobId) this.track(session, res.json.jobId);
+    if (isUnfinished(res)) this.track(session, res.json.jobId);
     return resolveRunning(res, (jobId) => this.final(session, jobId));
   }
 
-  /** run_script to its end: follows a `running` answer through get_job. */
+  /** run_script to its end: follows a `running` or `queued` answer through get_job. */
   async runWait(session, code, extra = {}) {
     const res = await session.call("run_script", { code, ...extra }, this.W + 120_000);
     const out = await this.settle(session, res);
@@ -610,9 +617,11 @@ const SCENARIOS = [
       await run;
       expect(seen > 0, "get_job never showed progress while the script ran");
       expect(arrivals.size >= 2, `only ${arrivals.size} distinct progress arrivals seen`);
-      const worst = maxPerWindow([...arrivals], 1000);
-      expect(worst <= 5, `${worst} progress updates reached the relay inside one second`);
-      return `${arrivals.size} arrivals seen at the relay, at most ${worst} in any second; last note "${lastNote}"`;
+      // The plugin's own unit tests hold each gap to 200 ms. These are arrival times, so only
+      // their average means anything: one slow delivery can bunch two together.
+      const rate = ratePerSecond([...arrivals]);
+      expect(rate <= 5.5, `${rate.toFixed(1)} progress updates a second reached the relay`);
+      return `${arrivals.size} arrivals seen at the relay while the script ran, ${rate.toFixed(1)} a second on average; last note "${lastNote}"`;
     },
   },
   {
@@ -992,7 +1001,8 @@ f.fills = [{ type: "SOLID", color: { r: 0.9, g: 0.9, b: 1 } }]; return { id: f.i
       let res;
       try {
         await c.cancel(c.main, job.jobId).catch(() => {});
-        res = await next;
+        // With a short wait limit it may answer `queued` first.
+        res = await c.settle(other, await next);
       } finally {
         // The hung script never ends: waiting for it at cleanup would only cost 30 s.
         c.untrack(job.jobId);
@@ -1003,7 +1013,14 @@ f.fills = [{ type: "SOLID", color: { r: 0.9, g: 0.9, b: 1 } }]; return { id: f.i
         waited >= 7000 && waited <= 16_000,
         `the queue released after ${waited} ms, expected about 10 s`
       );
-      return `a cancelled script that never calls figma released the queue after ${waited} ms (expected about 10 s)`;
+      // The hung script may still write beside the next one: its record must say so.
+      const { changes } = res.json;
+      expect(
+        changes?.unreliable === true && changes.note?.includes(job.jobId),
+        `the next job's changes don't name the released job: ${JSON.stringify(changes)}`
+      );
+      expect(changes.counts?.created === 1, "the next job's record lost its created layer");
+      return `a cancelled script that never calls figma released the queue after ${waited} ms (expected about 10 s); the next job's changes are marked unreliable and name it (relaunch the plugin to clear that)`;
     },
   },
   {
@@ -1063,6 +1080,69 @@ const ask = async (text) => {
   }
 };
 
+/**
+ * The file the probes watch: --file, else the only connected file. Several files without
+ * --file is refused, so another file staying connected can never pass for this one.
+ */
+async function selectedKey(c) {
+  const keys = filesOf((await c.main.call("list_files")).json).map((f) => f.fileKey);
+  if (c.opts.file) {
+    expect(
+      keys.includes(c.opts.file),
+      `--file ${c.opts.file} is not connected (${keys.join(",")})`
+    );
+    return c.opts.file;
+  }
+  expect(keys.length === 1, `${keys.length} files connected: pass --file to pick one`);
+  return keys[0];
+}
+
+/**
+ * Polls list_files (and the status page's connection time for `key`) every 250 ms until
+ * `stop()` is called, and once more after that: a reconnect just before the end shows only then.
+ * Resolves with the readings, oldest first.
+ */
+function watchFile(c, key, events) {
+  const polls = [];
+  let stopped = false;
+  const done = (async () => {
+    for (let last = false; !last;) {
+      last = stopped;
+      // A list_files that failed says nothing about the file: `keys` stays undefined (unknown),
+      // never an empty list that would read as the file gone.
+      const listed = await c.main.call("list_files").catch(() => undefined);
+      const json = listed && !listed.isError ? listed.json : undefined;
+      const keys =
+        Array.isArray(json) || Array.isArray(json?.files)
+          ? filesOf(json).map((f) => f.fileKey)
+          : undefined;
+      // When the file list came: a poll without the file dates the drop by it. With the file, the
+      // connection time dates it.
+      const at = Date.now();
+      let connectedAt;
+      try {
+        const res = await fetch(`http://127.0.0.1:${c.opts.port}/api/status`, {
+          signal: AbortSignal.timeout(2000),
+        });
+        connectedAt = (await res.json()).files?.find((f) => f.fileKey === key)?.connectedAt;
+      } catch {
+        connectedAt = undefined;
+      }
+      polls.push({ keys, connectedAt });
+      events?.push({ kind: "poll", at, keys, connectedAt });
+      if (!last) await sleep(250);
+    }
+    return polls;
+  })();
+  return {
+    polls,
+    stop: () => {
+      stopped = true;
+      return done;
+    },
+  };
+}
+
 /** Polls get_job until `lost` (or any finished state) and returns { state, seconds }. */
 async function waitLost(c, jobId, fromMs, maxMs) {
   while (Date.now() - fromMs < maxMs) {
@@ -1093,19 +1173,17 @@ const DRIVEN = [
   {
     name: "reconnect-keeps-file-key",
     async run(c) {
-      const before = filesOf((await c.main.call("list_files")).json).map((f) => f.fileKey);
-      expect(before.length > 0, "no file connected");
+      const key = await selectedKey(c);
+      // Watched from before the prompt, so a drop and return while the person reads it count.
+      const watch = watchFile(c, key);
       await ask(
-        "Close the plugin and run it again from the Development menu (or force a socket drop), then wait for it to reconnect."
+        `Close the plugin in the file with key ${key} and run it again from the Development menu (or force a socket drop), then wait for it to reconnect.`
       );
-      let after = [];
-      for (let i = 0; i < 60 && after.length === 0; i++) {
-        after = filesOf((await c.main.call("list_files")).json).map((f) => f.fileKey);
-        if (after.length === 0) await sleep(1000);
-      }
-      const same = before.some((k) => after.includes(k));
-      expect(same, `the file key changed: before ${before.join(",")}, after ${after.join(",")}`);
-      return `the file key survived the reconnect (${after.join(",")})`;
+      // Up to 60 s more for the file to come back.
+      for (let i = 0; i < 240 && !reconnectVerdict(key, watch.polls).ok; i++) await sleep(250);
+      const verdict = reconnectVerdict(key, await watch.stop());
+      expect(verdict.ok, verdict.reason);
+      return `${key} disconnected and came back under the same key`;
     },
   },
   {
@@ -1114,31 +1192,74 @@ const DRIVEN = [
       const tag = c.tag("rebuild");
       c.start(c.main, sleepScript(tag, 60_000));
       const job = await c.find(c.main, tag);
-      await ask(
-        "In plugin/, run `bun run build` (the Dev plugin rebuilds and Figma reloads it). Press Enter at the moment you start the build."
-      );
-      const { job: end, seconds } = await waitLost(c, job.jobId, Date.now(), 60_000);
+      const shownAt = Date.now();
+      await ask("In plugin/, run `bun run build` (the Dev plugin rebuilds and Figma reloads it).");
+      // Timed from the build's first new file, so neither the build nor the person's Enter counts.
+      const builtAt = statSync(BUILT_PANEL).mtimeMs;
+      const { job: end } = await waitLost(c, job.jobId, Date.now(), 15_000);
       await ask("If the plugin did not come back, run it again from the Development menu.");
-      expect(end.state === "lost", `the job read ${end.state} after ${seconds.toFixed(1)} s`);
-      return `lost ${seconds.toFixed(1)} s after the build started (record whether the close frame or the 30 s heartbeat caused it); reason: ${String(end.reason ?? "").slice(0, 100)}`;
+      expect(
+        builtAt > shownAt,
+        "the build wrote no new plugin/dist/index.html, so it proves nothing"
+      );
+      expect(end.state === "lost", `the job read ${end.state} 15 s after the build`);
+      expect(end.finishedAt > shownAt, "the job was lost before the rebuild was asked for");
+      const seconds = (end.finishedAt - builtAt) / 1000;
+      // The build clears the old files just before it writes: a second early is still the rebuild.
+      expect(
+        seconds >= -1,
+        `the job was lost ${(-seconds).toFixed(1)} s before the new build, so the rebuild didn't cause it: run this check again`
+      );
+      expect(
+        seconds <= 5,
+        `the job was lost ${seconds.toFixed(1)} s after the new build (limit 5)`
+      );
+      return `lost ${Math.abs(seconds).toFixed(1)} s ${seconds < 0 ? "before" : "after"} the new build was written; reason: ${String(end.reason ?? "").slice(0, 100)}`;
     },
   },
   {
     name: "socket-drop-reattach",
     async run(c) {
       const tag = c.tag("drop");
-      const run = c.start(c.main, framesScript(tag, `${PREFIX}drop`, 60, 500));
+      const run = c.start(c.main, framesScript(tag, `${PREFIX}drop`, 60, 500, { report: true }));
       const job = await c.find(c.main, tag);
+      const key = (await c.job(c.main, job.jobId)).fileKey;
+      // One time-ordered log of file polls and job states: the drop must show before the end.
+      const events = [];
+      // The relay's own finish time: a poll answered after it can't prove a drop during the job.
+      let doneAt;
+      const watch = watchFile(c, key, events);
+      const followed = (async () => {
+        const deadline = Date.now() + 180_000;
+        let lostSince;
+        while (Date.now() < deadline) {
+          const { state, finishedAt, lastProgressAt } = await c.job(c.main, job.jobId);
+          events.push({
+            kind: "state",
+            at: Date.now(),
+            state,
+            progressAt: lastProgressAt,
+            ...(state === "lost" ? { lostAt: finishedAt } : {}),
+          });
+          if (state === "done") doneAt = finishedAt;
+          if (state === "lost") lostSince ??= Date.now();
+          else lostSince = undefined;
+          // Finished for good; a lost job gets 90 s to re-attach before it counts as an end.
+          if (isFinished(state) && state !== "lost") break;
+          if (lostSince !== undefined && Date.now() - lostSince > 90_000) break;
+          await sleep(250);
+        }
+        // Watching stops at the job's end: a drop after it proves nothing.
+        await watch.stop();
+      })();
       await ask(
         "Force a panel-only socket drop now (the script runs about 30 s), then wait for the chip to return."
       );
-      const final = await c.final(c.main, job.jobId, 120_000);
+      await followed;
+      const verdict = dropVerdict(key, events, doneAt);
       await run;
-      expect(
-        final.state === "done",
-        `the job ended ${final.state}: ${final.error ?? final.reason ?? ""}`
-      );
-      return "the job re-attached after the drop and finished done with its answer";
+      expect(verdict.ok, verdict.reason);
+      return `the file dropped while the job ran, and the job went ${verdict.states.join(" → ")}, with progress heard after the reconnect`;
     },
   },
   {
@@ -1212,7 +1333,7 @@ async function main() {
     let files = [];
     for (let i = 0; i < 90; i++) {
       files = filesOf((await mainSession.call("list_files")).json);
-      if (files.length > 0) break;
+      if (opts.file ? files.some((f) => f.fileKey === opts.file) : files.length > 0) break;
       if (i === 0) console.log("# waiting for a Figma file to connect (open the plugin)...");
       await sleep(1000);
     }
@@ -1225,16 +1346,32 @@ async function main() {
       console.error("Several files are connected; pass --file <fileKey>.");
       return 2;
     }
+    if (opts.file && !files.some((f) => f.fileKey === opts.file)) {
+      console.error(`File ${opts.file} is not connected.`);
+      return 2;
+    }
+    // Every later call names this file: if it drops during a reconnect scenario, another file
+    // that happens to be open must never be written to in its place.
+    opts.file ??= files[0].fileKey;
+    mainSession.file = opts.file;
 
-    const leftover = await c.sweep();
-    if (leftover !== 0)
+    // Another run's layers (a second client's, or one that died) are not this run's to delete,
+    // and no scenario counts them: say they are there.
+    const others = await c.runWait(c.main, otherRunsScript());
+    if (!others.isError && others.json?.value?.length > 0) {
       console.log(
-        formatLine(
-          "FAIL",
-          "initial-cleanup",
-          `${leftover} JOBS-LIVE layers could not be removed before the run`
-        )
+        `# ${others.json.value.length} layers from another run are in this file and were left alone; delete them by hand if no other run is going: ${others.json.value.slice(0, 10).join(", ")}`
       );
+    }
+
+    // A dirty (or unreadable) fixture would taint every scenario: fail the run and stop here.
+    const initial = cleanupVerdict(await c.sweep());
+    if (!initial.ok) {
+      console.log(
+        formatLine("FAIL", "initial-cleanup", `${initial.reason} before the run; no scenario ran`)
+      );
+      return 1;
+    }
 
     if (opts.manual.length > 0) {
       const chosen = opts.manual.includes("all")
@@ -1253,12 +1390,10 @@ async function main() {
         failures += await runOne(c, scenario);
     }
 
-    const left = await c.sweep();
-    if (left !== 0) {
+    const final = cleanupVerdict(await c.sweep());
+    if (!final.ok) {
       failures += 1;
-      console.log(
-        formatLine("FAIL", "final-cleanup", `${left} JOBS-LIVE layers remain; delete them by hand`)
-      );
+      console.log(formatLine("FAIL", "final-cleanup", `${final.reason}; delete them by hand`));
     }
   } finally {
     await c.closeAll();

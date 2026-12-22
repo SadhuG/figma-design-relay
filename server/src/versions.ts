@@ -1,3 +1,4 @@
+import { publicToolName } from "./types.js";
 import type { ConnectedFile } from "./types.js";
 
 /** The first release whose panel reports its version and build when it connects. */
@@ -97,7 +98,11 @@ export function requiredFeature(
     if (params?.targetNodeId !== undefined) return "targetNodeId";
     if (params?.imageHash !== undefined) return "imageHash";
   }
-  if (requestType === "run_script" && Array.isArray(params?.use) && params.use.length > 0) {
+  if (
+    publicToolName(requestType) === "run_script" &&
+    Array.isArray(params?.use) &&
+    params.use.length > 0
+  ) {
     return "scriptUse";
   }
   if (requestType === "import_html_layers" && hasImageTable(params?.layers)) {

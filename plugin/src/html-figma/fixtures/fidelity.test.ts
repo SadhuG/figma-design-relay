@@ -207,7 +207,10 @@ function fakeFigma() {
     base64Decode: (text: string) => new Uint8Array(Buffer.from(text, "base64")),
     createImage: (bytes: Uint8Array) => {
       uploads.push(bytes.length);
-      return { hash: `hash-${bytes.length}` };
+      return {
+        hash: `hash-${bytes.length}`,
+        getSizeAsync: async () => ({ width: 1, height: 1 }),
+      };
     },
     listAvailableFontsAsync: async () =>
       FONT_STYLES.map((style) => ({ fontName: { family: "Arial", style } })),

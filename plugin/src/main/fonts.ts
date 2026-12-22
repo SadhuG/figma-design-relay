@@ -174,6 +174,8 @@ export const runScriptWithFonts = async (
   if (!optional) {
     return {
       ok: false,
+      // Refused before the body ran: nothing was changed.
+      notStarted: true,
       error:
         `The script did not run: ${failures.length} font(s) failed to load.\n` +
         lines.map((l) => `- ${l}`).join("\n") +
@@ -181,5 +183,15 @@ export const runScriptWithFonts = async (
     };
   }
   const outcome = await deps.run(code);
+  if (!outcome.ok) {
+    // A failed script reaches the agent through its error alone, so the warnings go in it.
+    return {
+      // Its notStarted or cancelled mark stays: the relay reads the outcome by it.
+      ...outcome,
+      error:
+        `${outcome.error}\n${failures.length} font(s) did not load before the script ran (fontsOptional):\n` +
+        lines.map((l) => `- ${l}`).join("\n"),
+    };
+  }
   return { ...outcome, fontWarnings: lines };
 };

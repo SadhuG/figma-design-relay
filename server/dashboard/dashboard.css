@@ -9,7 +9,7 @@
   --fail: #c93416;
   --offline-bg: #a32b16;
   --offline-text: #ffffff;
-  --accent: #0d99ff;
+  --accent: #0b6bc7;
   /* Behind white text: 5.7:1 */
   --accent-fill: #0868b8;
   font:
@@ -30,6 +30,7 @@
     --fail: #ff947e;
     --offline-bg: #812714;
     --offline-text: #ffffff;
+    --accent: #0d99ff;
     /* Behind white text: 5.1:1 */
     --accent-fill: #0f6fc6;
   }

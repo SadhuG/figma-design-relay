@@ -238,6 +238,17 @@ describe("CallHistory", () => {
     expect(readFileSync(join(blocker, "history.jsonl"), "utf8")).toContain('"at":2');
   });
 
+  // Linux and macOS say ENOTDIR where Windows says ENOENT; both mean there is no history yet.
+  test("a file standing in for the folder reads as no history, not as unreadable", () => {
+    const history = new CallHistory(join(dir, "history.jsonl"), {
+      readFile: () => {
+        throw Object.assign(new Error("ENOTDIR: not a directory"), { code: "ENOTDIR" });
+      },
+    });
+    history.append({ at: 1, tool: "get_node", ms: 1 });
+    expect(history.lastError).toBeUndefined();
+  });
+
   test("a failed trim is retried at most once a minute", () => {
     const path = join(dir, "history.jsonl");
     // A folder where the trim's temp file goes: the rewrite fails, plain appends still work.

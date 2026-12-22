@@ -31,7 +31,8 @@ const node = {
     if (validation.error) return { type, requestId: "r", error: validation.error };
     sent.push({ type, nodeIds, params: validation.params ?? params });
     if (nextError) return { type, requestId: "r", error: nextError };
-    return { type, requestId: "r", data: nextData };
+    // Names the answering file, as the bridge does: a tool's follow-up requests go only there.
+    return { type, requestId: "r", data: nextData, fileKey: "k1", fileName: "F", session: "s1" };
   },
 };
 
@@ -77,18 +78,19 @@ test("fit reaches the plugin through a follower", async () => {
   await leader.start();
   const port = leader.address()!.port;
   const plugin = new WebSocket(`ws://127.0.0.1:${port}/ws?fileKey=real`);
-  await new Promise<void>((resolve, reject) => {
-    plugin.once("open", resolve);
-    plugin.once("error", reject);
-  });
-  const received = new Promise<any>((resolve) =>
-    plugin.once("message", (raw) => {
-      const request = JSON.parse(raw.toString());
-      plugin.send(JSON.stringify({ ...request, data: { exports: [] } }));
-      resolve(request);
-    })
-  );
   try {
+    // Inside the try, so a failed handshake still stops the leader and the socket.
+    await new Promise<void>((resolve, reject) => {
+      plugin.once("open", resolve);
+      plugin.once("error", reject);
+    });
+    const received = new Promise<any>((resolve) =>
+      plugin.once("message", (raw) => {
+        const request = JSON.parse(raw.toString());
+        plugin.send(JSON.stringify({ ...request, data: { exports: [] } }));
+        resolve(request);
+      })
+    );
     const follower = new Node(port); // never became leader, so it proxies over /rpc
     await follower.sendWithParams(
       "get_screenshot",

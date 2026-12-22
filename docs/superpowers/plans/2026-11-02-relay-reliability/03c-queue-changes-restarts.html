@@ -873,15 +873,22 @@ server/dashboard/render.test.ts"
               <code>server/src/leader.ts</code>, <code>server/dashboard/render.js</code>.
             </li>
             <li>
-              Spec choice for
+              As shipped for
               <a
                 class="rq p-should"
                 href="../../specs/2026-11-02-relay-reliability-requirements.html#R-JOB-06"
                 title="What a job changed (should)"
                 >R-JOB-06</a
-              >: page-level <code>nodechange</code> on the pages a job touches, not a one-off
-              <code>loadAllPagesAsync</code>. It works under <code>dynamic-page</code> without
-              loading every page; Task 2's spike measures it on the brand file.
+              >: snapshots, not <code>nodechange</code> subscriptions. Figma delivers no
+              <code>nodechange</code> or <code>documentchange</code> events for a plugin's own
+              edits, so Task 2's spike ruled the spec's choice out. A tracked editing job takes a
+              snapshot of the node ids on each page it touches (the start page, and every page made
+              current during the job) before and after it runs, and diffs them:
+              <code>created</code> and <code>removed</code> ids, capped at 2,000. Property changes
+              can't be seen from ids, so <code>changed</code> is always empty and
+              <code>counts.changed</code> is <code>null</code>; the note says so. It works under
+              <code>dynamic-page</code> without loading every page. Quick untracked edits take no
+              snapshot (R-X-06).
             </li>
             <li>
               The queue wraps <code>withUndoStep</code>, so a queued job's undo step starts when it
@@ -1048,6 +1055,26 @@ server/dashboard/render.test.ts"
                 <code>data</code> gains <code>changes</code>; on failure or cancel the error text
                 appends the counts and ids.
               </li>
+              <li>
+                <strong>Pages covered.</strong> Either way (events or the fallback below), only the
+                page current when the job starts and the pages made current during it are watched. A
+                script that edits another page without making it current (say
+                <code>otherPage.appendChild(frame)</code>) has those changes left out, and the
+                <code>note</code> must say so. Release 3's build does exactly this: it compares the
+                start page and each page made current during the job
+                (<code>followPageSwitches</code>, including switches made by hand), skips a page
+                with more than 50,000 nodes or one it cannot read (named in the note), and its note
+                states that layers made on any other page are not listed.
+              </li>
+              <li>
+                As shipped, the spike's fallback:
+                <code>ChangeTracker</code> (<code>change-record.ts</code>) snapshots page ids before
+                and after, follows <code>currentpagechange</code> and the guard's
+                <code>setCurrentPageAsync</code>, and <code>diffSnapshots</code> reports created and
+                removed ids only (<code>changed: []</code>, <code>counts.changed: null</code>). A
+                job released from the queue while still running reports
+                <code>{ unreliable: true }</code> instead.
+              </li>
             </ul>
             <ul>
               <li class="step">
@@ -1062,7 +1089,14 @@ server/dashboard/render.test.ts"
                       <span class="k">Expected</span
                       ><span
                         >all six events arrive. If not, fall back to diffing
-                        <code>findAll</code> ids on the touched page and record why.</span
+                        <code>findAll</code> ids on the touched pages and record why. Ids alone
+                        cannot show a property change, so with the fallback the record reports
+                        <code>created</code> and <code>removed</code> only; <code>changed</code> is
+                        best effort (empty, its count unknown), and the <code>note</code> says
+                        changed layers are not listed. Release 3 took this fallback: Figma sends no
+                        <code>nodechange</code> events for a plugin's own edits, so its record diffs
+                        before and after id snapshots, and <code>counts.changed</code> is
+                        <code>null</code>.</span
                       >
                     </li>
                   </ul>
@@ -1171,11 +1205,10 @@ server/dashboard/render.test.ts"
                 >.
               </li>
               <li>
-                From 2b: a newcomer whose key is already live is held for up to
-                <code>REKEY_PROBE_MS</code> (2 s) while the bridge probes the old socket, and it has
-                no message listener during that time. Frames sent on open, such as
-                <code>relay-hello</code>, must be buffered by the bridge until the probe settles, or
-                the panel must send <code>relay-hello</code> again once the connection is accepted.
+                From 2b: a newcomer is accepted or re-keyed the moment it connects (the 2 s wait was
+                removed in review), so an accepted socket has its message listener before any frame
+                arrives, and a re-keyed one is closed and sends <code>relay-hello</code> again on
+                its new connection.
               </li>
               <li>
                 From 3a's final review: three things in 3a's bridge block a late answer from
@@ -1209,7 +1242,9 @@ server/dashboard/render.test.ts"
                     <li>
                       <code>closing the socket marks its running jobs lost within one tick</code>.
                     </li>
-                    <li><code>a relay-hello sent during the rekey probe is not lost</code>.</li>
+                    <li>
+                      <code>a re-keyed panel's relay-hello on its new connection is not lost</code>.
+                    </li>
                     <li>
                       <code>relay-hello re-attaches a lost job and its late answer settles it</code
                       >.
@@ -1246,8 +1281,8 @@ server/dashboard/render.test.ts"
                     <li class="run">
                       <span class="k">Run</span
                       ><span
-                        ><code>cd server &amp;&amp; bun test</code>, then
-                        <code>cd plugin &amp;&amp; bun test &amp;&amp; bun run build</code></span
+                        ><code>(cd server &amp;&amp; bun test)</code>, then
+                        <code>(cd plugin &amp;&amp; bun test &amp;&amp; bun run build)</code></span
                       >
                     </li>
                     <li class="expected">
@@ -1335,8 +1370,9 @@ server/dashboard/render.test.ts"
                     <li class="run">
                       <span class="k">Run</span
                       ><span
-                        ><code>cd plugin &amp;&amp; bun test src/ui/panel-state.test.ts</code>, then
-                        <code>cd server &amp;&amp; bun test dashboard/render.test.ts</code></span
+                        ><code>(cd plugin &amp;&amp; bun test src/ui/panel-state.test.ts)</code>,
+                        then
+                        <code>(cd server &amp;&amp; bun test dashboard/render.test.ts)</code></span
                       >
                     </li>
                     <li class="expected">
@@ -1361,8 +1397,8 @@ server/dashboard/render.test.ts"
                     <li class="run">
                       <span class="k">Run</span
                       ><span
-                        ><code>cd plugin &amp;&amp; bun test &amp;&amp; bun run build</code>, then
-                        <code>cd server &amp;&amp; bun test</code></span
+                        ><code>(cd plugin &amp;&amp; bun test &amp;&amp; bun run build)</code>, then
+                        <code>(cd server &amp;&amp; bun test)</code></span
                       >
                     </li>
                     <li class="expected">

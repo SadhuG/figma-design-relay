@@ -5,7 +5,7 @@ import { Follower } from "./follower.js";
 import type { CallFinish } from "./activity.js";
 import type { CallHistory } from "./history.js";
 import { LOOPBACK_HOST, Role } from "./types.js";
-import type { BridgeResponse, ConnectedFile } from "./types.js";
+import type { BridgeResponse, ListedFile, SendOptions } from "./types.js";
 
 /**
  * Node is the dynamic handler that switches between leader and follower roles.
@@ -55,28 +55,24 @@ export class Node {
     nodeIds?: string[],
     params?: Record<string, unknown>,
     fileKey?: string,
-    opts: { record?: boolean } = {}
+    options: SendOptions = {}
   ): Promise<BridgeResponse> {
     if (this._role === Role.Leader && this.leader) {
       if (LOCAL_TOOLS.has(requestType)) {
-        return this.leader.getBridge().handleLocal(requestType, params, fileKey);
+        return this.leader.getBridge().handleLocal(requestType, params, fileKey, options);
       }
       return this.leader
         .getBridge()
-        .sendWithParams(
-          requestType,
-          nodeIds,
-          params,
-          fileKey,
-          this.agentName,
-          undefined,
-          undefined,
-          {
-            record: opts.record,
-          }
-        );
+        .sendWithParams(requestType, nodeIds, params, fileKey, this.agentName, undefined, options);
     }
-    return this.follower.sendWithParams(requestType, nodeIds, params, fileKey, this.agentName);
+    return this.follower.sendWithParams(
+      requestType,
+      nodeIds,
+      params,
+      fileKey,
+      this.agentName,
+      options
+    );
   }
 
   /**
@@ -102,9 +98,18 @@ export class Node {
     this.agentName = cleanAgentName(raw);
   }
 
-  listConnectedFiles(): ConnectedFile[] | undefined {
+  /** The keys the leader's bridge saw disconnect; undefined on a follower (ask over RPC). */
+  departedKeys(): string[] | undefined {
     if (this._role === Role.Leader && this.leader) {
-      return this.leader.getBridge().listConnectedFiles();
+      return this.leader.getBridge().departedKeys();
+    }
+    return undefined;
+  }
+
+  /** With `withSessions`, the internal listing that carries each file's plugin session. */
+  listConnectedFiles(withSessions = false): ListedFile[] | undefined {
+    if (this._role === Role.Leader && this.leader) {
+      return this.leader.getBridge().listConnectedFiles(withSessions);
     }
     // Followers return undefined — the tool handler falls back to RPC
     return undefined;

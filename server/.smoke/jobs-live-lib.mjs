@@ -2,8 +2,11 @@
 // checklist and the script sources the suite sends to Figma. Nothing here touches Figma, the
 // network or the filesystem, so `bun test` covers it (jobs-live-lib.test.ts).
 
-/** Every layer the suite makes is named with this prefix, so cleanup can find it. */
-export const PREFIX = "JOBS-LIVE-";
+/** What every run's layers start with. Another run's layers are never this run's to delete. */
+export const SUITE_PREFIX = "JOBS-LIVE-";
+
+/** Every layer this run makes is named with this prefix (its own id in it), so cleanup finds it. */
+export const PREFIX = `${SUITE_PREFIX}${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}-`;
 
 export const USAGE = `usage: bun server/.smoke/jobs-live.mjs --port <p> [options]
 
@@ -124,16 +127,11 @@ export function median(values) {
   return sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
 }
 
-/** The most events that fall inside any window of `windowMs` (a sorted or unsorted list of ms). */
-export function maxPerWindow(times, windowMs = 1000) {
-  const sorted = [...times].sort((a, b) => a - b);
-  let best = 0;
-  let from = 0;
-  for (let to = 0; to < sorted.length; to++) {
-    while (sorted[to] - sorted[from] >= windowMs) from++;
-    best = Math.max(best, to - from + 1);
-  }
-  return best;
+/** The average events per second between the first and last of `times` (ms, any order). */
+export function ratePerSecond(times) {
+  if (times.length < 2) return 0;
+  const span = Math.max(...times) - Math.min(...times);
+  return span > 0 ? ((times.length - 1) * 1000) / span : Infinity;
 }
 
 /**
@@ -196,14 +194,13 @@ export function normalizeResult(result) {
 }
 
 /**
- * A run_script answer, resolved: a `running` answer (the wait limit passed) is followed through
+ * A run_script answer, resolved: a `running` or `queued` answer (the wait limit passed, while it
+ * ran or while it waited behind another call) is followed through
  * `finalFn(jobId)` (get_job until the job ends) and replaced by the job's own outcome, so
  * `json.value` is there to read. Any other answer is returned as it is.
  */
 export async function resolveRunning(res, finalFn) {
-  if (res.isError || res.json?.state !== "running" || typeof res.json?.jobId !== "string") {
-    return res;
-  }
+  if (!isUnfinished(res)) return res;
   const job = await finalFn(res.json.jobId);
   return {
     ...res,
@@ -217,9 +214,140 @@ export async function resolveRunning(res, finalFn) {
   };
 }
 
+/** Whether an answer names a job that is still running, or still waiting its turn. */
+export function isUnfinished(res) {
+  return (
+    !res.isError &&
+    (res.json?.state === "running" || res.json?.state === "queued") &&
+    typeof res.json.jobId === "string"
+  );
+}
+
+/**
+ * Whether a sweep left the file clean: `leftover` is how many JOBS-LIVE layers remain, or -1
+ * when the sweep couldn't read the file. Anything but 0 is a failure: scenarios on a dirty or
+ * unknown fixture can't be trusted.
+ */
+export function cleanupVerdict(leftover) {
+  if (leftover === 0) return { ok: true };
+  if (leftover < 0) {
+    return {
+      ok: false,
+      reason: "the file could not be checked for JOBS-LIVE layers (the cleanup script failed)",
+    };
+  }
+  return { ok: false, reason: `${leftover} JOBS-LIVE layers could not be removed` };
+}
+
 /** Whether `state` is one a job never leaves. */
 export function isFinished(state) {
   return ["done", "failed", "cancelled", "lost", "expired"].includes(state);
+}
+
+/**
+ * Watches one file's key across polls: `see(poll)` answers whether that poll is evidence the
+ * file dropped (its key missing from a list_files that worked, or its connection time
+ * changing). A poll whose list_files failed (`keys` undefined) is unknown: never a drop.
+ */
+function dropWatcher(key) {
+  let since;
+  return (poll) => {
+    if (!Array.isArray(poll.keys)) return false;
+    if (!poll.keys.includes(key)) return true;
+    if (poll.connectedAt === undefined) return false;
+    const changed = since !== undefined && poll.connectedAt !== since;
+    since = poll.connectedAt;
+    return changed;
+  };
+}
+
+/**
+ * Did the selected file reconnect under its own key? `polls` are list_files (and status-page)
+ * readings, oldest first: `{ keys, connectedAt }`, where `keys` is undefined when list_files
+ * failed and `connectedAt` is the selected key's connection time when known. The file must be
+ * seen dropping, then listed again. Another file staying connected proves nothing.
+ */
+export function reconnectVerdict(key, polls) {
+  const dropped = dropWatcher(key);
+  const drop = polls.findIndex((poll) => dropped(poll));
+  if (drop < 0) {
+    const failed = polls.filter((poll) => !Array.isArray(poll.keys)).length;
+    return {
+      ok: false,
+      reason: `never saw ${key} disconnect: it stayed connected the whole time${failed ? ` (${failed} poll failed and counts as unknown)` : ""} (drop it, or pick the file with --file)`,
+    };
+  }
+  if (!polls.slice(drop).some(({ keys }) => Array.isArray(keys) && keys.includes(key))) {
+    const now = polls.findLast((poll) => Array.isArray(poll.keys))?.keys ?? [];
+    return {
+      ok: false,
+      reason: `${key} disconnected but never came back under the same key; connected now: ${now.join(",") || "none"}`,
+    };
+  }
+  return { ok: true };
+}
+
+/**
+ * The socket-drop probe's verdict from its time-ordered `events`, each stamped `at` (when the
+ * harness got it): `{ kind: "state", state }` from get_job, and `{ kind: "poll", keys,
+ * connectedAt }` for the job's file `key`. Evidence of a drop must come before the job
+ * finished, at `finishedAt` by the relay's own clock: a `lost` reading, a new connection the
+ * relay timed before the finish (however late the poll showing it came), or the file missing
+ * from a poll answered before it. Without `finishedAt` only `lost` counts.
+ * `lost` is recoverable (the job re-attaches), so the job must end `done`; one still running or
+ * `lost` when the log stops timed out. A state event carries `progressAt`, when the relay last
+ * heard the script report. The re-attached job was heard when that is later than every sign of a
+ * drop, whatever order the readings came in: a loss (`lostAt`, the relay's time of it, else when
+ * `lost` was read), a poll without the file, and any connection made before the finish.
+ */
+export function dropVerdict(key, events, finishedAt) {
+  const dropped = dropWatcher(key);
+  const states = [];
+  let sawDrop = false;
+  let heardAfter = -Infinity;
+  let lastProgressAt = -Infinity;
+  let ended = false;
+  for (const event of events) {
+    if (event.kind === "poll") {
+      // Always fed through, so a connection time is compared with the one before it.
+      const isDrop = dropped(event);
+      const listed = Array.isArray(event.keys) && event.keys.includes(key);
+      // Listed, it is a drop by its new connection time: the relay's word on when it was back.
+      const at = listed ? event.connectedAt : event.at;
+      if (isDrop && finishedAt !== undefined && at < finishedAt) sawDrop = true;
+      if ((listed || isDrop) && (finishedAt === undefined || at < finishedAt)) {
+        heardAfter = Math.max(heardAfter, at ?? -Infinity);
+      }
+      continue;
+    }
+    // A poll can land after the end and still time a reconnect before it; a state can't.
+    if (ended) continue;
+    if (states.at(-1) !== event.state) states.push(event.state);
+    if (event.state === "lost") {
+      sawDrop = true;
+      heardAfter = Math.max(heardAfter, event.lostAt ?? event.at);
+    }
+    if (event.progressAt > lastProgressAt) lastProgressAt = event.progressAt;
+    ended = isFinished(event.state) && event.state !== "lost";
+  }
+  const seen = `states seen: ${states.join(" → ")}`;
+  const last = states.at(-1);
+  if (last !== undefined && (!isFinished(last) || last === "lost")) {
+    return { ok: false, reason: `timed out with the job still ${last} (${seen})` };
+  }
+  if (last !== "done") {
+    return { ok: false, reason: `the job ended ${last ?? "unknown"} (${seen})` };
+  }
+  if (!sawDrop) {
+    return {
+      ok: false,
+      reason: `no drop was observed before the job finished: the file stayed connected and the job never read lost (${seen})`,
+    };
+  }
+  if (lastProgressAt <= heardAfter) {
+    return { ok: false, reason: `no progress was heard after the reconnect (${seen})` };
+  }
+  return { ok: true, states };
 }
 
 /** The ids of scenarios to run, given the registry names and the flags; unknown names throw. */
@@ -258,9 +386,9 @@ return { loops, startedAt: end - ${ms}, endedAt: Date.now() };`
 
 /**
  * Creates `count` frames named `<name>-<i>`, awaiting a Figma call and `delayMs` per frame, and
- * returns their ids with the start and end times.
+ * returns their ids with the start and end times. `report`: it reports each frame as progress.
  */
-export function framesScript(tag, name, count, delayMs) {
+export function framesScript(tag, name, count, delayMs, { report = false } = {}) {
   return (
     tagLine(tag) +
     SLEEP +
@@ -272,6 +400,7 @@ for (let i = 0; i < ${count}; i++) {
   f.name = ${JSON.stringify(name)} + "-" + i;
   f.resize(20, 20);
   ids.push(f.id);
+  ${report ? `relay.progress(i + 1, ${count});` : ""}
   ${delayMs > 0 ? `await sleep(${delayMs});` : ""}
 }
 return { ids, startedAt, endedAt: Date.now() };`
@@ -288,17 +417,34 @@ return { id: f.id, name: f.name };`
   );
 }
 
-/** Lists, in order, the names of top-level layers on the current page that start with `prefix`. */
+/**
+ * Where a script's new layers are: the page's own children, and in Slides also each slide's
+ * (Figma moves a new frame from the page into a slide once the script yields).
+ */
+const TOP_LAYERS = `const tops = [...figma.currentPage.children];
+if (figma.editorType === "slides") {
+  for (const slide of figma.currentPage.findAll((n) => n.type === "SLIDE")) tops.push(...slide.children);
+}
+`;
+
+/** Lists, in order, the names of the top layers (see TOP_LAYERS) that start with `prefix`. */
 export function listNamesScript(prefix = PREFIX) {
-  return `return figma.currentPage.children
+  return `${TOP_LAYERS}return tops
   .filter((n) => n.name.startsWith(${JSON.stringify(prefix)}))
   .map((n) => n.name);`;
 }
 
-/** Removes every top-level layer of the current page whose name starts with the suite prefix. */
+/** Lists the names of the top layers another run made: reported, never removed. */
+export function otherRunsScript() {
+  return `${TOP_LAYERS}return tops
+  .filter((n) => n.name.startsWith(${JSON.stringify(SUITE_PREFIX)}) && !n.name.startsWith(${JSON.stringify(PREFIX)}))
+  .map((n) => n.name);`;
+}
+
+/** Removes every top layer (see TOP_LAYERS) of the current page that this run made. */
 export function cleanupScript() {
-  return `let removed = 0;
-for (const n of [...figma.currentPage.children]) {
+  return `${TOP_LAYERS}let removed = 0;
+for (const n of tops) {
   if (n.name.startsWith(${JSON.stringify(PREFIX)})) { n.remove(); removed++; }
 }
 return { removed };`;
@@ -497,7 +643,7 @@ export function redeclareScript(form) {
 
 /**
  * Times `n` createFrame calls and `m` figma.mixed reads inside one script. The frames live in one
- * parent named JOBS-LIVE-overhead, which is removed at the end (and by cleanup if the script dies).
+ * parent named with this run's prefix and `overhead`, which is removed at the end (and by cleanup if the script dies).
  */
 export function overheadScript(frames, reads) {
   return `const parent = figma.createFrame();
@@ -563,10 +709,13 @@ if (editor === "figjam") {
   await step("figma.constants colour on a sticky", () => {
     const s = figma.createSticky();
     s.name = ${JSON.stringify(PREFIX)} + "guard-apis-sticky";
-    const colour = figma.constants && figma.constants.colors ? Object.values(figma.constants.colors)[0] : undefined;
-    if (!colour) throw new Error("figma.constants.colors is missing");
-    s.fills = [{ type: "SOLID", color: colour.rgb || colour }];
-    return "ok";
+    // Palettes by name (figJamBase, figJamBaseLight), each a map of hex strings.
+    const palettes = figma.constants && figma.constants.colors;
+    const palette = palettes && (palettes.figJamBaseLight || palettes.figJamBase);
+    const hex = palette && Object.values(palette)[0];
+    if (typeof hex !== "string") throw new Error("figma.constants.colors has no FigJam palette");
+    s.fills = [figma.util.solidPaint(hex)];
+    return hex;
   });
 }
 return out;`;
@@ -646,12 +795,12 @@ export const MANUAL = [
   {
     name: "guard-apis-editors",
     steps:
-      "Run `--only guard-apis,guard-basics,guard-namespaces` once per editor: a design file, FigJam, Slides, and Dev Mode (a paid seat; if unavailable, say so), each with `--file <key>`. Record every `ok: false`.",
+      "Run `--only guard-apis,guard-basics,guard-namespaces` once per editor it can edit in: a design file, FigJam and Slides, each with `--file <key>`. Record every `ok: false`. In Dev Mode (a paid seat; if unavailable, say so) run_script is refused before the script runs: check the refusal only.",
   },
   {
     name: "guard-overhead",
     steps:
-      "Run `--slow --only guard-overhead --baseline 1994` five times. Record the median of each, and the ratio against the stable build (10,000 createFrame and 100,000 figma.mixed reads).",
+      "Run `--slow --only guard-overhead --baseline 1994 --baseline-file <key>` five times, naming a scratch file on the baseline relay: the test layers are made there too. Record the median of each, and the ratio against the stable build (10,000 createFrame and 100,000 figma.mixed reads).",
   },
   {
     name: "change-record-cost",

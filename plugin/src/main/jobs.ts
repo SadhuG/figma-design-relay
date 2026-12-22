@@ -48,8 +48,9 @@ export class PluginJobs {
     return "cancelled";
   }
 
-  finish(requestId: string): void {
-    this.entries.delete(requestId);
+  /** Forgets the job `start` gave `token` for; a newer one under the same id (reused by a restarted older relay) stays. */
+  finish(requestId: string, token: CancelToken): void {
+    if (this.entries.get(requestId)?.token === token) this.entries.delete(requestId);
   }
 
   /** The jobs, each with its current queue place, so a reconnect's hello re-attaches it right. */
@@ -63,9 +64,15 @@ export class PluginJobs {
   }
 }
 
+/** The tool a request type belongs to, as callers and the panel name it (the server has the same). */
+export const publicToolName = (requestType: string): string =>
+  requestType === "run_script_fonts" ? "run_script" : requestType;
+
 /** The tools the relay tracks as jobs (the server's JOB_TRACKED_TOOLS). */
 export const TRACKED_TOOLS: ReadonlySet<string> = new Set([
   "run_script",
+  // run_script with fonts to preload: the same tool under its own request type.
+  "run_script_fonts",
   "import_html_layers",
   "render_diagram",
   "search_design_system",
@@ -86,7 +93,7 @@ export function readProgressMessages(
 }
 
 /** Tracked tools whose code checks the cancel token. The others finish whatever a cancel says. */
-const STOPPABLE_TOOLS: ReadonlySet<string> = new Set(["run_script"]);
+const STOPPABLE_TOOLS: ReadonlySet<string> = new Set(["run_script", "run_script_fonts"]);
 
 export interface CancelAnswer {
   jobId: string;

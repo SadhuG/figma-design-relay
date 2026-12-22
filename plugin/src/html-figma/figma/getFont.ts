@@ -1,4 +1,6 @@
-const fontCache: { [key: string]: FontName | undefined } = {};
+import { checkDeadline, raceDeadline, type RetryTally } from "./images";
+
+let fontCache: { [key: string]: FontName | undefined } = {};
 
 const normalizeName = (str: string) => str.toLowerCase().replace(/[^a-z]/gi, "");
 
@@ -6,11 +8,24 @@ export const defaultFont = { family: "Roboto", style: "Regular" };
 
 let cachedAvailableFonts: Font[] | null = null;
 
-const getAvailableFonts = async () => {
+/** Forgets the cached font list and matches; for tests, which swap the `figma` global. */
+export const clearFontCaches = (): void => {
+  fontCache = {};
+  cachedAvailableFonts = null;
+};
+
+// Both Figma font calls are raced against an HTML import's deadline (`tally`): a list or a load
+// that answers late is dropped, never cached or used. Local edit to vendored code.
+const getAvailableFonts = async (tally?: RetryTally) => {
   if (!cachedAvailableFonts) {
-    cachedAvailableFonts = await figma.listAvailableFontsAsync();
+    cachedAvailableFonts = await raceDeadline(figma.listAvailableFontsAsync(), tally);
   }
   return cachedAvailableFonts;
+};
+
+const loadFont = async (font: FontName, tally?: RetryTally): Promise<void> => {
+  checkDeadline(tally);
+  await raceDeadline(figma.loadFontAsync(font), tally);
 };
 
 /**
@@ -29,14 +44,19 @@ const styleCandidates = (fontWeight?: number): string[] => {
 };
 
 // TODO: keep list of fonts not found
-export async function getMatchingFont(fontStr: string, fontWeight?: number): Promise<FontName> {
+export async function getMatchingFont(
+  fontStr: string,
+  fontWeight?: number,
+  tally?: RetryTally
+): Promise<FontName> {
   const cacheKey = `${fontStr}|${fontWeight ?? ""}`;
   const cached = fontCache[cacheKey];
   if (cached) {
     return cached;
   }
 
-  const availableFonts = await getAvailableFonts();
+  checkDeadline(tally);
+  const availableFonts = await getAvailableFonts(tally);
   const candidates = styleCandidates(fontWeight);
 
   for (const family of fontStr.split(/\s*,\s*/)) {
@@ -53,13 +73,13 @@ export async function getMatchingFont(fontStr: string, fontWeight?: number): Pro
       if (!match) {
         continue;
       }
-      await figma.loadFontAsync(match.fontName);
+      await loadFont(match.fontName, tally);
       fontCache[cacheKey] = match.fontName;
       return match.fontName;
     }
   }
 
-  await figma.loadFontAsync(defaultFont);
+  await loadFont(defaultFont, tally);
   fontCache[cacheKey] = defaultFont;
   return defaultFont;
 }

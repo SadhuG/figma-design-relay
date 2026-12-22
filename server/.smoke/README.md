@@ -142,9 +142,13 @@ variable too and pass the same value to `--wait-ms`, or leave both at 170 s and 
 must attach to it (it waits up to 90 s for a file). With `--follower` a leader must already hold the
 port. The "two agents" scenarios use a second client, always a follower of the first.
 
-**Cleanup.** Every layer is named `JOBS-LIVE-*`; each scenario cancels what it left running and
-removes those layers afterwards, and the run sweeps at the start and the end. A leftover layer is a
-FAIL (`<name>/cleanup`). Layers made by hand during a manual step are yours to delete. Cleanup looks at the current page only.
+**Cleanup.** Every layer is named `JOBS-LIVE-<run id>-*`; each scenario cancels what it left running and
+removes this run's layers afterwards, and the run sweeps at the start and the end. A leftover layer is a
+FAIL (`<name>/cleanup`). If the opening sweep can't clean (or read) the page, the run prints
+`FAIL initial-cleanup`, runs no scenario and exits 1: results on a dirty page can't be trusted.
+Another run's `JOBS-LIVE-*` layers are listed
+at the start and never removed: delete them by hand once no other run is going. Layers made by hand
+during a manual step are yours to delete. Cleanup looks at the current page only.
 After `hung-release`, reload the plugin: its hung script never ends and would hold the queue.
 
 Automated scenarios: `timeout-running`, `request-key-once`, `request-key-second-session`,
@@ -160,7 +164,11 @@ the plugin, hand edits, a Dev rebuild, a forced socket drop, two windows, versio
 chip looks, agent clients (Codex, Claude Code). `--manual plugin-close-lost` and its four siblings
 (`reconnect-keeps-file-key`, `dev-rebuild-lost`, `socket-drop-reattach`, `hand-edits-during-script`)
 prompt you, wait for Enter, and then check the result: for example, close the plugin, press Enter,
-and the suite polls `get_job` for `lost` within 5 s. Paste the output and the manual results into
+and the suite polls `get_job` for `lost` within 5 s. `reconnect-keeps-file-key` and
+`socket-drop-reattach` watch one file (`--file`, needed when several are open) from before the
+prompt: it must be seen dropping (gone from `list_files`, or a new connection time on the status
+page) and come back under the same key. For the drop, the job may read `lost` on the way, as long
+as it re-attaches and ends `done`. Paste the output and the manual results into
 `live-check.md`.
 
 ## Scripts

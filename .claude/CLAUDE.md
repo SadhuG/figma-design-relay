@@ -38,7 +38,7 @@ This file holds only what applies to every task. The rest loads when it is relev
 | root      | `bun install`                             | installs Husky's pre-commit hook (Prettier via lint-staged)                                                                                                                                                                                                                                                                                                                                             |
 | root      | `bun run format` / `bun run format:check` | Prettier 3.9.6 over everything                                                                                                                                                                                                                                                                                                                                                                          |
 | root      | `bun scripts/check-version.mjs`           | server + plugin versions agree and have a changelog entry                                                                                                                                                                                                                                                                                                                                               |
-| root      | `bun test ./scripts`                      | 35 tests for the repo scripts (`package-release.mjs`, `notice-banner.mjs`, `node-smoke.mjs` helpers); CI runs them                                                                                                                                                                                                                                                                                      |
+| root      | `bun test ./scripts`                      | 39 tests for the repo scripts (`package-release.mjs`, `notice-banner.mjs`, `node-smoke.mjs` helpers, the docs' `build-folder-plan.mjs`); CI runs them                                                                                                                                                                                                                                                   |
 | root      | `bun run smoke`                           | `node scripts/node-smoke.mjs server`: starts the built relay under Node and calls `process_image` over MCP stdio; CI runs it on Node 20 and 24                                                                                                                                                                                                                                                          |
 | root      | `bun scripts/package-release.mjs <dir>`   | stage the release archive's folder from both builds; refuses a dev-slot build                                                                                                                                                                                                                                                                                                                           |
 | root      | `bun scripts/dev-slot.mjs [name]`         | in a feature worktree: claim its dev plugin name and port (1995–2019)                                                                                                                                                                                                                                                                                                                                   |
@@ -60,7 +60,12 @@ server/src/
   node.ts       leader/follower router — every tool call goes through node.send / sendWithParams
   leader.ts     HTTP + WebSocket host, and the dashboard     follower.ts  proxies to leader over /rpc
   jobs.ts       job store for tracked tools (run_script and friends): states, wait limit, eviction
-  bridge.ts     socket registry keyed by fileKey; 180 s per-request timeout; logs every call
+  bridge.ts     socket registry keyed by fileKey; 180 s per-request timeout; logs every call;
+                re-keys a live duplicate; refuses an unknown relay- key; remembers disconnected
+                files: a durable or -w key only by itself, any other key's reads to its likely
+                relaunch (relaunchCandidates); forgives a wrong key for reads.ts reads only;
+                `exact` follow-ups go only to the answering key and plugin session (a follower
+                sends them on /rpc/pinned, which only a current leader serves)
   activity.ts   call log + follower registry the dashboard reads
   history.ts    the call history file (~/.figma-design-relay/history.jsonl, per port) + classifyError
   dashboard-http.ts guard, headers and file table for the status page
@@ -89,11 +94,14 @@ server/src/
   image-orientation.ts EXIF orientation for images the relay shrinks
   html-images.ts loads an HTML import's image fills into the root's relayImages table (pool, deadline)
   html-report.ts the relay's half of import_html_layers' skipped/notes report, sent with the request
+  png-colour.ts carries a source PNG's iCCP / sRGB / gAMA / cHRM chunks into a re-encoded PNG
+  older-plugin.ts tells an older plugin's refusal from a tool error; adds the relaunch advice
   codegen/      tokens, then React / HTML / CSS reference code behind index.ts's dispatcher
   code-connect/ discovers, parses, indexes, suggests and writes local *.figma.tsx mappings
   mermaid/      parse.ts (the strict Mermaid subset) + layout.ts (positions) for generate_diagram
   search/       search_design_system across open files: select-files.ts, merge.ts, index.ts (fan-out)
   types.ts      shared types; LOOPBACK_HOST lives here
+  reads.ts      the read allowlist: the only requests a stale key or a file name may reach
 server/dashboard/ the leader's status page: index.html, render.js (tested), dashboard.js/.css,
                 with the Reliability table
 server/html-to-figma/ the relay's patched copy of html-figma's browser serializer (NOTICE.md lists

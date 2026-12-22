@@ -88,7 +88,7 @@ and `readImageSize`, and 3b's `runScript` scope.
   - Expected: FAIL, module not found.
 - [ ] **Step 3: Implement** the store, `helperParams`, `use` and the tool (`add-mcp-tool`).
 - [ ] **Step 4: Run them and see them pass.**
-  - Run: `cd plugin && bun test && bun run typecheck`, then `cd server && bun test`
+  - Run: `(cd plugin && bun test && bun run typecheck)`, then `(cd server && bun test)`
   - Expected: PASS everywhere.
 - [ ] **Step 5: Commit** `feat: saved script helpers`.
 
@@ -117,7 +117,7 @@ and `readImageSize`, and 3b's `runScript` scope.
   - Expected: FAIL, module not found.
 - [ ] **Step 3: Implement** the cache, the hash path and `targetNodeId`.
 - [ ] **Step 4: Run them and see them pass.**
-  - Run: `cd server && bun test`, then `cd plugin && bun test && bun run typecheck`
+  - Run: `(cd server && bun test)`, then `(cd plugin && bun test && bun run typecheck)`
   - Expected: PASS everywhere.
 - [ ] **Step 5: Commit** `feat: images upload once and can fill layers`.
 

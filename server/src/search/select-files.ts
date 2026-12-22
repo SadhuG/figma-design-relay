@@ -1,4 +1,4 @@
-import { matchFile } from "../bridge.js";
+import { isReservedRelayKey } from "../types.js";
 import type { ConnectedFile } from "../types.js";
 
 /** A file that was not searched, and why — reported, never thrown. */
@@ -9,11 +9,9 @@ export interface SkippedFile {
   reason: string;
 }
 
-export interface FileSelection {
-  selected: ConnectedFile[];
+export interface FileSelection<T extends ConnectedFile = ConnectedFile> {
+  selected: T[];
   skipped: SkippedFile[];
-  /** Set when `fileKey` was not a connected key and a file was picked for it (R-FILE-01). */
-  notice?: string;
 }
 
 /** Design files hold components; FigJam boards and Slides decks do not. */
@@ -32,35 +30,20 @@ const openFiles = (connected: readonly ConnectedFile[]): string =>
 const comparable = (name: string): string => name.trim().toLowerCase();
 
 /**
- * Picks the connected files a search covers.
+ * Picks the connected files a search covers. A `fileKey` search does not come here: it goes to
+ * the bridge as given (see `searchAcrossFiles`).
  * @param connected - The files `list_files` reports, in connection order.
- * @param request - `fileKey` for exactly one file, `files` to narrow by name or fileKey, or
- * neither for every design file.
+ * @param request - `files` to narrow by name or fileKey, or nothing for every design file.
  * @returns The files to search, in connection order, and the ones left out with a reason.
  */
-export const selectSearchFiles = (
-  connected: readonly ConnectedFile[],
-  request: { fileKey?: string; files?: readonly string[] }
-): FileSelection => {
-  const selected: ConnectedFile[] = [];
+export const selectSearchFiles = <T extends ConnectedFile>(
+  connected: readonly T[],
+  request: { files?: readonly string[] }
+): FileSelection<T> => {
+  const selected: T[] = [];
   const skipped: SkippedFile[] = [];
 
-  // fileKey keeps its old meaning — exactly this file — so it bypasses the editor filter.
-  if (request.fileKey !== undefined) {
-    const { file, notice } = matchFile([...connected], request.fileKey);
-    if (file) {
-      selected.push(file);
-      return { selected, skipped, ...(notice ? { notice } : {}) };
-    } else {
-      skipped.push({
-        fileName: request.fileKey,
-        reason: `No plugin connected for fileKey "${request.fileKey}". ${openFiles(connected)}`,
-      });
-    }
-    return { selected, skipped };
-  }
-
-  const take = (file: ConnectedFile): void => {
+  const take = (file: T): void => {
     const seen = [...selected, ...skipped].some((entry) => entry.fileKey === file.fileKey);
     if (seen) return;
     const editor = file.editorType ? NOT_SEARCHED[file.editorType] : undefined;
@@ -86,9 +69,12 @@ export const selectSearchFiles = (
   const missing = new Set<string>();
   for (const entry of request.files) {
     const wanted = comparable(entry);
-    const matches = connected.filter(
-      (file) => file.fileKey === entry.trim() || comparable(file.fileName) === wanted
-    );
+    const key = entry.trim();
+    // A reserved relay key (relay-…, …-w…) names one document: only that exact connected key,
+    // never a file displayed under that text (as in the bridge and Code Connect).
+    const matches = isReservedRelayKey(key)
+      ? connected.filter((file) => file.fileKey === key)
+      : connected.filter((file) => file.fileKey === key || comparable(file.fileName) === wanted);
     if (matches.length > 0) {
       matches.forEach(take);
     } else if (!missing.has(wanted)) {
@@ -100,7 +86,7 @@ export const selectSearchFiles = (
     }
   }
   // The merge picks an original by file order, so the order the files were named must not matter.
-  const order = (file: ConnectedFile): number => connected.indexOf(file);
+  const order = (file: T): number => connected.indexOf(file);
   selected.sort((a, b) => order(a) - order(b));
   return { selected, skipped };
 };

@@ -1,4 +1,14 @@
+import { publicToolName } from "./jobs";
 import { isEditingRequest } from "./undo";
+
+/** The answer code that marks a call the plugin refused before its work began. */
+export const NOT_STARTED_CODE = "not-started";
+
+/**
+ * A refusal to start a call: it never began its work, so nothing was changed. Its answer carries
+ * NOT_STARTED_CODE, which the relay trusts over the words (a script can throw any text).
+ */
+export class NotStartedError extends Error {}
 
 /** What a task removed from the queue rejects with. */
 export const CANCELLED_BEFORE_START = "Cancelled before it started. Nothing was changed.";
@@ -13,16 +23,64 @@ export const QUEUE_GIVE_UP_MARGIN_MS = 10_000;
 export interface Blocker {
   requestId: string;
   type: string;
-  /** A job the relay tracks, so get_job knows it; an untracked call has no job to name. */
-  tracked?: boolean;
+  /** A job the relay keeps, so get_job knows it; any other call has no job to name. */
+  relayJob?: boolean;
 }
 
 /** What an untracked call that gave up in the queue rejects with. */
 export const notRunMessage = (blocker: Blocker, waitedMs: number): string => {
   const waited = `for ${Math.round(waitedMs / 1000)} s and never started. Nothing was changed.`;
-  return blocker.tracked
-    ? `Not run: it waited behind job ${blocker.requestId} (${blocker.type}) ${waited} Retry once that job finishes (get_job).`
-    : `Not run: it waited behind another editing call (${blocker.type}) ${waited} Retry once that call finishes.`;
+  const tool = publicToolName(blocker.type);
+  return blocker.relayJob
+    ? `Not run: it waited behind job ${blocker.requestId} (${tool}) ${waited} Retry once that job finishes (get_job). If it reads lost or failed there, its script may still be running: only Figma shows when it ends.`
+    : `Not run: it waited behind another editing call (${tool}) ${waited} Retry once that call finishes.`;
+};
+
+/** What an untracked call that reached the queue with its deadline (nearly) spent rejects with. */
+export const ARRIVED_LATE_MESSAGE =
+  "Not run: it reached Figma after the relay had stopped waiting for it (the plugin was busy). Nothing was changed. Check the file, then retry.";
+
+/**
+ * What a call answers when it left the queue in time but its preparation (the change record's
+ * opening snapshot, font loading) used up the rest: its own work never started.
+ */
+export const PREPARED_TOO_LATE_MESSAGE =
+  "Not run: the relay's deadline passed while Figma prepared the call (its snapshot or fonts), so its work never started. Nothing was changed. Check the file, then retry.";
+
+/** What a call dropped from the queue with its relay socket rejects with (nobody hears it). */
+export const ORPHANED_MESSAGE =
+  "Not run: the relay connection that sent it closed while it waited. Nothing was changed.";
+
+/** The time from which a call with this deadline may no longer start its work. */
+export const startDeadline = (deadlineAt: number): number => deadlineAt - QUEUE_GIVE_UP_MARGIN_MS;
+
+/**
+ * How long a relay that sends neither `deadlineAt` nor `waitBudgetMs` (0.13 and older) waits:
+ * its 180 s request timeout. Counted from receipt, so such a call gives up 170 s after it
+ * reached the plugin.
+ */
+export const LEGACY_WAIT_MS = 180_000;
+
+/**
+ * When the relay stops waiting for a call, on this machine's clock: its `deadlineAt` (epoch
+ * ms, stamped when it sent the call), else its `waitBudgetMs`, else LEGACY_WAIT_MS, counted
+ * from receipt. Receipt is the panel's `panelReceivedAt` when it stamped one (the hop into the
+ * sandbox can wait on a busy Figma), else `receivedAt`, the sandbox's own. Without the relay's
+ * stamp (0.13 and older) nothing says how long the call took to reach the panel, so those
+ * relays get no send-time guarantee: only a bound from the panel's receipt.
+ */
+export const dispatchDeadline = (
+  request: { deadlineAt?: unknown; waitBudgetMs?: unknown; panelReceivedAt?: unknown },
+  receivedAt: number
+): number => {
+  const finite = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
+  if (finite(request.deadlineAt)) return request.deadlineAt;
+  // A stamp from the future can't be a receipt: fall back to the sandbox's.
+  const from =
+    finite(request.panelReceivedAt) && request.panelReceivedAt <= receivedAt
+      ? request.panelReceivedAt
+      : receivedAt;
+  return from + (finite(request.waitBudgetMs) ? request.waitBudgetMs : LEGACY_WAIT_MS);
 };
 
 /** Stands in for a blocker the queue no longer knows (it never should). */
@@ -53,10 +111,21 @@ export interface RunOptions {
    * QUEUE_GIVE_UP_MARGIN_MS before then is dropped and rejects with `notRunMessage`.
    */
   waitBudgetMs?: number;
-  /** The call is a tracked job: tasks behind it name it as one. */
+  /**
+   * When the relay stops waiting, on the queue's clock (see dispatchDeadline). Replaces
+   * `waitBudgetMs`. A call not started QUEUE_GIVE_UP_MARGIN_MS before it never starts, even
+   * with nothing ahead of it.
+   */
+  deadlineAt?: number;
+  /** The plugin runs the call as a job: a read then keeps its start deadline too. */
   tracked?: boolean;
   /** The request's params: a few tools are a read or a write by their `action`. */
   params?: Record<string, unknown>;
+  /**
+   * The relay keeps the call as a job too (0.14 and later). It takes the call back if its socket
+   * drops, so the call keeps its place in line, and tasks behind it can point to get_job.
+   */
+  relayJob?: boolean;
 }
 
 interface Running extends Blocker {
@@ -76,6 +145,7 @@ interface Waiting {
   giveUp?: unknown;
   /** When that timer is due: a call still waiting then never starts, even if the timer is late. */
   giveUpAt?: number;
+  relayJob: boolean;
 }
 
 /**
@@ -106,10 +176,23 @@ export class EditQueue {
     task: () => Promise<T>,
     options: RunOptions = {}
   ): Promise<T> {
-    if (!isEditingRequest(type, options.params)) return Promise.resolve().then(task);
+    if (!isEditingRequest(type, options.params)) {
+      // Reads skip the queue. A tracked one (a search over every page) is a job, though: past its
+      // start deadline the relay has given up on it, so it never begins.
+      const readDeadline =
+        options.tracked === true &&
+        typeof options.deadlineAt === "number" &&
+        Number.isFinite(options.deadlineAt)
+          ? startDeadline(options.deadlineAt)
+          : undefined;
+      if (readDeadline !== undefined && this.timers.now() >= readDeadline) {
+        return Promise.reject(new NotStartedError(ARRIVED_LATE_MESSAGE));
+      }
+      return Promise.resolve().then(task);
+    }
     return new Promise<T>((resolve, reject) => {
       const start = (): void => {
-        const running: Running = { requestId, type, tracked: options.tracked === true };
+        const running: Running = { requestId, type, relayJob: options.relayJob === true };
         this.current = running;
         // `then(task)` turns a synchronous throw into a rejection, so the queue always moves on.
         // The chain ends in a settled promise, so a task that rejects after being released is
@@ -125,16 +208,35 @@ export class EditQueue {
             this.next(running);
           });
       };
+      const joinedAt = this.timers.now();
+      const budget = options.waitBudgetMs;
+      const deadline =
+        typeof options.deadlineAt === "number" && Number.isFinite(options.deadlineAt)
+          ? options.deadlineAt
+          : typeof budget === "number" && Number.isFinite(budget)
+            ? joinedAt + budget
+            : undefined;
+      const giveUpAt = deadline === undefined ? undefined : startDeadline(deadline);
+      // Arrived with its deadline (nearly) spent: the relay has given up, or is about to.
+      if (giveUpAt !== undefined && joinedAt >= giveUpAt) {
+        reject(new NotStartedError(ARRIVED_LATE_MESSAGE));
+        return;
+      }
       if (!this.current && this.waiting.length === 0) {
         start();
         return;
       }
-      const waiting: Waiting = { requestId, type, start, reject, joinedAt: this.timers.now() };
-      const budget = options.waitBudgetMs;
-      if (typeof budget === "number" && Number.isFinite(budget)) {
-        const wait = Math.max(0, budget - QUEUE_GIVE_UP_MARGIN_MS);
-        waiting.giveUpAt = waiting.joinedAt + wait;
-        waiting.giveUp = this.timers.set(() => this.giveUp(waiting), wait);
+      const waiting: Waiting = {
+        requestId,
+        type,
+        start,
+        reject,
+        joinedAt,
+        relayJob: options.relayJob === true,
+      };
+      if (giveUpAt !== undefined) {
+        waiting.giveUpAt = giveUpAt;
+        waiting.giveUp = this.timers.set(() => this.giveUp(waiting), giveUpAt - joinedAt);
       }
       this.waiting.push(waiting);
       this.onQueued(requestId, this.waiting.length, this.blocker());
@@ -145,8 +247,18 @@ export class EditQueue {
   remove(requestId: string): boolean {
     const index = this.waiting.findIndex((w) => w.requestId === requestId);
     if (index < 0) return false;
-    this.drop(index, new Error(CANCELLED_BEFORE_START));
+    this.drop(index, new NotStartedError(CANCELLED_BEFORE_START));
     return true;
+  }
+
+  /**
+   * The relay socket went away: every waiting call it brought, except those the relay takes back,
+   * has already failed for its caller and must never start. The running one is left alone.
+   */
+  dropOrphans(): void {
+    for (let i = this.waiting.length - 1; i >= 0; i--) {
+      if (!this.waiting[i].relayJob) this.drop(i, new NotStartedError(ORPHANED_MESSAGE));
+    }
   }
 
   /**
@@ -169,7 +281,11 @@ export class EditQueue {
   private blocker(): Blocker | undefined {
     const { current } = this;
     return (
-      current && { requestId: current.requestId, type: current.type, tracked: current.tracked }
+      current && {
+        requestId: current.requestId,
+        type: publicToolName(current.type),
+        relayJob: current.relayJob,
+      }
     );
   }
 
@@ -179,7 +295,10 @@ export class EditQueue {
     if (index < 0) return;
     // A task is always running while others wait; the fallback only keeps the types honest.
     const blocker = this.blocker() ?? UNKNOWN_BLOCKER;
-    this.drop(index, new Error(notRunMessage(blocker, this.timers.now() - waiting.joinedAt)));
+    this.drop(
+      index,
+      new NotStartedError(notRunMessage(blocker, this.timers.now() - waiting.joinedAt))
+    );
   }
 
   private drop(index: number, err: Error): void {
@@ -197,7 +316,7 @@ export class EditQueue {
     while (head && head.giveUpAt !== undefined && this.timers.now() >= head.giveUpAt) {
       if (head.giveUp !== undefined) this.timers.clear(head.giveUp);
       const waited = this.timers.now() - head.joinedAt;
-      head.reject(new Error(notRunMessage(previous ?? UNKNOWN_BLOCKER, waited)));
+      head.reject(new NotStartedError(notRunMessage(previous ?? UNKNOWN_BLOCKER, waited)));
       head = this.waiting.shift();
     }
     if (!head) return;
@@ -254,6 +373,14 @@ export class ReleasedJobs {
 
   isReleased(requestId: string): boolean {
     return this.released.has(requestId);
+  }
+
+  /**
+   * The released tasks other than `requestId` that still run. Asked when a task starts, this is
+   * every one that can overlap it: a later release could only be of that task itself.
+   */
+  othersRunning(requestId: string): string[] {
+    return [...this.released].filter((id) => id !== requestId);
   }
 
   /** The task's answer is out: nothing about it needs remembering. */

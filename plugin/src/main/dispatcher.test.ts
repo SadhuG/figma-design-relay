@@ -5,9 +5,11 @@ import {
   beforeEach,
   describe,
   expect,
+  setSystemTime,
   spyOn,
   test,
 } from "bun:test";
+import { PROGRESS_INTERVAL_MS } from "./read-progress";
 
 const previousFigma = globalThis.figma;
 const previousHtml = (globalThis as any).__html__;
@@ -369,6 +371,459 @@ test("set_node_properties keeps the singleton result for one node", async () => 
     nodeName: "Box 4:1",
     applied: { visible: false },
   });
+});
+
+test("an untracked edit that reaches the plugin past the relay's deadline never runs", async () => {
+  const node = box("4:9");
+  messages.length = 0;
+  await api.ui.onmessage({
+    type: "server-request",
+    payload: {
+      type: "set_node_properties",
+      requestId: "late-edit",
+      nodeIds: ["4:9"],
+      params: { visible: false },
+      // Sent long ago: the relay gave up on it before Figma got to it.
+      deadlineAt: Date.now() - 1_000,
+      waitBudgetMs: 180_000,
+    },
+  });
+  const response = messages.find((m) => m.requestId === "late-edit");
+  expect(response.error).toContain("Not run: it reached Figma after the relay had stopped waiting");
+  expect(response.code).toBe("not-started");
+  expect(node.visible).toBe(true);
+});
+
+// Its caller has a "Plugin disconnected" error already: run later, it would double a retry.
+test("a quick edit still queued when its relay socket goes away never runs", async () => {
+  const gone = box("4:20");
+  const kept = box("4:21");
+  messages.length = 0;
+  const send = (payload: Record<string, unknown>) =>
+    api.ui.onmessage({ type: "server-request", payload });
+  const edit = (requestId: string, nodeId: string) =>
+    send({
+      type: "set_node_properties",
+      requestId,
+      nodeIds: [nodeId],
+      params: { visible: false },
+      deadlineAt: Date.now() + 180_000,
+    });
+  const code = "await new Promise((r) => setTimeout(r, 50)); return 1;";
+  const script = send({ type: "run_script", requestId: "q-script", params: { code } });
+  const quick = edit("q-edit", "4:20");
+  // A job of a relay with jobs is re-attached on the next socket: it keeps its place.
+  const job = send({
+    type: "run_script",
+    requestId: "q-job",
+    params: { code: "return 2;" },
+    startBy: Date.now() + 3_600_000,
+  });
+  await api.ui.onmessage({ type: "relay-socket-gone" });
+  // What the next socket brings runs as usual.
+  const next = edit("q-next", "4:21");
+  await Promise.all([script, quick, job, next]);
+  const answer = (id: string) => messages.find((m) => m.requestId === id && m.type !== "queued");
+  expect(gone.visible).toBe(true);
+  expect(answer("q-edit").code).toBe("not-started");
+  expect(answer("q-edit").error).toContain("Nothing was changed");
+  expect(answer("q-job").error).toBeUndefined();
+  expect(kept.visible).toBe(false);
+});
+
+// The relay's "may still finish" for a quick edit covers this: the edit left the queue before
+// the plugin heard the socket go. A script sent afterwards waits behind it, so a script that only
+// reads sees the finished edit.
+test("a quick edit that started before its socket went away finishes, and a later script sees it", async () => {
+  const node = box("4:30");
+  messages.length = 0;
+  const send = (payload: Record<string, unknown>) =>
+    api.ui.onmessage({ type: "server-request", payload });
+  const code = "await new Promise((r) => setTimeout(r, 20)); return 1;";
+  const script = send({ type: "run_script", requestId: "s-block", params: { code } });
+  const quick = send({
+    type: "set_node_properties",
+    requestId: "s-edit",
+    nodeIds: ["4:30"],
+    params: { visible: false },
+    deadlineAt: Date.now() + 180_000,
+  });
+  // The blocker ends and the edit starts before the panel reports the socket gone.
+  await script;
+  await api.ui.onmessage({ type: "relay-socket-gone" });
+  const check = send({
+    type: "run_script",
+    requestId: "s-check",
+    params: { code: 'return (await figma.getNodeByIdAsync("4:30")).visible;' },
+  });
+  await Promise.all([quick, check]);
+  const answer = (id: string) => messages.find((m) => m.requestId === id && m.type !== "queued");
+  expect(answer("s-edit").error).toBeUndefined();
+  expect(node.visible).toBe(false);
+  expect(answer("s-check").data).toMatchObject({ value: false });
+});
+
+// Only the plugin's own refusal carries the code: a script whose body throws the same words ran,
+// and may have changed the file.
+test('a script that throws "Not run:" itself is a tool error, not a pre-start refusal', async () => {
+  messages.length = 0;
+  await api.ui.onmessage({
+    type: "server-request",
+    payload: {
+      type: "run_script",
+      requestId: "fake-not-run",
+      params: { code: 'throw "Not run: its deadline passed before it started.";' },
+    },
+  });
+  const response = messages.find((m) => m.requestId === "fake-not-run" && m.type === "run_script");
+  expect(response.error).toContain("Not run");
+  expect(response.code).toBe("tool-error");
+});
+
+test("an edit from an older relay that waited in the panel hop starts its clock at the panel", async () => {
+  const node = box("4:7");
+  messages.length = 0;
+  await api.ui.onmessage({
+    type: "server-request",
+    payload: {
+      type: "set_node_properties",
+      requestId: "late-legacy-edit",
+      nodeIds: ["4:7"],
+      params: { visible: false },
+      // No deadlineAt or waitBudgetMs (a 0.13 relay); the panel got it 175 s ago.
+      panelReceivedAt: Date.now() - 175_000,
+    },
+  });
+  const response = messages.find((m) => m.requestId === "late-legacy-edit");
+  expect(response.error).toContain("Not run: it reached Figma after the relay had stopped waiting");
+  expect(node.visible).toBe(true);
+});
+
+test("a tracked edit past its start deadline never starts, and says nothing changed", async () => {
+  const g = globalThis as { __lateJobRan?: boolean };
+  const { currentPage } = api;
+  api.currentPage = { id: "1:0", selection: [], async loadAsync() {}, children: [] };
+  try {
+    messages.length = 0;
+    await api.ui.onmessage({
+      type: "server-request",
+      payload: {
+        type: "run_script",
+        requestId: "late-job",
+        params: { code: "globalThis.__lateJobRan = true; return 1;" },
+        // The relay's 60-minute cap is 5 s away: inside the 10 s margin.
+        startBy: Date.now() + 5_000,
+      },
+    });
+    const response = messages.find((m) => m.requestId === "late-job" && m.type === "run_script");
+    expect(response.error).toContain("Not run");
+    expect(response.code).toBe("not-started");
+    expect(response.error).toContain("Nothing was changed");
+    expect(g.__lateJobRan).toBeUndefined();
+  } finally {
+    delete g.__lateJobRan;
+    api.currentPage = currentPage;
+  }
+});
+
+test("a script from an older relay (no startBy) gets the panel-based legacy deadline", async () => {
+  const g = globalThis as { __legacyJobRan?: boolean };
+  const { currentPage } = api;
+  api.currentPage = { id: "1:0", selection: [], async loadAsync() {}, children: [] };
+  try {
+    messages.length = 0;
+    await api.ui.onmessage({
+      type: "server-request",
+      payload: {
+        type: "run_script",
+        requestId: "legacy-job",
+        params: { code: "globalThis.__legacyJobRan = true; return 1;" },
+        // A 0.13 relay: no startBy, no deadlineAt, no budget. The panel got it 175 s ago.
+        panelReceivedAt: Date.now() - 175_000,
+      },
+    });
+    const response = messages.find((m) => m.requestId === "legacy-job" && m.type === "run_script");
+    expect(response.error).toContain("Not run");
+    expect(g.__legacyJobRan).toBeUndefined();
+  } finally {
+    delete g.__legacyJobRan;
+    api.currentPage = currentPage;
+  }
+});
+
+// A 0.13 relay stops waiting 180 s after the panel got the call; the import must be over by then.
+test("an import that waited behind an older relay's calls gets only the time that is left", async () => {
+  const { currentPage } = api;
+  api.currentPage = { id: "1:0", selection: [], async loadAsync() {}, children: [] };
+  try {
+    messages.length = 0;
+    await api.ui.onmessage({
+      type: "server-request",
+      payload: {
+        type: "import_html_layers",
+        requestId: "legacy-import",
+        params: { layers: { type: "FRAME", width: 10, height: 10 } },
+        panelReceivedAt: Date.now() - 155_000,
+      },
+    });
+    const response = messages.find((m) => m.requestId === "legacy-import" && m.error);
+    expect(response.error).toContain("import_html_layers never started: its 150 s deadline passed");
+  } finally {
+    api.currentPage = currentPage;
+  }
+});
+
+// A 0.13 relay keeps no jobs, so an edit stuck behind its script must not be sent to get_job.
+test("an edit refused behind an older relay's script names the call, not a job", async () => {
+  const g = globalThis as { __openGate?: () => void };
+  const { currentPage } = api;
+  api.currentPage = { id: "1:0", selection: [], async loadAsync() {}, children: [] };
+  const refusalBehind = async (id: string, extra: Record<string, unknown>) => {
+    const script = api.ui.onmessage({
+      type: "server-request",
+      payload: {
+        type: "run_script",
+        requestId: `${id}-script`,
+        params: { code: "await new Promise((r) => { globalThis.__openGate = r; }); return 1;" },
+        ...extra,
+      },
+    });
+    while (!g.__openGate) await new Promise((r) => setTimeout(r, 1));
+    // Held until the queue's own timer fires, so a slow machine can't make the edit arrive late.
+    setSystemTime(new Date());
+    await api.ui.onmessage({
+      type: "server-request",
+      payload: {
+        type: "set_node_visibility",
+        requestId: `${id}-edit`,
+        nodeIds: ["4:7"],
+        params: { visible: false },
+        // Gives up 10 s before its deadline: 20 ms from now.
+        deadlineAt: Date.now() + 10_020,
+      },
+    });
+    setSystemTime();
+    g.__openGate();
+    delete g.__openGate;
+    await script;
+    return messages.find((m) => m.requestId === `${id}-edit`).error as string;
+  };
+  try {
+    messages.length = 0;
+    const older = await refusalBehind("older", {});
+    expect(older).toContain("behind another editing call (run_script)");
+    expect(older).not.toContain("get_job");
+    const current = await refusalBehind("current", { startBy: Date.now() + 3_600_000 });
+    expect(current).toContain("behind job current-script (run_script)");
+    expect(current).toContain("get_job");
+  } finally {
+    setSystemTime();
+    delete g.__openGate;
+    api.currentPage = currentPage;
+  }
+});
+
+/**
+ * Runs `body` with Date.now moved forward by whatever `advance` adds: preparation steps (a
+ * snapshot, a font load) call it to take that long.
+ */
+const withLateClock = async (body: (advance: (ms: number) => void) => Promise<void>) => {
+  const realNow = Date.now;
+  let offset = 0;
+  Date.now = () => realNow() + offset;
+  try {
+    await body((ms) => {
+      offset += ms;
+    });
+  } finally {
+    Date.now = realNow;
+  }
+};
+
+test("a script whose opening snapshot outlasts the deadline never runs its body", async () => {
+  const g = globalThis as { __slowSnapRan?: boolean };
+  const { currentPage } = api;
+  try {
+    await withLateClock(async (advance) => {
+      api.currentPage = {
+        id: "1:0",
+        selection: [],
+        children: [],
+        // The before-snapshot takes 12 s on a big page.
+        async loadAsync() {
+          advance(12_000);
+        },
+      };
+      messages.length = 0;
+      await api.ui.onmessage({
+        type: "server-request",
+        payload: {
+          type: "run_script",
+          requestId: "slow-snap",
+          params: { code: "globalThis.__slowSnapRan = true; return 1;" },
+          // A 0.13 relay; the panel got it 165 s ago, so it may start for 5 s more.
+          panelReceivedAt: Date.now() - 165_000,
+        },
+      });
+    });
+    const response = messages.find((m) => m.requestId === "slow-snap" && m.type === "run_script");
+    expect(response.error).toContain("Not run");
+    expect(response.code).toBe("not-started");
+    expect(response.error).toContain("Nothing was changed");
+    expect(g.__slowSnapRan).toBeUndefined();
+  } finally {
+    delete g.__slowSnapRan;
+    api.currentPage = currentPage;
+  }
+});
+
+test("an older call ending under a reused id leaves the newer call's equal deadline in place", async () => {
+  const g = globalThis as { __twinRan?: boolean };
+  const { currentPage, getNodeByIdAsync } = api;
+  try {
+    await withLateClock(async (advance) => {
+      const panelReceivedAt = Date.now() - 165_000;
+      let releaseOlder!: () => void;
+      const held = new Promise<void>((resolve) => (releaseOlder = resolve));
+      api.getNodeByIdAsync = async (id: string) => {
+        await held;
+        return getNodeByIdAsync(id);
+      };
+      messages.length = 0;
+      const older = api.ui.onmessage({
+        type: "server-request",
+        payload: { type: "get_node", requestId: "twin", nodeIds: ["2:0"], panelReceivedAt },
+      });
+      api.currentPage = {
+        id: "1:0",
+        selection: [],
+        children: [],
+        // The older call ends while the newer one prepares, which then outlasts its deadline.
+        async loadAsync() {
+          releaseOlder();
+          await older;
+          advance(12_000);
+        },
+      };
+      await api.ui.onmessage({
+        type: "server-request",
+        payload: {
+          type: "run_script",
+          requestId: "twin",
+          params: { code: "globalThis.__twinRan = true; return 1;" },
+          panelReceivedAt,
+        },
+      });
+    });
+    const response = messages.find((m) => m.requestId === "twin" && m.type === "run_script");
+    expect(response.code).toBe("not-started");
+    expect(g.__twinRan).toBeUndefined();
+  } finally {
+    delete g.__twinRan;
+    api.currentPage = currentPage;
+    api.getNodeByIdAsync = getNodeByIdAsync;
+  }
+});
+
+test("a script whose fonts load past the deadline never runs its body", async () => {
+  const g = globalThis as { __slowFontRan?: boolean };
+  const { currentPage } = api;
+  try {
+    await withLateClock(async (advance) => {
+      api.currentPage = { id: "1:0", selection: [], children: [], async loadAsync() {} };
+      stub("listAvailableFontsAsync", async () => [
+        { fontName: { family: "Inter", style: "Bold" } },
+      ]);
+      stub("loadFontAsync", async () => {
+        advance(12_000);
+      });
+      messages.length = 0;
+      await api.ui.onmessage({
+        type: "server-request",
+        payload: {
+          type: "run_script",
+          requestId: "slow-font",
+          params: {
+            code: "globalThis.__slowFontRan = true; return 1;",
+            fonts: [{ family: "Inter", style: "Bold" }],
+          },
+          panelReceivedAt: Date.now() - 165_000,
+        },
+      });
+    });
+    const response = messages.find((m) => m.requestId === "slow-font" && m.type === "run_script");
+    expect(response.error).toContain("Not run");
+    expect(response.code).toBe("not-started");
+    expect(response.changes).toBeUndefined();
+    expect(g.__slowFontRan).toBeUndefined();
+  } finally {
+    delete g.__slowFontRan;
+    api.currentPage = currentPage;
+  }
+});
+
+test("every answer echoes the panel's panelSeq, errors included", async () => {
+  box("4:6");
+  messages.length = 0;
+  await api.ui.onmessage({
+    type: "server-request",
+    payload: { type: "get_node", requestId: "seq-ok", nodeIds: ["4:6"], panelSeq: 41 },
+  });
+  await api.ui.onmessage({
+    type: "server-request",
+    payload: { type: "no_such_tool", requestId: "seq-err", panelSeq: 42 },
+  });
+  expect(messages.find((m) => m.requestId === "seq-ok" && m.type === "get_node").panelSeq).toBe(41);
+  expect(messages.find((m) => m.requestId === "seq-err").panelSeq).toBe(42);
+});
+
+test("an answer echoes the panel's panelTracked flag beside panelSeq", async () => {
+  box("4:7");
+  messages.length = 0;
+  await api.ui.onmessage({
+    type: "server-request",
+    payload: {
+      type: "get_node",
+      requestId: "tr-yes",
+      nodeIds: ["4:7"],
+      panelSeq: 43,
+      panelTracked: true,
+    },
+  });
+  await api.ui.onmessage({
+    type: "server-request",
+    payload: {
+      type: "get_node",
+      requestId: "tr-no",
+      nodeIds: ["4:7"],
+      panelSeq: 44,
+      panelTracked: false,
+    },
+  });
+  expect(messages.find((m) => m.requestId === "tr-yes" && m.type === "get_node").panelTracked).toBe(
+    true
+  );
+  expect(messages.find((m) => m.requestId === "tr-no" && m.type === "get_node").panelTracked).toBe(
+    undefined
+  );
+});
+
+test("an edit with its deadline in reach runs", async () => {
+  const node = box("4:8");
+  messages.length = 0;
+  await api.ui.onmessage({
+    type: "server-request",
+    payload: {
+      type: "set_node_properties",
+      requestId: "on-time-edit",
+      nodeIds: ["4:8"],
+      params: { visible: false },
+      deadlineAt: Date.now() + 180_000,
+    },
+  });
+  const response = messages.find((m) => m.requestId === "on-time-edit");
+  expect(response.error).toBeUndefined();
+  expect(node.visible).toBe(false);
 });
 
 test("set_node_properties updates every node in a batch", async () => {
@@ -1516,8 +1971,130 @@ test("fit tiles refuses when the exports of several nodes together are too large
   stub("base64Encode", () => "AQID");
   const response = await dispatch("get_screenshot", ["30:5", "30:6"], { scale: 2, fit: "tiles" });
   expect(response.error).toBe(
-    "These 2 frames export to 80 MB together, too large to send at once. Screenshot them in separate calls."
+    "These 2 layers export to 80 MB together, too large to send at once. Screenshot them in separate calls."
   );
+});
+
+test("fit tiles advises a child layer only when the layer has one", async () => {
+  const tall = (id: string, children?: unknown[]) => ({
+    ...exportingFrame(id, 1440, 9000, []),
+    ...(children ? { children } : {}),
+    exportAsync: async () => {
+      const bytes = new Uint8Array(61_000_000);
+      bytes.set(pngBytes(1440, 9000).subarray(0, 33));
+      return bytes;
+    },
+  });
+  nodes.set("30:14", tall("30:14"));
+  nodes.set("30:15", tall("30:15", [plainNode("30:15-child")]));
+  stub("base64Encode", () => "AQID");
+  const leaf = await dispatch("get_screenshot", ["30:14"], { scale: 2, fit: "tiles" });
+  expect(leaf.error).toBe(
+    '"30:14" (30:14) exports to 61 MB, too large to send. Pass a smaller scale.'
+  );
+  // Too many pixels even at half size: the same rule.
+  nodes.set("30:16", exportingFrame("30:16", 14000, 14000, []));
+  const huge = await dispatch("get_screenshot", ["30:16"], { scale: 2, fit: "tiles" });
+  expect(huge.error).toBe(
+    '"30:16" (30:16) is 14000×14000. Even at half size it is over 40 million pixels, too large to cut into tiles. Pass a scale under 0.5 instead.'
+  );
+  const parent = await dispatch("get_screenshot", ["30:15"], { scale: 2, fit: "tiles" });
+  expect(parent.error).toBe(
+    '"30:15" (30:15) exports to 61 MB, too large to send. Screenshot a child layer, or pass a smaller scale.'
+  );
+});
+
+// An over-limit message would drop the socket and every request on it, so full-size exports
+// (save_screenshots, raw, SVG, PDF) are counted too, before they are encoded.
+test("full-size exports too large for one message are refused before encoding", async () => {
+  const sized = (id: string, megabytes: number) => ({
+    ...exportingFrame(id, 1440, 9000, []),
+    children: [plainNode(`${id}-child`)],
+    exportAsync: async () => new Uint8Array(megabytes * 1_000_000),
+  });
+  nodes.set("30:7", sized("30:7", 76));
+  nodes.set("30:8", sized("30:8", 70));
+  nodes.set("30:9", sized("30:9", 10));
+  let encoded = 0;
+  stub("base64Encode", () => {
+    encoded++;
+    return "AQID";
+  });
+  for (const format of ["PNG", "SVG", "PDF"]) {
+    encoded = 0;
+    const alone = await dispatch("get_screenshot", ["30:7"], { format });
+    // Scale does not apply to a vector format, so the advice leaves it out.
+    expect(alone.error).toBe(
+      format === "PNG"
+        ? "Layer 30:7 is 76 MB, too large to send. Export a child layer, or pass a smaller scale."
+        : "Layer 30:7 is 76 MB, too large to send. Export a child layer."
+    );
+    expect(encoded).toBe(0);
+    const together = await dispatch("get_screenshot", ["30:8", "30:9"], { format });
+    expect(together.error).toContain("These 2 layers export to 80 MB together");
+    expect(encoded).toBe(1);
+    const fits = await dispatch("get_screenshot", ["30:8"], { format });
+    expect(fits.error).toBeUndefined();
+  }
+});
+
+// Missing ids are dropped before export, so a position in the batch could point at the wrong
+// node: the refusal names the node that is too large by itself.
+test("a frame too large by itself is named by its id", async () => {
+  nodes.set("30:11", {
+    ...exportingFrame("30:11", 1440, 9000, []),
+    exportAsync: async () => new Uint8Array(1_000_000),
+  });
+  nodes.set("30:12", {
+    ...exportingFrame("30:12", 1440, 9000, []),
+    children: [plainNode("30:12-child")],
+    exportAsync: async () => new Uint8Array(76_000_000),
+  });
+  // A layer with nothing inside it cannot be split, so it is told what it can do instead.
+  nodes.set("30:13", {
+    ...plainNode("30:13"),
+    exportAsync: async () => new Uint8Array(76_000_000),
+  });
+  stub("base64Encode", () => "AQID");
+  const response = await dispatch("get_screenshot", ["99:99", "30:11", "30:12"], {
+    format: "PDF",
+  });
+  expect(response.error).toBe(
+    "Layer 30:12 is 76 MB on its own, too large to send. Export a child layer."
+  );
+  // Only one of the ids found: still named, though it is the whole export.
+  const onlyOne = await dispatch("get_screenshot", ["99:98", "99:99", "30:12"], { format: "PDF" });
+  expect(onlyOne.error).toBe("Layer 30:12 is 76 MB, too large to send. Export a child layer.");
+  const leaf = await dispatch("get_screenshot", ["30:13"], { format: "PDF" });
+  expect(leaf.error).toBe(
+    "Layer 30:13 is 76 MB, too large to send. It has no child layers to export instead: export it as PNG or JPG at a smaller scale."
+  );
+  const leafPng = await dispatch("get_screenshot", ["30:13"], { format: "PNG" });
+  expect(leafPng.error).toBe("Layer 30:13 is 76 MB, too large to send. Pass a smaller scale.");
+});
+
+// The message is the base64 (a third larger) plus each entry's fields, so exports under the
+// byte cap can still make a reply past the guard's limit, 1 MB under the socket's: one
+// long-named node asked for twice.
+test("full-size exports are refused when their reply passes the guard's limit (1 MB under the socket's)", async () => {
+  nodes.set("30:10", {
+    ...exportingFrame("30:10", 1440, 9000, []),
+    name: "é".repeat(1_500_000),
+    exportAsync: async () => new Uint8Array(37_000_000),
+  });
+  let encoded = 0;
+  stub("base64Encode", () => {
+    encoded++;
+    return "AQID";
+  });
+  const twice = await dispatch("get_screenshot", ["30:10", "30:10"], { format: "PDF" });
+  // 74 MB of bytes is under the 75 MB cap, but 98.7 MB of base64 and 6 MB of names is not.
+  expect(twice.error).toBe(
+    "These 2 layers come to 105 MB to send together, too large to send at once. Screenshot them in separate calls."
+  );
+  expect(encoded).toBe(1);
+  const once = await dispatch("get_screenshot", ["30:10"], { format: "PDF" });
+  expect(once.error).toBeUndefined();
 });
 
 test("fit is ignored for SVG", async () => {
@@ -1684,13 +2261,27 @@ test("a released job's late end skips its undo commit, stops following pages at 
     releases[0]();
     // Released: its page listener is gone before the next job starts.
     expect(listeners.size).toBe(0);
+    // The panel hears of the release, and its running list no longer names the job.
+    expect(messages.some((m) => m.type === "job-released" && m.requestId === "rel-a")).toBe(true);
+    // It stays in the running list (the relay's hello must still name it, so a reconnect
+    // keeps its recovery), marked released so the panel stops showing it.
+    const status = messages.filter((m) => m.type === "plugin-status").at(-1);
+    expect(
+      status.payload.runningJobs.find((j: { requestId: string }) => j.requestId === "rel-a")
+    ).toMatchObject({ released: true });
     await b;
+    // A failure beside it says so in the error text, with nothing created or removed.
+    await send("run_script", "rel-fail", { code: "throw new Error('boom');" });
+    const failed = messages.find((m) => m.requestId === "rel-fail" && m.type === "run_script");
+    expect(failed.error).toContain("boom");
+    expect(failed.error).toContain("Unreliable: an earlier job");
     const commitsBefore = commits.length;
     g.__relA!();
     await a;
     expect(commits.length).toBe(commitsBefore);
     const answer = messages.find((m) => m.requestId === "rel-a" && m.type === "run_script");
     expect(answer.error).toContain("Cancelled by request");
+    expect(answer.code).toBe("cancelled");
     expect(answer.error).not.toContain("Changes:");
     expect(answer.changes).toEqual({
       unreliable: true,
@@ -1698,8 +2289,14 @@ test("a released job's late end skips its undo commit, stops following pages at 
     });
     const second = messages.find((m) => m.requestId === "rel-b" && m.type === "run_script");
     expect(second.data.value).toBe(2);
-    expect(second.data.changes.unreliable).toBeUndefined();
+    // It ran beside the released job, which could still add layers: its record says so.
+    expect(second.data.changes).toMatchObject({ unreliable: true, overlapped: true, created: [] });
+    expect(second.data.changes.note).toContain("rel-a");
     expect(listeners.size).toBe(0);
+    // Once the released job has ended, the next one's record is its own again.
+    await send("run_script", "rel-c", { code: "return 3;" });
+    const third = messages.find((m) => m.requestId === "rel-c" && m.type === "run_script");
+    expect(third.data.changes.unreliable).toBeUndefined();
   } finally {
     spy.mockRestore();
     delete g.__relA;
@@ -1721,7 +2318,7 @@ test("a job runs without page following when Figma refuses the listener, and say
     // The tracker is let go: a later job tracks normally.
     api.on = on;
     const next = await dispatch("run_script", undefined, { code: "return 4;" });
-    expect(next.data.changes.note).toBeUndefined();
+    expect(next.data.changes.note ?? "").not.toContain("Page switches made outside the script");
   } finally {
     Object.assign(api, { on, currentPage });
   }
@@ -2471,7 +3068,10 @@ describe("import_html_layers", () => {
     stub("base64Decode", (base64: string) => new Uint8Array(Buffer.from(base64, "base64")));
     stub("createImage", (bytes: Uint8Array) => {
       uploads.push([...bytes]);
-      return { hash: `hash-${bytes[0]}` };
+      return {
+        hash: `hash-${bytes[0]}`,
+        getSizeAsync: async () => ({ width: 1, height: 1 }),
+      };
     });
   });
 
@@ -2548,4 +3148,502 @@ describe("import_html_layers", () => {
     expect(response.error).toContain("nested 501 levels deep");
     expect(frames).toEqual([]);
   });
+});
+
+/** Polls on the real clock until `done`; for tests that hold a job mid-way. */
+const waitUntil = async (done: () => boolean) => {
+  while (!done()) await new Promise((r) => setTimeout(r, 1));
+};
+
+const sendRequest = (
+  type: string,
+  requestId: string,
+  params: Record<string, unknown>
+): Promise<void> =>
+  api.ui.onmessage({ type: "server-request", payload: { type, requestId, params } });
+
+test("a cancel confirmed while fonts preload stops the script before its body runs", async () => {
+  const g = globalThis as { __bodyRan?: boolean };
+  let openFonts!: () => void;
+  let loads = 0;
+  stub("listAvailableFontsAsync", async () => [{ fontName: { family: "Inter", style: "Bold" } }]);
+  stub("loadFontAsync", () => {
+    loads += 1;
+    return new Promise<void>((r) => (openFonts = r));
+  });
+  const { currentPage } = api;
+  api.currentPage = { id: "1:0", selection: [], async loadAsync() {}, children: [] };
+  try {
+    messages.length = 0;
+    const job = sendRequest("run_script", "preload-a", {
+      code: "globalThis.__bodyRan = true; return 1;",
+      fonts: [{ family: "Inter", style: "Bold" }],
+    });
+    await waitUntil(() => loads === 1);
+    await sendRequest("cancel_job", "preload-cancel", { jobId: "preload-a" });
+    const cancel = messages.find((m) => m.requestId === "preload-cancel");
+    expect(cancel.data.outcome).toBe("cancelled");
+    openFonts();
+    await job;
+    const answer = messages.find((m) => m.requestId === "preload-a" && m.type === "run_script");
+    expect(g.__bodyRan).toBeUndefined();
+    // The body never ran: a structured pre-start answer the relay ends as cancelled.
+    expect(answer.error).toContain("Cancelled before it started. Nothing was changed.");
+    expect(answer.code).toBe("not-started");
+    // Nothing ran: no change record, so no one else's edits are listed as its changes.
+    expect(answer.changes).toBeUndefined();
+    expect(answer.error).not.toContain("Changes:");
+  } finally {
+    delete g.__bodyRan;
+    api.currentPage = currentPage;
+  }
+});
+
+/**
+ * A current page whose `loadAsync` (the first step of every snapshot) parks on the calls
+ * listed in `gated` (1-based) until the test opens them; the rest resolve at once. The edit
+ * queue's 10 s release timers are captured so the test fires them.
+ */
+const holdSnapshots = (gated: number[]) => {
+  const realSetTimeout = globalThis.setTimeout;
+  const releases: Array<() => void> = [];
+  const spy = spyOn(globalThis, "setTimeout").mockImplementation(((
+    handler: () => void,
+    ms?: number,
+    ...rest: unknown[]
+  ) => {
+    if (ms === 10_000) {
+      releases.push(handler);
+      return 0 as unknown as ReturnType<typeof setTimeout>;
+    }
+    return (realSetTimeout as any)(handler, ms, ...rest);
+  }) as typeof setTimeout);
+  const opens = new Map<number, () => void>();
+  let loads = 0;
+  const page: any = {
+    id: "1:0",
+    type: "PAGE",
+    selection: [],
+    children: [] as Array<{ id: string }>,
+    loadAsync() {
+      loads += 1;
+      if (!gated.includes(loads)) return Promise.resolve();
+      const n = loads;
+      return new Promise<void>((r) => opens.set(n, r));
+    },
+  };
+  const { currentPage, on, off } = api;
+  api.currentPage = page;
+  api.on = () => {};
+  api.off = () => {};
+  return {
+    page,
+    releases,
+    loads: () => loads,
+    open: (n: number) => opens.get(n)!(),
+    restore: () => {
+      spy.mockRestore();
+      Object.assign(api, { currentPage, on, off });
+    },
+  };
+};
+
+test("a job released while taking its first snapshot never takes over the next job's tracking", async () => {
+  const held = holdSnapshots([1]);
+  const page2: any = {
+    id: "2:5",
+    type: "PAGE",
+    selection: [],
+    children: [],
+    loadAsync: async () => {},
+  };
+  const g = globalThis as { __relB?: () => void; __page2?: unknown };
+  g.__page2 = page2;
+  stub("setCurrentPageAsync", async (p: unknown) => {
+    api.currentPage = p;
+  });
+  try {
+    messages.length = 0;
+    // A's first snapshot waits; a cancel then releases the queue to B.
+    const a = sendRequest("run_script", "own-a", { code: "return 'a';" });
+    await waitUntil(() => held.loads() === 1);
+    await sendRequest("cancel_job", "own-cancel", { jobId: "own-a" });
+    expect(held.releases).toHaveLength(1);
+    const b = sendRequest("run_script", "own-b", {
+      code:
+        "await new Promise((r) => { globalThis.__relB = r; });" +
+        "await figma.setCurrentPageAsync(globalThis.__page2);" +
+        "globalThis.__page2.children.push({ id: '77:1' });" +
+        "return 'b';",
+    });
+    held.releases[0]();
+    await waitUntil(() => typeof g.__relB === "function");
+    // A's snapshot completes while B runs: A must not take B's place as the active tracker.
+    held.open(1);
+    await a;
+    g.__relB!();
+    await b;
+    const second = messages.find((m) => m.requestId === "own-b" && m.type === "run_script");
+    expect(second.data.value).toBe("b");
+    expect(second.data.changes.created).toEqual(["77:1"]);
+    const first = messages.find((m) => m.requestId === "own-a" && m.type === "run_script");
+    // Its cancel came before it started: nothing ran, so it lists no changes at all.
+    expect(first.code).toBe("not-started");
+    expect(first.changes).toBeUndefined();
+  } finally {
+    held.restore();
+    delete g.__relB;
+    delete g.__page2;
+  }
+});
+
+test("a page made current during the opening snapshot is tracked, with its baseline first", async () => {
+  const listeners = new Set<() => void>();
+  const { on, off, currentPage } = api;
+  let openA!: () => void;
+  let loadsA = 0;
+  const pageA: any = {
+    id: "A:0",
+    type: "PAGE",
+    selection: [],
+    children: [],
+    loadAsync() {
+      loadsA += 1;
+      // The first (opening) snapshot of A is slow; later ones are quick.
+      return loadsA === 1 ? new Promise<void>((r) => (openA = r)) : Promise.resolve();
+    },
+  };
+  const pageB: any = {
+    id: "B:0",
+    type: "PAGE",
+    selection: [],
+    children: [],
+    // B's baseline takes a moment too: the script must not start before it is taken.
+    loadAsync: () => new Promise<void>((r) => setTimeout(r, 30)),
+  };
+  const g = globalThis as { __pageB?: unknown };
+  g.__pageB = pageB;
+  api.on = (type: string, cb: () => void) => {
+    if (type === "currentpagechange") listeners.add(cb);
+  };
+  api.off = (_type: string, cb: () => void) => listeners.delete(cb);
+  api.currentPage = pageA;
+  try {
+    messages.length = 0;
+    const job = sendRequest("run_script", "switch-a", {
+      code: "globalThis.__pageB.children.push({ id: 'B:1' }); return 1;",
+    });
+    await waitUntil(() => loadsA === 1);
+    // The person switches to page B while A's opening snapshot is still being taken.
+    api.currentPage = pageB;
+    for (const cb of [...listeners]) cb();
+    openA();
+    await job;
+    const answer = messages.find((m) => m.requestId === "switch-a" && m.type === "run_script");
+    expect(answer.error).toBeUndefined();
+    expect(answer.data.changes.created).toEqual(["B:1"]);
+  } finally {
+    delete g.__pageB;
+    Object.assign(api, { on, off, currentPage });
+  }
+});
+
+describe("a cancelled job released while its baseline hangs stops following pages", () => {
+  /**
+   * Page A (current) and page X, each with a snapshot the test can hold open; the queue's 10 s
+   * release timers are captured; page-switch listeners are recorded.
+   */
+  const setup = (holdA: boolean) => {
+    const realSetTimeout = globalThis.setTimeout;
+    const releases: Array<() => void> = [];
+    const spy = spyOn(globalThis, "setTimeout").mockImplementation(((
+      handler: () => void,
+      ms?: number,
+      ...rest: unknown[]
+    ) => {
+      if (ms === 10_000) {
+        releases.push(handler);
+        return 0 as unknown as ReturnType<typeof setTimeout>;
+      }
+      return (realSetTimeout as any)(handler, ms, ...rest);
+    }) as typeof setTimeout);
+    const listeners = new Set<() => void>();
+    const { on, off, currentPage } = api;
+    api.on = (type: string, cb: () => void) => {
+      if (type === "currentpagechange") listeners.add(cb);
+    };
+    api.off = (_type: string, cb: () => void) => listeners.delete(cb);
+    const heldA: Array<() => void> = [];
+    const heldX: Array<() => void> = [];
+    let loadsA = 0;
+    const pageA: any = {
+      id: "A:0",
+      type: "PAGE",
+      selection: [],
+      children: [],
+      loadAsync() {
+        loadsA += 1;
+        if (!holdA || loadsA > 1) return Promise.resolve();
+        return new Promise<void>((r) => heldA.push(r));
+      },
+    };
+    let loadsX = 0;
+    const pageX: any = {
+      id: "X:0",
+      type: "PAGE",
+      selection: [],
+      children: [],
+      loadAsync() {
+        loadsX += 1;
+        return new Promise<void>((r) => heldX.push(r));
+      },
+    };
+    api.currentPage = pageA;
+    return {
+      releases,
+      listeners,
+      pageA,
+      pageX,
+      loads: () => ({ a: loadsA, x: loadsX }),
+      openA: () => heldA.splice(0).forEach((open) => open()),
+      restore: () => {
+        for (const open of [...heldA, ...heldX]) open();
+        spy.mockRestore();
+        Object.assign(api, { on, off, currentPage });
+      },
+    };
+  };
+
+  /** Cancels `id`, fires its release, and checks its listener went and the next job runs. */
+  const releaseAndCheck = async (s: ReturnType<typeof setup>, id: string) => {
+    const own = [...s.listeners];
+    expect(own).toHaveLength(1);
+    await sendRequest("cancel_job", `${id}-cancel`, { jobId: id });
+    expect(s.releases).toHaveLength(1);
+    s.releases[0]();
+    // Released: its page listener is gone at once, while its baseline still hangs.
+    expect(s.listeners.has(own[0])).toBe(false);
+    // The next job starts and tracks on its own; the released job's listener stays gone.
+    api.currentPage = s.pageA;
+    await sendRequest("run_script", `${id}-next`, { code: "return 2;" });
+    const next = messages.find((m) => m.requestId === `${id}-next` && m.type === "run_script");
+    expect(next.data.value).toBe(2);
+    expect(s.listeners.has(own[0])).toBe(false);
+  };
+
+  test("while its opening baseline hangs", async () => {
+    const s = setup(true);
+    try {
+      messages.length = 0;
+      void sendRequest("run_script", "hang-open", { code: "return 1;" });
+      await waitUntil(() => s.loads().a === 1);
+      await releaseAndCheck(s, "hang-open");
+    } finally {
+      s.restore();
+    }
+  });
+
+  test("while a switched-to page's baseline hangs", async () => {
+    const s = setup(true);
+    try {
+      messages.length = 0;
+      void sendRequest("run_script", "hang-switch", { code: "return 1;" });
+      await waitUntil(() => s.loads().a === 1);
+      // The person switches to page X during the opening snapshot; X's baseline then hangs.
+      api.currentPage = s.pageX;
+      for (const cb of [...s.listeners]) cb();
+      await waitUntil(() => s.loads().x === 1);
+      // A's own baseline finishes; the job still waits for X's, which stays held.
+      s.openA();
+      await new Promise((r) => setTimeout(r, 5));
+      await releaseAndCheck(s, "hang-switch");
+    } finally {
+      s.restore();
+    }
+  });
+});
+
+test("a job released while taking its last snapshot reports unreliable changes", async () => {
+  // Load 1: A's first snapshot; load 2: A's last, held; load 3 and 4: B's.
+  const held = holdSnapshots([2]);
+  const g = globalThis as { __relA?: () => void; __lastPage?: unknown };
+  g.__lastPage = held.page;
+  try {
+    messages.length = 0;
+    const a = sendRequest("run_script", "last-a", {
+      code: "await new Promise((r) => { globalThis.__relA = r; }); return 'a';",
+    });
+    await waitUntil(() => typeof g.__relA === "function");
+    await sendRequest("cancel_job", "last-cancel", { jobId: "last-a" });
+    // The script ends without another figma call, so the cancel never stops it.
+    g.__relA!();
+    await waitUntil(() => held.loads() === 2);
+    // Released while its last snapshot is taken: B runs and creates a layer meanwhile.
+    held.releases[0]();
+    await sendRequest("run_script", "last-b", {
+      code: "globalThis.__lastPage.children.push({ id: '88:1' }); return 'b';",
+    });
+    held.open(2);
+    await a;
+    const first = messages.find((m) => m.requestId === "last-a" && m.type === "run_script");
+    expect(first.data.value).toBe("a");
+    expect(first.data.changes).toEqual({
+      unreliable: true,
+      note: "This job was released from the queue while still running; its changes can't be told apart from the next job's.",
+    });
+  } finally {
+    held.restore();
+    delete g.__relA;
+    delete g.__lastPage;
+  }
+});
+
+/** The job-progress frames posted for one request. */
+const progressOf = (requestId: string): any[] =>
+  messages.filter((m) => m.type === "job-progress" && m.jobId === requestId).map((m) => m.progress);
+
+describe("tracked built-in tools report job progress", () => {
+  // The reporter holds the latest value and posts it when its 200 ms interval ends: wait that
+  // out, so no timer outlives the test and fires into a later one.
+  afterEach(() => new Promise<void>((resolve) => setTimeout(resolve, PROGRESS_INTERVAL_MS + 50)));
+
+  test("search_design_system reports instance batches", async () => {
+    const main = { id: "20:1", name: "Ghost Button", type: "COMPONENT", key: "k", remote: true };
+    const instances = Array.from({ length: 3 }, (_, i) => ({
+      id: `30:${i}`,
+      name: "Ghost Button",
+      type: "INSTANCE",
+      getMainComponentAsync: async () => main,
+    }));
+    const { currentPage } = api;
+    api.currentPage = { id: "1:0", selection: [], findAllWithCriteria: () => instances };
+    try {
+      const response = await dispatch("search_design_system", undefined, { query: "ghost" });
+      expect(response.error).toBeUndefined();
+      const progress = progressOf(response.requestId);
+      expect(progress.at(0)).toMatchObject({ done: 3, total: 3 });
+    } finally {
+      api.currentPage = currentPage;
+    }
+  });
+
+  test("a long search yields to Figma after posting progress, before it answers", async () => {
+    // Figma delivers posted messages only when the main thread yields. Each main-component
+    // lookup is a round trip to Figma's host, modelled here as a macrotask: a yield.
+    const log: string[] = [];
+    const main = { id: "20:1", name: "Ghost Button", type: "COMPONENT", key: "k", remote: true };
+    const instances = Array.from({ length: 130 }, (_, i) => ({
+      id: `31:${i}`,
+      name: "Ghost Button",
+      type: "INSTANCE",
+      getMainComponentAsync: () =>
+        new Promise((resolve) =>
+          setTimeout(() => {
+            if (log.at(-1) !== "yield") log.push("yield");
+            resolve(main);
+          }, 0)
+        ),
+    }));
+    const { currentPage } = api;
+    const post = api.ui.postMessage;
+    api.currentPage = { id: "1:0", selection: [], findAllWithCriteria: () => instances };
+    api.ui.postMessage = (message: any) => {
+      if (message.type === "job-progress") log.push("progress");
+      if (message.type === "search_design_system") log.push("answer");
+      post(message);
+    };
+    try {
+      const response = await dispatch("search_design_system", undefined, { query: "ghost" });
+      expect(response.error).toBeUndefined();
+      const first = log.indexOf("progress");
+      expect(first).toBeGreaterThanOrEqual(0);
+      // A yield comes after the first progress post and before the answer: it is delivered
+      // while the search still runs, so get_job sees it.
+      expect(log.slice(first, log.indexOf("answer"))).toContain("yield");
+    } finally {
+      api.currentPage = currentPage;
+      api.ui.postMessage = post;
+    }
+  });
+
+  test("import_html_layers reports imported layers", async () => {
+    const frame = (): any => {
+      const node: any = {
+        id: `f${Math.random()}`,
+        type: "FRAME",
+        name: "",
+        x: 0,
+        y: 0,
+        width: 1,
+        height: 1,
+        children: [] as any[],
+        resize(w: number, h: number) {
+          node.width = w;
+          node.height = h;
+        },
+        appendChild(child: any) {
+          node.children.push(child);
+          child.parent = node;
+        },
+      };
+      return node;
+    };
+    stub("createFrame", frame);
+    const { currentPage } = api;
+    api.currentPage = { id: "1:0", selection: [], async loadAsync() {}, children: [] };
+    try {
+      const layer = (children: unknown[] = []) => ({
+        type: "FRAME",
+        x: 0,
+        y: 0,
+        width: 10,
+        height: 10,
+        children,
+      });
+      const response = await dispatch("import_html_layers", undefined, {
+        layers: layer([layer(), layer()]),
+      });
+      expect(response.error).toBeUndefined();
+      expect(response.data.layerCount).toBe(3);
+      expect(progressOf(response.requestId).at(0)).toMatchObject({ done: 1, total: 3 });
+    } finally {
+      api.currentPage = currentPage;
+    }
+  });
+
+  test("render_diagram reports shapes and connectors drawn", async () => {
+    const { page } = board();
+    page.selection = [];
+    for (const child of page.children) child.absoluteBoundingBox = null;
+    stub("viewport", { scrollAndZoomIntoView() {} });
+    const node = { id: "A", label: "Start", shape: "rect", x: 0, y: 0, width: 160, height: 80 };
+    const response = await dispatch("render_diagram", undefined, {
+      diagram: {
+        kind: "flowchart",
+        nodes: [node, { ...node, id: "B", y: 180 }],
+        edges: [{ from: "A", to: "B", style: "solid" }],
+        segments: [],
+        width: 160,
+        height: 260,
+      },
+    });
+    expect(response.error).toBeUndefined();
+    expect(progressOf(response.requestId).at(0)).toMatchObject({ done: 1, total: 3 });
+  });
+});
+
+// The relay adds "relaunch the plugin" advice only to the dispatcher's own refusal, which it
+// knows by this code: never to a tool error that happens to say the same words.
+test("an unknown request type is refused with a code the relay can trust", async () => {
+  const refused = await dispatch("no_such_tool");
+  expect(refused.error).toContain("Unknown request type: no_such_tool");
+  expect(refused.code).toBe("unknown-request-type");
+});
+
+test("a tool error carries the tool-error code, even when it reads like a refusal", async () => {
+  const thrown = await dispatch("run_script", undefined, {
+    code: 'throw "Unknown request type: run_script"',
+  });
+  expect(thrown.error).toContain("Unknown request type: run_script");
+  expect(thrown.code).toBe("tool-error");
 });

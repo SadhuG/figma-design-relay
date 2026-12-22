@@ -1,15 +1,10 @@
 /** The error text the server looks for: a cached image hash that Figma no longer knows. */
-export const IMAGE_MISSING = "image-missing";
+export const IMAGE_MISSING = "image-missing" as const;
 
-/** Structured codes a response's `code` may carry; the relay acts on these, never on the text. */
-const ERROR_CODES: ReadonlySet<string> = new Set([IMAGE_MISSING]);
-
-/** The structured code an error was thrown with (a response's `code`), if it is a known one. */
-export function errorCode(error: unknown): string | undefined {
+/** The response `code` an error was thrown with, if it is the one this file throws. */
+export function errorCode(error: unknown): typeof IMAGE_MISSING | undefined {
   const code = (error as { code?: unknown } | null)?.code;
-  return error instanceof Error && typeof code === "string" && ERROR_CODES.has(code)
-    ? code
-    : undefined;
+  return error instanceof Error && code === IMAGE_MISSING ? IMAGE_MISSING : undefined;
 }
 
 /**

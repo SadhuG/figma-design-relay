@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
+  AnswerRouter,
+  panelTag,
   relayProgressFrame,
   jobLine,
   jobShort,
@@ -8,6 +10,8 @@ import {
   relayHelloFrame,
   relayFileStateFrame,
   fileStateChanged,
+  AnnouncedJobs,
+  stampPanelReceipt,
   UndeliveredResponses,
   ActivityLog,
   agentDisplayName,
@@ -15,6 +19,8 @@ import {
   chipState,
   formatSelection,
   buildLabel,
+  isRelayLive,
+  LIVE_FALLBACK_MS,
   relayAddress,
   relaySocketUrl,
   relayPort,
@@ -193,12 +199,32 @@ describe("buildLabel", () => {
     expect(buildLabel("quick-wins", "1996")).toBe("dev:quick-wins:1996"));
 });
 
+// A leader can accept a socket only to re-key it (a second copy of an open file): the panel is
+// Live once the leader has filed it, which its first relay-status frame says.
+describe("isRelayLive", () => {
+  test("an open socket is not Live until the leader's first relay-status", () => {
+    expect(isRelayLive({ open: true, statusSeen: false, openForMs: 0 })).toBe(false);
+    expect(isRelayLive({ open: true, statusSeen: false, openForMs: 2500 })).toBe(false);
+    expect(isRelayLive({ open: true, statusSeen: true, openForMs: 10 })).toBe(true);
+  });
+
+  test("a leader that never sends relay-status counts as Live after the fallback", () => {
+    expect(isRelayLive({ open: true, statusSeen: false, openForMs: LIVE_FALLBACK_MS })).toBe(true);
+  });
+
+  test("a closed socket is never Live", () => {
+    expect(isRelayLive({ open: false, statusSeen: true, openForMs: 10_000 })).toBe(false);
+  });
+});
+
 describe("relaySocketUrl", () => {
   test("carries the session id and whether the key is durable", () => {
     const base = { fileKey: "k", fileName: "F", pluginVersion: "", build: "stable" };
     const url = new URL(relaySocketUrl("ws://x/ws", { ...base, session: "s1", durable: false }));
     expect(url.searchParams.get("session")).toBe("s1");
     expect(url.searchParams.get("durable")).toBe("0");
+    // The panel understands relay-settled acknowledgements, so the relay may send them.
+    expect(url.searchParams.get("settledAcks")).toBe("1");
     const kept = new URL(relaySocketUrl("ws://x/ws", { ...base, session: "s1", durable: true }));
     expect(kept.searchParams.get("durable")).toBe("1");
     expect(kept.searchParams.has("keyReason")).toBe(false);
@@ -207,6 +233,66 @@ describe("relaySocketUrl", () => {
     );
     expect(dup.searchParams.get("keyReason")).toBe("duplicate");
     expect(new URL(relaySocketUrl("ws://x/ws", base)).searchParams.has("session")).toBe(false);
+  });
+
+  // The relay refuses a run's older attempt that reaches it after a newer one.
+  test("carries the connection attempt's number", () => {
+    const base = { fileKey: "k", fileName: "F", pluginVersion: "", build: "stable" };
+    const url = new URL(relaySocketUrl("ws://x/ws", { ...base, session: "s1", attempt: 7 }));
+    expect(url.searchParams.get("attempt")).toBe("7");
+    expect(new URL(relaySocketUrl("ws://x/ws", base)).searchParams.has("attempt")).toBe(false);
+  });
+
+  // A 0.12 leader routes by fileKey alone and cannot tell two copies holding one stored key
+  // apart, so a relay- key goes in relayKey, which only a current leader reads; fileKey is a
+  // session key, as 0.12 plugins sent.
+  test("a relay- key rides in relayKey; a leader reading only fileKey gets a session key", () => {
+    const session = "relay-mabc1234-k9x2p7q1";
+    for (const [fileKey, durable] of [
+      ["relay-lz0a1b2c-abcd1234", true],
+      ["relay-lz0a1b2c-abcd1234-wq7r2", false],
+    ] as const) {
+      const url = new URL(
+        relaySocketUrl("ws://x/ws", {
+          fileKey,
+          fileName: "F",
+          pluginVersion: "",
+          build: "stable",
+          session,
+          durable,
+        })
+      );
+      expect(url.searchParams.get("relayKey")).toBe(fileKey);
+      // What an older leader reads: a session key, never the stored one.
+      expect(url.searchParams.get("fileKey")).toBe("unsaved-mabc1234-k9x2p7q1");
+      expect(url.toString()).not.toContain("fileKey=relay-");
+    }
+  });
+
+  test("a relay- key with no session still never goes in fileKey", () => {
+    const url = new URL(
+      relaySocketUrl("ws://x/ws", {
+        fileKey: "relay-lz0a1b2c-abcd1234",
+        fileName: "F",
+        pluginVersion: "",
+        build: "stable",
+      })
+    );
+    expect(url.searchParams.get("fileKey")).toMatch(/^unsaved-[0-9a-z]{8,9}-[0-9a-z]{1,8}$/);
+    expect(url.searchParams.get("relayKey")).toBe("relay-lz0a1b2c-abcd1234");
+  });
+
+  test("a Figma file key is sent as it is, with no relayKey", () => {
+    const url = new URL(
+      relaySocketUrl("ws://x/ws", {
+        fileKey: "AbC123",
+        fileName: "F",
+        pluginVersion: "",
+        build: "stable",
+      })
+    );
+    expect(url.searchParams.get("fileKey")).toBe("AbC123");
+    expect(url.searchParams.has("relayKey")).toBe(false);
   });
 
   test("carries file identity, editor, version and build", () => {
@@ -252,6 +338,14 @@ describe("relayProgressFrame", () => {
   });
 });
 
+describe("stampPanelReceipt", () => {
+  test("adds when the panel received the request, keeping the rest", () => {
+    const request = { type: "create_frame", requestId: "r1", params: { name: "a" } };
+    expect(stampPanelReceipt(request, 1234)).toEqual({ ...request, panelReceivedAt: 1234 });
+    expect(request).not.toHaveProperty("panelReceivedAt");
+  });
+});
+
 describe("relayHelloFrame", () => {
   test("lists the running jobs by request id", () => {
     const running = [{ requestId: "req-1", type: "run_script", startedAt: 5 }];
@@ -263,39 +357,221 @@ describe("relayHelloFrame", () => {
   });
 });
 
-describe("UndeliveredResponses", () => {
-  const job = (requestId: string) => ({ requestId, type: "run_script", startedAt: 0 });
+describe("AnnouncedJobs", () => {
+  const job = (requestId: string) => ({ requestId, type: "run_script", startedAt: 1 });
 
-  test("keeps only the answers of jobs the plugin reported running", () => {
+  test("a running job the hello left out is announced once, later, on the same socket", () => {
+    const announced = new AnnouncedJobs<string>();
+    // The hello on s1 named req-1; req-2 was forwarded on the old socket and starts after it.
+    expect(announced.hello("s1", [job("req-1")])).toEqual([job("req-1")]);
+    expect(announced.missing("s1", [job("req-1"), job("req-2")])).toEqual([job("req-2")]);
+    expect(announced.missing("s1", [job("req-1"), job("req-2")])).toEqual([]);
+  });
+
+  test("a job announced as queued is announced again once its place in line changes", () => {
+    const announced = new AnnouncedJobs<string>();
+    const queued = { ...job("req-1"), queuePosition: 1 };
+    announced.hello("s1", [queued]);
+    expect(announced.missing("s1", [queued])).toEqual([]);
+    const started = { ...job("req-1"), queuePosition: 0 };
+    expect(announced.missing("s1", [started])).toEqual([started]);
+    expect(announced.missing("s1", [started])).toEqual([]);
+  });
+
+  test("a request that arrived on this socket is never announced again", () => {
+    const announced = new AnnouncedJobs<string>();
+    announced.hello("s1", []);
+    announced.arrived("s1", "req-3");
+    expect(announced.missing("s1", [job("req-3")])).toEqual([]);
+  });
+
+  test("an answered request is forgotten", () => {
+    const announced = new AnnouncedJobs<string>();
+    announced.hello("s1", [job("req-1")]);
+    announced.arrived("s1", "req-2");
+    announced.answered("req-1");
+    announced.answered("req-2");
+    expect(announced.size).toBe(0);
+  });
+
+  test("a new socket starts over, and nothing is announced on a socket with no hello", () => {
+    const announced = new AnnouncedJobs<string>();
+    announced.hello("s1", [job("req-1")]);
+    expect(announced.missing("s2", [job("req-1")])).toEqual([]);
+    announced.hello("s2", []);
+    expect(announced.missing("s2", [job("req-1")])).toEqual([job("req-1")]);
+  });
+});
+
+describe("AnswerRouter", () => {
+  const s1 = { name: "socket 1" };
+  const s2 = { name: "socket 2" };
+
+  test("an answer goes back only on the socket its request arrived on", () => {
+    const router = new AnswerRouter<typeof s1>();
+    // A 0.13 leader sends req-1 on socket 1; the socket drops; its restarted successor reuses
+    // req-1 within the same second, on socket 2.
+    const first = router.noteRequest({ requestId: "req-1", type: "create_frame" }, s1);
+    const second = router.noteRequest({ requestId: "req-1", type: "create_frame" }, s2);
+    expect(first).not.toBe(second);
+    // The first call's answer arrives late, with socket 2 current: never sent there.
+    expect(router.route({ requestId: "req-1", panelSeq: first }, s2)).toEqual({ to: "drop" });
+    expect(router.route({ requestId: "req-1", panelSeq: second }, s2)).toEqual({
+      to: "socket",
+      socket: s2,
+      tracked: false,
+    });
+  });
+
+  test("a long job's route outlives a flood of other open requests", () => {
+    const router = new AnswerRouter<typeof s1>();
+    const seq = router.noteRequest({ requestId: "job", type: "run_script", startBy: 9e12 }, s1);
+    for (let i = 0; i < 1500; i++) router.noteRequest({ requestId: `r${i}`, type: "get_node" }, s1);
+    expect(router.route({ requestId: "job", panelSeq: seq, panelTracked: true }, s1)).toEqual({
+      to: "socket",
+      socket: s1,
+      tracked: true,
+    });
+  });
+
+  // Every tracked route is kept until its answer: on a healthy socket, a dropped route would
+  // park a finished job's answer in the replay buffer, and the relay would never settle it.
+  test("no tracked route is evicted, however many tracked requests are open", () => {
+    const router = new AnswerRouter<typeof s1>();
+    const first = router.noteRequest({ requestId: "job-0", type: "run_script", startBy: 9e12 }, s1);
+    for (let i = 1; i <= 1500; i++) {
+      router.noteRequest({ requestId: `job-${i}`, type: "run_script", startBy: 9e12 }, s1);
+    }
+    for (let i = 0; i < 1500; i++) router.noteRequest({ requestId: `r${i}`, type: "get_node" }, s1);
+    expect(router.route({ requestId: "job-0", panelSeq: first, panelTracked: true }, s1)).toEqual({
+      to: "socket",
+      socket: s1,
+      tracked: true,
+    });
+  });
+
+  test("a tracked answer whose socket is gone goes on the current socket, else to the replay buffer", () => {
+    const router = new AnswerRouter<typeof s1>();
+    // The relay re-attached the job on socket 2 after a reconnect: its answer must reach it now,
+    // not wait for another reconnect. A tracked id is the relay's own and never reused.
+    const seq = router.noteRequest({ requestId: "req-9", type: "run_script", startBy: 9e12 }, s1);
+    expect(router.route({ requestId: "req-9", panelSeq: seq, panelTracked: true }, s2)).toEqual({
+      to: "socket",
+      socket: s2,
+      tracked: true,
+    });
+    // With no socket open, it waits in the replay buffer.
+    const gone = router.noteRequest({ requestId: "req-11", type: "run_script", startBy: 9e12 }, s1);
+    expect(
+      router.route({ requestId: "req-11", panelSeq: gone, panelTracked: true }, undefined)
+    ).toEqual({
+      to: "keep",
+    });
+    // On its own socket, a tracked answer is sent and kept until the relay settles it.
+    const again = router.noteRequest({ requestId: "req-10", type: "run_script", startBy: 1 }, s2);
+    expect(router.route({ requestId: "req-10", panelSeq: again, panelTracked: true }, s2)).toEqual({
+      to: "socket",
+      socket: s2,
+      tracked: true,
+    });
+  });
+
+  // A released job may never answer: the router keeps nothing for a tracked request (its answer
+  // carries the panel's own tracked flag back), so such jobs cannot pile up for the panel's life.
+  test("a tracked request leaves no entry behind, answered or not", () => {
+    const router = new AnswerRouter<typeof s1>();
+    for (let i = 0; i < 1010; i++) {
+      router.noteRequest({ requestId: `job-${i}`, type: "run_script", startBy: 9e12 }, s1);
+    }
+    expect(router.openCount).toBe(0);
+    router.noteRequest({ requestId: "q", type: "get_node" }, s1);
+    expect(router.openCount).toBe(1);
+  });
+
+  // The flag is the panel's own: a relay that sends its own `panelTracked` cannot turn a plain
+  // call into a tracked one (whose answer would go on any socket).
+  test("the panel's tag says tracked only for a request the relay marked with startBy", () => {
+    expect(panelTag({ requestId: "a", panelTracked: true }, 7)).toEqual({
+      panelSeq: 7,
+      panelTracked: false,
+    });
+    expect(panelTag({ requestId: "b", startBy: 9e12 }, 8)).toEqual({
+      panelSeq: 8,
+      panelTracked: true,
+    });
+  });
+
+  test("an answer it knows nothing of is dropped, and each seq routes once", () => {
+    const router = new AnswerRouter<typeof s1>();
+    expect(router.route({ requestId: "x", panelSeq: 99 }, s1)).toEqual({ to: "drop" });
+    expect(router.route({ requestId: "x" }, s1)).toEqual({ to: "drop" });
+    const seq = router.noteRequest({ requestId: "y", type: "get_node" }, s1);
+    expect(router.route({ requestId: "y", panelSeq: seq }, s1).to).toBe("socket");
+    expect(router.route({ requestId: "y", panelSeq: seq }, s1)).toEqual({ to: "drop" });
+  });
+});
+
+describe("UndeliveredResponses", () => {
+  // Whether an answer is a tracked job's comes back on the answer itself: the plugin echoes the
+  // panel's own `panelTracked` tag (see panelTag), so nothing is remembered per request.
+  test("keeps only the answers the plugin echoed as tracked", () => {
     const kept = new UndeliveredResponses();
-    kept.noteRunning([job("tracked")]);
-    kept.keep("plain", "p", 0);
-    kept.keep("tracked", "t", 1);
+    kept.keep("plain", "p", 0, false);
+    kept.keep("tracked", "t", 1, true);
     expect(kept.take(2)).toEqual(["t"]);
   });
 
-  test("a delivered answer's id is forgotten, so a repeat is not kept", () => {
+  test("a 0.13 relay's run_script (no startBy) is never kept or replayed", () => {
+    // A 0.13 leader keeps no jobs, and one restarted within the same second can mint the same
+    // request id again: a replayed old answer would read as the new call's result.
     const kept = new UndeliveredResponses();
-    kept.noteRunning([job("a")]);
-    kept.delivered("a");
-    kept.keep("a", "x", 0);
+    const old = { requestId: "req-101010-1", type: "run_script" };
+    kept.keep(old.requestId, "old answer", 0, panelTag(old, 1).panelTracked);
     expect(kept.take(1)).toEqual([]);
+    // A startBy that is not a number is no mark either.
+    const odd = { requestId: "req-2", type: "run_script", startBy: "soon" };
+    kept.keep(odd.requestId, "x", 2, panelTag(odd, 2).panelTracked);
+    expect(kept.take(3)).toEqual([]);
+  });
+
+  test("a tracked answer stays kept after it was sent, until the relay says it settled", () => {
+    // Kept before the send: a socket that died but still reads open swallows the frame.
+    const kept = new UndeliveredResponses();
+    kept.keep("a", "answer-a", 0, true);
+    kept.keep("b", "answer-b", 1, true);
+    expect(kept.take(2)).toEqual(["answer-a", "answer-b"]);
+    kept.settled("a");
+    expect(kept.take(3)).toEqual(["answer-b"]);
+    kept.settled("nope");
+    expect(kept.take(6)).toEqual(["answer-b"]);
   });
 
   test("untracked answers cannot push tracked ones out of the cap", () => {
     const kept = new UndeliveredResponses();
-    kept.noteRunning([job("t")]);
-    kept.keep("t", "tracked", 0);
-    for (let i = 0; i < 30; i++) kept.keep(`u${i}`, `u${i}`, i);
+    kept.keep("t", "tracked", 0, true);
+    for (let i = 0; i < 30; i++) kept.keep(`u${i}`, `u${i}`, i, false);
     expect(kept.take(40)).toEqual(["tracked"]);
   });
 
-  test("hands back what it kept, oldest first, once", () => {
+  // A released job that never answers leaves nothing here: only answers are kept.
+  test("a request that is never answered leaves nothing behind", () => {
+    const kept = new UndeliveredResponses();
+    expect(kept.take(0)).toEqual([]);
+    expect("noteRequest" in kept).toBe(false);
+  });
+
+  test("hands back what it kept, oldest first, on every reconnect until it expires", () => {
+    // A socket that drops right after the resend may never have carried it: send again next
+    // time. The relay ignores an answer for a job it has already settled.
     const kept = new UndeliveredResponses();
     kept.add("a", 0);
     kept.add("b", 1);
     expect(kept.take(2)).toEqual(["a", "b"]);
-    expect(kept.take(3)).toEqual([]);
+    expect(kept.take(3)).toEqual(["a", "b"]);
+    // Five minutes after it was kept, a frame is dropped for good.
+    expect(kept.take(300_000)).toEqual(["a", "b"]);
+    expect(kept.take(300_001)).toEqual(["b"]);
+    expect(kept.take(300_002)).toEqual([]);
   });
 
   test("keeps at most 20, dropping the oldest", () => {
@@ -322,6 +598,11 @@ describe("jobLine", () => {
     ));
   test("jobLine without total shows done", () =>
     expect(jobLine({ tool: "run_script", done: 120 }, 0)).toBe("Script 120 done"));
+  test("a script with fonts to load reads the same, in the line and the collapsed bar", () => {
+    const job = { tool: "run_script_fonts", agent: "Claude Code", percent: 45 };
+    expect(jobLine(job, 1)).toBe("Script 45% · Claude Code · +1");
+    expect(jobShort(job)).toBe("Script 45%");
+  });
   test("percent beats done when a total is known", () =>
     expect(jobLine({ tool: "import_html_layers", done: 3, total: 10 }, 0)).toBe("HTML 30%"));
   test("friendly tool names, unknown tools as sent", () => {
@@ -393,6 +674,15 @@ describe("JobProgressLog", () => {
     log.progress("r1", { percent: 30 });
     log.noteRunning([{ requestId: "r1", type: "run_script", startedAt: T0 - 5_000 }]);
     expect(log.line(T0 + 600)?.text).toBe("Script 30% · Claude Code");
+  });
+  test("a new work report replaces the old counters; a queue update keeps them", () => {
+    const log = new JobProgressLog();
+    log.start("r1", "run_script", null, T0);
+    log.progress("r1", { done: 100, total: 100 });
+    log.progress("r1", { queuePosition: 0 });
+    expect(log.line(T0 + 600)?.text).toBe("Script 100%");
+    log.progress("r1", { done: 1 });
+    expect(log.line(T0 + 600)?.text).toBe("Script 1 done");
   });
   test("finish and clear remove the job", () => {
     const log = new JobProgressLog();
