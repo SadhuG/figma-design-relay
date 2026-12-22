@@ -310,6 +310,9 @@ Whatever they choose:
   means putting back that entry, the old folder and the old plugin.
 - **End with one entry per AI tool, all pointing to the same folder, and one Figma Design Relay plugin**,
   imported from that folder.
+- **Restart every AI tool that uses the relay, not just theirs.** They share one running relay, and it stays
+  on the old version until they have all quit. In line 1 of the step 7 message, name each of those tools and
+  ask the person to quit them all before opening any again.
 - **If it isn't one of the simple cases below**, such as several copies, a broken entry or a clone with
   changes, explain what you see, suggest a plan, and wait for a yes.
 
@@ -322,21 +325,23 @@ Otherwise:
 
 1. Download the new version with the step 3 script, with its parent line changed to a new, empty folder.
    Run step 4 on it.
-2. Have the person quit the other AI tools that use the relay.
+2. Have the person quit the other AI tools that use the relay, and keep them closed until step 7's message.
+   You stay open to do the swap.
 3. Rename the old folder to a name that isn't taken, such as `figma-design-relay-old`. If it won't rename,
    a running relay is holding it: give the person steps 3 and 4 to do by hand with every AI tool closed.
 4. Move the new folder to **exactly** the old path, with the old name. Every setting then still works.
-5. Do steps 7 and 8. Add to the step 7 message where the old folder is now.
+5. Do steps 7 and 8, with every AI tool named in the step 7 message. Add where the old folder is now.
 
 **Update, option 2:** if `git status` shows changes or a branch other than `main`, stop and ask. Otherwise
 run `git pull --ff-only` (in a fork, `git pull --ff-only upstream main`), build again as in step 3, then do
-steps 7 and 8.
+steps 7 and 8, with every AI tool named in the step 7 message.
 
 **Switch between the options:** do step 3 for the new option in a different parent folder, then step 4.
 Change the existing entry to the new path in every AI tool that used the old one. In Claude Code, remove
 the entry first with `claude mcp remove figma-design-relay --scope <scope>`, using the scope that
 `claude mcp get figma-design-relay` shows, and add it back in that same scope. Have the person remove the
-old plugin from **Plugins → Development**, then do steps 6 to 8.
+old plugin from **Plugins → Development**, then do steps 6 to 8, with every AI tool named in the step 7
+message.
 
 ## If something fails
 

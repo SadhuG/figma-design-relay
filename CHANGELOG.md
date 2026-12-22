@@ -16,6 +16,9 @@ where each one was reached, but the `package.json` files in those commits still 
 because nothing bumped them at the time. `0.5.1` is the first version whose `package.json` agrees
 with its tag.
 
+Versions `0.9.0`–`0.11.0` have no tag of their own, so their headings have no link. The link for
+`0.11.1` compares with `0.8.2` and covers them.
+
 ## [Unreleased]
 
 ## [0.15.0] - 2026-12-23
@@ -793,7 +796,16 @@ Phase 1: `run_script`, the Plugin API escape hatch (R1–R10). The first version
 
 The upstream `@gethopp/figma-mcp-bridge` code this fork started from.
 
-[Unreleased]: https://github.com/SadhuG/figma-design-relay/compare/v0.7.7...HEAD
+[Unreleased]: https://github.com/SadhuG/figma-design-relay/compare/v0.15.0...HEAD
+[0.15.0]: https://github.com/SadhuG/figma-design-relay/compare/v0.14.0...v0.15.0
+[0.14.0]: https://github.com/SadhuG/figma-design-relay/compare/v0.13.0...v0.14.0
+[0.13.0]: https://github.com/SadhuG/figma-design-relay/compare/v0.12.0...v0.13.0
+[0.12.0]: https://github.com/SadhuG/figma-design-relay/compare/v0.11.1...v0.12.0
+[0.11.1]: https://github.com/SadhuG/figma-design-relay/compare/v0.8.2...v0.11.1
+[0.8.2]: https://github.com/SadhuG/figma-design-relay/compare/v0.8.1...v0.8.2
+[0.8.1]: https://github.com/SadhuG/figma-design-relay/compare/v0.8.0...v0.8.1
+[0.8.0]: https://github.com/SadhuG/figma-design-relay/compare/v0.7.8...v0.8.0
+[0.7.8]: https://github.com/SadhuG/figma-design-relay/compare/v0.7.7...v0.7.8
 [0.7.7]: https://github.com/SadhuG/figma-design-relay/compare/v0.7.6...v0.7.7
 [0.7.6]: https://github.com/SadhuG/figma-design-relay/compare/v0.7.5...v0.7.6
 [0.7.5]: https://github.com/SadhuG/figma-design-relay/compare/v0.7.4...v0.7.5
@@ -801,7 +813,8 @@ The upstream `@gethopp/figma-mcp-bridge` code this fork started from.
 [0.7.3]: https://github.com/SadhuG/figma-design-relay/compare/v0.7.2...v0.7.3
 [0.7.2]: https://github.com/SadhuG/figma-design-relay/compare/v0.7.1...v0.7.2
 [0.7.1]: https://github.com/SadhuG/figma-design-relay/compare/v0.7.0...v0.7.1
-[0.7.0]: https://github.com/SadhuG/figma-design-relay/compare/v0.6.0...v0.7.0
+[0.7.0]: https://github.com/SadhuG/figma-design-relay/compare/v0.6.1...v0.7.0
+[0.6.1]: https://github.com/SadhuG/figma-design-relay/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/SadhuG/figma-design-relay/compare/v0.5.1...v0.6.0
 [0.5.1]: https://github.com/SadhuG/figma-design-relay/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/SadhuG/figma-design-relay/compare/v0.4.0...v0.5.0
