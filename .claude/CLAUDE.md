@@ -33,20 +33,20 @@ This file holds only what applies to every task. The rest loads when it is relev
 
 **Bun everywhere — never `npm` or `yarn`.**
 
-| Where     | Command                                   | Notes                                                                                                                                                                                                                                                                                                          |
-| --------- | ----------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| root      | `bun install`                             | installs Husky's pre-commit hook (Prettier via lint-staged)                                                                                                                                                                                                                                                    |
-| root      | `bun run format` / `bun run format:check` | Prettier 3.9.6 over everything                                                                                                                                                                                                                                                                                 |
-| root      | `bun scripts/check-version.mjs`           | server + plugin versions agree and have a changelog entry                                                                                                                                                                                                                                                      |
-| root      | `bun test ./scripts`                      | 39 tests for the repo scripts (`package-release.mjs`, `node-smoke.mjs` helpers, the docs' `build-folder-plan.mjs`); CI runs them                                                                                                                                                                               |
-| root      | `bun run smoke`                           | `node scripts/node-smoke.mjs server`: starts the built relay under Node and calls `process_image` over MCP stdio; CI runs it on Node 20 and 24                                                                                                                                                                 |
-| root      | `bun scripts/package-release.mjs <dir>`   | stage the release archive's folder from both builds; refuses a dev-slot build                                                                                                                                                                                                                                  |
-| root      | `bun scripts/dev-slot.mjs [name]`         | in a feature worktree: claim its dev plugin name and port (1995–2019)                                                                                                                                                                                                                                          |
-| `server/` | `bun run build`                           | `tsc` → `dist/`; this is the server's type-check                                                                                                                                                                                                                                                               |
-| `server/` | `bun test`                                | 1444 tests (2 Windows skips): schemas, jobs, get_job and cancel_job, instructions, versions, screenshot results, transport, file safety, SVG loader, follower round trips, codegen, assets, Code Connect, Mermaid, dashboard, relay-status, image runner, codecs and fetch, `fields`                           |
-| `plugin/` | `bun run typecheck`                       | `tsc --noEmit`; must stay at zero errors                                                                                                                                                                                                                                                                       |
-| `plugin/` | `bun run build`                           | typecheck, then two Vite passes: UI, then `main`                                                                                                                                                                                                                                                               |
-| `plugin/` | `bun test`                                | 1031 tests: scripts, script guard, plugin jobs, edit queue, change records, error hints, retries, undo steps, file identity, fonts, layout check, screenshot budget, serializer, read progress, capability table, library tools, diagrams, prototypes, layout, batches, dispatch, HTML images, panel and theme |
+| Where     | Command                                   | Notes                                                                                                                                                                                                                                                                                                                                                                                                   |
+| --------- | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| root      | `bun install`                             | installs Husky's pre-commit hook (Prettier via lint-staged)                                                                                                                                                                                                                                                                                                                                             |
+| root      | `bun run format` / `bun run format:check` | Prettier 3.9.6 over everything                                                                                                                                                                                                                                                                                                                                                                          |
+| root      | `bun scripts/check-version.mjs`           | server + plugin versions agree and have a changelog entry                                                                                                                                                                                                                                                                                                                                               |
+| root      | `bun test ./scripts`                      | 45 tests for the repo scripts (`package-release.mjs`, `notice-banner.mjs`, `node-smoke.mjs` helpers, the docs' `build-folder-plan.mjs`); CI runs them                                                                                                                                                                                                                                                   |
+| root      | `bun run smoke`                           | `node scripts/node-smoke.mjs server`: starts the built relay under Node and calls `process_image` over MCP stdio; CI runs it on Node 20 and 24                                                                                                                                                                                                                                                          |
+| root      | `bun scripts/package-release.mjs <dir>`   | stage the release archive's folder from both builds; refuses a dev-slot build                                                                                                                                                                                                                                                                                                                           |
+| root      | `bun scripts/dev-slot.mjs [name]`         | in a feature worktree: claim its dev plugin name and port (1995–2019)                                                                                                                                                                                                                                                                                                                                   |
+| `server/` | `bun run build`                           | `tsc` → `dist/`; this is the server's type-check                                                                                                                                                                                                                                                                                                                                                        |
+| `server/` | `bun test`                                | 1814 tests (2 Windows skips): schemas, call history and per-call records, HTML images and report, image cache, the html-to-figma serializer, paged reads, jobs, get_job and cancel_job, instructions, versions, screenshot results, transport, file safety, SVG loader, follower round trips, codegen, assets, Code Connect, Mermaid, dashboard, relay-status, image runner, codecs and fetch, `fields` |
+| `plugin/` | `bun run typecheck`                       | `tsc --noEmit`; must stay at zero errors                                                                                                                                                                                                                                                                                                                                                                |
+| `plugin/` | `bun run build`                           | typecheck, then two Vite passes: UI, then `main`                                                                                                                                                                                                                                                                                                                                                        |
+| `plugin/` | `bun test`                                | 1231 tests: scripts, saved helpers, image fills, HTML import, paged reads, free space, notes, plan limits, script guard, plugin jobs, edit queue, change records, error hints, retries, undo steps, file identity, fonts, layout check, screenshot budget, serializer, read progress, capability table, library tools, diagrams, prototypes, layout, batches, dispatch, HTML images, panel and theme    |
 
 Tests live beside the code as `*.test.ts` (excluded from both tsconfigs). CI (`.github/workflows/ci.yml`)
 runs all of the above on every push to every branch.
@@ -67,19 +67,22 @@ server/src/
                 `exact` follow-ups go only to the answering key and plugin session (a follower
                 sends them on /rpc/pinned, which only a current leader serves)
   activity.ts   call log + follower registry the dashboard reads
+  history.ts    the call history file (~/.figma-design-relay/history.jsonl, per port) + classifyError
   dashboard-http.ts guard, headers and file table for the status page
   election.ts   leader election
   schema.ts     Zod input schemas + the RPC validation layer
-  tools.ts      all 69 MCP tool registrations
+  tools.ts      all 72 MCP tool registrations
   fields.ts     the opt-in `fields` filter the JSON read tools apply to their replies
   content.ts    typed MCP content blocks (text + image) for tool results
   screenshot-result.ts get_screenshot's image blocks, tile labels and the per-call budget
-  instructions.ts RELAY_INSTRUCTIONS, the rules sent to every agent on connect
-  versions.ts   list_files' relay and plugin version warnings
+  versions.ts   list_files' version warnings; which newer params the plugin and leader keep
+  call-record.ts one history outcome per tool call, failures before dispatch included (leader)
   assets.ts     writes exported design assets inside the working directory
   workspace-path.ts shared filesystem containment checks for file tools and assets
   svg.ts        create_svg's source loader: inline markup or one bounded, contained file read
+  instructions.ts the rules every agent receives on connect (MCP `instructions`), under 2,500 characters
   image-source.ts process_image's source loader and result checks: one source, byte and pixel limits
+  image-cache.ts create_image's per-file cache of uploaded image hashes, keyed by path, url or bytes
   image-size.ts reads width, height and format from PNG, JPEG, GIF and WebP headers alone
   image-fetch.ts DNS-pinned remote image downloads with redirect and address checks;
                 address refusals are `ImageAddressRefusal`
@@ -87,6 +90,10 @@ server/src/
   image-codecs.ts jSquash decode, resize and encode steps, initialised from the packages' .wasm files
   image-worker.ts the helper process entry: one step per fork, answers, exits
   image-runner.ts forks one helper per step, one call at a time, 150 s limit, memory-hint errors
+  image-prepare.ts create_image's header check, refusals and shrink over 4096 px
+  image-orientation.ts EXIF orientation for images the relay shrinks
+  html-images.ts loads an HTML import's image fills into the root's relayImages table (pool, deadline)
+  html-report.ts the relay's half of import_html_layers' skipped/notes report, sent with the request
   png-colour.ts carries a source PNG's iCCP / sRGB / gAMA / cHRM chunks into a re-encoded PNG
   older-plugin.ts tells an older plugin's refusal from a tool error; adds the relaunch advice
   codegen/      tokens, then React / HTML / CSS reference code behind index.ts's dispatcher
@@ -95,15 +102,20 @@ server/src/
   search/       search_design_system across open files: select-files.ts, merge.ts, index.ts (fan-out)
   types.ts      shared types; LOOPBACK_HOST lives here
   reads.ts      the read allowlist: the only requests a stale key or a file name may reach
-server/dashboard/ the leader's status page: index.html, render.js (tested), dashboard.js/.css
+server/dashboard/ the leader's status page: index.html, render.js (tested), dashboard.js/.css,
+                with the Reliability table
+server/html-to-figma/ the relay's patched copy of html-figma's browser serializer (NOTICE.md lists
+                the patches); built into dist/html-to-figma.js and served at /html-to-figma.js
   agent.ts      cleans the MCP client name that rides on each request to the panel
-server/.smoke/  live harness: probe.mjs (run_script), call.mjs (any tool), jobs-live.mjs (every
-                job path, leader or follower) — see its README
+server/.smoke/  live harness: probe.mjs (run_script), call.mjs (any tool), jobs-live.mjs (the job
+                paths; --manual for what needs a person) — see its README
 plugin/dev-slot.ts        dev slot rules + the dev manifest both Vite configs emit into dist/
 plugin/src/
   main/code.ts              request dispatcher, one switch case per tool
   main/layout-tree.ts       bounded absolute geometry for get_layout_tree
   main/serializer.ts        scene graph → JSON (async)
+  main/paged-read.ts        paged get_document / get_design_context: budgeted walk, cursors, page
+                            versions, edits in flight; pages only when the server sets `pageable`
   main/read-progress.ts     long-read progress: node count, reporter, yield-to-Figma pauses
   main/references.ts        variable + style ids → resolved names
   main/component-identity.ts component and instance identity
@@ -118,10 +130,18 @@ plugin/src/
   main/diagram.ts           render_diagram's payload check, shape/cap mapping, placement,
                             connector attaching and label fonts
   main/script-runner.ts     run_script; eval-direct.ts + script-result.ts beside it
+  main/helpers-store.ts     script_helpers' plugin-data store, helperParams, and run_script's `use`
+  main/file-notes.ts        file_notes' plugin-data store (relayNotes) and hasNotes for list_files
+  main/free-space.ts        find_free_space: a bounded search over top-level boxes, then the lookups
+  main/plan-limits.ts       plan limits learned from Figma's refusals, in clientStorage; whoami's limits
+  main/error-hints.ts       plain next steps appended to Figma errors agents keep tripping over
+  main/edit-queue.ts        editing requests one at a time per file; hung-job release
   main/script-guard.ts      the cancellable `figma` proxy and the `relay` API scripts receive
   main/jobs.ts              running tracked requests and their cancel tokens (cancel_job)
-  main/edit-queue.ts        one editing call at a time per file; reads pass straight through
   main/change-record.ts     created and removed layer ids for an editing job's `changes`
+  main/paged-read.ts        reads over 150,000 characters in parts, with cursors and read versions
+  main/image-fill.ts        create_image's fill of an existing layer, and image-by-hash reuse
+  main/html-import.ts       import_html_layers' relay fields, depth limit and skipped report
   main/prototype.ts         get_prototype_connections / trace_prototype_flow, via PrototypeContext
   main/svg.ts               create_svg's placement and cleanup
   main/node-properties.ts   set_node_properties' preflight and apply, for batches
@@ -129,17 +149,18 @@ plugin/src/
   main/text-target.ts       TEXT or FigJam label target for the text tools
   main/library.ts           whoami, get_libraries, import_library_asset, search_design_system
   main/permissions.ts       permission and plan refusals → actionable errors
-  main/error-hints.ts       "Next step:" hints appended to common Figma errors
   main/undo.ts              isEditingRequest; one undo step per editing call
   main/retry.ts             retries image uploads on Figma's connection blips
   main/search.ts            search_design_system's matcher and ranker
   main/panel-size.ts        the window's width and heights: 121 open (145 in a dev build), 36 collapsed
   theme-override.ts         a dev build's stored theme override, shared by main and ui
-  html-figma/               vendored html-to-figma importer
+  html-figma/               vendored html-to-figma importer (Figma half); fixtures/ holds the
+                            fidelity page, its PNG and its exported JSON
   ui/                       React panel; panel-state.ts holds its text and timing rules, theme.ts
                             the theme rules, index.css the Rising sun roles, fonts.css the fonts
 scripts/        check-version.mjs; dev-slot.mjs claims a worktree's dev slot; package-release.mjs
-                stages the release archive; node-smoke.mjs runs the built server under Node
+                stages the release archive; node-smoke.mjs runs the built server under Node;
+                notice-banner.mjs puts html-figma's MIT notice on the served bundle
 docs/           guides/ and reference/ for users; superpowers/ for specs and plans
 .claude/        this file, rules/ (path-scoped) and skills/ — the table above
 ```

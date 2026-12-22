@@ -14,6 +14,7 @@
 export const READ_REQUESTS: ReadonlySet<string> = new Set([
   // Reads the node's page (loadAsync) and its layers; never changes the current page.
   "check_layout",
+  "find_free_space",
   "get_context_for_code_connect",
   "get_design_context",
   "get_document",
@@ -57,6 +58,8 @@ export const CHANGING_REQUESTS: ReadonlySet<string> = new Set([
   "distribute_vertically",
   "duplicate_nodes",
   "duplicate_with_offset",
+  // `read` changes nothing, but append and replace write to the file; one name covers all three.
+  "file_notes",
   "fit_to_content",
   "group_nodes",
   "import_html_layers",
@@ -69,6 +72,8 @@ export const CHANGING_REQUESTS: ReadonlySet<string> = new Set([
   "reparent_nodes",
   "run_script",
   "run_script_fonts",
+  // `list` changes nothing, but save and delete write to the file; one name covers all three.
+  "script_helpers",
   "scroll_and_zoom_into_view",
   "set_auto_layout",
   "set_effects",

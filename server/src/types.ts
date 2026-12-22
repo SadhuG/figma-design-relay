@@ -8,6 +8,13 @@
 export const LOOPBACK_HOST = "127.0.0.1";
 
 /**
+ * The follower route for calls whose newer parameters (targetNodeId, use, an image table, a
+ * hash) an older leader would strip: added in 0.15, so a 0.14 or older leader answers 404 before
+ * dispatching anything. A current leader serves it exactly like `/rpc`.
+ */
+export const GUARDED_RPC_PATH = "/rpc/v15";
+
+/**
  * The leader's RPC route for calls carrying a requestKey: `/rpc` under another name. A leader
  * from before jobs answers it 404 before dispatching anything, where its `/rpc` would strip the
  * key and let a retry run twice.
@@ -48,7 +55,8 @@ export interface BridgeResponse {
    * On an error from a plugin from 0.13.0 on: `"unknown-request-type"` when its dispatcher
    * refused the request type, `"tool-error"` otherwise. From 0.14.0, `"not-started"` when the
    * plugin refused to start the call (its work never began), and `"cancelled"` when its script
-   * guard stopped a cancelled script. Absent from older plugins.
+   * guard stopped a cancelled script. Absent from older plugins. Release
+   * 0.15.0 adds `"image-missing"`: Figma has no image with the hash sent; nothing was edited.
    */
   code?: string;
   /** Set when the relay chose a different file than the fileKey named. */
@@ -227,6 +235,21 @@ export interface SendOptions {
    * waits the full limit and then gets an error that says how to go on.
    */
   noJobTools?: boolean;
+  /**
+   * `false` keeps a leader's own send out of the activity log and call history: the caller
+   * records the call's outcome itself, or it is the relay's housekeeping. A follower's calls are
+   * recorded by the leader whatever it says.
+   */
+  record?: boolean;
+  /** The name recorded in place of the tool's: a follower's unvalidated name is bounded first. */
+  label?: string;
+  /**
+   * The tool call this request is part of, for the call history (one outcome per call): the
+   * tool's name on the request that stands for the call, `false` on the ones after it
+   * (get_design_context's screenshot, save_screenshots' later items). The activity list still
+   * shows every request under its own name.
+   */
+  historyAs?: string | false;
 }
 
 /** The error code of a `storedOnly` call whose key has no stored job: nothing was sent. */
@@ -270,6 +293,8 @@ export interface RPCRequest {
   session?: unknown;
   /** `SendOptions.storedOnly`, beside the params like `exact`. */
   storedOnly?: boolean;
+  /** `SendOptions.historyAs`, beside the params like `exact`. Untrusted: a tool's name or `false`. */
+  historyAs?: unknown;
   /** `SendOptions.storedJobOf`, beside the params like `exact`. */
   storedJobOf?: unknown;
   /** The follower has the job tools (0.14.0 on), so a long call may answer it `running`. */
@@ -286,6 +311,11 @@ export interface RPCResponse {
   /** The plugin's error code (see `BridgeResponse.code`); absent from an older leader. */
   code?: string;
   notice?: string;
+  /**
+   * With `error`: set when the relay made the error itself (a timeout, a disconnect), so a
+   * follower can tell it from a plugin's answer. Absent from leaders older than 0.15.0.
+   */
+  errorKind?: "timeout" | "not-connected" | "plugin" | "validation";
   /** The file that answered (see `BridgeResponse.fileKey`). */
   fileKey?: string;
   fileName?: string;
@@ -317,6 +347,8 @@ export interface ConnectedFile {
   durable?: boolean;
   /** With `durable: false`: a second window or duplicate, or a file that cannot be written. */
   keyReason?: "duplicate" | "readonly";
+  /** Whether the file holds file_notes entries, as its plugin last said. Absent on older plugins. */
+  hasNotes?: boolean;
 }
 
 /**

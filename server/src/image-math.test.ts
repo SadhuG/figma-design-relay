@@ -5,6 +5,7 @@ import {
   cropPixels,
   MAX_PIXELS,
   MAX_RESULT_SIDE_PX,
+  orientPixels,
   sniffFormat,
   targetSize,
 } from "./image-math.js";
@@ -115,5 +116,37 @@ describe("cropPixels", () => {
       expect(() => cropPixels(rgba, 4, 3, rect)).toThrow(/not inside the 4×3 image/);
     }
     expect(cropPixels(rgba, 4, 3, { x: 0, y: 0, width: 4, height: 3 }).width).toBe(4);
+  });
+});
+
+describe("orientPixels", () => {
+  // A 3x2 image whose pixel value is its own letter: A B C / D E F.
+  const src = new Uint8Array([..."ABCDEF"].flatMap((c) => [c.charCodeAt(0), 0, 0, 255]));
+  const letters = (rgba: Uint8Array) =>
+    String.fromCharCode(...Array.from({ length: rgba.length / 4 }, (_, i) => rgba[i * 4]));
+
+  test("orientation 1 is untouched", () => {
+    expect(orientPixels(src, 3, 2, 1).rgba).toBe(src);
+  });
+  test("orientation 6 turns a 3x2 buffer into a 2x3 one, a quarter turn clockwise", () => {
+    const out = orientPixels(src, 3, 2, 6);
+    expect([out.width, out.height]).toEqual([2, 3]);
+    expect(letters(out.rgba)).toBe("DAEBFC");
+  });
+  test("orientation 8 turns it counter-clockwise", () => {
+    const out = orientPixels(src, 3, 2, 8);
+    expect([out.width, out.height]).toEqual([2, 3]);
+    expect(letters(out.rgba)).toBe("CFBEAD");
+  });
+  test("orientation 3 turns it 180 degrees", () => {
+    const out = orientPixels(src, 3, 2, 3);
+    expect([out.width, out.height]).toEqual([3, 2]);
+    expect(letters(out.rgba)).toBe("FEDCBA");
+  });
+  test("the mirrored orientations", () => {
+    expect(letters(orientPixels(src, 3, 2, 2).rgba)).toBe("CBAFED");
+    expect(letters(orientPixels(src, 3, 2, 4).rgba)).toBe("DEFABC");
+    expect(letters(orientPixels(src, 3, 2, 5).rgba)).toBe("ADBECF");
+    expect(letters(orientPixels(src, 3, 2, 7).rgba)).toBe("FCEBDA");
   });
 });

@@ -22,6 +22,7 @@ import {
   type ReactionSummary,
 } from "./intent";
 import { serializeFigJamNode, type FigJamFields } from "./figjam-serializer";
+import { acquire, charge, checkBudget, release, type ReadBudget } from "./paged-read";
 
 // --- Serialized paint types (discriminated union) ---
 type SerializedSolidPaint = {
@@ -493,6 +494,12 @@ export interface SerializeOptions {
    * these. A returned promise is awaited, which lets the walk yield to Figma.
    */
   onNode?: () => Promise<void> | undefined | void;
+  /**
+   * A paged read's character budget (paged-read.ts). Each node adds its own serialized length as
+   * it is finished, so `spent` ends as the subtree's exact JSON length, and the walk throws
+   * OverBudget as soon as it passes `limit`. Omit for an unbounded read; the output is the same.
+   */
+  budget?: ReadBudget;
 }
 
 /**
@@ -503,12 +510,13 @@ export interface SerializeOptions {
  */
 export const CHECKPOINTS_PER_NODE = 4;
 
-export const serializeNode = async (
+/** A node's own fields: everything but its children. */
+const serializeOwn = async (
   node: SceneNode | PageNode,
-  options: SerializeOptions = {},
-  depth = 0
+  options: SerializeOptions
 ): Promise<SerializedNode> => {
   await pass(options.onNode);
+  checkBudget(options.budget);
   const raw = node as unknown as Record<string, unknown>;
   const base: SerializedNode = {
     id: node.id,
@@ -521,6 +529,7 @@ export const serializeNode = async (
   const design = await serializeDesign(node, options.onNode);
   if (design) base.design = design;
   await pass(options.onNode);
+  checkBudget(options.budget);
 
   const layout = serializeLayoutIntent(raw);
   if (layout) base.layout = layout;
@@ -544,17 +553,70 @@ export const serializeNode = async (
   if (node.type === "TEXT") {
     return serializeText(node, base);
   }
+  return base;
+};
 
-  if ("children" in node) {
-    const visible = node.children.filter((child) => child.visible !== false);
-    if (options.maxDepth !== undefined && depth >= options.maxDepth) {
-      return { ...base, childCount: visible.length };
+/** Adds a finished node's own length to a budget; only a budgeted read pays for the stringify. */
+const chargeFor = (budget: ReadBudget | undefined, value: unknown, extra = 0) => {
+  if (budget) charge(budget, JSON.stringify(value).length + extra);
+};
+
+export const serializeNode = async (
+  node: SceneNode | PageNode,
+  options: SerializeOptions = {},
+  depth = 0
+): Promise<SerializedNode> => {
+  const { budget } = options;
+  // A budgeted walk holds a place in its window while it serializes and charges this node, and
+  // gives it back before the children start, so a parent never blocks its own children.
+  if (budget) await acquire(budget);
+  let base: SerializedNode;
+  let visible: readonly SceneNode[] | undefined;
+  try {
+    base = await serializeOwn(node, options);
+    if (node.type !== "TEXT" && "children" in node) {
+      const shown = node.children.filter((child) => child.visible !== false);
+      if (options.maxDepth !== undefined && depth >= options.maxDepth) {
+        base = { ...base, childCount: shown.length };
+        chargeFor(budget, base);
+      } else {
+        visible = shown;
+        // The children's lengths, plus a comma between each, complete the parent's.
+        chargeFor(budget, { ...base, children: [] }, Math.max(0, shown.length - 1));
+      }
+    } else {
+      chargeFor(budget, base);
     }
-    return {
-      ...base,
-      children: await Promise.all(visible.map((child) => serializeNode(child, options, depth + 1))),
-    };
+  } finally {
+    if (budget) release(budget);
   }
 
+  if (!visible) return base;
+  return {
+    ...base,
+    children: await Promise.all(visible.map((child) => serializeNode(child, options, depth + 1))),
+  };
+};
+
+/**
+ * A node's own fields with `children: []` (or `childCount` at the depth limit), for a paged
+ * read that splits it: its children follow as items of their own.
+ */
+export const serializeShell = async (
+  node: SceneNode | PageNode,
+  options: SerializeOptions = {},
+  depth = 0
+): Promise<SerializedNode> => {
+  const own = { ...options, budget: undefined };
+  const base = await serializeOwn(node, own);
+  if (node.type !== "TEXT" && "children" in node) {
+    if (options.maxDepth !== undefined && depth >= options.maxDepth) {
+      return {
+        ...base,
+        childCount: node.children.filter((child) => child.visible !== false).length,
+      };
+    }
+    return { ...base, children: [] };
+  }
   return base;
 };

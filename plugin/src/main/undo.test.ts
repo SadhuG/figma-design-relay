@@ -133,3 +133,34 @@ describe("safeCommit", () => {
     expect(commits).toBe(1);
   });
 });
+
+describe("isEditingRequest with params", () => {
+  test("script_helpers list is a read; save and delete edit", () => {
+    expect(isEditingRequest("script_helpers", { action: "list" })).toBe(false);
+    expect(isEditingRequest("script_helpers", { action: "save" })).toBe(true);
+    expect(isEditingRequest("script_helpers", { action: "delete" })).toBe(true);
+    expect(isEditingRequest("script_helpers")).toBe(true);
+  });
+
+  test("file_notes read is not an edit; append and replace are", () => {
+    expect(isEditingRequest("file_notes", { action: "read" })).toBe(false);
+    expect(isEditingRequest("file_notes", { action: "append" })).toBe(true);
+    expect(isEditingRequest("file_notes", { action: "replace" })).toBe(true);
+    expect(isEditingRequest("file_notes")).toBe(true);
+  });
+
+  test("a list takes no undo step", async () => {
+    const commits: string[] = [];
+    await withUndoStep(
+      "script_helpers",
+      "figma",
+      async () => 1,
+      () => commits.push("c"),
+      undefined,
+      {
+        action: "list",
+      }
+    );
+    expect(commits).toEqual([]);
+  });
+});

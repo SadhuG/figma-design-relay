@@ -586,3 +586,27 @@ describe("ReleasedJobs", () => {
     expect(ran).toBe(true);
   });
 });
+
+describe("script_helpers list in the queue", () => {
+  test("a list resolves while a long edit holds the queue; a save waits", async () => {
+    const queue = new EditQueue(() => {});
+    const long = gate();
+    const order: string[] = [];
+    const edit = queue.run("a", "run_script", async () => {
+      await long.promise;
+      order.push("edit");
+    });
+    await tick();
+    const listed = queue.run("b", "script_helpers", async () => void order.push("list"), {
+      params: { action: "list" },
+    });
+    const saved = queue.run("c", "script_helpers", async () => void order.push("save"), {
+      params: { action: "save" },
+    });
+    await listed;
+    expect(order).toEqual(["list"]);
+    long.open();
+    await Promise.all([edit, saved]);
+    expect(order).toEqual(["list", "edit", "save"]);
+  });
+});

@@ -486,6 +486,26 @@ export function relayHelloFrame(running: readonly RunningJob[]): string {
 }
 
 /**
+ * The frame that tells the relay what the file holds beyond its identity: whether it has notes
+ * (file_notes), for list_files. Sent after the hello, and again whenever the answer changes.
+ */
+export function relayFileStateFrame(hasNotes: boolean): string {
+  return JSON.stringify({ type: "relay-file-state", hasNotes });
+}
+
+/**
+ * Whether a status update's hasNotes needs a frame: only a known value that differs from the one
+ * last sent on this socket. Status arrives on every selection change, and an older relay logs each
+ * frame it doesn't know, so an unchanged value is never re-sent.
+ */
+export function fileStateChanged(
+  lastSent: boolean | undefined,
+  next: boolean | undefined
+): boolean {
+  return next !== undefined && next !== lastSent;
+}
+
+/**
  * Which running jobs the relay has heard of on the current socket. The hello lists the jobs the
  * plugin reported before the reconnect; a request forwarded on the old socket just before it
  * dropped can start after that, so the plugin's next status names a job the hello left out. It

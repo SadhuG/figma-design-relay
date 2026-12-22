@@ -9,6 +9,7 @@ import {
   resizeFailure,
   resizePixels,
 } from "./image-codecs.js";
+import { jpegWithOrientation } from "./image-orientation-fixture.test.js";
 
 /** A colour gradient, opaque unless `alpha` says otherwise. */
 function gradient(width: number, height: number, alpha = 255): Uint8Array {
@@ -47,6 +48,33 @@ describe("image codecs", () => {
   test("resizePixels turns 600×400 into 200×133", async () => {
     const out = await resizePixels(gradient(600, 400), 600, 400, 200, 133, false);
     expect(out.length).toBe(200 * 133 * 4);
+  });
+
+  test("a JPEG with EXIF orientation 6 decodes upright", async () => {
+    // Left half red, right half blue, 16x8.
+    const rgba = new Uint8Array(16 * 8 * 4);
+    for (let y = 0; y < 8; y++) {
+      for (let x = 0; x < 16; x++) {
+        const i = (y * 16 + x) * 4;
+        rgba[i] = x < 8 ? 255 : 0;
+        rgba[i + 2] = x < 8 ? 0 : 255;
+        rgba[i + 3] = 255;
+      }
+    }
+    const plain = await encodePixels(rgba, 16, 8, "jpeg", 0.95);
+    const exif = jpegWithOrientation(6, { width: 16, height: 8 }).subarray(0, 38);
+    const tagged = new Uint8Array([
+      ...plain.subarray(0, 2),
+      ...exif.subarray(2),
+      ...plain.subarray(2),
+    ]);
+    const back = await decodeImage(tagged);
+    expect([back.width, back.height]).toEqual([8, 16]);
+    // A quarter turn clockwise puts the left (red) half on top.
+    expect(back.rgba[0]).toBeGreaterThan(200);
+    expect(back.rgba[15 * 8 * 4 + 2]).toBeGreaterThan(200);
+    // Without the tag the same pixels stay 16x8.
+    expect((await decodeImage(plain)).width).toBe(16);
   });
 
   test("transparent pixels turn white in JPEG", async () => {

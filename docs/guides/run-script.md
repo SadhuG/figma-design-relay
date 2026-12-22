@@ -68,7 +68,7 @@ other symbol → `"mixed"`; circular references → `"[circular]"`; functions �
 - **A failed or cancelled script keeps the edits it made.** A cancelled one can run on until
   it stops (see Queueing), so make sure it has ended first. Then inspect the file, and remove or
   finish that work before running it again with a new `requestKey`.
-- **Ceilings.** Without progress a job fails at 15 minutes (the relay tries to cancel it). Past that it
+- **Ceilings.** Without progress a job fails 15 minutes after it starts running (the relay tries to cancel it). Past that it
   goes on while its last report is under 2 minutes old, up to 60 minutes, so keep reporting. A job ended this way may still be editing: make sure it has ended (closing
   or relaunching the plugin in its window ends it, and any other job there) and that the open file is
   the one it ran in, not a copy, then inspect the file before running it again. `stalled` means no progress for
@@ -161,6 +161,18 @@ other symbol → `"mixed"`; circular references → `"[circular]"`; functions �
   the page default there and stack on top of each other.
 - **Work incrementally.** Several small scripts you validate between are far
   more reliable than one large one.
+
+## Saved helpers
+
+`script_helpers` keeps reusable code in the Figma file itself (plugin data on the document, key `relayHelper:<name>`), so it travels with the file and every agent that opens it sees the same helpers.
+
+- `action: "save"` with `name` and `code` stores a helper (replacing one of that name); `"list"` returns each helper's name, size and first line; `"delete"` removes one. Save and delete edit the file, so they are refused in Dev Mode; list works everywhere.
+- A helper is an async function body with `figma` and `relay` in scope that returns an object: `return { slugify: (s) => s.toLowerCase().replace(/\s+/g, "-") }`. It is the same guarded `figma` the script gets, so a cancel stops helpers too.
+- `run_script` with `use: ["name", ...]` runs those helpers first and hands each returned key to the script as a variable: `return slugify("Hello World")`.
+- Limits: names are `[a-z][a-z0-9-]*`, 40 characters at most; helper code 50,000 characters at most; `use` takes 5 helpers at most; two helpers may not export the same name (the error names both).
+- Helpers are stored per plugin, so the stable plugin and a Dev plugin don't share them.
+- A script that uses helpers can't declare its own `figma` (it would lose the guard). It may still declare its own `relay`, and then runs without it.
+- A helper that throws fails the call with `helper "<name>" line <n>: ...` (the line is omitted when Figma's engine gives none). An unknown name fails with `No helper named "<name>" in this file. Call script_helpers with action list.`
 
 ## Scripts are not atomic
 

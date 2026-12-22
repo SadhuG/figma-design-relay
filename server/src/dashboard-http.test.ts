@@ -1,6 +1,10 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import http from "node:http";
-import { refuseDashboardRequest } from "./dashboard-http.js";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { SERIALIZER_FILE, SERIALIZER_PATH, refuseDashboardRequest } from "./dashboard-http.js";
 import { Leader } from "./leader.js";
 import { VERSION } from "./version.js";
 
@@ -123,5 +127,82 @@ describe("dashboard routes", () => {
     expect((await rawRequest(port, "/constructor")).status).toBe(404);
     expect((await rawRequest(port, "/../package.json")).status).toBe(404);
     expect((await rawRequest(port, "/", {}, "POST")).status).toBe(404);
+  });
+});
+
+describe("serializer route", () => {
+  const SCRIPT = "globalThis.htmlFigma = { htmlToFigma() {} };\n";
+  let dir: string;
+  let leader: Leader;
+  let missing: Leader;
+  let port: number;
+  let missingPort: number;
+
+  beforeAll(async () => {
+    dir = await mkdtemp(join(tmpdir(), "relay-serializer-"));
+    await writeFile(join(dir, "html-to-figma.js"), SCRIPT);
+    leader = new Leader(0, { serializerFile: pathToFileURL(join(dir, "html-to-figma.js")) });
+    missing = new Leader(0, { serializerFile: pathToFileURL(join(dir, "absent.js")) });
+    await leader.start();
+    await missing.start();
+    port = leader.address()!.port;
+    missingPort = missing.address()!.port;
+  });
+
+  afterAll(async () => {
+    leader.stop();
+    missing.stop();
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  test("is served from html-to-figma.js beside the built leader", () => {
+    expect(SERIALIZER_PATH).toBe("/html-to-figma.js");
+    expect(SERIALIZER_FILE.href).toBe(new URL("./html-to-figma.js", import.meta.url).href);
+  });
+
+  test("serves the built file as JavaScript, uncached", async () => {
+    const reply = await rawRequest(port, "/html-to-figma.js");
+    expect(reply.status).toBe(200);
+    expect(reply.headers["content-type"]).toBe("text/javascript; charset=utf-8");
+    expect(reply.headers["x-content-type-options"]).toBe("nosniff");
+    expect(reply.headers["cache-control"]).toBe("no-store");
+    expect(reply.headers["access-control-allow-origin"]).toBeUndefined();
+    expect(reply.body).toBe(SCRIPT);
+  });
+
+  test("a page on another site can load it with a script tag", async () => {
+    const reply = await rawRequest(port, "/html-to-figma.js", {
+      "Sec-Fetch-Site": "cross-site",
+      "Sec-Fetch-Dest": "script",
+    });
+    expect(reply.status).toBe(200);
+  });
+
+  test("keeps the dashboard's host and origin guard", async () => {
+    expect(
+      (await rawRequest(port, "/html-to-figma.js", { Host: `evil.example:${port}` })).status
+    ).toBe(403);
+    expect(
+      (await rawRequest(port, "/html-to-figma.js", { Origin: "https://evil.example" })).status
+    ).toBe(403);
+    expect((await rawRequest(port, "/html-to-figma.js", {}, "POST")).status).toBe(404);
+  });
+
+  test("a refusal says to load it with a script tag, not fetch", async () => {
+    for (const headers of [{ Origin: "https://evil.example" }, { Host: `evil.example:${port}` }]) {
+      const reply = await rawRequest(port, "/html-to-figma.js", headers);
+      expect(reply.status).toBe(403);
+      expect(reply.body).toContain("<script src>");
+      expect(reply.body).toContain("addScriptTag");
+      expect(reply.body).toContain(`http://127.0.0.1:${port}/html-to-figma.js`);
+      expect(reply.body).not.toContain("dashboard");
+    }
+  });
+
+  test("a missing build answers 404 naming the fix", async () => {
+    const reply = await rawRequest(missingPort, "/html-to-figma.js");
+    expect(reply.status).toBe(404);
+    expect(reply.body).toContain("Rebuild the server");
+    expect(reply.body).toContain("re-download the release");
   });
 });

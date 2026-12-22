@@ -6,6 +6,7 @@ import {
   FollowerRegistry,
   readInstance,
 } from "./activity.js";
+import type { HistoryInput } from "./history.js";
 
 function clock(start = 1_000) {
   let time = start;
@@ -63,6 +64,13 @@ describe("ActivityLog", () => {
     expect(entry.error!.endsWith("…")).toBe(true);
   });
 
+  test("marks a call answered running, so it does not read as finished", () => {
+    const log = new ActivityLog();
+    log.start("run_script", { kind: "local" }, null)(undefined, { running: true });
+    log.start("run_script", { kind: "local" }, null)();
+    expect(log.recent().map((entry) => entry.running)).toEqual([undefined, true]);
+  });
+
   test("records a call once even if it is finished twice", () => {
     const log = new ActivityLog();
     const finish = log.start("get_node", { kind: "local" }, null);
@@ -70,6 +78,104 @@ describe("ActivityLog", () => {
     finish("late timeout");
     expect(log.recent()).toHaveLength(1);
     expect(log.recent()[0].ok).toBe(true);
+  });
+});
+
+describe("ActivityLog → call history", () => {
+  function setup() {
+    const c = clock();
+    const appended: HistoryInput[] = [];
+    const log = new ActivityLog(200, c.now, { append: (e) => appended.push(e) });
+    return { c, appended, log };
+  }
+
+  test("a quick call is logged once, with its error kind", () => {
+    const { c, appended, log } = setup();
+    const ok = log.start("get_node", { kind: "local" }, null);
+    c.advance(12);
+    ok();
+    ok("late");
+    const failed = log.start("get_node", { kind: "local" }, null);
+    c.advance(3);
+    failed("Plugin disconnected: Brand (relay-1)", { errorKind: "not-connected" });
+    log.start(
+      "set_solid_fill",
+      { kind: "follower", instance: "1" },
+      null
+    )("Required", {
+      errorKind: "validation",
+    });
+    expect(appended).toEqual([
+      { at: 1_000, tool: "get_node", ms: 12 },
+      { at: 1_012, tool: "get_node", ms: 3, errorKind: "not-connected" },
+      { at: 1_015, tool: "set_solid_fill", ms: 0, errorKind: "validation" },
+    ]);
+  });
+
+  test("an error without a kind is the plugin's, whatever its text says", () => {
+    const { appended, log } = setup();
+    // A user script's own words must not pass for the relay's.
+    log.start("run_script", { kind: "local" }, null)("Invalid fill");
+    log.start("run_script", { kind: "local" }, null)("Font load timed out");
+    log.start("run_script", { kind: "local" }, null)("Plugin disconnected, said the script");
+    const slow = log.start("run_script", { kind: "local" }, null);
+    slow(undefined, { running: true });
+    slow.jobEnded("Error: value is required");
+    expect(appended.filter((e) => !e.running).map((e) => e.errorKind)).toEqual([
+      "plugin",
+      "plugin",
+      "plugin",
+      "plugin",
+    ]);
+  });
+
+  test("a duplicate is counted as a duplicate, not a call", () => {
+    const { appended, log } = setup();
+    log.start("run_script", { kind: "local" }, null)("the job failed", { duplicate: true });
+    expect(appended).toEqual([{ at: 1_000, tool: "run_script", ms: 0, duplicate: true }]);
+    // The dashboard's recent calls still list it.
+    expect(log.recent()).toHaveLength(1);
+  });
+
+  test("a call answered running is logged again, once, when its job ends", () => {
+    const { c, appended, log } = setup();
+    const finish = log.start("run_script", { kind: "local" }, null);
+    c.advance(170_000);
+    finish(undefined, { running: true });
+    expect(appended).toEqual([{ at: 1_000, tool: "run_script", ms: 170_000, running: true }]);
+    c.advance(30_000);
+    finish.jobEnded("Error: boom");
+    finish.jobEnded();
+    expect(appended).toEqual([
+      { at: 1_000, tool: "run_script", ms: 170_000, running: true },
+      { at: 1_000, tool: "run_script", ms: 200_000, errorKind: "plugin" },
+    ]);
+    // The recent-calls list keeps its one entry.
+    expect(log.recent()).toHaveLength(1);
+  });
+
+  test("a job's end is ignored unless the call was answered running", () => {
+    const { appended, log } = setup();
+    const finish = log.start("run_script", { kind: "local" }, null);
+    finish("Plugin disconnected: Brand (relay-1)", { errorKind: "not-connected" });
+    finish.jobEnded();
+    expect(appended).toEqual([
+      { at: 1_000, tool: "run_script", ms: 0, errorKind: "not-connected" },
+    ]);
+  });
+
+  test("a cancelled job is neither an error nor a success", () => {
+    const { appended, log } = setup();
+    const quick = log.start("run_script", { kind: "local" }, null);
+    quick("Cancelled by request.", { cancelled: true });
+    const slow = log.start("run_script", { kind: "local" }, null);
+    slow(undefined, { running: true });
+    slow.jobEnded("Cancelled by request.", { cancelled: true });
+    expect(appended).toEqual([
+      { at: 1_000, tool: "run_script", ms: 0, cancelled: true },
+      { at: 1_000, tool: "run_script", ms: 0, running: true },
+      { at: 1_000, tool: "run_script", ms: 0, cancelled: true },
+    ]);
   });
 });
 

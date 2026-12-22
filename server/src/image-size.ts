@@ -1,3 +1,5 @@
+import { readJpegOrientation } from "./image-orientation.js";
+
 export type ImageHeaderFormat = "png" | "jpeg" | "gif" | "webp";
 
 export interface ImageHeaderSize {
@@ -51,7 +53,12 @@ function readJpeg(b: Uint8Array): ImageHeaderSize | null {
     // Start-of-frame markers, except DHT (C4), JPG (C8) and DAC (CC).
     if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) {
       if (i + 9 > b.length) return null;
-      return { width: u16be(b, i + 7), height: u16be(b, i + 5), format: "jpeg" };
+      const width = u16be(b, i + 7);
+      const height = u16be(b, i + 5);
+      // A photo stored sideways (EXIF orientation 5-8) is upright once decoded: report that size.
+      return readJpegOrientation(b) >= 5
+        ? { width: height, height: width, format: "jpeg" }
+        : { width, height, format: "jpeg" };
     }
     i += 2 + u16be(b, i + 2);
   }
@@ -77,7 +84,66 @@ function readWebp(b: Uint8Array): ImageHeaderSize | null {
   return null;
 }
 
-/** Reads width, height and format from the file header alone. Null when the bytes are not PNG, JPEG, GIF or WebP. */
+/** A format `sniffImageFormat` recognises: the four readImageSize reads, plus two Figma refuses. */
+export type SniffedFormat = ImageHeaderFormat | "svg" | "avif";
+
+/** AVIF's ISO-BMFF brands (still image and sequence). */
+const AVIF_BRANDS = new Set(["avif", "avis"]);
+
+/** An ISO-BMFF `ftyp` box naming an AVIF brand, as its major brand or a compatible one. */
+function isAvif(b: Uint8Array): boolean {
+  if (b.length < 16 || !ascii(b, 4, "ftyp")) return false;
+  const boxEnd = Math.min(u32be(b, 0), b.length);
+  const brandAt = (i: number) => String.fromCharCode(b[i], b[i + 1], b[i + 2], b[i + 3]);
+  if (AVIF_BRANDS.has(brandAt(8))) return true;
+  // Major brand, minor version, then compatible brands to the end of the box.
+  for (let i = 16; i + 4 <= boxEnd; i += 4) if (AVIF_BRANDS.has(brandAt(i))) return true;
+  return false;
+}
+
+/**
+ * SVG markup: after an optional BOM, whitespace, XML prolog, comments and doctype, the first
+ * element is `<svg`. Only the first 4 KB are read.
+ */
+function isSvg(b: Uint8Array): boolean {
+  let text = Buffer.from(b.subarray(0, 4096)).toString("utf8");
+  if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
+  for (;;) {
+    text = text.trimStart();
+    if (text.startsWith("<?")) {
+      const end = text.indexOf("?>");
+      if (end < 0) return false;
+      text = text.slice(end + 2);
+    } else if (text.startsWith("<!--")) {
+      const end = text.indexOf("-->");
+      if (end < 0) return false;
+      text = text.slice(end + 3);
+    } else if (text.startsWith("<!")) {
+      const end = text.indexOf(">");
+      if (end < 0) return false;
+      text = text.slice(end + 1);
+    } else {
+      break;
+    }
+  }
+  if (!text.toLowerCase().startsWith("<svg")) return false;
+  const after = text.charAt(4);
+  return after === "" || after === ">" || after === "/" || after.trim() === "";
+}
+
+/**
+ * The image format by its first bytes: PNG, JPEG, GIF and WebP as readImageSize reads them, SVG
+ * markup, or AVIF; null for anything else.
+ */
+export function sniffImageFormat(bytes: Uint8Array): SniffedFormat | null {
+  const header = readImageSize(bytes);
+  if (header) return header.format;
+  if (isAvif(bytes)) return "avif";
+  if (isSvg(bytes)) return "svg";
+  return null;
+}
+
+/** Reads width, height and format from the file header alone; a JPEG with an EXIF turn of 5-8 reports its upright size. Null when the bytes are not PNG, JPEG, GIF or WebP. */
 export function readImageSize(bytes: Uint8Array): ImageHeaderSize | null {
   const b = bytes;
   if (b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47) return readPng(b);

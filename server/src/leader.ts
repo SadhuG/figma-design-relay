@@ -3,7 +3,13 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import type { Duplex } from "node:stream";
 import { fileURLToPath } from "node:url";
-import { FollowerRegistry, INSTANCE_HEADER, readInstance } from "./activity.js";
+import {
+  ACTIVITY_LIMIT,
+  ActivityLog,
+  FollowerRegistry,
+  INSTANCE_HEADER,
+  readInstance,
+} from "./activity.js";
 import type { CallOrigin } from "./activity.js";
 import { cleanAgentName } from "./agent.js";
 import { Bridge, LOCAL_TOOLS, withoutJobTools } from "./bridge.js";
@@ -11,16 +17,23 @@ import {
   DASHBOARD_DIR,
   DASHBOARD_FILES,
   DASHBOARD_HEADERS,
+  SERIALIZER_FILE,
+  SERIALIZER_HEADERS,
+  SERIALIZER_PATH,
   STATUS_PATH,
   refuseDashboardRequest,
+  serializerRefusal,
 } from "./dashboard-http.js";
 import type { RelayStatus } from "./dashboard-http.js";
-import { validateRpc } from "./schema.js";
+import type { CallHistory } from "./history.js";
+import { rpcHistoryAs, rpcToolLabel, validateRpc } from "./schema.js";
+import { localErrorKind } from "./call-record.js";
 import { executeSaveScreenshots, sameFileSender } from "./tools.js";
 import type { ExportFormat } from "./tools.js";
 import {
   BLANK_FILE_KEY,
   fileOfError,
+  GUARDED_RPC_PATH,
   isBlankFileKey,
   isReservedRelayKey,
   LOOPBACK_HOST,
@@ -44,9 +57,11 @@ function rpcSession(value: unknown): string | undefined {
  *   /ws   — WebSocket upgrade for the Figma plugin
  *   /ping — Health check
  *   /rpc  — JSON RPC for follower tool calls
+ *   /rpc/v15 — the same, for calls with parameters older leaders drop (GUARDED_RPC_PATH)
  *   /rpc/pinned — the same, for a call pinned to a plugin session (exact + session only)
  *   /            — read-only status page (server/dashboard/)
  *   /api/status  — the JSON the page renders
+ *   /html-to-figma.js — the browser serializer for import_html_layers (server/html-to-figma/)
  */
 export class Leader {
   private bridge: Bridge;
@@ -55,9 +70,28 @@ export class Leader {
   /** Followers age out without a request, so the plugin panel's count is rechecked on a timer. */
   private followerTimer: ReturnType<typeof setInterval> | null = null;
   private startedAt = 0;
+  private serializerFile: URL;
+  private history: CallHistory | null;
 
-  constructor(private port: number) {
-    this.bridge = new Bridge();
+  /**
+   * `serializerFile` overrides dist/html-to-figma.js, for tests. `history` records every
+   * finished call for the dashboard's reliability table; without one (tests), nothing is written.
+   */
+  constructor(
+    private port: number,
+    options: { serializerFile?: URL; history?: CallHistory } = {}
+  ) {
+    this.history = options.history ?? null;
+    this.bridge = new Bridge(new ActivityLog(ACTIVITY_LIMIT, Date.now, this.history));
+    this.serializerFile = options.serializerFile ?? SERIALIZER_FILE;
+  }
+
+  /**
+   * The call history, or null when this leader keeps none. The dashboard reads
+   * `windows(startedAt)`: this session and the last 7 days.
+   */
+  getHistory(): CallHistory | null {
+    return this.history;
   }
 
   /** Return the socket bridge used by local tool calls and dashboard activity reads. */
@@ -88,11 +122,17 @@ export class Leader {
           return;
         }
 
+        // `/rpc/v15` is `/rpc` under a path 0.15 added: a follower sends calls with newer
+        // parameters there, so a leader older than 0.15 answers 404 before dispatching anything
+        // instead of stripping those parameters and running the call without them.
         // `/rpc/jobs` is `/rpc` for calls carrying a requestKey. A leader from before jobs has no
         // such route and answers 404 before dispatching anything, where its `/rpc` would strip
         // the key and run a retry twice. A pin on it is held by the bridge (exact + session).
         const rpcRoute =
-          req.url === "/rpc" || req.url === PINNED_RPC_PATH || req.url === RPC_JOBS_PATH;
+          req.url === "/rpc" ||
+          req.url === GUARDED_RPC_PATH ||
+          req.url === PINNED_RPC_PATH ||
+          req.url === RPC_JOBS_PATH;
         if (rpcRoute && req.method === "POST") {
           // Only another relay process on this machine may call /rpc. A browser
           // cannot forge either of these: it always attaches Origin to a
@@ -128,6 +168,10 @@ export class Leader {
           }
           if (pathname === STATUS_PATH || Object.hasOwn(DASHBOARD_FILES, pathname)) {
             void this.serveDashboard(pathname, req, res);
+            return;
+          }
+          if (pathname === SERIALIZER_PATH) {
+            void this.serveSerializer(req, res);
             return;
           }
         }
@@ -188,15 +232,16 @@ export class Leader {
     this.followers.touch(instance, true);
     this.publishFollowerCount();
     const origin: CallOrigin = { kind: "follower", instance };
-    let body = "";
+    // Decode once at the end: a chunk can end inside a multi-byte character.
+    const chunks: Buffer[] = [];
     req.on("data", (chunk: Buffer) => {
-      body += chunk.toString();
+      chunks.push(chunk);
     });
     req.on("end", async () => {
       // A follower from before jobs is told what an error's mention of get_job means for it.
       let forCaller = (error: string): string => error;
       try {
-        const rpcReq: RPCRequest = JSON.parse(body);
+        const rpcReq: RPCRequest = JSON.parse(Buffer.concat(chunks).toString("utf8"));
         if (rpcReq.jobs !== true && !LOCAL_TOOLS.has(rpcReq.tool)) forCaller = withoutJobTools;
 
         // A listing targets no plugin session, so the pinned route has nothing to hold it to.
@@ -265,6 +310,10 @@ export class Leader {
 
         const validation = validateRpc(rpcReq.tool, rpcReq.nodeIds, rpcReq.params);
         if (validation.error) {
+          // Never reaches the bridge, so it is logged here: an agent's input mistake.
+          this.bridge.getActivity().start(rpcToolLabel(rpcReq.tool), origin, null, {
+            historyAs: rpcHistoryAs(rpcReq.historyAs),
+          })(validation.error, { errorKind: "validation" });
           this.sendJSON(res, 400, { error: validation.error });
           return;
         }
@@ -307,18 +356,15 @@ export class Leader {
             });
             return;
           }
+          // One batch is one call in the history: its first export stands for it.
+          let exportsSent = 0;
           // Every export after the first goes to the file that answered it (sameFileSender).
           const sender = sameFileSender(
             (requestType, nodeIds, sendParams, key, options) =>
-              this.bridge.sendWithParams(
-                requestType,
-                nodeIds,
-                sendParams,
-                key,
-                agent,
-                origin,
-                options
-              ),
+              this.bridge.sendWithParams(requestType, nodeIds, sendParams, key, agent, origin, {
+                ...options,
+                historyAs: exportsSent++ === 0 ? "save_screenshots" : false,
+              }),
             fileKey,
             // The exports are written to disk, so a supplied key is exact from the first export
             // (as in the MCP tool), and so is an exact RPC; with neither, the only file is used.
@@ -334,6 +380,13 @@ export class Leader {
             params.scale as number | undefined,
             params.clip as boolean | undefined
           );
+          const refused = exportsSent === 0 ? result.results[0]?.error : undefined;
+          if (refused) {
+            // No export stands for the batch, so it is recorded here.
+            this.bridge.getActivity().start("save_screenshots", origin, null)(refused, {
+              errorKind: localErrorKind(refused),
+            });
+          }
           const notice = sender.notice;
           this.sendJSON(res, 200, {
             data: result,
@@ -372,6 +425,9 @@ export class Leader {
               ? {}
               : { session: rpcSession(rpcReq.session) }),
             ...(rpcReq.storedOnly === true ? { storedOnly: true } : {}),
+            // A tool name nobody validated is stored as `unknown`, never as free text.
+            label: rpcToolLabel(rpcReq.tool),
+            historyAs: rpcHistoryAs(rpcReq.historyAs),
             ...(rpcReq.jobs === true ? {} : { noJobTools: true }),
           }
         );
@@ -396,8 +452,12 @@ export class Leader {
               }
         );
       } catch (err) {
+        // A rejection is the relay's own error (a plugin's answer resolves): its tag goes along,
+        // so a follower can tell a timeout or disconnect from a plugin's refusal.
+        const kind = (err as { errorKind?: unknown } | null)?.errorKind;
         this.sendJSON(res, 200, {
           error: forCaller(err instanceof Error ? err.message : String(err)),
+          ...(typeof kind === "string" ? { errorKind: kind as RPCResponse["errorKind"] } : {}),
           ...fileOfError(err),
         });
       }
@@ -406,6 +466,8 @@ export class Leader {
 
   /** Snapshot connection, call and active-follower state without dispatching any plugin request. */
   status(): RelayStatus {
+    const windows = this.history?.windows(this.startedAt) ?? { session: [], week: [] };
+    const historyError = this.history?.lastError;
     return {
       version: VERSION,
       port: this.address()?.port ?? this.port,
@@ -415,6 +477,11 @@ export class Leader {
       files: this.bridge.describeConnections(),
       followers: this.followers.active(),
       activity: this.bridge.getActivity().recent(),
+      reliability: {
+        ...windows,
+        jobs: this.bridge.jobCounts(),
+        ...(historyError ? { historyError } : {}),
+      },
     };
   }
 
@@ -448,6 +515,37 @@ export class Leader {
         `The dashboard's files are missing from ${fileURLToPath(DASHBOARD_DIR)}. Rebuild the server, or re-download the release.`
       );
     }
+  }
+
+  /**
+   * Serve the built html-to-figma serializer. A page loads it with a script tag, which sends
+   * no Origin, so the dashboard's Host/Origin guard still applies; the file is static code
+   * and reads nothing from the relay.
+   */
+  private async serveSerializer(
+    req: http.IncomingMessage,
+    res: http.ServerResponse
+  ): Promise<void> {
+    const port = this.address()?.port ?? this.port;
+    // The same Host and Origin guard as the dashboard, in the serializer's own words.
+    const refusal = refuseDashboardRequest(req.headers, port, false);
+    if (refusal !== null) {
+      res.writeHead(403, { ...SERIALIZER_HEADERS, "Content-Type": "text/plain; charset=utf-8" });
+      res.end(serializerRefusal(port));
+      return;
+    }
+    let body: Buffer;
+    try {
+      body = await readFile(this.serializerFile);
+    } catch {
+      res.writeHead(404, { ...SERIALIZER_HEADERS, "Content-Type": "text/plain; charset=utf-8" });
+      res.end(
+        `The html-to-figma serializer is missing from ${fileURLToPath(this.serializerFile)}. Rebuild the server (cd server && bun run build), or re-download the release.`
+      );
+      return;
+    }
+    res.writeHead(200, SERIALIZER_HEADERS);
+    res.end(body);
   }
 
   private sendJSON(res: http.ServerResponse, status: number, body: RPCResponse): void {

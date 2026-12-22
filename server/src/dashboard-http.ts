@@ -1,5 +1,6 @@
 import type http from "node:http";
 import type { ActivityEntry, FollowerSeen } from "./activity.js";
+import type { ToolStats } from "./history.js";
 import type { FileJobsStatus } from "./jobs.js";
 import type { ConnectedFile } from "./types.js";
 
@@ -13,6 +14,18 @@ export interface RelayStatus {
   files: Array<ConnectedFile & { connectedAt: number; lastCallAt?: number; jobs: FileJobsStatus }>;
   followers: FollowerSeen[];
   activity: ActivityEntry[];
+  reliability: {
+    /** Per tool since this relay started; empty without a call history. */
+    session: ToolStats[];
+    /** Per tool over the last 7 days. */
+    week: ToolStats[];
+    /** Set when the history holds less than 7 days: when its oldest kept call started. */
+    weekSince?: number;
+    /** Jobs now, by state: every job the relay still holds, connected file or not. */
+    jobs: Record<"running" | "queued" | "stalled" | "lost", number>;
+    /** Why calls are not being saved, when the history file can't be written. */
+    historyError?: string;
+  };
 }
 
 export const STATUS_PATH = "/api/status";
@@ -36,7 +49,29 @@ export const DASHBOARD_HEADERS: Record<string, string> = {
   "Cache-Control": "no-store",
 };
 
+/** Where the relay serves its html-to-figma browser serializer (server/html-to-figma/). */
+export const SERIALIZER_PATH = "/html-to-figma.js";
+
+/** dist/html-to-figma.js, built by `bun run build` beside the leader's own module. */
+export const SERIALIZER_FILE = new URL("./html-to-figma.js", import.meta.url);
+
+export const SERIALIZER_HEADERS: Record<string, string> = {
+  "Content-Type": "text/javascript; charset=utf-8",
+  "X-Content-Type-Options": "nosniff",
+  "Cache-Control": "no-store",
+};
+
 const FOREIGN_SITE = "The relay dashboard does not answer requests from other websites.";
+
+/**
+ * The serializer's own wording for a refusal by `refuseDashboardRequest`: a page loads the file
+ * with a script tag, which sends no Origin; a fetch from another site, or another host name, is
+ * refused.
+ */
+export function serializerRefusal(port: number): string {
+  const url = `http://127.0.0.1:${port}${SERIALIZER_PATH}`;
+  return `Load the html-to-figma serializer from ${url} with a <script src> tag, or Playwright's page.addScriptTag({ url: "${url}" }). The relay refuses fetch or XHR from another website, and host names other than 127.0.0.1 and localhost.`;
+}
 
 /**
  * Why a dashboard request is refused, or null to serve it. The page is

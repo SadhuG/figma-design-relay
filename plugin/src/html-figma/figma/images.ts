@@ -1,4 +1,3 @@
-import { getImageFills } from "../utils";
 import {
   newRetrySpend,
   retryTransient,
@@ -34,9 +33,18 @@ export const HTML_IMPORT_RETRY_BUDGET_MS = 20_000;
  */
 export const HTML_IMPORT_DEADLINE_MS = 150_000;
 
+/** One import's shared state for image fills; the caller reads the counts afterwards. */
 export interface RetryTally {
   /** Retries spent on every upload, including uploads that never succeeded. */
   imageRetries: number;
+  /** IMAGE fills removed because they had no bytes, or their upload failed. */
+  imagesDropped?: number;
+  /** The relay's image table (ref → base64), taken off the root layer before the walk. */
+  relayImages?: Record<string, string>;
+  /** Each ref's upload, made once per import: the hash, or undefined if it failed. */
+  relayImageHashes?: Map<string, Promise<string | undefined>>;
+  /** Figma's reason for the first failed upload, cut short, for the result's notes. */
+  firstUploadError?: string;
   /** Uploads that still failed on Figma's connection error after every attempt allowed. */
   failedImages?: number;
   /** The most attempts one of those uploads made. */
@@ -221,71 +229,6 @@ export async function placeImportWrapper<W, P extends { appendChild(child: W): v
 }
 
 /**
- * Uploads a layer's image fills. Every fill finishes, retries included, before this settles,
- * so `tally` is final when the caller reports the layer; the first failure is then rethrown.
- */
-export async function processImages(
-  layer: RectangleNode | TextNode,
-  tally?: RetryTally,
-  retryOpts?: Parameters<typeof retryTransient>[1]
-) {
-  const images = getImageFills(layer);
-  if (!images) return images;
-  const settled = await Promise.allSettled(
-    images.map(async (image: any) => {
-      if (image && image.intArr) {
-        const bytes = new Uint8Array(image.intArr);
-        const spend = newRetrySpend();
-        let hash: string;
-        let retries: number;
-        try {
-          // create_image's upload step: the blip can surface on the getSizeAsync round trip as
-          // well as on createImage, so both are retried together. Each Figma call checks the
-          // import's deadline first, the size round trip is raced against it (a late answer is
-          // dropped), and no retry wait may end past it.
-          const outcome = await retryTransient(
-            () =>
-              uploadImage(
-                (b) => figma.createImage(b),
-                bytes,
-                () => checkDeadline(tally),
-                (wait) => raceDeadline(wait, tally)
-              ),
-            {
-              ...retryOpts,
-              sleep: retryOpts?.sleep ?? tally?.sleep,
-              spend,
-              budget: tally?.budget,
-              deadline: tally?.deadline,
-            }
-          );
-          hash = outcome.value.image.hash;
-          retries = outcome.retries;
-        } catch (error) {
-          if (tally) {
-            tally.imageRetries += spend.retries;
-            if (spend.exhausted) {
-              tally.failedImages = (tally.failedImages ?? 0) + 1;
-              tally.attempts = Math.max(tally.attempts ?? 0, spend.attempts);
-            }
-            if (spend.budgetSpent) tally.budgetSpent = true;
-            // Skipping a retry for lack of time is not a stop: later layers can still render.
-            if (spend.deadlineHit) tally.retrySkippedForTime = true;
-          }
-          throw error;
-        }
-        if (tally) tally.imageRetries += retries;
-        image.imageHash = hash;
-        delete image.intArr;
-      }
-    })
-  );
-  const failed = settled.find((result) => result.status === "rejected");
-  if (failed) throw failed.reason;
-  return settled;
-}
-
-/**
  * The warning `import_html_layers` returns when some layers did not render: how many, and how
  * many image uploads gave up after Figma's connection blips, with the attempts each made.
  */
@@ -310,7 +253,7 @@ export function partialImportWarning(
     failedCount > 0
       ? ` ${failedCount} image upload${failedCount === 1 ? "" : "s"} failed after ${attempts} ` +
         `on Figma's connection error, so ` +
-        `${failedCount === 1 ? "its layer is" : "their layers are"} missing.${budget}`
+        `${failedCount === 1 ? "that image is" : "those images are"} missing.${budget}`
       : "";
   // The deadline is the import's real limit: it counts the time inside Figma's own calls.
   // A stop skipped every layer after it; a skipped retry only cost its own upload.
@@ -326,4 +269,148 @@ export function partialImportWarning(
     `for per-layer errors).${deadline}${images} Delete node ${nodeId} and retry if ` +
     `completeness matters.`
   );
+}
+
+/** Longest upload error kept for the notes. */
+const MAX_UPLOAD_ERROR = 160;
+
+type Paint = Record<string, unknown>;
+type RetryOpts = Parameters<typeof retryTransient>[1];
+
+/** The bytes an IMAGE fill carries inline: html-figma's `intArr`, or `bytesBase64`. */
+function inlineBytes(fill: Paint): Uint8Array | undefined {
+  try {
+    if (Array.isArray(fill.intArr)) return new Uint8Array(fill.intArr as number[]);
+    if (typeof fill.bytesBase64 === "string") return figma.base64Decode(fill.bytesBase64);
+  } catch (err) {
+    console.warn("Image bytes could not be decoded:", err);
+  }
+  return undefined;
+}
+
+/**
+ * Uploads bytes, retrying Figma's transient error within the import's shared retry budget and its
+ * deadline; undefined when the upload fails, with the failure counted on `tally`.
+ * @throws `ImportDeadlineError` once the import's deadline has passed: the layer isn't made.
+ */
+async function upload(
+  bytes: Uint8Array | undefined,
+  tally: RetryTally | undefined,
+  retryOpts: RetryOpts
+): Promise<string | undefined> {
+  if (!bytes) return undefined;
+  const spend = newRetrySpend();
+  try {
+    // create_image's upload step: the blip can surface on the getSizeAsync round trip as well as
+    // on createImage, so both are retried together. Each Figma call checks the import's deadline
+    // first, the size round trip is raced against it (a late answer is dropped), and no retry
+    // wait may end past it.
+    const { value, retries } = await retryTransient(
+      () =>
+        uploadImage(
+          (b) => figma.createImage(b),
+          bytes,
+          () => checkDeadline(tally),
+          (wait) => raceDeadline(wait, tally)
+        ),
+      {
+        ...retryOpts,
+        sleep: retryOpts?.sleep ?? tally?.sleep,
+        spend,
+        budget: tally?.budget,
+        deadline: tally?.deadline,
+      }
+    );
+    if (tally) tally.imageRetries += retries;
+    return value.image.hash;
+  } catch (err) {
+    if (tally) {
+      tally.imageRetries += spend.retries;
+      if (spend.exhausted) {
+        tally.failedImages = (tally.failedImages ?? 0) + 1;
+        tally.attempts = Math.max(tally.attempts ?? 0, spend.attempts);
+      }
+      if (spend.budgetSpent) tally.budgetSpent = true;
+      // Skipping a retry for lack of time is not a stop: later layers can still render.
+      if (spend.deadlineHit) tally.retrySkippedForTime = true;
+    }
+    if (err instanceof ImportDeadlineError) throw err;
+    console.warn("Image upload failed:", err);
+    if (tally && tally.firstUploadError === undefined) {
+      const message = err instanceof Error ? err.message : String(err);
+      tally.firstUploadError =
+        message.length > MAX_UPLOAD_ERROR ? `${message.slice(0, MAX_UPLOAD_ERROR - 1)}…` : message;
+    }
+    return undefined;
+  }
+}
+
+/**
+ * A table entry's hash, uploading it the first time any fill asks for it. Once the upload
+ * settles the entry's bytes are freed: the cached hash serves every later fill.
+ */
+function relayImageHash(
+  ref: string,
+  tally: RetryTally | undefined,
+  retryOpts: RetryOpts
+): Promise<string | undefined> {
+  if (!tally) return Promise.resolve(undefined);
+  const cached = tally.relayImageHashes?.get(ref);
+  if (cached) return cached;
+  const table = tally.relayImages;
+  const base64 = table && Object.prototype.hasOwnProperty.call(table, ref) ? table[ref] : undefined;
+  if (typeof base64 !== "string") return Promise.resolve(undefined);
+  tally.relayImageHashes ??= new Map();
+  const hash = upload(inlineBytes({ bytesBase64: base64 }), tally, retryOpts).finally(() => {
+    if (table) delete table[ref];
+  });
+  tally.relayImageHashes.set(ref, hash);
+  return hash;
+}
+
+const hasHash = (fill: Paint) => typeof fill.imageHash === "string" && fill.imageHash.length > 0;
+
+/**
+ * Upload a layer's IMAGE fills and swap their bytes for Figma image hashes. Local edit to
+ * vendored code: it takes the relay's `relayImageRef` into `tally.relayImages` (each ref
+ * uploaded once per import) as well as inline `intArr` or `bytesBase64`, runs for any layer
+ * type, and drops every IMAGE fill still without a hash (no bytes, a missing ref, or a failed
+ * upload) so the layer's other fills survive: Figma refuses the whole fills list over one bad
+ * image paint, which left the default fill behind. Dropped fills are counted on
+ * `tally.imagesDropped`. Every fill finishes, retries included, before this settles, so
+ * `tally` is final when the caller reports the layer.
+ * @throws `ImportDeadlineError` when the import's deadline passed.
+ */
+export async function processImages(layer: object, tally?: RetryTally, retryOpts?: RetryOpts) {
+  const holder = layer as { fills?: unknown };
+  if (!Array.isArray(holder.fills)) return;
+  const fills = holder.fills as unknown[];
+  const isImage = (fill: unknown): fill is Paint =>
+    !!fill && typeof fill === "object" && (fill as Paint).type === "IMAGE";
+
+  const settled = await Promise.allSettled(
+    fills.filter(isImage).map(async (fill) => {
+      const ref = fill.relayImageRef;
+      const hash =
+        typeof ref === "string"
+          ? relayImageHash(ref, tally, retryOpts)
+          : upload(inlineBytes(fill), tally, retryOpts);
+      // Figma rejects a paint with keys it doesn't know.
+      delete fill.relayImageRef;
+      delete fill.intArr;
+      delete fill.bytesBase64;
+      delete fill.url;
+      const value = await hash;
+      if (value !== undefined) fill.imageHash = value;
+    })
+  );
+  const failed = settled.find((result) => result.status === "rejected");
+  if (failed) throw failed.reason;
+
+  const kept = fills.filter((fill) => !isImage(fill) || hasHash(fill));
+  const dropped = fills.length - kept.length;
+  if (dropped > 0) {
+    holder.fills = kept;
+    if (tally) tally.imagesDropped = (tally.imagesDropped ?? 0) + dropped;
+  }
 }

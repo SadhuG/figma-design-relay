@@ -56,7 +56,7 @@ and `readImageSize`, and 3b's `runScript` scope.
 
 ### Task 0: Worktree
 
-- [ ] **Step 1: Claim the worktree.** Run `start-feature` with name `polish` and branch
+- [x] **Step 1: Claim the worktree.** Run `start-feature` with name `polish` and branch
       `feat/relay-polish`.
 
 ### Task 1: `script_helpers` and `run_script.use` [R-SCRIPT-04]
@@ -78,19 +78,19 @@ and `readImageSize`, and 3b's `runScript` scope.
 - Produces: `export function helperParams(helpers: Array<{ name: string; exports: Record<string, unknown> }>): { names: string[]; values: unknown[] }`,
   which refuses duplicate export names.
 
-- [ ] **Step 1: Write the failing tests:**
+- [x] **Step 1: Write the failing tests:**
   - `save, list and delete round trip`; `name and size limits`.
   - `script sees helper exports`.
   - `duplicate export names are refused with both helper names`.
   - `helper error names the helper and line`.
-- [ ] **Step 2: Run them and see them fail.**
+- [x] **Step 2: Run them and see them fail.**
   - Run: `cd plugin && bun test src/main/helpers-store.test.ts`
   - Expected: FAIL, module not found.
-- [ ] **Step 3: Implement** the store, `helperParams`, `use` and the tool (`add-mcp-tool`).
-- [ ] **Step 4: Run them and see them pass.**
+- [x] **Step 3: Implement** the store, `helperParams`, `use` and the tool (`add-mcp-tool`).
+- [x] **Step 4: Run them and see them pass.**
   - Run: `(cd plugin && bun test && bun run typecheck)`, then `(cd server && bun test)`
   - Expected: PASS everywhere.
-- [ ] **Step 5: Commit** `feat: saved script helpers`.
+- [x] **Step 5: Commit** `feat: saved script helpers`.
 
 ### Task 2: Upload once, fill an existing layer [R-IMG-01, R-IMG-02]
 
@@ -108,18 +108,18 @@ and `readImageSize`, and 3b's `runScript` scope.
   resends the bytes once. The result gains `reused`. With `targetNodeId` the image fill is
   appended, or replaces the fills with `replaceFills: true`.
 
-- [ ] **Step 1: Write the failing tests:**
+- [x] **Step 1: Write the failing tests:**
   - `same path and mtime hit`; `changed mtime misses`; `url keys`; `bytes key by hash`.
   - `cache forgets a disconnected file`; `image-missing triggers one resend`.
   - Plugin: `fill keeps other fills unless replaceFills`.
-- [ ] **Step 2: Run them and see them fail.**
+- [x] **Step 2: Run them and see them fail.**
   - Run: `cd server && bun test src/image-cache.test.ts`
   - Expected: FAIL, module not found.
-- [ ] **Step 3: Implement** the cache, the hash path and `targetNodeId`.
-- [ ] **Step 4: Run them and see them pass.**
+- [x] **Step 3: Implement** the cache, the hash path and `targetNodeId`.
+- [x] **Step 4: Run them and see them pass.**
   - Run: `(cd server && bun test)`, then `(cd plugin && bun test && bun run typecheck)`
   - Expected: PASS everywhere.
-- [ ] **Step 5: Commit** `feat: images upload once and can fill layers`.
+- [x] **Step 5: Commit** `feat: images upload once and can fill layers`.
 
 ### Task 3: Size check and downscale [R-IMG-03]
 
@@ -144,18 +144,18 @@ and `readImageSize`, and 3b's `runScript` scope.
     starts: `This image is <w>×<h> (<n> million pixels). The relay can shrink images up to 40 million pixels; shrink it in another app first.`
     A 48-megapixel phone photo hits this; the agent guide says so.
 
-- [ ] **Step 1: Write the failing tests:**
+- [x] **Step 1: Write the failing tests:**
   - `6000 px PNG is sent at 4096 px` (fake runner); `downscale false refuses with the limit`;
     `a 6000 px GIF is refused`; `an 8064×6048 JPEG header is refused before the runner is called`
     (in the `create_image` handler's test file).
-- [ ] **Step 2: Run them and see them fail.**
+- [x] **Step 2: Run them and see them fail.**
   - Run: `cd server && bun test` (the new `create_image` cases)
   - Expected: FAIL, `downscale` is not in the schema.
-- [ ] **Step 3: Implement** the downscale path.
-- [ ] **Step 4: Run them and see them pass.**
+- [x] **Step 3: Implement** the downscale path.
+- [x] **Step 4: Run them and see them pass.**
   - Run: `cd server && bun test && bun run build`
   - Expected: PASS; no type errors.
-- [ ] **Step 5: Commit** `feat: oversized images are downscaled`.
+- [x] **Step 5: Commit** `feat: oversized images are downscaled`.
 
 ## Acceptance checks
 

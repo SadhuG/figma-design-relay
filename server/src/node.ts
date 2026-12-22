@@ -2,6 +2,8 @@ import { cleanAgentName } from "./agent.js";
 import { LOCAL_TOOLS } from "./bridge.js";
 import { Leader } from "./leader.js";
 import { Follower } from "./follower.js";
+import type { CallFinish } from "./activity.js";
+import type { CallHistory } from "./history.js";
 import { LOOPBACK_HOST, Role } from "./types.js";
 import type { BridgeResponse, ListedFile, SendOptions } from "./types.js";
 
@@ -14,8 +16,13 @@ export class Node {
   private leader: Leader | null = null;
   private follower: Follower;
   private agentName: string | undefined;
+  private fileClosedListeners: Array<(fileKey: string) => void> = [];
 
-  constructor(private port: number) {
+  /** `history` goes to each leader this node becomes; a follower never writes it. */
+  constructor(
+    private port: number,
+    private options: { history?: CallHistory } = {}
+  ) {
     this.follower = new Follower(`http://${LOOPBACK_HOST}:${port}`);
   }
 
@@ -38,6 +45,11 @@ export class Node {
     return this.sendWithParams(requestType, nodeIds, undefined, fileKey);
   }
 
+  /**
+   * Send a tool call. `record: false` keeps a leader's send out of the activity log and call
+   * history (the caller records the call's outcome itself); a follower's sends are recorded by
+   * the leader whatever it says.
+   */
   sendWithParams(
     requestType: string,
     nodeIds?: string[],
@@ -61,6 +73,24 @@ export class Node {
       this.agentName,
       options
     );
+  }
+
+  /**
+   * Start recording one tool call this process answers without a recorded send (a failure
+   * before dispatch, or a call that records its own outcome). Only a leader keeps the history,
+   * so a follower gets undefined.
+   */
+  startCall(tool: string): CallFinish | undefined {
+    if (this._role !== Role.Leader || !this.leader) return undefined;
+    return this.leader.getBridge().getActivity().start(tool, { kind: "local" }, null);
+  }
+
+  /**
+   * Call `listener` when a file's plugin socket closes. Only a leader holds the sockets, so a
+   * follower never calls it; whatever it guards must tolerate that.
+   */
+  onFileClosed(listener: (fileKey: string) => void): void {
+    this.fileClosedListeners.push(listener);
   }
 
   /** The MCP client's name from `initialize`; every later request carries it to the plugin. */
@@ -88,7 +118,7 @@ export class Node {
   async becomeLeader(): Promise<void> {
     if (this._role === Role.Leader) return;
 
-    const leader = new Leader(this.port);
+    const leader = new Leader(this.port, { history: this.options.history });
     try {
       await leader.start();
     } catch (err) {
@@ -96,6 +126,9 @@ export class Node {
       throw err;
     }
 
+    leader.getBridge().onFileClosed = (fileKey) => {
+      for (const listener of this.fileClosedListeners) listener(fileKey);
+    };
     this.leader = leader;
     this._role = Role.Leader;
     console.error("Became LEADER");

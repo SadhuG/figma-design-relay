@@ -37,6 +37,13 @@ describe("agent rules on connect", () => {
     }
   });
 
+  test("file_notes is read only when list_files shows notes, not on every session", () => {
+    const line = RELAY_INSTRUCTIONS.split("\n").find((l) => l.includes("file_notes"));
+    expect(line).toBeDefined();
+    expect(line).toContain("hasNotes: true");
+    expect(line).not.toMatch(/read the file's notes before you start/);
+  });
+
   test("instructions say a same-name copy can take a key, so ask the user", () => {
     // list_files lists connected plugins, not every open file.
     expect(RELAY_INSTRUCTIONS).toContain("whose relay plugin is connected");

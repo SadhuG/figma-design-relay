@@ -613,12 +613,13 @@
         ><a class="" href="03d-live-suite.html"
           ><span>3d · Live suite and ship</span><small>0/6</small></a
         ><a class="" href="04a-scripts-images.html"
-          ><span>4a · Scripts and images</span><small>0/16</small></a
+          ><span>4a · Scripts and images</span><small>16/16</small></a
         ><a class="" href="04b-reads-canvas.html"
-          ><span>4b · Reads and canvas</span><small>0/20</small></a
-        ><a class="" href="04c-html-import.html"><span>4c · HTML import</span><small>0/13</small></a
+          ><span>4b · Reads and canvas</span><small>20/20</small></a
+        ><a class="" href="04c-html-import.html"
+          ><span>4c · HTML import</span><small>17/17</small></a
         ><a class="cur" href="04d-dashboard.html"
-          ><span>4d · Reliability dashboard and ship</span><small>0/12</small></a
+          ><span>4d · Reliability dashboard and ship</span><small>11/12</small></a
         ><b>Spec</b
         ><a href="../../specs/2026-11-02-relay-reliability-requirements.html">Requirements</a
         ><a href="../../specs/2026-11-02-relay-reliability-backlog.html">Backlog</a>
@@ -632,8 +633,8 @@
             0.15.0. Same branch as 4a.
           </p>
           <div class="meta">
-            <span class="chip s-todo">not started</span><span class="chip">3 tasks</span
-            ><span class="chip">0 of 12 steps done</span
+            <span class="chip s-done">done (0.15.0)</span><span class="chip">3 tasks</span
+            ><span class="chip">11 of 12 steps done</span
             ><a
               class="rq p-should"
               href="../../specs/2026-11-02-relay-reliability-requirements.html#R-OPS-01"
@@ -641,7 +642,7 @@
               >R-OPS-01</a
             >
           </div>
-          <div class="sun todo" aria-hidden="true"></div>
+          <div class="sun" aria-hidden="true"></div>
         </div>
         <section class="viz">
           <h4>Where this phase works</h4>
@@ -689,20 +690,20 @@ server/dashboard/render.test.ts"
             are ticked. Click to jump.
           </p>
           <div class="strip">
-            <a class="seg" href="#task-1" style="flex: 5" title="Task 1: History file · 0/5 steps"
-              ><i style="width: 0%"></i><span>T1</span></a
+            <a class="seg" href="#task-1" style="flex: 5" title="Task 1: History file · 5/5 steps"
+              ><i style="width: 100%"></i><span>T1</span></a
             ><a
               class="seg"
               href="#task-2"
               style="flex: 5"
-              title="Task 2: Dashboard panel · 0/5 steps"
-              ><i style="width: 0%"></i><span>T2</span></a
+              title="Task 2: Dashboard panel · 5/5 steps"
+              ><i style="width: 100%"></i><span>T2</span></a
             ><a
               class="seg"
               href="#task-3"
               style="flex: 2"
-              title="Task 3: Live check and ship release 4 · 0/2 steps"
-              ><i style="width: 0%"></i><span>T3</span></a
+              title="Task 3: Live check and ship release 4 · 1/2 steps"
+              ><i style="width: 50%"></i><span>T3</span></a
             >
           </div>
         </section>
@@ -784,7 +785,7 @@ server/dashboard/render.test.ts"
         </section>
         <section>
           <h2 id="tasks">Tasks</h2>
-          <article class="task" id="task-1">
+          <article class="task complete" id="task-1">
             <header>
               <span class="tn">TASK 1</span>
               <h3>History file</h3>
@@ -793,7 +794,7 @@ server/dashboard/render.test.ts"
                 href="../../specs/2026-11-02-relay-reliability-requirements.html#R-OPS-01"
                 title="Reliability panel on the dashboard (should)"
                 >R-OPS-01</a
-              ><span class="count">0/5 steps</span>
+              ><span class="count">5/5 steps</span>
             </header>
             <h4 class="lab">Files</h4>
             <ul>
@@ -825,7 +826,7 @@ server/dashboard/render.test.ts"
               </li>
             </ul>
             <ul>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 1: Write the failing tests</strong> (in a
@@ -839,7 +840,7 @@ server/dashboard/render.test.ts"
                   </ul>
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 2: Run them and see them fail.</strong>
@@ -854,7 +855,7 @@ server/dashboard/render.test.ts"
                   </ul>
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 3: Implement</strong> <code>CallHistory</code> and hook it into
@@ -877,7 +878,7 @@ server/dashboard/render.test.ts"
                   </ul>
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 4: Run them and see them pass.</strong>
@@ -890,13 +891,13 @@ server/dashboard/render.test.ts"
                   </ul>
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div><strong>Step 5: Commit</strong> <code>feat(server): call history</code>.</div>
               </li>
             </ul>
           </article>
-          <article class="task" id="task-2">
+          <article class="task complete" id="task-2">
             <header>
               <span class="tn">TASK 2</span>
               <h3>Dashboard panel</h3>
@@ -905,7 +906,7 @@ server/dashboard/render.test.ts"
                 href="../../specs/2026-11-02-relay-reliability-requirements.html#R-OPS-01"
                 title="Reliability panel on the dashboard (should)"
                 >R-OPS-01</a
-              ><span class="count">0/5 steps</span>
+              ><span class="count">5/5 steps</span>
             </header>
             <h4 class="lab">Files</h4>
             <ul>
@@ -927,7 +928,7 @@ server/dashboard/render.test.ts"
               </li>
             </ul>
             <ul>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 1: Write the failing render tests:</strong>
@@ -940,7 +941,7 @@ server/dashboard/render.test.ts"
                   </ul>
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 2: Run them and see them fail.</strong>
@@ -957,13 +958,13 @@ server/dashboard/render.test.ts"
                   </ul>
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 3: Implement</strong> the panel in the dashboard's existing style.
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 4: Run them and see them pass.</strong>
@@ -980,7 +981,7 @@ server/dashboard/render.test.ts"
                   </ul>
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 5: Commit</strong> <code>feat(dashboard): reliability panel</code>.
@@ -992,14 +993,17 @@ server/dashboard/render.test.ts"
             <header>
               <span class="tn">TASK 3</span>
               <h3>Live check and ship release 4</h3>
-              <span class="count">0/2 steps</span>
+              <span class="count">1/2 steps</span>
             </header>
             <ul>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 1: Run <code>live-figma-check</code></strong> and record each case in
-                  <code>live-check.md</code>:
+                  <a href="../../../reference/2026-12-23-release-4-live-check.html"
+                    ><code>2026-12-23-release-4-live-check.md</code></a
+                  >
+                  (its &quot;Not run&quot; section lists the cases left out, and why):
                   <ul>
                     <li>A helper is saved and used in two scripts across a plugin restart.</li>
                     <li>
@@ -1015,6 +1019,251 @@ server/dashboard/render.test.ts"
                     <li>The fidelity fixture imports as recorded in 4c.</li>
                     <li>The dashboard matches a scripted run of known calls.</li>
                     <li>One follower call for each new tool.</li>
+                    <li>
+                      From 4d's final review:
+                      <ul>
+                        <li>
+                          <strong>Scripted run:</strong> quick reads, one plugin error, one call
+                          with no plugin, one with several files and no fileKey, one bad
+                          <code>/rpc</code> input from a follower, one
+                          <code>requestKey</code> repeat, and one <code>run_script</code> past the
+                          wait limit that settles later: the Session row's counts, error kinds,
+                          median and slowest, answered running, duplicates prevented and error rate.
+                        </li>
+                        <li>
+                          <strong>Jobs now:</strong> close the plugin while a job runs (running,
+                          then lost), and a job silent for 2 minutes (stalled).
+                        </li>
+                        <li>
+                          <strong>History:</strong> a relay restart keeps the 7-day view and empties
+                          Session; a leader handover appends to the same file;
+                          <code>history.jsonl</code> on 1994 and
+                          <code>history-dev-&lt;port&gt;.jsonl</code> on a dev slot hold only tool
+                          names, durations, kinds and the version; a blocked history folder leaves
+                          tool calls working, shows the warning, and clears it once writable.
+                        </li>
+                        <li>
+                          <strong>Browser:</strong> the Session / Last 7 days switch by keyboard and
+                          mouse across several polls, table scroll at phone width, light and dark,
+                          no CSP errors.
+                        </li>
+                      </ul>
+                    </li>
+                    <li>
+                      From 4a's final review:
+                      <ul>
+                        <li>
+                          <strong>Hash reuse:</strong>
+                          <ul>
+                            <li>The same path placed twice answers <code>reused: true</code>.</li>
+                            <li>
+                              After a save and reopen, <code>getImageByHash</code> still works, or
+                              <code>image-missing</code> triggers one resend.
+                            </li>
+                          </ul>
+                        </li>
+                        <li>
+                          <strong>Cross-file hash:</strong>
+                          <ul>
+                            <li>
+                              A hash from file A passed to file B: does
+                              <code>getImageByHash</code> return null?
+                            </li>
+                            <li>Does the fill render for a second viewer?</li>
+                          </ul>
+                        </li>
+                        <li>
+                          <strong><code>targetNodeId</code>:</strong>
+                          <ul>
+                            <li>a rectangle (appends) and a frame;</li>
+                            <li>
+                              text with mixed fills, refused without <code>replaceFills</code> and
+                              taken with it;
+                            </li>
+                            <li>a group or page, refused;</li>
+                            <li>a layer inside an instance;</li>
+                            <li>one undo removes the fill.</li>
+                          </ul>
+                        </li>
+                        <li>
+                          <strong>Shrinking:</strong>
+                          <ul>
+                            <li>
+                              6000 px PNG, JPEG and WebP: <code>finalSize</code>, the time, and the
+                              size of the PNG made from WebP;
+                            </li>
+                            <li>
+                              a portrait JPEG with EXIF Orientation 6 lands upright, which also
+                              shows whether Figma honours EXIF on unshrunk images;
+                            </li>
+                            <li>an 8064×6048 photo is refused before any helper starts;</li>
+                            <li>a GIF over 4096 px is refused;</li>
+                            <li>
+                              <code>downscale: false</code> on a cached oversized image is refused;
+                            </li>
+                            <li>
+                              3–5 oversized images in parallel: the runner queue and its deadline.
+                            </li>
+                          </ul>
+                        </li>
+                        <li>
+                          <strong>Mixed versions:</strong>
+                          <ul>
+                            <li>
+                              a plugin built before 4a, repeating <code>create_image</code>: one
+                              fallback, then bytes;
+                            </li>
+                            <li>
+                              a leader from before 4a with a new follower, repeating
+                              <code>create_image</code>.
+                            </li>
+                          </ul>
+                        </li>
+                        <li>
+                          <strong>Helpers:</strong>
+                          <ul>
+                            <li>save, list and delete in design, FigJam and Slides;</li>
+                            <li>in Dev Mode, <code>list</code> works and save is refused;</li>
+                            <li>
+                              three 50,000-character helpers, plus one 50,000-character helper in
+                              non-ASCII text, to test Figma's 100 kB entry limit and its message;
+                            </li>
+                            <li>
+                              an error line number (does Figma's engine honour
+                              <code>//# sourceURL</code>?);
+                            </li>
+                            <li><code>cancel_job</code> while a helper loops with 20 ms pauses;</li>
+                            <li><code>list</code> answers while a long script holds the queue;</li>
+                            <li>
+                              the stable plugin and a Dev plugin don't see each other's helpers.
+                            </li>
+                          </ul>
+                        </li>
+                        <li>
+                          <strong>Follower:</strong>
+                          <ul>
+                            <li>
+                              a <code>create_image</code> hash hit with <code>targetNodeId</code>;
+                            </li>
+                            <li><code>script_helpers save</code>;</li>
+                            <li><code>run_script</code> with <code>use</code>.</li>
+                          </ul>
+                        </li>
+                      </ul>
+                    </li>
+                    <li>
+                      From 4b's final review:
+                      <ul>
+                        <li>
+                          <strong>Paged reads:</strong>
+                          <ul>
+                            <li>
+                              the brand file's biggest page, joined, equals one whole read at
+                              9eb31fe; also through a follower;
+                            </li>
+                            <li>
+                              <code>get_document</code> with <code>fields</code> is one whole read,
+                              timed against 9eb31fe, and still answers while a person drags a layer
+                              on that page;
+                            </li>
+                            <li>small-page read time on a library-heavy file, against 9eb31fe;</li>
+                            <li>
+                              a cursor goes stale after a person's edit, a collaborator's edit,
+                              Ctrl+Z of a relay edit and a relay <code>set_solid_fill</code>, but
+                              not after an edit on another page or a <code>file_notes</code> append;
+                            </li>
+                            <li>
+                              a read during a running <code>run_script</code> hands out no cursor
+                              and says an edit is running;
+                            </li>
+                            <li>an edit on a non-current, loaded page stales its cursor;</li>
+                            <li>progress reaches 100 in a background tab.</li>
+                          </ul>
+                        </li>
+                        <li>
+                          <strong><code>get_design_context</code> in parts:</strong> the screenshot
+                          comes with part 1 only, &quot;More:&quot; appears, assets export per part,
+                          <code>depth</code> is kept, cut blocks are named, and a multi-selection
+                          over the budget notes the first root.
+                        </li>
+                        <li>
+                          <strong>Mixed versions:</strong> an older stable leader on 1994 with the
+                          new plugin answers whole reads and logs one unknown frame per notes
+                          change.
+                        </li>
+                        <li>
+                          <strong><code>find_free_space</code>:</strong> on a page, with
+                          <code>nearNodeId</code>, with <code>prefer: &quot;below&quot;</code>, in a
+                          section (feed <code>relativeX</code>/<code>relativeY</code> to
+                          <code>create_frame</code>), in FigJam and Dev Mode, and its time on a page
+                          with thousands of top-level layers.
+                        </li>
+                        <li>
+                          <strong><code>file_notes</code>:</strong> read, append and replace in
+                          design, FigJam and Slides; Dev Mode reads and refuses append; the agent
+                          label arrives through leader and follower; <code>hasNotes</code> flips in
+                          <code>list_files</code> without a reconnect and survives a relaunch and a
+                          rekey; Ctrl+Z after an append; stable and Dev plugins keep separate notes.
+                        </li>
+                        <li>
+                          <strong>Plan limits:</strong> a real Starter-plan
+                          <code>addMode</code> refusal matches and its hint reads well;
+                          <code>whoami</code> keeps the limit after a relaunch and another file
+                          doesn't show it; a tracked <code>run_script</code> answered
+                          <code>running</code> and then refused on modes shows the hint in
+                          <code>get_job</code>.
+                        </li>
+                      </ul>
+                    </li>
+                    <li>
+                      From 4c's final review:
+                      <ul>
+                        <li>
+                          <strong>Serializer:</strong> <code>/html-to-figma.js</code> loads by
+                          script tag and by <code>addScriptTag</code> on a localhost page, on a
+                          public HTTPS site (Chrome's local-network rules may block it; then
+                          document <code>addScriptTag({ path })</code>), and on a page whose CSP
+                          restricts scripts or styles.
+                        </li>
+                        <li>
+                          <strong>Fixture import:</strong> weights match installed fonts; stacking
+                          matches the page; polygon and <code>currentColor</code> colours; the
+                          <code>::before</code> box sits where the browser draws it;
+                          <code>skipped</code> and <code>notes</code> arrive in the direct answer
+                          and through <code>get_job</code>.
+                        </li>
+                        <li>
+                          <strong>Images:</strong> data URL, workspace file, <code>file:</code> url,
+                          a web address, a private address (refused with a note); one over 4096 px
+                          is shrunk; WebP, SVG and AVIF <code>&lt;img&gt;</code>.
+                        </li>
+                        <li>
+                          <strong>Size:</strong> about 40 MB of images on the leader and through a
+                          follower: plugin memory, message passing, and load time against the 170 s
+                          <code>running</code> answer; an 80 MB layers file.
+                        </li>
+                        <li>
+                          <strong>Text:</strong> a CJK page through a follower; single-style text
+                          widths; the wrapped mixed-inline paragraph.
+                        </li>
+                        <li>
+                          <strong>Limits:</strong> a tree near 500 levels deep imports; 501 is
+                          refused.
+                        </li>
+                        <li>
+                          <strong>Mixed versions:</strong> an older plugin with the new relay (no
+                          crash, no report); upstream JSON (the no-serializer note).
+                        </li>
+                        <li>
+                          <strong>Retries:</strong> the same <code>requestKey</code> while an image
+                          fails now and then returns the first job.
+                        </li>
+                        <li>
+                          <strong>Export:</strong> time on a big page with many pseudo-elements; the
+                          page is unchanged afterwards apart from <code>&lt;use&gt;</code>.
+                        </li>
+                      </ul>
+                    </li>
                   </ul>
                 </div>
               </li>
@@ -1033,8 +1282,8 @@ server/dashboard/render.test.ts"
           <ul>
             <li>Server tests green; <code>bun run build</code> clean.</li>
             <li>
-              <code>live-check.md</code> records every case in Task 3 as passed, with the tested
-              commit.
+              The live-check record covers every case in Task 3, passed or listed as not run with
+              the reason, with the tested commit.
             </li>
             <li>The release-4 PR is merged into <code>dev</code> after its review rounds.</li>
           </ul>

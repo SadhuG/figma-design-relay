@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { BLANK_FILE_KEY, RUN_SCRIPT_FONTS } from "./types.js";
+import { BLANK_FILE_KEY, publicToolName, RUN_SCRIPT_FONTS } from "./types.js";
 import type { ShapeWithTextNode } from "@figma/plugin-typings/plugin-api-standalone.js";
 
 export const MAX_SVG_BYTES = 2 * 1024 * 1024;
@@ -93,6 +93,17 @@ const fileKeyField = z
   .optional()
   .describe(
     "The fileKey of the Figma file to query. Required when multiple files are connected. Use list_files to see connected files."
+  );
+
+/** A paged read's cursor (R-VIS-02): opaque to the server, checked by the plugin. */
+// Matches the plugin's MAX_CURSOR_CHARS (paged-read.ts): every cursor it hands out fits.
+const cursorField = z
+  .string()
+  .min(1)
+  .max(16_384)
+  .optional()
+  .describe(
+    "The cursor from a paged reply, unchanged, to read its next part. Omit to read from the start. A cursor is refused once the document has changed; then read again without it."
   );
 
 const requestKeyField = z
@@ -837,12 +848,12 @@ export const createShapeInput = createShapeShape
     "LINE shapes require strokeHex (lines have no fill and would be invisible otherwise)"
   );
 
-export const createImageInput = z.object({
+export const createImageShape = z.object({
   source: z
     .string()
     .min(1)
     .describe(
-      "Image source. Accepts a local file path (absolute or relative to the MCP server cwd), an http/https URL, or a data URI."
+      "Image source. Accepts a local file path (absolute or relative to the MCP server cwd), an http/https URL, or a data URI. The same file, URL or data is uploaded to Figma once per file per relay session; repeats reuse the upload."
     ),
   name: z.string().optional().describe("Optional image node name"),
   parentId: createFigmaNodeIdSchema()
@@ -856,8 +867,51 @@ export const createImageInput = z.object({
   scaleMode: imageScaleMode
     .optional()
     .describe("How the image should fit its bounds: FILL (default) or FIT"),
+  targetNodeId: createFigmaNodeIdSchema()
+    .optional()
+    .describe(
+      "Fill this existing node with the image instead of creating a rectangle. The paint is appended to the node's fills. Cannot be combined with parentId, x, y, width, height, name or cornerRadius. Returns the node's id, type and name plus imageHash."
+    ),
+  replaceFills: z
+    .boolean()
+    .optional()
+    .describe(
+      "With targetNodeId: replace all of the node's fills with the image instead of appending. Required when the node has mixed fills (for example text with several colors)."
+    ),
+  downscale: z
+    .boolean()
+    .optional()
+    .describe(
+      "Default true: an image over 4096 px on its long side is shrunk to 4096 px before upload, and the result reports originalSize and finalSize. Pass false to refuse such an image instead. Images over 40 million pixels and GIFs over 4096 px are always refused."
+    ),
   fileKey: fileKeyField,
 });
+
+const TARGET_CONFLICTS = ["parentId", "x", "y", "width", "height", "name", "cornerRadius"] as const;
+
+/** `targetNodeId` fills an existing node, so every field that places or styles a new one is refused. */
+function refineImageTarget(
+  value: Partial<
+    Record<(typeof TARGET_CONFLICTS)[number] | "targetNodeId" | "replaceFills", unknown>
+  >,
+  ctx: z.RefinementCtx
+): void {
+  if (value.targetNodeId === undefined) {
+    if (value.replaceFills !== undefined) {
+      ctx.addIssue({ code: "custom", message: "replaceFills needs targetNodeId" });
+    }
+    return;
+  }
+  const clashes = TARGET_CONFLICTS.filter((key) => value[key] !== undefined);
+  if (clashes.length > 0) {
+    ctx.addIssue({
+      code: "custom",
+      message: `targetNodeId fills an existing node, so it can't be combined with ${clashes.join(", ")}. Remove ${clashes.join(", ")}, or leave out targetNodeId to create a new rectangle.`,
+    });
+  }
+}
+
+export const createImageInput = createImageShape.superRefine(refineImageTarget);
 
 export const createSvgInput = z.object({
   source: z
@@ -1043,8 +1097,9 @@ export const duplicateWithOffsetInput = z.object({
 export const toolInputSchemas = {
   get_document: z.object({
     fields: fieldsField(
-      "Children are always kept, so list only the per-node keys you want, such as id, name and type."
+      "Children are always kept, so list only the per-node keys you want, such as id, name and type. On a paged reply it trims each part's nodes and keeps their ids."
     ),
+    cursor: cursorField,
     fileKey: fileKeyField,
   }),
 
@@ -1138,10 +1193,16 @@ export const toolInputSchemas = {
       .describe(
         "Node to describe. When omitted, uses the current selection, falling back to the current page."
       ),
+    // A decimal was accepted before 0.15.0, so it is rounded down rather than refused.
     depth: z
       .number()
+      .min(0)
+      // Held to the largest safe whole number, the most a paged read's cursor carries.
+      .transform((value) => Math.min(Math.floor(value), Number.MAX_SAFE_INTEGER))
       .optional()
-      .describe("How many levels deep to traverse the node tree (default 2)"),
+      .describe(
+        "How many levels deep to traverse the node tree, a whole number (default 2; a decimal is rounded down)"
+      ),
     format: z
       .enum(["react", "html", "css", "json"])
       .optional()
@@ -1152,6 +1213,9 @@ export const toolInputSchemas = {
       .describe(
         "Directory, relative to the MCP server working directory, to export icons and images into. Omit to skip asset export."
       ),
+    cursor: cursorField.describe(
+      "The cursor named on the last line of a paged reply (More: … with cursor <c>), to read its next part. The cursor sets the node and depth, so nodeId and depth are not read. Omit to read from the start."
+    ),
     fileKey: fileKeyField,
   }),
 
@@ -1432,7 +1496,54 @@ export const toolInputSchemas = {
       .describe(
         "With fonts: run the script even if some fail to load; the result then carries fontWarnings."
       ),
+    use: z
+      .array(z.string().regex(/^[a-z][a-z0-9-]{0,39}$/, "a helper name"))
+      .max(5)
+      .optional()
+      .describe(
+        "Names of saved helpers (script_helpers) to run first. Each helper's returned object keys become extra variables in the script. At most 5; they cannot export the same name, and the script can't declare its own `figma`."
+      ),
     requestKey: requestKeyField,
+    fileKey: fileKeyField,
+  }),
+
+  script_helpers: z.object({
+    action: z
+      .enum(["save", "list", "delete"])
+      .describe(
+        "save stores a helper in this file under `name`; list shows the saved helpers; delete removes one."
+      ),
+    name: z
+      .string()
+      .regex(
+        /^[a-z][a-z0-9-]{0,39}$/,
+        "name must be lower-case letters, digits and hyphens, starting with a letter, 40 characters at most"
+      )
+      .optional()
+      .describe("The helper's name (save and delete)."),
+    code: z
+      .string()
+      .max(50_000, "code must be at most 50000 characters")
+      .optional()
+      .describe(
+        "save only: the helper's JavaScript, run as an async function body with `figma` and `relay` in scope. It must return an object; the keys are the variables a run_script that lists the helper in `use` receives."
+      ),
+    fileKey: fileKeyField,
+  }),
+
+  file_notes: z.object({
+    action: z
+      .enum(["read", "append", "replace"])
+      .describe(
+        "read returns the notes; append adds one entry; replace rewrites all notes as one entry (empty text clears them)."
+      ),
+    text: z
+      .string()
+      .max(4000, "text must be at most 4000 characters")
+      .optional()
+      .describe(
+        "append: the note, 1 to 4000 characters. replace: the new notes as one entry; an empty string clears them. Ignored by read."
+      ),
     fileKey: fileKeyField,
   }),
 
@@ -1467,6 +1578,33 @@ export const toolInputSchemas = {
       .max(200)
       .optional()
       .describe("Most findings to return (default 200); `total` still counts all of them."),
+    fileKey: fileKeyField,
+  }),
+
+  find_free_space: z.object({
+    pageId: createFigmaNodeIdSchema()
+      .optional()
+      .describe("The page to search. Omit it to search the current page."),
+    sectionId: createFigmaNodeIdSchema()
+      .optional()
+      .describe(
+        "Search inside this section: its direct children are what the new box must clear, and the spot stays inside the section when it fits."
+      ),
+    width: z.number().positive().max(100_000).describe("Width of the box to place."),
+    height: z.number().positive().max(100_000).describe("Height of the box to place."),
+    nearNodeId: createFigmaNodeIdSchema()
+      .optional()
+      .describe("Place as close to this node as possible. It must be on the page searched."),
+    prefer: z
+      .enum(["right", "below"])
+      .optional()
+      .describe("Which side wins when two spots are equally close (default right)."),
+    gap: z
+      .number()
+      .min(0)
+      .max(2000)
+      .optional()
+      .describe("Clear space to keep around the new box, in pixels (default 200)."),
     fileKey: fileKeyField,
   }),
 
@@ -1653,12 +1791,31 @@ type ToolName = keyof typeof toolInputSchemas;
  * path against the advertised `createImageInput` (which requires `source`)
  * rejected every follower create_image call with a 400 (#35).
  */
-const createImageRpcInput = createImageInput.omit({ source: true, fileKey: true }).extend({
-  imageBase64: z
-    .string()
-    .min(1)
-    .describe("Base64-encoded image bytes, resolved from `source` by the tool handler"),
-});
+const createImageRpcInput = createImageShape
+  .omit({ source: true, fileKey: true, downscale: true })
+  .extend({
+    imageBase64: z
+      .string()
+      .min(1)
+      .optional()
+      .describe("Base64-encoded image bytes, resolved from `source` by the tool handler"),
+    imageHash: z
+      .string()
+      .min(1)
+      .optional()
+      .describe(
+        "Hash of an image the plugin already uploaded for this file, sent instead of bytes"
+      ),
+  })
+  .superRefine((value, ctx) => {
+    if ((value.imageBase64 === undefined) === (value.imageHash === undefined)) {
+      ctx.addIssue({
+        code: "custom",
+        message: "create_image needs exactly one of imageBase64 and imageHash",
+      });
+    }
+    refineImageTarget(value, ctx);
+  });
 
 const createSvgRpcInput = createSvgInput.omit({ source: true, fileKey: true }).extend({
   svgText: z
@@ -1685,6 +1842,20 @@ const importHtmlLayersRpcInput = importHtmlLayersInput
   .omit({ source: true, fileKey: true })
   .extend({
     layers: htmlLayerTree,
+    // Set by the import_html_layers handler, never by the agent: the relay's half of the report.
+    relayReport: z
+      .object({
+        skipped: z.record(z.string(), z.number()).optional(),
+        notes: z.array(z.string()).optional(),
+        note: z.string().optional(),
+      })
+      .optional(),
+    // Set by the handler with a requestKey: the agent's params plus the source file's SHA-256.
+    // The bridge dedupes on it instead of the loaded tree, and takes it off before the plugin.
+    relayParamsHash: z
+      .string()
+      .regex(/^[0-9a-f]{64}$/, "relayParamsHash must be a SHA-256 hex digest")
+      .optional(),
   });
 
 /**
@@ -1695,8 +1866,17 @@ const getScreenshotRpcInput = toolInputSchemas.get_screenshot.extend({
   fit: z.enum(["tiles", "single"]).optional(),
 });
 
+/**
+ * `pageable` is set by the get_document and get_design_context handlers, never by the agent
+ * (R11): the plugin answers in parts only when it is there. An older leader drops it, and the
+ * plugin then answers with one whole read, as before paged reads. The follower hop carries it.
+ */
+const pageableField = z.literal(true).optional();
+
 const rpcInputSchemas = {
   ...toolInputSchemas,
+  get_document: toolInputSchemas.get_document.extend({ pageable: pageableField }),
+  get_design_context: toolInputSchemas.get_design_context.extend({ pageable: pageableField }),
   get_screenshot: getScreenshotRpcInput,
   create_image: createImageRpcInput,
   create_svg: createSvgRpcInput,
@@ -1769,12 +1949,15 @@ const rpcToArgs: Record<
   remove_manual_keyframe_track: (nodeIds, params) => ({ ...params, nodeId: nodeIds?.[0] }),
   set_timeline_duration: (nodeIds, params) => ({ ...params, nodeId: nodeIds?.[0] }),
   run_script: (_nodeIds, params) => ({ ...params }),
+  script_helpers: (_nodeIds, params) => ({ ...params }),
+  file_notes: (_nodeIds, params) => ({ ...params }),
   get_code_connect_map: (nodeIds, params) => ({ nodeIds, ...params }),
   get_context_for_code_connect: (nodeIds, params) => ({ ...params, nodeId: nodeIds?.[0] }),
   get_code_connect_suggestions: (nodeIds, params) => ({ nodeIds, ...params }),
   add_code_connect_map: (nodeIds, params) => ({ ...params, nodeId: nodeIds?.[0] }),
   list_fonts: (_nodeIds, params) => ({ ...params }),
   check_layout: (nodeIds, params) => ({ ...params, nodeId: nodeIds?.[0] }),
+  find_free_space: (_nodeIds, params) => ({ ...params }),
   whoami: (_nodeIds, params) => ({ ...params }),
   get_libraries: (_nodeIds, params) => ({ ...params }),
   import_library_asset: (_nodeIds, params) => ({ ...params }),
@@ -1809,14 +1992,33 @@ export interface RpcValidation {
 }
 
 /**
- * Tools that run in the MCP server process and never reach Figma, so the leader's `/rpc` must
- * not forward them to a plugin. A follower runs them itself; `/rpc` answers with what to do.
+ * A follower's `tool` as it may be logged: the name itself when it is one of the RPC
+ * schemas' own keys (a wire-only type goes by its tool's name), else `unknown`. The field is
+ * untrusted, so it can be any JSON value of any length, or an inherited name such as `toString`.
  */
+export function rpcToolLabel(tool: unknown): string {
+  if (typeof tool !== "string") return "unknown";
+  const name = publicToolName(tool);
+  return Object.prototype.hasOwnProperty.call(rpcInputSchemas, name) ? name : "unknown";
+}
+
+/** A follower's `historyAs` when it can be used: `false`, or the name of one of the relay's tools. */
+export function rpcHistoryAs(value: unknown): string | false | undefined {
+  if (value === false) return false;
+  return typeof value === "string" && Object.prototype.hasOwnProperty.call(toolInputSchemas, value)
+    ? value
+    : undefined;
+}
+
 /** Wire request types that are not tools, by the tool whose schema validates them. */
 const RPC_SCHEMA_ALIASES: Readonly<Record<string, ToolName>> = {
   [RUN_SCRIPT_FONTS]: "run_script",
 };
 
+/**
+ * Tools that run in the MCP server process and never reach Figma, so the leader's `/rpc` must
+ * not forward them to a plugin. A follower runs them itself; `/rpc` answers with what to do.
+ */
 export const SERVER_ONLY_RPC_REFUSALS: Readonly<Record<string, string>> = {
   process_image:
     "process_image runs in the MCP server process, not in Figma, so the relay's /rpc does not forward it to the plugin. Call process_image over MCP stdio, through the figma-design-relay server your client started.",

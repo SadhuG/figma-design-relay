@@ -22,6 +22,7 @@ interface SentRequest {
 
 const handlers = new Map<string, (...args: any[]) => Promise<any>>();
 const registrations: string[] = [];
+const descriptions = new Map<string, string>();
 const sent: SentRequest[] = [];
 let nextData: unknown;
 let nextNotice: string | undefined;
@@ -91,6 +92,7 @@ beforeEach(() => {
     {
       tool(name: string, ...args: any[]) {
         registrations.push(name);
+        if (typeof args[0] === "string") descriptions.set(name, args[0]);
         handlers.set(name, args.at(-1));
       },
     } as any,
@@ -843,6 +845,72 @@ describe("FigJam creators", () => {
     const result = await call("create_connector", { startX: 0, endNodeId: "1:2" });
     expect(result.isError).toBe(true);
     expect(sent).toEqual([]);
+  });
+});
+
+describe("find_free_space", () => {
+  test("sends its options as params, with no node ids, and keeps the fileKey", async () => {
+    nextData = { x: 0, y: 0, width: 10, height: 10, pageId: "0:1", occupiedCount: 0 };
+    const result = await call("find_free_space", {
+      pageId: "0:1",
+      sectionId: "1:2",
+      width: 10,
+      height: 10,
+      nearNodeId: "1:3",
+      prefer: "below",
+      gap: 50,
+      fileKey: "k",
+    });
+    expect(result.isError).toBeUndefined();
+    expect(sent).toEqual([
+      {
+        type: "find_free_space",
+        nodeIds: undefined,
+        params: {
+          pageId: "0:1",
+          sectionId: "1:2",
+          width: 10,
+          height: 10,
+          nearNodeId: "1:3",
+          prefer: "below",
+          gap: 50,
+        },
+        fileKey: "k",
+      },
+    ]);
+  });
+});
+
+describe("file_notes", () => {
+  test("sends action and text as params and keeps the fileKey", async () => {
+    nextData = { entries: [], totalChars: 0, limit: 20000 };
+    const result = await call("file_notes", {
+      action: "append",
+      text: "left: footer",
+      fileKey: "k",
+    });
+    expect(result.isError).toBeUndefined();
+    expect(sent).toEqual([
+      {
+        type: "file_notes",
+        nodeIds: undefined,
+        params: { action: "append", text: "left: footer" },
+        fileKey: "k",
+      },
+    ]);
+  });
+
+  test("the description opens with what the notes are and says they are not comments", async () => {
+    const description = descriptions.get("file_notes") ?? "";
+    expect(description.split(". ")[0]).toContain("20000");
+    expect(description.split(". ")[0]).toContain("per plugin");
+    expect(description.split(". ")[0]).toContain("not Figma comments");
+  });
+
+  test("the first sentence says append and replace are refused in Dev Mode", () => {
+    const first = (descriptions.get("file_notes") ?? "").split(". ")[0];
+    expect(first).toContain("Dev Mode");
+    expect(first).toMatch(/append and replace/);
   });
 });
 

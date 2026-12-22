@@ -1,11 +1,14 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { createHash } from "node:crypto";
 import { mkdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { z } from "zod";
 import type { Node } from "./node.js";
+import { canonicalParamsHash, RELAY_PARAMS_HASH } from "./jobs.js";
 import {
   createFrameInput,
   createImageInput,
+  createImageShape,
   createSvgInput,
   processImageInput,
   createPageInput,
@@ -45,7 +48,13 @@ import {
   duplicateWithOffsetInput,
   toolInputSchemas,
 } from "./schema.js";
-import { fileOfError, LOOPBACK_HOST, pinMismatch, RUN_SCRIPT_FONTS } from "./types.js";
+import {
+  fileOfError,
+  LOOPBACK_HOST,
+  NO_STORED_JOB_CODE,
+  pinMismatch,
+  RUN_SCRIPT_FONTS,
+} from "./types.js";
 import type {
   BridgeResponse,
   ConnectedFile,
@@ -87,7 +96,13 @@ import { findExportedComponents, scoreCandidates } from "./code-connect/suggest.
 import { writeMapping } from "./code-connect/write.js";
 import { layoutDiagram } from "./mermaid/layout.js";
 import { parseMermaid } from "./mermaid/parse.js";
-import { fetchImageBytes, MAX_IMAGE_BYTES } from "./image-fetch.js";
+import { fetchImageBytes } from "./image-fetch.js";
+import {
+  ImageCache,
+  resolveImageSource,
+  type ImageResize,
+  type ResolvedImageSource,
+} from "./image-cache.js";
 import { isInsideWorkspace, resolveWorkspacePath } from "./workspace-path.js";
 import { loadSvgSource } from "./svg.js";
 import {
@@ -99,6 +114,20 @@ import {
   toTransformOp,
 } from "./image-source.js";
 import { imageRunner, type ImageRunner } from "./image-runner.js";
+import { oversizeRefusal, prepareImage } from "./image-prepare.js";
+import {
+  htmlDepthRefusal,
+  htmlLayerDepth,
+  imageDataUrlChars,
+  layersDataRefusal,
+  layersFileRefusal,
+  MAX_HTML_LAYER_DEPTH,
+  MAX_LAYERS_DATA_BYTES,
+  MAX_LAYERS_FILE_BYTES,
+  resolveHtmlImages,
+  type HtmlImageReport,
+} from "./html-images.js";
+import { buildRelayReport } from "./html-report.js";
 import {
   IMAGE_BYTES_BUDGET,
   fitImage,
@@ -107,11 +136,25 @@ import {
 } from "./screenshot-result.js";
 import { readImageSize } from "./image-size.js";
 import { isOverSourceLimit } from "./image-math.js";
-import { noMatchHint, pickFields } from "./fields.js";
+import {
+  isPagedReply,
+  noMatchHint,
+  pickFields,
+  pickPagedFields,
+  type PagedItem,
+} from "./fields.js";
 import { VERSION } from "./version.js";
-import { versionSummary } from "./versions.js";
+import {
+  hasImageTable,
+  supportsFeature,
+  unsupportedRefusal,
+  versionSummary,
+  type RelayTarget,
+} from "./versions.js";
+import { localErrorKind, recordingServer, recordOutcome, trackedNode } from "./call-record.js";
+import type { ErrorKind } from "./history.js";
 
-export const RUN_SCRIPT_DESCRIPTION = `Execute JavaScript in the connected file within this plugin's restricted Plugin API scope: dynamic-page document access (synchronous lookups throw), no network (fetch and figma.createImageAsync are blocked), team libraries only on an Organization or Enterprise plan, no rollback, and a cooperative cancel. It is the escape hatch for what no dedicated tool does. Prefer a dedicated tool when one exists.
+export const RUN_SCRIPT_DESCRIPTION = `Execute JavaScript in the connected file within this plugin's restricted Plugin API scope: dynamic-page document access (synchronous lookups throw), no network (fetch and figma.createImageAsync are blocked), team libraries only on an Organization or Enterprise plan, no rollback, and a cooperative cancel. Prefer a dedicated tool when one exists.
 
 RULES — violating these is the usual cause of confusing failures:
 - \`return\` is your only output channel; console.log is discarded. Return the ids of every node you create or mutate.
@@ -122,14 +165,16 @@ RULES — violating these is the usual cause of confusing failures:
 - SPEED: do not await inside a loop over many nodes. Batch the lookups first (\`await Promise.all(ids.map((id) => figma.getNodeByIdAsync(id)))\`), then edit synchronously.
 - IMAGES: use create_image.
 - Switch pages with \`await figma.setCurrentPageAsync(page)\` (the sync \`currentPage\` setter throws); it PERSISTS across calls and moves the viewport. Switch back, or read with \`await page.loadAsync()\`.
-- \`await\` every promise; an unawaited \`loadFontAsync\` or \`setCurrentPageAsync\` fails silently.
+- \`await\` every promise; unawaited ones fail silently.
 - NOT ATOMIC: a script that throws halfway leaves its earlier changes. Inspect and clean up before retrying; never blindly re-run.
-- Work incrementally: several small scripts you validate beat one large one.
+- Work incrementally: validate several small scripts.
 - Set a \`requestKey\` (per file: pass fileKey too), fresh per script, on scripts that create layers: a re-send never runs twice while the relay keeps the job. After a timeout, call get_job with both first. A forgotten key (30 minutes after its job, sooner in a busy file, or a leader change) runs again: make sure the first run ended, then inspect.
 
 RESULT: \`{ ok: true, value }\`, or \`{ ok: true, truncated: true, valuePreview }\` past 200000 characters. Nodes collapse to \`{ id, name, type }\`. It carries \`changes\`: created and removed ids, never \`changed\` (always empty); get_job explains the rest.
 
 JOBS: after about 170 s the relay answers \`running\` with a jobId and the script still runs in Figma. Call get_job; do not re-run. \`queued\` is the same: call get_job. relay.progress(done, total?, note?) (5 a second at most) keeps a long script alive; without progress it fails at 15 minutes. \`stalled\` means no progress for 2 minutes, not stuck. To be cancellable (cancel_job, relay.cancelled()) pause about 20 ms between batches (\`await new Promise(r => setTimeout(r, 20))\`), not per node, then call figma; throttled in a background tab. Without pauses the script runs to the end: wait with get_job. A Figma await or Promise.resolve() lets no cancel in; a 0 ms timer receives it but starves the sandbox. A script declaring its own \`figma\` cannot be cancelled; the guard is cooperative, not security.
+
+HELPERS: \`use: [names]\` runs saved helpers (script_helpers) first; their returned keys become variables.
 
 LIMITS: 100000 characters of source; results capped at depth 12 and 500 items per array. Runs in design files, FigJam and Slides, whose APIs differ (createPage only in design files, createSticky only in FigJam): check figma.editorType.`;
 
@@ -330,6 +375,62 @@ interface SaveScreenshotItemResult {
 
 const MAX_CONTEXT_CHARS = 200_000;
 
+/** A part of a paged get_design_context read, as composeDesignContext renders it. */
+export interface DesignContextPart {
+  nodes: PagedItem[];
+  /** The next part's cursor; absent on the last part. */
+  cursor?: string;
+  /** An edit ran in Figma as the part was read: no cursor, so the agent reads again later. */
+  editRunning?: boolean;
+}
+
+/** Closes a part read while an edit ran, in place of the "More:" line. */
+const EDIT_RUNNING_LINE =
+  "An edit was running in Figma while this part was read, so no cursor follows and these layers may not match the rest of the design. Wait for the edit to finish (get_job shows a running job), then call get_design_context again without a cursor to read from the start.";
+
+/**
+ * What the plugin's get_design_context reply describes. Unpaged, the first root's tree. Paged,
+ * the part's items under one unnamed node, so the token, asset and mapping walks see them all;
+ * a paged reply holding one whole root and no cursor is the unpaged reply in another shape.
+ */
+export function readDesignContext(data: unknown): {
+  tree?: SerializedNode;
+  part?: DesignContextPart;
+  root: { id: string; name: string; type: string };
+  selected: number;
+} {
+  if (isPagedReply(data)) {
+    const selected = (data as { rootCount?: number }).rootCount ?? 1;
+    const top = data.nodes.find((item) => item.parentId === null)?.node;
+    const root = {
+      id: top?.id ?? data.rootId,
+      name: top?.name ?? data.rootId,
+      type: top?.type ?? "",
+    };
+    const [only] = data.nodes;
+    if (data.nodes.length === 1 && only.parentId === null && !only.split && !data.cursor) {
+      return { tree: only.node as SerializedNode, root, selected };
+    }
+    if (data.nodes.length === 0) return { root, selected };
+    const tree = {
+      id: "",
+      name: "",
+      type: "PAGED_PART",
+      children: data.nodes.map((item) => item.node as SerializedNode),
+    } as SerializedNode;
+    const part: DesignContextPart = { nodes: data.nodes, cursor: data.cursor };
+    if (data.editRunning) part.editRunning = true;
+    return { tree, part, root, selected };
+  }
+  const context = (data as { context?: SerializedNode[] } | undefined)?.context;
+  const tree = context?.[0];
+  return {
+    tree,
+    root: { id: tree?.id ?? "", name: tree?.name ?? "", type: tree?.type ?? "" },
+    selected: context?.length ?? 0,
+  };
+}
+
 export interface DesignContextInput {
   tree: SerializedNode;
   format: CodeFormat;
@@ -341,6 +442,8 @@ export interface DesignContextInput {
   assetDir?: string;
   /** Design node id → the Code Connect mapping that implements it. */
   mappings?: Record<string, Mapping>;
+  /** A paged read's part: code is built per item, and a cursor closes the text with "More:". */
+  part?: DesignContextPart;
 }
 
 /** Counts instances of library components that no mapping covers. */
@@ -369,6 +472,39 @@ const nodeNames = (tree: SerializedNode): Record<string, string> => {
   visit(tree);
   return names;
 };
+
+/**
+ * Fits a paged part's text under MAX_CONTEXT_CHARS by dropping whole code blocks from the end,
+ * never slicing one, and naming the dropped layers so the agent can read each by id.
+ * @param sections - The text's sections; the code section is rewritten in place.
+ * @param code - Where the code section is, its heading text and its blocks, one per item.
+ * @param items - The part's items, in the blocks' order.
+ * @returns The joined text: under the cap, unless the other sections alone are over it.
+ */
+function dropTrailingBlocks(
+  sections: string[],
+  code: { at: number; head: string; blocks: string[] },
+  items: readonly PagedItem[]
+): string {
+  const cutLine = (kept: number): string => {
+    const cut = items.slice(kept).map((item) => `${item.node.name} (${item.node.id})`);
+    return `Cut from this part: ${cut.join(", ")}; read them with get_design_context nodeId <id>`;
+  };
+  const render = (kept: number): string => {
+    sections[code.at] = [code.head, ...code.blocks.slice(0, kept), cutLine(kept)].join("\n\n");
+    return sections.join("\n\n");
+  };
+  // Lengths are summed rather than re-joined for each count: everything but the kept blocks and
+  // the cut line is fixed.
+  const fixed = render(0).length - cutLine(0).length;
+  let kept = code.blocks.length - 1;
+  let blocksChars = code.blocks.slice(0, kept).reduce((sum, block) => sum + block.length + 2, 0);
+  while (kept > 0 && fixed + blocksChars + cutLine(kept).length > MAX_CONTEXT_CHARS) {
+    kept--;
+    blocksChars -= code.blocks[kept].length + 2;
+  }
+  return render(kept);
+}
 
 const tokenRow = (token: TokenUse): string =>
   `- \`${token.name}\` (${token.kind}, ${token.property}) — used by ${token.usedBy.length} node(s)`;
@@ -428,9 +564,24 @@ export function composeDesignContext(input: DesignContextInput): ContentBlock[] 
 
   // Exported nodes render as file references, so the code never redraws an icon.
   const assetsById = Object.fromEntries(input.assets.map((asset) => [asset.nodeId, asset.file]));
-  sections.push(
-    `## Reference code (${input.format})\n\nAdapt this to the target project's stack — it is a reference, not final code.\n\n\`\`\`\n${generateCode(input.tree, input.format, { assets: assetsById, mappings: input.mappings })}\n\`\`\``
-  );
+  const codeOptions = { assets: assetsById, mappings: input.mappings };
+  const intro = `## Reference code (${input.format})\n\nAdapt this to the target project's stack — it is a reference, not final code.`;
+  // A part's code is one block per item, kept apart so the guard below can drop whole blocks.
+  let partCode: { at: number; head: string; blocks: string[] } | undefined;
+  if (input.part) {
+    const blocks = input.part.nodes.map((item) => {
+      const where = item.parentId === null ? "the root" : `child ${item.index} of ${item.parentId}`;
+      const split = item.split ? "; split: its children follow as blocks of their own" : "";
+      return `### ${item.node.name} (${item.node.id}) — ${where}${split}\n\n\`\`\`\n${generateCode(item.node as SerializedNode, input.format, codeOptions)}\n\`\`\``;
+    });
+    const head = `${intro}\n\nThis is one part of a design too large for one reply, cut on whole layers. Each block is a whole layer subtree, except a split one, whose children follow as blocks of their own.`;
+    partCode = { at: sections.length, head, blocks };
+    sections.push([head, ...blocks].join("\n\n"));
+  } else {
+    sections.push(
+      `${intro}\n\n\`\`\`\n${generateCode(input.tree, input.format, codeOptions)}\n\`\`\``
+    );
+  }
 
   if (tokens.length > 0) {
     sections.push(
@@ -457,8 +608,18 @@ export function composeDesignContext(input: DesignContextInput): ContentBlock[] 
   }
 
   let text = sections.join("\n\n");
+  // A part is never cut mid-block (R8): drop whole trailing code blocks and name them instead.
+  if (text.length > MAX_CONTEXT_CHARS && partCode && input.part) {
+    text = dropTrailingBlocks(sections, partCode, input.part.nodes);
+  }
   if (text.length > MAX_CONTEXT_CHARS) {
     text = `${text.slice(0, MAX_CONTEXT_CHARS)}\n\n[truncated at ${MAX_CONTEXT_CHARS} characters — request a smaller node or a lower depth]`;
+  }
+  // After the guard, so a cut part still says how to go on.
+  if (input.part?.cursor) {
+    text += `\n\nMore: call get_design_context again with cursor ${input.part.cursor}`;
+  } else if (input.part?.editRunning) {
+    text += `\n\n${EDIT_RUNNING_LINE}`;
   }
 
   const blocks: ContentBlock[] = [textBlock(text)];
@@ -474,15 +635,25 @@ export function composeDesignContext(input: DesignContextInput): ContentBlock[] 
  * @param server - The MCP server instance.
  * @param node - The node coordinator for leader/follower routing.
  * @param port - The port used for follower-to-leader HTTP calls.
- * @param deps - Test seam: replaces the image helper runner process_image uses.
+ * @param deps - Test seams: the image helper runner (process_image, create_image and
+ *   import_html_layers) and the web image fetch import_html_layers uses.
  */
 export function registerTools(
   server: McpServer,
   node: Node,
   port: number,
-  deps: { imageRunner?: Pick<ImageRunner, "run" | "reserve"> } = {}
+  deps: {
+    imageRunner?: Pick<ImageRunner, "run" | "reserve">;
+    fetchImage?: (url: string) => Promise<Uint8Array>;
+    /** Test seam: the connected files and the leader's version, in place of the real lookup. */
+    listFiles?: () => Promise<{ files: ConnectedFile[]; serverVersion?: string }>;
+  } = {}
 ): void {
+  // Every tool call records one outcome in the leader's history (call-record.ts).
+  server = recordingServer(server, node);
+  node = trackedNode(node);
   const runner = deps.imageRunner ?? imageRunner;
+  const fetchImage = deps.fetchImage ?? fetchImageBytes;
   /** One re-encode in the image helper, in the same format, longer side at most `maxSidePx`. */
   const shrinkImage = (bytes: Uint8Array, format: "PNG" | "JPG", maxSidePx: number) =>
     runner.run<{ bytes: Uint8Array; width: number; height: number }>(new Uint8Array(bytes), {
@@ -496,9 +667,59 @@ export function registerTools(
   const connectedFiles = async (
     withSessions = false
   ): Promise<{ files: ListedFile[]; serverVersion?: string }> => {
+    if (deps.listFiles) return deps.listFiles();
     const local = node.listConnectedFiles(withSessions);
     if (local) return { files: local, serverVersion: VERSION };
     return new Follower(`http://${LOOPBACK_HOST}:${port}`).listFiles({ sessions: withSessions });
+  };
+  // The file a guarded call (targetNodeId, use, an image-table import, a hash placement) will
+  // reach, and the leader's version: what decides which newer parameters it keeps. Stricter
+  // than the bridge's forgiving lookup: a supplied fileKey must be a connected file's exact key
+  // (a name or a typo is never rewritten to another file), and an omitted one binds only when
+  // exactly one file is connected.
+  const resolveTarget = async (fileKey: string | undefined): Promise<RelayTarget> => {
+    try {
+      const { files, serverVersion } = await connectedFiles();
+      const file =
+        fileKey !== undefined
+          ? files.find((f) => f.fileKey === fileKey.trim())
+          : files.length === 1
+            ? files[0]
+            : undefined;
+      return {
+        ...(file ? { file } : {}),
+        files,
+        ...(fileKey !== undefined ? { requested: fileKey } : {}),
+        leaderVersion: serverVersion,
+      };
+    } catch (err) {
+      return { error: err instanceof Error ? err.message : String(err) };
+    }
+  };
+  // A checked call goes to the checked file's own key: the supplied key itself, or the one
+  // file's key when none was given. The leader's bridge checks the socket again just before
+  // sending (socketRefusal), and a follower's call goes on the 0.15 route (GUARDED_RPC_PATH).
+  const boundKey = (target: RelayTarget, fileKey: string | undefined) =>
+    target.file?.fileKey ?? fileKey;
+  const refusal = (text: string): ToolResult => ({
+    content: [{ type: "text", text }],
+    isError: true,
+  });
+  /**
+   * A keyed retry's stored answer, looked up before a guarded call is refused for its target: the
+   * file may have closed since the first run finished, and the relay still has that result.
+   * Nothing is ever sent to Figma (an older leader has no such route and refuses it).
+   */
+  const storedAnswer = async (
+    requestType: string,
+    params: Record<string, unknown>,
+    fileKey: string | undefined
+  ): Promise<BridgeResponse | undefined> => {
+    if (params.requestKey === undefined || fileKey === undefined) return undefined;
+    const stored = await node
+      .sendWithParams(requestType, undefined, params, fileKey, { exact: true, storedOnly: true })
+      .catch(() => undefined);
+    return stored?.code === NO_STORED_JOB_CODE ? undefined : stored;
   };
 
   server.tool(
@@ -557,10 +778,24 @@ export function registerTools(
 
   server.tool(
     "get_document",
-    "Get the current Figma page document tree. When multiple files are connected, specify fileKey.",
+    "Get the current Figma page's layer tree, in parts once it passes 150,000 characters: such a reply has paged: true, a list of nodes that end on whole layers, and a cursor for the next part. Pass the cursor back unchanged to continue; the last part has none, and a cursor is refused once the document changes (read again from the start). To rebuild the tree, put each item's node at children[index] of the node whose id is parentId; a split node's children come as later items. A page that fits returns the tree as before. With fields and no cursor the page is read whole, never in parts, and filtered; a cursor with fields continues in parts, filtered. When multiple files are connected, specify fileKey.",
     toolInputSchemas.get_document.shape,
-    async ({ fileKey, fields }): Promise<ToolResult> => {
-      return renderResponse(() => node.send("get_document", undefined, fileKey), fields);
+    async ({ fileKey, fields, cursor }): Promise<ToolResult> => {
+      // Parts only without fields (R11): a filtered read is one whole read, as before paged reads,
+      // so it cannot go stale part-way. The plugin pages only when `pageable` is set, which an
+      // older leader drops, so an older relay still gets one whole read.
+      const params: Record<string, unknown> = fields ? {} : { pageable: true };
+      if (cursor !== undefined) params.cursor = cursor;
+      return renderResponse(
+        () =>
+          node.sendWithParams(
+            "get_document",
+            undefined,
+            Object.keys(params).length > 0 ? params : undefined,
+            fileKey
+          ),
+        fields
+      );
     }
   );
 
@@ -643,13 +878,15 @@ export function registerTools(
 
   server.tool(
     "get_design_context",
-    "Get everything needed to implement a Figma node as code: reference code in the requested format, the design tokens it uses, exported icon and image files, and a screenshot. Prefer this over get_document plus get_screenshot — one call returns the whole picture. Describes the given nodeId, else the current selection, else the current page. When multiple files are connected, specify fileKey.",
+    "Get everything needed to implement a Figma node as code (reference code in the requested format, the design tokens it uses, exported icon and image files, and a screenshot), in parts once its layer data passes 150,000 characters. Prefer this over get_document plus get_screenshot — one call returns the whole picture. Describes the given nodeId, else the current selection, else the current page. A part's text ends with the line More: call get_design_context again with cursor <c>. Pass that cursor to read the next part, which carries code for its own whole layers and no screenshot. A cursor is refused once the document changes; read again from the start. When multiple files are connected, specify fileKey.",
     toolInputSchemas.get_design_context.shape,
-    async ({ nodeId, depth, format, assetDir, fileKey }): Promise<ToolResult> => {
+    async ({ nodeId, depth, format, assetDir, cursor, fileKey }): Promise<ToolResult> => {
       try {
         const lookup = noticeCollector();
-        const params: Record<string, unknown> = {};
+        // `pageable` lets the plugin answer in parts (R11); the agent never sets it.
+        const params: Record<string, unknown> = { pageable: true };
         if (depth !== undefined && depth > 0) params.depth = depth;
+        if (cursor !== undefined) params.cursor = cursor;
 
         // The node id rides on the transport-level nodeIds, not inside params:
         // validateRpc strips `nodeId` from params on the follower → leader hop.
@@ -665,8 +902,8 @@ export function registerTools(
           return { content: [textBlock(response.error)], isError: true };
         }
 
-        const context = response.data as { context?: SerializedNode[] };
-        const tree = context.context?.[0];
+        const read = readDesignContext(response.data);
+        const { tree, part } = read;
         if (!tree) {
           return {
             content: appendNotice(
@@ -694,10 +931,9 @@ export function registerTools(
         };
 
         const notes: string[] = [];
-        const selected = context.context?.length ?? 0;
-        if (selected > 1) {
+        if (read.selected > 1) {
           notes.push(
-            `${selected} nodes are selected; only ${tree.name} (${tree.id}) is described. Pass nodeId for the others.`
+            `${read.selected} nodes are selected; only ${read.root.name} (${read.root.id}) is described. Pass nodeId for the others.`
           );
         }
         // An older relay answers without naming the file (before 0.12.0) or its plugin session
@@ -711,38 +947,46 @@ export function registerTools(
           );
         }
 
+        // A split node's children arrive as items of their own, so only whole items are searched.
+        const exportable = part
+          ? part.nodes
+              .filter((item) => !item.split)
+              .flatMap((item) => findExportableNodes(item.node as SerializedNode))
+          : findExportableNodes(tree);
         // Like the screenshot below: a failed export costs the assets, never the tree.
         let assets: AssetRecord[] = [];
         if (assetDir && answered) {
           try {
-            assets = await exportAssets(sameFile, findExportableNodes(tree), assetDir);
+            assets = await exportAssets(sameFile, exportable, assetDir);
           } catch (err) {
             notes.push(`Assets unavailable: ${err instanceof Error ? err.message : String(err)}.`);
           }
         }
 
         // get_screenshot refuses page nodes, so only ask for one when the root is a scene node.
+        // A paged read shows its root once, with the first part.
+        const shotRoot = cursor === undefined ? read.root : undefined;
         // A screenshot that fails once the tree has arrived (the file closed, or a plugin error
         // thrown across the follower hop) costs only the screenshot, never the tree.
         let shot: BridgeResponse | undefined;
         // The screenshot sits in relay memory while the image helper fits it, so it takes a
         // place first; with none free it is left out and the tree still comes back.
         let shotSlot: { release(): void } | undefined;
-        if (tree.type !== "PAGE" && answered) {
+        if (shotRoot && shotRoot.type !== "PAGE" && answered) {
           try {
             shotSlot = runner.reserve();
           } catch {
             notes.push(
-              `Screenshot left out: the relay is busy with other images. Call get_screenshot for ${tree.id} in a moment.`
+              `Screenshot left out: the relay is busy with other images. Call get_screenshot for ${read.root.id} in a moment.`
             );
           }
         }
         let first: { base64: string } | undefined;
         try {
-          if (shotSlot) {
+          if (shotRoot && shotSlot) {
             try {
               shot = lookup.note(
-                await sameFile.sendWithParams("get_screenshot", [tree.id], {
+                await sameFile.sendWithParams("get_screenshot", [shotRoot.id], {
                   format: "PNG",
                   scale: 2,
                   clip: true,
@@ -775,8 +1019,8 @@ export function registerTools(
               // fitImage never decodes a source over the decode limit, so say that apart.
               notes.push(
                 size && isOverSourceLimit(size.width, size.height)
-                  ? `Screenshot left out: too large to shrink (${size.width}×${size.height} px, over the relay's 40 million pixel limit for decoding). Call save_screenshots for ${tree.id} at a smaller scale, or screenshot a child frame.`
-                  : `Screenshot left out: it is over the per-image limit (1.5 MB and 2,000 px on a side) and could not be shrunk. Call get_screenshot or save_screenshots for ${tree.id} to see it.`
+                  ? `Screenshot left out: too large to shrink (${size.width}×${size.height} px, over the relay's 40 million pixel limit for decoding). Call save_screenshots for ${read.root.id} at a smaller scale, or screenshot a child frame.`
+                  : `Screenshot left out: it is over the per-image limit (1.5 MB and 2,000 px on a side) and could not be shrunk. Call get_screenshot or save_screenshots for ${read.root.id} to see it.`
               );
             } else {
               first = fitted.shrunk
@@ -837,6 +1081,7 @@ export function registerTools(
               notes,
               assetDir,
               mappings,
+              part,
             }),
             lookup.notice
           ),
@@ -1075,15 +1320,46 @@ export function registerTools(
     }
   );
 
+  // Image hashes this MCP server process has uploaded, per file. Each process keeps its own (a
+  // follower's is not shared with the leader); a follower's can go stale when the leader's socket
+  // closes, and the plugin's `image-missing` answer covers that.
+  const imageCache = new ImageCache();
+  // Uploads in flight, per file and source: a simultaneous call for the same image waits for
+  // the first one's hash instead of uploading the bytes again.
+  const imageUploads = new Map<string, Promise<void>>();
+  node.onFileClosed?.((closedKey) => imageCache.forgetFile(closedKey));
+
   server.tool(
     "create_image",
-    "Create an image-backed rectangle from a local file path, remote URL, or data URI. You can set its parent, position, size, corner radius, and fit mode. When multiple files are connected, specify fileKey.",
-    createImageInput.shape,
-    async ({ source, fileKey, ...params }): Promise<ToolResult> => {
+    "Create an image-backed rectangle from a local file path, remote URL, or data URI, or fill an existing node with the image via targetNodeId — design files only (refused in FigJam, Slides and Dev Mode). The same file, URL or data is uploaded once per file per relay session; repeats (simultaneous ones included) reuse the upload and return reused: true. Each MCP server process keeps its own list of uploads, so another agent's relay uploads the image once more. A file rewritten with the same timestamp and size, or a changed image at the same URL, reuses the earlier upload; restart the relay or rename the file to force a fresh one. Images over 4096 px are shrunk to fit unless downscale: false. You can set its parent, position, size, corner radius, and fit mode. With targetNodeId the image is appended to that node's fills (replaceFills: true replaces them) and parentId, x, y, width, height, name and cornerRadius are refused. When multiple files are connected, specify fileKey.",
+    createImageShape.shape,
+    async (args): Promise<ToolResult> => {
+      const parsed = parseToolInput(createImageInput, args);
+      if (!parsed.success) return parsed.error;
+      const { source, fileKey, downscale, ...params } = parsed.data;
       try {
-        const imageBase64 = await loadImageSourceAsBase64(source, process.cwd());
-        return await renderResponse(() =>
-          node.sendWithParams("create_image", undefined, { ...params, imageBase64 }, fileKey)
+        const image = await resolveImageSource(source, process.cwd(), imageCache);
+        const target = await resolveTarget(fileKey);
+        // An older plugin or leader would drop targetNodeId and make a rectangle instead.
+        if (params.targetNodeId !== undefined) {
+          const refused = unsupportedRefusal(target, "targetNodeId");
+          if (refused) return refusal(refused);
+        }
+        // Hashes only where both ends know them; anywhere else every call sends bytes.
+        const scope = supportsFeature(target, "imageHash") ? target.file?.fileKey : undefined;
+        return await renderResponse(async () =>
+          refuseStrayRectangle(
+            params as Record<string, unknown>,
+            await sendImage(
+              node,
+              { cache: imageCache, uploads: imageUploads },
+              image,
+              scope,
+              boundKey(target, fileKey),
+              params as Record<string, unknown>,
+              { downscale: downscale !== false, runner }
+            )
+          )
         );
       } catch (err) {
         return {
@@ -1212,15 +1488,15 @@ export function registerTools(
 
   server.tool(
     "import_html_layers",
-    "Import a DOM serialization as editable Figma layers inside a new wrapper frame, in the design editor only (refused in FigJam, Slides and Dev Mode), reading it from a JSON file inside the MCP server's working directory — not from a URL or raw HTML. The JSON is what html-figma's browser htmlToFigma() produces; frames, text, rectangles, and SVG vectors arrive in one call. Optionally append the wrapper into an existing frame/section via parentId. Runs as a job: if it answers `running` or `queued`, call get_job; its result carries `changes`. When multiple files are connected, specify fileKey.",
+    "Import an HTML page's layers (a JSON file in the MCP server's working directory, saved from the relay's serializer, not a URL or raw HTML) as editable Figma layers in a new wrapper frame, in the design editor only (refused in FigJam, Slides and Dev Mode) and narrower than a browser: gradients, transforms, clip-path, masks, filters, backdrop-filter, blend modes, text-shadow and pseudo-element text are not drawn, and come back in `skipped` as { feature, count }. Frames, text, rectangles and SVG vectors arrive in one call. Images the relay could not load (or that Figma refuses: SVG and AVIF files) count as `image-not-loaded`, with reasons in `notes`. Export with the relay's serializer: load http://127.0.0.1:<port>/html-to-figma.js into the page with a <script src> tag or Playwright `addScriptTag`, not fetch (refused from other sites); the port is 1994 for the stable relay, or the dev slot's port (list_files shows dev:<slot>:<port>). Then save `await htmlFigma.htmlToFigmaAsync('body')` as JSON. The relay loads the images (paths, data URLs, web addresses; 4 at a time, 60 s in all). The file can be up to 80 MB, of which at most 16 MB is not embedded images. Optionally append the wrapper into an existing frame/section via parentId. Trees nested more than 500 levels are refused. Runs as a job: if it answers `running` or `queued`, call get_job; its result carries `changes`. When multiple files are connected, specify fileKey.",
     importHtmlLayersInput.shape,
     async ({ source, fileKey, ...params }): Promise<ToolResult> => {
       try {
         // A keyed retry whose source file is gone (often a temporary file) is answered from its
         // stored job when it has one: the source is read only for a call that will run.
-        let layers: unknown;
+        let loaded: Awaited<ReturnType<typeof loadHtmlImport>>;
         try {
-          layers = await loadLayersJson(source, process.cwd());
+          loaded = await loadHtmlImport(source, process.cwd(), { runner, fetchImage });
         } catch (err) {
           if (params.requestKey === undefined || fileKey === undefined) throw err;
           // The relay's record of an import under exactly this key only: never another file's,
@@ -1247,8 +1523,41 @@ export function registerTools(
             notice: `The source file could not be read (${err instanceof Error ? err.message : String(err)}), so this is the stored record of job ${String(job.jobId)}, which has this requestKey; nothing was sent to Figma. Its parameters could not be compared with this call's.${stored.notice ? `\n\n${stored.notice}` : ""}`,
           }));
         }
-        return await renderResponse(() =>
-          node.sendWithParams("import_html_layers", undefined, { ...params, layers }, fileKey)
+        const { layers, images, sourceSha256 } = loaded;
+        // A retry with the same requestKey is the same call when the agent's params and the
+        // file are: the loaded tree depends on the network, and is too big to hash quickly.
+        const callHash =
+          typeof params.requestKey === "string"
+            ? { [RELAY_PARAMS_HASH]: canonicalParamsHash({ ...params, source, sourceSha256 }) }
+            : {};
+        const relaySerializer = typeof layers.relaySerializer === "number";
+        // The plugin merges the relay's half into its result, so the direct answer and a
+        // tracked job's later answer (get_job) carry the same report.
+        const relayReport = buildRelayReport(images, { relaySerializer, port });
+        // Loaded images travel once each, in a table an older plugin doesn't read (it would
+        // drop every image): check the target, and send to the file that was checked.
+        let target: RelayTarget | undefined;
+        const request = {
+          ...params,
+          layers,
+          ...(relayReport ? { relayReport } : {}),
+          ...callHash,
+        };
+        if (hasImageTable(layers)) {
+          target = await resolveTarget(fileKey);
+          const refused = unsupportedRefusal(target, "htmlImageTable");
+          if (refused) {
+            const stored = await storedAnswer("import_html_layers", request, fileKey);
+            return stored ? renderResponse(async () => stored) : refusal(refused);
+          }
+        }
+        return await renderResponse(async () =>
+          node.sendWithParams(
+            "import_html_layers",
+            undefined,
+            request,
+            target ? boundKey(target, fileKey) : fileKey
+          )
         );
       } catch (err) {
         return {
@@ -1519,6 +1828,9 @@ export function registerTools(
           fileKey !== undefined
         );
         const result = await executeSaveScreenshots(sender, items, format, scale, clip);
+        // Every item refused before its export: the call failed with no send to stand for it.
+        const refused = result.succeeded === 0 ? result.results[0]?.error : undefined;
+        if (refused) recordOutcome(refused, { errorKind: localErrorKind(refused) });
         return {
           content: appendNotice([textBlock(JSON.stringify(result))], sender.notice),
         };
@@ -1540,12 +1852,46 @@ export function registerTools(
     "run_script",
     RUN_SCRIPT_DESCRIPTION,
     toolInputSchemas.run_script.shape,
-    async ({ code, fonts, fontsOptional, requestKey, fileKey }): Promise<ToolResult> => {
+    async ({ code, fonts, fontsOptional, use, requestKey, fileKey }): Promise<ToolResult> => {
+      // An older leader strips `use` and an older plugin ignores it: the script would edit, then
+      // fail on a missing helper. Check before sending.
+      let target: RelayTarget | undefined;
       // Fonts to preload travel under their own request type: a plugin or leader that predates
       // them refuses it ("Unknown request type") rather than run the script without them.
       const type = fonts && fonts.length > 0 ? RUN_SCRIPT_FONTS : "run_script";
+      const params = { code, fonts, fontsOptional, use, requestKey };
+      if (use !== undefined && use.length > 0) {
+        target = await resolveTarget(fileKey);
+        const refused = unsupportedRefusal(target, "scriptUse");
+        if (refused) {
+          const stored = await storedAnswer(type, params, fileKey);
+          return stored ? renderResponse(async () => stored) : refusal(refused);
+        }
+      }
+      return renderResponse(async () =>
+        node.sendWithParams(type, undefined, params, target ? boundKey(target, fileKey) : fileKey)
+      );
+    }
+  );
+
+  server.tool(
+    "script_helpers",
+    "Save, list or delete reusable JavaScript helpers stored in this Figma file, for run_script's `use`, a relay feature Figma's own server lacks: save and delete edit the file (refused in Dev Mode), list reads and works everywhere. A helper is an async function body with `figma` and `relay` in scope that returns an object, e.g. `return { slugify: (s) => s.toLowerCase() }`. A script that lists it in `use` receives each returned key as a variable. Names are lower-case letters, digits and hyphens (40 characters at most); code is at most 50000 characters; run_script's `use` takes at most 5 helpers whose exports must not clash. list returns each helper's name, size and first line. When multiple files are connected, specify fileKey.",
+    toolInputSchemas.script_helpers.shape,
+    async ({ action, name, code, fileKey }): Promise<ToolResult> => {
       return renderResponse(() =>
-        node.sendWithParams(type, undefined, { code, fonts, fontsOptional, requestKey }, fileKey)
+        node.sendWithParams("script_helpers", undefined, { action, name, code }, fileKey)
+      );
+    }
+  );
+
+  server.tool(
+    "file_notes",
+    "Read, append to or replace short text notes kept inside this Figma file for agents to hand work to each other, at most 20000 characters in total and per plugin (the stable plugin and a Dev plugin keep separate notes); they are not Figma comments and people do not see them in the file, and append and replace edit the file, so they are refused in Dev Mode (read works everywhere). A relay feature Figma's own server lacks. Read them when list_files shows hasNotes: true for the file; append what you built and what is left at the end. read returns { entries: [{ at, agent, text }], totalChars, limit }. append needs text (1 to 4000 characters) and stamps the time and your client name; past the cap it is refused with the current size, and replace rewrites the notes shorter. replace stores exactly one entry with your text; an empty text clears all notes. list_files shows hasNotes for each file. When multiple files are connected, specify fileKey.",
+    toolInputSchemas.file_notes.shape,
+    async ({ action, text, fileKey }): Promise<ToolResult> => {
+      return renderResponse(() =>
+        node.sendWithParams("file_notes", undefined, { action, text }, fileKey)
       );
     }
   );
@@ -1578,6 +1924,17 @@ export function registerTools(
   );
 
   server.tool(
+    "find_free_space",
+    'Find an empty spot for a new box of a given size, looking only at top-level layers on a page (or a section\'s direct children), not at what is inside them; it moves and creates nothing. It returns { x, y, width, height, pageId, occupiedCount } where x and y are canvas coordinates, kept `gap` pixels (default 200) clear of every layer, as near as possible to nearNodeId, otherwise to the top-left of the content, preferring right of, then below (prefer: "below" flips it). With sectionId it searches that section, stays inside it when the box fits and adds sectionId, relativeX and relativeY: pass relativeX/relativeY to create_frame with parentId set to the section, and x/y when it has no parent. In a section the gap gives way first: a box that fits only touching its neighbours is placed there, and if nothing fits at all it returns the nearest spot on the page near the section, clear of the top-level layers on that page (the section included), with fitsInBounds: false. Hidden layers count as occupied. On a crowded page it tries the 1,000 nearest spots, then one past the right or bottom edge of the content. Call it before placing a new frame, then pass its x and y. When multiple files are connected, specify fileKey.',
+    toolInputSchemas.find_free_space.shape,
+    async ({ fileKey, ...params }): Promise<ToolResult> => {
+      return renderResponse(() =>
+        node.sendWithParams("find_free_space", undefined, params, fileKey)
+      );
+    }
+  );
+
+  server.tool(
     "get_context_for_code_connect",
     "Describe a Figma component's properties and variant axes so a Code Connect mapping can be authored accurately: the property definitions, the options on each variant axis, the component key, and any description the designer wrote. Pass a COMPONENT or COMPONENT_SET; a variant is described through its set, which is what a mapping should target. When multiple files are connected, specify fileKey.",
     toolInputSchemas.get_context_for_code_connect.shape,
@@ -1590,7 +1947,7 @@ export function registerTools(
 
   server.tool(
     "whoami",
-    "Report the Figma user signed in to the connected plugin as { id, name, photoUrl }. Returns user: null with an explanation when Figma exposes no current user. When multiple files are connected, specify fileKey.",
+    "Report the Figma user signed in to the connected plugin as { id, name, photoUrl }. Returns user: null with an explanation when Figma exposes no current user. Also reports plan limits the relay has learned from Figma's refusals in this file, as limits: { variableModesPerCollection, learnedFrom, learnedAt } (learnedAt, an ISO time, is absent on a limit learned before it was recorded). When multiple files are connected, specify fileKey.",
     toolInputSchemas.whoami.shape,
     async ({ fileKey }): Promise<ToolResult> => {
       return renderResponse(() => node.sendWithParams("whoami", undefined, undefined, fileKey));
@@ -2106,9 +2463,12 @@ async function renderResponse(
     if (!fields) {
       return { content: appendNotice([textBlock(JSON.stringify(resp.data))], resp.notice) };
     }
-    const picked = pickFields(resp.data, fields);
+    // A paged reply is filtered node by node, so its cursor and joining keys survive.
+    const paged = isPagedReply(resp.data) ? resp.data : undefined;
+    const picked = paged ? pickPagedFields(paged, fields) : pickFields(resp.data, fields);
     const blocks = [textBlock(JSON.stringify(picked.value))];
-    if (!picked.matched) blocks.push(textBlock(noMatchHint(resp.data)));
+    if (!picked.matched)
+      blocks.push(textBlock(noMatchHint(paged ? paged.nodes[0]?.node : resp.data)));
     return { content: appendNotice(blocks, resp.notice) };
   } catch (err) {
     return {
@@ -2181,24 +2541,18 @@ async function assertOutputPathFree(outputPath: string, label: string): Promise<
 }
 
 /**
- * Loads an image source as a base64 string from a URL, data URI, or local file.
- * @param source - Image source: URL, data URI, or local file path.
- * @param workspaceRoot - Root directory for resolving relative local paths.
- * @returns Base64-encoded image bytes.
- */
-const MAX_LAYERS_JSON_BYTES = 16 * 1024 * 1024;
-
-/**
  * Reads and parses an html-figma layer-tree JSON file from inside the
  * workspace root. Mirrors the local-path rules of loadImageSourceAsBase64.
+ * The file may be up to 80 MB, of which at most 16 MB may be anything but image data URLs:
+ * the serializer embeds same-origin images, and those count against the image budget instead.
  * @param source - JSON file path (absolute or relative to the workspace root).
  * @param workspaceRoot - The MCP server working directory.
- * @returns The parsed layer tree (root LayerNode).
+ * @returns The parsed layer tree (root LayerNode) and the SHA-256 (hex) of the file's bytes.
  */
 async function loadLayersJson(
   source: string,
   workspaceRoot: string
-): Promise<Record<string, unknown>> {
+): Promise<{ root: Record<string, unknown>; sha256: string }> {
   const resolvedRoot = await realpath(path.resolve(workspaceRoot));
   const lexicalPath = path.resolve(resolvedRoot, source);
   // Resolve symlinks before the containment check — a workspace-local symlink
@@ -2220,9 +2574,7 @@ async function loadLayersJson(
   if (!info.isFile()) {
     throw new Error(`Layers source is not a regular file: ${source}`);
   }
-  if (info.size > MAX_LAYERS_JSON_BYTES) {
-    throw new Error(`Layers JSON exceeds ${MAX_LAYERS_JSON_BYTES} bytes`);
-  }
+  if (info.size > MAX_LAYERS_FILE_BYTES) throw new Error(layersFileRefusal(info.size));
   const bytes = await readFile(resolvedPath);
   let parsed: unknown;
   try {
@@ -2237,33 +2589,216 @@ async function loadLayersJson(
       "Layers JSON must be an html-figma LayerNode tree (object with a `type` field)"
     );
   }
-  return root as Record<string, unknown>;
+  const dataBytes = bytes.length - imageDataUrlChars(root);
+  if (dataBytes > MAX_LAYERS_DATA_BYTES) {
+    throw new Error(layersDataRefusal(bytes.length, dataBytes));
+  }
+  const sha256 = createHash("sha256").update(bytes).digest("hex");
+  return { root: root as Record<string, unknown>, sha256 };
 }
 
-async function loadImageSourceAsBase64(source: string, workspaceRoot: string): Promise<string> {
-  if (/^https?:\/\//i.test(source)) {
-    const bytes = await fetchImageBytes(source);
-    return bytes.toString("base64");
+/**
+ * Loads an import_html_layers source and its images: the layer tree as the plugin should get it
+ * (every image fill carrying bytes, or removed), what the relay left out, and the SHA-256 of the
+ * file as it was read (the call's identity for requestKey dedupe, whatever the images did).
+ */
+export async function loadHtmlImport(
+  source: string,
+  workspaceRoot: string,
+  deps: {
+    runner: Pick<ImageRunner, "run">;
+    fetchImage?: (url: string) => Promise<Uint8Array>;
   }
+): Promise<{ layers: Record<string, unknown>; images: HtmlImageReport; sourceSha256: string }> {
+  const { root: layers, sha256: sourceSha256 } = await loadLayersJson(source, workspaceRoot);
+  const depth = htmlLayerDepth(layers);
+  if (depth > MAX_HTML_LAYER_DEPTH) throw new Error(htmlDepthRefusal(depth));
+  const images = await resolveHtmlImages(layers, { workspaceRoot, ...deps });
+  return { layers, images, sourceSha256 };
+}
 
-  const dataUrlMatch = source.match(/^data:.*?;base64,(.+)$/);
-  if (dataUrlMatch) {
-    return dataUrlMatch[1];
-  }
+/** The plugin's structured `code` for a hash Figma no longer knows (nothing was edited). */
+const IMAGE_MISSING = "image-missing" as const;
 
-  const resolvedPath = await resolveWorkspacePath(workspaceRoot, source, "image source");
-  const info = await stat(resolvedPath);
-  if (!info.isFile()) {
-    throw new Error(`Image source is not a regular file: ${source}`);
+/**
+ * A plugin from before `targetNodeId` ignores it and makes a new rectangle. Versions are checked
+ * before sending (`unsupportedRefusal`); this is the last guard, for a plugin that reported a
+ * wrong version. When a target was asked for, the answer must describe that node; otherwise say
+ * what was left behind.
+ */
+function refuseStrayRectangle(
+  params: Record<string, unknown>,
+  resp: BridgeResponse
+): BridgeResponse {
+  const target = params.targetNodeId;
+  if (typeof target !== "string" || resp.error) return resp;
+  const data = resp.data as { nodeId?: unknown; nodeType?: unknown } | undefined;
+  if (typeof data?.nodeType === "string" && data.nodeId === target) return resp;
+  const stray = typeof data?.nodeId === "string" ? data.nodeId : "unknown";
+  return {
+    ...resp,
+    error: `This file's relay plugin is too old to fill an existing layer, so it created a new rectangle (${stray}) instead of filling ${target}. Delete that rectangle, then relaunch or update the relay plugin in Figma and try again.`,
+  };
+}
+
+/**
+ * Most passes create_image makes before sending its own bytes: waits for another call's upload
+ * and hash placements together. Every pass awaits real work (an upload or a placement).
+ */
+const MAX_HASH_PASSES = 6;
+
+/** Added to a hash placement's error when the relay can't tell whether Figma placed it. */
+const UNKNOWN_IMAGE_OUTCOME =
+  "The image may or may not have been placed: the call reached the relay, but no answer came back from Figma, so the bytes were not sent again. Before retrying, check the target (get_node on targetNodeId, or get_screenshot of the parent or page) so a retry doesn't add a second image.";
+
+/**
+ * Send create_image, uploading the source at most once per file. A cached hash goes without
+ * bytes. The bytes follow only after a refusal made before anything was edited: the plugin's
+ * `image-missing` (it no longer has the image) or a leader's validation refusal. A plugin's other
+ * errors are its answer; a timeout or lost connection leaves the outcome unknown, and the answer
+ * says to look before retrying. A plain upload's result is unchanged; a reused one adds
+ * `reused`, and a shrunk one adds `originalSize` and `finalSize`. The shrink runs at most once
+ * per call, and a cached entry remembers the sizes, so a hit repeats the oversize rules without
+ * any helper work.
+ *
+ * `scope` is the connected file the call reaches, when its plugin and leader take hashes
+ * (`supportsFeature`); without one the call sends bytes and stores nothing. Calls for the same
+ * scope and source at the same time share one upload: the others wait for its hash.
+ *
+ * The hash try is sent unrecorded, and its outcome recorded once (`recordOutcome`), so a call
+ * counts once in the history however many sends it took; a bytes send is recorded by the relay.
+ */
+async function sendImage(
+  node: Node,
+  state: { cache: ImageCache; uploads: Map<string, Promise<void>> },
+  image: ResolvedImageSource,
+  scope: string | undefined,
+  fileKey: string | undefined,
+  params: Record<string, unknown>,
+  opts: { downscale: boolean; runner: Pick<ImageRunner, "run"> }
+): Promise<BridgeResponse> {
+  const { cache, uploads } = state;
+  // The shrunk bytes, made once: a resend reuses them.
+  let prepared: ReturnType<typeof prepareImage> | undefined;
+  const prepare = () => (prepared ??= prepareImage(image, opts));
+  const remember = async (
+    resp: BridgeResponse,
+    resize: ImageResize | undefined,
+    reused?: boolean
+  ): Promise<BridgeResponse> => {
+    const hash = (resp.data as { imageHash?: unknown } | undefined)?.imageHash;
+    if (typeof hash === "string" && hash.length > 0 && scope !== undefined) {
+      cache.set(scope, image.key, hash, resize);
+    }
+    if (!resp.data || typeof resp.data !== "object") return resp;
+    if (reused === undefined && !resize) return resp;
+    return {
+      ...resp,
+      data: {
+        ...(resp.data as object),
+        ...(reused === undefined ? {} : { reused }),
+        ...resize,
+      },
+    };
+  };
+  const upload = async (reused?: boolean) => {
+    const { base64, resize } = await prepare();
+    return remember(
+      await node.sendWithParams(
+        "create_image",
+        undefined,
+        { ...params, imageBase64: base64 },
+        fileKey
+      ),
+      resize,
+      reused
+    );
+  };
+
+  if (scope === undefined) return upload();
+  const inFlight = `${scope}\n${image.key}`;
+  // The one upload in flight for this image and file: other calls wait for its hash. If it
+  // fails, the first caller to wake uploads next and the rest wait for that one.
+  const leadUpload = async (reused?: boolean): Promise<BridgeResponse> => {
+    let done!: () => void;
+    uploads.set(inFlight, new Promise<void>((resolve) => (done = resolve)));
+    try {
+      return await upload(reused);
+    } finally {
+      uploads.delete(inFlight);
+      done();
+    }
+  };
+
+  // Each pass first waits for any upload of this image to this file in flight (a real wait, so
+  // the loop never spins), then places the cached hash. Figma's `image-missing` code (never the
+  // text, which a routing notice can contain) drops that cache entry, by its generation, not
+  // its hash: a refresh can bring the same hash back as a new entry. The next pass then waits
+  // for the shared refresh, or leads it.
+  let failed: number | undefined;
+  for (let pass = 0; pass < MAX_HASH_PASSES; pass++) {
+    const pending = uploads.get(inFlight);
+    if (pending) {
+      await pending;
+      continue;
+    }
+    const entry = cache.entry(scope, image.key);
+    // Nothing cached, or only the entry Figma lost: lead the upload. Checked and claimed with
+    // no await between, so exactly one waiting call leads and the rest wait for it.
+    if (entry === undefined || entry.generation === failed) {
+      return leadUpload(failed === undefined ? undefined : false);
+    }
+    // Only a shrunk upload has sizes stored. An image that fit as it was can't break the rules.
+    if (entry.resize && !opts.downscale) throw oversizeRefusal(entry.resize.originalSize, false);
+    const placed = await placeHash(entry.hash, entry.resize);
+    if (placed !== IMAGE_MISSING) return placed;
+    cache.forgetEntry(scope, image.key, entry.generation);
+    failed = entry.generation;
   }
-  if (info.size > MAX_IMAGE_BYTES) {
-    throw new Error(`Image exceeds ${MAX_IMAGE_BYTES} bytes`);
+  // The passes ran out (refreshes kept going missing): send the bytes ourselves.
+  return upload(false);
+
+  /**
+   * One hash placement, sent unrecorded: its outcome is recorded once here, or by the bytes send
+   * that follows a refusal made before any edit (`image-missing`, or a validation refusal).
+   */
+  async function placeHash(
+    hash: string,
+    stored: ImageResize | undefined
+  ): Promise<BridgeResponse | typeof IMAGE_MISSING> {
+    // A leader returns a plugin's answer and throws its own errors (tagged with their kind); a
+    // follower throws both, the leader's own tagged and the plugin's not.
+    let resp: BridgeResponse;
+    try {
+      resp = await node.sendWithParams(
+        "create_image",
+        undefined,
+        { ...params, imageHash: hash },
+        fileKey,
+        { record: false }
+      );
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      const { errorKind: kind, code } = (err ?? {}) as { errorKind?: unknown; code?: unknown };
+      if (code === IMAGE_MISSING) return IMAGE_MISSING;
+      // Refused before dispatch (a plugin too old for hashes): the bytes get one try.
+      if (kind === "validation") return upload(false);
+      if (kind === "timeout" || kind === "not-connected") {
+        recordOutcome(message, { errorKind: kind });
+        throw new Error(`${message}\n\n${UNKNOWN_IMAGE_OUTCOME}`);
+      }
+      // A follower's copy of the plugin's own answer, or a relay error of another kind.
+      recordOutcome(
+        message,
+        typeof kind === "string" ? { errorKind: kind as ErrorKind } : undefined
+      );
+      throw err;
+    }
+    if (resp.error !== undefined && resp.code === IMAGE_MISSING) return IMAGE_MISSING;
+    // The plugin's answer, success or not: the call's outcome.
+    recordOutcome(resp.error);
+    return resp.error ? resp : remember(resp, stored, true);
   }
-  const bytes = await readFile(resolvedPath);
-  if (bytes.length > MAX_IMAGE_BYTES) {
-    throw new Error(`Image exceeds ${MAX_IMAGE_BYTES} bytes`);
-  }
-  return bytes.toString("base64");
 }
 
 /**

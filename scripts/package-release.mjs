@@ -19,10 +19,13 @@ import {
 } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { hasNoticeBanner } from "./notice-banner.mjs";
 
 const FOLDER = "figma-design-relay";
 const STABLE_ID = "figma-design-relay";
 const STABLE_WS = "ws://localhost:1994/ws";
+/** Where the archive carries the vendored html-figma notice (server/html-to-figma/NOTICE.md). */
+const VENDORED_NOTICE = "server/html-to-figma-NOTICE.md";
 
 const installProduction = (serverDir) =>
   execFileSync("bun", ["install", "--production", "--frozen-lockfile"], {
@@ -88,6 +91,9 @@ export function stageRelease({ root, outDir, version, install = installProductio
   copy("server/dist");
   copy("server/package.json");
   copy("server/bun.lock");
+  // dist/html-to-figma.js is built from vendored MIT code: its notice ships beside it.
+  const notice = join(root, "server/html-to-figma/NOTICE.md");
+  if (existsSync(notice)) cpSync(notice, join(staged, VENDORED_NOTICE));
   // The leader serves its status page from dist/../dashboard. Tests stay behind.
   const dashboard = join(root, "server/dashboard");
   if (existsSync(dashboard)) {
@@ -157,6 +163,24 @@ export function checkStaged(dir) {
 
   // Server: runnable with `node`, dashboard beside dist/, runtime deps only.
   need("server/dist/index.js", "run `bun run build` in server/");
+  need(
+    "server/dist/html-to-figma.js",
+    "run `bun run build` in server/ (the leader serves it at /html-to-figma.js)"
+  );
+  need(
+    VENDORED_NOTICE,
+    "stage from the repository root (copied from server/html-to-figma/NOTICE.md)"
+  );
+  if (
+    has("server/dist/html-to-figma.js") &&
+    has(VENDORED_NOTICE) &&
+    !hasNoticeBanner(read("server/dist/html-to-figma.js"), read(VENDORED_NOTICE))
+  ) {
+    problems.push(
+      "server/dist/html-to-figma.js does not start with the vendored MIT notice banner — " +
+        "run `bun run build` in server/ (it adds the banner after bundling)"
+    );
+  }
   need("server/package.json", "stage from the repository root");
   if (
     has("server/dist/index.js") &&
