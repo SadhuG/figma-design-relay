@@ -528,6 +528,20 @@ describe("dropVerdict", () => {
     expect(v.ok).toBe(true);
   });
 
+  test("a reconnect the relay timed before the finish counts, however late its poll came", () => {
+    // Connected again at 320, progress at 350, done at 375 by the relay; the poll landed at 480.
+    const events = [
+      state(50, "running", 40),
+      poll(100, ["k1"], 1),
+      state(400, "done", 350),
+      poll(480, ["k1"], 320),
+    ];
+    expect(dropVerdict("k1", events, 375).ok).toBe(true);
+    // Connected again only after the finish: that drop proves nothing.
+    const late = [...events.slice(0, 3), poll(480, ["k1"], 380)];
+    expect(dropVerdict("k1", late, 375).ok).toBe(false);
+  });
+
   test("a job still going at the cutoff is a timeout, not an end", () => {
     const v = dropVerdict("k1", [
       state(100, "running", 90),

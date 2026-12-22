@@ -72,7 +72,8 @@ other symbol → `"mixed"`; circular references → `"[circular]"`; functions �
   before running it again. `stalled` means no progress for
   2 minutes.
 - **`relay.progress(done, total?, note?)`** reports progress (at most 5 a second).
-  `relay.cancelled()` is true once a cancel is pending. `stalled` means "not reporting", also for
+  `relay.cancelled()` is true once a cancel is pending; the job shows `cancelRequested: true` only
+  once the plugin confirmed it. `stalled` means "not reporting", also for
   a job that never reports; it is not "stuck".
 - **To be cancellable,** pause about 20 ms between batches (not per node) and then call `figma`:
   `await new Promise((r) => setTimeout(r, 20))`. Awaiting Figma's async calls or
@@ -101,7 +102,9 @@ other symbol → `"mixed"`; circular references → `"[circular]"`; functions �
   says the script is unguarded. The start page and pages made current during the job are
   compared, by the script, by hand or by "show nodes"; other people's edits may appear as created
   or removed layers, and property changes are never listed. An error ends with a `Changes:` line
-  only when something was created or removed; the full list is in `get_job`. With
+  only when something was created or removed, or may have been missed; the full list is in
+  `get_job`. `mayBeIncomplete: true` means a page was first compared part-way through, or added or
+  deleted uncompared, so layers may be missing even from empty lists: inspect the file. With
   `mayIncludeMoved: true` some page was not compared from the start: a created id may be an existing layer moved
   in from it, and a removed one moved away, so check with `get_node` before deleting.
 

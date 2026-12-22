@@ -3707,6 +3707,10 @@ describe("get_job", () => {
     const CANCELLED =
       "Cancelled by request. Changes made before the cancel remain. One undo removes them only if nothing else has edited the file since and the script never called figma.commitUndo(); otherwise inspect the file before undoing.";
 
+    const until = async (done: () => boolean) => {
+      while (!done()) await new Promise((resolve) => setTimeout(resolve, 5));
+    };
+
     /** A plugin that records every frame and answers cancel_job with `answer`. */
     async function plugin(answer?: (jobId: string) => Record<string, unknown>) {
       const target = await connect("target");
@@ -3840,7 +3844,7 @@ describe("get_job", () => {
         const got = await leader.getBridge().handleLocal("get_job", { jobId: id });
         expect(got.data).toMatchObject({ state: "running", cancelRequested: true });
         expect((got.data as { message: string }).message).toContain(
-          "A cancel was requested: it takes effect at the script's next call into figma, once Figma gets a moment to receive it."
+          "The plugin has confirmed a cancel: it takes effect at the script's next call into figma."
         );
       });
     });
@@ -3902,27 +3906,31 @@ describe("get_job", () => {
       });
     });
 
-    test("a cancel the plugin is too busy to confirm says so, without the 3-minute text", async () => {
+    test("a cancel the plugin has not confirmed in time claims nothing until it does", async () => {
       await withManualTimers(
         async (fire) => {
           const { target, frames } = await plugin();
           const { id } = await startScript(frames, fire);
-          const pendingCancel = leader.getBridge().handleLocal("cancel_job", { jobId: id });
+          const bridge = leader.getBridge();
+          const pendingCancel = bridge.handleLocal("cancel_job", { jobId: id });
           await new Promise((r) => setTimeout(r, 30));
           fire(CANCEL_TIMEOUT_MS);
           const resp = await pendingCancel;
           expect(resp.error).toBeUndefined();
-          expect(resp.data).toMatchObject({ jobId: id, state: "running", cancelRequested: true });
-          expect((resp.data as { message: string }).message).toBe(CANCEL_BUSY_MESSAGE);
-          // The busy cancel is recorded on the job, so get_job shows it too.
-          expect(leader.getBridge().jobs.get(id)!.cancelRequested).toBe(true);
-          const got = await leader.getBridge().handleLocal("get_job", { jobId: id });
-          expect(got.data).toMatchObject({ state: "running", cancelRequested: true });
-          expect(CANCEL_BUSY_MESSAGE).toBe(
-            "Figma is busy running the script, so the cancel couldn't be confirmed. It is queued and takes effect only if the script pauses (about 20 ms) between batches and then calls figma; a script without such pauses runs to the end. The job keeps running; call get_job."
-          );
+          expect(resp.data).toEqual({ jobId: id, state: "running", message: CANCEL_BUSY_MESSAGE });
+          expect(CANCEL_BUSY_MESSAGE).toContain("has not confirmed the cancel");
           expect(CANCEL_BUSY_MESSAGE).not.toContain("3 minutes");
-          // The queued cancel later stops the script: the job still ends as cancelled.
+          expect(CANCEL_BUSY_MESSAGE).not.toContain("queued");
+          expect(bridge.jobs.get(id)!.cancelRequested).toBeUndefined();
+          const before = await bridge.handleLocal("get_job", { jobId: id });
+          expect(before.data).not.toHaveProperty("cancelRequested");
+          // The plugin gets to it at last: now the job shows it.
+          const { requestId } = frames.find((f) => f.type === "cancel_job")!;
+          const data = { jobId: id, outcome: "cancelled" };
+          target.send(JSON.stringify({ type: "cancel_job", requestId, data }));
+          await until(() => bridge.jobs.get(id)!.cancelRequested === true);
+          const got = await bridge.handleLocal("get_job", { jobId: id });
+          expect(got.data).toMatchObject({ state: "running", cancelRequested: true });
           target.send(
             JSON.stringify({
               type: "run_script",
@@ -3931,8 +3939,32 @@ describe("get_job", () => {
               code: "cancelled",
             })
           );
-          const job = await leader.getBridge().jobs.waitFor(id, 2000);
+          const job = await bridge.jobs.waitFor(id, 2000);
           expect(job.state).toBe("cancelled");
+        },
+        [CANCEL_TIMEOUT_MS]
+      );
+    });
+
+    // A search, say: the plugin answers late that it can't stop it, so no cancel is on record.
+    test("a late refusal to stop leaves no cancel on the job", async () => {
+      await withManualTimers(
+        async (fire) => {
+          const { target, frames } = await plugin();
+          const { id } = await startScript(frames, fire);
+          const bridge = leader.getBridge();
+          const asked = bridge.handleLocal("cancel_job", { jobId: id });
+          await new Promise((r) => setTimeout(r, 30));
+          fire(CANCEL_TIMEOUT_MS);
+          await asked;
+          const { requestId } = frames.find((f) => f.type === "cancel_job")!;
+          const data = { jobId: id, outcome: "cannot-stop", message: "It will finish." };
+          target.send(JSON.stringify({ type: "cancel_job", requestId, data }));
+          target.send(JSON.stringify({ type: "run_script", requestId: id, data: { ok: true } }));
+          const job = await bridge.jobs.waitFor(id, 2000);
+          expect(job.state).toBe("done");
+          expect(job.cancelRequested).toBeUndefined();
+          expect(job.note).toBeUndefined();
         },
         [CANCEL_TIMEOUT_MS]
       );
@@ -4120,25 +4152,95 @@ describe("get_job", () => {
       });
     });
 
-    // The write never finishes: nothing says the cancel left, so it isn't called queued.
-    test("a cancel whose write never completes is not called queued", async () => {
+    // The write is still open at the timeout: it is neither sent nor "could not be sent".
+    test("a cancel whose write is late says it may still go out, and then still counts", async () => {
       await withManualTimers(
         async (fire) => {
-          const { frames } = await plugin();
+          const { target, frames } = await plugin((jobId) => ({ jobId, outcome: "cancelled" }));
           const { id } = await startScript(frames, fire);
-          const ws = (leader.getBridge() as any).connections.get("target").ws;
+          const bridge = leader.getBridge();
+          const ws = (bridge as any).connections.get("target").ws;
           const send = ws.send;
-          ws.send = () => {};
-          const asked = leader.getBridge().handleLocal("cancel_job", { jobId: id });
+          let writeNow = (): void => {};
+          ws.send = (...args: unknown[]) => (writeNow = () => send.apply(ws, args));
+          const asked = bridge.handleLocal("cancel_job", { jobId: id });
           await new Promise((r) => setTimeout(r, 30));
           fire(CANCEL_TIMEOUT_MS);
           const resp = await asked;
           ws.send = send;
-          expect(resp.error).toContain("could not be sent");
-          expect(leader.getBridge().jobs.get(id)!.cancelRequested).toBeUndefined();
+          expect(resp.error).toBeUndefined();
+          expect(resp.data).toMatchObject({ jobId: id, state: "running" });
+          expect(resp.data).not.toHaveProperty("cancelRequested");
+          expect((resp.data as { message: string }).message).toContain("may still go out");
+          expect(bridge.jobs.get(id)!.cancelRequested).toBeUndefined();
+          writeNow();
+          await until(() => bridge.jobs.get(id)!.cancelRequested === true);
+          target.send(JSON.stringify({ type: "run_script", requestId: id, data: { ok: true } }));
+          expect((await bridge.jobs.waitFor(id, 2000)).state).toBe("done");
         },
         [CANCEL_TIMEOUT_MS]
       );
+    });
+
+    test("a cancel whose write fails could not be sent", async () => {
+      await withManualTimers(async (fire) => {
+        const { frames } = await plugin();
+        const { id } = await startScript(frames, fire);
+        const bridge = leader.getBridge();
+        const ws = (bridge as any).connections.get("target").ws;
+        const send = ws.send;
+        ws.send = (_frame: string, done: (err?: Error) => void) => done(new Error("write failed"));
+        const resp = await bridge.handleLocal("cancel_job", { jobId: id });
+        ws.send = send;
+        expect(resp.error).toContain("could not be sent");
+        expect(bridge.jobs.get(id)!.cancelRequested).toBeUndefined();
+      });
+    });
+
+    test("a cancel whose confirmation is lost in a real reconnect is reported as unknown", async () => {
+      await withManualTimers(async (fire) => {
+        const bridge = leader.getBridge();
+        const old = await connectWith("fileKey=target&session=s1&durable=1");
+        const frames: BridgeRequest[] = [];
+        old.on("message", (data) => frames.push(JSON.parse(data.toString())));
+        const { id } = await startScript(frames, fire);
+        const asked = bridge.handleLocal("cancel_job", { jobId: id });
+        await until(() => frames.some((f) => f.type === "cancel_job"));
+        // The same run dials again and says it still has the job, before the old close is seen.
+        const fresh = await connectWith("fileKey=target&session=s1&durable=1");
+        fresh.send(JSON.stringify({ type: "relay-hello", running: [{ requestId: id }] }));
+        old.close();
+        const resp = await asked;
+        const { state, message } = resp.data as { state: string; message: string };
+        expect(resp.error).toBeUndefined();
+        expect(["running", "lost"]).toContain(state);
+        expect(message).toContain("not known");
+        expect(resp.data).not.toHaveProperty("cancelRequested");
+        await until(() => bridge.jobs.get(id)!.state === "running");
+        expect(bridge.jobs.get(id)!.cancelRequested).toBeUndefined();
+        fresh.send(
+          JSON.stringify({
+            type: "run_script",
+            requestId: id,
+            error: "Cancelled by request",
+            code: "cancelled",
+          })
+        );
+        expect((await bridge.jobs.waitFor(id, 2000)).state).toBe("cancelled");
+      });
+    });
+
+    test("a cancel cut off by a disconnect says whether it arrived is not known", async () => {
+      await withManualTimers(async (fire) => {
+        const { target, frames } = await plugin();
+        const { id } = await startScript(frames, fire);
+        const asked = leader.getBridge().handleLocal("cancel_job", { jobId: id });
+        await until(() => frames.some((f) => f.type === "cancel_job"));
+        target.close();
+        const resp = await asked;
+        expect(resp.data).toMatchObject({ jobId: id, state: "lost" });
+        expect((resp.data as { message: string }).message).toContain("not known");
+      });
     });
 
     // The job moved to the run's new socket; the cancel's own answer was lost with the old one.
@@ -6444,6 +6546,21 @@ describe("lost and re-attached jobs", () => {
     expect((bridge as any).expiredLost.get(id).cancel).toBeUndefined();
     ws.send = send;
     expect((await cancelJob(bridge, id)).message).toContain("A cancel has been sent");
+  });
+
+  test("cancel_job on a given-up job says so when its cancel may still go out", async () => {
+    const { id, bridge } = await lostOn("fileKey=target&session=s1&durable=1");
+    (bridge as any).expireLost(id);
+    const back = await connectWith("fileKey=target&session=s1&durable=1");
+    const ws = (bridge as any).connections.get("target").ws;
+    ws.send = () => {};
+    const asked = cancelJob(bridge, id);
+    await settled();
+    back.terminate();
+    const { message } = await asked;
+    expect(message).toContain("may have reached it");
+    expect(message).not.toContain("No cancel could be sent");
+    expect(message).not.toContain("has been sent");
   });
 
   // It reported in, then left again before its cap: no cancel ever went out.

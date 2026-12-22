@@ -1097,13 +1097,15 @@ async function selectedKey(c) {
 
 /**
  * Polls list_files (and the status page's connection time for `key`) every 250 ms until
- * `stop()` is called; resolves with the readings, oldest first.
+ * `stop()` is called, and once more after that: a reconnect just before the end shows only then.
+ * Resolves with the readings, oldest first.
  */
 function watchFile(c, key, events) {
   const polls = [];
   let stopped = false;
   const done = (async () => {
-    while (!stopped) {
+    for (let last = false; !last;) {
+      last = stopped;
       // A list_files that failed says nothing about the file: `keys` stays undefined (unknown),
       // never an empty list that would read as the file gone.
       const listed = await c.main.call("list_files").catch(() => undefined);
@@ -1124,7 +1126,7 @@ function watchFile(c, key, events) {
       polls.push({ keys, connectedAt });
       // Stamped once both answers are in: a drop they show happened no later than this.
       events?.push({ kind: "poll", at: Date.now(), keys, connectedAt });
-      await sleep(250);
+      if (!last) await sleep(250);
     }
     return polls;
   })();

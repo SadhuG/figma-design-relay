@@ -32,7 +32,12 @@ export interface ChangeRecord {
    * such a page, and `removed` one moved away.
    */
   mayIncludeMoved?: true;
-  /** Absent when nothing was created, removed or skipped and the snapshots were quick. */
+  /**
+   * The lists may lack layers, also when they are empty: a page was first compared part-way
+   * through the job, or was added or deleted without being compared.
+   */
+  mayBeIncomplete?: true;
+  /** Absent when nothing was created, removed, skipped or missed and the snapshots were quick. */
   note?: string;
 }
 
@@ -63,6 +68,12 @@ const MOVED_NOTE =
   "Not every page was compared from the start, so a created id may be an existing layer moved in from another " +
   "page, and a removed id one moved away: check a layer (get_node) before deleting or remaking it.";
 
+/** Why a record's lists may lack layers (see `mayBeIncomplete`). */
+const INCOMPLETE_NOTE =
+  "Layers may be missing from these lists: a page was first compared part-way through the job, " +
+  "or was added or deleted without being compared, so what was created or removed there before " +
+  "is not listed. Inspect the file.";
+
 export interface SkippedPage {
   pageId: string;
   reason: "too-large" | "unreadable";
@@ -76,6 +87,8 @@ export interface DiffOptions {
   notes?: string[];
   /** Some page was not compared from the start: a listed id may be a moved layer. */
   uncompared?: boolean;
+  /** Layers may have been created or removed unseen: the record says so, whatever it lists. */
+  incomplete?: boolean;
 }
 
 const BASE_NOTE =
@@ -87,6 +100,7 @@ const BASE_NOTE =
 const buildNote = (opts: DiffOptions, moved: boolean): string => {
   const parts = [BASE_NOTE];
   if (moved) parts.push(MOVED_NOTE);
+  if (opts.incomplete) parts.push(INCOMPLETE_NOTE);
   parts.push(...(opts.notes ?? []));
   for (const skip of opts.skipped ?? []) {
     parts.push(
@@ -141,6 +155,7 @@ export const diffSnapshots = (
   const quiet =
     createdCount === 0 &&
     removedCount === 0 &&
+    !opts.incomplete &&
     (opts.skipped ?? []).length === 0 &&
     (opts.notes ?? []).length === 0 &&
     (opts.elapsedMs ?? 0) <= SLOW_SNAPSHOT_MS;
@@ -152,6 +167,7 @@ export const diffSnapshots = (
     counts: { created: createdCount, changed: null, removed: removedCount },
     truncated: createdCount > created.length || removedCount > removed.length,
     ...(moved ? { mayIncludeMoved: true as const } : {}),
+    ...(opts.incomplete ? { mayBeIncomplete: true as const } : {}),
     ...(quiet ? {} : { note: buildNote(opts, moved) }),
   };
 };
@@ -216,7 +232,7 @@ export class ChangeTracker {
   private readonly firstPages = new Set<string>();
   /** The work began: a page first snapshotted from here on may already have lost a layer. */
   private working = false;
-  /** Some page the file began with was first snapshotted after the work began. */
+  /** Some page the file began with (or may have) was first snapshotted after the work began. */
   private lateBaseline = false;
   private overlapped = false;
   private elapsed = 0;
@@ -233,13 +249,27 @@ export class ChangeTracker {
     return this.add(page);
   }
 
-  /** Remembers the file's pages: a layer can have come from, or gone to, any of them. */
-  private notePages(): void {
+  /**
+   * Remembers the file's pages: a layer can have come from, or gone to, any of them. Returns
+   * those it has now.
+   */
+  private notePages(): Set<string> {
     try {
-      for (const id of this.deps.pageIds?.() ?? []) this.allPages?.add(id);
+      const ids = new Set(this.deps.pageIds?.() ?? []);
+      for (const id of ids) this.allPages?.add(id);
+      return ids;
     } catch {
       this.allPages = undefined;
+      return new Set();
     }
+  }
+
+  /** A page was added or deleted during the job and is in neither of the compared sets. */
+  private missedPages(now: Set<string>, after: Map<string, Set<string>>): boolean {
+    if (!this.allPages) return false;
+    return [...this.allPages].some(
+      (id) => !after.has(id) && this.firstPages.has(id) !== now.has(id)
+    );
   }
 
   /** Adds a sentence to the record's note. */
@@ -257,12 +287,18 @@ export class ChangeTracker {
   /**
    * A page the job switched to: snapshotted the first time it is reached. `untouched`: the
    * caller has edited nothing yet (an import finding its parent's page), so that snapshot shows
-   * the page as the job found it.
+   * the page as the job found it. A page the file did not have when the job began was made
+   * during it, so all its layers are new, those added before this visit included.
    */
   visit(page: SnapshotPage, { untouched = false } = {}): Promise<void> {
-    const first = !this.baselines.has(page.id);
-    if (first && this.working && !untouched && this.firstPages.has(page.id)) {
-      this.lateBaseline = true;
+    if (this.working && !untouched && !this.baselines.has(page.id)) {
+      if (this.firstPages.size > 0 && !this.firstPages.has(page.id)) {
+        this.pages.set(page.id, page);
+        this.before.set(page.id, new Set());
+        this.baselines.set(page.id, Promise.resolve());
+      } else {
+        this.lateBaseline = true;
+      }
     }
     const visit = this.add(page);
     this.visiting.add(visit);
@@ -328,10 +364,11 @@ export class ChangeTracker {
       }
       after.set(id, ids);
     }
-    this.notePages();
+    const pagesNow = this.notePages();
     const record = diffSnapshots(this.before, after, {
       uncompared:
         this.lateBaseline || !this.allPages || [...this.allPages].some((id) => !after.has(id)),
+      incomplete: this.lateBaseline || this.missedPages(pagesNow, after),
       skipped: this.skipped,
       elapsedMs: this.elapsed,
       notes: this.notes,
@@ -403,20 +440,27 @@ export const attachUnreliable = <T extends ResponseLike>(
  * Adds the record to a response. A success gains `data.changes`, but only when `data` is an
  * object (R-X-01). A failure gains the whole record as `changes` (each list capped at
  * CHANGE_ID_LIMIT), plus one line of error text with the counts and the first 20 ids, and on it
- * the doubt that they may be moved layers. A record marked unreliable says so there too.
+ * the doubt that they may be moved layers or lack some (that line comes with no ids too). A record marked unreliable says so there too.
  */
 export const attachChanges = <T extends ResponseLike>(response: T, record: ChangeRecord): T => {
   if (response.error !== undefined) {
     const withRecord: T = { ...response, changes: record };
     const { created, removed } = record.counts;
     const doubt = record.overlapped ? `\n${OVERLAP_ERROR_NOTE}` : "";
+    const missing = record.mayBeIncomplete ? `. ${INCOMPLETE_NOTE}` : "";
     if (created === 0 && removed === 0) {
+      if (missing) {
+        return {
+          ...withRecord,
+          error: `${response.error}\nChanges: created 0, removed 0${missing}${doubt}`,
+        };
+      }
       return { ...withRecord, error: `${response.error}${doubt}` };
     }
     const ids = [...record.created, ...record.removed].slice(0, ERROR_ID_LIMIT).join(", ");
     return {
       ...withRecord,
-      error: `${response.error}\nChanges: created ${created}, removed ${removed} (ids: ${ids}) (full list: get_job)${record.mayIncludeMoved ? `. ${MOVED_NOTE}` : ""}${doubt}`,
+      error: `${response.error}\nChanges: created ${created}, removed ${removed} (ids: ${ids}) (full list: get_job)${record.mayIncludeMoved ? `. ${MOVED_NOTE}` : ""}${missing}${doubt}`,
     };
   }
   const { data } = response;

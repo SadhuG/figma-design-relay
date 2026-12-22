@@ -1,6 +1,9 @@
 # Release 0.14.0 live check (shipping pass): 2026-12-19 and 2026-12-20
 
-**Overall: every check that was run passed** on the candidate build, in a design file, a FigJam
+**Status: a rerun is due.** The code changed after this pass (review round 33), so the results below
+hold for `0ba7f7f` only and must be repeated on the build that ships.
+
+**Overall: every check that was run passed** on that build, in a design file, a FigJam
 board and a Slides deck. What was not run is listed at the end. This completes the automated part
 recorded in [`2026-11-14-release-3-live-check.md`](2026-11-14-release-3-live-check.md).
 
@@ -66,6 +69,24 @@ Figma after 10 seconds". Of the 15 scenarios it reached, five failed: four with 
 `progress-rate`, which saw no progress. Relaunching the plugin changed nothing. Minimising the
 Figma window and restoring it did: the same sleeps then took 100 to 107 ms, and the whole run was
 repeated from the start with the results above. Time a few sleeps before a live run.
+
+## Checks deferred by the first record
+
+[`2026-11-14-release-3-live-check.md`](2026-11-14-release-3-live-check.md) left these to the
+shipping pass. "By hand" means driven in Figma on 2026-12-18, on an earlier build of this branch
+(`291fa9d`), and not repeated on `0ba7f7f`.
+
+| Deferred check                                         | Where it stands                                                                |
+| ------------------------------------------------------ | ------------------------------------------------------------------------------ |
+| Closing the plugin mid-job                             | Run on `0ba7f7f` (table above)                                                 |
+| A forced socket drop                                   | Run on `0ba7f7f` (table above)                                                 |
+| `generate_diagram`, `import_html_layers` with a key    | Run on `0ba7f7f` (above)                                                       |
+| `stalled` and `hung-release`                           | Run on `0ba7f7f` (table above)                                                 |
+| A Dev rebuild mid-job                                  | By hand on `291fa9d`: PASS. Due again on the final build                       |
+| Hand edits during a script, and the undo boundaries    | By hand on `291fa9d`: PASS (three undo cases). Due again on the final build    |
+| Two windows of one file (the copy gets its own key)    | Run for release 2, which owns the re-keying; not run with a job on this branch |
+| The suite as the leader itself, not through a follower | **Not run.** Every pass so far went through a follower. Due on the final build |
+| Version mixes, timing baselines, the panel's look      | Not run: see below                                                             |
 
 ## Not run
 

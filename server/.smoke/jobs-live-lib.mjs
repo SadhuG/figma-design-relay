@@ -291,9 +291,9 @@ export function reconnectVerdict(key, polls) {
  * The socket-drop probe's verdict from its time-ordered `events`, each stamped `at` (when the
  * harness got it): `{ kind: "state", state }` from get_job, and `{ kind: "poll", keys,
  * connectedAt }` for the job's file `key`. Evidence of a drop must come before the job
- * finished: a `lost` reading, or the file seen dropping in a poll answered before
- * `finishedAt`, the relay's own finish time for the job. A poll answered later may show a
- * drop after the finish, so it never counts, and without `finishedAt` only `lost` does.
+ * finished, at `finishedAt` by the relay's own clock: a `lost` reading, a new connection the
+ * relay timed before the finish (however late the poll showing it came), or the file missing
+ * from a poll answered before it. Without `finishedAt` only `lost` counts.
  * `lost` is recoverable (the job re-attaches), so the job must end `done`; one still running or
  * `lost` when the log stops timed out. A state event carries `progressAt`, when the relay last
  * heard the script report: one after the file was seen back proves the re-attached job is heard
@@ -307,12 +307,16 @@ export function dropVerdict(key, events, finishedAt) {
   let backAt;
   let connectedAt;
   let lastProgressAt = -Infinity;
+  let ended = false;
   for (const event of events) {
     if (event.kind === "poll") {
       // Always fed through, so a connection time is compared with the one before it.
       const isDrop = dropped(event);
-      if (isDrop && finishedAt !== undefined && event.at < finishedAt) sawDrop = true;
-      if (Array.isArray(event.keys) && event.keys.includes(key)) {
+      const listed = Array.isArray(event.keys) && event.keys.includes(key);
+      // Listed, it is a drop by its new connection time: the relay's word on when it was back.
+      const provenAt = listed ? event.connectedAt : event.at;
+      if (isDrop && finishedAt !== undefined && provenAt < finishedAt) sawDrop = true;
+      if (listed) {
         if (sawDrop) {
           const fresh = event.connectedAt !== undefined && event.connectedAt !== connectedAt;
           backAt = Math.min(backAt ?? Infinity, fresh ? event.connectedAt : event.at);
@@ -321,13 +325,15 @@ export function dropVerdict(key, events, finishedAt) {
       }
       continue;
     }
+    // A poll can land after the end and still time a reconnect before it; a state can't.
+    if (ended) continue;
     if (states.at(-1) !== event.state) states.push(event.state);
     if (event.state === "lost") {
       sawDrop = true;
       backAt = undefined;
     } else if (states.at(-2) === "lost") backAt ??= event.at;
     if (event.progressAt > lastProgressAt) lastProgressAt = event.progressAt;
-    if (isFinished(event.state) && event.state !== "lost") break;
+    ended = isFinished(event.state) && event.state !== "lost";
   }
   const seen = `states seen: ${states.join(" → ")}`;
   const last = states.at(-1);

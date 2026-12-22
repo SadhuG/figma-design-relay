@@ -309,7 +309,9 @@ A call that can outlive one MCP call (`run_script`, `import_html_layers`, `gener
   time limit, says whether a cancel could be sent and that the script may still be editing. Only a
   job the plugin has answered has "nothing to cancel".
 - **Cancelling.** `cancel_job` reaches a script only at its next call into `figma`, and
-  `relay.cancelled()` tells the script a cancel is pending. To be cancellable, a script must pause
+  `relay.cancelled()` tells the script a cancel is pending. The job shows `cancelRequested: true`
+  only once the plugin has confirmed the cancel; an answer that says it is not confirmed means it
+  may still take effect, so check with `get_job`. To be cancellable, a script must pause
   about 20 ms between batches of work (not per node, which would clash with the "no awaits in a
   loop" rule above) and then call `figma`: `await new Promise((r) => setTimeout(r, 20))`. That
   loop stopped 0.3-1.3 s after a cancel in the live check; the pause is throttled in a
@@ -361,8 +363,12 @@ A call that can outlive one MCP call (`run_script`, `import_html_layers`, `gener
   page is compared too. Other people's edits during the
   job can appear as created or removed layers; property changes are never listed. A job released
   from the queue while running reports `changes: { unreliable: true, note }` with no ids. An
-  error ends with a `Changes:` line only when something was created or removed (never for an
-  unreliable record or a disconnect error); the full list is in `get_job`.
+  error ends with a `Changes:` line only when something was created or removed, or may have been
+  missed (never for a released job or a disconnect error); the full list is in `get_job`.
+- **Lists that may lack layers.** `mayBeIncomplete: true` means a page was first compared part-way
+  through the job, or was added or deleted without being compared: what the job did there before is
+  not listed, even when both lists are empty. Inspect the file. Pages the job makes and then makes
+  current are listed in full.
 - **Moved layers.** A layer keeps its id when it moves, and only the pages above are compared.
   When the file has other pages, or the script reached one only after it began, the record says `mayIncludeMoved: true` (and an error's `Changes:`
   line says it too): a created id may be an existing layer the script moved in from another page,

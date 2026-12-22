@@ -289,9 +289,12 @@ describe("layers moved between pages", () => {
 
   // Both pages end up compared, but p2's first snapshot already lacks the layer that left it.
   test("a page first reached after the work began may be where a layer came from", async () => {
-    const visitLate = async (pageIds: string[], untouched: boolean) => {
+    const visitLate = async (untouched: boolean) => {
       const doc = makeFile({ p1: ["a"], p2: ["existing"] });
-      const tracker = new ChangeTracker({ snapshot: doc.snapshot, pageIds: () => pageIds });
+      const tracker = new ChangeTracker({
+        snapshot: doc.snapshot,
+        pageIds: () => ["p1", "p2"],
+      });
       await tracker.begin(doc.page("p1"));
       await tracker.ready();
       if (!untouched) moveIn(doc.live);
@@ -300,15 +303,13 @@ describe("layers moved between pages", () => {
       doc.live.get("p1")!.add("new");
       return tracker.finish();
     };
-    const late = await visitLate(["p1", "p2"], false);
+    const late = await visitLate(false);
     expect(late.created).toEqual(["existing", "new"]);
     expect(late.mayIncludeMoved).toBe(true);
     // Reached before any edit (an import's parent page), its snapshot is as good as the first.
-    const early = await visitLate(["p1", "p2"], true);
+    const early = await visitLate(true);
     expect(early.created).toEqual(["new"]);
     expect(early.mayIncludeMoved).toBeUndefined();
-    // A page the job made itself held nothing before it.
-    expect((await visitLate(["p1"], false)).mayIncludeMoved).toBeUndefined();
   });
 
   test("a page deleted during the job still counts as not compared", async () => {
@@ -318,6 +319,79 @@ describe("layers moved between pages", () => {
       pages.pop();
     });
     expect(record.mayIncludeMoved).toBe(true);
+  });
+});
+
+// A list that may lack layers says so, even (above all) when it is empty.
+describe("pages first compared part-way through", () => {
+  /** A job on p1 whose `edit` runs after the work began; `pageIds` is the file's live list. */
+  const run = async (
+    initial: Record<string, string[]>,
+    edit: (doc: ReturnType<typeof makeFile>, tracker: ChangeTracker) => Promise<void> | void,
+    pageIds: (live: Map<string, Set<string>>) => string[] = (live) => [...live.keys()]
+  ) => {
+    const doc = makeFile(initial);
+    const tracker = new ChangeTracker({
+      snapshot: doc.snapshot,
+      pageIds: () => pageIds(doc.live),
+      isRemoved: (page) => !doc.live.has(page.id),
+    });
+    await tracker.begin(doc.page("p1"));
+    await tracker.ready();
+    await edit(doc, tracker);
+    return tracker.finish();
+  };
+
+  test("layers on a page the job made are listed, also those added before it was current", async () => {
+    const record = await run({ p1: ["a"] }, async (doc, tracker) => {
+      doc.live.set("made", new Set(["early"]));
+      await tracker.visit({ id: "made" });
+      doc.live.get("made")!.add("later");
+    });
+    expect(record.created).toEqual(["early", "later"]);
+    expect(record.mayBeIncomplete).toBeUndefined();
+    expect(record.mayIncludeMoved).toBeUndefined();
+  });
+
+  test("an existing page reached after a deletion there flags the empty lists", async () => {
+    const record = await run({ p1: ["a"], p2: ["x", "gone"] }, async (doc, tracker) => {
+      doc.live.get("p2")!.delete("gone");
+      await tracker.visit(doc.page("p2"));
+    });
+    expect(record.counts).toEqual({ created: 0, changed: null, removed: 0 });
+    expect(record.mayBeIncomplete).toBe(true);
+    expect(record.note).toContain("may be missing");
+    const line = attachChanges({ error: "boom" }, record).error!.split("\n")[1]!;
+    expect(line).toStartWith("Changes: created 0, removed 0");
+    expect(line).toContain("may be missing");
+  });
+
+  test("a page made or deleted without being compared flags the lists too", async () => {
+    const made = await run({ p1: ["a"] }, (doc) => void doc.live.set("made", new Set(["f"])));
+    expect(made.mayBeIncomplete).toBe(true);
+    const gone = await run({ p1: ["a"], p2: ["x"] }, (doc) => void doc.live.delete("p2"));
+    expect(gone.mayBeIncomplete).toBe(true);
+  });
+
+  test("a page list that can't be read makes a late page's lists incomplete", async () => {
+    const record = await run(
+      { p1: ["a"], p2: ["x"] },
+      async (doc, tracker) => void (await tracker.visit(doc.page("p2"))),
+      () => {
+        throw new Error("no page list");
+      }
+    );
+    expect(record.mayBeIncomplete).toBe(true);
+  });
+
+  test("a page never reached that keeps its place, or one reached before any edit, flags nothing", async () => {
+    const other = await run({ p1: ["a"], p2: ["x"] }, () => {});
+    expect(other.mayBeIncomplete).toBeUndefined();
+    expect(other.note).toBeUndefined();
+    const early = await run({ p1: ["a"], p2: ["x"] }, (doc, tracker) =>
+      tracker.visit(doc.page("p2"), { untouched: true })
+    );
+    expect(early.mayBeIncomplete).toBeUndefined();
   });
 });
 

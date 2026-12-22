@@ -85,6 +85,24 @@ interface PendingRequest {
   capAt?: number;
 }
 
+/**
+ * Whether a cancel nobody waits on left: `sent` once written to the socket, `no` when it never
+ * was, `unsure` when the socket had it but nothing says it went out.
+ */
+type CancelDelivery = "sent" | "unsure" | "no";
+
+/**
+ * How far an untracked request got, kept up to date as it goes: `unsent` (or its write failed),
+ * `handed` to the socket (it may still go out), or `written`. Only the plugin's answer says it
+ * arrived.
+ */
+interface SendWatch {
+  stage: "unsent" | "handed" | "written";
+  onWritten?: () => void;
+  /** Called with the plugin's answer if it comes after the caller was told it had not. */
+  onLate?: (resp: BridgeResponse) => void;
+}
+
 /** What a job whose kept request expired still needs: who may be asked to stop it, and when. */
 interface ExpiredLost {
   fileKey: string;
@@ -103,7 +121,7 @@ interface ExpiredLost {
    * The socket its cancel last went to, and whether it left: one cancel per socket, and one that
    * could not be sent is forgotten.
    */
-  cancel?: { ws: WebSocket; sent: Promise<boolean> };
+  cancel?: { ws: WebSocket; sent: Promise<CancelDelivery> };
   /** The run's latest word on its place in line, for the cap's reason. */
   queuePosition?: number;
   /** The run reported work: it had started. */
@@ -458,17 +476,23 @@ export const CANCELLED_RELEASED_MESSAGE =
 export const CANCELLED_OVERLAPPED_MESSAGE =
   "Cancelled by request. Changes made before the cancel remain. An earlier job the queue had released was still running beside this one, so no single undo is known to remove only this job's changes: inspect the file before undoing or re-running.";
 
-/** cancel_job's answer when the plugin did not confirm in time: Figma is still in the script. */
-export const CANCEL_BUSY_MESSAGE =
-  "Figma is busy running the script, so the cancel couldn't be confirmed. It is queued and takes effect only if the script pauses (about 20 ms) between batches and then calls figma; a script without such pauses runs to the end. The job keeps running; call get_job.";
+/** What an unconfirmed cancel can still do, said whenever the relay can't tell if it arrived. */
+const CANCEL_IF_RECEIVED =
+  "If the plugin receives it, it takes effect only if the script pauses (about 20 ms) between batches and then calls figma: a script without such pauses runs to the end, and a search, import or diagram can't be stopped. Call get_job: it shows cancelRequested: true once the plugin confirms.";
+
+/** cancel_job's answer when the plugin did not confirm in time: Figma is probably still busy. */
+export const CANCEL_BUSY_MESSAGE = `The cancel was sent, but Figma has not confirmed the cancel within 10 seconds (it is probably busy with the job), so whether it will stop is not known. ${CANCEL_IF_RECEIVED}`;
+
+/** The same when the socket has not finished writing the cancel by then. */
+const CANCEL_UNWRITTEN_MESSAGE = `The connection to Figma has not finished sending the cancel after 10 seconds. It may still go out, so whether the job will stop is not known. ${CANCEL_IF_RECEIVED}`;
 
 /** cancel_job's answer once the plugin confirmed: the job stops later, not now. */
 const CANCEL_SENT_MESSAGE =
   "Cancel sent. The script stops at its next call into figma; property writes on layers it already holds continue until then. Changes made before then remain. One undo removes them only if nothing else has edited the file since, the script never called figma.commitUndo() and get_job does not report its changes as unreliable; otherwise inspect the file before undoing. The job reads running until it stops: call get_job for the final state.";
 
-/** get_job's line for a job with a cancel requested, confirmed or still queued. */
+/** get_job's line for a job whose cancel the plugin confirmed. */
 const CANCEL_REQUESTED_LINE =
-  "A cancel was requested: it takes effect at the script's next call into figma, once Figma gets a moment to receive it.";
+  "The plugin has confirmed a cancel: it takes effect at the script's next call into figma.";
 
 /** The note a job keeps when a cancel was asked for but the script answered first. */
 export const CANCEL_TOO_LATE_NOTE = "A cancel was requested, but the script finished first.";
@@ -1397,11 +1421,11 @@ export class Bridge {
 
   /**
    * Send an ended expired job's cancel on its file's socket, once per socket, to its run only.
-   * Resolves to whether a cancel has left on the socket that serves the run now.
+   * Resolves to whether a cancel left on the socket that serves the run now.
    */
-  private async retryExpiredCancel(id: string, gone: ExpiredLost): Promise<boolean> {
+  private async retryExpiredCancel(id: string, gone: ExpiredLost): Promise<CancelDelivery> {
     const serving = this.connections.get(gone.fileKey);
-    if (!serving || gone.session === undefined || serving.session !== gone.session) return false;
+    if (!serving || gone.session === undefined || serving.session !== gone.session) return "no";
     if (gone.cancel?.ws !== serving.ws) {
       const cancel = {
         ws: serving.ws,
@@ -1409,10 +1433,12 @@ export class Bridge {
       };
       gone.cancel = cancel;
       void cancel.sent.then((sent) => {
-        if (!sent && gone.cancel === cancel) delete gone.cancel;
+        if (sent === "no" && gone.cancel === cancel) delete gone.cancel;
       });
     }
-    return (await gone.cancel!.sent) && serving.ws.readyState === WebSocket.OPEN;
+    const sent = await gone.cancel!.sent;
+    // Written, but the socket has since closed: whether the plugin got it is not known.
+    return sent === "sent" && serving.ws.readyState !== WebSocket.OPEN ? "unsure" : sent;
   }
 
   private forgetExpired(id: string): void {
@@ -1543,15 +1569,16 @@ export class Bridge {
   /**
    * Best effort: stop a job the ceiling ended that may still be going. Nobody waits on the
    * plugin's answer. Only the job's own file and plugin session are asked: never another file or
-   * a later run. Resolves to whether the cancel left on the socket.
+   * a later run. Resolves to whether the cancel left on the socket, as soon as that is known.
    */
   private sendCeilingCancel(
     jobId: string,
     fileKey: string,
     session: string | undefined
-  ): Promise<boolean> {
-    let sent!: (left: boolean) => void;
-    const left = new Promise<boolean>((resolve) => (sent = resolve));
+  ): Promise<CancelDelivery> {
+    let settle!: (left: CancelDelivery) => void;
+    const left = new Promise<CancelDelivery>((resolve) => (settle = resolve));
+    const watch: SendWatch = { stage: "unsent", onWritten: () => settle("sent") };
     this.sendWithParams(
       "cancel_job",
       undefined,
@@ -1564,8 +1591,8 @@ export class Bridge {
         timeoutMs: CANCEL_TIMEOUT_MS,
         ...(session === undefined ? {} : { session }),
       },
-      () => sent(true)
-    ).catch(() => sent(false));
+      watch
+    ).catch(() => settle(watch.stage === "unsent" ? "no" : "unsure"));
     return left;
   }
 
@@ -2017,7 +2044,15 @@ export class Bridge {
     const route = this.pending.get(jobId) ?? this.lostPending.get(jobId)?.pending;
     const session = route?.session;
     this.cancelsSent.add(jobId);
-    let sent = false;
+    // The plugin's word on the cancel, on time or late: only `cancelled` puts it on the job.
+    const recordOutcome = (outcome: unknown): void => {
+      if (outcome === "cancelled") this.jobs.requestCancel(jobId);
+      else this.cancelsSent.delete(jobId);
+    };
+    const watch: SendWatch = {
+      stage: "unsent",
+      onLate: (late) => recordOutcome((late.data as { outcome?: unknown } | undefined)?.outcome),
+    };
     let reply: BridgeResponse;
     try {
       reply = await this.sendWithParams(
@@ -2034,45 +2069,43 @@ export class Bridge {
           timeoutMs: CANCEL_TIMEOUT_MS,
           ...(session === undefined ? {} : { session }),
         },
-        () => (sent = true)
+        watch
       );
     } catch (err) {
       const now = this.jobs.get(jobId);
       // A file that disconnected has already failed its jobs as lost: say so.
       if (now && FINISHED_STATES.has(now.state)) {
         // A lost job may still be cancelled by its late answer: keep the cancel on record.
-        if (now.state !== "lost") this.cancelsSent.delete(jobId);
+        if (now.state !== "lost" || watch.stage === "unsent") this.cancelsSent.delete(jobId);
         const why = now.reason ?? `Job ${jobId} already ${now.state}.`;
-        return answer(now.state, now.state === "lost" ? `${why} ${lostNext(now)}` : why);
+        if (now.state !== "lost") return answer(now.state, why);
+        const cancel =
+          watch.stage === "unsent"
+            ? "The cancel could not be sent."
+            : "Whether the cancel arrived is not known.";
+        return answer(now.state, `${why} ${cancel} ${lostNext(now)}`);
       }
-      const busy = (err as Error).message.startsWith(CANCEL_BUSY_MESSAGE);
-      if (!sent) {
+      if (watch.stage === "unsent") {
         this.cancelsSent.delete(jobId);
-        const why = busy
-          ? "the connection to Figma did not take it within 10 seconds."
-          : (err as Error).message;
         return {
           type,
           requestId,
-          error: `The cancel for job ${jobId} could not be sent: ${why} The job is unchanged; call get_job to check on it.`,
+          error: `The cancel for job ${jobId} could not be sent: ${(err as Error).message} The job is unchanged; call get_job to check on it.`,
         };
       }
-      // The plugin reads the cancel once the script yields: it is queued, not lost.
-      if (busy) {
-        this.jobs.requestCancel(jobId);
-        const state = visible(this.jobs.get(jobId));
+      // From here the cancel may arrive, or have arrived, but the plugin has not said so: it
+      // stays in `cancelsSent`, and the job shows no cancel until the plugin confirms one.
+      const state = visible(now);
+      if ((err as Error).message.startsWith(CANCEL_BUSY_MESSAGE)) {
         return answer(
           state,
-          CANCEL_BUSY_MESSAGE,
-          state === "running" || state === "queued" ? { cancelRequested: true } : {}
+          watch.stage === "written" ? CANCEL_BUSY_MESSAGE : CANCEL_UNWRITTEN_MESSAGE
         );
       }
-      // It left, and the job is still followed (its run reconnected, or the wait was cut short),
-      // but the plugin's answer was lost: the cancel stays on record, in case it got there.
-      const state = visible(now);
+      // The job is still followed: its run reconnected, or the wait was cut short.
       return answer(
         state,
-        `The cancel was sent, but the connection dropped before the plugin confirmed it, so whether it arrived is not known. The job reads ${state}: call get_job to see whether it stops, and cancel again if it does not.`
+        `The connection dropped before the plugin confirmed the cancel, so whether it arrived is not known. The job reads ${state}: call get_job to see whether it stops, and cancel again if it does not.`
       );
     }
     if (reply.error !== undefined) {
@@ -2081,11 +2114,7 @@ export class Bridge {
     }
 
     const confirmed = reply.data as { outcome?: unknown; message?: unknown } | undefined;
-    if (confirmed?.outcome === "cancelled") {
-      this.jobs.requestCancel(jobId);
-    } else {
-      this.cancelsSent.delete(jobId);
-    }
+    recordOutcome(confirmed?.outcome);
     // Re-read: the job may have finished while the plugin was answering.
     const now = this.jobs.get(jobId);
     const state = visible(now);
@@ -2128,24 +2157,25 @@ export class Bridge {
     }
     const recoverable = this.lostPending.has(jobId);
     const sent = await this.cancelGivenUp(job, recoverable);
-    const cancel = sent
-      ? "A cancel has been sent to it, which a script obeys only if it pauses (about 20 ms) between batches and then calls figma."
-      : `No cancel could be sent: the relay cannot reach the plugin run that has it${recoverable ? " (if get_job shows the job running again within 5 minutes, call cancel_job then)" : ""}.`;
+    const cancel =
+      sent !== "no"
+        ? `${sent === "sent" ? "A cancel has been sent to it" : "A cancel may have reached it (the connection did not say whether it went out)"}, which a script obeys only if it pauses (about 20 ms) between batches and then calls figma.`
+        : `No cancel could be sent: the relay cannot reach the plugin run that has it${recoverable ? " (if get_job shows the job running again within 5 minutes, call cancel_job then)" : ""}.`;
     return `The relay stopped following job ${jobId} (${state}) without hearing that its script ended. ${cancel} ${MAY_STILL_RUN}`;
   }
 
   /** Ask the run of a job the relay no longer follows to stop; whether the cancel left. */
-  private async cancelGivenUp(job: JobRecord, recoverable: boolean): Promise<boolean> {
+  private async cancelGivenUp(job: JobRecord, recoverable: boolean): Promise<CancelDelivery> {
     const gone = this.expiredLost.get(job.jobId);
     if (gone) return this.retryExpiredCancel(job.jobId, gone);
     const key = routeKey(job);
     if (job.session === undefined || this.connections.get(key)?.session !== job.session) {
-      return false;
+      return "no";
     }
     // Its late answer may still settle it: as cancelled, if the cancel got there.
     if (recoverable) this.cancelsSent.add(job.jobId);
     const sent = await this.sendCeilingCancel(job.jobId, key, job.session);
-    if (!sent) this.cancelsSent.delete(job.jobId);
+    if (sent === "no") this.cancelsSent.delete(job.jobId);
     return sent;
   }
 
@@ -2176,7 +2206,7 @@ export class Bridge {
   /**
    * Dispatch to the selected file and record one outcome, including timeout or disconnect errors.
    * Agent labels travel to the plugin; origin metadata stays in the leader's activity history.
-   * `onSent` is called once the request has been written to the plugin's socket.
+   * `watch` follows an untracked request past its answer: how far it got, and a late answer.
    */
   sendWithParams(
     requestType: string,
@@ -2186,7 +2216,7 @@ export class Bridge {
     agent?: string,
     origin: CallOrigin = { kind: "local" },
     options: SendOptions = {},
-    onSent?: () => void
+    watch?: SendWatch
   ): Promise<BridgeResponse> {
     // The activity log (the dashboard) names the public tool; dispatch keeps the wire name.
     const logged = publicToolName(requestType);
@@ -2470,6 +2500,7 @@ ${notice}`);
       const timeout = setTimeout(() => {
         if (!tracked) {
           this.pending.delete(requestId);
+          if (watch?.onLate) this.awaitLate(requestId, entryPending, watch.onLate);
           // A cancel waits on the script's next await, not on a 3-minute call: say that.
           reject(
             new Error(
@@ -2581,17 +2612,32 @@ ${notice}`);
       }
       this.pending.set(requestId, entryPending);
 
+      if (watch) watch.stage = "handed";
       conn.send(JSON.stringify(request), (err) => {
         if (err) {
+          if (watch) watch.stage = "unsent";
           clearTimeout(timeout);
           clearTimeout(entryPending.ceiling);
           this.pending.delete(requestId);
           reject(err);
           return;
         }
-        onSent?.();
+        if (watch) watch.stage = "written";
+        watch?.onWritten?.();
       });
     });
+  }
+
+  /** Keep listening for the answer to a request whose caller has been told it did not come. */
+  private awaitLate(
+    requestId: string,
+    entry: PendingRequest,
+    onLate: (resp: BridgeResponse) => void
+  ): void {
+    const timeout = setTimeout(() => this.pending.delete(requestId), ABSOLUTE_CEILING_MS);
+    timeout.unref?.();
+    // Its socket closing only ends the wait: nobody is left to tell.
+    this.pending.set(requestId, { ...entry, timeout, resolve: onLate, reject: () => {} });
   }
 
   /**
