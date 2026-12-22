@@ -642,6 +642,24 @@ describe("dropVerdict", () => {
       );
     expect(lateLost(760).ok).toBe(true);
     expect(lateLost(650).ok).toBe(false);
+    // The same, but the first poll to succeed already shows the reconnect, so only the loss time
+    // tells it from the connection that dropped.
+    const firstPoll = (progressAt: number, between: ReturnType<typeof poll>[] = []) =>
+      dropVerdict(
+        "k1",
+        [
+          state(50, "running", 40),
+          poll(750, ["k1"], 700),
+          ...between,
+          state(800, "lost", 40, 600),
+          state(2000, "done", progressAt),
+        ],
+        1500
+      );
+    expect(firstPoll(760).ok).toBe(true);
+    expect(firstPoll(650).ok).toBe(false);
+    // Gone again before the `lost` answer lands: that connection is over, and nothing shows the next.
+    expect(firstPoll(760, [poll(780, [])]).ok).toBe(false);
   });
 
   test("a job still going at the cutoff is a timeout, not an end", () => {

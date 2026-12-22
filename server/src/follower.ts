@@ -32,7 +32,7 @@ export const FOLLOWER_RPC_TIMEOUT_MS = 210_000;
 const JOB_ONLY_PARAMS = ["requestKey"] as const;
 
 /**
- * The error for a call whose leader gave no answer. fetch's own words ("fetch failed") say
+ * The error for a call whose leader gave no answer, or only part of one. fetch's own words ("fetch failed") say
  * nothing of what an edit under way still does, and invite a blind retry.
  */
 function noAnswerMessage(requestType: string, err: unknown): string {
@@ -140,7 +140,11 @@ export class Follower {
       throw new Error(body?.error ?? `Leader returned status ${response.status}`);
     }
 
-    const rpcResp = (await response.json()) as RPCResponse;
+    // The leader answers 200 only once the call is over, so an answer cut off on its way here may
+    // be that of an edit already made.
+    const rpcResp = (await response.json().catch((err: unknown) => {
+      throw new Error(noAnswerMessage(requestType, err));
+    })) as RPCResponse;
 
     // A storedOnly call with no stored job: an answer the caller acts on (it runs the call
     // live), not a failure, so it comes back as the bridge gives it locally.

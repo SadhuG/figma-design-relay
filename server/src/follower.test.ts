@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { createServer, type AddressInfo } from "node:net";
+import { createServer, type AddressInfo, type Socket } from "node:net";
 import { Follower } from "./follower.js";
 import type { RPCRequest } from "./types.js";
 
@@ -127,8 +127,13 @@ test("advice the leader already added is not repeated", async () => {
 
 // The AI tool that runs the leader can close at any moment; "fetch failed" alone invites a retry
 // that draws everything twice.
-test("a call whose leader closes before answering says what may still be running", async () => {
-  const dropping = createServer((socket) => socket.once("data", () => socket.destroy()));
+const HEAD = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 500\r\n\r\n";
+test.each([
+  ["before answering", (socket: Socket) => socket.destroy()],
+  ["after the headers", (socket: Socket) => socket.write(HEAD, () => socket.destroy())],
+  ["partway through the answer", (socket: Socket) => socket.end(`${HEAD}{"data":{"ok":tr`)],
+])("a call whose leader closes %s says what may still be running", async (_when, close) => {
+  const dropping = createServer((socket) => socket.once("data", () => close(socket)));
   await new Promise<void>((resolve) => dropping.listen(0, "127.0.0.1", resolve));
   const { port } = dropping.address() as AddressInfo;
   const follower = new Follower(`http://127.0.0.1:${port}`);

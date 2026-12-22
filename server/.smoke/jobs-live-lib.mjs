@@ -309,6 +309,7 @@ export function dropVerdict(key, events, finishedAt) {
   let connectedAt;
   let reconnectedAt;
   let lostAt = -Infinity;
+  let awayAt = -Infinity;
   let lastProgressAt = -Infinity;
   let ended = false;
   for (const event of events) {
@@ -336,7 +337,7 @@ export function dropVerdict(key, events, finishedAt) {
           backAt = reconnectedAt ?? backAt ?? event.at;
         }
         connectedAt = event.connectedAt ?? connectedAt;
-      }
+      } else if (Array.isArray(event.keys)) awayAt = event.at;
       continue;
     }
     // A poll can land after the end and still time a reconnect before it; a state can't.
@@ -350,6 +351,9 @@ export function dropVerdict(key, events, finishedAt) {
       if (event.lostAt !== undefined) {
         lostAt = event.lostAt;
         if (reconnectedAt < lostAt) reconnectedAt = undefined;
+        // The first poll to succeed can already show the reconnect, unproven until this loss time.
+        const inTime = finishedAt === undefined || connectedAt < finishedAt;
+        if (connectedAt >= lostAt && connectedAt > awayAt && inTime) reconnectedAt ??= connectedAt;
         backAt = reconnectedAt;
       }
     } else if (states.at(-2) === "lost") backAt ??= event.at;

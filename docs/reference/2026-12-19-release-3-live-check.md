@@ -20,8 +20,8 @@ recorded in [`2026-11-14-release-3-live-check.md`](2026-11-14-release-3-live-che
 - **Figma:** the desktop app with the scratch files only: **DS** (design), an untitled FigJam board
   and an untitled Slides deck. The Dev plugin was relaunched in each file after the build.
 - **Cleanup:** in the file under test, the suite fails a scenario whose own layers are still at the top of the current page
-  (in Slides, also in a slide) after it cleans up. None did. It does not look for layers from
-  earlier runs or on other pages.
+  (in Slides, also in a slide) after it cleans up. None did. Layers an earlier run left there are
+  reported and left in place, not counted. It does not look on other pages.
 
 ## Design file
 
