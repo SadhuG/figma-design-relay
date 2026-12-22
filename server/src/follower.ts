@@ -181,6 +181,15 @@ export class Follower {
       throw tagged(noAnswerMessage(requestType, err), "not-connected");
     })) as RPCResponse;
 
+    // The file that answered, on a result and on a stored error alike.
+    const matchedBy = cleanMatchedBy(rpcResp.matchedBy);
+    const answeredBy = {
+      ...(rpcResp.fileKey ? { fileKey: rpcResp.fileKey } : {}),
+      ...(rpcResp.fileName !== undefined ? { fileName: rpcResp.fileName } : {}),
+      ...(typeof rpcResp.session === "string" ? { session: rpcResp.session } : {}),
+      ...(matchedBy ? { matchedBy } : {}),
+    };
+
     // A storedOnly call is a lookup: "no stored job", a job that failed and a requestKey used
     // for another call are all its answer, so they come back as the bridge gives them locally.
     // Only a lookup that got no answer throws.
@@ -190,6 +199,7 @@ export class Follower {
         requestId: "",
         error: rpcResp.error,
         ...(typeof rpcResp.code === "string" ? { code: rpcResp.code } : {}),
+        ...answeredBy,
       };
     }
 
@@ -207,7 +217,7 @@ export class Follower {
       const failure = Object.assign(tagged(error, rpcResp.errorKind), code ? { code } : {});
       throw withFile(failure, {
         ...rpcResp,
-        matchedBy: cleanMatchedBy(rpcResp.matchedBy),
+        matchedBy,
       });
     }
 
@@ -227,12 +237,7 @@ export class Follower {
       requestId: "",
       data: rpcResp.data,
       ...(rpcResp.notice ? { notice: rpcResp.notice } : {}),
-      ...(rpcResp.fileKey ? { fileKey: rpcResp.fileKey } : {}),
-      ...(rpcResp.fileName !== undefined ? { fileName: rpcResp.fileName } : {}),
-      ...(typeof rpcResp.session === "string" ? { session: rpcResp.session } : {}),
-      ...(cleanMatchedBy(rpcResp.matchedBy)
-        ? { matchedBy: cleanMatchedBy(rpcResp.matchedBy) }
-        : {}),
+      ...answeredBy,
     };
   }
 

@@ -176,6 +176,21 @@ describe.each(["leader", "follower"])("tools on the %s", (role) => {
     expect(seen).toHaveLength(1);
   });
 
+  test("a stored conflict still names the file that answered, by its own key", async () => {
+    const node = role === "leader" ? leaderNode : new Node(port);
+    const params = { query: "a", requestKey: "k" };
+    await node.sendWithParams("search_design_system", undefined, params, "relay-a");
+    const conflict = await node.sendWithParams(
+      "search_design_system",
+      undefined,
+      { ...params, query: "b" },
+      " relay-a ",
+      { exact: true, storedOnly: true }
+    );
+    expect(conflict).toMatchObject({ fileKey: "relay-a", fileName: "A", session: "s1" });
+    expect(conflict.error).toContain("with different parameters");
+  });
+
   test("a batch refused before every export is one failure on the leader, none on a follower", async () => {
     const result = await tools().get("save_screenshots")!({
       items: [
