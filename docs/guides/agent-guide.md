@@ -115,6 +115,25 @@ Every tip carries a mark:
   description) A script you want to be able to cancel is the exception: pause 20 ms between
   batches of work, not per node (see _Timeouts, jobs and duplicates_).
 
+## Components, variables and styles
+
+These tools run in design files only, except `set_image_fill` (also FigJam) and `clear_paints`
+(every editor except Dev Mode). _fixed in v0.15.1_ (before that, all of this needed `run_script`)
+
+- **Build in this order:** variables, then styles, then components, then instances. Each step can
+  refer to the one before it.
+- **Name or id both work** for local variables, collections, modes and styles. A name that matches
+  several is refused with the candidate ids. Library variables and styles are not covered: bring
+  those in with `import_library_asset`.
+- **`create_variables` and `update_variables` check the whole list first.** One bad item means
+  nothing was written.
+- **Anything that deletes needs `confirm: true`:** `delete_variables`, `delete_styles`,
+  `delete_component_property`, and removing modes with `update_variable_collection`.
+- **`set_reactions` replaces every reaction on the layer.** Send back the ones to keep, read
+  with `get_prototype_connections`. The reply returns what was there before.
+- **A plan can cap the modes in a collection.** Figma's refusal says so, and `whoami` then
+  remembers the limit.
+
 ## Text and fonts
 
 - **Load each font once, up front.** Collect every family and style the script uses, dedupe, and

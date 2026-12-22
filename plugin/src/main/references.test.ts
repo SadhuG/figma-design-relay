@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { resolveBoundVariables, resolveStyleRef } from "./references";
+import { resolveBoundVariables, resolveStyleRef, resolveVariableModes } from "./references";
 
 const alias = (id: string) => ({ type: "VARIABLE_ALIAS", id });
 
@@ -84,5 +84,23 @@ describe("resolveStyleRef", () => {
 
   test("keeps the id when the style cannot be found", async () => {
     expect(await resolveStyleRef("S:gone", lookupStyle)).toEqual({ id: "S:gone" });
+  });
+});
+
+describe("resolveVariableModes", () => {
+  const theme = { name: "Theme", modes: [{ modeId: "1:1", name: "Dark" }] };
+
+  test("names the collection and the mode set on the node", async () => {
+    expect(await resolveVariableModes({ "C:1": "1:1" }, async () => theme)).toEqual([
+      { collectionId: "C:1", collectionName: "Theme", modeId: "1:1", modeName: "Dark" },
+    ]);
+  });
+
+  test("keeps the ids when the collection can't be read, and is absent when nothing is set", async () => {
+    expect(await resolveVariableModes({ "C:1": "1:1" }, async () => null)).toEqual([
+      { collectionId: "C:1", modeId: "1:1" },
+    ]);
+    expect(await resolveVariableModes({}, async () => theme)).toBeUndefined();
+    expect(await resolveVariableModes(undefined, async () => theme)).toBeUndefined();
   });
 });

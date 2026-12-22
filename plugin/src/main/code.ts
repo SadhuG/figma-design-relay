@@ -1,4 +1,19 @@
 import { getLayoutTree } from "./layout-tree";
+import { parseHexColor } from "./appearance/colors";
+import { applySolidPaint } from "./appearance/fills";
+import { isFigJam } from "./figma/editor";
+import { getParentNodeById, getSceneNodeById, supportsChildren } from "./figma/lookup";
+import { appendToParentIfProvided, positionNode, resizeNodeIfSupported } from "./figma/placement";
+import { runOperation, type RegistryTool } from "./registry";
+import { jumpToNode } from "./session/jumpToNode";
+import {
+  describeEffectStyle,
+  describeGridStyle,
+  describePaintStyle,
+  describeTextStyle,
+} from "./styles/localStyles";
+import { ensureFont, loadFontsForText } from "./text/fonts";
+import { readVariableCollections } from "./variables/collections";
 import {
   CHECKPOINTS_PER_NODE,
   serializeNode,
@@ -206,7 +221,8 @@ export type RequestType =
   | "create_shape_with_text"
   | "create_connector"
   | "create_section"
-  | "render_diagram";
+  | "render_diagram"
+  | RegistryTool;
 
 type ServerRequestParams = Record<string, unknown> & {
   format?: "PNG" | "SVG" | "JPG" | "PDF";
@@ -446,43 +462,9 @@ const postPanelEvent = (
   figma.ui.postMessage({ type, requestId, nodeIds: nodes.map((node) => node.id) });
 };
 
-const serializeVariableValue = (value: VariableValue): unknown => {
-  if (typeof value === "object" && value !== null) {
-    if ("type" in value && value.type === "VARIABLE_ALIAS") {
-      return { type: "VARIABLE_ALIAS", id: value.id };
-    }
-    if ("r" in value && "g" in value && "b" in value) {
-      // It's an RGB or RGBA color
-      const color = value as RGBA;
-      return {
-        type: "COLOR",
-        r: color.r,
-        g: color.g,
-        b: color.b,
-        a: "a" in color ? color.a : 1,
-      };
-    }
-  }
-  return value;
-};
-
-const isSceneNode = (node: BaseNode | null): node is SceneNode =>
-  node !== null && node.type !== "DOCUMENT" && node.type !== "PAGE";
-
-const getSceneNodeById = async (nodeId: string): Promise<SceneNode> => {
-  const node = await figma.getNodeByIdAsync(nodeId);
-  if (!isSceneNode(node)) {
-    throw new Error(`Node not found: ${nodeId}`);
-  }
-  return node;
-};
-
 /** A text tool's target, resolved through the injected lookup in text-target.ts. */
 const findTextTarget = (nodeId: string, toolName: string): Promise<TextTarget> =>
   getTextTargetById(nodeId, toolName, (id) => figma.getNodeByIdAsync(id));
-
-const supportsChildren = (node: BaseNode): node is BaseNode & ChildrenMixin =>
-  "appendChild" in node;
 
 /** Whether a layer holds other layers, so an export too large could be split into them. */
 const hasChildLayers = (node: BaseNode): boolean =>
@@ -491,128 +473,8 @@ const hasChildLayers = (node: BaseNode): boolean =>
 const isMotionNode = (node: SceneNode): node is SceneNode & MotionNodeMixin =>
   "applyAnimationStyle" in node;
 
-const getParentNodeById = async (parentId: string): Promise<BaseNode & ChildrenMixin> => {
-  const parent = await figma.getNodeByIdAsync(parentId);
-  if (!parent || parent.type === "DOCUMENT" || !supportsChildren(parent)) {
-    throw new Error(`Parent does not support children: ${parentId}`);
-  }
-  // Under `documentAccess: "dynamic-page"` a page's children are inaccessible
-  // until the page is explicitly loaded, so every caller would otherwise have
-  // to guard before appending.
-  if (parent.type === "PAGE") {
-    await parent.loadAsync();
-  }
-  return parent;
-};
-
-const parseHexColor = (hex: string): RGB => {
-  const normalized = hex.trim().replace(/^#/, "");
-  if (normalized.length !== 3 && normalized.length !== 6) {
-    throw new Error(`Invalid hex color: ${hex}`);
-  }
-
-  const expanded =
-    normalized.length === 3
-      ? normalized
-          .split("")
-          .map((char) => `${char}${char}`)
-          .join("")
-      : normalized;
-
-  if (!/^[0-9a-fA-F]{6}$/.test(expanded)) {
-    throw new Error(`Invalid hex color: ${hex}`);
-  }
-
-  return {
-    r: parseInt(expanded.slice(0, 2), 16) / 255,
-    g: parseInt(expanded.slice(2, 4), 16) / 255,
-    b: parseInt(expanded.slice(4, 6), 16) / 255,
-  };
-};
-
-const setSolidFill = (
-  node: SceneNode,
-  fillHex: string,
-  fillOpacity?: number,
-  target: "fill" | "stroke" = "fill"
-): void => {
-  const paint: SolidPaint = {
-    type: "SOLID",
-    color: parseHexColor(fillHex),
-    opacity: fillOpacity ?? 1,
-  };
-
-  if (target === "stroke") {
-    if (!("strokes" in node)) {
-      throw new Error(`Node does not support strokes: ${node.id}`);
-    }
-    (node as GeometryMixin & { strokes: ReadonlyArray<Paint> }).strokes = [paint];
-    return;
-  }
-
-  if (!("fills" in node)) {
-    throw new Error(`Node does not support fills: ${node.id}`);
-  }
-  (node as GeometryMixin & { fills: ReadonlyArray<Paint> }).fills = [paint];
-};
-
-type GradientStopInput = { position: number; hex: string; opacity?: number };
-type GradientPaintType =
-  "GRADIENT_LINEAR" | "GRADIENT_RADIAL" | "GRADIENT_ANGULAR" | "GRADIENT_DIAMOND";
-
-const buildGradientPaint = (
-  paintType: GradientPaintType,
-  stops: GradientStopInput[],
-  transform: Transform | undefined,
-  opacity: number | undefined
-): GradientPaint => {
-  const colorStops = stops.map((stop) => {
-    const rgb = parseHexColor(stop.hex);
-    return {
-      position: stop.position,
-      color: { r: rgb.r, g: rgb.g, b: rgb.b, a: stop.opacity ?? 1 },
-    };
-  });
-  // Identity transform: [[1,0,0],[0,1,0]] (Figma-default, horizontal L→R).
-  const gradientTransform: Transform = transform ?? [
-    [1, 0, 0],
-    [0, 1, 0],
-  ];
-  const paint: GradientPaint = {
-    type: paintType,
-    gradientStops: colorStops,
-    gradientTransform,
-    opacity: opacity ?? 1,
-  };
-  return paint;
-};
-
-const loadFontsForTextNode = async (node: TextNode | TextSublayerNode): Promise<void> => {
-  const fonts = new Map<string, FontName>();
-
-  if (node.characters.length > 0) {
-    for (const font of node.getRangeAllFontNames(0, node.characters.length)) {
-      fonts.set(`${font.family}::${font.style}`, font);
-    }
-  } else if (typeof node.fontName !== "symbol") {
-    fonts.set(`${node.fontName.family}::${node.fontName.style}`, node.fontName);
-  } else {
-    throw new Error(
-      `Cannot determine font for empty mixed-font text node: ${"id" in node ? node.id : "text sublayer"}`
-    );
-  }
-
-  await Promise.all([...fonts.values()].map((font) => figma.loadFontAsync(font)));
-};
-
 /** One catalogue per plugin run: filled on first use, cleared by list_fonts with refresh. */
 const fontCatalogue = new FontCatalogue(() => figma.listAvailableFontsAsync());
-
-const ensureFont = async (family: string, style: string): Promise<FontName> => {
-  const font: FontName = { family, style };
-  await figma.loadFontAsync(font);
-  return font;
-};
 
 const applyTextFill = (
   node: TextNode | TextSublayerNode,
@@ -626,35 +488,6 @@ const applyTextFill = (
       opacity: fillOpacity ?? 1,
     },
   ];
-};
-
-const positionNode = (node: SceneNode, x: unknown, y: unknown): void => {
-  if ("x" in node && typeof x === "number") {
-    node.x = x;
-  }
-  if ("y" in node && typeof y === "number") {
-    node.y = y;
-  }
-};
-
-const resizeNodeIfSupported = (node: SceneNode, width: unknown, height: unknown): void => {
-  if (typeof width !== "number" && typeof height !== "number") {
-    return;
-  }
-  if (!("resize" in node) || typeof node.resize !== "function") {
-    throw new Error(`Node does not support resizing: ${node.id}`);
-  }
-  const nextWidth = typeof width === "number" ? width : node.width;
-  const nextHeight = typeof height === "number" ? height : node.height;
-  node.resize(nextWidth, nextHeight);
-};
-
-const appendToParentIfProvided = async (node: SceneNode, parentId: unknown): Promise<void> => {
-  if (typeof parentId !== "string") {
-    return;
-  }
-  const parent = await getParentNodeById(parentId);
-  parent.appendChild(node);
 };
 
 const decodeBase64ToBytes = (base64: string): Uint8Array => {
@@ -675,8 +508,6 @@ const describeCreated = (node: SceneNode) => ({
   width: node.width,
   height: node.height,
 });
-
-const isFigJam = (): boolean => figma.editorType === "figjam";
 
 /** The Figma lookups prototype.ts takes, so it never names the global itself. */
 const prototypeContext = (): PrototypeContext => ({
@@ -1098,30 +929,10 @@ const handleRequest = async (
           type: request.type,
           requestId: request.requestId,
           data: {
-            paints: paintStyles.map((style) => ({
-              id: style.id,
-              name: style.name,
-              paints: style.paints,
-            })),
-            text: textStyles.map((style) => ({
-              id: style.id,
-              name: style.name,
-              fontSize: style.fontSize,
-              fontName: style.fontName,
-              textDecoration: style.textDecoration,
-              lineHeight: style.lineHeight,
-              letterSpacing: style.letterSpacing,
-            })),
-            effects: effectStyles.map((style) => ({
-              id: style.id,
-              name: style.name,
-              effects: style.effects,
-            })),
-            grids: gridStyles.map((style) => ({
-              id: style.id,
-              name: style.name,
-              layoutGrids: style.layoutGrids,
-            })),
+            paints: paintStyles.map(describePaintStyle),
+            text: await Promise.all(textStyles.map(describeTextStyle)),
+            effects: effectStyles.map(describeEffectStyle),
+            grids: gridStyles.map(describeGridStyle),
             ...(notes.length > 0 ? { notes } : {}),
           },
         };
@@ -1267,40 +1078,9 @@ const handleRequest = async (
         };
       }
       case "get_variable_defs": {
-        const readCollections = async () => {
-          const collections = await figma.variables.getLocalVariableCollectionsAsync();
-          return Promise.all(
-            collections.map(async (collection) => {
-              const variables = await Promise.all(
-                collection.variableIds.map((id) => figma.variables.getVariableByIdAsync(id))
-              );
-              return {
-                id: collection.id,
-                name: collection.name,
-                modes: collection.modes.map((mode) => ({
-                  modeId: mode.modeId,
-                  name: mode.name,
-                })),
-                variables: variables
-                  .filter((v): v is Variable => v !== null)
-                  .map((variable) => ({
-                    id: variable.id,
-                    name: variable.name,
-                    resolvedType: variable.resolvedType,
-                    valuesByMode: Object.fromEntries(
-                      Object.entries(variable.valuesByMode).map(([modeId, value]) => [
-                        modeId,
-                        serializeVariableValue(value),
-                      ])
-                    ),
-                  })),
-              };
-            })
-          );
-        };
-        let collections: Awaited<ReturnType<typeof readCollections>>;
+        let collections: Awaited<ReturnType<typeof readVariableCollections>>;
         try {
-          collections = await readCollections();
+          collections = await readVariableCollections(figma.variables);
         } catch (err) {
           // FigJam may not offer the variables API at all: say so instead of
           // failing. In a design file the error stands.
@@ -1484,7 +1264,7 @@ const handleRequest = async (
         }
 
         const target = await findTextTarget(nodeId, "set_text_content");
-        await loadFontsForTextNode(target.text);
+        await loadFontsForText(target.text);
 
         const previousCharacters = target.text.characters;
         target.text.characters = text;
@@ -1513,7 +1293,7 @@ const handleRequest = async (
         // Refuse what the target cannot take before the first write.
         assertTextPropertiesSupported(target, params);
 
-        await loadFontsForTextNode(text);
+        await loadFontsForText(text);
 
         if (typeof params.fontFamily === "string" || typeof params.fontStyle === "string") {
           const currentFontName = typeof text.fontName === "symbol" ? null : text.fontName;
@@ -1650,238 +1430,6 @@ const handleRequest = async (
           type: request.type,
           requestId: request.requestId,
           data: results.length === 1 ? results[0] : { updatedCount: results.length, results },
-        };
-      }
-      case "set_solid_fill": {
-        const nodeId = request.nodeIds && request.nodeIds[0];
-        if (!nodeId) {
-          throw new Error("nodeIds is required for set_solid_fill");
-        }
-
-        const node = await getSceneNodeById(nodeId);
-        const params = request.params ?? {};
-
-        if (typeof params.hex !== "string") {
-          throw new Error("hex is required");
-        }
-        const target = params.target === "stroke" ? "stroke" : "fill";
-        const opacity = typeof params.opacity === "number" ? params.opacity : undefined;
-
-        setSolidFill(node, params.hex, opacity, target);
-
-        return {
-          type: request.type,
-          requestId: request.requestId,
-          data: {
-            nodeId: node.id,
-            nodeName: node.name,
-            applied: {
-              target,
-              hex: params.hex,
-              opacity: opacity ?? 1,
-            },
-          },
-        };
-      }
-      case "set_gradient_fill": {
-        const nodeId = request.nodeIds && request.nodeIds[0];
-        if (!nodeId) {
-          throw new Error("nodeIds is required for set_gradient_fill");
-        }
-
-        const node = await getSceneNodeById(nodeId);
-        const params = request.params ?? {};
-
-        const target = params.target === "stroke" ? "stroke" : "fill";
-        if (target === "fill" && !("fills" in node)) {
-          throw new Error(`Node does not support fills: ${node.id}`);
-        }
-        if (target === "stroke" && !("strokes" in node)) {
-          throw new Error(`Node does not support strokes: ${node.id}`);
-        }
-
-        const gradientType =
-          typeof params.gradientType === "string" ? (params.gradientType as string) : "LINEAR";
-        const paintType = `GRADIENT_${gradientType}` as GradientPaintType;
-        if (
-          paintType !== "GRADIENT_LINEAR" &&
-          paintType !== "GRADIENT_RADIAL" &&
-          paintType !== "GRADIENT_ANGULAR" &&
-          paintType !== "GRADIENT_DIAMOND"
-        ) {
-          throw new Error(`Unsupported gradient type: ${gradientType}`);
-        }
-
-        if (!Array.isArray(params.gradientStops) || params.gradientStops.length < 2) {
-          throw new Error("gradientStops must have at least 2 entries");
-        }
-        const stops = params.gradientStops as GradientStopInput[];
-
-        const transform =
-          Array.isArray(params.gradientTransform) && params.gradientTransform.length === 2
-            ? (params.gradientTransform as Transform)
-            : undefined;
-
-        const opacity = typeof params.opacity === "number" ? params.opacity : undefined;
-
-        const paint = buildGradientPaint(paintType, stops, transform, opacity);
-
-        if (target === "fill") {
-          (node as GeometryMixin & { fills: ReadonlyArray<Paint> }).fills = [paint];
-        } else {
-          (node as GeometryMixin & { strokes: ReadonlyArray<Paint> }).strokes = [paint];
-        }
-
-        return {
-          type: request.type,
-          requestId: request.requestId,
-          data: {
-            nodeId: node.id,
-            nodeName: node.name,
-            applied: {
-              target,
-              gradientType: paintType,
-              stops: paint.gradientStops.length,
-            },
-          },
-        };
-      }
-      case "set_effects": {
-        const nodeId = request.nodeIds && request.nodeIds[0];
-        if (!nodeId) {
-          throw new Error("nodeIds is required for set_effects");
-        }
-
-        const node = await getSceneNodeById(nodeId);
-        if (!("effects" in node)) {
-          throw new Error(`Node does not support effects: ${node.id}`);
-        }
-
-        const params = request.params ?? {};
-        if (!Array.isArray(params.effects)) {
-          throw new Error("effects must be an array (pass [] to clear)");
-        }
-
-        const built = (params.effects as Array<Record<string, unknown>>).map((raw, i): Effect => {
-          const type = raw.type;
-          if (type === "DROP_SHADOW" || type === "INNER_SHADOW") {
-            if (typeof raw.color !== "string") {
-              throw new Error(`effects[${i}].color must be a hex string`);
-            }
-            const offset = raw.offset as { x?: unknown; y?: unknown } | undefined;
-            if (!offset || typeof offset.x !== "number" || typeof offset.y !== "number") {
-              throw new Error(`effects[${i}].offset must be {x,y} numbers`);
-            }
-            if (typeof raw.radius !== "number") {
-              throw new Error(`effects[${i}].radius must be a number`);
-            }
-            const rgb = parseHexColor(raw.color);
-            const alpha = typeof raw.opacity === "number" ? raw.opacity : 1;
-            return {
-              type,
-              color: { r: rgb.r, g: rgb.g, b: rgb.b, a: alpha },
-              offset: { x: offset.x, y: offset.y },
-              radius: raw.radius,
-              spread: typeof raw.spread === "number" ? raw.spread : 0,
-              visible: raw.visible === undefined ? true : Boolean(raw.visible),
-              blendMode:
-                typeof raw.blendMode === "string" ? (raw.blendMode as BlendMode) : "NORMAL",
-            };
-          }
-          if (type === "LAYER_BLUR" || type === "BACKGROUND_BLUR") {
-            if (typeof raw.radius !== "number") {
-              throw new Error(`effects[${i}].radius must be a number`);
-            }
-            return {
-              type,
-              radius: raw.radius,
-              visible: raw.visible === undefined ? true : Boolean(raw.visible),
-            } as Effect;
-          }
-          throw new Error(`Unsupported effect type at effects[${i}]: ${String(type)}`);
-        });
-
-        (node as BlendMixin & { effects: ReadonlyArray<Effect> }).effects = built;
-
-        return {
-          type: request.type,
-          requestId: request.requestId,
-          data: {
-            nodeId: node.id,
-            nodeName: node.name,
-            applied: { count: built.length },
-          },
-        };
-      }
-      case "set_stroke_properties": {
-        const nodeId = request.nodeIds && request.nodeIds[0];
-        if (!nodeId) {
-          throw new Error("nodeIds is required for set_stroke_properties");
-        }
-
-        const node = await getSceneNodeById(nodeId);
-        const params = request.params ?? {};
-        const applied: Record<string, unknown> = {};
-
-        if (typeof params.strokeWeight === "number") {
-          if (!("strokeWeight" in node)) {
-            throw new Error(`Node does not support strokeWeight: ${node.id}`);
-          }
-          (node as MinimalStrokesMixin).strokeWeight = params.strokeWeight;
-          applied.strokeWeight = params.strokeWeight;
-        }
-
-        if (
-          params.strokeAlign === "INSIDE" ||
-          params.strokeAlign === "OUTSIDE" ||
-          params.strokeAlign === "CENTER"
-        ) {
-          if (!("strokeAlign" in node)) {
-            throw new Error(`Node does not support strokeAlign: ${node.id}`);
-          }
-          (node as MinimalStrokesMixin).strokeAlign = params.strokeAlign;
-          applied.strokeAlign = params.strokeAlign;
-        }
-
-        if (Array.isArray(params.dashPattern)) {
-          if (!("dashPattern" in node)) {
-            throw new Error(`Node does not support dashPattern: ${node.id}`);
-          }
-          const pattern = (params.dashPattern as unknown[]).map((n, i) => {
-            if (typeof n !== "number" || n < 0) {
-              throw new Error(`dashPattern[${i}] must be a non-negative number`);
-            }
-            return n;
-          });
-          (node as MinimalStrokesMixin).dashPattern = pattern;
-          applied.dashPattern = pattern;
-        }
-
-        if (typeof params.strokeCap === "string") {
-          if (!("strokeCap" in node)) {
-            throw new Error(`Node does not support strokeCap: ${node.id}`);
-          }
-          (node as SceneNode & { strokeCap: StrokeCap }).strokeCap = params.strokeCap as StrokeCap;
-          applied.strokeCap = params.strokeCap;
-        }
-
-        if (typeof params.strokeJoin === "string") {
-          if (!("strokeJoin" in node)) {
-            throw new Error(`Node does not support strokeJoin: ${node.id}`);
-          }
-          (node as SceneNode & { strokeJoin: StrokeJoin }).strokeJoin =
-            params.strokeJoin as StrokeJoin;
-          applied.strokeJoin = params.strokeJoin;
-        }
-
-        return {
-          type: request.type,
-          requestId: request.requestId,
-          data: {
-            nodeId: node.id,
-            nodeName: node.name,
-            applied,
-          },
         };
       }
       case "set_auto_layout": {
@@ -2021,7 +1569,7 @@ const handleRequest = async (
         if (typeof params.fillHex === "string") {
           const fillOpacity =
             typeof params.fillOpacity === "number" ? params.fillOpacity : undefined;
-          setSolidFill(frame, params.fillHex, fillOpacity);
+          applySolidPaint(frame, params.fillHex, fillOpacity);
         }
 
         await appendToParentIfProvided(frame, params.parentId);
@@ -2131,7 +1679,7 @@ const handleRequest = async (
         if (typeof params.fillHex === "string") {
           const fillOpacity =
             typeof params.fillOpacity === "number" ? params.fillOpacity : undefined;
-          setSolidFill(node, params.fillHex, fillOpacity);
+          applySolidPaint(node, params.fillHex, fillOpacity);
         }
 
         if (shapeType === "LINE" && typeof params.strokeHex !== "string") {
@@ -2145,7 +1693,7 @@ const handleRequest = async (
           // line, or rectangle created above, and all three have strokes.
           const strokeOpacity =
             typeof params.strokeOpacity === "number" ? params.strokeOpacity : undefined;
-          setSolidFill(node, params.strokeHex, strokeOpacity, "stroke");
+          applySolidPaint(node, params.strokeHex, strokeOpacity, "stroke");
         }
 
         if ("strokeWeight" in node && typeof params.strokeWeight === "number") {
@@ -2679,7 +2227,14 @@ const handleRequest = async (
         }
         const animationStyleData = request.params?.animationStyleData as
           AnimationStyleConfiguration | undefined;
-        node.applyAnimationStyle(styleId, animationStyleData);
+        try {
+          node.applyAnimationStyle(styleId, animationStyleData);
+        } catch (error) {
+          const reason = error instanceof Error ? error.message : String(error);
+          throw new Error(
+            `apply_animation_style failed on ${node.id}: ${reason}. animationStyleData is { type?, duration?, timelineOffset?, props? }; preset options such as direction or distance go under props (get_motion_styles lists them)`
+          );
+        }
         return {
           type: request.type,
           requestId: request.requestId,
@@ -2954,10 +2509,10 @@ const handleRequest = async (
             applyTextFill(shape.text, params.textFillHex, numberParam(params.textFillOpacity));
           }
           if (typeof params.fillHex === "string") {
-            setSolidFill(shape, params.fillHex, numberParam(params.fillOpacity));
+            applySolidPaint(shape, params.fillHex, numberParam(params.fillOpacity));
           }
           if (typeof params.strokeHex === "string") {
-            setSolidFill(shape, params.strokeHex, numberParam(params.strokeOpacity), "stroke");
+            applySolidPaint(shape, params.strokeHex, numberParam(params.strokeOpacity), "stroke");
           }
           if (typeof params.strokeWeight === "number") shape.strokeWeight = params.strokeWeight;
           if (typeof params.width === "number" && typeof params.height === "number") {
@@ -3046,7 +2601,7 @@ const handleRequest = async (
             connector.connectorEnd = endpoint(end);
           }
           if (typeof params.strokeHex === "string") {
-            setSolidFill(connector, params.strokeHex, undefined, "stroke");
+            applySolidPaint(connector, params.strokeHex, undefined, "stroke");
           }
           if (typeof params.strokeWeight === "number") connector.strokeWeight = params.strokeWeight;
           if (typeof params.text === "string" && params.text !== "") {
@@ -3089,7 +2644,7 @@ const handleRequest = async (
             section.resizeWithoutConstraints(params.width, params.height);
           }
           if (typeof params.fillHex === "string") {
-            setSolidFill(section, params.fillHex, numberParam(params.fillOpacity));
+            applySolidPaint(section, params.fillHex, numberParam(params.fillOpacity));
           }
           if (typeof params.sectionContentsHidden === "boolean") {
             section.sectionContentsHidden = params.sectionContentsHidden;
@@ -3290,6 +2845,46 @@ const handleRequest = async (
           type: request.type,
           requestId: request.requestId,
           data: answer,
+        };
+      }
+      // Upstream's modules (registry.ts).
+      case "set_solid_fill":
+      case "set_gradient_fill":
+      case "set_effects":
+      case "set_stroke_properties":
+      case "add_component_property":
+      case "apply_effect_style":
+      case "apply_paint_style":
+      case "apply_text_style":
+      case "bind_variables":
+      case "clear_paints":
+      case "combine_as_variants":
+      case "create_component_from_node":
+      case "create_effect_style":
+      case "create_instance":
+      case "create_paint_style":
+      case "create_text_style":
+      case "create_variable_collection":
+      case "create_variables":
+      case "create_variant_matrix":
+      case "delete_component_property":
+      case "delete_styles":
+      case "delete_variables":
+      case "edit_component_property":
+      case "set_flow_starting_points":
+      case "set_image_fill":
+      case "set_instance_properties":
+      case "set_layout_sizing":
+      case "set_node_constraints":
+      case "set_reactions":
+      case "set_variable_mode":
+      case "update_style":
+      case "update_variable_collection":
+      case "update_variables": {
+        return {
+          type: request.type,
+          requestId: request.requestId,
+          data: await runOperation(request.type, request.nodeIds, request.params),
         };
       }
       case "whoami":
@@ -3508,6 +3103,15 @@ figma.ui.onmessage = async (message) => {
 
   if (message.type === "show-nodes") {
     await showNodes(message.nodeIds, message.select === true);
+    return;
+  }
+
+  if (message.type === "jump-to-node") {
+    try {
+      await jumpToNode(String(message.nodeId ?? ""));
+    } catch (err) {
+      figma.notify(err instanceof Error ? err.message : String(err), { error: true });
+    }
     return;
   }
 

@@ -7,8 +7,8 @@ paths:
 
 ## Landmarks
 
-- `plugin/src/main/code.ts:552` — the dispatcher calls `assertEditorSupports` before any tool runs.
-- `plugin/src/main/capabilities.ts:64` — `CAPABILITIES`; `:148` — `assertEditorSupports`, which
+- `plugin/src/main/code.ts:773` — the dispatcher calls `assertEditorSupports` before any tool runs.
+- `plugin/src/main/capabilities.ts:64` — `CAPABILITIES`; `:186` — `assertEditorSupports`, which
   takes the editor as a parameter rather than reading `figma.editorType`, so the gate is
   unit-testable. **The table is keyed by the request type the plugin receives, not the MCP tool
   name** — `generate_diagram` arrives as `render_diagram`, and an entry under the tool name never
@@ -23,12 +23,12 @@ paths:
   apply), `layout-actions.ts` and `text-target.ts`. Batches and layout helpers check every input
   before the first write; the creators resolve `parentId` before creating and `removeOnFailure`
   after.
-- `plugin/src/main/serializer.ts:506` — `serializeNode`, `async` and awaited at four call sites in
+- `plugin/src/main/serializer.ts:577` — `serializeNode`, `async` and awaited at four call sites in
   `code.ts`. Only `get_design_context` type-errors if you forget an `await` — the other three type
   `data` as `unknown` and will happily ship an unresolved promise. The `figma` lookups it hands to
-  `references.ts` live at `:412`; the helper modules never name the global.
+  `references.ts` live at `:419`; the helper modules never name the global.
   `docs/reference/serialized-nodes.md` documents the emitted shape — update it with the serializer.
-- `plugin/src/main/code.ts:2564` — the UI block that closes the file: window sizing (numbers in
+- `plugin/src/main/code.ts:2981` — the UI block that closes the file: window sizing (numbers in
   `panel-size.ts`), the `ui-collapsed` and `theme-override` `figma.clientStorage` keys, and the
   `request-ui-state` / `set-ui-collapsed` / `set-theme-override` messages. `figma.showUI` runs
   with `visible: false` and the panel is shown only once both stored values resolve, so anything
@@ -61,8 +61,8 @@ paths:
   helpers and its message handler: `DEV_BUILD` is `Boolean(import.meta.env.…)`, a value Rollup's
   tree-shaking doesn't fold, and the unminified main bundle keeps those guarded paths. The guards
   keep it from reading, storing or posting an override. Test that behaviour
-  (`theme-override.test.ts`'s stable cases), not the bundle text. A dev build opens at 145 px
-  instead of 121 for its Theme row (`src/main/panel-size.ts`); change both if the panel's rows
+  (`theme-override.test.ts`'s stable cases), not the bundle text. A dev build opens at 169 px
+  instead of 145 for its Theme row (`src/main/panel-size.ts`); change both if the panel's rows
   change.
 - **The main thread delivers messages to the panel only when it yields.** A walk of resolved
   promises (the serializer) never does, so its `figma.ui.postMessage` calls all arrive with the
@@ -78,7 +78,9 @@ paths:
   `figma.getNodeByIdAsync`, `instance.getMainComponentAsync()`, `figma.getStyleByIdAsync`,
   `figma.variables.getVariableByIdAsync`.
 - **New modules must not reference the `figma` global.** Take lookups as parameters; that is the
-  only reason they can be unit-tested under Bun.
+  only reason they can be unit-tested under Bun. The exception is the folders ported from upstream
+  (`appearance/`, `components/`, `variables/`, … behind `registry.ts`): they name `figma` and their
+  tests install a fake `globalThis.figma`, so a later sync still merges into the same files.
 - **Reading a permission-gated global is what throws.** Without `teamlibrary` in the manifest, the
   property read `figma.teamLibrary` throws before any method runs, so passing it as an argument
   escapes every try/catch in the callee. Pass a getter (`() => figma.teamLibrary`) and read it

@@ -25,6 +25,18 @@ export type VariableLookup = (
 
 export type CollectionLookup = (id: string) => Promise<{ name: string } | null>;
 
+/** A mode set on the node itself, rather than inherited: "Theme is Dark here". */
+export interface VariableModeRef {
+  collectionId: string;
+  collectionName?: string;
+  modeId: string;
+  modeName?: string;
+}
+
+export type ModeLookup = (
+  collectionId: string
+) => Promise<{ name: string; modes?: ReadonlyArray<{ modeId: string; name: string }> } | null>;
+
 export type StyleLookup = (id: string) => Promise<{ name: string } | null>;
 
 interface VariableAlias {
@@ -83,6 +95,32 @@ export const resolveBoundVariables = async (
       const ref: VariableRef = { property, variableId: id, variableName: variable.name };
       if (collection) ref.collectionName = collection.name;
       return ref;
+    })
+  );
+};
+
+/**
+ * Names the variable modes pinned on a node (`explicitVariableModes`, collection id to mode id).
+ * @returns One entry per pinned collection, or undefined when the node inherits every mode.
+ */
+export const resolveVariableModes = async (
+  explicitModes: unknown,
+  lookupCollection: ModeLookup
+): Promise<VariableModeRef[] | undefined> => {
+  if (!explicitModes || typeof explicitModes !== "object") return undefined;
+  const pinned = Object.entries(explicitModes as Record<string, string>);
+  if (pinned.length === 0) return undefined;
+  return Promise.all(
+    pinned.map(async ([collectionId, modeId]): Promise<VariableModeRef> => {
+      const collection = await lookupCollection(collectionId);
+      if (!collection) return { collectionId, modeId };
+      const modeName = collection.modes?.find((mode) => mode.modeId === modeId)?.name;
+      return {
+        collectionId,
+        collectionName: collection.name,
+        modeId,
+        ...(modeName === undefined ? {} : { modeName }),
+      };
     })
   );
 };

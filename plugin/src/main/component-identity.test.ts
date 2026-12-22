@@ -65,6 +65,19 @@ describe("serializeComponentIdentity", () => {
     });
   });
 
+  test("keeps a written description and a variant's own values", () => {
+    expect(
+      serializeComponentIdentity({
+        ...variant,
+        description: "Main action",
+        variantProperties: { Size: "M" },
+      })
+    ).toMatchObject({ description: "Main action", variantProperties: { Size: "M" } });
+    expect(serializeComponentIdentity({ ...set, description: "  " })).not.toHaveProperty(
+      "description"
+    );
+  });
+
   test("omits empty definitions", () => {
     expect(serializeComponentIdentity(standalone)).toEqual({ key: "dividerkey" });
   });

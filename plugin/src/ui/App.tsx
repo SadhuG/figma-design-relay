@@ -206,6 +206,37 @@ function ThemeSwitch({ theme, onFlip }: { theme: Theme; onFlip: () => void }) {
   );
 }
 
+/** Goes to a layer by its id: selects it and zooms to it. A wrong id is a Figma notification. */
+function JumpRow() {
+  const [nodeId, setNodeId] = useState("");
+  return (
+    <form
+      className="row jump"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (nodeId.trim() === "") return;
+        parent.postMessage({ pluginMessage: { type: "jump-to-node", nodeId } }, "*");
+      }}
+    >
+      <label className="row-label" htmlFor="jump-node-id">
+        Go to layer
+      </label>
+      <input
+        id="jump-node-id"
+        className="jump-input"
+        placeholder="Node ID, like 12:345"
+        spellCheck={false}
+        autoComplete="off"
+        value={nodeId}
+        onChange={(event) => setNodeId(event.target.value)}
+      />
+      <button type="submit" className="button">
+        Go
+      </button>
+    </form>
+  );
+}
+
 export default function App() {
   const [connected, setConnected] = useState(false);
   /** An attempt has failed or a connection dropped; until then the panel is just connecting. */
@@ -722,6 +753,7 @@ export default function App() {
               <span className="row-label">Relay</span>
               <span className="row-value mono">{relayRowText(RELAY_ADDRESS, !lost)}</span>
             </div>
+            <JumpRow />
             {DEV_SLOT ? (
               <div className="row theme">
                 <span className="row-label">Theme</span>

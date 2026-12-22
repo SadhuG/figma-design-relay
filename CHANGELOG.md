@@ -21,6 +21,38 @@ Versions `0.9.0`–`0.11.0` have no tag of their own, so their headings have no 
 
 ## [Unreleased]
 
+## [0.15.1] - 2026-12-23
+
+Brings the relay level with upstream v0.0.31 (`gethopp/figma-mcp-bridge`, 17 commits since
+v0.0.24). Its design system tools now run through this relay's edit queue, undo steps, editor
+checks and follower checks.
+
+### Added
+
+- 29 tools, taking the total from 72 to 101. All but the last two work in design files only.
+  - Components: `create_component_from_node`, `combine_as_variants`, `create_variant_matrix`,
+    `add_component_property`, `edit_component_property`, `delete_component_property`,
+    `create_instance`, `set_instance_properties`.
+  - Variables: `create_variable_collection`, `update_variable_collection`, `create_variables`,
+    `update_variables`, `delete_variables`, `bind_variables`, `set_variable_mode`.
+  - Styles: `create_paint_style`, `create_text_style`, `create_effect_style`, `update_style`,
+    `delete_styles`, `apply_paint_style`, `apply_text_style`, `apply_effect_style`.
+  - Prototypes: `set_reactions`, `set_flow_starting_points`.
+  - Layout: `set_node_constraints`, `set_layout_sizing`.
+  - Fills: `set_image_fill`, `clear_paints`.
+- The plugin window has a **Go to layer** row: paste a node ID and Figma selects that layer and
+  scrolls to it, on any page of the file. The window is 24 px taller for it.
+- `set_stroke_properties` takes a weight per side (`strokeTopWeight` and the others).
+- `get_screenshot` takes a single `nodeId`; `save_screenshots` takes `overwrite` per item.
+- `get_design_context` and the node reads show which variable modes a layer pins, which component
+  properties drive it, a component's description and its variant properties.
+
+### Changed
+
+- `get_styles` and `get_variable_defs` return more of each style and variable, such as scopes, code
+  syntax and the variables a style is bound to.
+- Errors from checks on a tool's input start with the tool's name and the field.
+
 ## [0.15.0] - 2026-12-23
 
 Release 4 of the [relay reliability plan](https://github.com/SadhuG/figma-design-relay/blob/main/docs/superpowers/plans/2026-11-02-relay-reliability/00-overview.md):
@@ -796,7 +828,8 @@ Phase 1: `run_script`, the Plugin API escape hatch (R1–R10). The first version
 
 The upstream `@gethopp/figma-mcp-bridge` code this fork started from.
 
-[Unreleased]: https://github.com/SadhuG/figma-design-relay/compare/v0.15.0...HEAD
+[Unreleased]: https://github.com/SadhuG/figma-design-relay/compare/v0.15.1...HEAD
+[0.15.1]: https://github.com/SadhuG/figma-design-relay/compare/v0.15.0...v0.15.1
 [0.15.0]: https://github.com/SadhuG/figma-design-relay/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/SadhuG/figma-design-relay/compare/v0.13.0...v0.14.0
 [0.13.0]: https://github.com/SadhuG/figma-design-relay/compare/v0.12.0...v0.13.0

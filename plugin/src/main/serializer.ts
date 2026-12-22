@@ -1,7 +1,9 @@
 import {
   resolveBoundVariables,
   resolveStyleRef,
+  resolveVariableModes,
   type StyleRef,
+  type VariableModeRef,
   type VariableRef,
 } from "./references";
 import {
@@ -118,6 +120,8 @@ export interface SerializedDesign {
   propertyDefinitions?: Record<string, unknown>;
   propertyOwnerId?: string;
   boundVariables?: VariableRef[];
+  variableModes?: VariableModeRef[];
+  propertyReferences?: Record<string, string>;
   styles?: Record<string, StyleRef | "mixed">;
 }
 
@@ -421,7 +425,7 @@ const lookupVariable = (id: string) =>
 const lookupCollection = (id: string) =>
   orNull(async () => {
     const collection = await figma.variables.getVariableCollectionByIdAsync(id);
-    return collection ? { name: collection.name } : null;
+    return collection ? { name: collection.name, modes: collection.modes } : null;
   });
 
 const lookupStyle = (id: string) =>
@@ -458,12 +462,21 @@ const serializeDesign = async (
   }
   await pass(checkpoint);
 
-  const bound = await resolveBoundVariables(
-    raw.boundVariables as Record<string, unknown> | undefined,
-    lookupVariable,
-    lookupCollection
-  );
+  const [bound, modes] = await Promise.all([
+    resolveBoundVariables(
+      raw.boundVariables as Record<string, unknown> | undefined,
+      lookupVariable,
+      lookupCollection
+    ),
+    resolveVariableModes(raw.explicitVariableModes, lookupCollection),
+  ]);
   if (bound) design.boundVariables = bound;
+  if (modes) design.variableModes = modes;
+  // Which component property drives this layer's text, visibility or swapped component.
+  const references = Object.entries(raw.componentPropertyReferences ?? {}).filter(
+    (entry): entry is [string, string] => typeof entry[1] === "string"
+  );
+  if (references.length > 0) design.propertyReferences = Object.fromEntries(references);
   await pass(checkpoint);
 
   // Resolved concurrently: a library style that is slow or unreachable then costs

@@ -71,7 +71,7 @@ server/src/
   dashboard-http.ts guard, headers and file table for the status page
   election.ts   leader election
   schema.ts     Zod input schemas + the RPC validation layer
-  tools.ts      all 72 MCP tool registrations
+  tools.ts      all 101 MCP tool registrations
   fields.ts     the opt-in `fields` filter the JSON read tools apply to their replies
   content.ts    typed MCP content blocks (text + image) for tool results
   screenshot-result.ts get_screenshot's image blocks, tile labels and the per-call budget
@@ -152,7 +152,12 @@ plugin/src/
   main/undo.ts              isEditingRequest; one undo step per editing call
   main/retry.ts             retries image uploads on Figma's connection blips
   main/search.ts            search_design_system's matcher and ranker
-  main/panel-size.ts        the window's width and heights: 121 open (145 in a dev build), 36 collapsed
+  main/panel-size.ts        the window's width and heights: 145 open (169 in a dev build), 36 collapsed
+  main/registry.ts          the 29 tools ported from upstream v0.0.31, plus the fill, effect and stroke
+                            setters: request type → operation, run from code.ts's switch
+  main/{appearance,components,figma,imports,layout,prototype,session,styles,text,variables}/
+                            those operations, in upstream's folders so a later sync merges into
+                            the same files; batch.ts and params.ts are their shared helpers
   theme-override.ts         a dev build's stored theme override, shared by main and ui
   html-figma/               vendored html-to-figma importer (Figma half); fixtures/ holds the
                             fidelity page, its PNG and its exported JSON

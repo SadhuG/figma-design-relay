@@ -975,3 +975,240 @@ describe("import_html_layers keyed retry without its source file", () => {
     expect(JSON.stringify(result)).not.toContain("status 500");
   });
 });
+
+/** Each tool from upstream v0.0.31, its arguments, and what reaches the plugin after the hop. */
+const DESIGN_SYSTEM_CALLS: Array<
+  [tool: string, args: Record<string, unknown>, nodeIds: string[] | undefined, params: object]
+> = [
+  [
+    "set_node_constraints",
+    { nodeIds: ["1:2", "1:3"], horizontal: "STRETCH" },
+    ["1:2", "1:3"],
+    { horizontal: "STRETCH" },
+  ],
+  ["apply_paint_style", { nodeId: "1:2", styleId: "S:1," }, ["1:2"], { styleId: "S:1," }],
+  ["apply_text_style", { nodeId: "1:2", styleId: "Body" }, ["1:2"], { styleId: "Body" }],
+  ["apply_effect_style", { nodeId: "1:2", styleId: "Card" }, ["1:2"], { styleId: "Card" }],
+  ["create_component_from_node", { nodeId: "1:2", name: "Button" }, ["1:2"], { name: "Button" }],
+  [
+    "combine_as_variants",
+    { nodeIds: ["1:2", "1:3"], layout: "GRID", columns: 2 },
+    ["1:2", "1:3"],
+    { layout: "GRID", columns: 2 },
+  ],
+  [
+    "create_variant_matrix",
+    { componentId: "1:2", axes: { Type: ["A", "B"] }, gap: 24 },
+    ["1:2"],
+    { axes: { Type: ["A", "B"] }, gap: 24 },
+  ],
+  [
+    "add_component_property",
+    { componentId: "1:2", name: "Label", type: "TEXT", defaultValue: "Go", bindTo: ["1:3"] },
+    ["1:2"],
+    { name: "Label", type: "TEXT", defaultValue: "Go", bindTo: ["1:3"] },
+  ],
+  [
+    "edit_component_property",
+    { componentId: "1:2", property: "Label", defaultValue: "Save" },
+    ["1:2"],
+    { property: "Label", defaultValue: "Save" },
+  ],
+  [
+    "delete_component_property",
+    { componentId: "1:2", property: "Label", confirm: true },
+    ["1:2"],
+    { property: "Label", confirm: true },
+  ],
+  [
+    "create_instance",
+    { componentId: "1:2", variant: { State: "Hover" }, parentId: "1:9" },
+    ["1:2"],
+    { variant: { State: "Hover" }, parentId: "1:9" },
+  ],
+  [
+    "set_instance_properties",
+    { nodeId: "1:2", properties: { Label: "Save" } },
+    ["1:2"],
+    { properties: { Label: "Save" } },
+  ],
+  [
+    "create_variable_collection",
+    { name: "Theme", modes: ["Light", "Dark"] },
+    undefined,
+    { name: "Theme", modes: ["Light", "Dark"] },
+  ],
+  [
+    "update_variable_collection",
+    { collection: "Theme", addModes: ["Dim"] },
+    undefined,
+    { collection: "Theme", addModes: ["Dim"] },
+  ],
+  [
+    "create_variables",
+    {
+      collection: "Theme",
+      items: [{ name: "bg", type: "COLOR", valuesByMode: { Light: "#fff" } }],
+    },
+    undefined,
+    {
+      collection: "Theme",
+      items: [{ name: "bg", type: "COLOR", valuesByMode: { Light: "#fff" } }],
+    },
+  ],
+  [
+    "update_variables",
+    { items: [{ variable: "bg", value: { alias: "surface" } }] },
+    undefined,
+    { items: [{ variable: "bg", value: { alias: "surface" } }] },
+  ],
+  [
+    "delete_variables",
+    { variables: ["bg"], confirm: true },
+    undefined,
+    { variables: ["bg"], confirm: true },
+  ],
+  [
+    "bind_variables",
+    { nodeIds: ["1:2"], bindings: { fills: "bg", padding: null } },
+    ["1:2"],
+    { bindings: { fills: "bg", padding: null } },
+  ],
+  [
+    "set_variable_mode",
+    { nodeId: "1:2", collection: "Theme", mode: null },
+    ["1:2"],
+    { collection: "Theme", mode: null },
+  ],
+  [
+    "create_paint_style",
+    { name: "Brand", solid: { hex: "#ff0000" } },
+    undefined,
+    { name: "Brand", solid: { hex: "#ff0000" } },
+  ],
+  [
+    "create_text_style",
+    { name: "H1", fontFamily: "Inter", fontStyle: "Bold", fontSize: 28, lineHeightPx: 36 },
+    undefined,
+    { name: "H1", fontFamily: "Inter", fontStyle: "Bold", fontSize: 28, lineHeightPx: 36 },
+  ],
+  [
+    "create_effect_style",
+    { name: "Blur", effects: [{ type: "LAYER_BLUR", radius: 4 }] },
+    undefined,
+    { name: "Blur", effects: [{ type: "LAYER_BLUR", radius: 4 }] },
+  ],
+  ["update_style", { style: "H1", fontSize: 30 }, undefined, { style: "H1", fontSize: 30 }],
+  [
+    "delete_styles",
+    { styles: ["H1"], confirm: true },
+    undefined,
+    { styles: ["H1"], confirm: true },
+  ],
+  [
+    "set_flow_starting_points",
+    { flows: [{ nodeId: "1:2", name: "Main" }] },
+    undefined,
+    { flows: [{ nodeId: "1:2", name: "Main" }] },
+  ],
+  ["set_layout_sizing", { nodeId: "1:2", horizontal: "FILL" }, ["1:2"], { horizontal: "FILL" }],
+  ["clear_paints", { nodeIds: ["1:2"], target: "stroke" }, ["1:2"], { target: "stroke" }],
+];
+
+describe("the design system tools from upstream v0.0.31", () => {
+  test.each(DESIGN_SYSTEM_CALLS)(
+    "%s survives the follower hop",
+    async (tool, args, ids, params) => {
+      const result = await call(tool, { ...args, fileKey: "k" });
+      expect(result.isError, result.content[0].text).toBeUndefined();
+      expect(sent).toEqual([{ type: tool, nodeIds: ids, params, fileKey: "k" }] as SentRequest[]);
+    }
+  );
+
+  test("set_reactions fills in what Figma requires of a navigation", async () => {
+    await call("set_reactions", {
+      nodeId: "1:2",
+      reactions: [
+        {
+          trigger: { type: "ON_CLICK" },
+          actions: [
+            { type: "NODE", destinationId: "1:3", transition: { type: "PUSH", direction: "LEFT" } },
+          ],
+        },
+      ],
+    });
+    expect(sent[0].nodeIds).toEqual(["1:2"]);
+    expect((sent[0].params as any).reactions[0].actions[0]).toEqual({
+      type: "NODE",
+      destinationId: "1:3",
+      navigation: "NAVIGATE",
+      transition: {
+        type: "PUSH",
+        direction: "LEFT",
+        matchLayers: false,
+        easing: { type: "EASE_OUT" },
+        duration: 0.3,
+      },
+    });
+  });
+
+  test("a batch tool without a node is refused before anything is sent", async () => {
+    for (const [tool, args] of [
+      ["set_layout_sizing", { horizontal: "FILL" }],
+      ["clear_paints", {}],
+      ["set_node_constraints", { horizontal: "MIN" }],
+    ] as const) {
+      const result = await call(tool, args);
+      expect(result.isError).toBe(true);
+      expect(result.content[0].text).toContain("nodeId or nodeIds is required");
+    }
+    expect(sent).toEqual([]);
+  });
+
+  test("set_image_fill loads the image once and sends its bytes to every node", async () => {
+    const png = Buffer.from(await encodePixels(new Uint8Array(16).fill(255), 2, 2, "png")).toString(
+      "base64"
+    );
+    const result = await call("set_image_fill", {
+      nodeIds: ["1:2", "1:3"],
+      source: `data:image/png;base64,${png}`,
+      scaleMode: "TILE",
+    });
+    expect(result.isError, result.content[0].text).toBeUndefined();
+    expect(sent).toEqual([
+      {
+        type: "set_image_fill",
+        nodeIds: ["1:2", "1:3"],
+        params: { scaleMode: "TILE", imageBase64: png },
+        fileKey: undefined,
+      },
+    ]);
+    expect(runnerCalls).toEqual([]);
+  });
+
+  test("set_stroke_properties takes a weight for one side", async () => {
+    await call("set_stroke_properties", { nodeId: "1:2", strokeRightWeight: 1 });
+    expect(sent[0].params).toEqual({ strokeRightWeight: 1 });
+  });
+
+  test("get_screenshot takes one nodeId", async () => {
+    await call("get_screenshot", { nodeId: "1:2", raw: true });
+    expect(sent[0].nodeIds).toEqual(["1:2"]);
+  });
+
+  test("apply_animation_style names where a preset's option belongs", async () => {
+    const result = await call("apply_animation_style", {
+      nodeId: "1:2",
+      styleId: "fade",
+      animationStyleData: { direction: "up" },
+    });
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toContain("under props");
+  });
+
+  test("a refusal over the follower hop names the tool and the field", () => {
+    expect(validateRpc("create_variable_collection", undefined, {}).error).toBe(
+      "create_variable_collection: name is required"
+    );
+  });
+});

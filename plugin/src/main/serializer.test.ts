@@ -70,6 +70,20 @@ describe("serializeNode", () => {
     });
   });
 
+  test("a pinned variable mode and the property driving a layer are reported", async () => {
+    const out = await serializeNode({
+      ...rectangle,
+      explicitVariableModes: { "VariableCollectionId:9:9": "9:1" },
+      componentPropertyReferences: { visible: "Show icon#1:2", characters: undefined },
+    } as unknown as SceneNode);
+    expect(out.design?.variableModes).toHaveLength(1);
+    expect(out.design?.variableModes?.[0]).toMatchObject({
+      collectionId: "VariableCollectionId:9:9",
+      modeId: "9:1",
+    });
+    expect(out.design?.propertyReferences).toEqual({ visible: "Show icon#1:2" });
+  });
+
   test("a named text style resolves to its style name", async () => {
     const out = await serializeNode({
       ...rectangle,

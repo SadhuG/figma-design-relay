@@ -995,6 +995,10 @@ test("FigJam get_variable_defs keeps serialized values when variables work", asy
       name: "accent",
       resolvedType: "COLOR",
       valuesByMode: { m: { r: 1, g: 0, b: 0 } },
+      scopes: ["ALL_SCOPES"],
+      description: "",
+      hiddenFromPublishing: false,
+      codeSyntax: {},
     }),
   });
   const response = await dispatch("get_variable_defs");
@@ -3646,4 +3650,33 @@ test("a tool error carries the tool-error code, even when it reads like a refusa
   });
   expect(thrown.error).toContain("Unknown request type: run_script");
   expect(thrown.code).toBe("tool-error");
+});
+
+test("the panel's Go to layer selects a layer, and a wrong id is a notification", async () => {
+  const notified: string[] = [];
+  stub("notify", (text: string) => notified.push(text));
+  stub("viewport", { scrollAndZoomIntoView() {} });
+  const layer = { id: "7:7", type: "FRAME", name: "Card", parent: page };
+  nodes.set("7:7", layer);
+  stub("setCurrentPageAsync", async () => {});
+  await api.ui.onmessage({ type: "jump-to-node", nodeId: " 7-7 " });
+  expect(notified).toEqual([]);
+  expect((page as any).selection).toEqual([layer]);
+  delete (page as any).selection;
+  await api.ui.onmessage({ type: "jump-to-node", nodeId: "nope" });
+  expect(notified[0]).toMatch(/^Enter a node ID like/);
+});
+
+test("an upstream module's tool runs through the dispatcher as one undo step", async () => {
+  nodes.set("7:8", { id: "7:8", type: "FRAME", name: "Ghost", fills: [], strokes: [] });
+  commits.length = 0;
+  const response = await dispatch("clear_paints", ["7:8"], {});
+  expect(response.data).toMatchObject({ nodeId: "7:8", target: "fill", verified: true });
+  expect(commits).toEqual(["commit", "commit"]);
+});
+
+test("a design-only upstream tool is refused in FigJam before it runs", async () => {
+  api.editorType = "figjam";
+  const response = await dispatch("create_variable_collection", undefined, { name: "T" });
+  expect(response.error).toMatch(/requires design editor.*FigJam/);
 });

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { versionSummary, versionWarnings } from "./versions.js";
+import { requiredFeature, versionSummary, versionWarnings } from "./versions.js";
 
 const file = (over: Record<string, string> = {}) => ({
   fileKey: "k1",
@@ -92,5 +92,13 @@ describe("durability notes", () => {
     expect(lines).toContain(
       "Brand (relay-a-wxy12): a second window or a duplicate of an open file; its key lasts this session."
     );
+  });
+});
+
+describe("requiredFeature", () => {
+  test("a stroke weight for one side needs a plugin that knows the sides", () => {
+    expect(requiredFeature("set_stroke_properties", { strokeTopWeight: 0 })).toBe("sideStrokes");
+    expect(requiredFeature("set_stroke_properties", { strokeWeight: 2 })).toBeUndefined();
+    expect(requiredFeature("set_solid_fill", { strokeTopWeight: 1 })).toBeUndefined();
   });
 });

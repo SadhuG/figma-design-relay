@@ -8,9 +8,9 @@ export const UI_WIDTH = 320;
 export const UI_COLLAPSED_HEIGHT = 36;
 
 /**
- * The open window: rows 81 + spacer 4 + footer 36 = 121. A dev build shows a Theme row as well
- * (18 px and a 6 px gap), so it opens at 145.
+ * The open window: rows 105 + spacer 4 + footer 36 = 145. A dev build shows a Theme row as well
+ * (18 px and a 6 px gap), so it opens at 169.
  */
 export function uiExpandedHeight(devBuild: boolean): number {
-  return devBuild ? 145 : 121;
+  return devBuild ? 169 : 145;
 }

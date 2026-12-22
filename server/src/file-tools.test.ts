@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { executeSaveScreenshots, registerTools, sameFileSender } from "./tools.js";
@@ -87,6 +87,28 @@ test("screenshots refuse an external directory link before creating subdirectori
   expect(result.results[0].success).toBe(false);
   expect(result.results[0].error).toContain("inside");
   expect(await stat(path.join(outside, "new")).catch(() => null)).toBeNull();
+});
+
+test("screenshots replace an existing file only with overwrite: true", async () => {
+  const file = path.join(workspace, "icon.png");
+  await writeFile(file, "old");
+  const item = { nodeId: "1:1", outputPath: "icon.png" };
+  const refused = await executeSaveScreenshots(sender, [item]);
+  expect(refused.results[0].error).toContain("Pass overwrite: true");
+  expect(await readFile(file, "utf8")).toBe("old");
+  const replaced = await executeSaveScreenshots(sender, [{ ...item, overwrite: true }]);
+  expect(replaced.results[0].success).toBe(true);
+  expect(await readFile(file, "utf8")).toBe("new");
+  // No temporary file is left beside it.
+  expect(await readdir(workspace)).toEqual(["icon.png"]);
+});
+
+test("overwrite never replaces a folder", async () => {
+  await mkdir(path.join(workspace, "icon.png"));
+  const result = await executeSaveScreenshots(sender, [
+    { nodeId: "1:1", outputPath: "icon.png", overwrite: true },
+  ]);
+  expect(result.results[0].error).toContain("is a folder");
 });
 
 test("local image reads refuse an external directory link", async () => {

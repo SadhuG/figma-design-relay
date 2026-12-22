@@ -13,6 +13,7 @@ export interface NodeLike {
   name?: string;
   key?: string;
   description?: string;
+  variantProperties?: Record<string, string> | null;
   parent?: NodeLike | null;
   componentPropertyDefinitions?: Record<string, unknown>;
 }
@@ -37,6 +38,10 @@ export interface ComponentRef {
 
 export interface ComponentIdentity {
   key?: string;
+  /** The designer's documentation, when written. */
+  description?: string;
+  /** A variant's own values, such as `{ Type: "Primary", State: "Hover" }`. */
+  variantProperties?: Record<string, string>;
   propertyDefinitions?: Record<string, unknown>;
   /** Set only when the definitions came from a parent set rather than the node. */
   propertyOwnerId?: string;
@@ -83,6 +88,10 @@ export const serializeComponentIdentity = (node: NodeLike): ComponentIdentity | 
 
   const identity: ComponentIdentity = {};
   if (node.key) identity.key = node.key;
+  if (node.description?.trim()) identity.description = node.description;
+  if (owner.id !== node.id && node.variantProperties) {
+    identity.variantProperties = node.variantProperties;
+  }
 
   const definitions = owner.componentPropertyDefinitions;
   if (definitions && Object.keys(definitions).length > 0) {
