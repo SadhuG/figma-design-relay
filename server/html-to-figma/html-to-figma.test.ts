@@ -79,11 +79,10 @@ const fakeHead = { appendChild() {}, removeChild() {} };
 let pseudoRect: Rect = { left: 0, top: 0, width: 0, height: 0 };
 
 const fakeWindow = {
-  getComputedStyle: (el: FakeElement, pseudo?: string) => ({
-    ...DEFAULT_STYLE,
-    ...(el.styles[pseudo ?? "self"] ?? {}),
-    length: 0,
-  }),
+  getComputedStyle: (el: FakeElement, pseudo?: string) => {
+    const own = { ...DEFAULT_STYLE, ...(el.styles[pseudo ?? "self"] ?? {}) };
+    return { overflowX: own.overflow, overflowY: own.overflow, ...own, length: 0 };
+  },
   document: {
     createTreeWalker(root: FakeElement) {
       const order: FakeElement[] = [];
@@ -256,6 +255,10 @@ describe("htmlToFigma's mapDOM wiring", () => {
     expect(root(clipped({ height: 24 }, {}))).toEqual([]); // width: 0
     expect(root(clipped({ width: 24 }, {}))).toEqual([]); // height: 0
     expect(root(clipped({}, { display: "contents" }))).toHaveLength(1);
+    // overflow: clip can apply to one axis and let content out along the other
+    const visibleX = { overflow: "visible clip", overflowX: "visible", overflowY: "clip" };
+    expect(root(clipped({ height: 24 }, visibleX))).toHaveLength(1);
+    expect(root(clipped({ width: 24 }, visibleX))).toEqual([]);
     // absolutely positioned content is clipped only from its positioned ancestor up
     for (const [position, kept] of [
       ["static", 1],

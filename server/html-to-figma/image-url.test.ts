@@ -13,11 +13,21 @@ const source = (srcset: string, type = "", media = ""): PictureSource => ({ srcs
 const wide = (media: string) => media === "(min-width: 600px)";
 
 describe("shownImageUrl", () => {
-  test("the image the browser chose, else src", () => {
+  test("the picture source the browser chose, else src", () => {
     const shown = img({ currentSrc: "https://example.com/blog/wide.png" }, [source("wide.png")]);
     expect(shownImageUrl(shown, wide)).toBe("https://example.com/blog/wide.png");
     expect(shownImageUrl(img(), wide)).toBe("https://example.com/fallback.png");
     expect(shownImageUrl(img({ src: "" }), wide)).toBe("");
+  });
+
+  test("an <img>'s own srcset keeps src: the same picture, in a format every browser reads", () => {
+    const currentSrc = "https://example.com/image?format=avif";
+    expect(shownImageUrl(img({ currentSrc }), wide)).toBe("https://example.com/fallback.png");
+    // In a picture none of whose sources fits, too.
+    expect(
+      shownImageUrl(img({ currentSrc }, [source("narrow.png", "", "(max-width: 1px)")]), wide)
+    ).toBe("https://example.com/fallback.png");
+    expect(shownImageUrl(img({ currentSrc, src: "" }), wide)).toBe(currentSrc);
   });
 
   test("an AVIF or SVG source gives way to the page's next usable source for this width", () => {
@@ -36,8 +46,9 @@ describe("shownImageUrl", () => {
     expect(shownImageUrl(img({ currentSrc }, [source("a.avif?w=2")]), wide)).toBe(
       "https://example.com/fallback.png"
     );
-    expect(shownImageUrl(img({ currentSrc, src: "" }), wide)).toBe(currentSrc);
-    expect(shownImageUrl(img({ currentSrc, src: "https://example.com/b.avif" }), wide)).toBe(
+    const only = [source("a.avif?w=2")];
+    expect(shownImageUrl(img({ currentSrc, src: "" }, only), wide)).toBe(currentSrc);
+    expect(shownImageUrl(img({ currentSrc, src: "https://example.com/b.avif" }, only), wide)).toBe(
       currentSrc
     );
   });

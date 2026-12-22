@@ -50,8 +50,8 @@ modules and their tests, `tsconfig.json`) are the relay's own. In summary:
   `data-relay-measure="before"` or `"after"` on its element; the attribute, the span and the
   rule are removed in `finally` blocks.
 - `browser/text-to-figma.ts`: text layers carry `fontWeight` (`font-weight.ts`).
-- `browser/element-to-figma.ts`: SVG markup goes through `svgColours`; an `<img>` takes the
-  image the browser shows (`image-url.ts`), not its `src`.
+- `browser/element-to-figma.ts`: SVG markup goes through `svgColours`; an `<img>` in a
+  `<picture>` takes the source the browser chose (`image-url.ts`), not its `src`.
 - `browser/dom-utils.ts`: `isHidden` also hides what a zero-width box clips, and no longer
   counts `overflow` on a `display: contents` element.
 - All files are reformatted by the repository's Prettier config.

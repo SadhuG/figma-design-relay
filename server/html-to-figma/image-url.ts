@@ -9,7 +9,7 @@ export interface PictureSource {
 
 export interface ShownImage {
   src: string;
-  /** The image the browser chose from `src`, `srcset` and the picture's sources; "" until it has. */
+  /** The image the browser chose from the sources, `srcset` and `src`; "" until it has. */
   currentSrc: string;
   /** What relative addresses in a srcset start from. */
   baseURI: string;
@@ -35,16 +35,19 @@ function candidates(srcset: string, baseURI: string): string[] {
 }
 
 /**
- * The image the browser shows for an `<img>`, which in a `<picture>` or with a `srcset` is often
- * not its `src`. When that is an AVIF or SVG file, the page's own alternative instead: the next
- * source for this window size in another format, else `src`. `matches` is `matchMedia`.
+ * The address to import for an `<img>`. In a `<picture>` that is the source the browser chose,
+ * which can be another picture than `src`; when it is an AVIF or SVG file, the next source for
+ * this window size in another format, else `src`. An `<img>`'s own `srcset` holds the same picture
+ * as its `src` in other sizes, sometimes in a format only the server names, so `src` stays.
+ * `matches` is `matchMedia`.
  */
 export function shownImageUrl(img: ShownImage, matches: (media: string) => boolean): string {
-  const shown = img.currentSrc || img.src;
+  const shown = img.currentSrc;
   const fitting = img.sources.filter(({ media }) => !media || matches(media));
   const usable = (url: string) => !!url && !REFUSED_URL.test(url);
   const chosen = fitting.find(({ srcset }) => candidates(srcset, img.baseURI).includes(shown));
-  if (usable(shown) && !REFUSED_TYPE.test(chosen?.type ?? "")) return shown;
+  if (!chosen) return img.src || shown;
+  if (usable(shown) && !REFUSED_TYPE.test(chosen.type)) return shown;
 
   for (const { srcset, type } of fitting) {
     if (REFUSED_TYPE.test(type)) continue;

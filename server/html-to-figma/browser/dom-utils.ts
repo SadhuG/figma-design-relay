@@ -288,14 +288,17 @@ export function isHidden(element: Element, pseudo?: string) {
       return true;
     }
     // Some sites hide things by having overflow: hidden and height: 0, e.g. dropdown menus that animate height in
-    // relay: or width: 0, now that the content of a box too small to be a layer is kept. Overflow
+    // relay: or width: 0 (each side by its own axis' overflow), now that the content of a box too small to be a layer is kept. Overflow
     // does nothing without a box (display: contents), nor on an inline one, which is 0 wide when
     // all it holds is positioned, nor to absolutely positioned content whose containing block is
     // further up.
     const passedOver = absolute && computed.position === "static";
     if (computed.overflow !== "visible" && computed.display !== "contents" && !passedOver) {
       const { width, height } = el.getBoundingClientRect();
-      if (height < 1 || (width < 1 && computed.display !== "inline")) return true;
+      if (height < 1 && computed.overflowY !== "visible") return true;
+      if (width < 1 && computed.overflowX !== "visible" && computed.display !== "inline") {
+        return true;
+      }
     }
     if (!passedOver) absolute = computed.position === "absolute";
   } while ((el = el.parentElement));
