@@ -55,10 +55,11 @@ other symbol → `"mixed"`; circular references → `"[circular]"`; functions �
 - **`running` is not a failure.** Call `get_job` (with `waitMs`); do not re-run. `queued` means
   the same. If your client timed out first, look the call up before re-sending it: `get_job` with
   its `requestKey` and `fileKey`, or without a jobId. A `requestKey` is forgotten 30 minutes after
-  its job ended or when the leader relay session changes; then a re-send runs again, so make sure the first run has ended, then inspect the file. A job whose
-  end the relay never heard keeps its key: a re-send is refused, as the first run may still edit. It can go sooner only in a file with
-  more than 1,000 finished jobs, where jobs without a `requestKey` are removed first, then the
-  oldest keyed ones. Use a fresh one for each distinct script. Keys are per file, so pass
+  its job ended, when the leader relay session changes, or sooner in a file with more than 1,000
+  finished jobs (jobs without a `requestKey` are removed first, then the oldest keyed ones). A
+  forgotten key runs again, so make sure the first run has ended, then inspect the file. If the
+  relay never heard the first run end, it refuses a re-send past the 30 minutes too, but only
+  while it keeps the record. Use a fresh key for each distinct script. Keys are per file, so pass
   `fileKey` with one: without it, a key another file's job holds is refused, not run here.
 - **Results are kept for less than records.** A file keeps 100 finished results, plus up to 20
   more while some are unread. Past that, results already read go first, oldest first, then the

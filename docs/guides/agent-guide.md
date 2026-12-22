@@ -276,8 +276,8 @@ A call that can outlive one MCP call (`run_script`, `import_html_layers`, `gener
   `get_job`. A job ends as `done`, `failed`, `cancelled` or `lost`; `expired` is only the
   30-minute tombstone of a job that finished or was given up, not an ending. `search_design_system` answers a normal
   result instead: each file still searching is listed under `jobs` with its jobId (even when it
-  is the only file), and `get_job` with that jobId has its hits. A search re-sent with the
-  same `requestKey` and a `fileKey` answers from the stored result even if that file has
+  is the only file), and `get_job` with that jobId has its hits. While the relay keeps
+  the job, a search re-sent with the same `requestKey` and a `fileKey` answers from the stored result even if that file has
   disconnected; re-sent across several files, a file that disconnected since has its result in
   `get_job` with the `requestKey` and that `fileKey`.
 - **Ceilings.** A job that never reports progress fails at 15 minutes and the relay tries to
@@ -295,10 +295,11 @@ A call that can outlive one MCP call (`run_script`, `import_html_layers`, `gener
   recent jobs (without it, every file's). A `requestKey` is forgotten
   when the job expires (30 minutes after it ended), when the leader relay session changes, or,
   in a file with more than 1,000 finished jobs, when its record is removed (jobs without a
-  `requestKey` go first, then the oldest keyed ones, the 20 newest unread last); after that a
-  re-send runs again, so make sure the first run has ended, then inspect the file. A job whose end the relay never heard keeps its key past the 30 minutes: a
-  re-send is refused, because the first run may still be editing. Use a fresh
-  `requestKey` for each distinct script. Keys are per file, so pass `fileKey` with one: a
+  `requestKey` go first, then the oldest keyed ones, the 20 newest unread last). A forgotten key
+  runs again, so make sure the first run has ended, then inspect the file. If the relay never
+  heard the first run end, it refuses a re-send past the 30 minutes too, but only while it keeps
+  the record. Use a fresh
+  key for each distinct script. Keys are per file, so pass `fileKey` with one: a
   keyed edit sent without `fileKey` goes to the only connected file, and is refused when
   another file's job holds that key (most likely its retry after that file closed).
 - **Progress.** `relay.progress(done, total?, note?)` inside a script reports progress and
