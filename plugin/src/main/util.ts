@@ -3,6 +3,14 @@
 export const messageOf = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
 
+/** An error's message without its closing full stop, to put a next step after; or a fallback. */
+export const reasonOf = (error: unknown, fallback: string): string =>
+  (error instanceof Error && error.message.trim().replace(/[.\s]+$/, "")) || fallback;
+
+/** A thrown value as "TypeError: message". */
+export const nameAndMessage = (error: unknown): string =>
+  error instanceof Error ? `${error.name}: ${error.message}` : String(error);
+
 export const isNumber = (value: unknown): value is number =>
   typeof value === "number" && Number.isFinite(value);
 
@@ -18,6 +26,14 @@ export const str = (value: unknown): string | undefined =>
 /** Copies an object without the keys whose value is undefined. */
 export const compact = <T extends object>(value: T): T =>
   Object.fromEntries(Object.entries(value).filter(([, v]) => v !== undefined)) as T;
+
+/** The object, or undefined when it has no keys: a node with nothing to say says nothing. */
+export const orNothing = <T extends object>(value: T): T | undefined =>
+  Object.keys(value).length > 0 ? value : undefined;
+
+/** The named properties of a Figma object, whose own ones are getters a spread would miss. */
+export const pick = (value: object, ...keys: string[]): Record<string, unknown> =>
+  Object.fromEntries(keys.map((key) => [key, (value as Record<string, unknown>)[key]]));
 
 /** Throws; usable where an expression is needed. */
 export const fail = (message: string): never => {

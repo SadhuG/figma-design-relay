@@ -129,7 +129,7 @@ import {
 import { FILE_ID_KEY, FILE_NAME_KEY, createFileIdentity, newRelayId } from "./file-identity";
 import { UI_COLLAPSED_HEIGHT, UI_WIDTH, uiExpandedHeight } from "./panel-size";
 import { createThemeOverrideSaver, loadThemeOverride, type ThemeOverride } from "../theme-override";
-import { assign, fail, isNumber, messageOf, num, str } from "./util";
+import { assign, fail, isNumber, messageOf, num, pick, str } from "./util";
 
 /** Request params: JSON the server has validated, still read defensively. */
 type Params = Record<string, any>;
@@ -861,9 +861,6 @@ const layoutAction: Handler = (req) =>
   executeLayoutAction(req.type as LayoutRequestType, req.nodeIds, req.params, {
     getSceneNodeById,
   });
-
-const pick = (value: object, ...keys: string[]): Record<string, unknown> =>
-  Object.fromEntries(keys.map((key) => [key, (value as Record<string, unknown>)[key]]));
 
 /** run_script, with its helpers and fonts loaded first. */
 const runScriptRequest: Handler = async ({ params, requestId }, token) => {

@@ -1,101 +1,46 @@
 /**
- * Serializes the node types that exist only in FigJam.
- *
- * Connector endpoints are the point of this module. Without them a board
- * serializes as unrelated shapes and every diagram loses its topology — which
- * is the only part of a diagram that carries meaning.
- *
- * Sections need nothing here: they are containers, and the main serializer
- * already walks their children.
+ * The node types that exist only in FigJam. Connector endpoints are the point: without them a
+ * board reads as unrelated shapes. Sections need nothing here, being plain containers.
  */
+import { compact, num, str } from "./util";
 
-export interface FigJamFields {
-  text?: string;
-  authorName?: string;
-  shapeType?: string;
-  codeLanguage?: string;
-  connector?: {
-    /** Endpoint node id, or null when the endpoint floats free. */
-    from: string | null;
-    to: string | null;
-    lineType?: string;
-  };
-  table?: string[][];
-}
+type Raw = Record<string, any>;
 
-type Raw = Record<string, unknown>;
+const textOf = (node: Raw): string | undefined => str(node.text?.characters);
 
-const textOf = (node: Raw): string | undefined => {
-  const text = node.text as { characters?: string } | undefined;
-  return typeof text?.characters === "string" ? text.characters : undefined;
-};
+/** The attached node's id, or null when the endpoint floats free. */
+const endpointId = (endpoint: Raw | undefined): string | null =>
+  str(endpoint?.endpointNodeId) ?? null;
 
-const endpointId = (endpoint: unknown): string | null => {
-  const value = endpoint as { endpointNodeId?: string } | undefined;
-  return typeof value?.endpointNodeId === "string" ? value.endpointNodeId : null;
-};
-
-/**
- * Extracts the FigJam-specific fields of a node.
- * @param node - The raw scene node.
- * @returns The fields, or undefined when the node is not a FigJam type.
- */
-export const serializeFigJamNode = (node: Raw): FigJamFields | undefined => {
+/** A FigJam node's own fields, or undefined when it is no FigJam type. */
+export const serializeFigJamNode = (node: Raw): Raw | undefined => {
   switch (node.type) {
-    case "STICKY": {
-      const fields: FigJamFields = {};
-      const text = textOf(node);
-      if (text !== undefined) fields.text = text;
-      if (node.authorVisible === true && typeof node.authorName === "string") {
-        fields.authorName = node.authorName;
-      }
-      return fields;
-    }
-
-    case "CONNECTOR": {
-      const fields: FigJamFields = {
+    case "STICKY":
+      return compact({
+        text: textOf(node),
+        authorName: node.authorVisible === true ? str(node.authorName) : undefined,
+      });
+    case "CONNECTOR":
+      return compact({
         connector: {
           from: endpointId(node.connectorStart),
           to: endpointId(node.connectorEnd),
-          lineType: typeof node.connectorLineType === "string" ? node.connectorLineType : undefined,
+          lineType: str(node.connectorLineType),
         },
-      };
-      const text = textOf(node);
-      if (text !== undefined) fields.text = text;
-      return fields;
-    }
-
-    case "SHAPE_WITH_TEXT": {
-      const fields: FigJamFields = {};
-      const text = textOf(node);
-      if (text !== undefined) fields.text = text;
-      if (typeof node.shapeType === "string") fields.shapeType = node.shapeType;
-      return fields;
-    }
-
-    case "CODE_BLOCK": {
-      const fields: FigJamFields = {};
-      if (typeof node.code === "string") fields.text = node.code;
-      if (typeof node.codeLanguage === "string") fields.codeLanguage = node.codeLanguage;
-      return fields;
-    }
-
+        text: textOf(node),
+      });
+    case "SHAPE_WITH_TEXT":
+      return compact({ text: textOf(node), shapeType: str(node.shapeType) });
+    case "CODE_BLOCK":
+      return compact({ text: str(node.code), codeLanguage: str(node.codeLanguage) });
     case "TABLE": {
-      const rows = typeof node.numRows === "number" ? node.numRows : 0;
-      const columns = typeof node.numColumns === "number" ? node.numColumns : 0;
-      const cellAt = node.cellAt as ((r: number, c: number) => Raw) | undefined;
-      if (!cellAt || rows === 0 || columns === 0) return {};
-      const table: string[][] = [];
-      for (let row = 0; row < rows; row++) {
-        const line: string[] = [];
-        for (let column = 0; column < columns; column++) {
-          line.push(textOf(cellAt.call(node, row, column)) ?? "");
-        }
-        table.push(line);
-      }
-      return { table };
+      const rows = num(node.numRows) ?? 0;
+      const columns = num(node.numColumns) ?? 0;
+      if (!node.cellAt || rows === 0 || columns === 0) return {};
+      const range = (length: number) => Array.from({ length }, (_, i) => i);
+      const cell = (row: number, column: number) => textOf(node.cellAt(row, column)) ?? "";
+      return { table: range(rows).map((row) => range(columns).map((col) => cell(row, col))) };
     }
-
     default:
       return undefined;
   }

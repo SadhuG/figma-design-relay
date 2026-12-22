@@ -1,390 +1,163 @@
-import {
-  resolveBoundVariables,
-  resolveStyleRef,
-  type StyleRef,
-  type VariableRef,
-} from "./references";
-import {
-  serializeComponentIdentity,
-  serializeInstanceIdentity,
-  type ComponentRef,
-} from "./component-identity";
+import { resolveBoundVariables, resolveStyleRef } from "./references";
+import { serializeComponentIdentity, serializeInstanceIdentity } from "./component-identity";
 import {
   serializeAnnotations,
   serializeExportSettings,
   serializeLayoutIntent,
   serializeReactions,
   serializeRenderBounds,
-  type AnnotationSummary,
-  type Box,
-  type ExportSummary,
-  type LayoutIntent,
-  type ReactionSummary,
 } from "./intent";
-import { serializeFigJamNode, type FigJamFields } from "./figjam-serializer";
+import { serializeFigJamNode } from "./figjam-serializer";
 import { acquire, charge, checkBudget, release, type ReadBudget } from "./paged-read";
+import { compact, orNothing, pick } from "./util";
 
-// --- Serialized paint types (discriminated union) ---
-type SerializedSolidPaint = {
-  type: "SOLID";
-  color: string;
-  opacity?: number;
-};
+type Raw = Record<string, any>;
 
-type SerializedGradientPaint = {
-  type: "GRADIENT_LINEAR" | "GRADIENT_RADIAL" | "GRADIENT_ANGULAR" | "GRADIENT_DIAMOND";
-  gradientStops: { color: string; opacity: number; position: number }[];
-  gradientTransform: Transform;
-  opacity?: number;
-};
-
-type SerializedImagePaint = {
-  type: "IMAGE";
-  scaleMode: string;
-  imageHash?: string | null;
-  imageTransform?: Transform;
-  opacity?: number;
-};
-
-type SerializedPaint = SerializedSolidPaint | SerializedGradientPaint | SerializedImagePaint;
-
-// --- Serialized effect types ---
-type SerializedShadowEffect = {
-  type: "DROP_SHADOW" | "INNER_SHADOW";
-  color: string;
-  opacity: number;
-  offset: { x: number; y: number };
-  radius: number;
-  spread?: number;
-  blendMode: string;
-};
-
-type SerializedBlurEffect = {
-  type: "LAYER_BLUR" | "BACKGROUND_BLUR";
-  radius: number;
-};
-
-type SerializedEffect = SerializedShadowEffect | SerializedBlurEffect;
-
-// --- Serialized auto-layout ---
-type SerializedAutoLayout = {
-  direction: "HORIZONTAL" | "VERTICAL";
-  gap: number;
-  primaryAxisAlign: string;
-  counterAxisAlign: string;
-  primaryAxisSizing: string;
-  counterAxisSizing: string;
-  wrap?: string;
-  counterAxisSpacing?: number;
-};
-
-// --- Serialized styles ---
-type SerializedStyles = {
-  opacity?: number;
-  blendMode?: string;
-  visible?: boolean;
-  fills?: SerializedPaint[] | "mixed";
-  strokes?: SerializedPaint[] | "mixed";
-  strokeWeight?: number | "mixed";
-  strokeAlign?: string;
-  dashPattern?: number[];
-  effects?: SerializedEffect[];
-  cornerRadius?: number | "mixed";
-  cornerRadii?: {
-    topLeft: number;
-    topRight: number;
-    bottomRight: number;
-    bottomLeft: number;
-  };
-  cornerSmoothing?: number;
-  autoLayout?: SerializedAutoLayout;
-  padding?: { top: number; right: number; bottom: number; left: number };
-  clipsContent?: boolean;
-  rotation?: number;
-  constraints?: { horizontal: string; vertical: string };
-};
-
-type SerializedBounds = {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-};
-
-export interface SerializedDesign {
-  mainComponent?: ComponentRef;
-  componentProperties?: Record<string, { type: string; value: unknown }>;
-  key?: string;
-  propertyDefinitions?: Record<string, unknown>;
-  propertyOwnerId?: string;
-  boundVariables?: VariableRef[];
-  styles?: Record<string, StyleRef | "mixed">;
-}
-
-export type SerializedNode = FigJamFields & {
+/** A serialized node. docs/reference/serialized-nodes.md documents every field. */
+export type SerializedNode = {
   id: string;
   name: string;
   type: string;
-  bounds?: SerializedBounds;
-  characters?: string;
-  styles?: SerializedStyles;
   children?: SerializedNode[];
+  /** Visible children, in place of `children` at the depth limit. */
   childCount?: number;
-  design?: SerializedDesign;
-  layout?: LayoutIntent;
-  reactions?: ReactionSummary[];
-  annotations?: AnnotationSummary[];
-  exportSettings?: ExportSummary[];
-  renderBounds?: Box;
+  [field: string]: unknown;
 };
 
-const isMixed = (value: unknown): value is symbol => typeof value === "symbol";
+/** `figma.mixed` is a symbol. */
+const unmix = (value: unknown): unknown => (typeof value === "symbol" ? "mixed" : value);
 
-const toHex = (color: RGB): string => {
-  const clamp = (value: number) => Math.min(255, Math.max(0, Math.round(value * 255)));
-  const [r, g, b] = [clamp(color.r), clamp(color.g), clamp(color.b)];
-  return `#${[r, g, b].map((v) => v.toString(16).padStart(2, "0")).join("")}`;
-};
+const toHex = ({ r, g, b }: RGB): string =>
+  `#${[r, g, b]
+    .map((v) => Math.min(255, Math.max(0, Math.round(v * 255))))
+    .map((v) => v.toString(16).padStart(2, "0"))
+    .join("")}`;
 
-const serializeGradientStops = (
-  stops: readonly ColorStop[]
-): { color: string; opacity: number; position: number }[] =>
-  stops.map((stop) => ({
-    color: toHex(stop.color),
-    opacity: stop.color.a,
-    position: stop.position,
-  }));
-
-const serializePaints = (
-  paints: readonly Paint[] | symbol | undefined
-): SerializedPaint[] | "mixed" => {
-  if (isMixed(paints)) return "mixed";
-  if (!paints || !Array.isArray(paints)) return [];
-
-  return paints
-    .filter((paint) => paint.visible !== false)
-    .flatMap((paint): SerializedPaint[] => {
-      switch (paint.type) {
-        case "SOLID":
-          return [
-            {
-              type: "SOLID",
-              color: toHex(paint.color),
-              opacity: paint.opacity,
-            },
-          ];
-        case "GRADIENT_LINEAR":
-        case "GRADIENT_RADIAL":
-        case "GRADIENT_ANGULAR":
-        case "GRADIENT_DIAMOND":
-          return [
-            {
-              type: paint.type,
-              gradientStops: serializeGradientStops(paint.gradientStops),
-              gradientTransform: paint.gradientTransform,
-              opacity: paint.opacity,
-            },
-          ];
-        case "IMAGE":
-          return [
-            {
-              type: "IMAGE",
-              scaleMode: paint.scaleMode,
-              imageHash: paint.imageHash,
-              imageTransform: paint.imageTransform,
-              opacity: paint.opacity,
-            },
-          ];
-        default:
-          return [];
-      }
-    });
-};
-
-const serializeEffects = (effects: readonly Effect[]): SerializedEffect[] =>
-  effects
-    .filter((effect) => effect.visible !== false)
-    .flatMap((effect): SerializedEffect[] => {
-      switch (effect.type) {
-        case "DROP_SHADOW":
-        case "INNER_SHADOW":
-          return [
-            {
-              type: effect.type,
-              color: toHex(effect.color),
-              opacity: effect.color.a,
-              offset: effect.offset,
-              radius: effect.radius,
-              spread: effect.spread,
-              blendMode: effect.blendMode,
-            },
-          ];
-        case "LAYER_BLUR":
-        case "BACKGROUND_BLUR":
-          return [{ type: effect.type, radius: effect.radius }];
-        default:
-          return [];
-      }
-    });
-
-const serializeLineHeight = (lineHeight: LineHeight | symbol) => {
-  if (isMixed(lineHeight)) return "mixed";
-  if ("value" in lineHeight) {
-    return { value: lineHeight.value, unit: lineHeight.unit };
+const serializePaint = (paint: Paint): Raw[] => {
+  switch (paint.type) {
+    case "SOLID":
+      return [{ type: "SOLID", color: toHex(paint.color), opacity: paint.opacity }];
+    case "GRADIENT_LINEAR":
+    case "GRADIENT_RADIAL":
+    case "GRADIENT_ANGULAR":
+    case "GRADIENT_DIAMOND":
+      return [
+        {
+          ...pick(paint, "type", "gradientTransform", "opacity"),
+          gradientStops: paint.gradientStops.map(({ color, position }) => ({
+            color: toHex(color),
+            opacity: color.a,
+            position,
+          })),
+        },
+      ];
+    case "IMAGE":
+      return [pick(paint, "type", "scaleMode", "imageHash", "imageTransform", "opacity")];
+    default:
+      return [];
   }
-  return { unit: lineHeight.unit };
 };
 
-const serializeLetterSpacing = (letterSpacing: LetterSpacing | symbol) => {
-  if (isMixed(letterSpacing)) return "mixed";
-  return { value: letterSpacing.value, unit: letterSpacing.unit };
-};
-
-const getBounds = (node: SceneNode | PageNode): SerializedBounds | undefined => {
-  if ("x" in node && "y" in node && "width" in node && "height" in node) {
-    return {
-      x: node.x,
-      y: node.y,
-      width: node.width,
-      height: node.height,
-    };
+const serializeEffect = (effect: Effect): Raw[] => {
+  switch (effect.type) {
+    case "DROP_SHADOW":
+    case "INNER_SHADOW":
+      return [
+        {
+          ...pick(effect, "type", "offset", "radius", "spread", "blendMode"),
+          color: toHex(effect.color),
+          opacity: effect.color.a,
+        },
+      ];
+    case "LAYER_BLUR":
+    case "BACKGROUND_BLUR":
+      return [pick(effect, "type", "radius")];
+    default:
+      return [];
   }
-  return undefined;
 };
 
-const serializeText = (node: TextNode, base: SerializedNode) => {
-  let fontFamily: string | undefined;
-  let fontStyle: string | undefined;
-  if (typeof node.fontName === "symbol") {
-    fontFamily = "mixed";
-    fontStyle = "mixed";
-  } else if (node.fontName) {
-    fontFamily = node.fontName.family;
-    fontStyle = node.fontName.style;
-  }
+/** The visible entries of a paint or effect list. */
+const shown = <T extends { visible?: boolean }>(
+  list: unknown,
+  describe: (entry: T) => Raw[]
+): Raw[] | "mixed" => {
+  if (typeof list === "symbol") return "mixed";
+  return (Array.isArray(list) ? (list as T[]) : [])
+    .filter((entry) => entry.visible !== false)
+    .flatMap(describe);
+};
+
+/** Text styles that go out as they are, or as "mixed". */
+const TEXT_STYLES = [
+  "fontSize",
+  "fontWeight",
+  "textDecoration",
+  "textAlignHorizontal",
+  "textAlignVertical",
+  "textAutoResize",
+];
+
+const textStyles = (node: Raw): Raw => {
+  const measure = (value: Raw | symbol) =>
+    typeof value === "symbol" ? "mixed" : compact({ value: value.value, unit: value.unit });
+  const mixedFont = typeof node.fontName === "symbol";
   return {
-    ...base,
-    characters: node.characters,
-    styles: {
-      ...base.styles,
-      fontSize: isMixed(node.fontSize) ? "mixed" : node.fontSize,
-      fontFamily,
-      fontStyle,
-      fontWeight: isMixed(node.fontWeight) ? "mixed" : node.fontWeight,
-      textDecoration: isMixed(node.textDecoration) ? "mixed" : node.textDecoration,
-      lineHeight: serializeLineHeight(node.lineHeight),
-      letterSpacing: serializeLetterSpacing(node.letterSpacing),
-      textAlignHorizontal: isMixed(node.textAlignHorizontal) ? "mixed" : node.textAlignHorizontal,
-      textAlignVertical: isMixed(node.textAlignVertical) ? "mixed" : node.textAlignVertical,
-      textAutoResize: node.textAutoResize,
-    },
+    ...Object.fromEntries(TEXT_STYLES.map((key) => [key, unmix(node[key])])),
+    fontFamily: mixedFont ? "mixed" : node.fontName?.family,
+    fontStyle: mixedFont ? "mixed" : node.fontName?.style,
+    lineHeight: measure(node.lineHeight),
+    letterSpacing: measure(node.letterSpacing),
   };
 };
 
-const serializeStyles = (node: SceneNode | PageNode): SerializedStyles => {
-  const styles: SerializedStyles = {};
+/** Styles that go out as they are, or as "mixed", when the node has them. */
+const PLAIN_STYLES = [
+  "opacity",
+  "blendMode",
+  "visible",
+  "strokeWeight",
+  "strokeAlign",
+  "cornerRadius",
+  "clipsContent",
+];
 
-  if ("opacity" in node) {
-    styles.opacity = node.opacity as number;
+const serializeStyles = (node: Raw): Raw => {
+  const styles: Raw = {};
+  for (const key of PLAIN_STYLES) if (key in node) styles[key] = unmix(node[key]);
+  for (const key of ["fills", "strokes"]) {
+    if (key in node) styles[key] = shown(node[key], serializePaint);
   }
-  if ("blendMode" in node) {
-    styles.blendMode = node.blendMode as string;
-  }
-  if ("visible" in node) {
-    styles.visible = node.visible;
-  }
-
-  if ("fills" in node) {
-    styles.fills = serializePaints(node.fills);
-  }
-  if ("strokes" in node) {
-    styles.strokes = serializePaints(node.strokes);
-  }
-  if ("strokeWeight" in node) {
-    styles.strokeWeight = isMixed(node.strokeWeight) ? "mixed" : (node.strokeWeight as number);
-  }
-  if ("strokeAlign" in node) {
-    styles.strokeAlign = node.strokeAlign as string;
-  }
-  if ("dashPattern" in node) {
-    const pattern = node.dashPattern as readonly number[];
-    if (pattern.length > 0) {
-      styles.dashPattern = [...pattern];
-    }
-  }
-
-  if ("effects" in node) {
-    const effects = node.effects as readonly Effect[];
-    if (effects.length > 0) {
-      styles.effects = serializeEffects(effects);
-    }
-  }
-
-  if ("cornerRadius" in node) {
-    styles.cornerRadius = isMixed(node.cornerRadius) ? "mixed" : (node.cornerRadius as number);
-  }
+  if (node.dashPattern?.length > 0) styles.dashPattern = [...node.dashPattern];
+  if (node.effects?.length > 0) styles.effects = shown(node.effects, serializeEffect);
   if ("topLeftRadius" in node) {
-    const tl = node.topLeftRadius as number;
-    const tr = node.topRightRadius as number;
-    const br = node.bottomRightRadius as number;
-    const bl = node.bottomLeftRadius as number;
-    if (tl !== tr || tr !== br || br !== bl) {
-      styles.cornerRadii = {
-        topLeft: tl,
-        topRight: tr,
-        bottomRight: br,
-        bottomLeft: bl,
-      };
-    }
+    const radii = {
+      topLeft: node.topLeftRadius,
+      topRight: node.topRightRadius,
+      bottomRight: node.bottomRightRadius,
+      bottomLeft: node.bottomLeftRadius,
+    };
+    if (new Set(Object.values(radii)).size > 1) styles.cornerRadii = radii;
   }
-  if ("cornerSmoothing" in node) {
-    const smoothing = node.cornerSmoothing as number;
-    if (smoothing > 0) {
-      styles.cornerSmoothing = smoothing;
-    }
+  if (node.cornerSmoothing > 0) styles.cornerSmoothing = node.cornerSmoothing;
+  if ("layoutMode" in node && node.layoutMode !== "NONE") {
+    styles.autoLayout = {
+      direction: node.layoutMode,
+      gap: node.itemSpacing,
+      primaryAxisAlign: node.primaryAxisAlignItems,
+      counterAxisAlign: node.counterAxisAlignItems,
+      primaryAxisSizing: node.primaryAxisSizingMode,
+      counterAxisSizing: node.counterAxisSizingMode,
+      wrap: node.layoutWrap,
+      counterAxisSpacing: node.counterAxisSpacing,
+    };
   }
-
-  if ("layoutMode" in node) {
-    const mode = node.layoutMode as string;
-    if (mode !== "NONE") {
-      styles.autoLayout = {
-        direction: mode as "HORIZONTAL" | "VERTICAL",
-        gap: (node as FrameNode).itemSpacing,
-        primaryAxisAlign: (node as FrameNode).primaryAxisAlignItems as string,
-        counterAxisAlign: (node as FrameNode).counterAxisAlignItems as string,
-        primaryAxisSizing: (node as FrameNode).primaryAxisSizingMode as string,
-        counterAxisSizing: (node as FrameNode).counterAxisSizingMode as string,
-        wrap: "layoutWrap" in node ? (node.layoutWrap as string) : undefined,
-        counterAxisSpacing:
-          "counterAxisSpacing" in node ? (node.counterAxisSpacing as number) : undefined,
-      };
-    }
+  const { paddingTop: top, paddingRight: right, paddingBottom: bottom, paddingLeft: left } = node;
+  if ([top, right, bottom, left].some((side) => side > 0)) {
+    styles.padding = { top, right, bottom, left };
   }
-
-  if ("paddingLeft" in node) {
-    const top = node.paddingTop as number;
-    const right = node.paddingRight as number;
-    const bottom = node.paddingBottom as number;
-    const left = node.paddingLeft as number;
-    if (top > 0 || right > 0 || bottom > 0 || left > 0) {
-      styles.padding = { top, right, bottom, left };
-    }
-  }
-
-  if ("clipsContent" in node) {
-    styles.clipsContent = node.clipsContent as boolean;
-  }
-  if ("rotation" in node) {
-    const rotation = node.rotation as number;
-    if (rotation !== 0) {
-      styles.rotation = rotation;
-    }
-  }
-  if ("constraints" in node) {
-    const c = node.constraints as Constraints;
-    styles.constraints = { horizontal: c.horizontal, vertical: c.vertical };
-  }
-
+  if ("rotation" in node && node.rotation !== 0) styles.rotation = node.rotation;
+  if ("constraints" in node) styles.constraints = pick(node.constraints, "horizontal", "vertical");
   return styles;
 };
 
@@ -394,171 +167,120 @@ const STYLE_FIELDS = {
   effect: "effectStyleId",
   grid: "gridStyleId",
   text: "textStyleId",
-} as const;
-
-/**
- * Library variables, styles and components are fetched from Figma's servers on
- * first use, and that fetch can fail ("Unable to establish connection to
- * Figma"). A failed lookup is treated as unresolved — the reference keeps its
- * bare id — so one unreachable library token cannot fail a whole document read.
- */
-const orNull = async <T>(lookup: () => Promise<T | null>): Promise<T | null> => {
-  try {
-    return await lookup();
-  } catch {
-    return null;
-  }
 };
 
-const lookupVariable = (id: string) =>
-  orNull(async () => {
-    const variable = await figma.variables.getVariableByIdAsync(id);
-    return variable
-      ? { name: variable.name, variableCollectionId: variable.variableCollectionId }
-      : null;
-  });
-
-const lookupCollection = (id: string) =>
-  orNull(async () => {
-    const collection = await figma.variables.getVariableCollectionByIdAsync(id);
-    return collection ? { name: collection.name } : null;
-  });
-
-const lookupStyle = (id: string) =>
-  orNull(async () => {
-    const style = await figma.getStyleByIdAsync(id);
-    return style ? { name: style.name } : null;
-  });
-
 /**
- * Collects everything that ties a node to the design system: its component
- * identity, the variables bound to its properties, and the named styles it uses.
- * @param node - The scene node.
- * @returns The design block, or undefined when the node references nothing.
+ * A lookup that treats a failure as unresolved. Library assets are fetched from Figma's servers on
+ * first use, and one unreachable token must not fail a whole document read: it keeps its bare id.
  */
+const orNull =
+  <A extends unknown[], T>(lookup: (...args: A) => Promise<T | null | undefined>) =>
+  async (...args: A): Promise<T | null> => {
+    try {
+      return (await lookup(...args)) ?? null;
+    } catch {
+      return null;
+    }
+  };
+
+const lookupVariable = orNull((id: string) => figma.variables.getVariableByIdAsync(id));
+const lookupCollection = orNull((id: string) => figma.variables.getVariableCollectionByIdAsync(id));
+const lookupStyle = orNull((id: string) => figma.getStyleByIdAsync(id));
+const instanceIdentity = orNull(serializeInstanceIdentity);
+
 /** Awaits a checkpoint's pause, if it opened one. */
 const pass = async (checkpoint: SerializeOptions["onNode"]) => {
   const pause = checkpoint?.();
   if (pause) await pause;
 };
 
+/** What ties a node to the design system: component identity, bound variables and styles. */
 const serializeDesign = async (
-  node: SceneNode | PageNode,
+  node: Raw,
   checkpoint: SerializeOptions["onNode"]
-): Promise<SerializedDesign | undefined> => {
-  const raw = node as unknown as Record<string, unknown>;
-  const design: SerializedDesign = {};
-
-  if (node.type === "INSTANCE") {
-    const identity = await orNull(() => serializeInstanceIdentity(node as never));
-    if (identity) Object.assign(design, identity);
-  } else if (node.type === "COMPONENT" || node.type === "COMPONENT_SET") {
-    const identity = serializeComponentIdentity(node as never);
-    if (identity) Object.assign(design, identity);
-  }
+): Promise<Raw | undefined> => {
+  const identity =
+    node.type === "INSTANCE"
+      ? await instanceIdentity(node as never)
+      : serializeComponentIdentity(node as never);
   await pass(checkpoint);
-
-  const bound = await resolveBoundVariables(
-    raw.boundVariables as Record<string, unknown> | undefined,
+  const boundVariables = await resolveBoundVariables(
+    node.boundVariables,
     lookupVariable,
     lookupCollection
   );
-  if (bound) design.boundVariables = bound;
   await pass(checkpoint);
-
-  // Resolved concurrently: a library style that is slow or unreachable then costs
-  // one round-trip per node rather than one per style field.
-  const styles: Record<string, StyleRef | "mixed"> = {};
-  const resolved = await Promise.all(
+  // Concurrently: a slow library style then costs one round trip per node, not one per field.
+  const refs = await Promise.all(
     Object.entries(STYLE_FIELDS).map(
-      async ([name, field]) => [name, await resolveStyleRef(raw[field], lookupStyle)] as const
+      async ([name, field]) => [name, await resolveStyleRef(node[field], lookupStyle)] as const
     )
   );
-  for (const [name, ref] of resolved) {
-    if (ref) styles[name] = ref;
-  }
-  if (Object.keys(styles).length > 0) design.styles = styles;
-
-  return Object.keys(design).length > 0 ? design : undefined;
+  const styles = orNothing(compact(Object.fromEntries(refs)));
+  return orNothing(compact({ ...identity, boundVariables, styles }));
 };
 
 export interface SerializeOptions {
-  /**
-   * How many levels of children to descend. A node at the limit reports
-   * `childCount` — visible children only — in place of `children`, so the
-   * walk is bounded without a second pass. Omit to walk the whole tree.
-   */
+  /** How many levels of children to descend; omit to walk the whole tree. */
   maxDepth?: number;
   /**
-   * Called at each of a node's CHECKPOINTS_PER_NODE checkpoints; the panel's read progress counts
-   * these. A returned promise is awaited, which lets the walk yield to Figma.
+   * Called at each of a node's CHECKPOINTS_PER_NODE checkpoints, for the panel's read progress. A
+   * returned promise is awaited, which lets the walk yield to Figma.
    */
   onNode?: () => Promise<void> | undefined | void;
   /**
-   * A paged read's character budget (paged-read.ts). Each node adds its own serialized length as
-   * it is finished, so `spent` ends as the subtree's exact JSON length, and the walk throws
-   * OverBudget as soon as it passes `limit`. Omit for an unbounded read; the output is the same.
+   * A paged read's character budget. Each finished node adds its own length, so `spent` ends as
+   * the subtree's exact JSON length, and the walk throws OverBudget once it passes `limit`.
    */
   budget?: ReadBudget;
 }
 
 /**
- * Where a walk can yield: on entry, after each of the design lookups (instance identity, bound
- * variables, styles). A parent starts all its children at once and their lookups resolve
- * together, so the work after each await runs as one burst across the whole tree unless it can
- * pause there.
+ * Where a walk can yield: on entry and after each design lookup. A parent starts all its children
+ * at once and their lookups resolve together, so the work after each await is one burst across the
+ * whole tree unless it can pause there.
  */
 export const CHECKPOINTS_PER_NODE = 4;
 
 /** A node's own fields: everything but its children. */
 const serializeOwn = async (
   node: SceneNode | PageNode,
-  options: SerializeOptions
+  { onNode, budget }: SerializeOptions
 ): Promise<SerializedNode> => {
-  await pass(options.onNode);
-  checkBudget(options.budget);
-  const raw = node as unknown as Record<string, unknown>;
-  const base: SerializedNode = {
+  await pass(onNode);
+  checkBudget(budget);
+  const raw = node as unknown as Raw;
+  const bounds = ["x", "y", "width", "height"];
+  const styles = serializeStyles(raw);
+  const design = await serializeDesign(raw, onNode);
+  await pass(onNode);
+  checkBudget(budget);
+  return compact({
     id: node.id,
     name: node.name,
     type: node.type,
-    bounds: getBounds(node),
-    styles: serializeStyles(node),
-  };
-
-  const design = await serializeDesign(node, options.onNode);
-  if (design) base.design = design;
-  await pass(options.onNode);
-  checkBudget(options.budget);
-
-  const layout = serializeLayoutIntent(raw);
-  if (layout) base.layout = layout;
-
-  const reactions = serializeReactions(raw);
-  if (reactions) base.reactions = reactions;
-
-  const annotations = serializeAnnotations(raw);
-  if (annotations) base.annotations = annotations;
-
-  const exportSettings = serializeExportSettings(raw);
-  if (exportSettings) base.exportSettings = exportSettings;
-
-  const renderBounds = serializeRenderBounds(raw);
-  if (renderBounds) base.renderBounds = renderBounds;
-
-  // Stickies, connectors, shapes-with-text, code blocks and tables (FigJam).
-  const figjam = serializeFigJamNode(raw);
-  if (figjam && Object.keys(figjam).length > 0) Object.assign(base, figjam);
-
-  if (node.type === "TEXT") {
-    return serializeText(node, base);
-  }
-  return base;
+    bounds: bounds.every((key) => key in raw) ? pick(raw, ...bounds) : undefined,
+    styles: node.type === "TEXT" ? { ...styles, ...textStyles(raw) } : styles,
+    design,
+    layout: serializeLayoutIntent(raw),
+    reactions: serializeReactions(raw),
+    annotations: serializeAnnotations(raw),
+    exportSettings: serializeExportSettings(raw),
+    renderBounds: serializeRenderBounds(raw),
+    ...serializeFigJamNode(raw),
+    ...(node.type === "TEXT" ? { characters: node.characters } : {}),
+  });
 };
 
-/** Adds a finished node's own length to a budget; only a budgeted read pays for the stringify. */
-const chargeFor = (budget: ReadBudget | undefined, value: unknown, extra = 0) => {
-  if (budget) charge(budget, JSON.stringify(value).length + extra);
+/** A node with `children: []` to fill, or `childCount` at the depth limit, and the children. */
+const openNode = async (node: SceneNode | PageNode, options: SerializeOptions, depth: number) => {
+  const own = await serializeOwn(node, options);
+  if (node.type === "TEXT" || !("children" in node)) return { shell: own, children: [] };
+  const children = node.children.filter((child) => child.visible !== false);
+  if (options.maxDepth !== undefined && depth >= options.maxDepth) {
+    return { shell: { ...own, childCount: children.length }, children: [] };
+  }
+  return { shell: { ...own, children: [] }, children };
 };
 
 export const serializeNode = async (
@@ -567,56 +289,30 @@ export const serializeNode = async (
   depth = 0
 ): Promise<SerializedNode> => {
   const { budget } = options;
-  // A budgeted walk holds a place in its window while it serializes and charges this node, and
-  // gives it back before the children start, so a parent never blocks its own children.
+  // A budgeted walk holds a place in its window while it serializes this node, and gives it back
+  // before the children start, so a parent never blocks its own children.
   if (budget) await acquire(budget);
-  let base: SerializedNode;
-  let visible: readonly SceneNode[] | undefined;
+  let opened: Awaited<ReturnType<typeof openNode>>;
   try {
-    base = await serializeOwn(node, options);
-    if (node.type !== "TEXT" && "children" in node) {
-      const shown = node.children.filter((child) => child.visible !== false);
-      if (options.maxDepth !== undefined && depth >= options.maxDepth) {
-        base = { ...base, childCount: shown.length };
-        chargeFor(budget, base);
-      } else {
-        visible = shown;
-        // The children's lengths, plus a comma between each, complete the parent's.
-        chargeFor(budget, { ...base, children: [] }, Math.max(0, shown.length - 1));
-      }
-    } else {
-      chargeFor(budget, base);
-    }
+    opened = await openNode(node, options, depth);
+    // The children's lengths, plus a comma between each, complete the parent's.
+    const commas = Math.max(0, opened.children.length - 1);
+    if (budget) charge(budget, JSON.stringify(opened.shell).length + commas);
   } finally {
     if (budget) release(budget);
   }
-
-  if (!visible) return base;
+  const { shell, children } = opened;
+  if (!("children" in shell)) return shell;
   return {
-    ...base,
-    children: await Promise.all(visible.map((child) => serializeNode(child, options, depth + 1))),
+    ...shell,
+    children: await Promise.all(children.map((child) => serializeNode(child, options, depth + 1))),
   };
 };
 
-/**
- * A node's own fields with `children: []` (or `childCount` at the depth limit), for a paged
- * read that splits it: its children follow as items of their own.
- */
+/** A node without its children, for a paged read that sends them as items of their own. */
 export const serializeShell = async (
   node: SceneNode | PageNode,
   options: SerializeOptions = {},
   depth = 0
-): Promise<SerializedNode> => {
-  const own = { ...options, budget: undefined };
-  const base = await serializeOwn(node, own);
-  if (node.type !== "TEXT" && "children" in node) {
-    if (options.maxDepth !== undefined && depth >= options.maxDepth) {
-      return {
-        ...base,
-        childCount: node.children.filter((child) => child.visible !== false).length,
-      };
-    }
-    return { ...base, children: [] };
-  }
-  return base;
-};
+): Promise<SerializedNode> =>
+  (await openNode(node, { ...options, budget: undefined }, depth)).shell;

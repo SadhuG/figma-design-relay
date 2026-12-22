@@ -40,7 +40,7 @@ const rectangle = {
 describe("serializeNode", () => {
   test("a plain rectangle gains no new keys", async () => {
     const out = await serializeNode(rectangle);
-    expect(Object.keys(out).sort()).toEqual(["bounds", "id", "name", "styles", "type"]);
+    expect(Object.keys(out).sort()).toEqual(["id", "name", "styles", "type"]);
   });
 
   test("an instance carries its main component", async () => {
