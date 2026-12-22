@@ -26,6 +26,7 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { fileURLToPath } from "node:url";
+import { statSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { connect as netConnect } from "node:net";
 import { createInterface } from "node:readline/promises";
@@ -72,6 +73,7 @@ import {
 
 const here = dirname(fileURLToPath(import.meta.url));
 const serverEntry = resolve(here, "../dist/index.js");
+const BUILT_PANEL = resolve(here, "../../plugin/dist/index.html"); // the build writes it first
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 class SkipError extends Error {}
@@ -1190,14 +1192,24 @@ const DRIVEN = [
       const tag = c.tag("rebuild");
       c.start(c.main, sleepScript(tag, 60_000));
       const job = await c.find(c.main, tag);
-      await ask(
-        "In plugin/, run `bun run build` (the Dev plugin rebuilds and Figma reloads it). Press Enter at the moment you start the build."
-      );
-      const { job: end, seconds } = await waitLost(c, job.jobId, Date.now(), 60_000);
+      const shownAt = Date.now();
+      await ask("In plugin/, run `bun run build` (the Dev plugin rebuilds and Figma reloads it).");
+      // Timed from the build's first new file, so neither the build nor the person's Enter counts.
+      const builtAt = statSync(BUILT_PANEL).mtimeMs;
+      const { job: end } = await waitLost(c, job.jobId, Date.now(), 15_000);
       await ask("If the plugin did not come back, run it again from the Development menu.");
-      expect(end.state === "lost", `the job read ${end.state} after ${seconds.toFixed(1)} s`);
-      expect(seconds <= 5, `the job read lost only after ${seconds.toFixed(1)} s (expected 5 s)`);
-      return `lost ${seconds.toFixed(1)} s after the build started (record whether the close frame or the 30 s heartbeat caused it); reason: ${String(end.reason ?? "").slice(0, 100)}`;
+      expect(
+        builtAt > shownAt,
+        "the build wrote no new plugin/dist/index.html, so it proves nothing"
+      );
+      expect(end.state === "lost", `the job read ${end.state} 15 s after the build`);
+      expect(end.finishedAt > shownAt, "the job was lost before the rebuild was asked for");
+      const seconds = Math.max(0, (end.finishedAt - builtAt) / 1000);
+      expect(
+        seconds <= 5,
+        `the job was lost ${seconds.toFixed(1)} s after the new build (limit 5)`
+      );
+      return `lost ${seconds.toFixed(1)} s after the new build was written; reason: ${String(end.reason ?? "").slice(0, 100)}`;
     },
   },
   {
