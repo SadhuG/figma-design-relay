@@ -420,6 +420,38 @@ test("a quick edit still queued when its relay socket goes away never runs", asy
   expect(kept.visible).toBe(false);
 });
 
+// The relay's "may still finish" for a quick edit covers this: the edit left the queue before
+// the plugin heard the socket go. A script sent afterwards waits behind it, so a script that only
+// reads sees the finished edit.
+test("a quick edit that started before its socket went away finishes, and a later script sees it", async () => {
+  const node = box("4:30");
+  messages.length = 0;
+  const send = (payload: Record<string, unknown>) =>
+    api.ui.onmessage({ type: "server-request", payload });
+  const code = "await new Promise((r) => setTimeout(r, 20)); return 1;";
+  const script = send({ type: "run_script", requestId: "s-block", params: { code } });
+  const quick = send({
+    type: "set_node_properties",
+    requestId: "s-edit",
+    nodeIds: ["4:30"],
+    params: { visible: false },
+    deadlineAt: Date.now() + 180_000,
+  });
+  // The blocker ends and the edit starts before the panel reports the socket gone.
+  await script;
+  await api.ui.onmessage({ type: "relay-socket-gone" });
+  const check = send({
+    type: "run_script",
+    requestId: "s-check",
+    params: { code: 'return (await figma.getNodeByIdAsync("4:30")).visible;' },
+  });
+  await Promise.all([quick, check]);
+  const answer = (id: string) => messages.find((m) => m.requestId === id && m.type !== "queued");
+  expect(answer("s-edit").error).toBeUndefined();
+  expect(node.visible).toBe(false);
+  expect(answer("s-check").data).toMatchObject({ value: false });
+});
+
 // Only the plugin's own refusal carries the code: a script whose body throws the same words ran,
 // and may have changed the file.
 test('a script that throws "Not run:" itself is a tool error, not a pre-start refusal', async () => {

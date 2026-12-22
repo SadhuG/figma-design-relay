@@ -372,7 +372,7 @@ const MAY_STILL_RUN =
 
 /** Said of a quick edit whose connection dropped before its answer. */
 const EDIT_MAY_FINISH =
-  "The edit may already be under way in Figma and may still finish: check the file before retrying it.";
+  "The edit may already be under way in Figma and may still finish, and a read can miss it while it runs: check the file with a run_script that only reads (it waits behind the edit, unlike get_node) before retrying it.";
 
 /** What replaces MAY_STILL_RUN once the plugin has answered after all. */
 const HAS_ENDED = "The script has since ended: inspect the file before re-running.";

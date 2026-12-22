@@ -6475,6 +6475,9 @@ describe("lost and re-attached jobs", () => {
     target.close();
     expect(await edit).toContain("may still finish");
     expect(await edit).toContain("before retrying");
+    // A plain read can run before an edit already under way ends; a script waits its turn.
+    expect(await edit).toContain("a read can miss it");
+    expect(await edit).toContain("run_script that only reads");
     expect(await read).toMatch(/^Plugin disconnected: [^.]*$/);
   });
 
