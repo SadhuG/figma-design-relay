@@ -40,6 +40,12 @@ describe("shownImageUrl", () => {
     }
   });
 
+  test("an embedded src stays when the srcset image is one Figma refuses", () => {
+    const src = "data:image/png;base64,AAAA";
+    const currentSrc = "https://example.com/hero.avif";
+    expect(shownImageUrl(img({ currentSrc, src }), wide)).toBe(src);
+  });
+
   test("an AVIF or SVG source gives way to the page's next usable source for this width", () => {
     for (const type of ["image/avif", "image/svg+xml"]) {
       const shown = img({ currentSrc: "https://cdn.example.com/1" }, [

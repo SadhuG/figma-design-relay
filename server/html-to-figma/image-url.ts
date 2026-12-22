@@ -41,7 +41,7 @@ function candidates(srcset: string, baseURI: string): string[] {
  * which can be another picture than `src`; when it is an AVIF or SVG file, the next source for
  * this window size in another format, else `src`. An `<img>`'s own `srcset` holds the same picture
  * as its `src` in other sizes, sometimes in a format only the server names, so `src` stays,
- * unless it is only a placeholder: an SVG or AVIF file, or a data: url beside a real address.
+ * unless it is only a placeholder: an SVG or AVIF file, or a data: url beside a usable address.
  * `matches` is `matchMedia`.
  */
 export function shownImageUrl(img: ShownImage, matches: (media: string) => boolean): string {
@@ -50,8 +50,8 @@ export function shownImageUrl(img: ShownImage, matches: (media: string) => boole
   const usable = (url: string) => !!url && !REFUSED_URL.test(url);
   const chosen = fitting.find(({ srcset }) => candidates(srcset, img.baseURI).includes(shown));
   if (!chosen) {
-    const placeholder = !usable(img.src) || (isData(img.src) && !isData(shown));
-    return placeholder && shown ? shown : img.src;
+    const placeholder = isData(img.src) && !isData(shown) && usable(shown);
+    return (!usable(img.src) && shown) || placeholder ? shown : img.src;
   }
   if (usable(shown) && !REFUSED_TYPE.test(chosen.type)) return shown;
 
