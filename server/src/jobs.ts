@@ -262,6 +262,17 @@ export class JobStore {
     return found ? this.view(found) : undefined;
   }
 
+  /** Every job with this key that another file ran, newest first. */
+  findByKeyElsewhere(fileKey: string, requestKey: string): JobRecord[] {
+    const found: JobRecord[] = [];
+    for (const record of this.jobs.values()) {
+      if (record.requestKey === requestKey && !jobKeys(record).includes(fileKey)) {
+        found.unshift(this.view(record));
+      }
+    }
+    return found;
+  }
+
   list(fileKey?: string): JobSummary[] {
     const out: JobSummary[] = [];
     for (const record of this.jobs.values()) {

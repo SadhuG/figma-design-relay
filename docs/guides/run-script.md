@@ -58,7 +58,8 @@ other symbol → `"mixed"`; circular references → `"[circular]"`; functions �
   its job ended or when the leader relay session changes; then a re-send runs again. A job whose
   end the relay never heard keeps its key: a re-send is refused, as the first run may still edit. It can go sooner only in a file with
   more than 1,000 finished jobs, where jobs without a `requestKey` are removed first, then the
-  oldest keyed ones. Use a fresh one for each distinct script.
+  oldest keyed ones. Use a fresh one for each distinct script. Keys are per file, so pass
+  `fileKey` with one: without it, a key another file's job holds is refused, not run here.
 - **Results are kept for less than records.** A file keeps 100 finished results, plus up to 20
   more while some are unread. Past that, results already read go first, oldest first, then the
   oldest unread. The job's record stays: `get_job` and a re-send say its result is no longer

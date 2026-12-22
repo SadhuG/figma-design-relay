@@ -295,7 +295,9 @@ A call that can outlive one MCP call (`run_script`, `import_html_layers`, `gener
   `requestKey` go first, then the oldest keyed ones, the 20 newest unread last); after that a
   re-send runs again. A job whose end the relay never heard keeps its key past the 30 minutes: a
   re-send is refused, because the first run may still be editing. Use a fresh
-  `requestKey` for each distinct script.
+  `requestKey` for each distinct script. Keys are per file, so pass `fileKey` with one: a
+  keyed edit sent without `fileKey` goes to the only connected file, and is refused when
+  another file's job holds that key (most likely its retry after that file closed).
 - **Progress.** `relay.progress(done, total?, note?)` inside a script reports progress and
   extends its deadline; it is throttled to 5 a second. The other job tools report their own:
   `search_design_system` per batch of instances, `import_html_layers` per layer and

@@ -4526,6 +4526,101 @@ describe("requestKey", () => {
     expect(refused.data).toBeUndefined();
   });
 
+  /** Runs a keyed script with no fileKey in "first", then closes it and opens "second". */
+  async function keyedRunThenSwapFiles(answer: boolean): Promise<{
+    second: WebSocket;
+    jobId: string;
+  }> {
+    const first = await connect("first");
+    const frame = nextFrame(first);
+    const p1 = leader
+      .getBridge()
+      .sendWithParams("run_script", undefined, { code: "1", requestKey: "k" });
+    const request = await frame;
+    if (answer) {
+      first.send(JSON.stringify({ type: "run_script", requestId: request.requestId, data: "ok" }));
+      await p1;
+    } else {
+      void p1.catch(() => {});
+    }
+    const bridge = leader.getBridge();
+    first.close();
+    for (let i = 0; i < 200 && bridge.listConnectedFiles().length > 0; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    const second = await connect("second");
+    return { second, jobId: request.requestId };
+  }
+
+  test("a keyed edit with no fileKey is refused when another file's job holds the key", async () => {
+    const { second, jobId } = await keyedRunThenSwapFiles(true);
+    const seen = countFrames(second);
+    const refused = await leader
+      .getBridge()
+      .sendWithParams("run_script", undefined, { code: "1", requestKey: "k" })
+      .catch((err: Error) => ({ error: err.message }));
+    await settleLater();
+    expect(seen.frames).toHaveLength(0);
+    expect(refused.error).toContain(`job ${jobId}`);
+    expect(refused.error).toContain('(fileKey "first")');
+    expect(refused.error).toContain("nothing was sent");
+    expect(refused.error).toContain('fileKey "first"');
+    expect(leader.getBridge().jobs.list("second")).toHaveLength(0);
+  });
+
+  test("the refusal says to wait when the other file's job may still be running", async () => {
+    const { second, jobId } = await keyedRunThenSwapFiles(false);
+    const seen = countFrames(second);
+    const refused = await leader
+      .getBridge()
+      .sendWithParams("run_script", undefined, { code: "1", requestKey: "k" })
+      .catch((err: Error) => ({ error: err.message }));
+    await settleLater();
+    expect(seen.frames).toHaveLength(0);
+    expect(refused.error).toContain(`job ${jobId}`);
+    expect(refused.error).toContain("may still");
+  });
+
+  test("the same key with this file's fileKey runs here: keys are per file", async () => {
+    const { second } = await keyedRunThenSwapFiles(true);
+    const frame = nextFrame(second);
+    const p2 = leader
+      .getBridge()
+      .sendWithParams("run_script", undefined, { code: "1", requestKey: "k" }, "second");
+    const request = await frame;
+    second.send(JSON.stringify({ type: "run_script", requestId: request.requestId, data: "ok" }));
+    expect((await p2).error).toBeUndefined();
+  });
+
+  test("a search with no fileKey is not refused for another file's key: it edits nothing", async () => {
+    const first = await connect("first");
+    const frame = nextFrame(first);
+    const p1 = leader
+      .getBridge()
+      .sendWithParams("search_design_system", undefined, { query: "x", requestKey: "s" });
+    const request = await frame;
+    first.send(
+      JSON.stringify({ type: "search_design_system", requestId: request.requestId, data: [] })
+    );
+    await p1;
+    first.close();
+    const bridge = leader.getBridge();
+    for (let i = 0; i < 200 && bridge.listConnectedFiles().length > 0; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    const second = await connect("second");
+    const next = nextFrame(second);
+    const p2 = bridge.sendWithParams("search_design_system", undefined, {
+      query: "x",
+      requestKey: "s",
+    });
+    const again = await next;
+    second.send(
+      JSON.stringify({ type: "search_design_system", requestId: again.requestId, data: [] })
+    );
+    expect((await p2).error).toBeUndefined();
+  });
+
   test("expired key runs again", async () => {
     const target = await connect("target");
     const bridge = leader.getBridge();

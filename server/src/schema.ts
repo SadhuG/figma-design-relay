@@ -101,7 +101,7 @@ const requestKeyField = z
   .max(128)
   .optional()
   .describe(
-    "A key you choose for this call. Repeating the same key with the same parameters returns the first call's answer (marked duplicate: true) without running it again."
+    "A key you choose for this call. Repeating the same key with the same parameters returns the first call's answer (marked duplicate: true) without running it again. Keys are per file: pass fileKey with it, so a retry reaches the same file; without fileKey, a key that another file's job holds is refused."
   );
 
 /** Wire-free `fields` filter shared by the JSON read tools; the server applies it after the reply. */

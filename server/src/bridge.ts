@@ -2327,6 +2327,24 @@ ${notice}`);
         );
         return;
       }
+      // Keys are per file, so a keyed edit with no fileKey went to whichever file was the only
+      // one connected. If another file's job holds the key, this is most likely that job's retry
+      // after its file closed: running it here would make the edit twice, in two files.
+      if (requestKey !== undefined && !exactKey && jobTool !== "search_design_system") {
+        const now = this.jobs.time();
+        const elsewhere = this.jobs
+          .findByKeyElsewhere(entry.fileKey, requestKey)
+          .find((job) => !keyIsFree(job, now));
+        if (elsewhere) {
+          const runKey = routeKey(elsewhere);
+          rejectLogged(
+            new Error(
+              `requestKey "${requestKey}" belongs to job ${elsewhere.jobId}, which ran in file ${JSON.stringify(elsewhere.fileName)} (fileKey ${JSON.stringify(runKey)}), not in ${JSON.stringify(entry.fileName)}, the only file connected now; nothing was sent.${beforeOtherCall(elsewhere)} To repeat that job, pass fileKey ${JSON.stringify(runKey)}. To run this call in ${JSON.stringify(entry.fileName)}, pass its fileKey ${JSON.stringify(entry.fileKey)} with a new requestKey.`
+            )
+          );
+          return;
+        }
+      }
       // The key is the relay's own: the plugin never needs it.
       if (requestKey !== undefined) {
         const { requestKey: _own, ...forwarded } = params!;
