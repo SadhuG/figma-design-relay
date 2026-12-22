@@ -1204,7 +1204,12 @@ const DRIVEN = [
       );
       expect(end.state === "lost", `the job read ${end.state} 15 s after the build`);
       expect(end.finishedAt > shownAt, "the job was lost before the rebuild was asked for");
-      const seconds = Math.max(0, (end.finishedAt - builtAt) / 1000);
+      const seconds = (end.finishedAt - builtAt) / 1000;
+      // The build clears the old files just before it writes: a second early is still the rebuild.
+      expect(
+        seconds >= -1,
+        `the job was lost ${(-seconds).toFixed(1)} s before the new build, so the rebuild didn't cause it: run this check again`
+      );
       expect(
         seconds <= 5,
         `the job was lost ${seconds.toFixed(1)} s after the new build (limit 5)`

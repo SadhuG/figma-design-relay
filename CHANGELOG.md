@@ -29,9 +29,9 @@ script jobs.
   run as jobs. Past about 170 s the relay answers `running` with a `jobId` instead of timing out,
   keeps the late result, and `get_job` reads, waits for or lists jobs.
 - `requestKey` on those tools: repeating a call with the same key returns the first job instead
-  of running it twice, while the same relay session keeps the job's record. After a relay restart
-  the key is unknown: make sure the first run has ended and inspect the file before sending it
-  again.
+  of running it twice. The relay forgets a key 30 minutes after its job ended, sooner in a file
+  with very many jobs, and whenever the relay restarts. The same key then runs the edit again, so
+  make sure the first run has ended and inspect the file before sending it.
 - `cancel_job` stops a script at its next call into Figma (a script that pauses about 20 ms
   between batches); a queued job is removed before it starts.
 - Scripts receive `relay.progress(done, total, note)`; progress keeps a healthy job alive past
