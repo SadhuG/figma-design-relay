@@ -11,6 +11,8 @@ export interface SkippableStyle {
   filter?: string;
   backdropFilter?: string;
   mixBlendMode?: string;
+  maskImage?: string;
+  webkitMaskImage?: string;
   textShadow?: string;
 }
 
@@ -37,6 +39,8 @@ const FEATURES: [feature: string, uses: (style: SkippableStyle) => boolean][] = 
   ["filter", (s) => isSet(s.filter, "none")],
   ["backdrop-filter", (s) => isSet(s.backdropFilter, "none")],
   ["mix-blend-mode", (s) => isSet(s.mixBlendMode, "normal")],
+  // An icon drawn as a colour behind a mask arrives as a solid box.
+  ["mask", (s) => isSet(s.maskImage || s.webkitMaskImage, "none")],
   ["text-shadow", (s) => isSet(s.textShadow, "none")],
 ];
 
@@ -58,8 +62,16 @@ export function countSkipped(style: SkippableStyle, counts: SkippedCounts = {}):
  * is counted once per text layer (from the text's parent) rather than on every element.
  */
 export function elementSkipStyle(style: SkippableStyle): SkippableStyle {
-  const { backgroundImage, transform, clipPath, filter, backdropFilter, mixBlendMode } = style;
-  return { backgroundImage, transform, clipPath, filter, backdropFilter, mixBlendMode };
+  return {
+    backgroundImage: style.backgroundImage,
+    transform: style.transform,
+    clipPath: style.clipPath,
+    filter: style.filter,
+    backdropFilter: style.backdropFilter,
+    mixBlendMode: style.mixBlendMode,
+    maskImage: style.maskImage,
+    webkitMaskImage: style.webkitMaskImage,
+  };
 }
 
 export interface PseudoStyle {

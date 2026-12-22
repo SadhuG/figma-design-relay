@@ -38,7 +38,8 @@ modules and their tests, `tsconfig.json`) are the relay's own. In summary:
   one with `setContext`); `replaceSvgFill` is the fixed one from `svg-colours.ts`.
 - `browser/html-to-figma.ts`: children are ordered top-most first by
   `paint-order.ts`; skipped CSS is counted with `skipped.ts`; the root layer gains
-  `relaySerializer: 1` and `relaySkipped`.
+  `relaySerializer: 1` and `relaySkipped`. A layer goes under its nearest ancestor that became
+  a layer, so children of a parent with no box (`display: contents`, `<picture>`) are kept.
 - `browser/dom-utils.ts`: `getBoundingClientRectPseudo` creates its measuring span
   through `context.document`, like the rest of the module, so `setContext` applies. The span
   holds the pseudo-element's text (`pseudo-content.ts` reads it from the computed `content`),

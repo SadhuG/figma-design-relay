@@ -184,4 +184,25 @@ describe("htmlToFigma's mapDOM wiring", () => {
     expect(children[2]).toMatchObject({ x: 160, y: 0 });
     expect(children[3].children?.[0]).toMatchObject({ x: 0, y: 0, width: 3, height: 100 });
   });
+
+  test("a wrapper with no box of its own (display: contents) keeps its children", () => {
+    const box = (left: number, color: string) =>
+      new FakeElement(
+        { left, top: 20, width: 40, height: 20 },
+        { self: { backgroundColor: color } }
+      );
+    const none = { left: 0, top: 0, width: 0, height: 0 };
+    const contents = (...children: FakeElement[]) =>
+      new FakeElement(none, { self: { display: "contents" } }, children);
+    const parent = new FakeElement({ left: 10, top: 10, width: 300, height: 60 }, {}, [
+      box(20, "rgb(255, 0, 0)"),
+      contents(contents(box(80, "rgb(0, 255, 0)")), box(140, "rgb(0, 0, 255)")),
+      new FakeElement(none, { self: { display: "none" } }, [box(200, "rgb(9, 9, 9)")]),
+    ]);
+    new FakeElement({ left: 0, top: 0, width: 800, height: 600 }, {}, [parent]);
+
+    const root = htmlToFigma(parent as unknown as HTMLElement) as Layer;
+    // Top-most first; the child of the hidden wrapper stays out.
+    expect(root.children?.map((c) => c.x)).toEqual([130, 70, 10]);
+  });
 });

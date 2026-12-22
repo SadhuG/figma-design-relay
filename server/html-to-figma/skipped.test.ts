@@ -24,6 +24,12 @@ describe("countSkipped", () => {
     });
   });
 
+  test("a mask counts under either name, and none does not", () => {
+    expect(countSkipped({ maskImage: "url(icon.svg)" })).toEqual({ mask: 1 });
+    expect(countSkipped({ webkitMaskImage: "url(icon.svg)" })).toEqual({ mask: 1 });
+    expect(countSkipped({ maskImage: "none", webkitMaskImage: "none" })).toEqual({});
+  });
+
   test("radial, conic and repeating gradients count as gradients", () => {
     for (const backgroundImage of [
       "radial-gradient(circle, red, blue)",

@@ -33,6 +33,7 @@ const mapDOM = (root: Element): LayerNode => {
     // no longer declares it
   );
   const refs = new Map<Element, MetaLayerNode[]>();
+  const layered = new Set<Node>(); // relay: the elements that became a layer
   const skipped: SkippedCounts = {}; // relay
 
   let n: Node | null = walk.currentNode;
@@ -45,8 +46,15 @@ const mapDOM = (root: Element): LayerNode => {
       addConstraintToLayer(figmaEl, n as HTMLElement);
       countLayerSkips(n, figmaEl, skipped); // relay
 
-      const children = refs.get(n.parentElement) || [];
-      refs.set(n.parentElement, [...children, figmaEl]);
+      // relay: under the nearest element that became a layer. Upstream used the direct parent, so
+      // whatever sat in a parent with no box (display: contents, <picture>) was lost.
+      let parent: Element = n.parentElement;
+      while (!layered.has(parent) && parent !== root && parent.parentElement) {
+        parent = parent.parentElement;
+      }
+      layered.add(n);
+      const children = refs.get(parent) || [];
+      refs.set(parent, [...children, figmaEl]);
       elems.push(figmaEl as WithMeta<LayerNode>);
     }
   } while ((n = walk.nextNode()));

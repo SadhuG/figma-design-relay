@@ -171,7 +171,9 @@ requests in flight, jobs the edit queue released while they still run included: 
 ends while one runs comes with no cursor, `editRunning: true` and a note to read again from the
 start once the edit finishes. Editing a style or variable
 in Figma (not through the relay) fires no `nodechange`, so it does not make a cursor stale: later
-parts may then show the new style or variable names.
+parts may then show the new style or variable names. Nor does pressing Ctrl+Z on an edit the relay
+made (measured 2026-12-23): Figma sends the page no `nodechange` for it, so after an undo in the
+middle of a paged read, read again from the start.
 
 ## Why the lookups are async
 

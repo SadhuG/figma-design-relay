@@ -18,7 +18,7 @@ with its tag.
 
 ## [Unreleased]
 
-## [0.15.0] - 2026-12-22
+## [0.15.0] - 2026-12-23
 
 Release 4 of the [relay reliability plan](https://github.com/SadhuG/figma-design-relay/blob/main/docs/superpowers/plans/2026-11-02-relay-reliability/00-overview.md):
 polish.
@@ -50,7 +50,8 @@ polish.
   cursor; a cursor goes stale when the page changes or an edit is running.
 - `import_html_layers` loads images (data URLs, workspace files, web addresses; WebP converted),
   keeps the page's stacking order and font weights, and reports CSS it skipped in `skipped`.
-  Layer files may be up to 80 MB when most of it is embedded images.
+  Layer files may be up to 80 MB when most of it is embedded images. Content inside wrappers with
+  no box of their own (`display: contents`, `<picture>`) is no longer lost.
 
 ### Fixed
 

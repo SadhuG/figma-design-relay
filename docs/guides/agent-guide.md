@@ -254,15 +254,18 @@ Every tip carries a mark:
 Turns a web page, or one part of it, into editable Figma layers in two steps: a script in the
 browser describes the page as JSON, then `import_html_layers` builds it in Figma. Each item below
 was re-tested on 2026-11-14 with the fidelity fixture
-(`plugin/src/html-figma/fixtures/fidelity.html`, exported in Chromium to `fidelity.json`). The
-import into real Figma is _pending the v0.15.0 live check_; items that depend on it say so.
+(`plugin/src/html-figma/fixtures/fidelity.html`, exported in Chromium to `fidelity.json`), and imported
+into real Figma on 2026-12-23, beside github.com/about and a long Wikipedia article.
 
 **How to import.** _fixed in v0.15.0_
 
 1. Load the relay's own serializer into the page: `http://127.0.0.1:<port>/html-to-figma.js`
    (the leader's port, shown on the dashboard; 1994 for the stable relay). Use a `<script>` tag
    or Playwright's `page.addScriptTag({ url })`. Don't `fetch` it: the relay refuses requests
-   from other origins.
+   from other origins. On a public website Chrome refuses to load a script from your own
+   computer (seen 2026-12-23 on example.com and github.com), so pass the file instead:
+   `page.addScriptTag({ path })` with the relay's `server/dist/html-to-figma.js`, and create the
+   context with `bypassCSP: true` when the site's Content Security Policy blocks scripts.
 2. Run `await htmlFigma.htmlToFigmaAsync('body')`, or a narrower selector such as `'#main'`. It
    embeds the page's images when the page may fetch them (same origin, or allowed by CORS);
    the rest keep their address, and the relay loads them during the import. The export
@@ -297,26 +300,27 @@ POST it to a small local server that writes the file. _still needed_
   still loading then are left out and counted. WebP images are converted to PNG. SVG and AVIF
   image files are left out with a note: inline the `<svg>` in the page (or use `create_svg`),
   and convert AVIF to PNG or JPEG. If Figma refuses an image, its reason is in `notes`. The `img:<path>` workaround is no longer needed.
-  _fixed in v0.15.0, pending the v0.15.0 live check_
+  _fixed in v0.15.0_
 - **Stacking order inverted.** Layers now follow z-index, then page order: in the fixture,
   z-index 2 sits above z-index 1, and of two overlapping boxes with the same z-index the later
   one is on top. Not modelled: a positioned `z-index: auto` box painting above later
   unpositioned siblings, text painting above earlier block backgrounds, order across separate
   stacking contexts, and a child with a negative z-index, which lands under its parent's
   border instead of above it. Check
-  those by eye after the import. _fixed in v0.15.0, pending the v0.15.0 live check_
+  those by eye after the import. _fixed in v0.15.0_
 - **Font weights collapsed to Regular.** Each text layer carries its weight (400, 500, 600 and
   700 in the fixture), and the import picks Regular, Medium, SemiBold or Bold from the installed
   family, falling back to the nearest style it has (Roboto Regular when the family isn't
   installed).
-  _fixed in v0.15.0, pending the v0.15.0 live check_
+  _fixed in v0.15.0_
 - **SVG `<polygon fill="rgb(...)">` imported with no fill.** `rgb()`/`rgba()` fills and strokes
   and `currentColor` are now converted to hex before Figma reads the SVG (the fixture's
   polygon arrives as `fill="#ff8000"`, its stroke icon as `#c82878`). Not converted: `oklch()`,
   `color()` and colours set in an inline `style`; `currentColor` takes the `<svg>` element's
-  colour, not each shape's. _fixed in v0.15.0, pending the v0.15.0 live check_
-- **Gradients, transforms, clip-path, filters, blend modes and text shadows aren't imported.**
-  They are now listed in `skipped`. In the fixture the gradient block arrives as an empty frame,
+  colour, not each shape's. _fixed in v0.15.0_
+- **Gradients, transforms, clip-path, masks, filters, blend modes and text shadows aren't imported.**
+  They are now listed in `skipped`. An icon drawn as a colour behind a CSS mask arrives as a solid
+  square (`mask`). In the fixture the gradient block arrives as an empty frame,
   and the square rotated 45° arrives unrotated at the size of its rotated outline (45 px for a
   32 px square). Add gradients afterwards with `set_gradient_fill`, flatten photo-plus-gradient
   blocks by screenshotting the element with its text hidden, and replace rotated squares with
@@ -325,8 +329,7 @@ POST it to a small local server that writes the file. _still needed_
   does arrive where the browser draws it, at the text's size (the fixture's red "NEW" badge is
   a 45 × 17 px red box before the label, without the word); boxes whose content is a counter,
   `attr()` or an image come out narrower. Turn pseudo-elements that matter into real spans
-  before exporting. _still needed_ (the box: _fixed in v0.15.0, pending the v0.15.0 live
-  check_)
+  before exporting. _still needed_ (the box: _fixed in v0.15.0_)
 - **Wrapped paragraphs that mix plain text with `<strong>` or `<span>`.** Each run becomes its
   own text layer (the fixture's paragraph became five), and a run that wraps gets one box
   covering both lines from the left edge, so in Figma it overlaps the run before it. Not listed

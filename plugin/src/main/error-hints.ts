@@ -14,6 +14,8 @@ export interface ErrorHint {
   hint: (m: RegExpMatchArray, limits?: KnownLimits) => string;
 }
 
+const modes = (n: number): string => `${n} mode${n === 1 ? "" : "s"}`;
+
 export const ERROR_HINTS: ReadonlyArray<ErrorHint> = [
   {
     match: /object is not extensible/,
@@ -24,8 +26,8 @@ export const ERROR_HINTS: ReadonlyArray<ErrorHint> = [
     match: /Limited to (\d+) modes? only/,
     hint: (m, limits) =>
       limits?.variableModesPerCollection
-        ? `This file's Figma plan allows ${limits.variableModesPerCollection} modes per collection (remembered; whoami reports it). Use a second collection, or upgrade.`
-        : `The file's Figma plan allows ${m[1]} modes per collection. Use a second collection, or upgrade.`,
+        ? `This file's Figma plan allows ${modes(limits.variableModesPerCollection)} per collection (remembered; whoami reports it). Use a second collection, or upgrade.`
+        : `The file's Figma plan allows ${modes(Number(m[1]))} per collection. Use a second collection, or upgrade.`,
   },
   {
     match: /Cannot call with documentAccess: dynamic-page/,

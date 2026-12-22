@@ -77,7 +77,7 @@ describe("PlanLimits", () => {
 
   test("hint names the remembered limit", () => {
     const hint = withHint("Limited to 1 modes only", { variableModesPerCollection: 1 });
-    expect(hint).toContain("allows 1 modes per collection (remembered; whoami reports it)");
+    expect(hint).toContain("allows 1 mode per collection (remembered; whoami reports it)");
   });
 
   test("persists to clientStorage under the file key and loads it back", async () => {
