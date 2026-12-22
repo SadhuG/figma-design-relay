@@ -76,9 +76,10 @@ Every tip carries a mark:
   `set_node_properties`, the placement helpers in [`layout.md`](layout.md)). Reach for
   `run_script` only for what they cannot do. _fixed in v0.12.0_ (the instructions say so)
 - **Each editing call is one undo step.** A designer can undo a whole call with one Ctrl+Z, so
-  prefer one batched call over many small ones. _fixed in v0.12.0_ This holds while one agent
-  edits at a time. Two agents editing the same file at once can split each other's undo steps
-  until call queueing ships. _still needed_
+  prefer one batched call over many small ones. _fixed in v0.12.0_ Calls sent to one
+  `fileKey` queue up, so each keeps its own undo step (the exceptions: a released script, see Queueing
+  below, and a script that calls `figma.commitUndo()` itself). Two windows of the same file have separate queues: edits sent to both at once
+  can share or split undo steps, so inspect the file before undoing. _fixed in v0.14.0_
 - **Scripts are not atomic.** If one throws or times out halfway, its earlier edits stay. Return
   the ids of everything you create, and clean up by id. See [`run-script.md`](run-script.md).
   _fixed in v0.12.0_ (documented; no rollback exists in Figma)
@@ -98,8 +99,9 @@ Every tip carries a mark:
   _still needed_
 - **Do not spend awaits.** Fetch the nodes you need in one batch, then edit them with
   synchronous code. A loop that awaits once per node can stall behind Figma's re-render and run
-  into the 3-minute limit. _fixed in v0.12.0_ (in the instructions and the `run_script`
-  description)
+  into the relay's wait limit. _fixed in v0.12.0_ (in the instructions and the `run_script`
+  description) A script you want to be able to cancel is the exception: pause 20 ms between
+  batches of work, not per node (see _Timeouts, jobs and duplicates_).
 
 ## Text and fonts
 
@@ -172,8 +174,9 @@ Every tip carries a mark:
 
 - **`get_screenshot` returns images that fit.** PNG and JPG come back as image blocks of about
   2,000 px and 1.5 MB each, with a text line giving the size and scale. Tiling applies to PNG
-  only: a tall PNG frame (over three times its width) comes back as full-width tiles, and a very
-  wide board as a grid of tiles, labelled "tile 2 of 5" in reading order and made at scale 1 at
+  only: a tall PNG frame (over three times its width) whose export is taller than about 2,000 px
+  comes back as full-width tiles (a shorter one is a single image), and a very wide board as a
+  grid of tiles, labelled "tile 2 of 5" in reading order and made at scale 1 at
   most. **A tall JPG comes back as one image, fitted to 2,000 px on its long side**, so ask for
   PNG when you need to read the detail. Up to 5 images or 6 MB fit in one reply; past that the
   images are saved as files with one preview. A frame that would be over 40 million pixels, or
@@ -255,7 +258,7 @@ unsupported CSS. None is fixed in v0.12.0; each item is marked _still needed_ be
   example `Roles` and `Roles dark`) aliased to the alternate palette, and bind the alternate
   design to the twin. If the plan is upgraded, fold the twin into a mode on the original.
 - **Do bulk paint edits as one loop with no awaits.** Load fonts first, then loop. Awaiting
-  inside the loop stalls behind Figma's re-render and times out. _fixed in v0.12.0_ (the
+  inside the loop stalls behind Figma's re-render and runs slowly. _fixed in v0.12.0_ (the
   instructions and the `run_script` description say so)
 - **Dev Mode cannot be tried by hand on a free plan.** Verify Dev Mode behaviour by unit-testing
   the editor gate with the editor type passed in. _still needed_ (applies to contributors)
@@ -263,19 +266,130 @@ unsupported CSS. None is fixed in v0.12.0; each item is marked _still needed_ be
   `get_libraries`, plan limits and permission refusals. _fixed in v0.12.0_ (that guide covers
   them)
 
-## Timeouts and duplicates
+## Timeouts, jobs and duplicates
 
-- **The relay stops waiting after 3 minutes, but the script may keep running in Figma.** Edits
-  can keep appearing. Do not re-run it straight away: inspect first (`get_node` on the ids you
-  planned to create, or `get_screenshot` of the page), then continue from there. The timeout
-  message now says this. _fixed in v0.12.0_
-- **If a script did run twice,** find duplicates by name or by the ids you returned and delete
-  them with `delete_nodes`. _still needed_ (no change record yet)
-- **Script jobs** (a job id on timeout, `get_job`, cancel, deadline extended by progress) are
-  planned. Until they ship, a script cannot be stopped from outside. _still needed_
+A call that can outlive one MCP call (`run_script`, `import_html_layers`, `generate_diagram`,
+`search_design_system`) runs as a **job**. `get_job` lists `generate_diagram` as `render_diagram`.
+
+- **After about 170 s the relay answers `running` with a jobId.** The script still runs in
+  Figma. Call `get_job` (with `waitMs` to wait); do not re-run. `queued` means the same: call
+  `get_job`. A job ends as `done`, `failed`, `cancelled` or `lost`; `expired` is only the
+  30-minute tombstone of a job that finished or was given up, not an ending. `search_design_system` answers a normal
+  result instead: each file still searching is listed under `jobs` with its jobId (even when it
+  is the only file), and `get_job` with that jobId has its hits. While the relay keeps
+  the job, a search re-sent with the same `requestKey` and a `fileKey` answers from the stored result even if that file has
+  disconnected; re-sent across several files, a file that disconnected since has its result in
+  `get_job` with the `requestKey` and that `fileKey`.
+- **Ceilings.** A job that never reports progress fails at 15 minutes and the relay tries to
+  cancel it. Past that it goes on while its last report is under 2 minutes old, up to 60 minutes:
+  keep reporting, one early report is not enough. A job ended this way may still be editing the
+  file: make sure it has ended (closing or relaunching the plugin in its window ends it, and any
+  other job there) and that the open file is the one it ran in, not a copy, then inspect the file
+  before running it again. `stalled` means no progress for 2 minutes.
+  The 60 minutes count from when the call was sent, queue time included: a job still queued
+  then is refused by the plugin ("Not run ... Nothing was changed"); if that answer never came,
+  the job fails saying its outcome is unknown. It may be running: end it the same way, then
+  inspect the file before re-running.
+- **If your client timed out before the relay answered,** look the call up before re-sending
+  it: `get_job` with its `requestKey` and `fileKey`, or with only the `fileKey` to list that file's
+  recent jobs (without it, every file's). A `requestKey` is forgotten
+  when the job expires (30 minutes after it ended), when the leader relay session changes, or,
+  in a file with more than 1,000 finished jobs, when its record is removed (jobs without a
+  `requestKey` go first, then the oldest keyed ones, the 20 newest unread last). A forgotten key
+  runs again, so make sure the first run has ended, then inspect the file. If the relay never
+  heard the first run end, it refuses a re-send past the 30 minutes too, but only while it keeps
+  the record. Use a fresh
+  key for each distinct script. Keys are per file, so pass `fileKey` with one: a
+  keyed edit sent without `fileKey` goes to the only connected file, and is refused when
+  another file's job holds that key (most likely its retry after that file closed).
+- **Progress.** `relay.progress(done, total?, note?)` inside a script reports progress and
+  extends its deadline; it is throttled to 5 a second. The other job tools report their own:
+  `search_design_system` per batch of instances, `import_html_layers` per layer and
+  `generate_diagram` per shape or connector. Figma delivers progress only when the plugin
+  pauses: a search pauses on every batch, but a diagram may report only when it is drawn (it
+  is capped at 200 nodes and 400 connectors, so it should finish well inside the wait limit). `stalled` also appears for a job that never
+  reports progress. It means "not reporting", not "stuck" or failed: do not re-run.
+- **Cancelling a job the relay gave up on.** `cancel_job` on a `lost` job, or one that failed at a
+  time limit, says whether a cancel could be sent and that the script may still be editing. Only a
+  job the plugin has answered has "nothing to cancel".
+- **Cancelling.** `cancel_job` reaches a script only at its next call into `figma`, and
+  `relay.cancelled()` tells the script a cancel is pending. The job shows `cancelRequested: true`
+  only once the plugin has confirmed the cancel; an answer that says it is not confirmed means it
+  may still take effect, so check with `get_job`. To be cancellable, a script must pause
+  about 20 ms between batches of work (not per node, which would clash with the "no awaits in a
+  loop" rule above) and then call `figma`: `await new Promise((r) => setTimeout(r, 20))`. That
+  loop stopped 0.3-1.3 s after a cancel in the live check; the pause is throttled in a
+  background tab. Awaiting Figma's own async calls (`getNodeByIdAsync`, `loadFontAsync`) or
+  `Promise.resolve()` lets no cancel in. A 0 ms timer receives the cancel but starves the
+  sandbox, so the script does not stop. A script without pauses runs to the end: wait with
+  `get_job`. A script that declares its own `figma` runs but cannot be cancelled. The guard is
+  cooperative, not a security boundary. Changes made before a cancel stay. One undo removes
+  them only if the script made any edits (one stopped before its first edit leaves nothing to undo,
+  and an undo would take back earlier work), nothing else (another window of the file included)
+  edited the file while it ran or since, the script never called
+  `figma.commitUndo()`, and `get_job` does not report the job's changes as unreliable (the queue
+  released it, or an earlier job, while it ran). Otherwise inspect the file before undoing. Record: [`2026-11-14-release-3-live-check.md`](../reference/2026-11-14-release-3-live-check.md).
+- **Queueing.** One plugin window runs its editing calls one at a time. The same file open in two
+  windows has two fileKeys and two queues, so edits sent to both can interleave. A call can answer `queued` with a
+  `queuePosition` (1 is next) and the job it waits behind. A quick editing call stuck behind a
+  job is refused about 170 s after the relay sent it with "Not run ... Nothing was changed";
+  retry once that job finishes (`get_job`; if it reads `lost` or `failed` there, its script may still be
+  running, and only Figma shows when it ends). A call that reaches Figma only after the relay stopped waiting
+  (Figma was busy) is refused the same way and never runs. A relay older than 0.14 doesn't say
+  when it sent a call, so with one the count starts when the plugin's panel received it: a call
+  delayed before reaching the panel has no such guarantee. Cancelling a queued job removes it ("Nothing was changed"). A cancelled hung script
+  releases the queue 10 s after the plugin receives the cancel; a synchronous loop never
+  receives it, and an unguarded script is never released. A released script can still write to
+  layers it already holds. Until it ends, every later job's `changes` keeps its ids but says
+  `unreliable: true`: some may be the released script's, and its edits can land in the undo step
+  of any call that runs beside it, quick ones included. Inspect the file before undoing, and
+  relaunch the plugin to end a script that never finishes.
+- **`lost` can be final.** Read the reason. After a disconnect, the job can come back to
+  `running` or settle late, but only within 5 minutes and only for a job the relay still knows;
+  `waitMs` returns at once for a `lost` job, so poll. After a relay restart, `lost` is final. If
+  the reason says "Another run of the plugin took this file's key...", the plugin restarted (then
+  it is final) or the file was opened in another window (its run may still finish it within 5
+  minutes). The 5 minutes limit only what the relay takes back: the script itself can run on
+  after them. Before re-running a lost job, make sure it has ended (close or relaunch the plugin in
+  its window) and that the open file is the one it ran in, not a copy of it (ask the user if
+  unsure), then inspect the file (`get_node`, `get_screenshot`). A
+  "Plugin disconnected" error ends with the job id: call `get_job`. For a quick edit
+  (`create_frame`, say) there is no job: one still waiting in line is dropped, but one already under
+  way may still finish. Before retrying, make sure it has ended: closing or relaunching the
+  plugin in the window it went to ends it. Then make sure the open file is that document, not a copy
+  of it (ask the user if unsure), look for the edit there, and retry only if it is missing. The same
+  goes for a quick edit that timed out after 3 minutes.
+- **Old results are dropped, not their jobs.** The relay keeps 100 finished results per
+  file, plus up to 20 more while some are unread. Past that, results already read go first, oldest
+  first, then the oldest unread. Such a job keeps its record, with
+  `resultDropped: true` and no result, so `get_job` and a retry with its `requestKey` still find
+  it: inspect the file for its outcome instead of re-running it. A search changes nothing, so
+  one whose hits were dropped is simply run again with a new `requestKey`.
+- **Change records.** `run_script`, `import_html_layers` and `generate_diagram` results gain
+  `changes`: `created` and `removed` ids with `counts`. `changed` is always empty
+  (`counts.changed` is `null`): Figma doesn't report which existing layers a plugin changed.
+  `changes.truncated` means an id list was cut at 2,000; it is not the result's own `truncated`
+  (a value over 200,000 characters). `changes.note` says what was skipped; the result-level `note`
+  says the script is unguarded. The start page and pages made current during the job are
+  compared, whether by the script, by hand or by "show nodes". An import's parent
+  page is compared too. Other people's edits during the
+  job can appear as created or removed layers; property changes are never listed. A job released
+  from the queue while running reports `changes: { unreliable: true, note }` with no ids. An
+  error ends with a `Changes:` line only when something was created or removed, or may have been
+  missed (never for a released job or a disconnect error); the full list is in `get_job`.
+- **Lists that may lack layers.** `mayBeIncomplete: true` means not every page was compared
+  from the start, which is usual in a file with several pages. A script can edit a page without
+  making it current, and the plugin can't tell, so layers may be missing even from empty lists. If
+  the job touched another page, inspect it. A page the job makes and then makes current is listed
+  in full.
+- **Moved layers.** A layer keeps its id when it moves, and only the pages above are compared.
+  When the file has other pages, or the script reached one only after it began, the record says `mayIncludeMoved: true` (and an error's `Changes:`
+  line says it too): a created id may be an existing layer the script moved in from another page,
+  and a removed one may have moved away. Check it with `get_node` before deleting or remaking it.
+- **If a script did run twice,** find duplicates from the ids you returned or `changes.created`
+  (mind moved layers, above) and delete them with `delete_nodes`.
 - **Script length is not the cause; awaits and font loads are.** A long script with no awaits
-  in a loop runs fine, and a short one that awaits per node can time out. _fixed in v0.12.0_
-  (the instructions say so)
+  in a loop runs fine, and a short one that awaits per node can be slow.
 
 ## Figma in the background
 
@@ -288,9 +402,17 @@ Figma may throttle work when its window is not in front. The timings below are f
 | Behind another window | 60.028 s                 |
 | Minimised             | 92.540 s (1.54× slower)  |
 
-Minimised is 1.54× slower, over the 25% threshold. Behind another window is fine. So for long
-scripts, ask the user to keep Figma restored, not minimised. _still needed_ (agents get this advice on connect through `RELAY_INSTRUCTIONS`). Measured 2026-11-13; see
-`docs/reference/2026-11-13-relay-quick-wins-live-check.md`, Case 8.
+Minimised is 1.54× slower, over the 25% threshold. Behind another window is fine for a script
+that does not sleep. Timers are another matter: with Figma behind another app, a 100 ms sleep took
+about 0.9 s, and with Figma fully covered for some minutes (by a full-screen app) it took a whole
+minute. A script that pauses between batches (to be cancellable) then advances one pause a minute
+and can read `stalled`. Figma can stay this slow after it is back in front, and scripts can then fail
+with "Unable to establish connection to Figma after 10 seconds": minimise its window and restore it.
+Keep batches few, and ask the user to keep Figma restored and in front for long
+scripts (`RELAY_INSTRUCTIONS` says so on connect). Measured 2026-11-13 and 2026-11-14; see
+`docs/reference/2026-11-13-relay-quick-wins-live-check.md`, Case 8, and
+`docs/reference/2026-11-14-release-3-live-check.md`; the covered window 2026-12-19, see
+`docs/reference/2026-12-19-release-3-live-check.md`.
 
 ## Dropped notes
 

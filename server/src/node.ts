@@ -1,4 +1,5 @@
 import { cleanAgentName } from "./agent.js";
+import { LOCAL_TOOLS } from "./bridge.js";
 import { Leader } from "./leader.js";
 import { Follower } from "./follower.js";
 import { LOOPBACK_HOST, Role } from "./types.js";
@@ -45,6 +46,9 @@ export class Node {
     options: SendOptions = {}
   ): Promise<BridgeResponse> {
     if (this._role === Role.Leader && this.leader) {
+      if (LOCAL_TOOLS.has(requestType)) {
+        return this.leader.getBridge().handleLocal(requestType, params, fileKey, options);
+      }
       return this.leader
         .getBridge()
         .sendWithParams(requestType, nodeIds, params, fileKey, this.agentName, undefined, options);

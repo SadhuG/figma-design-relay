@@ -40,6 +40,8 @@ export const CHANGING_REQUESTS: ReadonlySet<string> = new Set([
   "align_to_grid",
   "apply_animation_style",
   "apply_manual_keyframe_track",
+  // Stops a script in exactly the job's file: never forgiven onto another file.
+  "cancel_job",
   "create_connector",
   "create_frame",
   "create_image",

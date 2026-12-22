@@ -9,7 +9,7 @@
   --fail: #c93416;
   --offline-bg: #a32b16;
   --offline-text: #ffffff;
-  --accent: #0d99ff;
+  --accent: #0b6bc7;
   font:
     14px/1.5 system-ui,
     -apple-system,
@@ -28,6 +28,7 @@
     --fail: #ff947e;
     --offline-bg: #812714;
     --offline-text: #ffffff;
+    --accent: #0d99ff;
   }
 }
 
@@ -57,6 +58,14 @@ h2 {
 .meta,
 .empty,
 .card p,
+.jobs.idle {
+  color: var(--muted);
+}
+
+.jobs.running {
+  color: var(--accent);
+}
+
 .card code {
   color: var(--muted);
 }

@@ -197,7 +197,7 @@ Check with `claude mcp get figma-design-relay`.
 codex mcp add figma-design-relay -- node "<SERVER>"
 ```
 
-Then add `tool_timeout_sec = 180` under `[mcp_servers.figma-design-relay]` in `~/.codex/config.toml`.
+Then add `tool_timeout_sec = 200` under `[mcp_servers.figma-design-relay]` in `~/.codex/config.toml`.
 Codex gives up on a tool after 60 seconds by default, but the relay allows 3 minutes. Check with
 `codex mcp list`.
 

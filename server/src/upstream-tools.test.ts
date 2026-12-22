@@ -24,6 +24,10 @@ const handlers = new Map<string, (...args: any[]) => Promise<any>>();
 const registrations: string[] = [];
 const sent: SentRequest[] = [];
 let nextData: unknown;
+let nextNotice: string | undefined;
+let nextThrow: Error | undefined;
+/** The options of the last call. */
+let nextOptions: Record<string, unknown> | undefined;
 
 const node = {
   listConnectedFiles: () => [],
@@ -34,12 +38,20 @@ const node = {
     type: string,
     nodeIds?: string[],
     params?: Record<string, unknown>,
-    fileKey?: string
+    fileKey?: string,
+    options?: Record<string, unknown>
   ) {
+    nextOptions = options;
     const validation = validateRpc(type, nodeIds, params);
     if (validation.error) return { type, requestId: "r", error: validation.error };
     sent.push({ type, nodeIds, params: validation.params ?? params, fileKey });
-    return { type, requestId: "r", data: nextData ?? { ok: true } };
+    if (nextThrow) throw nextThrow;
+    return {
+      type,
+      requestId: "r",
+      data: nextData ?? { ok: true },
+      ...(nextNotice ? { notice: nextNotice } : {}),
+    };
   },
 };
 
@@ -73,6 +85,8 @@ beforeEach(() => {
   runnerResult = {};
   runnerError = undefined;
   nextData = undefined;
+  nextNotice = undefined;
+  nextThrow = undefined;
   registerTools(
     {
       tool(name: string, ...args: any[]) {
@@ -829,5 +843,67 @@ describe("FigJam creators", () => {
     const result = await call("create_connector", { startX: 0, endNodeId: "1:2" });
     expect(result.isError).toBe(true);
     expect(sent).toEqual([]);
+  });
+});
+
+// A keyed retry of an import whose source file is gone (often a temporary file) is answered from
+// the stored job with that requestKey; the source is read only for an import that will run.
+describe("import_html_layers keyed retry without its source file", () => {
+  test("is answered from the stored job, and nothing is imported", async () => {
+    nextData = { state: "done", tool: "import_html_layers", jobId: "j1", data: { ok: true } };
+    const result = await call("import_html_layers", {
+      source: "gone-layers.json",
+      fileKey: "f",
+      requestKey: "k",
+    });
+    expect(result.isError).toBeFalsy();
+    expect(JSON.stringify(result)).toContain("stored record of job j1");
+    expect(sent.map((s) => s.type)).toEqual(["get_job"]);
+    // Held to this file and this tool by the relay, so no other job is marked read.
+    expect(nextOptions).toEqual({ storedJobOf: "import_html_layers" });
+  });
+
+  test("without a stored import job, the missing source is the error", async () => {
+    nextData = { state: "none", requestKey: "k" };
+    const keyed = await call("import_html_layers", {
+      source: "gone-layers.json",
+      fileKey: "f",
+      requestKey: "k",
+    });
+    expect(keyed.isError).toBe(true);
+    nextData = { state: "done", tool: "run_script", jobId: "j9" };
+    const other = await call("import_html_layers", {
+      source: "gone-layers.json",
+      fileKey: "f",
+      requestKey: "k",
+    });
+    expect(other.isError).toBe(true);
+    expect(sent.some((s) => s.type === "import_html_layers")).toBe(false);
+  });
+
+  // The relay's own word on the job (another run holds the file's key now) is kept beside it.
+  test("the relay's notice on the stored job is shown too", async () => {
+    nextData = { state: "done", tool: "import_html_layers", jobId: "j1", data: { ok: true } };
+    nextNotice = "Note: that key is now held by another run of the plugin.";
+    const result = await call("import_html_layers", {
+      source: "gone-layers.json",
+      fileKey: "f",
+      requestKey: "k",
+    });
+    expect(result.isError).toBeFalsy();
+    expect(JSON.stringify(result)).toContain("stored record of job j1");
+    expect(JSON.stringify(result)).toContain("another run of the plugin");
+  });
+
+  test("a lookup that fails leaves the missing source as the error", async () => {
+    nextThrow = new Error("Leader returned status 500");
+    const result = await call("import_html_layers", {
+      source: "gone-layers.json",
+      fileKey: "f",
+      requestKey: "k",
+    });
+    expect(result.isError).toBe(true);
+    expect(JSON.stringify(result)).toContain("gone-layers.json");
+    expect(JSON.stringify(result)).not.toContain("status 500");
   });
 });

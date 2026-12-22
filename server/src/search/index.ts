@@ -1,4 +1,4 @@
-import { fileOfError, pinMismatch } from "../types.js";
+import { fileOfError, NO_STORED_JOB_CODE, pinMismatch } from "../types.js";
 import type {
   BridgeResponse,
   ConnectedFile,
@@ -9,7 +9,7 @@ import type {
 import { mergeSearchResults, type FileOutcome, type MergedSearchResult } from "./merge.js";
 import { selectSearchFiles, type SkippedFile } from "./select-files.js";
 
-/** The two pieces of I/O a search needs, so the fan-out is testable without a relay. */
+/** The I/O a search needs, so the fan-out is testable without a relay. */
 export interface SearchIo {
   /** The internal listing: each file with the plugin session it is connected under. */
   listFiles: () => Promise<ListedFile[]>;
@@ -20,6 +20,47 @@ export interface SearchIo {
   ) => Promise<BridgeResponse>;
 }
 
+/** One file's answer (or failure) as an outcome the merge understands. */
+const outcomeOf = (
+  file: ConnectedFile,
+  outcome: PromiseSettledResult<BridgeResponse>
+): FileOutcome => {
+  if (outcome.status === "rejected") {
+    const reason: unknown = outcome.reason;
+    return { file, error: reason instanceof Error ? reason.message : String(reason) };
+  }
+  if (outcome.value.error) return { file, error: outcome.value.error };
+  // A slow file answers `running` (or `queued`) with a job id instead of a result; its late
+  // hits are not merged, and the result names the job so get_job can fetch them.
+  const working = outcome.value.data as {
+    state?: unknown;
+    jobId?: unknown;
+    duplicate?: unknown;
+    resultDropped?: unknown;
+  } | null;
+  // A keyed retry of a search whose hits the relay no longer keeps: its record is all there is.
+  if (working?.resultDropped === true) {
+    return {
+      file,
+      error: `This search already ran as job ${String(working.jobId)}, but its hits are no longer kept: the file had more finished jobs than the relay keeps results for. Search again with a new requestKey (a search changes nothing in the file).`,
+    };
+  }
+  if (
+    (working?.state === "running" || working?.state === "queued") &&
+    typeof working.jobId === "string"
+  ) {
+    return {
+      file,
+      job: {
+        jobId: working.jobId,
+        state: working.state,
+        duplicate: working.duplicate === true,
+      },
+    };
+  }
+  return { file, result: outcome.value.data };
+};
+
 /**
  * Runs `search_design_system` over the selected open files at once and merges the answers.
  * @param io - Lists the connected files and sends one file its request.
@@ -29,7 +70,14 @@ export interface SearchIo {
  */
 export const searchAcrossFiles = async (
   io: SearchIo,
-  args: { query: string; limit?: number; allPages?: boolean; fileKey?: string; files?: string[] }
+  args: {
+    query: string;
+    limit?: number;
+    allPages?: boolean;
+    requestKey?: string;
+    fileKey?: string;
+    files?: string[];
+  }
 ): Promise<MergedSearchResult> => {
   if (args.fileKey !== undefined && args.files !== undefined) {
     throw new Error(
@@ -43,6 +91,44 @@ export const searchAcrossFiles = async (
       "fileKey is empty. Pass a fileKey from list_files to search one file, or leave fileKey " +
         "out to search every open design file."
     );
+  }
+
+  // Exactly what a single-file search sends today, so the plugin needs no change.
+  const params = {
+    query: args.query,
+    limit: args.limit,
+    allPages: args.allPages,
+    ...(args.requestKey === undefined ? {} : { requestKey: args.requestKey }),
+  };
+
+  // A keyed retry to exactly one file whose key has a job on record skips live file selection,
+  // so it works while that file is disconnected. One request asks the relay for the stored
+  // answer only: it checks the job (same tool, same parameters, else a refusal) and labels it
+  // with the key the job's run is on now, and with no such job it sends nothing, so the search
+  // then runs live. An older relay ignores the request's storedOnly and searches as usual.
+  if (args.fileKey !== undefined && args.requestKey !== undefined) {
+    const [stored] = await Promise.allSettled([
+      io.send(params, args.fileKey, { exact: true, storedOnly: true }),
+    ]);
+    const missing = stored.status === "fulfilled" && stored.value.code === NO_STORED_JOB_CODE;
+    if (!missing) {
+      const reached =
+        stored.status === "fulfilled" ? stored.value.fileKey : fileOfError(stored.reason)?.fileKey;
+      const name = stored.status === "fulfilled" ? stored.value.fileName : undefined;
+      const file = {
+        fileKey: reached ?? args.fileKey,
+        fileName: name || reached || args.fileKey,
+      };
+      const merged = mergeSearchResults({
+        outcomes: [outcomeOf(file, stored)],
+        skipped: [],
+        limit: args.limit,
+        allPages: args.allPages,
+      });
+      // Says whose run the hits are from, when another run holds the file's key now.
+      const notice = stored.status === "fulfilled" ? stored.value.notice : undefined;
+      return notice ? { ...merged, notice } : merged;
+    }
   }
 
   // fileKey searches exactly the file the relay resolves it to, whatever its editor. The key
@@ -68,8 +154,6 @@ export const searchAcrossFiles = async (
         return false;
       })
     : selection.selected;
-  // Exactly what a single-file search sends today, so the plugin needs no change.
-  const params = { query: args.query, limit: args.limit, allPages: args.allPages };
   // The caller's fileKey is the one request the bridge may forgive. The fan-out's keys come from
   // the listing, so each goes exactly to its own file and session: one that closed since, or
   // whose key another session took, is skipped, never replaced by another open file.
@@ -116,8 +200,8 @@ export const searchAcrossFiles = async (
       if (mismatch) return { file, error: mismatch };
     }
     if (response.notice && !notices.includes(response.notice)) notices.push(response.notice);
-    if (response.error) return { file: answered, error: response.error };
-    return { file: answered, result: response.data };
+    // A slow file answers `running` (or `queued`) with a job id instead of a result.
+    return outcomeOf(answered, outcome);
   });
   const notice = notices.length > 0 ? notices.join("\n") : undefined;
 

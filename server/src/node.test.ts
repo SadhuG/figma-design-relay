@@ -1,6 +1,8 @@
 import { expect, spyOn, test } from "bun:test";
 import { WebSocket } from "ws";
 import { REQUEST_TIMEOUT_MS, timeoutMessage } from "./bridge.js";
+import { WAIT_LIMIT_MS } from "./jobs.js";
+import { FOLLOWER_RPC_TIMEOUT_MS } from "./follower.js";
 import { Leader } from "./leader.js";
 import { Node } from "./node.js";
 import { registerTools } from "./tools.js";
@@ -84,14 +86,56 @@ test("follower sees the same timeout message", async () => {
   try {
     const node = new Node(port); // never became leader, so it proxies over /rpc
     const caught = node
-      .sendWithParams("run_script", undefined, { code: "1" }, "silent")
+      .sendWithParams("get_node", ["1:1"], undefined, "silent")
       .catch((err: Error) => err);
     const request = await received;
     expect(captured).toHaveLength(1);
     captured[0]();
     const err = await caught;
     expect(err).toBeInstanceOf(Error);
-    expect((err as Error).message).toBe(timeoutMessage("run_script", request.requestId));
+    expect((err as Error).message).toBe(timeoutMessage("get_node", request.requestId));
+  } finally {
+    spy.mockRestore();
+    plugin.terminate();
+    leader.stop();
+  }
+});
+
+test("a tracked call through a follower answers running", async () => {
+  const leader = new Leader(0);
+  await leader.start();
+  const port = leader.address()!.port;
+  const plugin = new WebSocket(`ws://127.0.0.1:${port}/ws?fileKey=slow`);
+  await new Promise<void>((resolve, reject) => {
+    plugin.once("open", resolve);
+    plugin.once("error", reject);
+  });
+  const received = new Promise<{ requestId: string }>((resolve) =>
+    plugin.once("message", (data) => resolve(JSON.parse(data.toString())))
+  );
+  // Capture only the wait-limit timer so the test fires it by hand.
+  const realSetTimeout = globalThis.setTimeout;
+  const captured: Array<() => void> = [];
+  const spy = spyOn(globalThis, "setTimeout").mockImplementation(((
+    handler: () => void,
+    ms?: number,
+    ...rest: unknown[]
+  ) => {
+    if (ms === WAIT_LIMIT_MS) {
+      captured.push(handler);
+      return 0 as unknown as ReturnType<typeof setTimeout>;
+    }
+    return (realSetTimeout as any)(handler, ms, ...rest);
+  }) as typeof setTimeout);
+  try {
+    const node = new Node(port); // never became leader, so it proxies over /rpc
+    const result = node.sendWithParams("run_script", undefined, { code: "1" }, "slow");
+    const request = await received;
+    expect(captured).toHaveLength(1);
+    captured[0]();
+    const resp = await result;
+    expect(resp.error).toBeUndefined();
+    expect(resp.data).toMatchObject({ state: "running", jobId: request.requestId });
   } finally {
     spy.mockRestore();
     plugin.terminate();
@@ -287,6 +331,280 @@ test("fonts, fontsOptional, family and refresh survive the follower hop", async 
     const checked = seen.find((r) => r.type === "check_layout");
     expect(checked.nodeIds).toEqual(["1:2"]);
     expect(checked.params).toMatchObject({ deep: true, maxFindings: 25 });
+  } finally {
+    plugin.terminate();
+    leader.stop();
+  }
+});
+
+test("get_job round-trips through a follower", async () => {
+  const leader = new Leader(0);
+  await leader.start();
+  const port = leader.address()!.port;
+  const jobs = leader.getBridge().jobs;
+  jobs.create({
+    jobId: "req-f",
+    tool: "run_script",
+    fileKey: "k",
+    fileName: "K",
+    paramsHash: "",
+    preview: "run_script",
+  });
+  jobs.settle("req-f", { type: "run_script", requestId: "req-f", data: "via leader" });
+  const node = new Node(port);
+  node.becomeFollower();
+  try {
+    const found = await node.sendWithParams("get_job", undefined, { jobId: "req-f" });
+    expect(found.data).toMatchObject({ state: "done", data: "via leader" });
+    const lost = await node.sendWithParams("get_job", undefined, { jobId: "nope" });
+    expect(lost.data).toMatchObject({ state: "lost" });
+    const list = await node.sendWithParams("get_job", undefined, undefined, "k");
+    expect((list.data as { jobs: Array<{ jobId: string }> }).jobs[0].jobId).toBe("req-f");
+    await expect(node.sendWithParams("get_job", undefined, { waitMs: 60_001 })).rejects.toThrow();
+  } finally {
+    node.stop();
+    leader.stop();
+  }
+});
+
+test("cancel_job round-trips through a follower", async () => {
+  const leader = new Leader(0);
+  await leader.start();
+  const port = leader.address()!.port;
+  const jobs = leader.getBridge().jobs;
+  jobs.create({
+    jobId: "req-c",
+    tool: "run_script",
+    fileKey: "k",
+    fileName: "K",
+    paramsHash: "",
+    preview: "run_script",
+  });
+  jobs.settle("req-c", { type: "run_script", requestId: "req-c", data: "done already" });
+  const node = new Node(port);
+  node.becomeFollower();
+  try {
+    const finished = await node.sendWithParams("cancel_job", undefined, { jobId: "req-c" });
+    expect(finished.error).toBeUndefined();
+    expect(finished.data).toMatchObject({ jobId: "req-c", state: "done" });
+    const lost = await node.sendWithParams("cancel_job", undefined, { jobId: "nope" });
+    expect(lost.data).toMatchObject({ state: "lost" });
+    await expect(node.sendWithParams("cancel_job", undefined, {})).rejects.toThrow();
+  } finally {
+    node.stop();
+    leader.stop();
+  }
+});
+
+test("cancel_job through a follower reaches a running job's plugin", async () => {
+  const leader = new Leader(0);
+  await leader.start();
+  const port = leader.address()!.port;
+  const plugin = new WebSocket(`ws://127.0.0.1:${port}/ws?fileKey=live`);
+  await new Promise<void>((resolve, reject) => {
+    plugin.once("open", resolve);
+    plugin.once("error", reject);
+  });
+  const seen: any[] = [];
+  plugin.on("message", (raw) => {
+    const request = JSON.parse(raw.toString());
+    seen.push(request);
+    // The script never answers; the cancel is confirmed at once.
+    if (request.type === "cancel_job") {
+      plugin.send(
+        JSON.stringify({
+          type: "cancel_job",
+          requestId: request.requestId,
+          data: { jobId: request.params.jobId, outcome: "cancelled", message: "ok" },
+        })
+      );
+    }
+  });
+  const node = new Node(port);
+  node.becomeFollower();
+  try {
+    void leader
+      .getBridge()
+      .sendWithParams("run_script", undefined, { code: "1" }, "live")
+      .catch(() => {});
+    await new Promise((r) => setTimeout(r, 30));
+    const jobId = seen.find((r) => r.type === "run_script").requestId as string;
+    const resp = await node.sendWithParams("cancel_job", undefined, { jobId });
+    expect(resp.error).toBeUndefined();
+    expect(resp.data).toMatchObject({ jobId, state: "running", cancelRequested: true });
+    expect(seen.find((r) => r.type === "cancel_job")?.params).toEqual({ jobId });
+    expect(leader.getBridge().jobs.get(jobId)!.cancelRequested).toBe(true);
+  } finally {
+    node.stop();
+    plugin.terminate();
+    leader.stop();
+  }
+});
+
+test("the leader node answers get_job from its own bridge", async () => {
+  const node = new Node(0);
+  const leader = new Leader(0);
+  await leader.start();
+  (node as any).leader = leader;
+  (node as any)._role = 1;
+  try {
+    const resp = await node.sendWithParams("get_job", undefined, { jobId: "nope" });
+    expect(resp.data).toMatchObject({ state: "lost" });
+  } finally {
+    leader.stop();
+  }
+});
+
+test("follower timeout outlasts the wait limit plus the longest waitMs", () => {
+  expect(FOLLOWER_RPC_TIMEOUT_MS).toBeGreaterThan(WAIT_LIMIT_MS);
+  expect(FOLLOWER_RPC_TIMEOUT_MS).toBeGreaterThan(60_000);
+});
+
+test("requestKey survives the follower hop and a repeat sends nothing to the plugin", async () => {
+  const leader = new Leader(0);
+  await leader.start();
+  const port = leader.address()!.port;
+  const plugin = new WebSocket(`ws://127.0.0.1:${port}/ws?fileKey=keyed`);
+  await new Promise<void>((resolve, reject) => {
+    plugin.once("open", resolve);
+    plugin.once("error", reject);
+  });
+  const frames: Array<{ requestId: string; type: string; params?: unknown }> = [];
+  plugin.on("message", (data) => {
+    const frame = JSON.parse(data.toString());
+    frames.push(frame);
+    plugin.send(JSON.stringify({ type: frame.type, requestId: frame.requestId, data: { n: 1 } }));
+  });
+  try {
+    const node = new Node(port); // a follower: proxies over /rpc
+    const first = await node.sendWithParams(
+      "run_script",
+      undefined,
+      { code: "1", requestKey: "k" },
+      "keyed"
+    );
+    expect(first.data).toEqual({ n: 1 });
+    const second = await node.sendWithParams(
+      "run_script",
+      undefined,
+      { code: "1", requestKey: "k" },
+      "keyed"
+    );
+    expect(second.data).toEqual({ n: 1, duplicate: true });
+    expect(frames).toHaveLength(1);
+    expect(frames[0].params).toEqual({ code: "1" });
+  } finally {
+    plugin.terminate();
+    leader.stop();
+  }
+});
+
+test("a keyed call is refused before it reaches a leader that predates jobs", async () => {
+  // A 0.13 leader: its /ping has a version but no jobs flag, and its validation would strip
+  // requestKey, so a retry could run the script twice.
+  // Its /ping even claims jobs, as a newer leader's did a moment before an old one took the
+  // port: only the route the keyed call travels on can tell.
+  const rpcCalls: unknown[] = [];
+  const old = Bun.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    fetch: async (req) => {
+      const { pathname } = new URL(req.url);
+      if (pathname === "/ping") {
+        return Response.json({ status: "ok", version: "0.13.0", jobs: true });
+      }
+      // A 0.13 leader's router: anything but its own routes is a 404, before any dispatch.
+      if (pathname !== "/rpc") return new Response("Not found", { status: 404 });
+      rpcCalls.push(await req.json());
+      return Response.json({ data: { ran: true } });
+    },
+  });
+  try {
+    const node = new Node(old.port); // a follower
+    const err = (await node
+      .sendWithParams("run_script", undefined, { code: "1", requestKey: "k" }, "f")
+      .catch((e: Error) => e)) as Error;
+    expect(err).toBeInstanceOf(Error);
+    expect(err.message).toContain("requestKey");
+    expect(err.message).toContain("older");
+    expect(err.message).toContain("Restart");
+    expect(err.message).toContain("This attempt was not sent to Figma");
+    // An earlier attempt may still be editing: no way round the key, and its end comes first.
+    expect(err.message).not.toContain("without requestKey");
+    expect(err.message).toMatch(/make sure that run has ended .* inspect the file before retrying/);
+    // A search changes nothing, so it may go without its key.
+    const search = (await node
+      .sendWithParams("search_design_system", undefined, { query: "x", requestKey: "k" }, "f")
+      .catch((e: Error) => e)) as Error;
+    expect(search.message).toContain("send the search without requestKey");
+    expect(rpcCalls).toHaveLength(0);
+    // A keyed get_job is a lookup the old leader lacks: it must say so, never fall back to a list.
+    const lookup = (await node
+      .sendWithParams("get_job", undefined, { requestKey: "k" }, "f")
+      .catch((e: Error) => e)) as Error;
+    expect(lookup).toBeInstanceOf(Error);
+    expect(lookup.message).toContain("can't look up a job by requestKey");
+    expect(lookup.message).toContain("Restart the older relay session");
+    // A 0.13 leader has no get_job at all: don't send the agent there.
+    expect(lookup.message).not.toContain("call get_job");
+    expect(lookup.message).not.toContain("run this get_job call twice");
+    expect(rpcCalls).toHaveLength(0);
+    // An unkeyed call still goes through: the old leader handles it as before.
+    const plain = await node.sendWithParams("run_script", undefined, { code: "1" }, "f");
+    expect(plain.data).toEqual({ ran: true });
+    expect(rpcCalls).toHaveLength(1);
+  } finally {
+    old.stop(true);
+  }
+});
+
+test("a real leader takes keyed calls on /rpc/jobs, with /rpc's browser guards", async () => {
+  const leader = new Leader(0);
+  await leader.start();
+  const url = `http://127.0.0.1:${leader.address()!.port}/rpc/jobs`;
+  try {
+    const ok = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ tool: "get_job", params: { jobId: "nope" } }),
+    });
+    expect(ok.status).toBe(200);
+    expect((await ok.json()).data).toMatchObject({ state: "lost" });
+    const browser = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: "http://evil.example" },
+      body: "{}",
+    });
+    expect(browser.status).toBe(403);
+  } finally {
+    leader.stop();
+  }
+});
+
+test("a repeated generate_diagram key is a duplicate through a follower", async () => {
+  const leader = new Leader(0);
+  await leader.start();
+  const port = leader.address()!.port;
+  const plugin = new WebSocket(`ws://127.0.0.1:${port}/ws?fileKey=board`);
+  await new Promise<void>((resolve, reject) => {
+    plugin.once("open", resolve);
+    plugin.once("error", reject);
+  });
+  const frames: Array<{ requestId: string; type: string; params?: unknown }> = [];
+  plugin.on("message", (data) => {
+    const frame = JSON.parse(data.toString());
+    frames.push(frame);
+    plugin.send(JSON.stringify({ type: frame.type, requestId: frame.requestId, data: { n: 2 } }));
+  });
+  try {
+    const node = new Node(port);
+    const params = { diagram: { nodes: [], edges: [] }, requestKey: "d" };
+    const first = await node.sendWithParams("render_diagram", undefined, params, "board");
+    expect(first.data).toEqual({ n: 2 });
+    const second = await node.sendWithParams("render_diagram", undefined, params, "board");
+    expect(second.data).toEqual({ n: 2, duplicate: true });
+    expect(frames).toHaveLength(1);
+    expect(frames[0].params).toEqual({ diagram: { nodes: [], edges: [] } });
   } finally {
     plugin.terminate();
     leader.stop();

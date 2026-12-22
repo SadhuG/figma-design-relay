@@ -4,7 +4,7 @@ import type { AddressInfo } from "node:net";
 import { WebSocket } from "ws";
 import { Follower } from "./follower.js";
 import { Leader } from "./leader.js";
-import { PINNED_RPC_PATH } from "./types.js";
+import { PINNED_RPC_PATH, RPC_JOBS_PATH } from "./types.js";
 
 // A follow-up pinned to a plugin session must reach a leader that enforces the pin. A leader
 // elected mid-batch may be older (0.12): it serves /rpc but ignores `session`, so it could
@@ -143,6 +143,27 @@ test("the pinned route refuses a request without exact and a session", async () 
   expect(((await response.json()) as { error: string }).error).toContain("session");
 });
 
+// A session pins a call on every route: a keyed call on the jobs route is held to it too.
+test("a request carrying a session without exact is refused on every route", async () => {
+  const leader = new Leader(0);
+  await leader.start();
+  closers.push(() => leader.stop());
+  for (const path of ["/rpc", RPC_JOBS_PATH]) {
+    const response = await fetch(`http://127.0.0.1:${leader.address()!.port}${path}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        tool: "run_script",
+        fileKey: "k-a",
+        session: "s1",
+        params: { code: "1", requestKey: "k" },
+      }),
+    });
+    expect(response.status).toBe(400);
+    expect(((await response.json()) as { error: string }).error).toContain("exact");
+  }
+});
+
 // A listing names no file and no session, so nothing on the pinned route could hold it to one.
 test("the pinned route refuses list_files, even with exact and a session", async () => {
   const leader = new Leader(0);
@@ -226,4 +247,133 @@ test("exactForKey never loosens a pinned request or a key that is not reserved",
     "was not sent to another file"
   );
   expect(asked).toBe(0);
+});
+
+/** A leader with one plugin (key relay-a-1, session s2) that answers every request; counts them. */
+async function leaderWithReplacement(): Promise<{
+  port: number;
+  asked: () => number;
+  leader: Leader;
+}> {
+  const leader = new Leader(0);
+  await leader.start();
+  closers.push(() => leader.stop());
+  const port = leader.address()!.port;
+  const plugin = new WebSocket(`ws://127.0.0.1:${port}/ws?fileKey=relay-a-1&fileName=A&session=s2`);
+  closers.push(() => plugin.terminate());
+  let asked = 0;
+  plugin.on("message", (raw) => {
+    const request = JSON.parse(raw.toString());
+    if (!request.requestId) return;
+    asked++;
+    plugin.send(JSON.stringify({ ...request, data: "from the replacement" }));
+  });
+  await new Promise<void>((resolve, reject) => {
+    plugin.once("open", () => resolve());
+    plugin.on("error", reject);
+  });
+  await until(() => leader.getBridge().listConnectedFiles().length > 0, "the plugin to be listed");
+  return { port, asked: () => asked, leader };
+}
+
+const post = async (port: number, route: string, body: Record<string, unknown>) => {
+  const response = await fetch(`http://127.0.0.1:${port}${route}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  return { status: response.status, json: (await response.json()) as Record<string, any> };
+};
+
+// An exact save_screenshots carrying a stale session must never export from the session that
+// took the key since, on any route.
+test("save_screenshots holds a supplied session on every route", async () => {
+  const { port, asked } = await leaderWithReplacement();
+  for (const route of ["/rpc", RPC_JOBS_PATH, PINNED_RPC_PATH]) {
+    const { json } = await post(port, route, {
+      tool: "save_screenshots",
+      fileKey: "relay-a-1",
+      exact: true,
+      session: "s1",
+      params: { items: [{ nodeId: "1:1", outputPath: "pinned-test.png" }] },
+    });
+    expect(JSON.stringify(json)).toContain("another plugin session");
+  }
+  expect(asked()).toBe(0);
+});
+
+// get_job and cancel_job answer from the relay's own records, which no pin can hold: a pin on
+// them is refused rather than ignored.
+test("a session pin on get_job or cancel_job is refused on every route", async () => {
+  const { port, leader } = await leaderWithReplacement();
+  leader.getBridge().jobs.create({
+    jobId: "j1",
+    tool: "run_script",
+    fileKey: "relay-a-1",
+    fileName: "A",
+    paramsHash: "h",
+    preview: "",
+  });
+  for (const route of ["/rpc", RPC_JOBS_PATH, PINNED_RPC_PATH]) {
+    for (const tool of ["get_job", "cancel_job"]) {
+      const { status, json } = await post(port, route, {
+        tool,
+        fileKey: "relay-a-1",
+        exact: true,
+        session: "s1",
+        params: { jobId: "j1" },
+      });
+      expect(status).toBe(400);
+      expect(json.error).toContain(tool);
+    }
+  }
+  expect(leader.getBridge().jobs.get("j1")!.cancelRequested).toBeFalsy();
+});
+
+// A session that is not a usable token (empty, too long, odd characters) pins nothing, so the
+// call is refused rather than sent unpinned.
+test("an unusable session token is refused on every route", async () => {
+  const { port, asked } = await leaderWithReplacement();
+  for (const route of ["/rpc", RPC_JOBS_PATH, PINNED_RPC_PATH]) {
+    for (const session of ["", " ", "x".repeat(65), 7]) {
+      const { status, json } = await post(port, route, {
+        tool: "run_script",
+        fileKey: "relay-a-1",
+        exact: true,
+        session,
+        params: { code: "1", requestKey: "k" },
+      });
+      expect(status).toBe(400);
+      expect(json.error).toContain("session");
+    }
+  }
+  expect(asked()).toBe(0);
+});
+
+// A direct bridge call that supplies a session is exact: with no fileKey it never falls back
+// to the only open file.
+test("a bridge call with a session and no fileKey is not sent to the only file", async () => {
+  const { leader, asked } = await leaderWithReplacement();
+  const err = await leader
+    .getBridge()
+    .sendWithParams("get_node", ["1:1"], undefined, undefined, undefined, undefined, {
+      session: "s2",
+    })
+    .catch((e: Error) => e);
+  expect(err).toBeInstanceOf(Error);
+  expect((err as Error).message).toContain("fileKey");
+  expect(asked()).toBe(0);
+});
+
+// list_files names no plugin session either: a session on it is checked, and refused, like any.
+test("list_files with a session is refused on every route", async () => {
+  const { port } = await leaderWithReplacement();
+  for (const route of ["/rpc", RPC_JOBS_PATH]) {
+    for (const session of ["s2", " "]) {
+      const { status, json } = await post(port, route, { tool: "list_files", session });
+      expect(status).toBe(400);
+      expect(json.data).toBeUndefined();
+      expect(json.error).toContain("session");
+    }
+  }
 });

@@ -9,6 +9,7 @@ import {
   processImages,
   raceDeadline,
 } from "./images";
+import { NotStartedError, PREPARED_TOO_LATE_MESSAGE } from "../../main/edit-queue";
 
 const BLIP = "Unable to establish connection to Figma after 10 seconds";
 
@@ -22,6 +23,13 @@ afterEach(() => {
 
 // Figma's connection blip often surfaces on the getSizeAsync round trip, not on createImage,
 // so the HTML import retries both, as create_image does.
+// A relay from before jobs stops waiting for a queued import too: its deadline then counts.
+test("an import's deadline is never later than the one its relay sets", () => {
+  expect(newImportTally(() => 1_000, 6_000).deadline!.at).toBe(6_000);
+  expect(newImportTally(() => 1_000, 999_000).deadline!.at).toBe(151_000);
+  expect(newImportTally(() => 1_000).deadline!.at).toBe(151_000);
+});
+
 test("a blip on the size round trip is retried too", async () => {
   let sizeCalls = 0;
   globalThis.figma = {
@@ -198,6 +206,43 @@ test("a slow parent lookup that passes the deadline creates no wrapper", async (
   ).rejects.toThrow("never started");
   expect(created).toBe(0);
   expect(tally.stoppedAtDeadline).toBe(true);
+});
+
+// The job's own start deadline (the relay's 60-minute cap) can pass during the lookup while the
+// import's fresh 150 s has plenty left: the relay has ended the job, so nothing may be created.
+test("a parent lookup that outlasts the job's start deadline creates no wrapper", async () => {
+  let late = false;
+  let created = 0;
+  const outcome = await placeImportWrapper(
+    newImportTally(() => 0),
+    async () => {
+      late = true;
+      return { appendChild() {} };
+    },
+    () => {
+      created += 1;
+      return {};
+    },
+    undefined,
+    () => !late
+  ).catch((err: unknown) => err);
+  expect(outcome).toBeInstanceOf(NotStartedError);
+  expect((outcome as Error).message).toBe(PREPARED_TOO_LATE_MESSAGE);
+  expect(created).toBe(0);
+});
+
+// Its answer carries the not-started code, so the relay knows nothing was created.
+test("an import whose own deadline passed during the lookup never started", async () => {
+  let clock = 0;
+  const outcome = await placeImportWrapper(
+    newImportTally(() => clock),
+    async () => {
+      clock += HTML_IMPORT_DEADLINE_MS + 1;
+      return { appendChild() {} };
+    },
+    () => ({})
+  ).catch((err: unknown) => err);
+  expect(outcome).toBeInstanceOf(NotStartedError);
 });
 
 test("a parent found in time gets the new wrapper", async () => {
@@ -447,6 +492,64 @@ test("a parent page found in time is loaded and returned", async () => {
   );
   expect(found).toBe(parent);
   expect(loads.count).toBe(1);
+});
+
+// The change record compares only the pages it has a first snapshot of: the parent's page gets
+// one before the wrapper exists, or the import would report nothing created.
+test("the parent's page is visited before the wrapper is created", async () => {
+  const owner = { ...page({ count: 0 }), id: "0:2" };
+  const parent = { type: "FRAME", parent: { type: "SECTION", parent: owner }, appendChild() {} };
+  const steps: string[] = [];
+  await placeImportWrapper(
+    tallyEndingIn(1000),
+    () =>
+      findImportParent(
+        "5:5",
+        {
+          getNodeByIdAsync: async () => parent,
+          supportsChildren: () => true,
+          visitPage: async (visited) => {
+            await pause(5);
+            steps.push(`visited ${(visited as { id: string }).id}`);
+          },
+        },
+        tallyEndingIn(1000)
+      ),
+    () => {
+      steps.push("created");
+      return {};
+    }
+  );
+  expect(steps).toEqual(["visited 0:2", "created"]);
+});
+
+test("a page visit that outlasts the deadline creates nothing; a late one never starts", async () => {
+  const owner = page({ count: 0 });
+  let visits = 0;
+  const lookups = {
+    getNodeByIdAsync: async () => owner,
+    supportsChildren: () => true,
+    visitPage: () => {
+      visits += 1;
+      return never<void>();
+    },
+  };
+  await expect(findImportParent("0:1", lookups, tallyEndingIn(30))).rejects.toThrow(
+    "import deadline"
+  );
+  expect(visits).toBe(1);
+  let clock = 0;
+  const tally = newImportTally(() => clock);
+  const slowLoad = {
+    ...owner,
+    loadAsync: async () => {
+      clock = HTML_IMPORT_DEADLINE_MS + 1;
+    },
+  };
+  await expect(
+    findImportParent("0:1", { ...lookups, getNodeByIdAsync: async () => slowLoad }, tally)
+  ).rejects.toThrow("import deadline");
+  expect(visits).toBe(1);
 });
 
 test("a parent that cannot hold children is refused", async () => {
