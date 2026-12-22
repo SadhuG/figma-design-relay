@@ -23,6 +23,24 @@ const removeMeta = (layerWithMeta: WithMeta<LayerNode>): LayerNode | undefined =
   return { type, ...rest } as PlainLayerNode;
 };
 
+// relay: a plain frame, the size of the layers it will hold
+const frameAround = (ref: Element, layers: MetaLayerNode[]): WithMeta<LayerNode> => {
+  const x = Math.min(...layers.map((layer) => layer.x!));
+  const y = Math.min(...layers.map((layer) => layer.y!));
+  return {
+    type: "FRAME",
+    ref,
+    x,
+    y,
+    width: Math.max(...layers.map((layer) => layer.x! + layer.width!)) - x,
+    height: Math.max(...layers.map((layer) => layer.y! + layer.height!)) - y,
+    clipsContent: false,
+    fills: [],
+    children: [],
+    opacity: 1,
+  } as WithMeta<FrameNode>;
+};
+
 const mapDOM = (root: Element): LayerNode => {
   const elems: WithMeta<LayerNode>[] = [];
   const walk = context.document.createTreeWalker(
@@ -58,6 +76,15 @@ const mapDOM = (root: Element): LayerNode => {
       elems.push(figmaEl as WithMeta<LayerNode>);
     }
   } while ((n = walk.nextNode()));
+
+  // relay: an exported element that is no layer itself (display: contents, zero size) can hold
+  // several. Upstream returned only the first; a frame around them keeps them all.
+  const tops = refs.get(root) || [];
+  if (!layered.has(root) && tops.length > 1) {
+    const frame = frameAround(root, tops);
+    addConstraintToLayer(frame);
+    elems.unshift(frame);
+  }
 
   const result = elems[0];
 

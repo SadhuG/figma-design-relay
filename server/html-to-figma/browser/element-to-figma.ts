@@ -13,6 +13,20 @@ import { textToFigma } from "./text-to-figma";
 import { getBorder, getBorderPin } from "./border";
 import { addConstraintToLayer } from "./add-constraints";
 import { svgColours } from "../svg-colours"; // relay
+import { shownImageUrl } from "../image-url"; // relay
+
+// relay: the image the browser shows, or the page's alternative when Figma can't use that format
+const imageUrl = (img: HTMLImageElement): string => {
+  const { parentElement: parent } = img;
+  const sources =
+    parent && isElemType(parent, ElemTypes.Picture)
+      ? Array.from(parent.querySelectorAll("source"))
+      : [];
+  return shownImageUrl(
+    { src: img.src, currentSrc: img.currentSrc, baseURI: img.baseURI, sources },
+    (media) => context.window.matchMedia(media).matches
+  );
+};
 
 export const elementToFigma = (el: Element, pseudo?: string): MetaLayerNode | undefined => {
   if (el.nodeType === Node.TEXT_NODE) {
@@ -132,7 +146,7 @@ export const elementToFigma = (el: Element, pseudo?: string): MetaLayerNode | un
   //     }
   // }
   if (isElemType(el, ElemTypes.Image)) {
-    const url = (el as HTMLImageElement).src;
+    const url = imageUrl(el as HTMLImageElement); // relay: upstream took src
     if (url) {
       fills.push({
         url,

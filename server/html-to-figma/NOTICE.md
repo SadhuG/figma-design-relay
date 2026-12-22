@@ -39,7 +39,8 @@ modules and their tests, `tsconfig.json`) are the relay's own. In summary:
 - `browser/html-to-figma.ts`: children are ordered top-most first by
   `paint-order.ts`; skipped CSS is counted with `skipped.ts`; the root layer gains
   `relaySerializer: 1` and `relaySkipped`. A layer goes under its nearest ancestor that became
-  a layer, so children of a parent with no box (`display: contents`, `<picture>`) are kept.
+  a layer, so children of a parent with no box (`display: contents`, `<picture>`) are kept; when
+  the exported element itself has no box and holds several layers, a frame goes around them.
 - `browser/dom-utils.ts`: `getBoundingClientRectPseudo` creates its measuring span
   through `context.document`, like the rest of the module, so `setContext` applies. The span
   holds the pseudo-element's text (`pseudo-content.ts` reads it from the computed `content`),
@@ -49,7 +50,10 @@ modules and their tests, `tsconfig.json`) are the relay's own. In summary:
   `data-relay-measure="before"` or `"after"` on its element; the attribute, the span and the
   rule are removed in `finally` blocks.
 - `browser/text-to-figma.ts`: text layers carry `fontWeight` (`font-weight.ts`).
-- `browser/element-to-figma.ts`: SVG markup goes through `svgColours`.
+- `browser/element-to-figma.ts`: SVG markup goes through `svgColours`; an `<img>` takes the
+  image the browser shows (`image-url.ts`), not its `src`.
+- `browser/dom-utils.ts`: `isHidden` also hides what a zero-width box clips, and no longer
+  counts `overflow` on a `display: contents` element.
 - All files are reformatted by the repository's Prettier config.
 
 ## Known limits

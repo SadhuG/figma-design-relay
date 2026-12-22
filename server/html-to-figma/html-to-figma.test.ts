@@ -205,4 +205,68 @@ describe("htmlToFigma's mapDOM wiring", () => {
     // Top-most first; the child of the hidden wrapper stays out.
     expect(root.children?.map((c) => c.x)).toEqual([130, 70, 10]);
   });
+
+  const NONE: Rect = { left: 0, top: 0, width: 0, height: 0 };
+  const red = (left: number, top: number, width = 40) =>
+    new FakeElement(
+      { left, top, width, height: 24 },
+      { self: { backgroundColor: "rgb(255, 0, 0)" } }
+    );
+  const page = (...children: FakeElement[]) =>
+    new FakeElement({ left: 0, top: 0, width: 800, height: 600 }, {}, children);
+
+  test("an exported element with no box of its own keeps every layer in it", () => {
+    const root = new FakeElement(NONE, { self: { display: "contents" } }, [
+      red(20, 30),
+      new FakeElement(NONE, { self: { display: "contents" } }, [red(100, 60)]),
+    ]);
+    page(root);
+    const layer = htmlToFigma(root as unknown as HTMLElement) as Layer;
+    expect(layer).toMatchObject({
+      type: "FRAME",
+      x: 20,
+      y: 30,
+      width: 120,
+      height: 54,
+      fills: [],
+      clipsContent: false,
+      relaySerializer: 1,
+    });
+    expect(layer.children?.map((c) => [c.x, c.y])).toEqual([
+      [80, 30],
+      [0, 0],
+    ]);
+
+    const single = new FakeElement(NONE, { self: { display: "contents" } }, [red(20, 30)]);
+    page(single);
+    // One layer needs no frame around it.
+    expect(htmlToFigma(single as unknown as HTMLElement)).toMatchObject({ x: 20, width: 40 });
+  });
+
+  test("what a zero-size box clips stays out; a boxless wrapper can't clip", () => {
+    const clipped = (rect: Partial<Rect>, styles: Styles) =>
+      new FakeElement({ ...NONE, ...rect }, { self: { overflow: "hidden", ...styles } }, [
+        red(20, 30),
+      ]);
+    const root = (child: FakeElement) => {
+      const el = new FakeElement({ left: 10, top: 10, width: 300, height: 60 }, {}, [child]);
+      page(el);
+      return (htmlToFigma(el as unknown as HTMLElement) as Layer).children;
+    };
+    expect(root(clipped({ height: 24 }, {}))).toEqual([]); // width: 0
+    expect(root(clipped({ width: 24 }, {}))).toEqual([]); // height: 0
+    expect(root(clipped({}, { display: "contents" }))).toHaveLength(1);
+    // absolutely positioned content is clipped only from its positioned ancestor up
+    for (const [position, kept] of [
+      ["static", 1],
+      ["relative", 0],
+    ] as const) {
+      const badge = red(20, 30);
+      badge.styles.self.position = "absolute";
+      const wrapper = new FakeElement(NONE, { self: { overflow: "hidden", position } }, [badge]);
+      expect(root(wrapper)).toHaveLength(kept);
+    }
+    // overflow does nothing on an inline box, which is 0 wide when its content is positioned
+    expect(root(clipped({ height: 18 }, { display: "inline" }))).toHaveLength(1);
+  });
 });

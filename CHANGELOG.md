@@ -51,7 +51,8 @@ polish.
 - `import_html_layers` loads images (data URLs, workspace files, web addresses; WebP converted),
   keeps the page's stacking order and font weights, and reports CSS it skipped in `skipped`.
   Layer files may be up to 80 MB when most of it is embedded images. Content inside wrappers with
-  no box of their own (`display: contents`, `<picture>`) is no longer lost.
+  no box of their own (`display: contents`, `<picture>`) is no longer lost, and an `<img>` brings
+  the image the browser shows, not always its `src`.
 
 ### Fixed
 

@@ -298,7 +298,8 @@ POST it to a small local server that writes the file. _still needed_
   working directory, or serve it over `http://localhost`, where they are embedded. At most 100
   images and 48 MB per import, loaded four at a time with 60 seconds for all of them; images
   still loading then are left out and counted. WebP images are converted to PNG. SVG and AVIF
-  image files are left out with a note: inline the `<svg>` in the page (or use `create_svg`),
+  image files are left out with a note (in a `<picture>` or `srcset`, the page's PNG, JPEG or WebP
+  alternative is used instead): inline the `<svg>` in the page (or use `create_svg`),
   and convert AVIF to PNG or JPEG. If Figma refuses an image, its reason is in `notes`. The `img:<path>` workaround is no longer needed.
   _fixed in v0.15.0_
 - **Stacking order inverted.** Layers now follow z-index, then page order: in the fixture,
