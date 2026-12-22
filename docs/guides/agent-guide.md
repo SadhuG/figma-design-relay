@@ -34,7 +34,7 @@ Every tip carries a mark:
   with no `fileKey` goes to the only connected plugin, which may be the copy. _still needed_ (a platform limit). The plugin's first save
   of a file's id is its own undo step, so pressing Ctrl+Z right after the very first launch in a file erases it: the file gets a new key
   at the next launch, and the old key is then refused with the connected files listed. Nothing
-  else is affected. Call `list_files` again whenever a key stops working. _fixed in this release_
+  else is affected. Call `list_files` again whenever a key stops working. _fixed in v0.13.0_
   for keys surviving a restart.
 - **A wrong key is routed only when that is safe.** _fixed in v0.12.0_ for the common slip,
   **for reads only**: an unknown `fileKey`, a file name, or a figma.com key goes to the only open
@@ -60,8 +60,19 @@ Every tip carries a mark:
   search) sends the rest only to the file, and the plugin session in it, that answered first. It
   does not send them if that file closed, a copy took its key, the first request never reached
   a file, or an older relay did not say which file and session answered; the reply says why. A
-  call never mixes one file's answers with another's. _fixed in this release_ for the `relay-…`
+  call never mixes one file's answers with another's. _fixed in v0.13.0_ for the `relay-…`
   rules.
+- **Read `file_notes` when a file has them, and append at the end.** `file_notes` keeps short text
+  notes inside the Figma file (20,000 characters at most) so the next session, or another agent,
+  knows what was built and what is left. When `list_files` shows `hasNotes: true` for a file, read
+  them first; a file without notes needs no call. When you finish, append what you built and what
+  remains. Each entry carries the time and your client
+  name. They are not Figma comments, and people do not see them in the file. An undo in Figma
+  can leave `hasNotes` stale until the plugin next reports it, so when it matters, `file_notes`
+  with `action: "read"` is the check. Notes belong to one
+  plugin: the stable plugin and a Dev plugin keep separate notes, so a Dev build starts with none.
+  Reading works in Dev Mode; append and replace do not. If an append would pass the limit it is
+  refused with the current size: call `replace` with a shorter rewrite. _fixed in v0.15.0_
 - **Use whichever Figma server is connected this session.** The upstream bridge and this relay
   expose most of the same tool names, but not all of them: the relay adds tools and options the
   upstream server lacks (for example `process_image`, which runs on the server without Figma, and
@@ -80,6 +91,7 @@ Every tip carries a mark:
   `fileKey` queue up, so each keeps its own undo step (the exceptions: a released script, see Queueing
   below, and a script that calls `figma.commitUndo()` itself). Two windows of the same file have separate queues: edits sent to both at once
   can share or split undo steps, so inspect the file before undoing. _fixed in v0.14.0_
+- **Find a clear spot before placing a new frame.** Call `find_free_space` with the size you need, then pass its `x` and `y` (or `relativeX`/`relativeY` with a section as `parentId`) to `create_frame`. It only reads. _fixed in v0.15.0_
 - **Scripts are not atomic.** If one throws or times out halfway, its earlier edits stay. Return
   the ids of everything you create, and clean up by id. See [`run-script.md`](run-script.md).
   _fixed in v0.12.0_ (documented; no rollback exists in Figma)
@@ -127,10 +139,22 @@ Every tip carries a mark:
 - **Upload each photo once.** Put uploads in an `_assets` frame, then copy the image hash onto
   other nodes by name from a script (`{ type: 'IMAGE', imageHash, scaleMode: 'FILL' }`). Keep
   imported photos in that library frame and reuse them rather than importing the same photo
-  again. A per-file cache and a fill-an-existing-node option are planned. _still needed_
-- **Resize large photos before upload.** An "Image is too large" error means over about
-  4096 px on a side; the error says to resize and call `create_image` again (_fixed in v0.12.0_,
-  for the message). Call `process_image` with `maxSidePx: 4096` and `output.path`, then pass that
+  again. `create_image` now does the first part for you: the same file, URL or data is uploaded
+  once per file per relay session (the result says `reused: true`), and `targetNodeId` fills an
+  existing layer with the image instead of creating a rectangle. A file rewritten with the same
+  timestamp and size, or a changed image at the same URL, reuses the earlier upload for the
+  session; restart the relay or rename the file to force a fresh one. _fixed in v0.15.0_
+- **`create_image` shrinks large photos for you.** An image over 4096 px on its long side is
+  resized to 4096 px before upload (PNG stays PNG, JPEG stays JPEG, WebP becomes PNG), and the
+  result reports `originalSize` and `finalSize`. Pass `downscale: false` to refuse such an image
+  instead. The relay shrinks images up to 40 million pixels, checked from the file header: a
+  48-megapixel phone photo (8064×6048) is refused with a message to shrink it in another app
+  first. A GIF over 4096 px is refused too. _fixed in v0.15.0_ A shrink takes a few seconds and a step can use up to
+  about 2.3 GB of memory. Figma itself refuses an "Image is too large" upload of over about
+  4096 px on a side (_fixed in v0.12.0_ for the message). A JPEG that was shot sideways (EXIF
+  orientation) is turned upright when shrunk, and `originalSize` is the upright size; colour
+  profiles are dropped, so a wide-gamut (Display P3) photo can shift slightly in colour.
+  To control the resize yourself, call `process_image` with `maxSidePx: 4096` and `output.path`, then pass that
   saved path to `create_image`. _fixed in v0.13.0_. It runs on the relay server, so it works with
   Figma closed or no file open, and it never touches a document. It reads PNG, JPEG and WebP; a GIF
   can only be measured (`info: true`), and AVIF, HEIC, TIFF and PSD are not read. The source is a
@@ -144,7 +168,6 @@ Every tip carries a mark:
   keeps its proportions and is never enlarged; `crop` runs first, in source pixels. A 40 MP
   resize takes roughly 15 to 25 s and a step can use up to about 2.3 GB of memory, and each agent
   session runs its own helpers, so avoid several huge resizes at once.
-  Resizing inside `create_image` itself is planned. _still needed_ for auto-resize.
 - **"Unable to establish connection to Figma"** during an upload is transient. The relay now
   retries it. If it still fails, call once more rather than changing the input. _fixed in v0.12.0_
 - **Keep image fills on rectangles,** not on frames, so the artwork can be swapped without
@@ -164,6 +187,15 @@ Every tip carries a mark:
   (`get_styles`). No match adds a block listing the top-level keys. On a real design page,
   `["id","name","type"]` cut a `get_document` reply from 7,810 to 575 characters. This replaces
   piping replies through `jq`. _fixed in v0.13.0_
+
+- **A big page comes in parts.** Past 150,000 characters, `get_document` and
+  `get_design_context` answer in parts that end on whole layers, each with a `cursor`: pass it back
+  unchanged for the next part, and read again from the start if it is refused because the document
+  changed. A read that fits comes back exactly as before. `get_document` with `fields` is never
+  paged: the page is read whole and filtered, as before, so a filtered read of a big page is one
+  reply. A part read while an edit runs (a long `run_script`) has no cursor and says so: read
+  again from the start once the edit finishes. Editing a style or variable in Figma does not make
+  a cursor stale.
 
 - **A long read in a background tab no longer stalls**, but its progress bar stops moving when
   Figma throttles that tab: the read finishes at full speed without further progress updates.
@@ -219,41 +251,108 @@ Every tip carries a mark:
 
 ## Importing HTML (`import_html_layers`)
 
-The importer is a vendored `html-figma`. Several fidelity problems were seen on an earlier
-build; the plan is to re-test them on the current build and add a preflight that lists
-unsupported CSS. None is fixed in v0.12.0; each item is marked _still needed_ below:
+Turns a web page, or one part of it, into editable Figma layers in two steps: a script in the
+browser describes the page as JSON, then `import_html_layers` builds it in Figma. Each item below
+was re-tested on 2026-11-14 with the fidelity fixture
+(`plugin/src/html-figma/fixtures/fidelity.html`, exported in Chromium to `fidelity.json`), and imported
+into real Figma on 2026-12-23, beside github.com/about and a long Wikipedia article.
 
-- **Bundle the library yourself.** It ships unbundled ESM with extensionless imports; bundle it
-  (for example with esbuild, `--format=iife --global-name=htmlFigma`) and run `htmlToFigma()` in
-  a browser to produce the JSON. _still needed_
-- **The `source` path is relative to the MCP server's working directory,** the folder the
-  agent session started in. _still needed_
-- **Image fills (data URLs) can arrive as grey solids.** Name each image rectangle
-  `img:<path>`, upload each unique file once with `create_image`, then set the fill from a
-  script by name. _still needed_
-- **Stacking order can invert:** later siblings end up under earlier ones. Sort children by
-  z-index, then by reverse DOM index, before exporting. _still needed_
-- **Font weights collapse to Regular.** Record each text node's computed weight in the browser,
-  match nodes by characters and position afterwards, and set the weight in Figma. _still needed_
-- **SVG `<polygon fill="rgb(...)">` imports with no fill.** Set those vector fills afterwards.
-  Stroke icons are fine once `currentColor` is replaced with a real colour. _still needed_
-- **Not imported:** CSS gradients, `::before` and `::after`, transforms, clip-path. Flatten
-  photo-plus-gradient blocks by screenshotting the element with its text hidden; turn
-  pseudo-elements into real spans; replace rotated squares with SVG diamonds; flatten
-  wrapped paragraphs that mix text and inline spans. _still needed_
-- **Limit and prep:** the JSON is capped at 16 MB. Hide scrollbars and make sticky headers
-  static before exporting. _still needed_
-- **Headless-browser scripts often have no `require` or `fs`.** POST the data to a small local
-  server that writes the file. _still needed_
+**How to import.** _fixed in v0.15.0_
+
+1. Load the relay's own serializer into the page: `http://127.0.0.1:<port>/html-to-figma.js`
+   (the leader's port, shown on the dashboard; 1994 for the stable relay). Use a `<script>` tag
+   or Playwright's `page.addScriptTag({ url })`. Don't `fetch` it: the relay refuses requests
+   from other origins. On a public website Chrome refuses to load a script from your own
+   computer (seen 2026-12-23 on example.com and github.com), so pass the file instead:
+   `page.addScriptTag({ path })` with the relay's `server/dist/html-to-figma.js`, and create the
+   context with `bypassCSP: true` when the site's Content Security Policy blocks scripts.
+2. Run `await htmlFigma.htmlToFigmaAsync('body')`, or a narrower selector such as `'#main'`. It
+   embeds the page's images when the page may fetch them (same origin, or allowed by CORS);
+   the rest keep their address, and the relay loads them during the import. The export
+   rewrites the page's SVG `<use>` elements in place, so export from a tab you will reload.
+   On a page whose Content Security Policy blocks inline styles, `::before`/`::after` boxes
+   land in the wrong place; create the Playwright context with `bypassCSP: true` for such
+   pages.
+3. Save the result as a JSON file inside the working directory (the folder the agent session
+   started in). `source` is read relative to it. The file may be up to 80 MB, of which at most
+   16 MB may be layers rather than embedded images; the serializer stops embedding once the
+   images reach 48 MB, and the rest keep their address for the relay to load.
+4. Call `import_html_layers` with `source`. Read `skipped` (what didn't come across, with counts)
+   and `notes` (why an image didn't load). A `layerCount` below `expectedLayerCount` means some
+   layers failed.
+
+**Saving the JSON from a headless browser.** Playwright's run-code step has no `require`, `fs`
+or `import()` (seen 2026-11-14). Have the page offer the JSON as a download (a `Blob` link it
+clicks) and save it with Playwright's `waitForEvent('download')` and `download.saveAs(path)`; or
+POST it to a small local server that writes the file. _still needed_
+
+**The earlier list, re-tested:**
+
+- **Bundling html-figma yourself.** Dropped because the relay now serves its own serializer.
+  _fixed in v0.15.0_
+- **Images arrived as grey boxes.** The relay loads every image itself: data URLs, files inside
+  the working directory (by path or `file:` address) and web addresses, shrinking any over
+  4096 px and uploading each one once. An image it can't load is left out and counted as
+  `image-not-loaded`, never grey. On a `file://` page the serializer can't embed the page's own
+  files (the fixture's `fidelity.png` kept its address), so keep such a page inside the
+  working directory, or serve it over `http://localhost`, where they are embedded. At most 100
+  images and 48 MB per import, loaded four at a time with 60 seconds for all of them; images
+  still loading then are left out and counted. WebP images are converted to PNG. SVG and AVIF
+  image files are left out with a note (in a `<picture>`, the page's PNG, JPEG or WebP alternative
+  is used instead): inline the `<svg>` in the page (or use `create_svg`),
+  and convert AVIF to PNG or JPEG. If Figma refuses an image, its reason is in `notes`. The `img:<path>` workaround is no longer needed.
+  _fixed in v0.15.0_
+- **Stacking order inverted.** Layers now follow z-index, then page order: in the fixture,
+  z-index 2 sits above z-index 1, and of two overlapping boxes with the same z-index the later
+  one is on top. Not modelled: a positioned `z-index: auto` box painting above later
+  unpositioned siblings, text painting above earlier block backgrounds, order across separate
+  stacking contexts, and a child with a negative z-index, which lands under its parent's
+  border instead of above it. Check
+  those by eye after the import. _fixed in v0.15.0_
+- **Font weights collapsed to Regular.** Each text layer carries its weight (400, 500, 600 and
+  700 in the fixture), and the import picks Regular, Medium, SemiBold or Bold from the installed
+  family, falling back to the nearest style it has (Roboto Regular when the family isn't
+  installed).
+  _fixed in v0.15.0_
+- **SVG `<polygon fill="rgb(...)">` imported with no fill.** `rgb()`/`rgba()` fills and strokes
+  and `currentColor` are now converted to hex before Figma reads the SVG (the fixture's
+  polygon arrives as `fill="#ff8000"`, its stroke icon as `#c82878`). Not converted: `oklch()`,
+  `color()` and colours set in an inline `style`; `currentColor` takes the `<svg>` element's
+  colour, not each shape's. _fixed in v0.15.0_
+- **Gradients, transforms, clip-path, masks, filters, blend modes and text shadows aren't imported.**
+  They are now listed in `skipped`. An icon drawn as a colour behind a CSS mask arrives as a solid
+  square (`mask`). In the fixture the gradient block arrives as an empty frame,
+  and the square rotated 45° arrives unrotated at the size of its rotated outline (45 px for a
+  32 px square). Add gradients afterwards with `set_gradient_fill`, flatten photo-plus-gradient
+  blocks by screenshotting the element with its text hidden, and replace rotated squares with
+  SVG diamonds. _still needed_
+- **`::before` and `::after` text isn't imported.** Now counted as `pseudo-element`. Its box
+  does arrive where the browser draws it, at the text's size (the fixture's red "NEW" badge is
+  a 45 × 17 px red box before the label, without the word); boxes whose content is a counter,
+  `attr()` or an image come out narrower. Turn pseudo-elements that matter into real spans
+  before exporting. _still needed_ (the box: _fixed in v0.15.0_)
+- **Wrapped paragraphs that mix plain text with `<strong>` or `<span>`.** Each run becomes its
+  own text layer (the fixture's paragraph became five), and a run that wraps gets one box
+  covering both lines from the left edge, so in Figma it overlaps the run before it. Not listed
+  in `skipped`. Flatten such paragraphs before exporting (one style per paragraph), or rebuild
+  them in Figma as one text layer with mixed styles. _still needed_
+- **Size limits.** The JSON may be up to 80 MB, embedded images included, and at most 16 MB of
+  it may be anything else; trees nested more than 500 levels are refused. Export a narrower
+  selector, or pass `{ inlineImages: false }` so images keep their address and the relay loads
+  them itself (it can't load a private address such as a `localhost` dev server; those must be
+  embedded). Hide scrollbars and make sticky headers static before
+  exporting. _still needed_
 - **Often simpler:** skip HTML and build the layout directly with `run_script` and a helper
   prelude (see _Building layouts_). It avoids every item above. _still needed_
 
 ## Variables and plans
 
 - **Some plans allow only one variable mode per collection.** `addMode` fails with
-  "Limited to 1 modes". The error now says so and suggests the workaround. _fixed in v0.12.0_
-  for the message. A check in `whoami` or `list_files` before a script starts is planned.
-  _still needed_
+  "Limited to 1 modes". The error says so and suggests the workaround. _fixed in v0.12.0_
+- **Call `whoami` before creating modes.** Once a refusal has taught the relay the plan's limit,
+  `whoami` reports it as `limits.variableModesPerCollection`, with `learnedAt` (when it was
+  learned), and later refusals name the remembered number. The relay can't check the plan before
+  the first refusal. _fixed in v0.15.0_
 - **Workaround: a twin collection.** _still needed_ Make a second collection with the same variable names (for
   example `Roles` and `Roles dark`) aliased to the alternate palette, and bind the alternate
   design to the twin. If the plan is upgraded, fold the twin into a mode on the original.
@@ -286,6 +385,7 @@ A call that can outlive one MCP call (`run_script`, `import_html_layers`, `gener
   file: make sure it has ended (closing or relaunching the plugin in its window ends it, and any
   other job there) and that the open file is the one it ran in, not a copy, then inspect the file
   before running it again. `stalled` means no progress for 2 minutes.
+  The 15 minutes count from when the job starts running, so time in the queue is free.
   The 60 minutes count from when the call was sent, queue time included: a job still queued
   then is refused by the plugin ("Not run ... Nothing was changed"); if that answer never came,
   the job fails saying its outcome is unknown. It may be running: end it the same way, then

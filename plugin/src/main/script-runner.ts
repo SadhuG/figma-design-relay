@@ -1,5 +1,12 @@
 import { evalDirect } from "./eval-direct";
 import { CANCELLED_BEFORE_START } from "./edit-queue";
+import {
+  BINDINGS,
+  PARAMETERS,
+  evaluateHelpers,
+  helperAt,
+  type HelperSource,
+} from "./helpers-store";
 import { CancelledError, type RelayScriptApi } from "./script-guard";
 import { toJsonSafe } from "./script-result";
 
@@ -24,16 +31,15 @@ export type ScriptOutcome =
 /** The note a script gets when it declared its own `figma` and so ran without the guard. */
 export const UNGUARDED_NOTE = "This script declares its own figma, so it can't be cancelled.";
 
-/**
- * How each scoped name reaches the script: a binding in the body's own scope, not a parameter,
- * because `var figma` may legally redeclare a parameter and would drop the guard unseen. As
- * `const`, assigning to figma fails too. All on the first line, so line numbers don't move.
- */
-const BINDINGS = {
-  figma: "const figma = __relayFigma;",
-  relay: "let relay = __relayApi;",
-} as const;
-const PARAMETERS = { figma: "__relayFigma", relay: "__relayApi" } as const;
+/** What a script gets when it uses helpers but declares its own `figma`. */
+export const HELPERS_OWN_FIGMA = "A script that uses helpers can't declare its own figma.";
+
+/** What a script gets when it was cancelled after its helpers ran, before its own body did. */
+export const CANCELLED_AFTER_HELPERS =
+  "Cancelled after its helpers ran and before the script itself did. Anything the helpers changed remains.";
+
+/** A declaration of `figma` in the script's source, the usual cause of both forms failing. */
+const DECLARES_FIGMA = /\b(?:const|let|var|function|class)\s+figma\b/;
 
 /** The names bound in each form tried when a scope is given; each retry follows a SyntaxError. */
 const SCOPED_FORMS: ReadonlyArray<ReadonlyArray<"figma" | "relay">> = [
@@ -42,6 +48,26 @@ const SCOPED_FORMS: ReadonlyArray<ReadonlyArray<"figma" | "relay">> = [
   ["relay"],
   [],
 ];
+
+/** The names a script that uses helpers may have bound: never without the guard. */
+const HELPER_FORMS = SCOPED_FORMS.filter((names) => names.includes("figma"));
+
+/**
+ * The script wrapped for evaluation: the scoped names bound in its own scope, and its helpers'
+ * exports (`extras`) as parameters.
+ */
+const wrapScript = (
+  code: string,
+  names: ReadonlyArray<"figma" | "relay">,
+  extras: readonly string[] = []
+): string => {
+  const params = [...names.map((name) => PARAMETERS[name]), ...extras].join(", ");
+  const bindings = names.map((name) => ` ${BINDINGS[name]}`).join("");
+  return `(async (${params}) => {${bindings}\n${code}\n})`;
+};
+
+const isSyntaxError = (error: unknown): boolean =>
+  (error as { name?: unknown } | null)?.name === "SyntaxError";
 
 /**
  * Executes agent-authored JavaScript against the Figma Plugin API.
@@ -67,6 +93,8 @@ export const runScript = async (
     relay: RelayScriptApi;
     /** Hears, before the body runs, that the script fell back to the unguarded form. */
     onUnguarded?: () => void;
+    /** Saved helpers to run first; their exports become extra parameters of the script. */
+    helpers?: readonly HelperSource[];
     /**
      * Asked just before the body runs: false when the relay's deadline passed while the script
      * was prepared (fonts, say), so it answers `tooLate` instead of running.
@@ -92,21 +120,74 @@ export const runScript = async (
   try {
     let factory: unknown;
     let args: unknown[] = [];
-    const forms = scope ? SCOPED_FORMS : [[]];
-    for (const [index, params] of forms.entries()) {
+    let extraNames: string[] = [];
+    let extraValues: unknown[] = [];
+    const usesHelpers = (scope?.helpers?.length ?? 0) > 0;
+    // Asked before anything of the script's runs, its helpers included.
+    const refusal = (): ScriptOutcome | undefined => {
+      // A cancel that landed before the body starts (while its fonts loaded, say) stops it here:
+      // the guard alone would let the body run until its first call into figma.
+      if (scope?.relay.cancelled()) {
+        return { ok: false, error: CANCELLED_BEFORE_START, notStarted: true };
+      }
+      if (scope?.mayStart && !scope.mayStart()) {
+        return {
+          ok: false,
+          error: scope.tooLate ?? "Not run: its deadline passed before it started.",
+          notStarted: true,
+        };
+      }
+      return undefined;
+    };
+    if (scope && usesHelpers) {
+      // Compile the script alone first (compiling runs nothing): a syntax error, or a script
+      // declaring its own `figma`, fails before any helper has side effects. The helpers'
+      // export names aren't known yet, so a clash with one of those is still caught below.
+      for (const [index, names] of HELPER_FORMS.entries()) {
+        try {
+          evaluate(wrapScript(code, names));
+          break;
+        } catch (error) {
+          const syntax = isSyntaxError(error);
+          if (index < HELPER_FORMS.length - 1 && syntax) continue;
+          if (syntax && DECLARES_FIGMA.test(code)) return { ok: false, error: HELPERS_OWN_FIGMA };
+          throw error;
+        }
+      }
+      const refused = refusal();
+      if (refused) return refused;
+      const loaded = await evaluateHelpers(scope.helpers!, evaluate, scope.figma, scope.relay);
+      if (!loaded.ok) {
+        return {
+          ok: false,
+          error: loaded.error,
+          ...(loaded.cancelled ? { cancelled: true as const } : {}),
+        };
+      }
+      // Its helpers ran, so the job has started: a cancel now ends it as stopped, not unrun.
+      if (scope.relay.cancelled()) {
+        return { ok: false, error: CANCELLED_AFTER_HELPERS, cancelled: true };
+      }
+      extraNames = loaded.names;
+      extraValues = loaded.values;
+    }
+    // With helpers, the unguarded forms are not tried: a script can't opt out of the guard.
+    const forms = !scope ? [[] as const] : usesHelpers ? HELPER_FORMS : SCOPED_FORMS;
+    for (const [index, names] of forms.entries()) {
       try {
-        const names = params.map((name) => PARAMETERS[name]).join(", ");
-        const bindings = params.map((name) => ` ${BINDINGS[name]}`).join("");
-        factory = evaluate(`(async (${names}) => {${bindings}\n${code}\n})`);
+        factory = evaluate(wrapScript(code, names, extraNames));
       } catch (error) {
         // Engines word a redeclaration differently, so retry on any SyntaxError; a real one
         // fails every form.
-        const last = index === forms.length - 1;
-        if (last || (error as { name?: unknown } | null)?.name !== "SyntaxError") throw error;
-        continue;
+        const syntax = isSyntaxError(error);
+        if (index < forms.length - 1 && syntax) continue;
+        if (usesHelpers && syntax && DECLARES_FIGMA.test(code)) {
+          return { ok: false, error: HELPERS_OWN_FIGMA };
+        }
+        throw error;
       }
-      args = params.map((name) => scope![name]);
-      if (scope && !params.includes("figma")) {
+      args = [...names.map((name) => scope![name]), ...extraValues];
+      if (scope && !names.includes("figma")) {
         note = UNGUARDED_NOTE;
         scope.onUnguarded?.();
       }
@@ -115,23 +196,23 @@ export const runScript = async (
     if (typeof factory !== "function") {
       return { ok: false, error: "Script did not compile to a callable function." };
     }
-    // A cancel that landed before the body starts (while its fonts loaded, say) stops it here:
-    // the guard alone would let the body run until its first call into figma.
-    if (scope?.relay.cancelled()) {
-      return { ok: false, error: CANCELLED_BEFORE_START, notStarted: true };
-    }
-    if (scope?.mayStart && !scope.mayStart()) {
-      return {
-        ok: false,
-        error: scope.tooLate ?? "Not run: its deadline passed before it started.",
-        notStarted: true,
-      };
+    if (!usesHelpers) {
+      const refused = refusal();
+      if (refused) return refused;
     }
     value = await (factory as (...a: unknown[]) => Promise<unknown>)(...args);
   } catch (error) {
+    const message = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
+    // Thrown inside a helper's exported function: name the helper and its line, as a load does.
+    const at = scope?.helpers?.length
+      ? helperAt(
+          error,
+          scope.helpers.map((helper) => helper.name)
+        )
+      : undefined;
     return {
       ok: false,
-      error: error instanceof Error ? `${error.name}: ${error.message}` : String(error),
+      error: at ? `${message} (thrown in helper "${at.name}" line ${at.line})` : message,
       // Only the guard's own error says a cancel stopped it; a thrown look-alike is the
       // script's error.
       ...(error instanceof CancelledError ? { cancelled: true as const } : {}),

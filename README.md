@@ -119,7 +119,8 @@ Codex stops waiting for a tool after 60 seconds by default, while the relay can 
 answer. Add `tool_timeout_sec = 200` under `[mcp_servers.figma-design-relay]` in `~/.codex/config.toml`.
 
 If your AI tool has a shorter limit you can't raise, set the environment variable
-`FIGMA_DESIGN_RELAY_WAIT_MS` for the relay to less than that limit, in milliseconds (10000 to 170000). A
+`FIGMA_DESIGN_RELAY_WAIT_MS` for the relay to less than that limit, in milliseconds (10000 to 170000).
+Set it in every AI tool that uses the relay: they share the first one's relay, and its limit applies. A
 long job then answers `running` sooner, and your AI tool checks on it until it is done.
 
 **Claude Desktop, Cursor and others** use a settings file. Add the `figma-design-relay` entry, and
@@ -197,8 +198,9 @@ The plugin does not run in Dev Mode. Editing needs edit access to the file.
   says so by name, such as **Claude Code is working**. Several AI tools can share one relay; the
   window then says **Leader · 1 follower** or similar, which also means connected.
 - **The dashboard** at <http://127.0.0.1:1994/> lists the connected files and recent requests, with
-  how long each took and any error. It works while an AI tool is running the relay, and it can't
-  change anything.
+  how long each took and any error, and sums up how reliable each tool has been this session and
+  over the last 7 days. It works while an AI tool is running the relay, and it can't change
+  anything.
 
 ### Privacy and safety
 
@@ -207,12 +209,16 @@ The plugin does not run in Dev Mode. Editing needs edit access to the file.
 - What your AI tool reads from your files goes to that tool, under its own privacy terms.
 - The `run_script` tool lets your AI tool run its own code inside the open file, for jobs no other
   tool covers.
+- The dashboard's 7-day numbers come from a small file in your home folder,
+  `~/.figma-design-relay/history.jsonl`: tool names, times, durations and kinds of error, never what
+  you asked for or what came back. It stays on your computer, never grows past 5 MB, and you can
+  delete it at any time.
 - When your AI tool reads or saves files on disk through the relay, it can only use the folder it
   started the relay in.
 
 ## Available tools
 
-Your AI tool picks these itself; you don't need to know their names. There are 69.
+Your AI tool picks these itself; you don't need to know their names. There are 72.
 
 | For                  | Tools                                                                                                                                                                                                               |
 | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -220,7 +226,7 @@ Your AI tool picks these itself; you don't need to know their names. There are 6
 | Reading designs      | `get_document`, `get_selection`, `get_node`, `get_layout_tree`, `get_styles`, `get_variable_defs`, `list_fonts`                                                                                                     |
 | Design to code       | `get_design_context`                                                                                                                                                                                                |
 | Screenshots          | `get_screenshot`, `save_screenshots`                                                                                                                                                                                |
-| Checking layouts     | `check_layout`                                                                                                                                                                                                      |
+| Checking layouts     | `check_layout`, `find_free_space`                                                                                                                                                                                   |
 | Creating             | `create_page`, `create_frame`, `create_section`, `create_text`, `create_shape`, `create_image`, `create_svg`, `import_html_layers`                                                                                  |
 | Styling              | `set_text_content`, `set_text_properties`, `set_node_properties`, `set_solid_fill`, `set_gradient_fill`, `set_effects`, `set_stroke_properties`, `set_auto_layout`, `set_node_visibility`                           |
 | Arranging            | `duplicate_nodes`, `duplicate_with_offset`, `distribute_horizontally`, `distribute_vertically`, `align_to_grid`, `place_below`, `place_right_of`, `fit_to_content`, `reparent_nodes`, `group_nodes`, `ungroup_node` |
@@ -233,7 +239,8 @@ Your AI tool picks these itself; you don't need to know their names. There are 6
 | Local Code Connect   | `get_code_connect_map`, `get_code_connect_suggestions`, `get_context_for_code_connect`, `add_code_connect_map`                                                                                                      |
 | Images outside Figma | `process_image`                                                                                                                                                                                                     |
 | Long jobs            | `get_job` (check on one, or list them), `cancel_job` (stop a script)                                                                                                                                                |
-| Anything else        | `run_script`                                                                                                                                                                                                        |
+| Notes in the file    | `file_notes` (short notes AI tools leave for each other)                                                                                                                                                            |
+| Anything else        | `run_script`, `script_helpers` (scripts saved in the file to reuse)                                                                                                                                                 |
 
 ## Updating
 

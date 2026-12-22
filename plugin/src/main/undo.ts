@@ -1,14 +1,18 @@
 import { CAPABILITIES, type EditorType } from "./capabilities";
 
 /** An editing request has a capability entry that does not run in Dev Mode. */
-export function isEditingRequest(type: string): boolean {
+export function isEditingRequest(type: string, params?: Record<string, unknown>): boolean {
+  // script_helpers' list only reads: it runs beside edits, in every editor.
+  if (type === "script_helpers" && params?.action === "list") return false;
+  // file_notes' read only reads, the same way.
+  if (type === "file_notes" && params?.action === "read") return false;
   const capability = CAPABILITIES[type];
   return capability !== undefined && !capability.editors.includes("dev");
 }
 
 /** An editing request this editor will run, rather than refuse at the capability gate. */
-function editsIn(type: string, editor: EditorType): boolean {
-  return isEditingRequest(type) && CAPABILITIES[type].editors.includes(editor);
+function editsIn(type: string, editor: EditorType, params?: Record<string, unknown>): boolean {
+  return isEditingRequest(type, params) && CAPABILITIES[type].editors.includes(editor);
 }
 
 /** The commit for an editor: Dev Mode is read-only, so it never commits. */
@@ -30,9 +34,10 @@ export async function withUndoStep<T>(
   editor: EditorType,
   run: () => Promise<T>,
   commit: () => void,
-  log: (err: unknown) => void = (err) => console.error("commitUndo failed", err)
+  log: (err: unknown) => void = (err) => console.error("commitUndo failed", err),
+  params?: Record<string, unknown>
 ): Promise<T> {
-  if (!editsIn(type, editor)) return run();
+  if (!editsIn(type, editor, params)) return run();
   const tryCommit = () => {
     try {
       commit();

@@ -71,6 +71,144 @@ test("tallies image upload retries across a layer's fills", async () => {
   expect(layer.fills.map((f: any) => f.imageHash).sort()).toEqual(["h2", "h3"]);
 });
 
+test("bytesBase64 decodes", async () => {
+  const decoded: string[] = [];
+  globalThis.figma = {
+    base64Decode: (text: string) => {
+      decoded.push(text);
+      return new Uint8Array([7, 8, 9]);
+    },
+    createImage: (bytes: Uint8Array) => {
+      expect(Array.from(bytes)).toEqual([7, 8, 9]);
+      return image("decoded-hash");
+    },
+  } as any;
+  const layer = {
+    fills: [{ type: "IMAGE", scaleMode: "FILL", imageHash: null, bytesBase64: "BwgJ" }],
+  } as any;
+  await processImages(layer);
+  expect(decoded).toEqual(["BwgJ"]);
+  expect(layer.fills).toEqual([{ type: "IMAGE", scaleMode: "FILL", imageHash: "decoded-hash" }]);
+});
+
+test("fill without bytes or hash is dropped and other fills stay", async () => {
+  globalThis.figma = {
+    createImage: () => {
+      throw new Error("no upload expected");
+    },
+  } as any;
+  const solid = { type: "SOLID", color: { r: 1, g: 1, b: 1 } };
+  const layer = {
+    fills: [
+      solid,
+      { type: "IMAGE", url: "https://x.example/a.png", scaleMode: "FILL", imageHash: null },
+      { type: "IMAGE", scaleMode: "FILL", imageHash: "kept" },
+    ],
+  } as any;
+  const tally = { imageRetries: 0, imagesDropped: 0 };
+  await processImages(layer, tally);
+  expect(layer.fills).toEqual([solid, { type: "IMAGE", scaleMode: "FILL", imageHash: "kept" }]);
+  expect(tally.imagesDropped).toBe(1);
+});
+
+test("a fill whose upload fails is dropped and counted", async () => {
+  globalThis.figma = {
+    createImage: () => {
+      throw new Error("Image is invalid");
+    },
+  } as any;
+  const layer = { fills: [{ type: "IMAGE", intArr: [1], imageHash: null }] } as any;
+  const tally = { imageRetries: 0 };
+  await processImages(layer, tally);
+  expect(layer.fills).toEqual([]);
+  expect((tally as any).imagesDropped).toBe(1);
+});
+
+test("the first upload error is kept, short, for the import's notes", async () => {
+  let calls = 0;
+  globalThis.figma = {
+    createImage: () => {
+      calls += 1;
+      throw new Error(
+        calls === 1 ? `Image type is unsupported${" (details)".repeat(40)}` : "Other"
+      );
+    },
+  } as any;
+  const layer = {
+    fills: [
+      { type: "IMAGE", intArr: [1], imageHash: null },
+      { type: "IMAGE", intArr: [2], imageHash: null },
+    ],
+  } as any;
+  const tally: any = { imageRetries: 0 };
+  await processImages(layer, tally);
+  expect(tally.imagesDropped).toBe(2);
+  expect(tally.firstUploadError).toStartWith("Image type is unsupported");
+  expect(tally.firstUploadError.length).toBeLessThanOrEqual(160);
+});
+
+test("fills sharing a relay image ref upload it once for the whole import", async () => {
+  let decodes = 0;
+  let uploads = 0;
+  globalThis.figma = {
+    base64Decode: () => {
+      decodes += 1;
+      return new Uint8Array([1]);
+    },
+    createImage: () => {
+      uploads += 1;
+      return image("shared-hash");
+    },
+  } as any;
+  const fill = () => ({ type: "IMAGE", scaleMode: "FILL", imageHash: null, relayImageRef: "i0" });
+  const layers = [{ fills: [fill(), fill()] }, { fills: [fill()] }] as any[];
+  const tally = { imageRetries: 0, relayImages: { i0: "AQ==" } };
+  for (const layer of layers) await processImages(layer, tally);
+  expect(decodes).toBe(1);
+  expect(uploads).toBe(1);
+  for (const layer of layers) {
+    for (const f of layer.fills) {
+      expect(f).toEqual({ type: "IMAGE", scaleMode: "FILL", imageHash: "shared-hash" });
+    }
+  }
+});
+
+test("a fill whose relay image ref is missing from the table is dropped and counted", async () => {
+  globalThis.figma = {
+    base64Decode: () => new Uint8Array([1]),
+    createImage: () => image("h"),
+  } as any;
+  const solid = { type: "SOLID", color: { r: 0, g: 0, b: 0 } };
+  const layer = {
+    fills: [solid, { type: "IMAGE", imageHash: null, relayImageRef: "i9" }],
+  } as any;
+  const tally = { imageRetries: 0, relayImages: { i0: "AQ==" } };
+  await processImages(layer, tally);
+  expect(layer.fills).toEqual([solid]);
+  expect((tally as any).imagesDropped).toBe(1);
+});
+
+test("a relay image's bytes are freed from the table once its upload settles", async () => {
+  let uploads = 0;
+  globalThis.figma = {
+    base64Decode: () => new Uint8Array([1]),
+    createImage: () => {
+      uploads += 1;
+      return image("h");
+    },
+  } as any;
+  const fill = () => ({ type: "IMAGE", imageHash: null, relayImageRef: "i0" });
+  const tally = { imageRetries: 0, relayImages: { i0: "AQ==" } as Record<string, string> };
+  const first = { fills: [fill()] } as any;
+  await processImages(first, tally);
+  expect(tally.relayImages.i0).toBeUndefined();
+  // A later fill with the same ref still gets the hash.
+  const second = { fills: [fill()] } as any;
+  await processImages(second, tally);
+  expect(uploads).toBe(1);
+  expect(second.fills[0].imageHash).toBe("h");
+});
+
 test("an upload that never succeeds still counts its retries and its attempts", async () => {
   globalThis.figma = {
     createImage: () => {
@@ -79,15 +217,19 @@ test("an upload that never succeeds still counts its retries and its attempts", 
   } as any;
   const layer = { fills: [{ type: "IMAGE", intArr: [1] }] } as any;
   const tally = { imageRetries: 0 };
-  await expect(processImages(layer, tally, { sleep: async () => {} })).rejects.toThrow(
-    "(after 3 attempts)"
-  );
-  expect(tally).toEqual({ imageRetries: 2, failedImages: 1, attempts: 3 });
+  await processImages(layer, tally, { sleep: async () => {} });
+  expect(tally).toEqual({
+    imageRetries: 2,
+    failedImages: 1,
+    attempts: 3,
+    imagesDropped: 1,
+    firstUploadError: `${BLIP} (after 3 attempts)`,
+  } as any);
 });
 
 // processLayer reports the layer as soon as processImages settles, so the tally must already
 // be final then: no fill may still be retrying behind an earlier fill's failure.
-test("every fill finishes before the layer fails, so the tally is final", async () => {
+test("every fill finishes before the layer is made, so the tally is final", async () => {
   const calls = new Map<number, number>();
   globalThis.figma = {
     createImage: (bytes: Uint8Array) => {
@@ -108,10 +250,14 @@ test("every fill finishes before the layer fails, so the tally is final", async 
   const tally = { imageRetries: 0 };
   // A real wait: the second fill's retry resumes on a later task than the first fill's failure.
   const sleep = () => new Promise<void>((resolve) => setTimeout(resolve, 5));
-  await expect(processImages(layer, tally, { sleep })).rejects.toThrow("Image is too large");
+  await processImages(layer, tally, { sleep });
   // Read at once, as processLayer does.
-  expect(tally).toEqual({ imageRetries: 1 });
-  expect(layer.fills[1].imageHash).toBe("h2");
+  expect(tally).toEqual({
+    imageRetries: 1,
+    imagesDropped: 1,
+    firstUploadError: "Image is too large",
+  } as any);
+  expect(layer.fills).toEqual([{ type: "IMAGE", imageHash: "h2" }]);
 });
 
 test("a later attempt that fails differently still counts the retries before it", async () => {
@@ -124,11 +270,13 @@ test("a later attempt that fails differently still counts the retries before it"
   } as any;
   const layer = { fills: [{ type: "IMAGE", intArr: [1] }] } as any;
   const tally = { imageRetries: 0 };
-  await expect(processImages(layer, tally, { sleep: async () => {} })).rejects.toThrow(
-    "Image is too large"
-  );
+  await processImages(layer, tally, { sleep: async () => {} });
   // Not a connection failure, so it is not reported as one; the retry still counts.
-  expect(tally).toEqual({ imageRetries: 1 });
+  expect(tally).toEqual({
+    imageRetries: 1,
+    imagesDropped: 1,
+    firstUploadError: "Image is too large",
+  } as any);
 });
 
 // A sequential import of many failing images would wait 7 s for each, past the relay's 3 min
@@ -148,7 +296,7 @@ test("one retry budget is shared by every layer of an import", async () => {
   tally.budget!.remainingMs = 9000;
   const layer = () => ({ fills: [{ type: "IMAGE", intArr: [1] }] }) as any;
   for (let i = 0; i < 3; i++) {
-    await expect(processImages(layer(), tally, { sleep })).rejects.toThrow();
+    await processImages(layer(), tally, { sleep });
   }
   // The first layer waits 2 s then 5 s; the second can afford 2 s more; the third waits for nothing.
   expect(waits).toEqual([2000, 5000, 2000]);
@@ -418,7 +566,8 @@ test("a retry skipped for lack of time is told apart from a stop at the deadline
   } as any;
   const tally = tallyEndingIn(1000);
   const layer = { fills: [{ type: "IMAGE", intArr: [1] }] } as any;
-  await expect(processImages(layer, tally)).rejects.toThrow();
+  await processImages(layer, tally);
+  expect(layer.fills).toEqual([]);
   expect(tally.retrySkippedForTime).toBe(true);
   expect(tally.stoppedAtDeadline).toBeUndefined();
   const warning = partialImportWarning(1, 3, "1:5", tally);
@@ -560,4 +709,27 @@ test("a parent that cannot hold children is refused", async () => {
       tallyEndingIn(1000)
     )
   ).rejects.toThrow("Parent does not support children: 0:2");
+});
+
+// Fills that share an image wait on one upload: the deadline stops each of their layers.
+test("the deadline stops every layer waiting on one shared image, and drops no fill", async () => {
+  let uploads = 0;
+  globalThis.figma = {
+    base64Decode: () => new Uint8Array([1]),
+    createImage: () => {
+      uploads += 1;
+      return { hash: "late", getSizeAsync: () => never() };
+    },
+  } as any;
+  const tally = tallyEndingIn(30);
+  tally.relayImages = { i0: "AQ==" };
+  const layer = () => ({ fills: [{ type: "IMAGE", imageHash: null, relayImageRef: "i0" }] }) as any;
+  const outcomes = await Promise.allSettled([
+    processImages(layer(), tally),
+    processImages(layer(), tally),
+  ]);
+  expect(outcomes.map((o) => o.status)).toEqual(["rejected", "rejected"]);
+  expect(uploads).toBe(1);
+  expect(tally.imagesDropped).toBeUndefined();
+  expect(tally.stoppedAtDeadline).toBe(true);
 });

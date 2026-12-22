@@ -59,12 +59,10 @@ export const processLayer = async (
     throw Error("Layer coords not defined");
   }
 
-  // Upload a rectangle's image fills before creating it: a new node sits on the current page
-  // until it is appended into the wrapper, so one made before a failed upload would be left
-  // behind outside the import.
-  if (layer.type === "RECTANGLE") {
-    await processImages(layer as RectangleNode, tally);
-  }
+  // Upload the layer's image fills before creating it: a new node sits on the current page until
+  // it is appended into the wrapper, so one made before the deadline passed mid-upload would be
+  // left behind outside the import. Any layer's fills can hold images (an <img> becomes a FRAME).
+  await processImages(layer, tally);
 
   // A text layer's font is found and loaded (raced against the deadline) before its node
   // exists, so a late font leaves no text node behind. Local edit to vendored code.

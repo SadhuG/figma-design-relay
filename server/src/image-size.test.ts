@@ -1,5 +1,6 @@
+import { jpegWithOrientation } from "./image-orientation-fixture.test.js";
 import { describe, expect, test } from "bun:test";
-import { readImageSize } from "./image-size.js";
+import { readImageSize, sniffImageFormat } from "./image-size.js";
 
 const text = (s: string) => [...s].map((c) => c.charCodeAt(0));
 const be32 = (n: number) => [(n >>> 24) & 255, (n >>> 16) & 255, (n >>> 8) & 255, n & 255];
@@ -108,6 +109,14 @@ describe("readImageSize", () => {
       format: "jpeg",
     });
   });
+  test("a JPEG's size is the upright one: EXIF orientations 5-8 swap it", () => {
+    const sideways = (o: number) =>
+      readImageSize(jpegWithOrientation(o, { width: 6000, height: 4000 }));
+    expect(sideways(1)).toEqual({ width: 6000, height: 4000, format: "jpeg" });
+    expect(sideways(3)).toEqual({ width: 6000, height: 4000, format: "jpeg" });
+    expect(sideways(6)).toEqual({ width: 4000, height: 6000, format: "jpeg" });
+    expect(sideways(8)).toEqual({ width: 4000, height: 6000, format: "jpeg" });
+  });
   test("reads a GIF screen descriptor", () => {
     expect(readImageSize(gif(320, 240))).toEqual({ width: 320, height: 240, format: "gif" });
   });
@@ -133,5 +142,46 @@ describe("readImageSize", () => {
     expect(readImageSize(new Uint8Array([1, 2, 3, 4, 5]))).toBeNull();
     expect(readImageSize(new Uint8Array(0))).toBeNull();
     expect(readImageSize(new Uint8Array([0x89, 0x50, 0x4e, 0x47]))).toBeNull();
+  });
+});
+
+describe("sniffImageFormat", () => {
+  const BOM = String.fromCharCode(0xfeff);
+  const bytes = (s: string) => new Uint8Array(Buffer.from(s, "utf8"));
+  const ftyp = (brand: string, compatible: string[] = []) =>
+    new Uint8Array([
+      ...be32(16 + 4 * compatible.length),
+      ...text("ftyp"),
+      ...text(brand),
+      0,
+      0,
+      0,
+      0,
+      ...compatible.flatMap(text),
+    ]);
+
+  test("names the formats readImageSize reads", () => {
+    expect(sniffImageFormat(png(10, 10))).toBe("png");
+  });
+
+  test("SVG text, with or without a prolog, comment or BOM", () => {
+    expect(sniffImageFormat(bytes('<svg xmlns="http://www.w3.org/2000/svg"/>'))).toBe("svg");
+    expect(
+      sniffImageFormat(bytes(BOM + '<?xml version="1.0"?>\n<!-- logo -->\n<svg viewBox="0 0 1 1">'))
+    ).toBe("svg");
+    expect(sniffImageFormat(bytes("  \n<!DOCTYPE svg>\n<svg>"))).toBe("svg");
+  });
+
+  test("AVIF by its ftyp box, as the major or a compatible brand", () => {
+    expect(sniffImageFormat(ftyp("avif"))).toBe("avif");
+    expect(sniffImageFormat(ftyp("avis"))).toBe("avif");
+    expect(sniffImageFormat(ftyp("mif1", ["miaf", "avif"]))).toBe("avif");
+    expect(sniffImageFormat(ftyp("heic", ["mif1"]))).toBeNull();
+  });
+
+  test("anything else is unknown", () => {
+    expect(sniffImageFormat(bytes("<html><body>not found</body></html>"))).toBeNull();
+    expect(sniffImageFormat(bytes("hello"))).toBeNull();
+    expect(sniffImageFormat(new Uint8Array())).toBeNull();
   });
 });

@@ -5,12 +5,12 @@ libraries the file can use, and how to bring a published asset into the file. Th
 **narrower than Figma's own MCP server**, because the Plugin API exposes much less than Figma's REST
 and internal APIs do. This page says exactly what each tool can and cannot reach.
 
-| Tool                   | What it does                                                                         | Writes? |
-| ---------------------- | ------------------------------------------------------------------------------------ | ------- |
-| `whoami`               | The signed-in user as `{ id, name, photoUrl }`, or `user: null` with a note          | no      |
-| `get_libraries`        | Enabled libraries by their published variable collections; one collection's keys     | no      |
-| `import_library_asset` | Import a published component, component set, style or variable by key                | yes     |
-| `search_design_system` | Search components and instances in every open design file, plus variable collections | no      |
+| Tool                   | What it does                                                                                                | Writes? |
+| ---------------------- | ----------------------------------------------------------------------------------------------------------- | ------- |
+| `whoami`               | The signed-in user as `{ id, name, photoUrl }`, or `user: null` with a note, plus any learned plan `limits` | no      |
+| `get_libraries`        | Enabled libraries by their published variable collections; one collection's keys                            | no      |
+| `import_library_asset` | Import a published component, component set, style or variable by key                                       | yes     |
+| `search_design_system` | Search components and instances in every open design file, plus variable collections                        | no      |
 
 ## Permissions
 
@@ -37,6 +37,12 @@ searched.
 Returns `{ user: { id, name, photoUrl } }`. `figma.currentUser` can be `null` even with the
 permission granted, so the tool then returns `{ user: null, note }` rather than an empty object. It is
 a read, so it works in every editor the plugin runs in.
+
+Once Figma has refused an edit because of the file's plan, the reply also carries `limits`, such as
+`{ variableModesPerCollection: 1, learnedFrom: "a Figma refusal", learnedAt: "2026-11-14T10:00:00.000Z" }`.
+The relay learns the limit from the refusal's text (`Limited to N modes only`) and remembers it per
+file and per plugin, so the next agent knows before it tries. `learnedAt` is missing on a limit
+learned before the relay recorded the time. Until a refusal teaches it, there is no `limits` field.
 
 ## `get_libraries`
 

@@ -27,6 +27,8 @@ import {
   buildLabel,
   relayAddress,
   relayHelloFrame,
+  relayFileStateFrame,
+  fileStateChanged,
   relayProgressFrame,
   AnnouncedJobs,
   stampPanelReceipt,
@@ -102,6 +104,8 @@ type PluginStatus = {
   durable?: boolean;
   /** Why a non-durable key lasts only this session. */
   keyReason?: "duplicate" | "readonly";
+  /** Whether the file holds file_notes entries; sent to the relay for list_files. Absent on older builds. */
+  hasNotes?: boolean;
   /** Tells the relay which editor this file is open in, so list_files can say. */
   editorType?: string;
   selectionCount: number;
@@ -216,6 +220,10 @@ export default function App() {
   const socketRef = useRef<WebSocket | null>(null);
   /** The jobs running in the plugin, as of its last status. */
   const runningJobs = useRef<RunningJob[]>([]);
+  /** The latest hasNotes the plugin reported, so a fresh socket can announce it. */
+  const hasNotesRef = useRef<boolean | undefined>(undefined);
+  /** The hasNotes last sent on the current socket; reset when a socket opens. */
+  const hasNotesSent = useRef<boolean | undefined>(undefined);
   const announced = useRef(new AnnouncedJobs<WebSocket>());
   /** Answers that finished while the socket was down; sent after the next hello. */
   const undelivered = useRef(new UndeliveredResponses());
@@ -347,11 +355,18 @@ export default function App() {
         jobs.current.noteRunning(runningJobs.current.filter((job) => !job.released));
         // A job restored within the first moments shows a little later: that needs its own render.
         bumpActivity();
-        // A job forwarded just before a reconnect can start after its hello: tell the relay now.
+        const notes = typeof msg.payload?.hasNotes === "boolean" ? msg.payload.hasNotes : undefined;
+        hasNotesRef.current = notes;
         const ws = socketRef.current;
         if (ws?.readyState === WebSocket.OPEN) {
+          // A job forwarded just before a reconnect can start after its hello: tell the relay now.
           const missing = announced.current.missing(ws, runningJobs.current);
           if (missing.length > 0) ws.send(relayHelloFrame(missing));
+          // A change after the socket opened reaches the relay without a reconnect.
+          if (fileStateChanged(hasNotesSent.current, notes)) {
+            ws.send(relayFileStateFrame(notes as boolean));
+            hasNotesSent.current = notes;
+          }
         }
         setStatus(msg.payload);
         return;
@@ -559,6 +574,11 @@ export default function App() {
         // these frames are dropped there and sent again on the next connection; the bridge
         // ignores an answer for a job it already settled.
         ws.send(relayHelloFrame(announced.current.hello(ws, runningJobs.current)));
+        hasNotesSent.current = undefined;
+        if (hasNotesRef.current !== undefined) {
+          ws.send(relayFileStateFrame(hasNotesRef.current));
+          hasNotesSent.current = hasNotesRef.current;
+        }
         for (const frame of undelivered.current.take(Date.now())) ws.send(frame);
         parent.postMessage({ pluginMessage: { type: "ui-ready" } }, "*");
       };

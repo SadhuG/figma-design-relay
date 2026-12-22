@@ -122,6 +122,59 @@ free end `create_connector` drew beside a node end — and `null` only when Figm
 trip: without them a flowchart serializes as a pile of unrelated shapes. `SECTION` needs no field of
 its own — it is a container, and its children serialize like any other.
 
+## Paged reads
+
+`get_document` and `get_design_context` read in parts once the serialized tree passes
+`READ_PAGE_CHARS` (150,000 characters; [`paged-read.ts`](../../plugin/src/main/paged-read.ts)). A
+read that fits returns the tree exactly as before. The plugin pages only when the server sets the
+hidden `pageable: true` param, which agents never see: the server sets it on `get_document` without
+`fields` and on `get_design_context`. A `get_document` with `fields`, or any read through an older
+leader (whose schema drops the param), is one whole read as before paged reads. A `cursor` that
+arrives without the flag is still followed. Past the budget, the reply is:
+
+```json
+{
+  "paged": true,
+  "rootId": "0:1",
+  "nodes": [
+    {
+      "parentId": null,
+      "index": 0,
+      "node": { "id": "0:1", "type": "PAGE", "children": [] },
+      "split": true
+    },
+    { "parentId": "0:1", "index": 0, "node": { "id": "1:2", "type": "FRAME", "children": [] } }
+  ],
+  "cursor": "eyJyb290SWQiOiIwOjEiLCJwYXRoIjpbMTBdLCJ2ZXJzaW9uIjoyfQ==",
+  "note": "Part of a read too large for one reply, …"
+}
+```
+
+Each item's `node` is a whole subtree, serialized exactly as above. A `split` item is a node too
+large for a part: its `children` is empty and they follow as items naming it as `parentId`. Putting
+each node at `children[index]` of its parent, across every part, rebuilds the unpaged tree.
+`get_design_context`'s plugin reply adds `fileName`, `currentPage`, `selectionCount` and
+`rootCount` beside these keys, and the server turns each part into code.
+
+The walk measures each finished node's serialized length as it goes and stops at the budget, so a
+part costs about one part's work, not the whole page's. A budgeted walk serializes as many nodes at
+once as the budget left could hold at 150 characters each, between 64 and 1,000 (`readWindow`), so
+a page of about a thousand nodes runs as parallel as before. The cursor is base64 of
+`{ rootId, path, version, depth? }`; `version` is a per-page counter that moves on that page's
+`nodechange` (watched from before a first read's walk starts, kept once a cursor is handed out
+there, at most 16 pages; a first part whose page changed during its walk is refused with no
+cursor and a note to read again from the start) and when an editing
+request starts and ends (not `file_notes` or `script_helpers`, which write only root plugin data
+and change no page), so a stale cursor is refused with
+`the document changed since this cursor; read again from the start`. The plugin counts editing
+requests in flight, jobs the edit queue released while they still run included: a part whose walk
+ends while one runs comes with no cursor, `editRunning: true` and a note to read again from the
+start once the edit finishes. Editing a style or variable
+in Figma (not through the relay) fires no `nodechange`, so it does not make a cursor stale: later
+parts may then show the new style or variable names. Nor does pressing Ctrl+Z on an edit the relay
+made (measured 2026-12-23): Figma sends the page no `nodechange` for it, so after an undo in the
+middle of a paged read, read again from the start.
+
 ## Why the lookups are async
 
 `plugin/manifest.json` declares `documentAccess: "dynamic-page"`, under which the synchronous

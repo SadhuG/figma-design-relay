@@ -10,6 +10,8 @@
   --offline-bg: #a32b16;
   --offline-text: #ffffff;
   --accent: #0b6bc7;
+  /* Behind white text: 5.7:1 */
+  --accent-fill: #0868b8;
   font:
     14px/1.5 system-ui,
     -apple-system,
@@ -29,6 +31,8 @@
     --offline-bg: #812714;
     --offline-text: #ffffff;
     --accent: #0d99ff;
+    /* Behind white text: 5.1:1 */
+    --accent-fill: #0f6fc6;
   }
 }
 
@@ -169,6 +173,101 @@ tr.failed td:last-child {
   overflow-wrap: anywhere;
 }
 
+tr.running td:last-child {
+  color: var(--accent);
+}
+
 tr.ok td:last-child {
   color: var(--ok);
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* A radio group drawn as a segmented control: the radios stay real, focusable inputs. */
+.switch {
+  display: inline-flex;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.switch label {
+  position: relative;
+  cursor: pointer;
+}
+
+.switch input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.switch span {
+  display: block;
+  padding: 2px 12px;
+  color: var(--muted);
+}
+
+.switch input:checked + span {
+  background: var(--accent-fill);
+  color: #ffffff;
+}
+
+.switch input:focus-visible + span {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.summary {
+  margin: 0 0 12px;
+}
+
+.history-warning {
+  margin: 0 0 12px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+/* A wide table scrolls inside its section, never the page. */
+.table-scroll {
+  overflow-x: auto;
+}
+
+table.reliability {
+  min-width: 640px;
+}
+
+.reliability .num,
+.reliability th.num {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.reliability .dim {
+  color: var(--muted);
+}
+
+.reliability td.fail {
+  color: var(--fail);
+}
+
+.reliability .kinds {
+  color: var(--muted);
 }

@@ -8,6 +8,8 @@ import {
   JobProgressLog,
   SYNC_DELAY_MS,
   relayHelloFrame,
+  relayFileStateFrame,
+  fileStateChanged,
   AnnouncedJobs,
   stampPanelReceipt,
   UndeliveredResponses,
@@ -730,4 +732,23 @@ describe("jobShort", () => {
     expect(jobShort({ tool: "run_script", done: 9 })).toBe("Script 9 done");
     expect(jobShort({ tool: "render_diagram" })).toBe("Diagram");
   });
+});
+
+test("relayFileStateFrame carries hasNotes", () => {
+  expect(JSON.parse(relayFileStateFrame(true))).toEqual({
+    type: "relay-file-state",
+    hasNotes: true,
+  });
+  expect(JSON.parse(relayFileStateFrame(false))).toEqual({
+    type: "relay-file-state",
+    hasNotes: false,
+  });
+});
+
+test("fileStateChanged sends only a known value that differs from the last one sent", () => {
+  expect(fileStateChanged(undefined, undefined)).toBe(false);
+  expect(fileStateChanged(undefined, false)).toBe(true);
+  expect(fileStateChanged(false, false)).toBe(false);
+  expect(fileStateChanged(false, true)).toBe(true);
+  expect(fileStateChanged(true, undefined)).toBe(false);
 });

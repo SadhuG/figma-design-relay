@@ -95,6 +95,11 @@ export const CAPABILITIES: Record<string, Capability> = {
   ungroup_node: { editors: EDITABLE },
   delete_nodes: { editors: EDITABLE },
   run_script: { editors: EDITABLE },
+  // Save and delete write plugin data on the file. Its `list` action only reads and skips the
+  // gate in the dispatcher, so Dev Mode can still list helpers.
+  script_helpers: { editors: EDITABLE },
+  // Append and replace write plugin data; the read action skips the gate in the dispatcher.
+  file_notes: { editors: EDITABLE },
   // run_script with fonts to preload: its own type, so an older plugin refuses it unrun.
   run_script_fonts: { editors: EDITABLE, tool: "run_script" },
   import_library_asset: designWrite(),

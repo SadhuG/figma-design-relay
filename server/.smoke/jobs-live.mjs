@@ -329,14 +329,17 @@ class Context {
   }
 
   /** Removes the suite's layers from one session's file (the baseline's, say). */
+  /** Whether the port's file is clean of this suite's layers afterwards. */
   async sweepSession(session) {
     try {
       await this.runWait(session, cleanupScript());
       const left = await this.names(session);
       if (left.length > 0)
         console.log(`# ${left.length} JOBS-LIVE layers remain on port ${session.port}`);
+      return left.length === 0;
     } catch (error) {
       console.log(`# sweep of port ${session.port} failed: ${error.message}`);
+      return false;
     }
   }
 
@@ -1052,6 +1055,8 @@ f.fills = [{ type: "SOLID", color: { r: 0.9, g: 0.9, b: 1 } }]; return { id: f.i
         }
         return { create: median(create), mixed: median(mixed) };
       };
+      let swept = false;
+      let details;
       try {
         const mine = await runs(c.main);
         const theirs = await runs(base);
@@ -1060,10 +1065,12 @@ f.fills = [{ type: "SOLID", color: { r: 0.9, g: 0.9, b: 1 } }]; return { id: f.i
           !slower(mine.create, theirs.create) && !slower(mine.mixed, theirs.mixed),
           `guarded ${JSON.stringify(mine)} vs stable ${JSON.stringify(theirs)}`
         );
-        return `median of 5 (baseline file "${target.fileName}"): createFrame x10000 ${mine.create} ms vs ${theirs.create} ms; figma.mixed x100000 ${mine.mixed} ms vs ${theirs.mixed} ms`;
+        details = `median of 5 (baseline file "${target.fileName}"): createFrame x10000 ${mine.create} ms vs ${theirs.create} ms; figma.mixed x100000 ${mine.mixed} ms vs ${theirs.mixed} ms`;
       } finally {
-        await c.sweepSession(base);
+        swept = await c.sweepSession(base);
       }
+      expect(swept, `the baseline file "${target.fileName}" still holds this run's layers`);
+      return details;
     },
   },
 ];

@@ -16,7 +16,7 @@ import {
 import { ActivityLog } from "./activity.js";
 import { isReadRequest } from "./reads.js";
 import { withOlderPluginAdvice } from "./older-plugin.js";
-import type { CallOrigin } from "./activity.js";
+import type { CallOrigin, FinishHow } from "./activity.js";
 import {
   ABSOLUTE_CEILING_MS,
   HARD_CEILING_MS,
@@ -26,6 +26,7 @@ import {
   JobStore,
   resolveWaitLimit,
   canonicalParamsHash,
+  RELAY_PARAMS_HASH,
   jobPreview,
   RETENTION_MS,
   jobKeys,
@@ -42,6 +43,45 @@ import type {
   MatchedBy,
   SendOptions,
 } from "./types.js";
+import { classifyError } from "./history.js";
+import { socketRefusal } from "./versions.js";
+import type { ErrorKind } from "./history.js";
+
+/** What the activity log and call history call a request, and whether they hear of it at all. */
+interface LogAs {
+  label: string;
+  /** `false` for the relay's own housekeeping (the ceiling's cancel_job). */
+  record?: boolean;
+  /** See `SendOptions.historyAs`. */
+  historyAs?: string | false;
+}
+
+/** A repeated requestKey's answer from its job, or the refusal of a key used for another call. */
+interface KeyedAnswer {
+  job: JobRecord;
+  answer: BridgeResponse;
+  /** The answer carries the job's stored outcome. */
+  delivers: boolean;
+  /** The same call again, so a second run was prevented. */
+  duplicate: boolean;
+}
+
+/**
+ * Tag an error the relay made itself with its kind for the call history. A plugin's answer is
+ * never tagged: it counts as the plugin's, whatever its text says.
+ */
+function relayError<E extends Error>(err: E, kind: ErrorKind): E {
+  return Object.assign(err, { errorKind: kind });
+}
+
+/**
+ * The kind of an error the relay threw or rejected with: its tag, else (for an untagged error
+ * from the relay's own code, never a plugin's text) the kind its words name.
+ */
+function relayKind(err: Error): ErrorKind {
+  const tag = (err as Error & { errorKind?: unknown }).errorKind;
+  return typeof tag === "string" ? (tag as ErrorKind) : classifyError(err.message);
+}
 
 /** How long a request may wait for the plugin before the relay stops waiting. */
 export const REQUEST_TIMEOUT_MS = 180_000;
@@ -176,6 +216,8 @@ interface ConnectionEntry {
   /** False when the key lasts only this plugin run. Absent on older plugins. */
   durable?: boolean;
   keyReason?: "duplicate" | "readonly";
+  /** From the plugin's relay-file-state frame; absent until one arrives (older plugins never send it). */
+  hasNotes?: boolean;
   /** Dialled with `relayStatus=1`: the plugin understands `relay-status` frames. */
   wantsStatus: boolean;
   connectedAt: number;
@@ -722,6 +764,8 @@ export class Bridge {
   private readonly idTag = randomBytes(8).toString("hex");
   private pingTimer: ReturnType<typeof setInterval> | null = null;
   private followerCount = 0;
+  /** Told when a file's live socket is gone for good, so caches keyed on the file can let go. */
+  onFileClosed?: (fileKey: string) => void;
   private departed = new DepartedFiles();
   /**
    * Counts connects and departures in the order the bridge saw them. Clock times can tie or
@@ -1012,6 +1056,16 @@ export class Bridge {
           this.handleHello(ws, fileKey, (parsed as { running?: unknown }).running, runSession);
           return;
         }
+        if (
+          parsed &&
+          typeof parsed === "object" &&
+          (parsed as { type?: unknown }).type === "relay-file-state"
+        ) {
+          const entry = this.connections.get(fileKey);
+          const hasNotes = (parsed as { hasNotes?: unknown }).hasNotes;
+          if (entry && entry.ws === ws && typeof hasNotes === "boolean") entry.hasNotes = hasNotes;
+          return;
+        }
         const resp = parsed as BridgeResponse;
         if (
           !resp ||
@@ -1044,7 +1098,7 @@ export class Bridge {
             const capped = absoluteCapReason(job.createdAt, job.ranFrom, this.jobs.time());
             const reason = capped.replace(MAY_STILL_RUN, HAS_ENDED);
             this.jobs.fail(resp.requestId, "failed", reason);
-            pending.reject(new Error(reason), "failed");
+            pending.reject(relayError(new Error(reason), "timeout"), "failed");
             this.ackSettled(ws, fileKey, resp.requestId, settledAcks, runSession);
             return;
           }
@@ -1173,6 +1227,7 @@ export class Bridge {
     const current = this.connections.get(fileKey);
     if (current?.ws !== ws) return false;
     this.connections.delete(fileKey);
+    this.onFileClosed?.(fileKey);
     this.departed.remember(
       fileKey,
       current.fileName,
@@ -1330,7 +1385,10 @@ export class Bridge {
         // The outcome is unknown, so a tracked job reads `lost`, never `failed`. A quick edit has
         // no job to ask about: its caller hears that it may still be finished.
         const edit = !p.rescheduleCeiling && p.type !== "cancel_job" && !isReadRequest(p.type);
-        p.reject(new Error(edit ? `${reason}. ${EDIT_MAY_FINISH}` : reason), "lost");
+        p.reject(
+          relayError(new Error(edit ? `${reason}. ${EDIT_MAY_FINISH}` : reason), "not-connected"),
+          "lost"
+        );
         // Its entry stays findable: the file's next socket may still deliver the answer.
         if (p.rescheduleCeiling) this.keepLost(id, p);
       }
@@ -1525,7 +1583,7 @@ export class Bridge {
       : STARTED_UNSEEN_CAP_REASON;
     this.jobs.fail(id, "failed", reason);
     this.keepCeilingCancel(id, live.fileKey, live.session, live.type);
-    live.reject(new Error(reason), "failed");
+    live.reject(relayError(new Error(reason), "timeout"), "failed");
   }
 
   private dropLost(id: string): void {
@@ -1645,6 +1703,7 @@ export class Bridge {
       { kind: "local" },
       {
         exact: true,
+        record: false,
         timeoutMs: CANCEL_TIMEOUT_MS,
         ...(session === undefined ? {} : { session }),
       },
@@ -1681,7 +1740,7 @@ export class Bridge {
       clearTimeout(p.timeout);
       clearTimeout(p.ceiling);
       this.pending.delete(id);
-      p.reject(new Error(RELAUNCHED_REASON), "lost");
+      p.reject(relayError(new Error(RELAUNCHED_REASON), "not-connected"), "lost");
       this.keepLost(id, p);
     }
     this.markRelaunched(fileKey, session);
@@ -1727,13 +1786,16 @@ export class Bridge {
     options: SendOptions = {}
   ): { entry: ConnectionEntry; notice?: string; matchedBy?: MatchedBy } {
     // Present but blank names no file; read as omitted it would reach the only open file.
-    if (isBlankFileKey(fileKey)) throw new Error(BLANK_FILE_KEY);
+    if (isBlankFileKey(fileKey)) throw relayError(new Error(BLANK_FILE_KEY), "validation");
     // A supplied session pins the call to one plugin run, so it is exact whatever `exact` says.
     if (options.session !== undefined && !options.exact) options = { ...options, exact: true };
     // Exact means "this file, by key": with no key, the sole-file default would be a guess.
     if (options.exact && !fileKey) {
-      throw new Error(
-        "Exact routing needs a fileKey, and none was given, so this request was not sent to a guessed file. Call the tool again; pass a fileKey from list_files if several files are open."
+      throw relayError(
+        new Error(
+          "Exact routing needs a fileKey, and none was given, so this request was not sent to a guessed file. Call the tool again; pass a fileKey from list_files if several files are open."
+        ),
+        "validation"
       );
     }
     // Every key lookup (connected, departed, relaunch, exactness) uses the trimmed key, as Code
@@ -1829,7 +1891,10 @@ export class Bridge {
     }
 
     if (this.connections.size === 0) {
-      throw new Error("No plugin connected. Open a Figma file and run the relay plugin.");
+      throw relayError(
+        new Error("No plugin connected. Open a Figma file and run the relay plugin."),
+        "not-connected"
+      );
     }
 
     if (this.connections.size === 1) {
@@ -1837,8 +1902,12 @@ export class Bridge {
     }
 
     const files = this.listConnectedFiles();
-    throw new Error(
-      `Multiple files connected. Specify a fileKey to choose which file to query. Connected files: ${files.map((f) => `"${f.fileName}" (fileKey: ${f.fileKey})`).join(", ")}. Use the list_files tool to see all connected files.`
+    // The caller must name the file: an input to fix, not a missing plugin.
+    throw relayError(
+      new Error(
+        `Multiple files connected. Specify a fileKey to choose which file to query. Connected files: ${files.map((f) => `"${f.fileName}" (fileKey: ${f.fileKey})`).join(", ")}. Use the list_files tool to see all connected files.`
+      ),
+      "validation"
     );
   }
 
@@ -1873,6 +1942,18 @@ export class Bridge {
       ...(entry.lastCallAt === undefined ? {} : { lastCallAt: entry.lastCallAt }),
       jobs: this.fileJobs(entry.fileKey),
     }));
+  }
+
+  /**
+   * Jobs now, by state: running, queued, stalled and lost. Every job the relay still holds
+   * counts, connected file or not: a job lost with its file's socket is exactly one to show.
+   */
+  jobCounts(): Record<"running" | "queued" | "stalled" | "lost", number> {
+    const counts = { running: 0, queued: 0, stalled: 0, lost: 0 };
+    for (const summary of this.jobs.list()) {
+      if (summary.state in counts) counts[summary.state as keyof typeof counts] += 1;
+    }
+    return counts;
   }
 
   /** The file's running job (with its agent and progress) and how many jobs wait behind it. */
@@ -1918,6 +1999,7 @@ export class Bridge {
       ...(entry.build ? { build: entry.build } : {}),
       ...(entry.durable === undefined ? {} : { durable: entry.durable }),
       ...(entry.keyReason ? { keyReason: entry.keyReason } : {}),
+      ...(entry.hasNotes === undefined ? {} : { hasNotes: entry.hasNotes }),
       ...(withSessions && entry.session !== undefined ? { session: entry.session } : {}),
     }));
   }
@@ -2319,16 +2401,33 @@ export class Bridge {
     options: SendOptions = {},
     watch?: SendWatch
   ): Promise<BridgeResponse> {
-    // The activity log (the dashboard) names the public tool; dispatch keeps the wire name.
-    const logged = publicToolName(requestType);
-    // Jobs are kept under the public tool too: run_script with fonts is still a run_script job.
-    const jobTool = logged;
+    // The activity log (the dashboard) and the jobs name the public tool (run_script
+    // with fonts is still a run_script job); dispatch keeps the wire name.
+    const jobTool = publicToolName(requestType);
+    const log: LogAs = {
+      label: options.label ?? jobTool,
+      record: options.record,
+      historyAs: options.historyAs,
+    };
     const tracked = JOB_TRACKED_TOOLS.has(jobTool);
+    // A handler that rewrites its payload may name the call itself (import_html_layers: the
+    // agent's params plus the source file's hash), so a retry whose images loaded differently is
+    // still the same call, and ~80 MB of layers is never hashed. The plugin never sees it.
+    const suppliedHash = params?.[RELAY_PARAMS_HASH];
+    if (params && RELAY_PARAMS_HASH in params) {
+      const { [RELAY_PARAMS_HASH]: _supplied, ...rest } = params;
+      params = rest;
+    }
     return new Promise((resolveCall, rejectCall) => {
       // A tracked call that repeats a requestKey is answered from its first job, never re-sent.
       const requestKey =
         tracked && typeof params?.requestKey === "string" ? params.requestKey : undefined;
-      const paramsHash = requestKey === undefined ? "" : canonicalParamsHash(params, nodeIds);
+      const paramsHash =
+        requestKey === undefined
+          ? ""
+          : typeof suppliedHash === "string"
+            ? suppliedHash
+            : canonicalParamsHash(params, nodeIds);
       // A retry naming the exact file key finds its job even while that file is disconnected (a
       // lost job's retry usually is): the answer comes from the record, so no socket is needed.
       // Not for a call pinned to a plugin session: the pin is checked against the connection
@@ -2337,7 +2436,7 @@ export class Bridge {
       if (requestKey !== undefined && exactKey && options.session === undefined) {
         const known = this.keyedAnswer(jobTool, exactKey, requestKey, paramsHash);
         if (known) {
-          resolveCall(this.storedReply(known, logged, origin, { key: exactKey }));
+          resolveCall(this.storedReply(known, log, origin, { key: exactKey }));
           return;
         }
       }
@@ -2358,7 +2457,17 @@ export class Bridge {
       try {
         ({ entry, notice, matchedBy } = this.resolveConnection(requestType, fileKey, options));
       } catch (err) {
-        this.activity.start(logged, origin, null)((err as Error).message);
+        // Untagged, it is about which file is open; the rest name the input to fix.
+        const kind = (err as { errorKind?: ErrorKind }).errorKind ?? "not-connected";
+        relayError(err as Error, kind);
+        this.activity.start(
+          log.label,
+          origin,
+          null,
+          log
+        )((err as Error).message, {
+          errorKind: kind,
+        });
         rejectCall(err);
         return;
       }
@@ -2378,7 +2487,7 @@ export class Bridge {
         known.job.session !== options.session;
       if (known && !otherSession) {
         resolveCall(
-          this.storedReply(known, logged, origin, {
+          this.storedReply(known, log, origin, {
             key: entry.fileKey,
             session: entry.session,
             notice,
@@ -2390,14 +2499,22 @@ export class Bridge {
 
       // Every way this promise settles goes through these two, so each call is
       // logged exactly once, timeouts and disconnects included.
-      const finish = this.activity.start(logged, origin, {
-        fileKey: entry.fileKey,
-        fileName: entry.fileName,
-      });
+      const finish = this.activity.start(
+        log.label,
+        origin,
+        { fileKey: entry.fileKey, fileName: entry.fileName },
+        log
+      );
       // `bridgeNotice` is the relay's own note (a cancel that came too late), unlike a notice in
       // the plugin's reply, which is dropped.
-      const resolveLogged = (plugin: BridgeResponse, bridgeNotice?: string): void => {
-        finish(plugin.error);
+      const resolveLogged = (
+        plugin: BridgeResponse,
+        how?: FinishHow,
+        bridgeNotice?: string
+      ): void => {
+        // A refused image hash is only create_image's first try: the bytes that follow are the call.
+        const interim = jobTool === "create_image" && plugin.code === "image-missing";
+        finish(plugin.error, interim ? { ...how, interim } : how);
         // Named by the bridge, not the plugin: the file this request was actually sent to, its
         // plugin session, and how the request's fileKey found it. Routing metadata comes only
         // from the bridge's own decision: a plugin reply's notice, matchedBy or session is
@@ -2433,8 +2550,11 @@ ${notice}`,
         });
       };
       // A failure after the file was chosen still names it, so a tool can stay on that file.
-      const rejectLogged = (err: Error): void => {
-        finish(err.message);
+      // A rejection is always the relay's own error (a plugin's answer resolves), so it carries
+      // its kind on to the caller, who acts on that and on a structured code, not on the text.
+      const rejectLogged = (err: Error, kind: ErrorKind = relayKind(err), lost?: boolean): void => {
+        finish(err.message, { errorKind: kind, ...(lost ? { lost } : {}) });
+        relayError(err, kind);
         const file = {
           fileKey: entry.fileKey,
           fileName: entry.fileName,
@@ -2442,9 +2562,16 @@ ${notice}`,
           ...(entry.session === undefined ? {} : { session: entry.session }),
         };
         if (!notice) return rejectCall(withFile(err, file));
-        const withNotice = new Error(`${err.message}
+        const { code } = err as Error & { code?: unknown };
+        const withNotice = Object.assign(
+          relayError(
+            new Error(`${err.message}
 
-${notice}`);
+${notice}`),
+            kind
+          ),
+          typeof code === "string" ? { code } : {}
+        );
         withNotice.cause = err;
         rejectCall(withFile(withNotice, file));
       };
@@ -2454,7 +2581,8 @@ ${notice}`);
         rejectLogged(
           new Error(
             `requestKey "${requestKey}" belongs to job ${known.job.jobId}, which another plugin session of ${JSON.stringify(entry.fileName)} ran (the file was closed and reopened, or a copy took its key), so its answer is not this session's and nothing was sent.${beforeOtherCall(known.job)} Check the file with list_files, then call the tool again with a new requestKey.`
-          )
+          ),
+          "validation"
         );
         return;
       }
@@ -2471,11 +2599,21 @@ ${notice}`);
           rejectLogged(
             new Error(
               `requestKey "${requestKey}" belongs to job ${elsewhere.jobId}, which ran in file ${JSON.stringify(elsewhere.fileName)} (fileKey ${JSON.stringify(runKey)}), not in ${JSON.stringify(entry.fileName)}, the only file connected now; nothing was sent.${beforeOtherCall(elsewhere)} To repeat that job, pass fileKey ${JSON.stringify(runKey)}. To run this call in ${JSON.stringify(entry.fileName)}, pass its fileKey ${JSON.stringify(entry.fileKey)} with a new requestKey.`
-            )
+            ),
+            "validation"
           );
           return;
         }
       }
+      // The last check, on the socket itself: an older plugin would drop a newer parameter
+      // (targetNodeId makes a rectangle, `use` runs the script without its helpers). Refused
+      // before anything is sent, so it is a validation refusal a caller may act on.
+      const tooOld = socketRefusal(requestType, params, entry);
+      if (tooOld) {
+        rejectLogged(new Error(tooOld), "validation");
+        return;
+      }
+
       // The key is the relay's own: the plugin never needs it.
       if (requestKey !== undefined) {
         const { requestKey: _own, ...forwarded } = params!;
@@ -2483,7 +2621,7 @@ ${notice}`);
       }
 
       if (conn.readyState !== WebSocket.OPEN) {
-        rejectLogged(new Error("Plugin not connected"));
+        rejectLogged(relayError(new Error("Plugin not connected"), "not-connected"));
         return;
       }
 
@@ -2510,8 +2648,10 @@ ${notice}`);
         });
       }
       // A tracked job also records how the call ended; a call already answered `running`
-      // keeps only the job record, because the caller has its answer.
+      // keeps only the job record, because the caller has its answer. The call history gets
+      // that job's end (`jobEnded`), once, timed from the call's start.
       const resolve = (resp: BridgeResponse): void => {
+        let cancelled = false;
         let bridgeNotice: string | undefined;
         // A caller still waiting gets this answer itself: it counts as read from the start.
         const delivered = !answered;
@@ -2528,6 +2668,7 @@ ${notice}`);
             resp.code === NOT_STARTED_CODE &&
             CANCELLED_BEFORE_START.test(resp.error)
           ) {
+            cancelled = true;
             this.jobs.settle(requestId, resp, { cancelled: resp.error, delivered });
           } else if (
             resp.error !== undefined &&
@@ -2548,6 +2689,7 @@ ${notice}`);
                 ? (/\nChanges: [^\n]*/.exec(resp.error)?.[0] ?? "")
                 : released && `\n${released}`;
             resp = { ...resp, error: `${message}${changesLine}` };
+            cancelled = true;
             this.jobs.settle(requestId, resp, { cancelled: message, delivered });
           } else {
             this.jobs.settle(requestId, resp, {
@@ -2558,24 +2700,35 @@ ${notice}`);
             if (cancelling && resp.error === undefined) bridgeNotice = CANCEL_TOO_LATE_NOTE;
           }
         }
-        if (answered) return;
+        if (answered) {
+          finish.jobEnded(resp.error, { cancelled });
+          return;
+        }
         answered = true;
-        resolveLogged(resp, bridgeNotice);
+        resolveLogged(resp, { cancelled }, bridgeNotice);
       };
       const reject = (err: Error, state?: "failed" | "lost"): void => {
+        // Read before a lost job's error is reworded below.
+        const kind = relayKind(err);
+        const endState = state ?? (answered ? "lost" : "failed");
+        const lost = tracked && endState === "lost";
         if (tracked) {
           // A job lost with its socket may still be cancelled by its late answer.
           if (state !== "lost") this.cancelsSent.delete(requestId);
-          this.jobs.fail(requestId, state ?? (answered ? "lost" : "failed"), err.message);
+          this.jobs.fail(requestId, endState, err.message);
           if (state === "lost") {
             err = new Error(
               `${err.message} (job ${requestId}; call get_job: it may still finish if the plugin reconnects)`
             );
           }
         }
-        if (answered) return;
+        if (answered) {
+          // A lost job is recorded as lost; its late answer, if any, is not recorded again.
+          finish.jobEnded(err.message, { errorKind: kind, ...(lost ? { lost } : {}) });
+          return;
+        }
         answered = true;
-        rejectLogged(err);
+        rejectLogged(err, kind, lost);
       };
 
       const request: BridgeRequest = {
@@ -2606,10 +2759,13 @@ ${notice}`);
           if (watch?.onLate) this.awaitLate(requestId, entryPending, watch.onLate);
           // A cancel waits on the script's next await, not on a 3-minute call: say that.
           reject(
-            new Error(
-              requestType === "cancel_job"
-                ? CANCEL_BUSY_MESSAGE
-                : timeoutMessage(requestType, requestId)
+            relayError(
+              new Error(
+                requestType === "cancel_job"
+                  ? CANCEL_BUSY_MESSAGE
+                  : timeoutMessage(requestType, requestId)
+              ),
+              "timeout"
             )
           );
           return;
@@ -2619,22 +2775,26 @@ ${notice}`);
         answered = true;
         const now = this.jobs.get(requestId);
         if (options.noJobTools) {
-          rejectLogged(new Error(noJobToolsMessage(requestId)));
+          rejectLogged(relayError(new Error(noJobToolsMessage(requestId)), "timeout"));
           return;
         }
-        resolveLogged({
-          type: requestType,
-          requestId,
-          data: {
-            ...(now?.state === "queued"
-              ? { state: "queued", queuePosition: now.progress?.queuePosition }
-              : { state: "running" }),
-            jobId: requestId,
-            elapsedMs: this.jobs.time() - startedAt,
-            message: stillInFigma(requestId, now),
-            ...(now?.cancelRequested ? { cancelRequested: true } : {}),
+        resolveLogged(
+          {
+            type: requestType,
+            requestId,
+            data: {
+              ...(now?.state === "queued"
+                ? { state: "queued", queuePosition: now.progress?.queuePosition }
+                : { state: "running" }),
+              jobId: requestId,
+              elapsedMs: this.jobs.time() - startedAt,
+              message: stillInFigma(requestId, now),
+              ...(now?.cancelRequested ? { cancelRequested: true } : {}),
+            },
           },
-        });
+          // Not the call's outcome: the history records the job's end when it comes.
+          { running: true }
+        );
       }, waitMs);
 
       const entryPending: PendingRequest = {
@@ -2688,15 +2848,14 @@ ${notice}`);
           this.pending.delete(requestId);
           this.dropLost(requestId);
           this.cancelsSent.delete(requestId);
-          this.jobs.fail(
-            requestId,
-            "failed",
+          const reason =
             job?.state === "queued"
               ? QUEUED_CAP_REASON
               : pastAbsolute
                 ? absoluteCapReason(startedAt, job?.ranFrom, this.jobs.time())
-                : ceilingReason(job?.ranFrom ?? startedAt, lastProgressAt, this.jobs.time())
-          );
+                : ceilingReason(job?.ranFrom ?? startedAt, lastProgressAt, this.jobs.time());
+          this.jobs.fail(requestId, "failed", reason);
+          if (answered) finish.jobEnded(reason, { errorKind: "timeout" });
           // Where the job's run is now: a re-keyed run took the call to its new key.
           this.keepCeilingCancel(
             requestId,
@@ -2705,7 +2864,9 @@ ${notice}`);
             entryPending.type
           );
           // Never reached the wait limit (cannot happen with these constants): still answer.
-          if (!answered) reject(new Error(timeoutMessage(requestType, requestId)));
+          if (!answered) {
+            reject(relayError(new Error(timeoutMessage(requestType, requestId)), "timeout"));
+          }
         };
         entryPending.ceiling = setTimeout(checkCeiling, HARD_CEILING_MS);
         entryPending.checkCeiling = () => {
@@ -2726,7 +2887,8 @@ ${notice}`);
           clearTimeout(timeout);
           clearTimeout(entryPending.ceiling);
           this.pending.delete(requestId);
-          reject(err);
+          // The socket would not take the request: it is closing or gone.
+          reject(relayError(err, "not-connected"));
           return;
         }
         if (watch) watch.stage = "written";
@@ -2776,8 +2938,8 @@ ${notice}`);
    * name or stale key resolved to, with that connection's session and routing notice.
    */
   private storedReply(
-    known: { job: JobRecord; answer: BridgeResponse; delivers: boolean },
-    logged: string,
+    known: KeyedAnswer,
+    log: LogAs,
     origin: CallOrigin,
     asked: { key: string; session?: string; notice?: string; matchedBy?: MatchedBy }
   ): BridgeResponse {
@@ -2791,7 +2953,13 @@ ${notice}`);
     const notice = notes.filter((n) => n !== undefined).join("\n\n") || undefined;
     const session = job.session ?? asked.session;
     if (delivers) this.jobs.markDelivered(job.jobId);
-    this.activity.start(logged, origin, where)(answer.error);
+    // Nothing reached Figma: the history counts a repeat as a duplicate prevented, not a call.
+    this.activity.start(
+      log.label,
+      origin,
+      where,
+      log
+    )(answer.error, known.duplicate ? { duplicate: true } : { errorKind: "validation" });
     return {
       ...answer,
       ...where,
@@ -2817,7 +2985,7 @@ ${notice}`);
     fileKey: string,
     requestKey: string,
     paramsHash: string
-  ): { job: JobRecord; answer: BridgeResponse; delivers: boolean } | undefined {
+  ): KeyedAnswer | undefined {
     const job = this.jobs.findByKey(fileKey, requestKey);
     if (!job || keyIsFree(job, this.jobs.time())) return undefined;
     // Keys are per file, not per tool: a key a script used is not a search's.
@@ -2825,6 +2993,7 @@ ${notice}`);
       return {
         job,
         delivers: false,
+        duplicate: false,
         answer: {
           type: requestType,
           requestId: job.jobId,
@@ -2836,6 +3005,7 @@ ${notice}`);
       return {
         job,
         delivers: false,
+        duplicate: false,
         answer: {
           type: requestType,
           requestId: job.jobId,
@@ -2847,6 +3017,7 @@ ${notice}`);
       job,
       answer: duplicateAnswer(requestType, job, this.jobs.time()),
       delivers: job.response !== undefined,
+      duplicate: true,
     };
   }
 
@@ -2870,8 +3041,11 @@ ${notice}`);
       clearTimeout(timeout);
       clearTimeout(ceiling);
       reject(
-        new Error(
-          `Bridge closed: the relay stopped before it had an answer. ${afterRelayClosed(type)}`
+        relayError(
+          new Error(
+            `Bridge closed: the relay stopped before it had an answer. ${afterRelayClosed(type)}`
+          ),
+          "not-connected"
         )
       );
     }

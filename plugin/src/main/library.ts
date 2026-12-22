@@ -19,6 +19,8 @@ export interface CurrentUserLike {
 export interface WhoamiResult {
   user: { id: string | null; name: string; photoUrl: string | null } | null;
   note?: string;
+  /** Plan limits learned from Figma's refusals in this file; absent until one is learned. */
+  limits?: { variableModesPerCollection?: number; learnedFrom: string; learnedAt?: string };
 }
 
 /**

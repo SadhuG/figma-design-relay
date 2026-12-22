@@ -1,6 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import { guardFigma } from "./script-guard";
-import { MAX_RESULT_CHARS, MAX_SCRIPT_CHARS, UNGUARDED_NOTE, runScript } from "./script-runner";
+import {
+  CANCELLED_AFTER_HELPERS,
+  MAX_RESULT_CHARS,
+  MAX_SCRIPT_CHARS,
+  UNGUARDED_NOTE,
+  runScript,
+} from "./script-runner";
 
 /**
  * Test evaluator. `runScript`'s production default uses *direct* eval so the
@@ -336,6 +342,79 @@ describe("runScript", () => {
       const { relay } = makeRelay();
       const outcome = await runScript("const = ;", evaluate, { figma: {}, relay });
       expect(outcome.ok).toBe(false);
+    });
+  });
+});
+
+describe("runScript with helpers, cancelled or late", () => {
+  /** A guarded scope whose cancel the test flips, and a page the scripts can mark. */
+  const guarded = (helperCode: string, mayStart?: () => boolean) => {
+    const token = { cancelled: false };
+    const marks: string[] = [];
+    const real = { mark: (m: string) => marks.push(m), cancel: () => (token.cancelled = true) };
+    return {
+      token,
+      marks,
+      scope: {
+        figma: guardFigma(real, token),
+        relay: { progress: () => {}, cancelled: () => token.cancelled },
+        helpers: [{ name: "kit", code: helperCode }],
+        ...(mayStart ? { mayStart, tooLate: "too late" } : {}),
+      },
+    };
+  };
+
+  test("cancelled before anything ran: no helper runs, and it says it never started", async () => {
+    const { scope, token, marks } = guarded('figma.mark("helper"); return { f: () => 1 };');
+    token.cancelled = true;
+    const outcome = await runScript("return f();", evaluate, scope);
+    expect(outcome).toMatchObject({ ok: false, notStarted: true });
+    expect(marks).toEqual([]);
+  });
+
+  test("past its deadline: no helper runs", async () => {
+    const { scope, marks } = guarded('figma.mark("helper"); return { f: () => 1 };', () => false);
+    const outcome = await runScript("return f();", evaluate, scope);
+    expect(outcome).toEqual({ ok: false, error: "too late", notStarted: true });
+    expect(marks).toEqual([]);
+  });
+
+  test("the deadline is asked once: helpers that ran are followed by their script", async () => {
+    let asked = 0;
+    const { scope } = guarded("return { f: () => 7 };", () => ++asked === 1);
+    expect(await runScript("return f();", evaluate, scope)).toEqual({ ok: true, value: 7 });
+  });
+
+  test("a cancel while a helper runs is a stopped script, never an unrun one", async () => {
+    const { scope, marks } = guarded(
+      'figma.mark("helper"); figma.cancel(); figma.mark("after"); return {};'
+    );
+    const outcome = await runScript('figma.mark("body");', evaluate, scope);
+    expect(outcome).toMatchObject({ ok: false, cancelled: true });
+    expect("notStarted" in outcome).toBe(false);
+    expect(marks).toEqual(["helper"]);
+  });
+
+  test("a cancel after the helpers and before the body says what the helpers did remains", async () => {
+    const { scope, marks } = guarded('figma.mark("helper"); figma.cancel(); return {};');
+    const outcome = await runScript('figma.mark("body");', evaluate, scope);
+    expect(outcome).toEqual({ ok: false, error: CANCELLED_AFTER_HELPERS, cancelled: true });
+    expect(marks).toEqual(["helper"]);
+  });
+
+  test("a helper can't drop the guard with var figma", async () => {
+    const { scope } = guarded("var figma = {}; return {};");
+    const outcome = await runScript("return 1;", evaluate, scope);
+    expect(outcome).toMatchObject({ ok: false });
+    expect((outcome as { error: string }).error).toContain('helper "kit"');
+  });
+
+  test("nor can a script that uses helpers", async () => {
+    const { scope } = guarded("return {};");
+    const outcome = await runScript("var figma = {}; return 1;", evaluate, scope);
+    expect(outcome).toEqual({
+      ok: false,
+      error: "A script that uses helpers can't declare its own figma.",
     });
   });
 });

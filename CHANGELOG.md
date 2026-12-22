@@ -18,6 +18,47 @@ with its tag.
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-23
+
+Release 4 of the [relay reliability plan](https://github.com/SadhuG/figma-design-relay/blob/main/docs/superpowers/plans/2026-11-02-relay-reliability/00-overview.md):
+polish.
+
+### Added
+
+- `script_helpers` saves, lists and deletes reusable script helpers in the file; `run_script`
+  takes `use` (up to 5) to load them.
+- `find_free_space` returns an empty spot on a page or in a section for a layer of a given size,
+  near a layer or below it.
+- `file_notes` keeps project notes inside the Figma file (read, append, replace; 20,000
+  characters); `list_files` shows `hasNotes`.
+- `whoami` reports plan limits the relay has learned from Figma's refusals (variable modes per
+  collection).
+- The relay serves its own patched copy of html-figma's browser serializer at `/html-to-figma.js`;
+  agents no longer bundle it themselves.
+- The status page has a Reliability table: per tool, for this session and the last 7 days, calls,
+  errors by kind, median and slowest times, answered running, duplicates prevented, cancelled and
+  lost jobs, and jobs now running, queued, stalled or lost. The history stays on this machine in
+  `~/.figma-design-relay/history.jsonl` (a dev slot uses `history-dev-<port>.jsonl`), capped at
+  5 MB; nothing is sent anywhere.
+
+### Changed
+
+- `create_image` uploads each image once per file and reuses it; it can fill an existing layer
+  (`targetNodeId`, `replaceFills`); images over 4,096 px are shrunk (EXIF orientation kept), and
+  `downscale: false` refuses instead.
+- Reads over 150,000 characters (`get_document`, `get_design_context`) come in parts with a
+  cursor; a cursor goes stale when the page changes or an edit is running.
+- `import_html_layers` loads images (data URLs, workspace files, web addresses; WebP converted),
+  keeps the page's stacking order and font weights, and reports CSS it skipped in `skipped`.
+  Layer files may be up to 80 MB when most of it is embedded images. Content inside wrappers with
+  no box of their own (`display: contents`, `<picture>`) is no longer lost, and a `<picture>`
+  brings the version the browser shows.
+
+### Fixed
+
+- A follower's large `/rpc` body is decoded once, so non-ASCII text split across chunks no longer
+  breaks.
+
 ## [0.14.0] - 2026-12-22
 
 Release 3 of the [relay reliability plan](https://github.com/SadhuG/figma-design-relay/blob/main/docs/superpowers/plans/2026-11-02-relay-reliability/00-overview.md):
@@ -39,7 +80,9 @@ script jobs.
 - Editing calls in one plugin window run one at a time; a later one answers `queued` with its
   position. Two windows of the same file have separate queues.
 - Editing jobs report `changes`: the layers they created and removed.
-- `server/.smoke/jobs-live.mjs`: a live suite for every job path, as leader or follower.
+- `server/.smoke/jobs-live.mjs`: a live suite for the job paths, as leader or follower. What needs
+  a person (closing or relaunching the plugin, switching pages by hand) is prompted for with
+  `--manual`.
 
 ### Changed
 

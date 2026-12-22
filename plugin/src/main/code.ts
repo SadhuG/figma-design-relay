@@ -1,5 +1,24 @@
 import { getLayoutTree } from "./layout-tree";
-import { CHECKPOINTS_PER_NODE, serializeNode, type SerializeOptions } from "./serializer";
+import {
+  CHECKPOINTS_PER_NODE,
+  serializeNode,
+  serializeShell,
+  type SerializeOptions,
+  type SerializedNode,
+} from "./serializer";
+import {
+  OverBudget,
+  READ_PAGE_CHARS,
+  ReadVersions,
+  continueRead,
+  openCursor,
+  readFromStart,
+  wholeAsPaged,
+  type CursorDeps,
+  type PageableNode,
+  type PagedRead,
+  type ReadDeps,
+} from "./paged-read";
 import { countNodes, progressReporter, scriptProgress, type Countable } from "./read-progress";
 import { addLayersToFrame } from "../html-figma/figma";
 import {
@@ -11,10 +30,21 @@ import {
   type ImportParent,
   type RetryTally,
 } from "../html-figma/figma/images";
+import {
+  countLayers,
+  htmlLayerDepth,
+  MAX_HTML_LAYER_DEPTH,
+  buildImportReport,
+  htmlDepthRefusal,
+  takeRelayFields,
+} from "./html-import";
 import { runScript } from "./script-runner";
 import { cancelJob, PluginJobs, readProgressMessages, TRACKED_TOOLS } from "./jobs";
 import { CancelledError, guardFigma, type CancelToken } from "./script-guard";
 import { FontCatalogue, listFonts, runScriptWithFonts } from "./fonts";
+import { findFreeSpaceInFile, type FreeSpaceApi } from "./free-space";
+import { appendNote, hasNotes, readNotes, replaceNotes } from "./file-notes";
+import { deleteHelper, listHelpers, loadHelpers, saveHelper } from "./helpers-store";
 import {
   loadColourSources,
   type ColourSourceEnv,
@@ -44,6 +74,14 @@ import {
   type ChangeRecord,
   type UnreliableChanges,
 } from "./change-record";
+import {
+  IMAGE_MISSING,
+  errorCode,
+  imageFromHash,
+  prepareImageFill,
+  targetNotFound,
+  type FillTarget,
+} from "./image-fill";
 import { newRetrySpend, retryTransient, uploadImage, withSpentRetries } from "./retry";
 import {
   attachConnector,
@@ -90,6 +128,7 @@ import {
 } from "./layout-actions";
 import { assertTextPropertiesSupported, getTextTargetById, type TextTarget } from "./text-target";
 import { withHint } from "./error-hints";
+import { PlanLimits, withLimits } from "./plan-limits";
 import {
   DEFAULT_BUDGET,
   MAX_FULL_EXPORT_BYTES,
@@ -151,12 +190,15 @@ export type RequestType =
   | "remove_manual_keyframe_track"
   | "set_timeline_duration"
   | "run_script"
+  | "script_helpers"
+  | "file_notes"
   | "run_script_fonts"
   | "get_context_for_code_connect"
   | "whoami"
   | "cancel_job"
   | "list_fonts"
   | "check_layout"
+  | "find_free_space"
   | "get_libraries"
   | "import_library_asset"
   | "search_design_system"
@@ -197,6 +239,8 @@ type ServerRequest = {
   requestId: string;
   nodeIds?: string[];
   params?: ServerRequestParams;
+  /** The calling MCP client's name, when the relay knows it; file_notes stamps it on an entry. */
+  agent?: string;
   /** How long the relay waits for the answer; an untracked edit gives up in the queue before. */
   waitBudgetMs?: number;
   /** When the relay stops waiting (epoch ms, stamped at send); wins over waitBudgetMs. */
@@ -218,8 +262,16 @@ type PluginResponse = {
   error?: string;
   /** A failed tracked job's change record (see attachChanges and attachUnreliable). */
   changes?: ChangeRecord | UnreliableChanges;
-  /** On an error: whether the dispatcher refused the request type or the tool failed. */
-  code?: "unknown-request-type" | "tool-error" | "cancelled" | typeof NOT_STARTED_CODE;
+  /**
+   * On an error: whether the dispatcher refused the request type or the tool failed, or that the
+   * file has no image with the hash the relay sent (`image-missing`, image-fill.ts).
+   */
+  code?:
+    | "unknown-request-type"
+    | "tool-error"
+    | "cancelled"
+    | typeof IMAGE_MISSING
+    | typeof NOT_STARTED_CODE;
 };
 
 /** The dispatcher's refusal of a request type it does not know. */
@@ -241,6 +293,23 @@ const fileIdentity = createFileIdentity({
   newId: newRelayId,
 });
 
+/** Plan limits learned from Figma's refusals, kept per file key (R-CAP-01). */
+const planLimits = new PlanLimits({
+  fileKey: () => fileIdentity.current().fileKey,
+  storage: {
+    getAsync: (key) => figma.clientStorage.getAsync(key),
+    setAsync: (key, value) => figma.clientStorage.setAsync(key, value),
+  },
+});
+
+const safeHasNotes = (): boolean => {
+  try {
+    return hasNotes(figma.root);
+  } catch {
+    return false;
+  }
+};
+
 const sendStatus = () => {
   figma.ui.postMessage({
     type: "plugin-status",
@@ -250,6 +319,8 @@ const sendStatus = () => {
       durable: fileIdentity.current().durable,
       keyReason: fileIdentity.current().keyReason,
       session: fileIdentity.session,
+      /** Whether this plugin has notes in the file; the panel tells the relay for list_files. */
+      hasNotes: safeHasNotes(),
       editorType: figma.editorType,
       selectionCount: figma.currentPage.selection.length,
       /** Lets the panel tell whether the selection is still the one an agent just read. */
@@ -271,11 +342,12 @@ const sendStatus = () => {
 const readOptions = (
   request: { type: string; requestId: string },
   roots: readonly (SceneNode | PageNode)[],
-  maxDepth?: number
+  maxDepth?: number,
+  ceiling?: number
 ): SerializeOptions => ({
   maxDepth,
   onNode: progressReporter(
-    countNodes(roots as unknown as readonly Countable[], maxDepth) * CHECKPOINTS_PER_NODE,
+    countNodes(roots as unknown as readonly Countable[], maxDepth, ceiling) * CHECKPOINTS_PER_NODE,
     (percent) => {
       // A tracked request's percent also reaches the relay as job progress.
       for (const message of readProgressMessages(request.type, request.requestId, percent)) {
@@ -284,6 +356,69 @@ const readOptions = (
     },
     Date.now
   ),
+});
+
+/**
+ * A later part of a paged read walks a few thousand nodes of a page that may hold far more: its
+ * progress is sized by at most this many, not by counting the whole page again for every part.
+ */
+const PART_PROGRESS_NODES = 5000;
+
+/** A paged read stops before the node count its progress was sized for: show it finished. */
+const postReadDone = (request: { type: string; requestId: string }) => {
+  for (const message of readProgressMessages(request.type, request.requestId, 100)) {
+    figma.ui.postMessage(message);
+  }
+};
+
+/** What a paged read walks: scene nodes and pages. */
+type ReadNode = (SceneNode | PageNode) & PageableNode;
+
+/** Page versions for read cursors (paged-read.ts); edits move them through `whileEditing`. */
+const readVersions = new ReadVersions();
+
+/** Editing tools that write only `figma.root` plugin data: file_notes and script_helpers. */
+const ROOT_DATA_ONLY: ReadonlySet<string> = new Set(["file_notes", "script_helpers"]);
+
+/**
+ * Runs an editing request's queue task with the read versions told when it starts and ends.
+ * Figma sends no nodechange for this plugin's own edits, so this is what retires read cursors,
+ * and while any edit runs a paged read hands out none (R12). The count drops when the task
+ * itself ends, so a job the queue released while it still runs keeps counting until then.
+ * Edits that write only root plugin data change no page, so they retire nothing (R13).
+ */
+const whileEditing = async <T>(
+  request: { type: string; params?: Record<string, unknown> },
+  run: () => Promise<T>
+): Promise<T> => {
+  if (!isEditingRequest(request.type, request.params) || ROOT_DATA_ONLY.has(request.type)) {
+    return run();
+  }
+  readVersions.editStarted();
+  try {
+    return await run();
+  } finally {
+    readVersions.editFinished();
+  }
+};
+
+const readCursors: CursorDeps<ReadNode> = {
+  versions: readVersions,
+  pageOf: (node) => pageOf(node),
+  resolve: async (id) => {
+    const node = await figma.getNodeByIdAsync(id);
+    if (!node || node.type === "DOCUMENT") return null;
+    // Under dynamic-page access another page has no readable children until it is loaded.
+    if (node.type === "PAGE") await (node as PageNode).loadAsync();
+    return node as ReadNode;
+  },
+};
+
+/** The serializer for a paged read, with the request's progress reporting. */
+const pagedReadDeps = (options: SerializeOptions): ReadDeps<ReadNode> => ({
+  serialize: (node, { depth, maxDepth, budget }) =>
+    serializeNode(node, { ...options, maxDepth, budget }, depth),
+  shell: (node, { depth, maxDepth }) => serializeShell(node, { ...options, maxDepth }, depth),
 });
 
 /**
@@ -706,7 +841,8 @@ const withChangeRecord = async (
   request: ServerRequest,
   run: () => Promise<PluginResponse>
 ): Promise<PluginResponse> => {
-  if (!TRACKED_TOOLS.has(request.type) || !isEditingRequest(request.type)) return run();
+  if (!TRACKED_TOOLS.has(request.type) || !isEditingRequest(request.type, request.params))
+    return run();
   // A tool this editor refuses (a write in Dev Mode) fails in `run` at once: never walk the page.
   try {
     assertEditorSupports(request.type, figma.editorType as EditorType);
@@ -797,14 +933,50 @@ const handleRequest = async (
     // Refuses a tool the current editor cannot run — Dev Mode writes, design-only
     // APIs in FigJam or Slides, FigJam-only nodes elsewhere — before any of it
     // fails deep inside the Plugin API with a less useful message.
-    assertEditorSupports(request.type, figma.editorType as EditorType);
+    // script_helpers' list only reads, so Dev Mode may run it; save and delete write.
+    // file_notes' read action does the same.
+    if (
+      (request.type !== "script_helpers" && request.type !== "file_notes") ||
+      isEditingRequest(request.type, request.params)
+    ) {
+      assertEditorSupports(request.type, figma.editorType as EditorType);
+    }
     switch (request.type) {
-      case "get_document":
-        return {
-          type: request.type,
-          requestId: request.requestId,
-          data: await serializeNode(figma.currentPage, readOptions(request, [figma.currentPage])),
-        };
+      case "get_document": {
+        // A cursor continues a paged read of its own page, whichever page is current now.
+        const cursor = request.params?.cursor;
+        if (cursor !== undefined) {
+          const opened = await openCursor("get_document", cursor, readCursors);
+          const options = readOptions(request, [opened.root], undefined, PART_PROGRESS_NODES);
+          const data = await continueRead(opened, pagedReadDeps(options), readCursors);
+          postReadDone(request);
+          return { type: request.type, requestId: request.requestId, data };
+        }
+        const page = figma.currentPage as ReadNode;
+        const options = readOptions(request, [page]);
+        // Parts only when the relay asks for them (R11): an older leader drops `pageable`, and a
+        // read with fields is sent without it, so either gets the whole page as before.
+        if (request.params?.pageable !== true) {
+          return {
+            type: request.type,
+            requestId: request.requestId,
+            data: await serializeNode(page, options),
+          };
+        }
+        const read = await readFromStart(
+          "get_document",
+          page,
+          undefined,
+          pagedReadDeps(options),
+          readCursors
+        );
+        // Under the budget, the page itself, exactly as before paged reads.
+        if ("whole" in read) {
+          return { type: request.type, requestId: request.requestId, data: read.whole };
+        }
+        postReadDone(request);
+        return { type: request.type, requestId: request.requestId, data: read };
+      }
       case "get_selection": {
         const selection = [...figma.currentPage.selection];
         const options = readOptions(request, selection);
@@ -972,7 +1144,33 @@ const handleRequest = async (
         };
       }
       case "get_design_context": {
-        const depth = typeof request.params?.depth === "number" ? request.params.depth : 2;
+        const header = () => ({
+          fileName: figma.root.name,
+          currentPage: { id: figma.currentPage.id, name: figma.currentPage.name },
+          selectionCount: figma.currentPage.selection.length,
+        });
+        // A cursor names its root and depth; nodeId, depth and the selection are not read.
+        const cursor = request.params?.cursor;
+        if (cursor !== undefined) {
+          const opened = await openCursor("get_design_context", cursor, readCursors);
+          const options = readOptions(
+            request,
+            [opened.root],
+            opened.cursor.depth,
+            PART_PROGRESS_NODES
+          );
+          const part = await continueRead(opened, pagedReadDeps(options), readCursors);
+          postReadDone(request);
+          return {
+            type: request.type,
+            requestId: request.requestId,
+            data: { ...header(), rootCount: 1, ...part },
+          };
+        }
+        // Floored: a cursor carries the depth and accepts only a whole number of 0 or more.
+        const asked = request.params?.depth;
+        const depth =
+          typeof asked === "number" && Number.isFinite(asked) ? Math.max(0, Math.floor(asked)) : 2;
         // One bounded walk. Serializing every subtree in full and then discarding
         // the levels past the limit multiplied the async lookups by the depth.
 
@@ -1010,8 +1208,49 @@ const handleRequest = async (
             ? selection
             : [figma.currentPage];
         const options = readOptions(request, roots, depth);
-        const contextNodes = await Promise.all(roots.map((node) => serializeNode(node, options)));
+        // The server describes the first root; past the budget, only that root is read, in parts.
+        let contextNodes: SerializedNode[] | undefined;
+        let part: PagedRead | undefined;
+        if (request.params?.pageable !== true) {
+          // An older leader dropped `pageable` (R11): every root whole, as before paged reads.
+          contextNodes = await Promise.all(roots.map((node) => serializeNode(node, options)));
+        } else if (roots.length === 1) {
+          const read = await readFromStart(
+            "get_design_context",
+            roots[0] as ReadNode,
+            depth,
+            pagedReadDeps(options),
+            readCursors
+          );
+          if ("whole" in read) contextNodes = [read.whole];
+          else part = read;
+        } else {
+          const budget = { spent: 0, limit: READ_PAGE_CHARS };
+          try {
+            contextNodes = await Promise.all(
+              roots.map((node) => serializeNode(node, { ...options, budget }))
+            );
+          } catch (err) {
+            if (!(err instanceof OverBudget)) throw err;
+            const read = await readFromStart(
+              "get_design_context",
+              roots[0] as ReadNode,
+              depth,
+              pagedReadDeps(options),
+              readCursors
+            );
+            part = "whole" in read ? wholeAsPaged("get_design_context", read.whole) : read;
+          }
+        }
         if (!requested) postPanelEvent("selection-sent", request.requestId, selection);
+        if (part) {
+          postReadDone(request);
+          return {
+            type: request.type,
+            requestId: request.requestId,
+            data: { ...header(), rootCount: roots.length, ...part },
+          };
+        }
 
         return {
           type: request.type,
@@ -1937,21 +2176,64 @@ const handleRequest = async (
       }
       case "create_image": {
         const params = request.params ?? {};
-        if (typeof params.imageBase64 !== "string" || params.imageBase64.length === 0) {
-          throw new Error("imageBase64 is required for create_image");
+        const hasBytes = typeof params.imageBase64 === "string" && params.imageBase64.length > 0;
+        const hasHash = typeof params.imageHash === "string" && params.imageHash.length > 0;
+        if (hasBytes === hasHash) {
+          throw new Error("create_image needs exactly one of imageBase64 and imageHash");
         }
 
-        const imageBytes = decodeBase64ToBytes(params.imageBase64);
-        // A failed upload still says what its retries cost (withSpentRetries).
-        const spend = newRetrySpend();
-        const {
-          value: { image, imageSize },
-          retries,
-        } = await retryTransient(() => uploadImage((b) => figma.createImage(b), imageBytes), {
-          spend,
-        }).catch((error: unknown) => {
-          throw withSpentRetries(error, spend);
-        });
+        const scaleMode = params.scaleMode === "FIT" ? "FIT" : "FILL";
+        let retries = 0;
+        let knownSize: { width: number; height: number } | undefined;
+        // Bytes are uploaded (with retries) and a hash is looked up; either gives the image.
+        const getImage = async (): Promise<Image> => {
+          if (!hasBytes) {
+            return imageFromHash((h) => figma.getImageByHash(h), params.imageHash as string);
+          }
+          const imageBytes = decodeBase64ToBytes(params.imageBase64 as string);
+          // A failed upload still says what its retries cost (withSpentRetries).
+          const spend = newRetrySpend();
+          const uploaded = await retryTransient(
+            () => uploadImage((b) => figma.createImage(b), imageBytes),
+            { spend }
+          ).catch((error: unknown) => {
+            throw withSpentRetries(error, spend);
+          });
+          knownSize = uploaded.value.imageSize;
+          retries = uploaded.retries;
+          return uploaded.value.image;
+        };
+
+        if (typeof params.targetNodeId === "string") {
+          const target = await figma.getNodeByIdAsync(params.targetNodeId);
+          if (!target) throw new Error(targetNotFound(params.targetNodeId));
+          // A bad target is refused before the upload, so it leaves no orphan image.
+          const { image, fills } = await prepareImageFill(
+            target as unknown as FillTarget,
+            params.replaceFills === true,
+            figma.mixed,
+            scaleMode,
+            getImage
+          );
+          (target as unknown as { fills: Paint[] }).fills = fills as Paint[];
+          return {
+            type: request.type,
+            requestId: request.requestId,
+            data: {
+              nodeId: target.id,
+              nodeType: target.type,
+              nodeName: target.name,
+              imageHash: image.hash,
+              ...(retries > 0 ? { retries } : {}),
+            },
+          };
+        }
+
+        const image = await getImage();
+        const imageSize = knownSize ?? (await retryTransient(() => image.getSizeAsync())).value;
+        // Find the parent first: a bad one then leaves no stray rectangle (and a resend no second).
+        const parent =
+          typeof params.parentId === "string" ? await getParentNodeById(params.parentId) : null;
         const node = figma.createRectangle();
 
         if (typeof params.name === "string") {
@@ -1985,7 +2267,7 @@ const handleRequest = async (
           node.cornerRadius = params.cornerRadius;
         }
 
-        await appendToParentIfProvided(node, params.parentId);
+        if (parent) parent.appendChild(node);
         positionNode(node, params.x, params.y);
 
         return {
@@ -2033,6 +2315,15 @@ const handleRequest = async (
             "layers (an html-figma LayerNode tree) is required for import_html_layers"
           );
         }
+        // The relay's keys on the root are data, not node properties: take them off before
+        // the renderer assigns the root. relaySkipped feeds the result's `skipped`.
+        const { relayImages, relaySkipped } = takeRelayFields(root as Record<string, unknown>);
+        tally.relayImages = relayImages;
+
+        const depth = htmlLayerDepth(root);
+        if (depth > MAX_HTML_LAYER_DEPTH) {
+          throw new Error(htmlDepthRefusal(depth));
+        }
 
         // Same contract as the create_* tools: when parentId is given the wrapper is appended
         // into it and x/y are relative to that parent. The parent is found first, and the
@@ -2076,15 +2367,6 @@ const handleRequest = async (
         // html-figma catches per-layer render errors internally and keeps
         // going, so a failed layer would otherwise be silent. Count the tree
         // up front and compare with how many layers actually rendered.
-        const countLayers = (layer: unknown): number => {
-          if (!layer || typeof layer !== "object") return 0;
-          const children = (layer as { children?: unknown }).children;
-          let total = 1;
-          if (Array.isArray(children)) {
-            for (const child of children) total += countLayers(child);
-          }
-          return total;
-        };
         const expectedLayerCount = countLayers(root);
 
         let layerCount = 0;
@@ -2092,7 +2374,6 @@ const handleRequest = async (
         // html-figma renderer: walks the tree, creates frames/text/rects/SVG
         // vectors, matches installed fonts (including weights carried by the
         // serialization), and resolves image fills.
-        // `tally` carries the import's deadline and its one retry budget (started above).
         await addLayersToFrame(
           [root as never],
           wrapper,
@@ -2103,6 +2384,12 @@ const handleRequest = async (
           tally
         );
 
+        const report = buildImportReport(
+          relaySkipped,
+          tally.imagesDropped,
+          params.relayReport,
+          tally.firstUploadError
+        );
         return {
           type: request.type,
           requestId: request.requestId,
@@ -2117,6 +2404,7 @@ const handleRequest = async (
             layerCount,
             expectedLayerCount,
             ...(tally.imageRetries > 0 ? { imageRetries: tally.imageRetries } : {}),
+            ...report,
             ...(layerCount < expectedLayerCount
               ? {
                   warning: partialImportWarning(
@@ -2504,6 +2792,18 @@ const handleRequest = async (
           throw new Error("run_script requires a `code` string parameter.");
         }
         const fontParams = request.params?.fonts;
+        const use = request.params?.use;
+        if (Array.isArray(use) && use.length > 0 && !token) {
+          throw new Error("run_script's use needs a tracked job, and this call has none.");
+        }
+        // An unknown helper fails before any font loads or the script runs.
+        const helpers =
+          Array.isArray(use) && use.length > 0
+            ? loadHelpers(
+                figma.root,
+                use.filter((name): name is string => typeof name === "string")
+              )
+            : undefined;
         const outcome = await runScriptWithFonts(
           code,
           Array.isArray(fontParams) ? (fontParams as FontName[]) : undefined,
@@ -2529,6 +2829,7 @@ const handleRequest = async (
                     },
                     // Declared its own figma: no guard, so no cancel and no early queue release.
                     onUnguarded: () => pluginJobs.markUnguarded(request.requestId),
+                    helpers,
                     // Checked after its fonts loaded, just before the body runs.
                     mayStart: () => !pastStart(request.requestId),
                     tooLate: PREPARED_TOO_LATE_MESSAGE,
@@ -2551,6 +2852,35 @@ const handleRequest = async (
           requestId: request.requestId,
           data: outcome,
         };
+      }
+      case "script_helpers": {
+        const action = request.params?.action;
+        const data =
+          action === "save"
+            ? saveHelper(figma.root, request.params?.name, request.params?.code)
+            : action === "delete"
+              ? deleteHelper(figma.root, request.params?.name)
+              : action === "list"
+                ? { helpers: listHelpers(figma.root) }
+                : (() => {
+                    throw new Error("script_helpers action must be save, list or delete.");
+                  })();
+        return { type: request.type, requestId: request.requestId, data };
+      }
+      case "file_notes": {
+        const action = request.params?.action;
+        const agent = request.agent;
+        const data =
+          action === "read"
+            ? readNotes(figma.root)
+            : action === "append"
+              ? appendNote(figma.root, request.params?.text, agent)
+              : action === "replace"
+                ? replaceNotes(figma.root, request.params?.text, agent)
+                : (() => {
+                    throw new Error("file_notes action must be read, append or replace.");
+                  })();
+        return { type: request.type, requestId: request.requestId, data };
       }
       case "get_context_for_code_connect": {
         // The id rides on nodeIds: validateRpc strips `nodeId` from params on
@@ -2866,6 +3196,33 @@ const handleRequest = async (
             refresh: request.params?.refresh === true,
           }),
         };
+      case "find_free_space": {
+        // A read, so absent from CAPABILITIES: it works in every editor, Dev Mode included.
+        const params = request.params ?? {};
+        const width = numberParam(params.width);
+        const height = numberParam(params.height);
+        if (width === undefined || height === undefined) {
+          throw new Error("find_free_space needs width and height.");
+        }
+        const strOf = (value: unknown) => (typeof value === "string" ? value : undefined);
+        return {
+          type: request.type,
+          requestId: request.requestId,
+          data: await findFreeSpaceInFile(
+            {
+              pageId: strOf(params.pageId),
+              sectionId: strOf(params.sectionId),
+              nearNodeId: strOf(params.nearNodeId),
+              prefer:
+                params.prefer === "below" || params.prefer === "right" ? params.prefer : undefined,
+              gap: numberParam(params.gap),
+              width,
+              height,
+            },
+            figma as unknown as FreeSpaceApi
+          ),
+        };
+      }
       case "check_layout": {
         // A read, so absent from CAPABILITIES: it works in every editor.
         const nodeId = request.nodeIds?.[0];
@@ -2940,7 +3297,13 @@ const handleRequest = async (
         return {
           type: request.type,
           requestId: request.requestId,
-          data: await whoami(() => figma.currentUser),
+          data: withLimits(
+            await whoami(() => figma.currentUser),
+            await (async () => {
+              await planLimits.load();
+              return planLimits.get();
+            })()
+          ),
         };
       case "get_libraries": {
         const collectionKey = request.params?.collectionKey;
@@ -2993,10 +3356,15 @@ const handleRequest = async (
         throw new UnknownRequestType(request.type);
     }
   } catch (error) {
+    // Every Figma error, a run_script failure included, is thrown into this catch. Learn from it
+    // before the hint, so the hint can name the remembered limit.
+    const message = error instanceof Error ? error.message : String(error);
+    await planLimits.load();
+    planLimits.learn(message);
     return {
       type: request.type,
       requestId: request.requestId,
-      error: withHint(error instanceof Error ? error.message : String(error)),
+      error: withHint(message, planLimits.get()),
       // The relay trusts this code, not the message, to tell this plugin's own refusal of a
       // request type (it is older than the relay) from a tool error that uses the same words.
       code:
@@ -3006,7 +3374,7 @@ const handleRequest = async (
             ? NOT_STARTED_CODE
             : error instanceof CancelledError
               ? "cancelled"
-              : "tool-error",
+              : (errorCode(error) ?? "tool-error"),
     };
   }
 };
@@ -3170,23 +3538,33 @@ figma.ui.onmessage = async (message) => {
         request.requestId,
         request.type,
         () =>
-          withUndoStep(
-            request.type,
-            figma.editorType as EditorType,
-            () => withChangeRecord(request, () => handleRequest(request, token)),
-            // A released job's late end must not close the next job's undo step.
-            safeCommit(figma.editorType, () => {
-              if (!releasedJobs.isReleased(request.requestId)) figma.commitUndo();
-            })
+          whileEditing(request, () =>
+            withUndoStep(
+              request.type,
+              figma.editorType as EditorType,
+              () => withChangeRecord(request, () => handleRequest(request, token)),
+              // A released job's late end must not close the next job's undo step.
+              safeCommit(figma.editorType, () => {
+                if (!releasedJobs.isReleased(request.requestId)) figma.commitUndo();
+              }),
+              undefined,
+              request.params
+            )
           ),
-        token ? { tracked: true, deadlineAt: callDeadline, relayJob } : { deadlineAt: callDeadline }
+        {
+          params: request.params,
+          deadlineAt: callDeadline,
+          ...(token ? { tracked: true, relayJob } : {}),
+        }
       );
     } catch (err) {
       // A task removed from the queue, or an error handleRequest did not answer itself.
+      const message = err instanceof Error ? err.message : String(err);
+      planLimits.learn(message);
       response = {
         type: request.type,
         requestId: request.requestId,
-        error: err instanceof Error ? err.message : String(err),
+        error: message,
         // A call the queue refused to start says so in a code the relay trusts.
         ...(err instanceof NotStartedError ? { code: NOT_STARTED_CODE } : {}),
       };
@@ -3200,7 +3578,7 @@ figma.ui.onmessage = async (message) => {
     }
     // Posted after the finish and before the response, so the panel's list never names a job
     // whose answer it already holds.
-    if (token) sendStatus();
+    if (token || request.type === "file_notes") sendStatus();
     // The panel's own tag for the request: it sends the answer only on the socket that brought
     // the request (a reused requestId from a restarted leader must not get it).
     // With it, whether the relay marked it tracked: a tracked answer goes on any socket.

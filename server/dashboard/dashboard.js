@@ -1,17 +1,49 @@
-import { renderActivity, renderFiles, renderFollowers, renderHeader } from "./render.js";
+import {
+  renderActivity,
+  renderFiles,
+  renderFollowers,
+  renderHeader,
+  renderReliability,
+} from "./render.js";
 
 const POLL_MS = 2_000;
 /** Find a control or output region defined by the dashboard's static HTML shell. */
 const byId = (id) => document.getElementById(id);
 let latest = null;
+/** Which reliability window is shown: "session" or "week". */
+let reliabilityWindow = "session";
+/** The HTML each region last got, so an unchanged poll touches nothing. */
+const shown = new Map();
+
+/**
+ * Replace a region's HTML only when it changed; a region that is rebuilt on every poll loses
+ * the focus, selection and scroll position inside it. Returns whether it was replaced.
+ */
+function setHtml(id, html) {
+  if (shown.get(id) === html) return false;
+  shown.set(id, html);
+  byId(id).innerHTML = html;
+  return true;
+}
+
+/** Render the reliability summary and table, keeping a scrolled-over table where it was. */
+function drawReliability() {
+  const region = byId("reliability");
+  const scroller = region.querySelector(".table-scroll");
+  const left = scroller ? scroller.scrollLeft : 0;
+  if (!setHtml("reliability", renderReliability(latest, reliabilityWindow))) return;
+  const next = region.querySelector(".table-scroll");
+  if (next && left > 0) next.scrollLeft = left;
+}
 
 /** Render the latest successful snapshot using the current failed-call filter. */
 function draw() {
   const errorsOnly = byId("errors-only").checked;
-  byId("header").innerHTML = renderHeader(latest);
-  byId("files").innerHTML = renderFiles(latest);
-  byId("activity").innerHTML = renderActivity(latest, { errorsOnly });
-  byId("followers").innerHTML = renderFollowers(latest);
+  setHtml("header", renderHeader(latest));
+  setHtml("files", renderFiles(latest));
+  setHtml("activity", renderActivity(latest, { errorsOnly }));
+  drawReliability();
+  setHtml("followers", renderFollowers(latest));
 }
 
 /**
@@ -35,4 +67,12 @@ async function poll() {
 byId("errors-only").addEventListener("change", () => {
   if (latest) draw();
 });
+// The switch is static HTML, so these listeners are attached once and never replaced.
+for (const radio of document.querySelectorAll('input[name="reliability-window"]')) {
+  radio.addEventListener("change", () => {
+    if (!radio.checked) return;
+    reliabilityWindow = radio.value === "week" ? "week" : "session";
+    if (latest) draw();
+  });
+}
 poll();

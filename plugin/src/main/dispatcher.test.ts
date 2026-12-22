@@ -2,6 +2,7 @@ import {
   afterAll,
   afterEach,
   beforeAll,
+  beforeEach,
   describe,
   expect,
   setSystemTime,
@@ -49,6 +50,7 @@ const api: any = {
     async getAsync() {
       return false;
     },
+    async setAsync() {},
   },
   async getNodeByIdAsync(id: string) {
     return nodes.has(id) ? nodes.get(id) : page;
@@ -2320,6 +2322,832 @@ test("a job runs without page following when Figma refuses the listener, and say
   } finally {
     Object.assign(api, { on, currentPage });
   }
+});
+
+const helperData = (): { restore: () => void } => {
+  const data = new Map<string, string>();
+  const previous = api.root;
+  api.root = {
+    ...previous,
+    getPluginData: (key: string) => data.get(key) ?? "",
+    setPluginData: (key: string, value: string) => {
+      if (value === "") data.delete(key);
+      else data.set(key, value);
+    },
+    getPluginDataKeys: () => [...data.keys()],
+  };
+  return {
+    restore: () => {
+      api.root = previous;
+    },
+  };
+};
+
+test("script_helpers saves, lists and deletes; run_script use sees the exports", async () => {
+  const store = helperData();
+  try {
+    const saved = await dispatch("script_helpers", undefined, {
+      action: "save",
+      name: "math",
+      code: "return { triple: (n) => n * 3 };",
+    });
+    expect(saved.error).toBeUndefined();
+    const listed = await dispatch("script_helpers", undefined, { action: "list" });
+    expect(listed.data.helpers.map((h: { name: string }) => h.name)).toEqual(["math"]);
+    const ran = await dispatch("run_script", undefined, {
+      code: "return triple(4);",
+      use: ["math"],
+    });
+    expect(ran.error).toBeUndefined();
+    expect(ran.data.value).toBe(12);
+    const missing = await dispatch("run_script", undefined, { code: "return 1;", use: ["nope"] });
+    expect(missing.error).toContain('No helper named "nope"');
+    const deleted = await dispatch("script_helpers", undefined, { action: "delete", name: "math" });
+    expect(deleted.data).toEqual({ deleted: true });
+  } finally {
+    store.restore();
+  }
+});
+
+test("in Dev Mode script_helpers may list but not save or delete", async () => {
+  const store = helperData();
+  api.editorType = "dev";
+  try {
+    const listed = await dispatch("script_helpers", undefined, { action: "list" });
+    expect(listed.error).toBeUndefined();
+    expect(listed.data.helpers).toEqual([]);
+    const saved = await dispatch("script_helpers", undefined, {
+      action: "save",
+      name: "x",
+      code: "return {};",
+    });
+    expect(saved.error).toContain("Dev Mode is read-only");
+    const deleted = await dispatch("script_helpers", undefined, { action: "delete", name: "x" });
+    expect(deleted.error).toContain("Dev Mode is read-only");
+  } finally {
+    store.restore();
+  }
+});
+
+test("script_helpers list answers while a script holds the queue and takes no undo step", async () => {
+  const store = helperData();
+  let release!: () => void;
+  const g = globalThis as { __holdHelpers?: Promise<void> };
+  g.__holdHelpers = new Promise<void>((r) => (release = r));
+  try {
+    const long = api.ui.onmessage({
+      type: "server-request",
+      payload: {
+        type: "run_script",
+        requestId: "hold-1",
+        params: { code: "await globalThis.__holdHelpers; return 1;" },
+      },
+    });
+    await new Promise((r) => setTimeout(r, 20));
+    const before = commits.length;
+    const listed = await dispatch("script_helpers", undefined, { action: "list" });
+    expect(listed.error).toBeUndefined();
+    expect(commits.length).toBe(before);
+    release();
+    await long;
+    expect(messages.find((m) => m.requestId === "hold-1")?.data?.value).toBe(1);
+  } finally {
+    release();
+    delete g.__holdHelpers;
+    store.restore();
+  }
+});
+
+const dispatchAs = async (
+  type: string,
+  params: Record<string, unknown>,
+  agent?: string
+): Promise<any> => {
+  messages.length = 0;
+  const requestId = `${type}-${Math.random()}`;
+  await api.ui.onmessage({
+    type: "server-request",
+    payload: { type, requestId, params, ...(agent ? { agent } : {}) },
+  });
+  return messages.find((message) => message.requestId === requestId && message.type === type);
+};
+
+test("file_notes appends with the agent label, reads, replaces and updates the status", async () => {
+  const store = helperData();
+  try {
+    const first = await dispatchAs(
+      "file_notes",
+      { action: "append", text: "Built header" },
+      "claude-code"
+    );
+    expect(first.error).toBeUndefined();
+    expect(first.data.entries[0]).toMatchObject({ agent: "claude-code", text: "Built header" });
+    expect(Number.isNaN(Date.parse(first.data.entries[0].at))).toBe(false);
+    // The status the panel forwards to the relay now says the file has notes.
+    expect(messages.filter((m) => m.type === "plugin-status").at(-1).payload.hasNotes).toBe(true);
+    const second = await dispatchAs("file_notes", { action: "append", text: "Footer left" });
+    expect(second.data.entries[1].agent).toBe("unknown agent");
+    const read = await dispatchAs("file_notes", { action: "read" });
+    expect(read.data.entries).toHaveLength(2);
+    expect(read.data.limit).toBe(20000);
+    await dispatchAs("file_notes", { action: "replace", text: "" });
+    expect(messages.filter((m) => m.type === "plugin-status").at(-1).payload.hasNotes).toBe(false);
+    const bad = await dispatchAs("file_notes", { action: "nope" });
+    expect(bad.error).toContain("read, append or replace");
+  } finally {
+    store.restore();
+  }
+});
+
+test("in Dev Mode file_notes may read but not append or replace", async () => {
+  const store = helperData();
+  api.editorType = "dev";
+  try {
+    const read = await dispatchAs("file_notes", { action: "read" });
+    expect(read.error).toBeUndefined();
+    expect(read.data.entries).toEqual([]);
+    const appended = await dispatchAs("file_notes", { action: "append", text: "x" });
+    expect(appended.error).toContain("Dev Mode is read-only");
+    const replaced = await dispatchAs("file_notes", { action: "replace", text: "x" });
+    expect(replaced.error).toContain("Dev Mode is read-only");
+  } finally {
+    store.restore();
+  }
+});
+
+test("file_notes read answers while a script holds the queue and takes no undo step", async () => {
+  const store = helperData();
+  let release!: () => void;
+  const g = globalThis as { __holdNotes?: Promise<void> };
+  g.__holdNotes = new Promise<void>((r) => (release = r));
+  try {
+    const long = api.ui.onmessage({
+      type: "server-request",
+      payload: {
+        type: "run_script",
+        requestId: "hold-notes",
+        params: { code: "await globalThis.__holdNotes; return 1;" },
+      },
+    });
+    await new Promise((r) => setTimeout(r, 20));
+    const before = commits.length;
+    const read = await dispatchAs("file_notes", { action: "read" });
+    expect(read.error).toBeUndefined();
+    expect(commits.length).toBe(before);
+    release();
+    await long;
+  } finally {
+    release();
+    delete g.__holdNotes;
+    store.restore();
+  }
+});
+
+test("create_image with imageHash and targetNodeId fills the target and answers about it", async () => {
+  const target: any = { id: "7:1", type: "RECTANGLE", name: "Hero", fills: [{ type: "SOLID" }] };
+  nodes.set("7:1", target);
+  stub("getImageByHash", (hash: string) => (hash === "abc" ? { hash } : null));
+  stub("mixed", Symbol("mixed"));
+  const response = await dispatch("create_image", undefined, {
+    imageHash: "abc",
+    targetNodeId: "7:1",
+    scaleMode: "FIT",
+  });
+  expect(response.error).toBeUndefined();
+  expect(response.data).toEqual({
+    nodeId: "7:1",
+    nodeType: "RECTANGLE",
+    nodeName: "Hero",
+    imageHash: "abc",
+  });
+  expect(target.fills).toEqual([
+    { type: "SOLID" },
+    { type: "IMAGE", imageHash: "abc", scaleMode: "FIT" },
+  ]);
+  // replaceFills: true swaps them out.
+  const replaced = await dispatch("create_image", undefined, {
+    imageHash: "abc",
+    targetNodeId: "7:1",
+    replaceFills: true,
+  });
+  expect(replaced.error).toBeUndefined();
+  expect(target.fills).toEqual([{ type: "IMAGE", imageHash: "abc", scaleMode: "FILL" }]);
+});
+
+test("create_image with a bad parent creates no rectangle", async () => {
+  nodes.set("9:9", null);
+  let rectangles = 0;
+  stub("getImageByHash", (hash: string) => ({
+    hash,
+    getSizeAsync: async () => ({ width: 10, height: 10 }),
+  }));
+  stub("createRectangle", () => {
+    rectangles += 1;
+    return { id: "5:1", type: "RECTANGLE", resize() {}, fills: [] };
+  });
+  const response = await dispatch("create_image", undefined, { imageHash: "abc", parentId: "9:9" });
+  expect(response.error).toMatch(/9:9/);
+  expect(rectangles).toBe(0);
+});
+
+test("create_image with an unknown hash asks for the bytes", async () => {
+  nodes.set("7:1", { id: "7:1", type: "RECTANGLE", name: "Hero", fills: [] });
+  stub("getImageByHash", () => null);
+  stub("mixed", Symbol("mixed"));
+  const response = await dispatch("create_image", undefined, {
+    imageHash: "gone",
+    targetNodeId: "7:1",
+  });
+  expect(response.error).toContain("image-missing");
+});
+
+test("cancel_job while a helper is running ends the run cancelled, and the script never starts", async () => {
+  const store = helperData();
+  const g = globalThis as { __helperGate?: () => void; __scriptStarted?: boolean };
+  g.__scriptStarted = false;
+  try {
+    await dispatch("script_helpers", undefined, {
+      action: "save",
+      name: "slow",
+      code: "await new Promise((r) => { globalThis.__helperGate = r; }); await figma.getNodeByIdAsync('1:1'); return {};",
+    });
+    messages.length = 0;
+    const run = api.ui.onmessage({
+      type: "server-request",
+      payload: {
+        type: "run_script",
+        requestId: "helper-cancel",
+        params: { code: "globalThis.__scriptStarted = true; return 1;", use: ["slow"] },
+      },
+    });
+    while (typeof g.__helperGate !== "function") await new Promise((r) => setTimeout(r, 1));
+    const cancel = api.ui.onmessage({
+      type: "server-request",
+      payload: { type: "cancel_job", requestId: "cancel-1", params: { jobId: "helper-cancel" } },
+    });
+    g.__helperGate();
+    await run;
+    await cancel;
+    const answer = messages.find((m) => m.requestId === "helper-cancel" && m.type === "run_script");
+    expect(answer.error).toContain("Cancelled by request");
+    expect(g.__scriptStarted).toBe(false);
+  } finally {
+    delete g.__helperGate;
+    delete g.__scriptStarted;
+    store.restore();
+  }
+});
+
+/** A current page too large for one reply: 400 frames of 20 rectangles. */
+/** `id` must be new per test: the plugin keeps watching a page id once it handed out a cursor. */
+const bigCurrentPage = (id = "0:9") => {
+  const handlers = new Set<() => void>();
+  const rect = (id: string) => ({ id, name: `Rectangle ${id}`, type: "RECTANGLE", visible: true });
+  const page: any = {
+    id,
+    name: "Big",
+    type: "PAGE",
+    selection: [],
+    parent: null,
+    on: (_type: string, handler: () => void) => handlers.add(handler),
+    off: (_type: string, handler: () => void) => handlers.delete(handler),
+    async loadAsync() {},
+  };
+  page.children = Array.from({ length: 400 }, (_, f) => ({
+    ...rect(`1:${f}`),
+    type: "FRAME",
+    parent: page,
+    children: Array.from({ length: 20 }, (_, r) => rect(`2:${f}:${r}`)),
+  }));
+  return { page, handlers };
+};
+
+/** What a relay that pages sets on get_document and get_design_context (R11). */
+const PAGEABLE = { pageable: true };
+
+test("an older leader drops pageable and cursor: a big get_document comes back whole, no cursor", async () => {
+  const previous = api.currentPage;
+  const { page, handlers } = bigCurrentPage("0:5");
+  api.currentPage = page;
+  nodes.set("0:5", page);
+  try {
+    // An older leader's schema has neither key, so the plugin gets no params at all.
+    const response = await dispatch("get_document");
+    expect(response.error).toBeUndefined();
+    expect(response.data.paged).toBeUndefined();
+    expect(response.data.cursor).toBeUndefined();
+    expect(response.data).toMatchObject({ id: "0:5", type: "PAGE" });
+    expect(response.data.children).toHaveLength(400);
+    expect(response.data.children[399].children).toHaveLength(20);
+    // No cursor was handed out, so the page is not watched.
+    expect(handlers.size).toBe(0);
+  } finally {
+    api.currentPage = previous;
+  }
+});
+
+test("without pageable a big get_design_context comes back whole, as before paged reads", async () => {
+  const previous = api.currentPage;
+  const { page } = bigCurrentPage("0:4");
+  api.currentPage = page;
+  nodes.set("0:4", page);
+  try {
+    const response = await dispatch("get_design_context", ["0:4"], { depth: 3 });
+    expect(response.error).toBeUndefined();
+    expect(response.data.paged).toBeUndefined();
+    expect(response.data.context).toHaveLength(1);
+    expect(response.data.context[0]).toMatchObject({ id: "0:4", type: "PAGE" });
+    expect(response.data.context[0].children).toHaveLength(400);
+  } finally {
+    api.currentPage = previous;
+  }
+});
+
+test("a cursor without pageable is still honoured, never read again from the start", async () => {
+  const previous = api.currentPage;
+  const { page } = bigCurrentPage("0:3");
+  api.currentPage = page;
+  nodes.set("0:3", page);
+  try {
+    const first = await dispatch("get_document", undefined, PAGEABLE);
+    expect(typeof first.data.cursor).toBe("string");
+    const second = await dispatch("get_document", undefined, { cursor: first.data.cursor });
+    expect(second.error).toBeUndefined();
+    expect(second.data.paged).toBe(true);
+    // The next part, not the first again.
+    expect(second.data.nodes[0].parentId).toBe("0:3");
+    expect(second.data.nodes[0].index).toBeGreaterThan(0);
+  } finally {
+    api.currentPage = previous;
+  }
+});
+
+test("notes and helpers write only root plugin data, so a paged read's cursor survives them", async () => {
+  const previous = api.currentPage;
+  const { page } = bigCurrentPage("0:12");
+  api.currentPage = page;
+  nodes.set("0:12", page);
+  const store = helperData();
+  try {
+    let part = await dispatch("get_document", undefined, PAGEABLE);
+    const edits: Array<[string, Record<string, unknown>]> = [
+      ["file_notes", { action: "append", text: "Built the header" }],
+      ["file_notes", { action: "replace", text: "Header done" }],
+      ["script_helpers", { action: "save", name: "math", code: "return { one: () => 1 };" }],
+      ["script_helpers", { action: "delete", name: "math" }],
+    ];
+    for (const [type, params] of edits) {
+      const done = await dispatch(type, undefined, params);
+      expect(done.error).toBeUndefined();
+      const next = await dispatch("get_document", undefined, {
+        ...PAGEABLE,
+        cursor: part.data.cursor,
+      });
+      expect(next.error).toBeUndefined();
+      expect(typeof next.data.cursor).toBe("string");
+      part = next;
+    }
+  } finally {
+    store.restore();
+    api.currentPage = previous;
+  }
+});
+
+test("a cursor requested while an editing request is pending: none is handed out until it ends", async () => {
+  const previous = api.currentPage;
+  const { page } = bigCurrentPage("0:2");
+  api.currentPage = page;
+  nodes.set("0:2", page);
+  let release!: () => void;
+  const g = globalThis as { __holdRead?: Promise<void> };
+  g.__holdRead = new Promise<void>((r) => (release = r));
+  try {
+    const before = await dispatch("get_document", undefined, PAGEABLE);
+    expect(typeof before.data.cursor).toBe("string");
+    // A script starts editing and is still running while the agent reads.
+    const long = api.ui.onmessage({
+      type: "server-request",
+      payload: {
+        type: "run_script",
+        requestId: "hold-read",
+        params: { code: "await globalThis.__holdRead; return 1;" },
+      },
+    });
+    await new Promise((r) => setTimeout(r, 20));
+    // A cursor handed out before the edit started no longer continues.
+    const old = await dispatch("get_document", undefined, {
+      ...PAGEABLE,
+      cursor: before.data.cursor,
+    });
+    expect(old.error).toContain("the document changed since this cursor");
+    // A fresh read while it runs answers with what it read, no cursor, and says why.
+    const during = await dispatch("get_document", undefined, PAGEABLE);
+    expect(during.error).toBeUndefined();
+    expect(during.data.paged).toBe(true);
+    expect(during.data.cursor).toBeUndefined();
+    expect(during.data.editRunning).toBe(true);
+    expect(during.data.note).toMatch(/edit was running/);
+    release();
+    await long;
+    const after = await dispatch("get_document", undefined, PAGEABLE);
+    expect(typeof after.data.cursor).toBe("string");
+    expect(after.data.editRunning).toBeUndefined();
+  } finally {
+    release();
+    delete g.__holdRead;
+    api.currentPage = previous;
+  }
+});
+
+test("get_document over the budget answers in parts, and an editing request makes the cursor stale", async () => {
+  const previous = api.currentPage;
+  const { page, handlers } = bigCurrentPage();
+  api.currentPage = page;
+  nodes.set("0:9", page);
+  try {
+    const first = await dispatch("get_document", undefined, PAGEABLE);
+    expect(first.error).toBeUndefined();
+    expect(first.data).toMatchObject({ paged: true, rootId: "0:9" });
+    expect(typeof first.data.cursor).toBe("string");
+    expect(handlers.size).toBe(1);
+    // Nothing changed: the cursor continues.
+    const second = await dispatch("get_document", undefined, {
+      ...PAGEABLE,
+      cursor: first.data.cursor,
+    });
+    expect(second.error).toBeUndefined();
+    expect(second.data.nodes[0].parentId).toBe("0:9");
+    // An editing request finishes (here it fails): every cursor handed out before it is stale.
+    const edit = await dispatch("set_node_visibility", undefined, {
+      nodeId: "9:99",
+      visible: false,
+    });
+    expect(edit).toBeDefined();
+    const stale = await dispatch("get_document", undefined, {
+      ...PAGEABLE,
+      cursor: second.data.cursor,
+    });
+    expect(stale.error).toBe(
+      "Cursor refused: the document changed since this cursor; read again from the start."
+    );
+    // A malformed cursor says what to do.
+    const bad = await dispatch("get_document", undefined, { ...PAGEABLE, cursor: "nope" });
+    expect(bad.error).toMatch(/^Cursor refused: .*omit it to read from the start/);
+  } finally {
+    api.currentPage = previous;
+  }
+});
+
+test("get_document under the budget is unchanged: the page itself, no cursor", async () => {
+  const previous = api.currentPage;
+  const page: any = {
+    id: "0:8",
+    name: "Small",
+    type: "PAGE",
+    selection: [],
+    parent: null,
+    on() {},
+    off() {},
+    children: [{ id: "1:1", name: "Box", type: "RECTANGLE", visible: true }],
+  };
+  api.currentPage = page;
+  try {
+    const response = await dispatch("get_document", undefined, PAGEABLE);
+    expect(response.data).toMatchObject({ id: "0:8", type: "PAGE", children: [{ id: "1:1" }] });
+    expect(response.data.paged).toBeUndefined();
+  } finally {
+    api.currentPage = previous;
+  }
+});
+
+test("a decimal or negative depth is floored, so its cursor still continues", async () => {
+  const previous = api.currentPage;
+  const { page } = bigCurrentPage("0:13");
+  api.currentPage = page;
+  nodes.set("0:13", page);
+  try {
+    const first = await dispatch("get_design_context", ["0:13"], { ...PAGEABLE, depth: 2.5 });
+    expect(first.error).toBeUndefined();
+    expect(typeof first.data.cursor).toBe("string");
+    const second = await dispatch("get_design_context", undefined, {
+      ...PAGEABLE,
+      cursor: first.data.cursor,
+    });
+    expect(second.error).toBeUndefined();
+    expect(second.data.nodes.length).toBeGreaterThan(0);
+    // A negative depth reads as 0: the root alone, which fits.
+    const shallow = await dispatch("get_design_context", ["0:13"], { ...PAGEABLE, depth: -3 });
+    expect(shallow.error).toBeUndefined();
+    expect(shallow.data.context[0]).toMatchObject({ id: "0:13" });
+    expect(shallow.data.context[0].children ?? []).toHaveLength(0);
+  } finally {
+    api.currentPage = previous;
+  }
+});
+
+test("get_design_context over the budget pages the described root with its depth", async () => {
+  const previous = api.currentPage;
+  const { page } = bigCurrentPage();
+  api.currentPage = page;
+  nodes.set("0:9", page);
+  try {
+    const first = await dispatch("get_design_context", ["0:9"], { ...PAGEABLE, depth: 3 });
+    expect(first.error).toBeUndefined();
+    expect(first.data).toMatchObject({ paged: true, rootId: "0:9", rootCount: 1 });
+    expect(first.data.context).toBeUndefined();
+    const second = await dispatch("get_design_context", undefined, {
+      ...PAGEABLE,
+      cursor: first.data.cursor,
+    });
+    expect(second.error).toBeUndefined();
+    expect(second.data.nodes.length).toBeGreaterThan(0);
+    const wrongTool = await dispatch("get_document", undefined, {
+      ...PAGEABLE,
+      cursor: first.data.cursor,
+    });
+    expect(wrongTool.error).toContain("get_design_context");
+  } finally {
+    api.currentPage = previous;
+  }
+});
+
+test("a nodechange on the cursor's page refuses the cursor", async () => {
+  const previous = api.currentPage;
+  const { page, handlers } = bigCurrentPage("0:6");
+  api.currentPage = page;
+  nodes.set("0:6", page);
+  try {
+    const first = await dispatch("get_document", undefined, PAGEABLE);
+    expect(handlers.size).toBe(1);
+    // Someone edits a layer on that page in Figma.
+    for (const handler of handlers) handler();
+    const stale = await dispatch("get_document", undefined, {
+      ...PAGEABLE,
+      cursor: first.data.cursor,
+    });
+    expect(stale.error).toBe(
+      "Cursor refused: the document changed since this cursor; read again from the start."
+    );
+  } finally {
+    api.currentPage = previous;
+  }
+});
+
+test("a multi-selection over the shared budget, whose first root fits, sends that root whole", async () => {
+  const previous = api.currentPage;
+  const rect = (id: string) => ({ id, name: `Rectangle ${id}`, type: "RECTANGLE", visible: true });
+  const frameOf = (id: string) => ({
+    id,
+    name: `Frame ${id}`,
+    type: "FRAME",
+    visible: true,
+    children: Array.from({ length: 1000 }, (_, i) => rect(`${id}:${i}`)),
+  });
+  const selection = [frameOf("1:1"), frameOf("1:2")];
+  const page: any = {
+    id: "0:7",
+    name: "Two frames",
+    type: "PAGE",
+    selection,
+    children: selection,
+    on() {},
+    off() {},
+  };
+  for (const frame of selection) (frame as any).parent = page;
+  api.currentPage = page;
+  try {
+    const response = await dispatch("get_design_context", undefined, { ...PAGEABLE, depth: 3 });
+    expect(response.error).toBeUndefined();
+    expect(response.data).toMatchObject({ paged: true, rootId: "1:1", rootCount: 2 });
+    expect(response.data.cursor).toBeUndefined();
+    expect(response.data.nodes).toHaveLength(1);
+    expect(response.data.nodes[0]).toMatchObject({ parentId: null, index: 0 });
+    expect(response.data.nodes[0].split).toBeUndefined();
+    expect(response.data.nodes[0].node.children).toHaveLength(1000);
+  } finally {
+    api.currentPage = previous;
+  }
+});
+
+/** A page of top-level boxes for find_free_space, with a parent link on every child. */
+const freeSpacePage = (id: string, boxes: Array<[string, number, number, number, number]>) => {
+  const pageNode: any = { id, type: "PAGE", selection: [], async loadAsync() {} };
+  pageNode.children = boxes.map(([childId, x, y, width, height]) => ({
+    id: childId,
+    type: "FRAME",
+    parent: pageNode,
+    absoluteBoundingBox: { x, y, width, height },
+    absoluteRenderBounds: null,
+    children: [
+      {
+        id: `${childId}:in`,
+        type: "TEXT",
+        absoluteBoundingBox: { x: 9000, y: 9000, width: 5, height: 5 },
+      },
+    ],
+  }));
+  nodes.set(id, pageNode);
+  for (const child of pageNode.children) nodes.set(child.id, child);
+  return pageNode;
+};
+
+test("find_free_space collects top-level boxes and answers in a design file", async () => {
+  const previous = api.currentPage;
+  api.currentPage = freeSpacePage("7:0", [["7:1", 0, 0, 100, 100]]);
+  try {
+    const response = await dispatch("find_free_space", undefined, {
+      width: 100,
+      height: 100,
+      gap: 50,
+    });
+    expect(response.error).toBeUndefined();
+    expect(response.data).toMatchObject({ pageId: "7:0", occupiedCount: 1, x: 150, y: 0 });
+  } finally {
+    api.currentPage = previous;
+  }
+});
+
+test("find_free_space refuses a nearNodeId on another page", async () => {
+  const previous = api.currentPage;
+  api.currentPage = freeSpacePage("7:0", [["7:1", 0, 0, 100, 100]]);
+  freeSpacePage("8:0", [["8:1", 0, 0, 100, 100]]);
+  try {
+    const response = await dispatch("find_free_space", undefined, {
+      width: 10,
+      height: 10,
+      nearNodeId: "8:1",
+    });
+    expect(response.error).toMatch(/another page/);
+  } finally {
+    api.currentPage = previous;
+  }
+});
+
+test("find_free_space runs in Dev Mode, which only reads", async () => {
+  const commitsBefore = commits.length;
+  const previous = api.currentPage;
+  api.currentPage = freeSpacePage("7:0", [["7:1", 0, 0, 100, 100]]);
+  api.editorType = "dev";
+  try {
+    const response = await dispatch("find_free_space", undefined, { width: 10, height: 10 });
+    expect(response.error).toBeUndefined();
+    expect(response.data).toMatchObject({ pageId: "7:0" });
+    expect(commits.length).toBe(commitsBefore);
+  } finally {
+    api.currentPage = previous;
+  }
+});
+
+test("whoami without limits is unchanged: no limits field", async () => {
+  api.currentUser = { id: "u1", name: "Ada", photoUrl: null };
+  restore.push("currentUser");
+  const answer = await dispatch("whoami");
+  expect(answer.error).toBeUndefined();
+  expect(answer.data).toEqual({ user: { id: "u1", name: "Ada", photoUrl: null } });
+  expect("limits" in answer.data).toBe(false);
+});
+
+test("a run_script refused with 'Limited to 1 modes only' teaches whoami the limit", async () => {
+  api.currentUser = { id: "u1", name: "Ada", photoUrl: null };
+  restore.push("currentUser");
+  const failed = await dispatch("run_script", undefined, {
+    code: 'throw new Error("Limited to 1 modes only");',
+  });
+  expect(failed.error).toContain("Limited to 1 modes only");
+  expect(failed.error).toContain("remembered; whoami reports it");
+  const answer = await dispatch("whoami");
+  expect(answer.data.limits).toEqual({
+    variableModesPerCollection: 1,
+    learnedFrom: "a Figma refusal",
+    learnedAt: expect.any(String),
+  });
+  expect(Number.isNaN(Date.parse(answer.data.limits.learnedAt))).toBe(false);
+});
+
+describe("import_html_layers", () => {
+  /** Every frame the import created, the wrapper first; each logs the keys assigned to it. */
+  let frames: any[];
+  const makeFrame = () => {
+    const frame: any = {
+      id: `30:${frames.length + 1}`,
+      name: "",
+      type: "FRAME",
+      x: 0,
+      y: 0,
+      width: 100,
+      height: 100,
+      fills: [],
+      children: [] as any[],
+      parent: { id: "0:1" },
+      assigned: [] as string[],
+      resize(w: number, h: number) {
+        frame.width = w;
+        frame.height = h;
+      },
+      appendChild(child: any) {
+        frame.children.push(child);
+        child.parent = frame;
+      },
+      getSharedPluginData: () => "",
+      setSharedPluginData() {},
+    };
+    frames.push(frame);
+    return new Proxy(frame, {
+      set(target, key, value) {
+        if (typeof key === "string") target.assigned.push(key);
+        target[key] = value;
+        return true;
+      },
+    });
+  };
+  const uploads: number[][] = [];
+  beforeEach(() => {
+    frames = [];
+    uploads.length = 0;
+    stub("createFrame", makeFrame);
+    stub("base64Decode", (base64: string) => new Uint8Array(Buffer.from(base64, "base64")));
+    stub("createImage", (bytes: Uint8Array) => {
+      uploads.push([...bytes]);
+      return {
+        hash: `hash-${bytes[0]}`,
+        getSizeAsync: async () => ({ width: 1, height: 1 }),
+      };
+    });
+  });
+
+  const layers = () => ({
+    type: "FRAME",
+    x: 0,
+    y: 0,
+    width: 200,
+    height: 120,
+    relaySerializer: 1,
+    relaySkipped: { gradient: 2 },
+    relayImages: { i0: Buffer.from([7, 8]).toString("base64") },
+    fills: [{ type: "IMAGE", scaleMode: "FILL", imageHash: null, relayImageRef: "i0" }],
+    children: [
+      {
+        type: "FRAME",
+        x: 10,
+        y: 10,
+        width: 20,
+        height: 20,
+        // A ref missing from the table: Figma's half drops the fill and counts it.
+        fills: [{ type: "IMAGE", scaleMode: "FILL", imageHash: null, relayImageRef: "i9" }],
+      },
+    ],
+  });
+
+  test("renders the tree, keeps relay keys off nodes and merges the report", async () => {
+    const response = await dispatch("import_html_layers", undefined, {
+      layers: layers(),
+      name: "Page",
+      x: 40,
+      y: 50,
+      relayReport: {
+        skipped: { "image-not-loaded": 1 },
+        notes: ["Image not loaded (https://a.example/x.png): offline"],
+      },
+    });
+    expect(response.error).toBeUndefined();
+    const [wrapper, root, child] = frames;
+    // The result's shape: today's fields (with the job's `changes`) plus skipped and notes.
+    expect(response.data).toEqual({
+      changes: expect.objectContaining({ created: expect.any(Array) }),
+      nodeId: wrapper.id,
+      nodeName: "Page",
+      parentId: "0:1",
+      x: 40,
+      y: 50,
+      width: 200,
+      height: 120,
+      layerCount: 2,
+      expectedLayerCount: 2,
+      skipped: [
+        { feature: "gradient", count: 2 },
+        { feature: "image-not-loaded", count: 2 },
+      ],
+      notes: ["Image not loaded (https://a.example/x.png): offline"],
+    });
+    // The relay's keys never reach a node, and its image went up once, as bytes.
+    for (const frame of frames) {
+      expect(frame.assigned.filter((key: string) => key.startsWith("relay"))).toEqual([]);
+    }
+    expect(uploads).toEqual([[7, 8]]);
+    expect(root.fills).toEqual([{ type: "IMAGE", scaleMode: "FILL", imageHash: "hash-7" }]);
+    expect(child.fills).toEqual([]);
+    expect(wrapper.children).toEqual([expect.objectContaining({ id: root.id })]);
+  });
+
+  test("a tree nested too deeply is refused before the wrapper is created", async () => {
+    let deep: Record<string, unknown> = { type: "FRAME", x: 0, y: 0, width: 1, height: 1 };
+    for (let i = 0; i < 501; i++) {
+      deep = { type: "FRAME", x: 0, y: 0, width: 1, height: 1, children: [deep] };
+    }
+    const response = await dispatch("import_html_layers", undefined, { layers: deep });
+    expect(response.error).toContain("nested 501 levels deep");
+    expect(frames).toEqual([]);
+  });
 });
 
 /** Polls on the real clock until `done`; for tests that hold a job mid-way. */

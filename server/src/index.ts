@@ -3,6 +3,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { Node } from "./node.js";
+import { CallHistory, defaultHistoryPath } from "./history.js";
 import { Election } from "./election.js";
 import { registerTools } from "./tools.js";
 import { imageRunner } from "./image-runner.js";
@@ -26,7 +27,8 @@ function startupPort(): number {
 const PORT = startupPort();
 
 async function main(): Promise<void> {
-  const node = new Node(PORT);
+  // Opened lazily: only a leader reads or writes it, and only this relay's port uses this file.
+  const node = new Node(PORT, { history: new CallHistory(defaultHistoryPath(PORT)) });
   const election = new Election(PORT, node);
   await election.start();
 

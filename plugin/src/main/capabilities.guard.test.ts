@@ -26,6 +26,7 @@ const READ_ONLY_CASES = new Set([
   "search_design_system",
   "list_fonts",
   "check_layout",
+  "find_free_space",
 ]);
 
 describe("capability guard", () => {

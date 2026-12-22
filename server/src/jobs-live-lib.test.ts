@@ -38,6 +38,7 @@ import {
   syncLoopScript,
   unguardedScript,
 } from "../.smoke/jobs-live-lib.mjs";
+import { unfinishedState } from "../.smoke/unfinished.mjs";
 
 describe("parseArgs", () => {
   test("reads every flag", () => {
@@ -694,5 +695,22 @@ describe("dropVerdict", () => {
     expect(v.ok).toBe(false);
     expect(v.reason).toContain("timed out with the job still lost");
     expect(v.reason).not.toContain("ended");
+  });
+});
+
+describe("a probe's exit code", () => {
+  const answer = (value: unknown) => ({ content: [{ type: "text", text: JSON.stringify(value) }] });
+
+  test("an answer that is still running or queued is not a pass", () => {
+    expect(unfinishedState(answer({ state: "running", jobId: "j1" }))).toBe("running");
+    expect(unfinishedState(answer({ state: "queued", jobId: "j1" }))).toBe("queued");
+  });
+
+  test("a finished answer, or data that only looks like one, passes", () => {
+    expect(unfinishedState(answer({ ok: true, value: 1 }))).toBeUndefined();
+    expect(unfinishedState(answer({ state: "running" }))).toBeUndefined();
+    expect(unfinishedState(answer(null))).toBeUndefined();
+    expect(unfinishedState({ content: [{ type: "text", text: "plain" }] })).toBeUndefined();
+    expect(unfinishedState({ content: [{ type: "image", data: "" }] })).toBeUndefined();
   });
 });

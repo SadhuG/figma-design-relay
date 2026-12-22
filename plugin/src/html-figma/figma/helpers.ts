@@ -122,7 +122,10 @@ export function assign(a: BaseNode & AnyStringMap, b: AnyStringMap) {
       a.setSharedPluginData("builder", "data", JSON.stringify(mergedData));
     } else if (
       typeof value != "undefined" &&
-      ["width", "height", "type", "ref", "children", "svg"].indexOf(key) === -1
+      ["width", "height", "type", "ref", "children", "svg"].indexOf(key) === -1 &&
+      // The relay's own keys (relayImages, relaySkipped, ...) are never node properties.
+      // Local edit to vendored code.
+      !key.startsWith("relay")
     ) {
       try {
         a[key] = b[key];

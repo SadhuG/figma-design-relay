@@ -119,6 +119,8 @@ export interface RunOptions {
   deadlineAt?: number;
   /** The plugin runs the call as a job: a read then keeps its start deadline too. */
   tracked?: boolean;
+  /** The request's params: a few tools are a read or a write by their `action`. */
+  params?: Record<string, unknown>;
   /**
    * The relay keeps the call as a job too (0.14 and later). It takes the call back if its socket
    * drops, so the call keeps its place in line, and tasks behind it can point to get_job.
@@ -174,7 +176,7 @@ export class EditQueue {
     task: () => Promise<T>,
     options: RunOptions = {}
   ): Promise<T> {
-    if (!isEditingRequest(type)) {
+    if (!isEditingRequest(type, options.params)) {
       // Reads skip the queue. A tracked one (a search over every page) is a job, though: past its
       // start deadline the relay has given up on it, so it never begins.
       const readDeadline =

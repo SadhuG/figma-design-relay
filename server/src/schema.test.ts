@@ -92,6 +92,31 @@ describe("validateRpc get_design_context", () => {
     const result = validateRpc("get_design_context", undefined, { format: "vue" });
     expect(result.error).not.toBeNull();
   });
+
+  test("depth is a whole number of 0 or more; a legacy decimal is rounded down", () => {
+    const schema = toolInputSchemas.get_design_context;
+    expect(schema.safeParse({ depth: 0 }).success).toBe(true);
+    expect(schema.parse({ depth: 3 }).depth).toBe(3);
+    // Accepted before 0.15.0, so it is floored rather than refused.
+    expect(schema.parse({ depth: 2.5 }).depth).toBe(2);
+    expect(schema.parse({ depth: 0.5 }).depth).toBe(0);
+    expect(schema.safeParse({ depth: -1 }).success).toBe(false);
+    // Past what a cursor can carry: held to the largest safe whole number.
+    expect(schema.parse({ depth: 1e16 }).depth).toBe(Number.MAX_SAFE_INTEGER);
+    const hop = validateRpc("get_design_context", undefined, { depth: 1.5 });
+    expect(hop.error).toBeNull();
+    expect(hop.params).toEqual({ depth: 1 });
+  });
+});
+
+describe("paged-read cursors", () => {
+  test("take any cursor the plugin can hand out (up to 16,384 characters), no longer", () => {
+    for (const tool of ["get_document", "get_design_context"] as const) {
+      const schema = toolInputSchemas[tool];
+      expect(schema.safeParse({ cursor: "A".repeat(16_384) }).success).toBe(true);
+      expect(schema.safeParse({ cursor: "A".repeat(16_385) }).success).toBe(false);
+    }
+  });
 });
 
 describe("validateRpc run_script", () => {
@@ -164,6 +189,73 @@ describe("validateRpc list_fonts", () => {
 
   test("accepts no params", () => {
     expect(validateRpc("list_fonts", undefined, {}).error).toBeNull();
+  });
+});
+
+describe("validateRpc script_helpers and run_script use", () => {
+  test("use survives the follower hop and is capped at five", () => {
+    const ok = validateRpc("run_script", undefined, { code: "x", use: ["a", "b"], fileKey: "k" });
+    expect(ok.error).toBeNull();
+    expect(ok.params).toEqual({ code: "x", use: ["a", "b"] });
+    const six = ["a", "b", "c", "d", "e", "f"];
+    expect(validateRpc("run_script", undefined, { code: "x", use: six }).error).not.toBeNull();
+    expect(validateRpc("run_script", undefined, { code: "x", use: ["Bad"] }).error).not.toBeNull();
+  });
+
+  test("save, list and delete params survive; fileKey is dropped", () => {
+    const save = validateRpc("script_helpers", undefined, {
+      action: "save",
+      name: "slug-tools",
+      code: "return {};",
+      fileKey: "k",
+    });
+    expect(save.error).toBeNull();
+    expect(save.params).toEqual({ action: "save", name: "slug-tools", code: "return {};" });
+    expect(validateRpc("script_helpers", undefined, { action: "list" }).error).toBeNull();
+    expect(
+      validateRpc("script_helpers", undefined, { action: "delete", name: "slug-tools" }).error
+    ).toBeNull();
+  });
+
+  test("the name and size limits hold", () => {
+    expect(validateRpc("script_helpers", undefined, { action: "nope" }).error).not.toBeNull();
+    for (const name of ["Upper", "1a", "a b", "a".repeat(41)]) {
+      expect(
+        validateRpc("script_helpers", undefined, { action: "save", name, code: "x" }).error
+      ).not.toBeNull();
+    }
+    expect(
+      validateRpc("script_helpers", undefined, {
+        action: "save",
+        name: "a",
+        code: "x".repeat(50_001),
+      }).error
+    ).not.toBeNull();
+  });
+});
+
+describe("validateRpc file_notes", () => {
+  test("read, append and replace params survive; fileKey is dropped", () => {
+    const append = validateRpc("file_notes", undefined, {
+      action: "append",
+      text: "done",
+      fileKey: "k",
+    });
+    expect(append.error).toBeNull();
+    expect(append.params).toEqual({ action: "append", text: "done" });
+    expect(validateRpc("file_notes", undefined, { action: "read" }).error).toBeNull();
+    expect(validateRpc("file_notes", undefined, { action: "replace", text: "" }).error).toBeNull();
+  });
+
+  test("the action and the 4000-character text limit hold", () => {
+    expect(validateRpc("file_notes", undefined, { action: "nope" }).error).not.toBeNull();
+    expect(validateRpc("file_notes", undefined, {}).error).not.toBeNull();
+    expect(
+      validateRpc("file_notes", undefined, { action: "append", text: "x".repeat(4000) }).error
+    ).toBeNull();
+    expect(
+      validateRpc("file_notes", undefined, { action: "append", text: "x".repeat(4001) }).error
+    ).not.toBeNull();
   });
 });
 
@@ -786,6 +878,19 @@ describe("requestKey on every tracked tool's RPC path", () => {
   });
 });
 
+test("import_html_layers keeps loaded image bytes across the follower hop", () => {
+  const fill = { type: "IMAGE", scaleMode: "FILL", imageHash: null, relayImageRef: "i0" };
+  const layers = {
+    type: "FRAME",
+    relayImages: { i0: "AQID" },
+    fills: [fill],
+    children: [{ type: "FRAME", fills: [{ type: "SOLID" }, fill] }],
+  };
+  const result = validateRpc("import_html_layers", undefined, { layers });
+  expect(result.error).toBeNull();
+  expect((result.params ?? { layers }).layers).toEqual(layers);
+});
+
 describe("cancel_job input", () => {
   test("needs a jobId and takes an optional fileKey", () => {
     expect(toolInputSchemas.cancel_job.safeParse({}).success).toBe(false);
@@ -794,4 +899,116 @@ describe("cancel_job input", () => {
     expect(validateRpc("cancel_job", undefined, {}).error).not.toBeNull();
     expect(validateRpc("cancel_job", undefined, { jobId: "j" }).error).toBeNull();
   });
+});
+
+describe("create_image input", () => {
+  const image = toolInputSchemas.create_image;
+
+  test("accepts a plain source and a target fill", () => {
+    expect(image.safeParse({ source: "a.png" }).success).toBe(true);
+    expect(
+      image.safeParse({
+        source: "a.png",
+        targetNodeId: "1:2",
+        replaceFills: true,
+        scaleMode: "FIT",
+      }).success
+    ).toBe(true);
+  });
+
+  test("targetNodeId refuses parentId/x/y/width/height/name/cornerRadius", () => {
+    const fields = {
+      parentId: "1:1",
+      x: 1,
+      y: 1,
+      width: 5,
+      height: 5,
+      name: "n",
+      cornerRadius: 2,
+    };
+    for (const [key, value] of Object.entries(fields)) {
+      const result = image.safeParse({ source: "a.png", targetNodeId: "1:2", [key]: value });
+      expect(result.success).toBe(false);
+      if (!result.success) expect(result.error.issues[0].message).toContain(key);
+    }
+  });
+
+  test("replaceFills needs targetNodeId", () => {
+    expect(image.safeParse({ source: "a.png", replaceFills: true }).success).toBe(false);
+  });
+
+  test("exactly one of imageBase64 and imageHash", () => {
+    expect(validateRpc("create_image", undefined, {}).error).toContain(
+      "exactly one of imageBase64 and imageHash"
+    );
+    expect(
+      validateRpc("create_image", undefined, { imageBase64: "AA==", imageHash: "abc" }).error
+    ).toContain("exactly one of imageBase64 and imageHash");
+    expect(validateRpc("create_image", undefined, { imageBase64: "AA==" }).error).toBeNull();
+    const hit = validateRpc("create_image", undefined, { imageHash: "abc", targetNodeId: "1:2" });
+    expect(hit.error).toBeNull();
+    expect(hit.params).toEqual({ imageHash: "abc", targetNodeId: "1:2" });
+  });
+
+  test("the wire shape refuses targetNodeId with placement too", () => {
+    expect(
+      validateRpc("create_image", undefined, { imageHash: "abc", targetNodeId: "1:2", x: 3 }).error
+    ).toContain("x");
+  });
+});
+
+describe("find_free_space schema", () => {
+  test("the follower hop keeps every id and option; fileKey is dropped", () => {
+    const result = validateRpc("find_free_space", undefined, {
+      pageId: "0:1",
+      sectionId: "1:2",
+      width: 400,
+      height: 300,
+      nearNodeId: "1:3",
+      prefer: "below",
+      gap: 120,
+      fileKey: "abc",
+    });
+    expect(result.error).toBeNull();
+    expect(result.params).toEqual({
+      pageId: "0:1",
+      sectionId: "1:2",
+      width: 400,
+      height: 300,
+      nearNodeId: "1:3",
+      prefer: "below",
+      gap: 120,
+    });
+  });
+
+  test("width and height are required, positive and at most 100000", () => {
+    const check = (params: Record<string, unknown>) =>
+      toolInputSchemas.find_free_space.safeParse(params).success;
+    expect(check({ width: 10, height: 10 })).toBe(true);
+    expect(check({ width: 100_000, height: 100_000 })).toBe(true);
+    expect(check({ height: 10 })).toBe(false);
+    expect(check({ width: 10 })).toBe(false);
+    expect(check({ width: 0, height: 10 })).toBe(false);
+    expect(check({ width: 10, height: -1 })).toBe(false);
+    expect(check({ width: 100_001, height: 10 })).toBe(false);
+  });
+
+  test("gap is 0 to 2000 and prefer is right or below", () => {
+    const check = (extra: Record<string, unknown>) =>
+      toolInputSchemas.find_free_space.safeParse({ width: 10, height: 10, ...extra }).success;
+    expect(check({ gap: 0 })).toBe(true);
+    expect(check({ gap: 2000 })).toBe(true);
+    expect(check({ gap: -1 })).toBe(false);
+    expect(check({ gap: 2001 })).toBe(false);
+    expect(check({ prefer: "right" })).toBe(true);
+    expect(check({ prefer: "above" })).toBe(false);
+  });
+});
+
+test("import_html_layers keeps the relay's report across the follower hop", () => {
+  const relayReport = { skipped: { "image-not-loaded": 2 }, notes: ["n"], note: "m" };
+  const layers = { type: "FRAME" };
+  const result = validateRpc("import_html_layers", undefined, { layers, relayReport });
+  expect(result.error).toBeNull();
+  expect((result.params as any).relayReport).toEqual(relayReport);
 });
