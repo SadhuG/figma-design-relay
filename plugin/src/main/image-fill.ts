@@ -1,27 +1,23 @@
-/** The error text the server looks for: a cached image hash that Figma no longer knows. */
+import { fail } from "./util";
+
+/** The code the server looks for: a cached image hash that Figma no longer knows. */
 export const IMAGE_MISSING = "image-missing" as const;
 
-/** The response `code` an error was thrown with, if it is the one this file throws. */
-export function errorCode(error: unknown): typeof IMAGE_MISSING | undefined {
-  const code = (error as { code?: unknown } | null)?.code;
-  return error instanceof Error && code === IMAGE_MISSING ? IMAGE_MISSING : undefined;
+class ImageMissingError extends Error {
+  readonly code = IMAGE_MISSING;
 }
 
-/**
- * The image behind a hash, or an error with code `image-missing` telling the server to send the
- * bytes. Thrown before anything is edited.
- */
+/** The response `code` an error was thrown with, if it is the one this file throws. */
+export const errorCode = (error: unknown): typeof IMAGE_MISSING | undefined =>
+  error instanceof ImageMissingError ? error.code : undefined;
+
+/** The image behind a hash, or an error telling the server to send the bytes. Edits nothing. */
 export function imageFromHash<I>(getImageByHash: (hash: string) => I | null, hash: string): I {
   const image = getImageByHash(hash);
-  if (!image) {
-    throw Object.assign(
-      new Error(
-        `${IMAGE_MISSING}: Figma has no image with hash ${hash}. Send the image bytes again.`
-      ),
-      { code: IMAGE_MISSING }
-    );
-  }
-  return image;
+  if (image) return image;
+  throw new ImageMissingError(
+    `${IMAGE_MISSING}: Figma has no image with hash ${hash}. Send the image bytes again.`
+  );
 }
 
 /** create_image's refusal of a targetNodeId the file doesn't have. */
@@ -35,35 +31,25 @@ export interface FillTarget {
   fills?: unknown;
 }
 
-/**
- * The fills a node gets once an image paint is added: the paint appended to the existing fills,
- * or alone with `replaceFills`. Refuses a node that has no fills and mixed fills (`mixed` is
- * Figma's `figma.mixed`) that would be overwritten without `replaceFills`.
- */
+/** The node's fills with the paint appended, or the paint alone with `replaceFills`. */
 export function nextImageFills<P>(
   node: FillTarget,
   paint: P,
   replaceFills: boolean,
   mixed: unknown
 ): unknown[] {
+  const where = `Node ${node.id} (${node.type})`;
   if (!("fills" in node)) {
-    throw new Error(
-      `Node ${node.id} (${node.type}) can't take an image fill. Pass a layer that has fills (a frame, rectangle, ellipse, vector or text), or leave out targetNodeId to create a new image rectangle.`
+    fail(
+      `${where} can't take an image fill. Pass a layer that has fills (a frame, rectangle, ellipse, vector or text), or leave out targetNodeId to create a new image rectangle.`
     );
   }
   if (replaceFills) return [paint];
-  if (node.fills === mixed || !Array.isArray(node.fills)) {
-    throw new Error(
-      `Node ${node.id} (${node.type}) has mixed fills. Pass replaceFills: true to replace them with the image.`
-    );
-  }
-  return [...node.fills, paint];
+  if (node.fills !== mixed && Array.isArray(node.fills)) return [...node.fills, paint];
+  return fail(`${where} has mixed fills. Pass replaceFills: true to replace them with the image.`);
 }
 
-/**
- * Fill a target node: refuse a bad target before `getImage` runs, so nothing is uploaded for it,
- * then return the image and the fills to assign.
- */
+/** Refuses a bad target before `getImage` runs, so nothing is uploaded for it. */
 export async function prepareImageFill<I extends { hash: string }>(
   target: FillTarget,
   replaceFills: boolean,

@@ -1,7 +1,6 @@
 /**
- * Plain next steps for Figma errors agents keep tripping over (R-GUIDE-03). Figma's own text is
- * always kept; the hint is appended under it. Added in the plugin, where the message starts, so
- * the leader and its followers show the same text.
+ * Plain next steps for Figma errors agents keep tripping over (R-GUIDE-03), appended under
+ * Figma's own text. Added here, where the message starts, so every follower shows them too.
  */
 
 /** What the relay has learned about this file's plan (see plan-limits.ts). */
@@ -9,14 +8,12 @@ export interface KnownLimits {
   variableModesPerCollection?: number;
 }
 
-export interface ErrorHint {
-  match: RegExp;
-  hint: (m: RegExpMatchArray, limits?: KnownLimits) => string;
-}
-
 const modes = (n: number): string => `${n} mode${n === 1 ? "" : "s"}`;
 
-export const ERROR_HINTS: ReadonlyArray<ErrorHint> = [
+export const ERROR_HINTS: ReadonlyArray<{
+  match: RegExp;
+  hint: (match: RegExpMatchArray, limits?: KnownLimits) => string;
+}> = [
   {
     match: /object is not extensible/,
     hint: () =>
@@ -24,10 +21,10 @@ export const ERROR_HINTS: ReadonlyArray<ErrorHint> = [
   },
   {
     match: /Limited to (\d+) modes? only/,
-    hint: (m, limits) =>
-      limits?.variableModesPerCollection
-        ? `This file's Figma plan allows ${modes(limits.variableModesPerCollection)} per collection (remembered; whoami reports it). Use a second collection, or upgrade.`
-        : `The file's Figma plan allows ${modes(Number(m[1]))} per collection. Use a second collection, or upgrade.`,
+    hint: ([, stated], limits) => {
+      const known = limits?.variableModesPerCollection;
+      return `${known ? "This" : "The"} file's Figma plan allows ${modes(known || Number(stated))} per collection${known ? " (remembered; whoami reports it)" : ""}. Use a second collection, or upgrade.`;
+    },
   },
   {
     match: /Cannot call with documentAccess: dynamic-page/,
@@ -44,19 +41,19 @@ export const ERROR_HINTS: ReadonlyArray<ErrorHint> = [
   },
   {
     match: /unloaded font "([^"]+)"/,
-    hint: (m) =>
-      `Load ${m[1]} before editing: pass the fonts in run_script's \`fonts\` list so they load before the script runs, or call await figma.loadFontAsync({ family: "<family>", style: "<style>" }) and load every font the script uses once with Promise.all.`,
+    hint: ([, font]) =>
+      `Load ${font} before editing: pass the fonts in run_script's \`fonts\` list so they load before the script runs, or call await figma.loadFontAsync({ family: "<family>", style: "<style>" }) and load every font the script uses once with Promise.all.`,
   },
 ];
 
 const MARKER = "Next step:";
 
-/** Appends the first matching row's hint to the message; unknown or already-hinted text is returned as is. */
+/** Appends the first matching hint; unknown or already-hinted text is returned as is. */
 export function withHint(message: string, limits?: KnownLimits): string {
   if (message.includes(MARKER)) return message;
-  for (const row of ERROR_HINTS) {
-    const m = message.match(row.match);
-    if (m) return `${message}\n\n${MARKER} ${row.hint(m, limits)}`;
+  for (const { match, hint } of ERROR_HINTS) {
+    const found = message.match(match);
+    if (found) return `${message}\n\n${MARKER} ${hint(found, limits)}`;
   }
   return message;
 }

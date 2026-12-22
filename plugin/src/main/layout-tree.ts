@@ -1,3 +1,5 @@
+import { fail } from "./util";
+
 /** Read-only geometry, deliberately independent of screenshot export. */
 export async function getLayoutTree(
   rootId: string,
@@ -9,19 +11,17 @@ export async function getLayoutTree(
   }
 ) {
   const root = await context.getNodeByIdAsync(rootId);
-  if (!root || root.type === "DOCUMENT" || root.type === "PAGE")
-    throw new Error(
+  if (!root || root.type === "DOCUMENT" || root.type === "PAGE") {
+    return fail(
       "Scene root required. Pass a scene node id from get_selection or get_node and retry."
     );
+  }
   let page: BaseNode | null = root.parent;
   while (page && page.type !== "PAGE") page = page.parent;
   const nodes: unknown[] = [];
-  let truncated = false;
-  function visit(node: SceneNode, depth: number) {
-    if (nodes.length >= maxNodes || depth > 100) {
-      truncated = true;
-      return;
-    }
+  /** False once a limit cut the tree short. */
+  const visit = (node: SceneNode, depth: number): boolean => {
+    if (nodes.length >= maxNodes || depth > 100) return false;
     nodes.push({
       id: node.id,
       parentId: node.parent?.id,
@@ -34,17 +34,11 @@ export async function getLayoutTree(
       absoluteRenderBounds: "absoluteRenderBounds" in node ? node.absoluteRenderBounds : null,
       clipsContent: "clipsContent" in node ? node.clipsContent : false,
     });
-    if ("children" in node) {
-      for (const child of node.children) {
-        if (nodes.length >= maxNodes || depth >= 100) {
-          truncated = true;
-          break;
-        }
-        visit(child, depth + 1);
-      }
-    }
-  }
-  visit(root, 0);
+    if (!("children" in node)) return true;
+    // Every sibling is tried: one cut short by depth still lets the next one in.
+    return node.children.map((child) => visit(child, depth + 1)).every(Boolean);
+  };
+  const complete = visit(root, 0);
   return {
     schemaVersion: 1,
     snapshotId: new Date().toISOString(),
@@ -53,7 +47,7 @@ export async function getLayoutTree(
     fileName: context.fileName,
     pageId: page?.id ?? null,
     rootId,
-    truncated,
+    truncated: !complete,
     nodes,
     capture: {
       coordinateSpace: "document-absolute",
