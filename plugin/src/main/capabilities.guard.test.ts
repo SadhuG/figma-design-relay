@@ -31,10 +31,14 @@ const READ_ONLY_CASES = new Set([
 
 describe("capability guard", () => {
   const source = readFileSync(new URL("./code.ts", import.meta.url), "utf8");
-  const cases = [...source.matchAll(/^ {6}case "([a-z_]+)"/gm)].map((m) => m[1]);
+  const table = source.slice(
+    source.indexOf("\nconst handlers = {"),
+    source.indexOf("\n} satisfies ")
+  );
+  const cases = [...table.matchAll(/^ {2}([a-z_]+): /gm)].map((m) => m[1]);
 
   test("the dispatcher scan finds the cases", () => {
-    expect(cases.length).toBeGreaterThan(40);
+    expect(cases.length).toBe(66);
     expect(cases).toContain("run_script");
   });
 
