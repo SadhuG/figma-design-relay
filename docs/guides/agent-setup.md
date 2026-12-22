@@ -325,7 +325,8 @@ Otherwise:
 
 1. Download the new version with the step 3 script, with its parent line changed to a new, empty folder.
    Run step 4 on it.
-2. Have the person quit the other AI tools that use the relay.
+2. Have the person quit the other AI tools that use the relay, and keep them closed until step 7's message.
+   You stay open to do the swap.
 3. Rename the old folder to a name that isn't taken, such as `figma-design-relay-old`. If it won't rename,
    a running relay is holding it: give the person steps 3 and 4 to do by hand with every AI tool closed.
 4. Move the new folder to **exactly** the old path, with the old name. Every setting then still works.
