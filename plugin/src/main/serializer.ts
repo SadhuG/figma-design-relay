@@ -9,7 +9,7 @@ import {
 } from "./intent";
 import { serializeFigJamNode } from "./figjam-serializer";
 import { acquire, charge, checkBudget, release, type ReadBudget } from "./paged-read";
-import { compact, orNothing, pick } from "./util";
+import { compact, orNothing, pick, toHex } from "./util";
 
 type Raw = Record<string, any>;
 
@@ -26,12 +26,6 @@ export type SerializedNode = {
 
 /** `figma.mixed` is a symbol. */
 const unmix = (value: unknown): unknown => (typeof value === "symbol" ? "mixed" : value);
-
-const toHex = ({ r, g, b }: RGB): string =>
-  `#${[r, g, b]
-    .map((v) => Math.min(255, Math.max(0, Math.round(v * 255))))
-    .map((v) => v.toString(16).padStart(2, "0"))
-    .join("")}`;
 
 const serializePaint = (paint: Paint): Raw[] => {
   switch (paint.type) {

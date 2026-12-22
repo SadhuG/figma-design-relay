@@ -35,6 +35,13 @@ export const orNothing = <T extends object>(value: T): T | undefined =>
 export const pick = (value: object, ...keys: string[]): Record<string, unknown> =>
   Object.fromEntries(keys.map((key) => [key, (value as Record<string, unknown>)[key]]));
 
+/** A colour with 0-1 channels as #rrggbb. */
+export const toHex = ({ r, g, b }: RGB): string =>
+  `#${[r, g, b]
+    .map((v) => Math.min(255, Math.max(0, Math.round(v * 255))))
+    .map((v) => v.toString(16).padStart(2, "0"))
+    .join("")}`;
+
 /** Throws; usable where an expression is needed. */
 export const fail = (message: string): never => {
   throw new Error(message);
