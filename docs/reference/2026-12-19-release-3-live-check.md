@@ -1,7 +1,9 @@
 # Release 0.14.0 live check (shipping pass): 2026-12-19 to 2026-12-22
 
-**Status: passed on candidate `8a6439e`**, on 2026-12-22, in a design file, a FigJam board and a
-Slides deck. The one code commit after it is covered under "After the candidate". Earlier runs, on
+**Status: passed on the final build, `296946b`**, on 2026-12-22, in a design file, a FigJam board
+and a Slides deck. "The final build" lists what was run on it. The tables before that section are
+the fuller run on `8a6439e` the same morning; the commits between the two are covered under "After
+the candidate" and "The final build". Earlier runs, on
 `0ba7f7f` (2026-12-20) and on the commits of review rounds 35 to 39, are superseded; what they
 found is described after the tables. "The 26 manual items" says which of them were run and which
 were not. This completes the automated part recorded in
@@ -81,6 +83,30 @@ already running took over. The plugin was connected to it within 5.2 s with the 
 old job read `lost` with the inspect-first advice. The last two 0.13.0 points under "Version mixes"
 were checked then too.
 
+## The final build
+
+`8586bef` and `296946b` changed the plugin and the relay after CodeRabbit's review, so the affected
+checks were repeated on `296946b` (plugin `code.js` SHA-256 `d58dc9a715b6346e…`; `8586bef` itself
+was not run live). Same setup as above; FigJam at 11:50 IST, the rest 12:09 to 12:24.
+
+| Check                               | Result | Key evidence                                                                                                                                                   |
+| ----------------------------------- | ------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| FigJam and Slides                   | PASS   | The six scenarios listed under "FigJam and Slides" in each; the keyed diagram was drawn once                                                                   |
+| Design file: automated suite        | PASS   | 19 scenarios through a follower; `quick-call-overhead` skipped (no baseline)                                                                                   |
+| Hidden layers in instances †        | PASS   | A script that turns on `figma.skipInvisibleInstanceChildren`, and the one after it, list no hidden layer as removed                                            |
+| Socket drop mid-job                 | PASS   | running → lost → running → done                                                                                                                                |
+| The panel through a drop †          | PASS   | One capture a second: `Script 36%`, then `Relay lost · retry in 1 s`, then `Script 46%` again 1.8 s after the drop                                             |
+| Plugin closed mid-job               | PASS   | Read `lost` at once                                                                                                                                            |
+| Dev rebuild mid-job                 | PASS   | `lost` 0.4 s after the new build was written (limit 5 s), now timed from the build and not from the person's Enter                                             |
+| Hung, stalled and refused calls     | PASS   | The queue moved on after 10,066 ms; `stalled` after 120 s; a queued `create_frame` refused after 170 s and never run                                           |
+| Import, moved layer, queued edit †  | PASS   | As in the "Design file" table                                                                                                                                  |
+| Own `figma`, keyed retry, cancels † | PASS   | As in the "Design file" table; a request as a 0.13 follower sends it got its result after 24 s                                                                 |
+| Relay stopped, restarted, 0.13.0 †  | PASS   | Both callers told what may still be running; the old job `lost` by id and `none` by key; with a 0.13.0 leader, the drop advice, the reconnect and the refusals |
+| Handover to a running follower †    | PASS   | Took over with the plugin back 1.0 s after the leader was killed; the old job read `lost`                                                                      |
+
+Not repeated on it: the suite as the leader itself, undo, hand edits during a script, and the
+all-files design-system search. They passed on `8a6439e`. DS had no test layers at the end.
+
 ## FigJam and Slides
 
 `guard-apis`, `guard-basics`, `guard-namespaces`, `cancel-awaiting-loop`, `queue-two-scripts` and
@@ -116,12 +142,12 @@ repeated from the start and passed. Time a few sleeps before a live run.
 ## The 26 manual items
 
 `bun server/.smoke/jobs-live.mjs --list` prints them. "Run" means that the
-behaviour the item is about was checked on `8a6439e` or `5159d13`. Finer details an item asks to
+behaviour the item is about was checked on `8a6439e`, `5159d13` or `296946b`. Finer details an item asks to
 record were not collected unless they are given here.
 
 | Item                                              | Where it stands                                                                                                                                                                                                                          |
 | ------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1 plugin-close-lost, 4 socket-drop-reattach       | Run (table above). For the drop, buffered replies, a job started during it and the panel's line afterwards were not looked at                                                                                                            |
+| 1 plugin-close-lost, 4 socket-drop-reattach       | Run (table above). For the drop, buffered replies and a job started during it were not looked at                                                                                                                                         |
 | 3 dev-rebuild-lost, 5 hand-edits-during-script    | Run (table above). Undo after a rebuild or a hand edit was not checked                                                                                                                                                                   |
 | 2 reconnect-keeps-file-key                        | Run: the keys stayed the same after every relaunch, drop and relay restart                                                                                                                                                               |
 | 6 hand-page-switch                                | **Not run**                                                                                                                                                                                                                              |
@@ -137,7 +163,7 @@ record were not collected unless they are given here.
 | 18 codex-timeout, 19 claude-code-esc              | **Not run**                                                                                                                                                                                                                              |
 | 20 follower-170s                                  | **Not run:** the wait limit was 20 s throughout                                                                                                                                                                                          |
 | 21 blocking-no-awaits                             | **Not run**                                                                                                                                                                                                                              |
-| 22 leader-handover                                | Run on `5159d13` with a second session taking over                                                                                                                                                                                       |
+| 22 leader-handover                                | Run on `5159d13` and `296946b` with a second session taking over                                                                                                                                                                         |
 | 23 search-over-limit                              | **Not run**                                                                                                                                                                                                                              |
 | 24 request-key-other-tools                        | Run (import above, diagram in FigJam)                                                                                                                                                                                                    |
 | 26 cancel-through-follower                        | Run: the whole suite went through a follower                                                                                                                                                                                             |
