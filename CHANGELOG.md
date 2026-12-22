@@ -78,7 +78,9 @@ script jobs.
 - Editing calls in one plugin window run one at a time; a later one answers `queued` with its
   position. Two windows of the same file have separate queues.
 - Editing jobs report `changes`: the layers they created and removed.
-- `server/.smoke/jobs-live.mjs`: a live suite for every job path, as leader or follower.
+- `server/.smoke/jobs-live.mjs`: a live suite for the job paths, as leader or follower. What needs
+  a person (closing or relaunching the plugin, switching pages by hand) is prompted for with
+  `--manual`.
 
 ### Changed
 

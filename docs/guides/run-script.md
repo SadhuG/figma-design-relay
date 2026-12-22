@@ -68,7 +68,7 @@ other symbol → `"mixed"`; circular references → `"[circular]"`; functions �
 - **A failed or cancelled script keeps the edits it made.** A cancelled one can run on until
   it stops (see Queueing), so make sure it has ended first. Then inspect the file, and remove or
   finish that work before running it again with a new `requestKey`.
-- **Ceilings.** Without progress a job fails at 15 minutes (the relay tries to cancel it). Past that it
+- **Ceilings.** Without progress a job fails 15 minutes after it starts running (the relay tries to cancel it). Past that it
   goes on while its last report is under 2 minutes old, up to 60 minutes, so keep reporting. A job ended this way may still be editing: make sure it has ended (closing
   or relaunching the plugin in its window ends it, and any other job there) and that the open file is
   the one it ran in, not a copy, then inspect the file before running it again. `stalled` means no progress for

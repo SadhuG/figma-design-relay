@@ -119,7 +119,8 @@ Codex stops waiting for a tool after 60 seconds by default, while the relay can 
 answer. Add `tool_timeout_sec = 200` under `[mcp_servers.figma-design-relay]` in `~/.codex/config.toml`.
 
 If your AI tool has a shorter limit you can't raise, set the environment variable
-`FIGMA_DESIGN_RELAY_WAIT_MS` for the relay to less than that limit, in milliseconds (10000 to 170000). A
+`FIGMA_DESIGN_RELAY_WAIT_MS` for the relay to less than that limit, in milliseconds (10000 to 170000).
+Set it in every AI tool that uses the relay: they share the first one's relay, and its limit applies. A
 long job then answers `running` sooner, and your AI tool checks on it until it is done.
 
 **Claude Desktop, Cursor and others** use a settings file. Add the `figma-design-relay` entry, and

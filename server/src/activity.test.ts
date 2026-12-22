@@ -64,6 +64,13 @@ describe("ActivityLog", () => {
     expect(entry.error!.endsWith("…")).toBe(true);
   });
 
+  test("marks a call answered running, so it does not read as finished", () => {
+    const log = new ActivityLog();
+    log.start("run_script", { kind: "local" }, null)(undefined, { running: true });
+    log.start("run_script", { kind: "local" }, null)();
+    expect(log.recent().map((entry) => entry.running)).toEqual([undefined, true]);
+  });
+
   test("records a call once even if it is finished twice", () => {
     const log = new ActivityLog();
     const finish = log.start("get_node", { kind: "local" }, null);

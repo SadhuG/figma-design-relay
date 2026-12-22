@@ -67,6 +67,9 @@ const AGENT_NAMES = {
   "codex-mcp-client": "Codex",
 };
 
+/** A call answered before its work ended: neither OK nor failed (same words as the table below). */
+const RUNNING_ANSWER = "Answered running";
+
 /** Look a name up in a table without picking up Object.prototype. */
 const named = (table, key) => (Object.hasOwn(table, key) ? table[key] : key);
 
@@ -142,7 +145,7 @@ export function renderActivity(status, { errorsOnly = false } = {}) {
   }
   const rows = entries.map(
     (e) =>
-      `<tr class="${e.ok ? "ok" : "failed"}"><td>${formatClock(e.startedAt)}</td><td><code>${escapeHtml(e.tool)}</code></td><td>${e.fileName === null ? "—" : escapeHtml(e.fileName)}</td><td>${originLabel(e.origin)}</td><td>${formatDuration(e.durationMs)}</td><td>${e.ok ? "OK" : escapeHtml(e.error ?? "Failed")}</td></tr>`
+      `<tr class="${e.running ? "running" : e.ok ? "ok" : "failed"}"><td>${formatClock(e.startedAt)}</td><td><code>${escapeHtml(e.tool)}</code></td><td>${e.fileName === null ? "—" : escapeHtml(e.fileName)}</td><td>${originLabel(e.origin)}</td><td>${formatDuration(e.durationMs)}</td><td>${e.running ? RUNNING_ANSWER : e.ok ? "OK" : escapeHtml(e.error ?? "Failed")}</td></tr>`
   );
   return `<table><thead><tr><th>Time</th><th>Tool</th><th>File</th><th>Via</th><th>Took</th><th>Result</th></tr></thead><tbody>${rows.join("")}</tbody></table>`;
 }

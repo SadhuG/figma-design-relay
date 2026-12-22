@@ -107,8 +107,8 @@ server/dashboard/ the leader's status page: index.html, render.js (tested), dash
 server/html-to-figma/ the relay's patched copy of html-figma's browser serializer (NOTICE.md lists
                 the patches); built into dist/html-to-figma.js and served at /html-to-figma.js
   agent.ts      cleans the MCP client name that rides on each request to the panel
-server/.smoke/  live harness: probe.mjs (run_script), call.mjs (any tool), jobs-live.mjs (every
-                job path, leader or follower) — see its README
+server/.smoke/  live harness: probe.mjs (run_script), call.mjs (any tool), jobs-live.mjs (the job
+                paths; --manual for what needs a person) — see its README
 plugin/dev-slot.ts        dev slot rules + the dev manifest both Vite configs emit into dist/
 plugin/src/
   main/code.ts              request dispatcher, one switch case per tool

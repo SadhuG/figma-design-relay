@@ -20,6 +20,8 @@ export interface ActivityEntry {
   durationMs: number;
   ok: boolean;
   error?: string;
+  /** Answered `running` or `queued`: the call's work had not ended, so it is no success yet. */
+  running?: true;
 }
 
 export interface FollowerSeen {
@@ -136,6 +138,7 @@ export class ActivityLog {
         startedAt,
         durationMs,
         ok: error === undefined,
+        ...(flag === "running" ? { running: true as const } : {}),
       };
       if (error !== undefined) {
         entry.error =

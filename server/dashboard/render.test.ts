@@ -182,6 +182,15 @@ describe("renderActivity", () => {
     expect(html).toContain("—");
   });
 
+  test("a call answered running is shown as neither OK nor failed", () => {
+    const running = status({ activity: [call({ running: true })] });
+    const html = renderActivity(running);
+    expect(html).toContain('<tr class="running">');
+    expect(html).toContain("<td>Answered running</td>");
+    expect(html).not.toContain("<td>OK</td>");
+    expect(renderActivity(running, { errorsOnly: true })).toContain("No failed calls");
+  });
+
   test("filters to failed calls, with its own empty message", () => {
     const passing = status({ activity: [call()] });
     expect(renderActivity(passing, { errorsOnly: true })).toContain("No failed calls");

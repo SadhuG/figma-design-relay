@@ -381,6 +381,7 @@ A call that can outlive one MCP call (`run_script`, `import_html_layers`, `gener
   file: make sure it has ended (closing or relaunching the plugin in its window ends it, and any
   other job there) and that the open file is the one it ran in, not a copy, then inspect the file
   before running it again. `stalled` means no progress for 2 minutes.
+  The 15 minutes count from when the job starts running, so time in the queue is free.
   The 60 minutes count from when the call was sent, queue time included: a job still queued
   then is refused by the plugin ("Not run ... Nothing was changed"); if that answer never came,
   the job fails saying its outcome is unknown. It may be running: end it the same way, then

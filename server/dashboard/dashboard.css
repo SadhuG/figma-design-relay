@@ -173,6 +173,10 @@ tr.failed td:last-child {
   overflow-wrap: anywhere;
 }
 
+tr.running td:last-child {
+  color: var(--accent);
+}
+
 tr.ok td:last-child {
   color: var(--ok);
 }

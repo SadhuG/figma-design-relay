@@ -11,6 +11,7 @@ import { readFileSync, existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, resolve } from "node:path";
 import { PORT } from "./port.mjs";
+import { unfinishedState } from "./unfinished.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const serverEntry = resolve(here, "../dist/index.js");
@@ -57,6 +58,11 @@ try {
     console.log(block.type === "text" ? block.text : JSON.stringify(block));
   }
   exitCode = result.isError === true ? 1 : 0;
+  const state = unfinishedState(result);
+  if (exitCode === 0 && state) {
+    console.error(`NOT FINISHED: the relay answered ${state}; read the job with get_job.`);
+    exitCode = 4;
+  }
 } catch (error) {
   console.error("HARNESS ERROR:", error?.message ?? error);
   exitCode = 3;
