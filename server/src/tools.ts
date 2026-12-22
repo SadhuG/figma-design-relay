@@ -48,7 +48,13 @@ import {
   duplicateWithOffsetInput,
   toolInputSchemas,
 } from "./schema.js";
-import { fileOfError, LOOPBACK_HOST, pinMismatch, RUN_SCRIPT_FONTS } from "./types.js";
+import {
+  fileOfError,
+  LOOPBACK_HOST,
+  NO_STORED_JOB_CODE,
+  pinMismatch,
+  RUN_SCRIPT_FONTS,
+} from "./types.js";
 import type {
   BridgeResponse,
   ConnectedFile,
@@ -699,6 +705,22 @@ export function registerTools(
     content: [{ type: "text", text }],
     isError: true,
   });
+  /**
+   * A keyed retry's stored answer, looked up before a guarded call is refused for its target: the
+   * file may have closed since the first run finished, and the relay still has that result.
+   * Nothing is ever sent to Figma (an older leader has no such route and refuses it).
+   */
+  const storedAnswer = async (
+    requestType: string,
+    params: Record<string, unknown>,
+    fileKey: string | undefined
+  ): Promise<BridgeResponse | undefined> => {
+    if (params.requestKey === undefined || fileKey === undefined) return undefined;
+    const stored = await node
+      .sendWithParams(requestType, undefined, params, fileKey, { exact: true, storedOnly: true })
+      .catch(() => undefined);
+    return stored?.code === NO_STORED_JOB_CODE ? undefined : stored;
+  };
 
   server.tool(
     "list_files",
@@ -756,7 +778,7 @@ export function registerTools(
 
   server.tool(
     "get_document",
-    "Get the current Figma page's layer tree, in parts once it passes 150,000 characters: such a reply has paged: true, a list of nodes that end on whole layers, and a cursor for the next part. Pass the cursor back unchanged to continue; the last part has none, and a cursor is refused once the document changes (read again from the start). To rebuild the tree, put each item's node at children[index] of the node whose id is parentId; a split node's children come as later items. A page that fits returns the tree as before. With fields the page is read whole, never in parts, and filtered. When multiple files are connected, specify fileKey.",
+    "Get the current Figma page's layer tree, in parts once it passes 150,000 characters: such a reply has paged: true, a list of nodes that end on whole layers, and a cursor for the next part. Pass the cursor back unchanged to continue; the last part has none, and a cursor is refused once the document changes (read again from the start). To rebuild the tree, put each item's node at children[index] of the node whose id is parentId; a split node's children come as later items. A page that fits returns the tree as before. With fields and no cursor the page is read whole, never in parts, and filtered; a cursor with fields continues in parts, filtered. When multiple files are connected, specify fileKey.",
     toolInputSchemas.get_document.shape,
     async ({ fileKey, fields, cursor }): Promise<ToolResult> => {
       // Parts only without fields (R11): a filtered read is one whole read, as before paged reads,
@@ -1515,16 +1537,25 @@ export function registerTools(
         // Loaded images travel once each, in a table an older plugin doesn't read (it would
         // drop every image): check the target, and send to the file that was checked.
         let target: RelayTarget | undefined;
+        const request = {
+          ...params,
+          layers,
+          ...(relayReport ? { relayReport } : {}),
+          ...callHash,
+        };
         if (hasImageTable(layers)) {
           target = await resolveTarget(fileKey);
           const refused = unsupportedRefusal(target, "htmlImageTable");
-          if (refused) return refusal(refused);
+          if (refused) {
+            const stored = await storedAnswer("import_html_layers", request, fileKey);
+            return stored ? renderResponse(async () => stored) : refusal(refused);
+          }
         }
         return await renderResponse(async () =>
           node.sendWithParams(
             "import_html_layers",
             undefined,
-            { ...params, layers, ...(relayReport ? { relayReport } : {}), ...callHash },
+            request,
             target ? boundKey(target, fileKey) : fileKey
           )
         );
@@ -1822,21 +1853,20 @@ export function registerTools(
       // An older leader strips `use` and an older plugin ignores it: the script would edit, then
       // fail on a missing helper. Check before sending.
       let target: RelayTarget | undefined;
-      if (use !== undefined && use.length > 0) {
-        target = await resolveTarget(fileKey);
-        const refused = unsupportedRefusal(target, "scriptUse");
-        if (refused) return refusal(refused);
-      }
       // Fonts to preload travel under their own request type: a plugin or leader that predates
       // them refuses it ("Unknown request type") rather than run the script without them.
       const type = fonts && fonts.length > 0 ? RUN_SCRIPT_FONTS : "run_script";
+      const params = { code, fonts, fontsOptional, use, requestKey };
+      if (use !== undefined && use.length > 0) {
+        target = await resolveTarget(fileKey);
+        const refused = unsupportedRefusal(target, "scriptUse");
+        if (refused) {
+          const stored = await storedAnswer(type, params, fileKey);
+          return stored ? renderResponse(async () => stored) : refusal(refused);
+        }
+      }
       return renderResponse(async () =>
-        node.sendWithParams(
-          type,
-          undefined,
-          { code, fonts, fontsOptional, use, requestKey },
-          target ? boundKey(target, fileKey) : fileKey
-        )
+        node.sendWithParams(type, undefined, params, target ? boundKey(target, fileKey) : fileKey)
       );
     }
   );

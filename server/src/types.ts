@@ -243,6 +243,13 @@ export interface SendOptions {
   record?: boolean;
   /** The name recorded in place of the tool's: a follower's unvalidated name is bounded first. */
   label?: string;
+  /**
+   * The tool call this request is part of, for the call history (one outcome per call): the
+   * tool's name on the request that stands for the call, `false` on the ones after it
+   * (get_design_context's screenshot, save_screenshots' later items). The activity list still
+   * shows every request under its own name.
+   */
+  historyAs?: string | false;
 }
 
 /** The error code of a `storedOnly` call whose key has no stored job: nothing was sent. */
@@ -286,6 +293,8 @@ export interface RPCRequest {
   session?: unknown;
   /** `SendOptions.storedOnly`, beside the params like `exact`. */
   storedOnly?: boolean;
+  /** `SendOptions.historyAs`, beside the params like `exact`. Untrusted: a tool's name or `false`. */
+  historyAs?: unknown;
   /** `SendOptions.storedJobOf`, beside the params like `exact`. */
   storedJobOf?: unknown;
   /** The follower has the job tools (0.14.0 on), so a long call may answer it `running`. */

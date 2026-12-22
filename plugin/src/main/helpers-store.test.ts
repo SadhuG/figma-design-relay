@@ -197,6 +197,22 @@ describe("saveHelper storage", () => {
 });
 
 describe("evaluateHelpers", () => {
+  test("a cancel while one helper runs keeps the next from starting", async () => {
+    let cancelled = false;
+    const ran: string[] = [];
+    const figmaStub = { mark: (name: string) => ran.push(name), cancel: () => (cancelled = true) };
+    await evaluateHelpers(
+      [
+        { name: "first", code: `figma.mark("first"); figma.cancel(); await 0; return { a: 1 };` },
+        { name: "second", code: `figma.mark("second"); return { b: 2 };` },
+      ],
+      evaluate,
+      figmaStub,
+      { progress: () => {}, cancelled: () => cancelled } as never
+    );
+    expect(ran).toEqual(["first"]);
+  });
+
   test("a helper that does not return an object is refused", async () => {
     const out = await evaluateHelpers([{ name: "bad", code: "return 5;" }], evaluate, {}, relay);
     expect(out).toEqual({ ok: false, error: expect.stringContaining('helper "bad"') });

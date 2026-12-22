@@ -3,6 +3,8 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallFinish, FinishHow } from "./activity.js";
 import { classifyError, type ErrorKind } from "./history.js";
 import type { Node } from "./node.js";
+import { NO_STORED_JOB_CODE, publicToolName } from "./types.js";
+import type { SendOptions } from "./types.js";
 
 /**
  * One outcome per user call in the leader's call history. The bridge records every call it
@@ -20,7 +22,12 @@ export const UNRECORDED_TOOLS: ReadonlySet<string> = new Set([
   "get_code_connect_map",
 ]);
 
+/** Each file it searches is a job of its own (listed, repeated and lost by itself), so each counts. */
+const COUNTED_PER_REQUEST: ReadonlySet<string> = new Set(["search_design_system"]);
+
 interface CallScope {
+  /** The tool called. */
+  tool: string;
   /** Records this call's outcome; absent on a follower. */
   finish?: CallFinish;
   /** A send the bridge records, or `recordOutcome`, already accounts for this call. */
@@ -43,19 +50,42 @@ export function recordOutcome(error?: string, how?: FinishHow): void {
   scope.finish?.(error, how);
 }
 
+/**
+ * How a send of the current call goes into the history. The first recorded one stands for the
+ * call, under the tool's own name; later ones (a design context's screenshot, a batch's next
+ * item) are only listed as requests.
+ */
+function claim(scope: CallScope, requestType: string): Pick<SendOptions, "historyAs"> {
+  if (COUNTED_PER_REQUEST.has(scope.tool)) {
+    scope.recorded = true;
+    return {};
+  }
+  if (scope.recorded) return { historyAs: false };
+  scope.recorded = true;
+  return publicToolName(requestType) === scope.tool ? {} : { historyAs: scope.tool };
+}
+
 /** The node as the tools see it: a recorded send marks the current call as accounted for. */
 export function trackedNode(node: Node): Node {
   const tracked = Object.create(node) as Node;
-  tracked.sendWithParams = (requestType, nodeIds, params, fileKey, opts) => {
+  tracked.sendWithParams = async (requestType, nodeIds, params, fileKey, opts) => {
     const scope = calls.getStore();
-    if (scope && opts?.record !== false) scope.recorded = true;
-    return node.sendWithParams(requestType, nodeIds, params, fileKey, opts);
+    // get_job answers from the relay's own list and is never recorded.
+    if (!scope || opts?.record === false || requestType === "get_job") {
+      return node.sendWithParams(requestType, nodeIds, params, fileKey, opts);
+    }
+    if (opts?.storedOnly) {
+      // Recorded only when a stored job answers; with none, the call is still to be accounted for.
+      const stored = await node.sendWithParams(requestType, nodeIds, params, fileKey, opts);
+      if (stored.code !== NO_STORED_JOB_CODE) scope.recorded = true;
+      return stored;
+    }
+    const how = claim(scope, requestType);
+    const options = "historyAs" in how ? { ...opts, ...how } : opts;
+    return node.sendWithParams(requestType, nodeIds, params, fileKey, options);
   };
-  tracked.send = (requestType, nodeIds, fileKey) => {
-    const scope = calls.getStore();
-    if (scope) scope.recorded = true;
-    return node.send(requestType, nodeIds, fileKey);
-  };
+  tracked.send = (requestType, nodeIds, fileKey) =>
+    tracked.sendWithParams(requestType, nodeIds, undefined, fileKey);
   return tracked;
 }
 
@@ -123,6 +153,7 @@ export function recordingServer(server: McpServer, node: Pick<Node, "startCall">
     }
     const run = async (...args: unknown[]) => {
       const scope: CallScope = {
+        tool: name,
         finish: typeof node.startCall === "function" ? node.startCall(name) : undefined,
         recorded: false,
       };

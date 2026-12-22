@@ -52,6 +52,8 @@ interface LogAs {
   label: string;
   /** `false` for the relay's own housekeeping (the ceiling's cancel_job). */
   record?: boolean;
+  /** See `SendOptions.historyAs`. */
+  historyAs?: string | false;
 }
 
 /** A repeated requestKey's answer from its job, or the refusal of a key used for another call. */
@@ -2402,7 +2404,11 @@ export class Bridge {
     // The activity log (the dashboard) and the jobs name the public tool (run_script
     // with fonts is still a run_script job); dispatch keeps the wire name.
     const jobTool = publicToolName(requestType);
-    const log: LogAs = { label: options.label ?? jobTool, record: options.record };
+    const log: LogAs = {
+      label: options.label ?? jobTool,
+      record: options.record,
+      historyAs: options.historyAs,
+    };
     const tracked = JOB_TRACKED_TOOLS.has(jobTool);
     // A handler that rewrites its payload may name the call itself (import_html_layers: the
     // agent's params plus the source file's hash), so a retry whose images loaded differently is
@@ -2506,7 +2512,9 @@ export class Bridge {
         how?: FinishHow,
         bridgeNotice?: string
       ): void => {
-        finish(plugin.error, how);
+        // A refused image hash is only create_image's first try: the bytes that follow are the call.
+        const interim = jobTool === "create_image" && plugin.code === "image-missing";
+        finish(plugin.error, interim ? { ...how, interim } : how);
         // Named by the bridge, not the plugin: the file this request was actually sent to, its
         // plugin session, and how the request's fileKey found it. Routing metadata comes only
         // from the bridge's own decision: a plugin reply's notice, matchedBy or session is

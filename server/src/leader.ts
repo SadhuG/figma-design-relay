@@ -26,7 +26,7 @@ import {
 } from "./dashboard-http.js";
 import type { RelayStatus } from "./dashboard-http.js";
 import type { CallHistory } from "./history.js";
-import { rpcToolLabel, validateRpc } from "./schema.js";
+import { rpcHistoryAs, rpcToolLabel, validateRpc } from "./schema.js";
 import { executeSaveScreenshots, sameFileSender } from "./tools.js";
 import type { ExportFormat } from "./tools.js";
 import {
@@ -310,12 +310,9 @@ export class Leader {
         const validation = validateRpc(rpcReq.tool, rpcReq.nodeIds, rpcReq.params);
         if (validation.error) {
           // Never reaches the bridge, so it is logged here: an agent's input mistake.
-          this.bridge.getActivity().start(rpcToolLabel(rpcReq.tool), origin, null)(
-            validation.error,
-            {
-              errorKind: "validation",
-            }
-          );
+          this.bridge.getActivity().start(rpcToolLabel(rpcReq.tool), origin, null, {
+            historyAs: rpcHistoryAs(rpcReq.historyAs),
+          })(validation.error, { errorKind: "validation" });
           this.sendJSON(res, 400, { error: validation.error });
           return;
         }
@@ -358,18 +355,15 @@ export class Leader {
             });
             return;
           }
+          // One batch is one call in the history: its first export stands for it.
+          let exportsSent = 0;
           // Every export after the first goes to the file that answered it (sameFileSender).
           const sender = sameFileSender(
             (requestType, nodeIds, sendParams, key, options) =>
-              this.bridge.sendWithParams(
-                requestType,
-                nodeIds,
-                sendParams,
-                key,
-                agent,
-                origin,
-                options
-              ),
+              this.bridge.sendWithParams(requestType, nodeIds, sendParams, key, agent, origin, {
+                ...options,
+                historyAs: exportsSent++ === 0 ? "save_screenshots" : false,
+              }),
             fileKey,
             // The exports are written to disk, so a supplied key is exact from the first export
             // (as in the MCP tool), and so is an exact RPC; with neither, the only file is used.
@@ -425,6 +419,7 @@ export class Leader {
             ...(rpcReq.storedOnly === true ? { storedOnly: true } : {}),
             // A tool name nobody validated is stored as `unknown`, never as free text.
             label: rpcToolLabel(rpcReq.tool),
+            historyAs: rpcHistoryAs(rpcReq.historyAs),
             ...(rpcReq.jobs === true ? {} : { noJobTools: true }),
           }
         );

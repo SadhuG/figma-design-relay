@@ -215,7 +215,10 @@ lost?, version }`, never params, results or error text — to `~/.figma-design-r
   - **What is and isn't recorded.** `list_files` and `get_job` never reach `sendWithParams` and
     aren't recorded. A user's `cancel_job` is recorded under `cancel_job` (it is a real call to
     the plugin); the relay's own `cancel_job` when a job hits its ceiling is not (`record: false`).
-    `save_screenshots` appears as one `get_screenshot` call per item, not under its own name. `windows()` caches its answer until a call is recorded or the minute turns.
+    A tool that sends several requests counts once: the first recorded one stands for the call,
+    under the tool's name (`SendOptions.historyAs`), and the rest are only in the activity list
+    (so `save_screenshots`' row carries its first item's time and outcome). The exception is
+    `search_design_system`, one job and one count per file searched. `windows()` caches its answer until a call is recorded or the minute turns.
   - **One outcome per user call, failures before dispatch included** (`src/call-record.ts`).
     The SDK's own schema refusal (`create_image {}`) happens before any handler, so
     `recordSchemaRefusals` wraps the SDK server's `validateToolInput` and records it as
@@ -228,8 +231,8 @@ lost?, version }`, never params, results or error text — to `~/.figma-design-r
     create_image's hash try is sent with `record: false` and records its own outcome once
     (`recordOutcome`); an `image-missing` resend is the one recorded send. **Only the leader
     process records these**: `Node.startCall` returns nothing on a follower, so a follower's
-    local failures are not counted, and a follower's hash try plus its resend reach the leader
-    as two recorded `/rpc` calls.
+    local failures are not counted. A follower's hash try is recorded by the leader unless the
+    plugin answers `image-missing`: that one is `interim`, and the resend is the call.
 - **Newer parameters are checked against the peers before sending** (`versions.ts`
   `RELAY_FEATURES`). An older plugin ignores `create_image.targetNodeId` (it makes a
   rectangle) and an older leader strips it and `run_script.use` in validation, so the handler

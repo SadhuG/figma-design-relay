@@ -2002,6 +2002,14 @@ export function rpcToolLabel(tool: unknown): string {
   return Object.prototype.hasOwnProperty.call(rpcInputSchemas, name) ? name : "unknown";
 }
 
+/** A follower's `historyAs` when it can be used: `false`, or the name of one of the relay's tools. */
+export function rpcHistoryAs(value: unknown): string | false | undefined {
+  if (value === false) return false;
+  return typeof value === "string" && Object.prototype.hasOwnProperty.call(toolInputSchemas, value)
+    ? value
+    : undefined;
+}
+
 /** Wire request types that are not tools, by the tool whose schema validates them. */
 const RPC_SCHEMA_ALIASES: Readonly<Record<string, ToolName>> = {
   [RUN_SCRIPT_FONTS]: "run_script",

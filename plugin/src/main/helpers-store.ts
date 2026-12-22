@@ -223,6 +223,9 @@ export const evaluateHelpers = async (
 ): Promise<HelperOutcome> => {
   const results: Array<{ name: string; exports: Record<string, unknown> }> = [];
   for (const helper of helpers) {
+    // A cancel that came while the last helper ran: the next one never starts. The script runner
+    // asks again once this returns, and ends the job as cancelled.
+    if (results.length > 0 && relay.cancelled()) break;
     try {
       const factory = evaluate(
         `(async (${PARAMETERS.figma}, ${PARAMETERS.relay}) => { ${BINDINGS.figma} ${BINDINGS.relay}\n${helper.code}\n})\n//# sourceURL=${SOURCE_TAG}${helper.name}`

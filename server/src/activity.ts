@@ -58,6 +58,11 @@ export interface FinishHow {
   cancelled?: boolean;
   /** The job ended lost: its plugin went away with the outcome unknown. */
   lost?: boolean;
+  /**
+   * Not the call's outcome: its tool tries again another way (create_image sends the bytes after
+   * `image-missing`). Listed as a request, kept out of the call history.
+   */
+  interim?: boolean;
 }
 
 /** A call's completion callback. Only its first use counts. */
@@ -93,8 +98,11 @@ export class ActivityLog {
     tool: string,
     origin: CallOrigin,
     file: { fileKey: string; fileName: string } | null,
-    /** `record: false` is for the relay's own housekeeping calls: nothing is logged for them. */
-    opts: { record?: boolean } = {}
+    /**
+     * `record: false` is for the relay's own housekeeping calls: nothing is logged for them.
+     * `historyAs` names the tool call this request is part of (see SendOptions).
+     */
+    opts: { record?: boolean; historyAs?: string | false } = {}
   ): CallFinish {
     if (opts.record === false) {
       const silent = (() => {}) as CallFinish;
@@ -110,8 +118,8 @@ export class ActivityLog {
       how: FinishHow,
       flag?: "duplicate" | "running"
     ): void => {
-      if (!this.history) return;
-      const input: HistoryInput = { at: startedAt, tool, ms };
+      if (!this.history || opts.historyAs === false || how.interim) return;
+      const input: HistoryInput = { at: startedAt, tool: opts.historyAs ?? tool, ms };
       if (flag) input[flag] = true;
       else if (how.cancelled) input.cancelled = true;
       // Untagged errors are the plugin's: its text (a user script's, even) is never read for a
