@@ -87,25 +87,43 @@ were checked then too.
 
 `8586bef` and `296946b` changed the plugin and the relay after CodeRabbit's review, so the affected
 checks were repeated on `296946b` (plugin `code.js` SHA-256 `d58dc9a715b6346e…`; `8586bef` itself
-was not run live). Same setup as above; FigJam at 11:50 IST, the rest 12:09 to 12:24.
+was not run live). Same setup as above; FigJam at 11:50 IST, the rest 12:09 to 12:54.
 
-| Check                               | Result | Key evidence                                                                                                                                                   |
-| ----------------------------------- | ------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| FigJam and Slides                   | PASS   | The six scenarios listed under "FigJam and Slides" in each; the keyed diagram was drawn once                                                                   |
-| Design file: automated suite        | PASS   | 19 scenarios through a follower; `quick-call-overhead` skipped (no baseline)                                                                                   |
-| Hidden layers in instances †        | PASS   | A script that turns on `figma.skipInvisibleInstanceChildren`, and the one after it, list no hidden layer as removed                                            |
-| Socket drop mid-job                 | PASS   | running → lost → running → done                                                                                                                                |
-| The panel through a drop †          | PASS   | One capture a second: `Script 36%`, then `Relay lost · retry in 1 s`, then `Script 46%` again 1.8 s after the drop                                             |
-| Plugin closed mid-job               | PASS   | Read `lost` at once                                                                                                                                            |
-| Dev rebuild mid-job                 | PASS   | `lost` 0.4 s after the new build was written (limit 5 s), now timed from the build and not from the person's Enter                                             |
-| Hung, stalled and refused calls     | PASS   | The queue moved on after 10,066 ms; `stalled` after 120 s; a queued `create_frame` refused after 170 s and never run                                           |
-| Import, moved layer, queued edit †  | PASS   | As in the "Design file" table                                                                                                                                  |
-| Own `figma`, keyed retry, cancels † | PASS   | As in the "Design file" table; a request as a 0.13 follower sends it got its result after 24 s                                                                 |
-| Relay stopped, restarted, 0.13.0 †  | PASS   | Both callers told what may still be running; the old job `lost` by id and `none` by key; with a 0.13.0 leader, the drop advice, the reconnect and the refusals |
-| Handover to a running follower †    | PASS   | Took over with the plugin back 1.0 s after the leader was killed; the old job read `lost`                                                                      |
+| Check                               | Result | Key evidence                                                                                                                                                                         |
+| ----------------------------------- | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| FigJam and Slides                   | PASS   | The six scenarios listed under "FigJam and Slides" in each; the keyed diagram was drawn once                                                                                         |
+| Design file: automated suite        | PASS   | 19 scenarios through a follower; `quick-call-overhead` skipped (no baseline)                                                                                                         |
+| Hidden layers in instances †        | PASS   | A script that turns on `figma.skipInvisibleInstanceChildren`, and the one after it, list no hidden layer as removed                                                                  |
+| Socket drop mid-job                 | PASS   | running → lost → running → done                                                                                                                                                      |
+| The panel through a drop †          | PASS   | One capture a second: `Script 36%`, then `Relay lost · retry in 1 s`, then `Script 46%` again 1.8 s after the drop                                                                   |
+| Plugin closed mid-job               | PASS   | Read `lost` at once                                                                                                                                                                  |
+| Dev rebuild mid-job                 | PASS   | `lost` 0.4 s after the new build was written (limit 5 s), now timed from the build and not from the person's Enter                                                                   |
+| Hung, stalled and refused calls     | PASS   | The queue moved on after 10,066 ms; `stalled` after 120 s; a queued `create_frame` refused after 170 s and never run                                                                 |
+| Import, moved layer, queued edit †  | PASS   | As in the "Design file" table                                                                                                                                                        |
+| Own `figma`, keyed retry, cancels † | PASS   | As in the "Design file" table; a request as a 0.13 follower sends it got its result after 24 s                                                                                       |
+| Relay stopped, restarted, 0.13.0 †  | PASS   | Both callers told what may still be running; the old job `lost` by id and `none` by key; with a 0.13.0 leader, the drop advice, the reconnect and the refusals                       |
+| Handover to a running follower †    | PASS   | Took over with the plugin back 1.0 s after the leader was killed; the old job read `lost`                                                                                            |
+| Suite as the leader itself          | PASS   | The same 19 scenarios, on port 1998 with no follower or proxy                                                                                                                        |
+| Quick-call overhead †               | PASS   | Median of 50 `get_selection` calls, three times each: 1.5 to 3.9 ms on this build, 1.3 to 3.0 ms with a 0.13.0 relay (limit: 10 ms more). See below                                  |
+| Real wait limit through a follower  | PASS   | No wait setting on the leader: `running` after 170,010 ms, then `get_job` returned the script's result                                                                               |
+| Cancel after a relaunch †           | PASS   | The job stays `lost`; `cancel_job` says no cancel could be sent and to make sure the script has ended. Once the plugin is back it refuses that file key as another run of the plugin |
+| Cancel after a re-attach †          | PASS   | lost → running → `cancelled`. The record lists all the frames made (5 of 5, then 4 of 4), in the answer to a repeated key too                                                        |
+| 0.13.0 plugin with this relay †     | PASS   | See below                                                                                                                                                                            |
 
-Not repeated on it: the suite as the leader itself, undo, hand edits during a script, and the
-all-files design-system search. They passed on `8a6439e`. DS had no test layers at the end.
+**Quick calls.** The two builds were measured one after the other in DS, not side by side: the Dev
+plugin dials a single port. The loop is the one `quick-call-overhead` uses. This relay with this
+plugin gave 2.6, 2.6 and 1.9 ms, and later 3.9, 1.5 and 2.2 ms. A 0.13.0 relay with a 0.13.0 plugin
+gave 2.8, 2.6 and 2.5 ms, and later 1.4, 1.3 and 1.5 ms; with this plugin, 2.9, 3.0 and 2.5 ms.
+
+**A 0.13.0 plugin with this relay.** 0.13.0's plugin was built for the Dev slot and loaded in
+place of this one, which was put back afterwards (same SHA-256). `list_files` warned about the
+version. Short scripts and reads worked. A 24 s script answered `running` after 20,005 ms, and
+`get_job` then read `done`. `cancel_job` was refused with the advice to relaunch the plugin. A
+`create_frame` ran beside a script, as 0.13.0 has no queue. The first attempt ran while Figma was
+slowing timers ("A covered Figma window" below) and was repeated.
+
+Not repeated on it: undo, hand edits during a script, and the all-files design-system search. They
+passed on `8a6439e`. DS had no test layers at the end.
 
 ## FigJam and Slides
 
@@ -137,7 +155,9 @@ seconds, and a script's `figma.getNodeByIdAsync("0:0")` threw "Unable to establi
 Figma after 10 seconds". Of the 15 scenarios it reached, five failed: four with that error, and
 `progress-rate`, which saw no progress. Relaunching the plugin changed nothing. Minimising the
 Figma window and restoring it did: the same sleeps then took 100 to 107 ms, and the whole run was
-repeated from the start and passed. Time a few sleeps before a live run.
+repeated from the start and passed. The slowdown came back on 2026-12-22 at about 12:48 with DS in
+front and nobody at the computer: 400 ms sleeps took several seconds until the window was minimised
+and restored. Time a few sleeps before a live run.
 
 ## The 26 manual items
 
@@ -145,28 +165,28 @@ repeated from the start and passed. Time a few sleeps before a live run.
 behaviour the item is about was checked on `8a6439e`, `5159d13` or `296946b`. Finer details an item asks to
 record were not collected unless they are given here.
 
-| Item                                              | Where it stands                                                                                                                                                                                                                          |
-| ------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1 plugin-close-lost, 4 socket-drop-reattach       | Run (table above). For the drop, buffered replies and a job started during it were not looked at                                                                                                                                         |
-| 3 dev-rebuild-lost, 5 hand-edits-during-script    | Run (table above). Undo after a rebuild or a hand edit was not checked                                                                                                                                                                   |
-| 2 reconnect-keeps-file-key                        | Run: the keys stayed the same after every relaunch, drop and relay restart                                                                                                                                                               |
-| 6 hand-page-switch                                | **Not run**                                                                                                                                                                                                                              |
-| 7 two-undos, 8 one-undo-per-script                | Run (table above)                                                                                                                                                                                                                        |
-| 9 cancel-after-relaunch                           | **Not run**                                                                                                                                                                                                                              |
-| 10 cancel-font-preload                            | Run on an earlier build (2026-12-18): the script's body never ran, and the job read `cancelled`. Not repeated                                                                                                                            |
-| 11 await-kinds-background, 12 background-progress | **Not run**                                                                                                                                                                                                                              |
-| 13 guard-apis-editors                             | Run in design, FigJam and Slides. **Not run:** the refusal in Dev Mode, which needs a paid seat                                                                                                                                          |
-| 14 guard-overhead, 25 hashing-cost                | **Not run**, nor is `quick-call-overhead`: they need a baseline relay or a very large import                                                                                                                                             |
-| 15 change-record-cost                             | **Not run.** `change-record` itself passes in all three editors                                                                                                                                                                          |
-| 16 chip-and-dashboard                             | The user's design check. Only the font script's job line was looked at                                                                                                                                                                   |
-| 17 version-mixes                                  | In part: a 0.13.0 leader with this plugin and follower, and a request as a 0.13 follower sends it (above). **Not run:** a big read, a queue refusal and the leader's log noise with a 0.13.0 leader, and an older plugin with this relay |
-| 18 codex-timeout, 19 claude-code-esc              | **Not run**                                                                                                                                                                                                                              |
-| 20 follower-170s                                  | **Not run:** the wait limit was 20 s throughout                                                                                                                                                                                          |
-| 21 blocking-no-awaits                             | **Not run**                                                                                                                                                                                                                              |
-| 22 leader-handover                                | Run on `5159d13` and `296946b` with a second session taking over                                                                                                                                                                         |
-| 23 search-over-limit                              | **Not run**                                                                                                                                                                                                                              |
-| 24 request-key-other-tools                        | Run (import above, diagram in FigJam)                                                                                                                                                                                                    |
-| 26 cancel-through-follower                        | Run: the whole suite went through a follower                                                                                                                                                                                             |
+| Item                                              | Where it stands                                                                                                                                                                                                                                     |
+| ------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1 plugin-close-lost, 4 socket-drop-reattach       | Run (table above). For the drop, buffered replies and a job started during it were not looked at                                                                                                                                                    |
+| 3 dev-rebuild-lost, 5 hand-edits-during-script    | Run (table above). Undo after a rebuild or a hand edit was not checked                                                                                                                                                                              |
+| 2 reconnect-keeps-file-key                        | Run: the keys stayed the same after every relaunch, drop and relay restart                                                                                                                                                                          |
+| 6 hand-page-switch                                | **Not run**                                                                                                                                                                                                                                         |
+| 7 two-undos, 8 one-undo-per-script                | Run (table above)                                                                                                                                                                                                                                   |
+| 9 cancel-after-relaunch                           | Run on `296946b`, both states                                                                                                                                                                                                                       |
+| 10 cancel-font-preload                            | Run on an earlier build (2026-12-18): the script's body never ran, and the job read `cancelled`. Not repeated                                                                                                                                       |
+| 11 await-kinds-background, 12 background-progress | **Not run**                                                                                                                                                                                                                                         |
+| 13 guard-apis-editors                             | Run in design, FigJam and Slides. **Not run:** the refusal in Dev Mode, which needs a paid seat                                                                                                                                                     |
+| 14 guard-overhead, 25 hashing-cost                | **Not run**: they need a second relay with its own plugin, or a very large import. Quick-call overhead was measured (above)                                                                                                                         |
+| 15 change-record-cost                             | **Not run.** `change-record` itself passes in all three editors                                                                                                                                                                                     |
+| 16 chip-and-dashboard                             | The user's design check. Only the font script's job line was looked at                                                                                                                                                                              |
+| 17 version-mixes                                  | In part: a 0.13.0 leader with this plugin and follower, a request as a 0.13 follower sends it, and a 0.13.0 plugin with this relay, `cancel_job` included. **Not run:** a big read, a queue refusal and the leader's log noise with a 0.13.0 leader |
+| 18 codex-timeout, 19 claude-code-esc              | **Not run**                                                                                                                                                                                                                                         |
+| 20 follower-170s                                  | Run on `296946b`: the real 170 s limit through a follower                                                                                                                                                                                           |
+| 21 blocking-no-awaits                             | **Not run**                                                                                                                                                                                                                                         |
+| 22 leader-handover                                | Run on `5159d13` and `296946b` with a second session taking over                                                                                                                                                                                    |
+| 23 search-over-limit                              | **Not run**                                                                                                                                                                                                                                         |
+| 24 request-key-other-tools                        | Run (import above, diagram in FigJam)                                                                                                                                                                                                               |
+| 26 cancel-through-follower                        | Run: the whole suite went through a follower                                                                                                                                                                                                        |
 
 Also not run: two windows of one file with a job running. Release 2, which owns the re-keying, was
 checked with two windows.
