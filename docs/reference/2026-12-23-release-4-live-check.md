@@ -1,11 +1,11 @@
 # Release 0.15.0 live check: 2026-12-22 to 2026-12-23
 
-**Status: passed**, in a design file, a FigJam board and a Slides deck. The full run was on `b8e6015`.
-Review then changed the page script of the HTML import, and nothing else that runs, up to the
+**Status: passed**, in a design file, a FigJam board and a Slides deck, for every case
+that was run. The main run was on `b8e6015`. Review then changed the page script of the HTML import, and nothing else that runs, up to the
 final build, `da6a41f`; the import and a few cases still open were run on that. The rows marked †
 ran a few hours earlier on `8aad272`. The commits from there to `b8e6015` change only the page
 script, one word in the plan-limit hint, tool wording and docs, and each of those was run again on
-`b8e6015`. "Not run" lists what was left out and why.
+`b8e6015`. "Not run" lists the cases of the plan's list that were left out.
 
 ## Setup
 
@@ -67,14 +67,15 @@ script, one word in the plan-limit hint, tool wording and docs, and each of thos
 
 ## Status page and history (phase 4d)
 
-| Case                     | Result | What was seen                                                                                                                                                                             |
-| ------------------------ | ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Counts                   | PASS   | A scripted run matched the table: calls, plugin, not-connected and validation errors, cancelled, duplicates                                                                               |
-| Relay restart †          | PASS   | The session view empties and the 7-day view keeps its rows                                                                                                                                |
-| Leader handover †        | PASS   | The next leader adds to the same file                                                                                                                                                     |
-| What the file holds †    | PASS   | Tool names, times, outcomes and the version. No parameters, ids or error text                                                                                                             |
-| Blocked history folder † | PASS   | Tool calls work, the page shows a warning, and it clears once the folder can be written                                                                                                   |
-| In the browser †         | PASS   | Session / Last 7 days holds over several refreshes by mouse and by keyboard; light and dark; the table scrolls by itself at phone width; no security-policy errors (one missing tab icon) |
+| Case                     | Result | What was seen                                                                                                                                                                                                                                |
+| ------------------------ | ------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Counts                   | PASS   | A scripted run gave exactly the calls and the plugin, not-connected and validation errors it made; a cancelled job was counted as cancelled                                                                                                  |
+| Times, repeats and rate  | PASS   | The figures of the whole check, recounted from the history file: calls, errors by kind, median, slowest, answered running and duplicates agree for all 17 tools, and so does the summary line (755 calls, 8% errors, 9 duplicates prevented) |
+| Relay restart †          | PASS   | The session view empties and the 7-day view keeps its rows                                                                                                                                                                                   |
+| Leader handover †        | PASS   | The next leader adds to the same file                                                                                                                                                                                                        |
+| What the file holds †    | PASS   | Tool names, times, outcomes and the version. No parameters, ids or error text                                                                                                                                                                |
+| Blocked history folder † | PASS   | Tool calls work, the page shows a warning, and it clears once the folder can be written                                                                                                                                                      |
+| In the browser †         | PASS   | Session / Last 7 days holds over several refreshes by mouse and by keyboard; light and dark; the table scrolls by itself at phone width; no security-policy errors (one missing tab icon)                                                    |
 
 The history cases ran on a spare port with a temporary home folder.
 
@@ -100,7 +101,7 @@ build's page script.
 | The review's findings on one page        | PASS   | A selected wrapper with no box brings both its rows; an icon clipped by a zero-width box stays out; a positioned badge the browser shows stays in; `<picture>` brings the version the browser shows, and WebP where that is AVIF. All three images placed |
 | `github.com/about` and the fidelity page | PASS   | 669 and 38 layers, all placed                                                                                                                                                                                                                             |
 | Layers from another exporter             | PASS   | Import, with a note that the relay's own page script reports more                                                                                                                                                                                         |
-| Design context in parts, with icons      | PASS   | The icon is exported with the part that holds it; `depth` is kept; a selection of two large frames answers in parts                                                                                                                                       |
+| Design context in parts, with icons      | PASS   | The icon is exported with the part that holds it; `depth` is kept; a selection of two large frames answers in parts, ending with the "More:" line                                                                                                         |
 | Plan limit in a long script              | PASS   | The script answers `running`, and `get_job` then gives the refusal with the hint                                                                                                                                                                          |
 | Error inside a helper's function         | —      | Figma gives the message but no line number                                                                                                                                                                                                                |
 
@@ -131,5 +132,14 @@ run on one visit, gave the same layers.
 - **An 80 MB layers file:** 38.1 MB was the largest run.
 - **Stable and Dev plugins keeping separate helpers and notes:** the stable plugin is 0.14.0, which
   has neither.
-- **Timings against the older build** (`9eb31fe`) and on a library-heavy file.
-- **A paged read finishing in a background tab.**
+- **Comparisons with the older build** (`9eb31fe`): a paged read against its whole read, and read
+  times, also on a library-heavy file.
+- **Paged reads:** one finishing in a background tab, and a `fields` read while a person drags a
+  layer.
+- **Design context in parts:** whether cut blocks are named, and the note about the first frame
+  when several are selected. Unit tests cover both.
+- **A call without a `fileKey` while several files are open**, in the status page's counts.
+- **HTML import:** a repeat with the same `requestKey` while an image fails now and then; the
+  `skipped` list read through `get_job`; memory use with 38 MB of images.
+- **Small ones:** the size of the PNG made from a WebP, `hasNotes` after a file gets a new key, and
+  that another file doesn't show DS's plan limit.
