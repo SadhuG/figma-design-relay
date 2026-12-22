@@ -1,11 +1,12 @@
 # Release 0.15.0 live check: 2026-12-22 to 2026-12-23
 
-**Status: passed**, in a design file, a FigJam board and a Slides deck, for every case
-that was run. The main run was on `b8e6015`. Review then changed the page script of the HTML import, and nothing else that runs, up to the
-final build, `da6a41f`; the import and a few cases still open were run on that. The rows marked †
-ran a few hours earlier on `8aad272`. The commits from there to `b8e6015` change only the page
-script, one word in the plan-limit hint, tool wording and docs, and each of those was run again on
-`b8e6015`. "Not run" lists the cases of the plan's list that were left out.
+**Status: passed**, in a design file, a FigJam board and a Slides deck, for every case that was run.
+The main run was on `b8e6015`. Review then changed the page script of the HTML import, and nothing
+else that runs, up to the final build, `da6a41f`; the import and a few cases still open were run on
+that. The rows marked † ran a few hours earlier on `8aad272`. The commits from there to `b8e6015`
+change only the page script (layers inside boxless wrappers are kept, and CSS masks are counted in
+`skipped`), one word in the plan-limit hint, tool wording and docs, and each of those was run again
+on `b8e6015`. "Not run" lists the cases of the plan's list that were left out.
 
 ## Setup
 
@@ -21,34 +22,34 @@ script, one word in the plan-limit hint, tool wording and docs, and each of thos
 
 ## Scripts and images (phase 4a)
 
-| Case                        | Result | What was seen                                                                                                                                                               |
-| --------------------------- | ------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Saved helpers               | PASS   | Saved once and used by later scripts; three 50,000-character helpers in one script; an error inside a helper names the helper                                               |
-| Helper too big for Figma    | PASS   | 49,940 Chinese characters pass our limit but not Figma's 100 kB: refused with what to do                                                                                    |
-| Cancel inside a helper      | PASS   | Stopped 26 ms after `cancel_job`; `list` answered in 33 ms while the script ran                                                                                             |
-| Upload once                 | PASS   | 20 placements of one photo, 1 upload; a burst of 5 shared 1 upload                                                                                                          |
-| Shrinking                   | PASS   | 6000 px PNG, JPEG and WebP became 4096×2731 in 3.5 to 4.0 s; four at once took 10 s; an 8064×6048 photo and a 5000 px GIF were refused                                      |
-| `downscale: false`          | PASS   | Refused for an oversized image, also when a shrunk copy was already cached                                                                                                  |
-| Rotated phone photo (EXIF)  | PASS   | Upright after shrinking. Figma turns an unshrunk one upright by itself                                                                                                      |
-| `targetNodeId`              | PASS   | A rectangle, a frame and a layer inside an instance filled; text with mixed fills refused without `replaceFills` and filled with it; a group and a page refused with advice |
-| One undo †                  | PASS   | Ctrl+Z removed the image fill and nothing else                                                                                                                              |
-| Image used across files     | PASS   | Figma answers "unknown" in the FigJam and Slides files for an image uploaded in DS, so an image id is only good in its own file                                             |
-| Close and reopen the file † | PASS   | Same file key; the helper, the note, the plan limit and the uploaded image were all still there                                                                             |
-| FigJam and Slides           | PASS   | Save, use, list and delete work; the image tools are refused there with a clear message                                                                                     |
+| Case                        | Result | What was seen                                                                                                                                                                                                                                |
+| --------------------------- | ------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Saved helpers               | PASS   | Saved once and used by later scripts; three 50,000-character helpers in one script; an error inside a helper names the helper                                                                                                                |
+| Helper too big for Figma    | PASS   | 49,940 Chinese characters pass our limit but not Figma's 100 kB: refused with what to do                                                                                                                                                     |
+| Cancel inside a helper      | PASS   | Stopped 26 ms after `cancel_job`; `list` answered in 33 ms while the script ran                                                                                                                                                              |
+| Upload once                 | PASS   | 20 placements of one photo, 1 upload: the 19 repeats answered `reused: true`. A burst of 5 shared 1 upload                                                                                                                                   |
+| Shrinking                   | PASS   | 6000 px PNG, JPEG and WebP became 4096×2731 in 3.5 to 4.0 s; four at once took 10 s; an 8064×6048 photo and a 5000 px GIF were refused                                                                                                       |
+| `downscale: false`          | PASS   | Refused for an oversized image, also when a shrunk copy was already cached                                                                                                                                                                   |
+| Rotated phone photo (EXIF)  | PASS   | Upright after shrinking. Figma turns an unshrunk one upright by itself                                                                                                                                                                       |
+| `targetNodeId`              | PASS   | With an image already uploaded, through a follower: a rectangle, a frame and a layer inside an instance filled; text with mixed fills refused without `replaceFills` and filled with it; a group and a page refused with advice              |
+| One undo †                  | PASS   | Ctrl+Z removed the image fill and nothing else                                                                                                                                                                                               |
+| Image used across files     | PASS   | Figma answers "unknown" in the FigJam and Slides files for an image uploaded in DS, so an image id is only good in its own file                                                                                                              |
+| Close and reopen the file † | PASS   | With the plugin started again and a fresh session: same file key and `hasNotes`; the earlier note was read; a script used the saved helper; `whoami` still gave the plan limit; the uploaded image was still there and could be placed again |
+| FigJam and Slides           | PASS   | Save, use, list and delete work; the image tools are refused there with a clear message                                                                                                                                                      |
 
 ## Reads and canvas (phase 4b)
 
-| Case                      | Result | What was seen                                                                                                                                                                                       |
-| ------------------------- | ------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Paged read                | PASS   | 3 parts joined to all 1,083 layers, none twice; the same page with `fields` came whole in 825 ms                                                                                                    |
-| Edit between two parts    | PASS   | After `set_solid_fill` through the relay the next part is refused and says to start again; after a `file_notes` append it is not. With a script running, no cursor is given and the answer says why |
-| Hand edit between parts † | PASS   | A rectangle drawn by hand on the page made the cursor stale                                                                                                                                         |
-| Hand edit on another page | PASS   | A rectangle drawn by hand on another page left the cursor good, and so did switching pages                                                                                                          |
-| Design context in parts   | PASS   | 3 parts; the screenshot came with the first only                                                                                                                                                    |
-| `find_free_space`         | PASS   | Three placements, no overlap; inside a section too; 240 ms on a page with 3,000 extra layers; also in FigJam and Slides                                                                             |
-| `file_notes`              | PASS   | Read, append and replace in all three editors; the agent's name arrives through leader and follower; over 20,000 characters is refused with advice                                                  |
-| Undo of a note †          | PASS   | Ctrl+Z after an append removes the note                                                                                                                                                             |
-| Plan limits               | PASS   | Figma's real refusal of a second mode gives the hint "1 mode per collection"; `whoami` then reports it                                                                                              |
+| Case                      | Result | What was seen                                                                                                                                                                                                                                          |
+| ------------------------- | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Paged read                | PASS   | 3 parts joined to all 1,083 layers, none twice; the same page with `fields` came whole in 825 ms                                                                                                                                                       |
+| Edit between two parts    | PASS   | After `set_solid_fill` through the relay the next part is refused and says to start again; after a `file_notes` append it is not. With a script running, no cursor is given and the answer says why                                                    |
+| Hand edit between parts † | PASS   | A rectangle drawn by hand on the page made the cursor stale                                                                                                                                                                                            |
+| Hand edit on another page | PASS   | A rectangle drawn by hand on another page left the cursor good, and so did switching pages                                                                                                                                                             |
+| Design context in parts   | PASS   | 3 parts; the screenshot came with the first only                                                                                                                                                                                                       |
+| `find_free_space`         | PASS   | Three placements, one plain, one with `nearNodeId` and one with `prefer: "below"`, no overlap; a frame created at a section's `relativeX` and `relativeY` landed inside and clear; 240 ms on a page with 3,000 extra layers; also in FigJam and Slides |
+| `file_notes`              | PASS   | Read, append and replace in all three editors; a second session read the first one's note; `hasNotes` changed in `list_files` without a reconnect; the agent's name arrives through leader and follower; over 20,000 characters is refused with advice |
+| Undo of a note †          | PASS   | Ctrl+Z after an append removes the note                                                                                                                                                                                                                |
+| Plan limits               | PASS   | Figma's real refusal of a second mode gives the hint "1 mode per collection"; `whoami` then reports it                                                                                                                                                 |
 
 ## HTML import (phase 4c)
 
@@ -56,7 +57,7 @@ script, one word in the plan-limit hint, tool wording and docs, and each of thos
 | ------------------------- | ------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Fidelity page             | PASS   | 38 layers, 3 images, Arial Regular and Bold; compared side by side with the browser; `skipped` lists a gradient, a pseudo-element and a transform                                                                                       |
 | Repeat with a requestKey  | PASS   | Answered as a duplicate, nothing drawn twice                                                                                                                                                                                            |
-| Images                    | PASS   | Data URL, workspace file, `file:` and web address placed; a private address, an SVG file and an AVIF file each refused with a note                                                                                                      |
+| Images                    | PASS   | Data URL, workspace file, `file:` and web address placed, with a WebP `<img>` and a 6000 px JPEG that was shrunk; a private address, an SVG file and an AVIF file each refused with a note                                              |
 | About 40 MB of images     | PASS   | 38.1 MB in 19 images through a follower: 14.6 s                                                                                                                                                                                         |
 | Chinese text              | PASS   | 33,000 characters arrived whole through a follower                                                                                                                                                                                      |
 | Depth                     | PASS   | About 490 nested levels import; 502 are refused                                                                                                                                                                                         |
@@ -110,16 +111,18 @@ run on one visit, gave the same layers.
 
 ## Older versions beside this one †
 
-| Mix                                           | Result | What was seen                                                                                                                                     |
-| --------------------------------------------- | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 0.14.0 leader, this plugin and a new follower | PASS   | The new features are refused with "Nothing was sent"; everything else works. The old leader logs one "Invalid response from plugin" for each file |
-| 0.14.0 plugin, this relay                     | PASS   | The new features are refused with advice to relaunch the plugin; everything else works                                                            |
+| Mix                                           | Result | What was seen                                                                                                                                                                                                                |
+| --------------------------------------------- | ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 0.14.0 leader, this plugin and a new follower | PASS   | The new features are refused with "Nothing was sent"; everything else works, and `create_image` sent twice placed the image twice, uploading each time. The old leader logs one "Invalid response from plugin" for each file |
+| 0.14.0 plugin, this relay                     | PASS   | The new features are refused with advice to relaunch the plugin; everything else works, and `create_image` sent twice fell back to sending the image and placed it twice                                                     |
 
 ## Known limits
 
 - A wrapped paragraph that mixes styles can overlap itself after an HTML import (in the guide).
+  The fidelity page has one, and it did.
 - Figma doesn't tell a plugin about Ctrl+Z of the plugin's own edit, so that undo doesn't make a
-  cursor stale (in the reference). An edit made through the relay retires every cursor in the file.
+  cursor stale: tried †, and the next part still arrived (in the reference). A layer edit made
+  through the relay retires every cursor in the file; a `file_notes` append doesn't.
 - At phone width the status page's Tool calls list is wider than the screen. 0.14.0 does the same.
 
 ## Not run
