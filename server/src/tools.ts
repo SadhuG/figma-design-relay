@@ -125,7 +125,7 @@ RULES — violating these is the usual cause of confusing failures:
 - \`await\` every promise; an unawaited \`loadFontAsync\` or \`setCurrentPageAsync\` fails silently.
 - NOT ATOMIC: a script that throws halfway leaves its earlier changes. Inspect and clean up before retrying; never blindly re-run.
 - Work incrementally: several small scripts you validate beat one large one.
-- Set a \`requestKey\` (keys are per file: pass fileKey too) on any script that creates layers, so a re-sent script never runs twice. Use a fresh one for each distinct script. If your client timed out first, call get_job with its requestKey and fileKey before re-sending (a key is forgotten 30 minutes after its job ended or on a leader change).
+- Set a \`requestKey\` (per file: pass fileKey too) on scripts that create layers, so a re-send never runs twice; a fresh one per distinct script. If your client timed out first, call get_job with both before re-sending. A key is forgotten 30 minutes after its job ended or on a leader change: then make sure the first run ended and inspect the file.
 
 RESULT: \`{ ok: true, value }\`, or \`{ ok: true, truncated: true, valuePreview }\` past 200000 characters. Nodes collapse to \`{ id, name, type }\`. It carries \`changes\`: created and removed ids, never \`changed\` (always empty); get_job explains the rest.
 

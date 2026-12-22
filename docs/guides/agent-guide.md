@@ -296,7 +296,7 @@ A call that can outlive one MCP call (`run_script`, `import_html_layers`, `gener
   when the job expires (30 minutes after it ended), when the leader relay session changes, or,
   in a file with more than 1,000 finished jobs, when its record is removed (jobs without a
   `requestKey` go first, then the oldest keyed ones, the 20 newest unread last); after that a
-  re-send runs again. A job whose end the relay never heard keeps its key past the 30 minutes: a
+  re-send runs again, so make sure the first run has ended, then inspect the file. A job whose end the relay never heard keeps its key past the 30 minutes: a
   re-send is refused, because the first run may still be editing. Use a fresh
   `requestKey` for each distinct script. Keys are per file, so pass `fileKey` with one: a
   keyed edit sent without `fileKey` goes to the only connected file, and is refused when

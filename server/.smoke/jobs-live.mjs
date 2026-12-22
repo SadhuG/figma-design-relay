@@ -1214,7 +1214,7 @@ const DRIVEN = [
         seconds <= 5,
         `the job was lost ${seconds.toFixed(1)} s after the new build (limit 5)`
       );
-      return `lost ${seconds.toFixed(1)} s after the new build was written; reason: ${String(end.reason ?? "").slice(0, 100)}`;
+      return `lost ${Math.abs(seconds).toFixed(1)} s ${seconds < 0 ? "before" : "after"} the new build was written; reason: ${String(end.reason ?? "").slice(0, 100)}`;
     },
   },
   {
