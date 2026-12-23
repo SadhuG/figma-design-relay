@@ -141,6 +141,7 @@ try {
     eq(made.createdCount, 4, "createdCount");
     ids.bg = made.variables.find((v) => v.name === "live/bg").id;
     ids.gap = made.variables.find((v) => v.name === "live/gap").id;
+    ids.accent = made.variables.find((v) => v.name === "live/accent").id;
     ids.labelVariable = made.variables.find((v) => v.name === "live/label").id;
     eq(
       await read(
@@ -181,6 +182,43 @@ try {
       ),
       [16],
       "value"
+    );
+  });
+  await test("update_variables puts everything back when Figma refuses a later item", async () => {
+    const watched = JSON.stringify([ids.bg, ids.gap, ids.accent]);
+    const state = `return Promise.all(${watched}.map(async (id) => { const v = await figma.variables.getVariableByIdAsync(id); return [v.name, v.scopes, v.description, v.hiddenFromPublishing, v.valuesByMode]; }))`;
+    const before = await read(state);
+    const edits = [
+      { variable: ids.accent, value: "#FF0000", name: "live/moved", scopes: ["STROKE_COLOR"] },
+      { variable: ids.bg, value: "#00FF00", description: "changed", hiddenFromPublishing: true },
+    ];
+    for (const [last, pattern] of [
+      [{ scopes: ["ALL_SCOPES", "GAP"] }, /ALL_SCOPES is set.*Nothing was changed/],
+      [{ value: 99, scopes: ["TEXT_FILL"] }, /Invalid scope.*Nothing was changed/],
+      [{ name: "live/label" }, /duplicate variable name.*Nothing was changed/],
+      [{ name: "live.gap" }, /invalid variable name.*Nothing was changed/],
+    ]) {
+      const items = [...edits, { variable: ids.gap, ...last }];
+      await refused("update_variables", { items }, pattern);
+      eq(await read(state), before, `variables after ${JSON.stringify(last)}`);
+    }
+  });
+  await test("update_variable_collection refuses a long mode name before renaming", async () => {
+    await refused(
+      "update_variable_collection",
+      {
+        collection: ids.collection,
+        name: "Live Renamed",
+        renameModes: [{ from: "Light", to: "x".repeat(41) }],
+      },
+      /41 characters long; Figma allows 40\. Nothing was changed/
+    );
+    eq(
+      await read(
+        `const c = await figma.variables.getVariableCollectionByIdAsync(${JSON.stringify(ids.collection)}); return [c.name, c.modes.map((m) => m.name)]`
+      ),
+      ["Live Theme", ["Light"]],
+      "collection"
     );
   });
   await test("bind_variables, bind and unbind", async () => {

@@ -130,6 +130,20 @@ afterEach(() => {
   Reflect.deleteProperty(globalThis, "figma");
 });
 
+/** Makes a variable refuse ALL_SCOPES beside another scope, as Figma does. */
+const refuseScopes = (variable: FakeVariable) => {
+  let scopes = variable.scopes;
+  Object.defineProperty(variable, "scopes", {
+    get: () => scopes,
+    set: (next: string[]) => {
+      if (next.includes("ALL_SCOPES") && next.length > 1) {
+        throw new Error("in set_scopes: If ALL_SCOPES is set, other scopes cannot be set");
+      }
+      scopes = next;
+    },
+  });
+};
+
 const themeWithModes = async () => {
   await createVariableCollection({
     nodeIds: [],
@@ -322,6 +336,52 @@ describe("update_variable_collection", () => {
     });
     expect(theme.modes.map((mode) => mode.name)).toEqual(["Light", "Dark", "Dim", "Sepia"]);
   });
+
+  test("refuses a mode name over Figma's 40 characters before removing anything", async () => {
+    const theme = await themeWithModes();
+    const long = "x".repeat(41);
+    const edits = [{ addModes: [long] }, { renameModes: [{ from: "Light", to: long }] }];
+    for (const edit of edits) {
+      await expect(
+        updateVariableCollection({
+          nodeIds: [],
+          params: {
+            collection: "Theme",
+            name: "Renamed",
+            removeModes: ["Dark"],
+            confirm: true,
+            ...edit,
+          },
+        })
+      ).rejects.toThrow("Figma allows 40. Nothing was changed.");
+      expect(theme.name).toBe("Theme");
+      expect(theme.modes.map((mode) => mode.name)).toEqual(["Light", "Dark"]);
+    }
+  });
+
+  test("puts the names back when Figma refuses a mode rename", async () => {
+    const theme = await themeWithModes();
+    const rename = theme.renameMode;
+    theme.renameMode = function (modeId, name) {
+      if (name === "Bad") throw new Error("in renameMode: refused");
+      rename.call(this, modeId, name);
+    };
+    await expect(
+      updateVariableCollection({
+        nodeIds: [],
+        params: {
+          collection: "Theme",
+          name: "Renamed",
+          renameModes: [
+            { from: "Light", to: "Day" },
+            { from: "Dark", to: "Bad" },
+          ],
+        },
+      })
+    ).rejects.toThrow("in renameMode: refused. Nothing was changed.");
+    expect(theme.name).toBe("Theme");
+    expect(theme.modes.map((mode) => mode.name)).toEqual(["Light", "Dark"]);
+  });
 });
 
 describe("create_variables", () => {
@@ -498,6 +558,68 @@ describe("update_variables", () => {
       })
     ).rejects.toThrow('items[1] "shared" comes from a library');
     expect(local.valuesByMode).toEqual({});
+  });
+
+  test("puts earlier edits back when Figma refuses a later one", async () => {
+    const theme = await themeWithModes();
+    const [light, dark] = theme.modes;
+    const base = createVariable("base", theme, "FLOAT");
+    const first = createVariable("space/a", theme, "FLOAT");
+    const second = createVariable("space/b", theme, "FLOAT");
+    first.setValueForMode(light.modeId, 8);
+    first.setValueForMode(dark.modeId, { type: "VARIABLE_ALIAS", id: base.id });
+    first.scopes = ["GAP"];
+    first.description = "before";
+    const snapshot = structuredClone({ ...first, setValueForMode: null, remove: null });
+    refuseScopes(second);
+    await expect(
+      updateVariables({
+        nodeIds: [],
+        params: {
+          items: [
+            {
+              variable: first.id,
+              name: "space/c",
+              value: 99,
+              scopes: ["CORNER_RADIUS"],
+              description: "after",
+              hiddenFromPublishing: true,
+            },
+            { variable: second.id, name: "space/a", scopes: ["ALL_SCOPES", "GAP"] },
+          ],
+        },
+      })
+    ).rejects.toThrow(
+      'update_variables: items[1] "space/b": in set_scopes: If ALL_SCOPES is set, other scopes cannot be set. Nothing was changed.'
+    );
+    expect({ ...first, setValueForMode: null, remove: null }).toEqual(snapshot);
+    expect(second.name).toBe("space/b");
+  });
+
+  test("says so when an earlier edit cannot be put back", async () => {
+    const theme = await themeWithModes();
+    const first = createVariable("space/a", theme, "FLOAT");
+    const second = createVariable("space/b", theme, "FLOAT");
+    let name = first.name;
+    Object.defineProperty(first, "name", {
+      get: () => name,
+      set: (next: string) => {
+        if (next === "space/a") throw new Error("in set_name: duplicate variable name");
+        name = next;
+      },
+    });
+    refuseScopes(second);
+    await expect(
+      updateVariables({
+        nodeIds: [],
+        params: {
+          items: [
+            { variable: first.id, name: "space/c" },
+            { variable: second.id, scopes: ["ALL_SCOPES", "GAP"] },
+          ],
+        },
+      })
+    ).rejects.toThrow("Some earlier changes could not be put back");
   });
 
   test("names the candidates when a variable name is ambiguous", async () => {

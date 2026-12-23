@@ -61,6 +61,47 @@ const requireRoomForModes = (
   }
 };
 
+const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+/**
+ * Runs a batch of edits and, if Figma refuses one, takes back the ones already made, newest
+ * first. Figma has refusals no check here can foresee (taken names, clashing scopes). `write`
+ * hands over how to take back each edit before making it.
+ */
+const allOrNothing = (write: (takeBack: (step: () => void) => void) => void) => {
+  const steps: (() => void)[] = [];
+  try {
+    write((step) => steps.push(step));
+  } catch (error) {
+    let putBack = true;
+    for (const step of steps.reverse()) {
+      try {
+        step();
+      } catch {
+        putBack = false;
+      }
+    }
+    throw new Error(
+      `${messageOf(error).replace(/\.$/, "")}. ${
+        putBack
+          ? "Nothing was changed."
+          : "Some earlier changes could not be put back; re-read them with get_variable_defs before retrying."
+      }`
+    );
+  }
+};
+
+/** Figma's limit; checked first because a refusal after a removal would lose that mode's values. */
+const MAX_MODE_NAME = 40;
+
+const requireModeNamesFit = (names: string[], toolName: string) => {
+  const long = names.find((name) => [...name].length > MAX_MODE_NAME);
+  if (long === undefined) return;
+  throw new Error(
+    `${toolName}: mode name "${long}" is ${[...long].length} characters long; Figma allows ${MAX_MODE_NAME}. Nothing was changed.`
+  );
+};
+
 const requireLocal = (variable: Variable, where: string, toolName: string) => {
   if (variable.remote) {
     throw new Error(
@@ -135,6 +176,7 @@ export const updateVariableCollection = async ({
     );
   }
   const { name } = params;
+  requireModeNamesFit([...addModes, ...renameModes.map(({ to }) => to)], toolName);
   if (collection.modes.length + addModes.length - removeModes.length < 1) {
     throw new Error(`${toolName}: a collection must keep at least one mode`);
   }
@@ -146,12 +188,18 @@ export const updateVariableCollection = async ({
   if (peak > count) requireRoomForModes(collection, peak - count, addModes, toolName);
 
   const previous = describeCollection(collection);
-  if (name !== undefined) {
-    collection.name = name;
-  }
-  for (const { mode, to } of renameModes) {
-    collection.renameMode(mode.modeId, to);
-  }
+  allOrNothing((takeBack) => {
+    if (name !== undefined) {
+      const before = collection.name;
+      takeBack(() => (collection.name = before));
+      collection.name = name;
+    }
+    for (const { mode, to } of renameModes) {
+      const before = collection.modes.find(({ modeId }) => modeId === mode.modeId)?.name;
+      if (before !== undefined) takeBack(() => collection.renameMode(mode.modeId, before));
+      collection.renameMode(mode.modeId, to);
+    }
+  });
 
   const removedModes: Mode[] = [];
   const removeMode = (mode: Mode) => {
@@ -427,23 +475,51 @@ export const updateVariables = async ({ params }: OperationInput<"update_variabl
     await checkAliases(item.values, item.type, item.where, toolName, findTarget);
   }
 
-  const involved = [...planned.map(({ variable }) => variable), ...aliasTargets.values()];
-  const previousNameOf = nameLookup(involved);
-  const previous = planned.map(({ variable }) => describeVariable(variable, previousNameOf));
-  for (const item of planned) {
+  const updateOne = (item: (typeof planned)[number], takeBack: (step: () => void) => void) => {
     const { variable } = item;
-    if (item.name !== undefined) variable.name = item.name;
+    if (item.name !== undefined) {
+      const { name } = variable;
+      takeBack(() => (variable.name = name));
+      variable.name = item.name;
+    }
+    const { description, hiddenFromPublishing } = variable;
+    const scopes = [...variable.scopes];
+    // Only the fields this item sets, so an unrelated one is never written.
+    takeBack(() =>
+      applyMetadata(variable, {
+        scopes: item.scopes && scopes,
+        description: item.description === undefined ? undefined : description,
+        hiddenFromPublishing:
+          item.hiddenFromPublishing === undefined ? undefined : hiddenFromPublishing,
+      })
+    );
     applyMetadata(variable, item);
     for (const [modeId, value] of item.values) {
+      const before = variable.valuesByMode[modeId];
+      if (before !== undefined) takeBack(() => variable.setValueForMode(modeId, before));
       if (value.kind === "literal") {
         variable.setValueForMode(modeId, value.value);
         continue;
       }
       const target = aliasTargets.get(value.ref);
-      if (!target) throw new Error(`${toolName}: alias target "${value.ref}" not found`);
+      if (!target) throw new Error(`alias target "${value.ref}" not found`);
       variable.setValueForMode(modeId, figma.variables.createVariableAlias(target));
     }
-  }
+  };
+
+  const involved = [...planned.map(({ variable }) => variable), ...aliasTargets.values()];
+  const previousNameOf = nameLookup(involved);
+  const previous = planned.map(({ variable }) => describeVariable(variable, previousNameOf));
+  allOrNothing((takeBack) => {
+    planned.forEach((item, index) => {
+      try {
+        updateOne(item, takeBack);
+      } catch (error) {
+        const label = `${item.where} "${previous[index].name}"`;
+        throw new Error(`${toolName}: ${label}: ${messageOf(error)}`);
+      }
+    });
+  });
   // Read names again: a rename above changes the aliasName other variables report.
   const nameOf = nameLookup(involved);
   const results = planned.map(({ variable }, index) => ({
