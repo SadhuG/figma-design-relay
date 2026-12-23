@@ -116,8 +116,8 @@ const specOf = (field: Field): FieldSpec => {
   }
 };
 
-/** `spread` is how many fields the name the caller gave covers: 4 for padding, 1 for paddingTop. */
-type Binding = { field: Field; variable: Variable | null; spread: number };
+/** `given` is the name the caller used and `spread` how many fields it covers: 4 for padding. */
+type Binding = { field: Field; variable: Variable | null; given: string; spread: number };
 type VariableRef = { id: string; name?: string };
 
 const refOf = async (alias: VariableAlias | undefined): Promise<VariableRef | null> => {
@@ -269,13 +269,13 @@ const bindPaint = (
   if (field === "strokes" && "strokes" in node) node.strokes = paints;
 };
 
-const scopeWarning = (field: Field, variable: Variable | null): string | undefined => {
+const scopeWarning = ({ field, variable, given }: Binding): string | undefined => {
   if (!variable || variable.scopes.includes("ALL_SCOPES")) return undefined;
   const expected = specOf(field).scopes;
   if (expected.length === 0 || expected.some((scope) => variable.scopes.includes(scope))) {
     return undefined;
   }
-  return `Variable "${variable.name}" is scoped to ${variable.scopes.join(", ") || "nothing"}, so Figma's picker will not offer it for ${field.name} (expected ${expected.join(" or ")}). The binding was still applied.`;
+  return `Variable "${variable.name}" is scoped to ${variable.scopes.join(", ") || "nothing"}, so Figma's picker will not offer it for ${given} (expected ${expected.join(" or ")}). The binding was still applied.`;
 };
 
 const fontKey = (font: FontName) => `${font.family}::${font.style}`;
@@ -325,8 +325,9 @@ const loadFontsForBindings = async (node: TextNode, bindings: Binding[]) => {
   ]);
 };
 
-const bindOnNode = async (nodeId: string, bindings: Binding[], paintIndex: number) => {
+const bindOnNode = async (nodeId: string, requested: Binding[], paintIndex: number) => {
   const node = await getSceneNodeById(nodeId);
+  const bindings = perField(node, requested);
   for (const { field, variable } of bindings) {
     requireSupport(node, field);
     if (variable) requireLayoutFor(node, field);
@@ -341,7 +342,7 @@ const bindOnNode = async (nodeId: string, bindings: Binding[], paintIndex: numbe
   }
 
   const results = [];
-  for (const { field, variable } of perField(node, bindings)) {
+  for (const { field, variable } of bindings) {
     const previous = await refOf(readBinding(node, field, paintIndex));
     if (field.kind === "paint") {
       bindPaint(node, field.name, paintIndex, variable);
@@ -359,9 +360,10 @@ const bindOnNode = async (nodeId: string, bindings: Binding[], paintIndex: numbe
       variable: variable && { id: variable.id, name: variable.name },
     });
   }
-  const warnings = bindings
-    .map(({ field, variable }) => scopeWarning(field, variable))
-    .filter((warning): warning is string => warning !== undefined);
+  // A shorthand warns once, not once per side.
+  const warnings = [...new Set(bindings.map(scopeWarning))].filter(
+    (warning): warning is string => warning !== undefined
+  );
   return {
     nodeId: node.id,
     nodeName: node.name,
@@ -423,7 +425,7 @@ export const bindVariables = async ({ nodeIds, params }: OperationInput<"bind_va
     const fields = parseFields(name);
     for (const field of fields) {
       requireVariableType(toolName, variable, field.name, specOf(field).type, nodeIds.join(", "));
-      resolved.push({ field, variable, spread: fields.length });
+      resolved.push({ field, variable, given: name, spread: fields.length });
     }
   }
 

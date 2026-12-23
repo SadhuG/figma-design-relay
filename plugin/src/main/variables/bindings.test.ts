@@ -237,6 +237,30 @@ describe("bind_variables", () => {
     });
   });
 
+  test("a shorthand that narrower fields fully override is neither checked nor warned about", async () => {
+    const plain = addNode("1:1", "FRAME", { layoutMode: "NONE" });
+    await bindVariables({
+      nodeIds: ["1:1"],
+      params: {
+        bindings: {
+          paddingY: "space/md",
+          paddingTop: null,
+          paddingBottom: null,
+          cornerRadius: "radius/md",
+        },
+      },
+    });
+    expect(Object.keys(plain.boundVariables).sort()).toEqual([...CORNERS].sort());
+    addNode("1:2");
+    const result = await bindVariables({
+      nodeIds: ["1:2"],
+      params: {
+        bindings: { paddingY: "radius/md", paddingTop: "space/md", paddingBottom: "space/md" },
+      },
+    });
+    expect(result).not.toHaveProperty("warnings");
+  });
+
   test("binds strokeWeight itself on a shape without sides", async () => {
     const node = addNode("1:1", "ELLIPSE");
     await bindVariables({ nodeIds: ["1:1"], params: { bindings: { strokeWeight: "radius/md" } } });
