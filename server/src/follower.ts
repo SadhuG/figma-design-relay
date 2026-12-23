@@ -114,7 +114,7 @@ export class Follower {
     const jobTool = requestType === "get_job" || requestType === "cancel_job";
     // The 0.15 route comes first: a leader that serves it also has jobs and holds a pin there.
     const route = feature
-      ? feature === "sideStrokes"
+      ? feature === "sideStrokes" || feature === "screenshotOverwrite"
         ? GUARDED_RPC_PATH_0_15_2
         : GUARDED_RPC_PATH
       : jobOnly || jobTool

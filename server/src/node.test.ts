@@ -112,6 +112,27 @@ test("side stroke weights go on /rpc/v15.2, which an older leader refuses before
   }
 });
 
+test("a screenshot batch that overwrites goes on /rpc/v15.2 too, pinned or not", async () => {
+  const old = await oldLeaderAfterSwap();
+  try {
+    const follower = new Follower(`http://127.0.0.1:${old.port}`);
+    const items = [
+      { nodeId: "1:1", outputPath: "new.png" },
+      { nodeId: "1:2", outputPath: "old.png", overwrite: true },
+    ];
+    for (const options of [{}, { exact: true, session: "s1" }]) {
+      const err = await follower
+        .sendWithParams("save_screenshots", undefined, { items }, "relay-a", options)
+        .catch((e) => e);
+      expect(err).toBeInstanceOf(Error);
+      expect(err.message).toContain("older than 0.15.2");
+    }
+    expect(old.seen.map((s) => s.url)).toEqual(["/rpc/v15.2", "/rpc/v15.2"]);
+  } finally {
+    old.close();
+  }
+});
+
 test("an unguarded follower call still uses /rpc, which every leader serves", async () => {
   const old = await oldLeaderAfterSwap();
   try {
