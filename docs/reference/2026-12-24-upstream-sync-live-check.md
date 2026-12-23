@@ -4,15 +4,15 @@
 
 ## Setup
 
-- **Candidate:** branch `chore/sync-upstream-2026-12-23` at `f6aea97`, the last commit that
-  changes code. `plugin/dist/code.js` SHA-256 `859fabc9937fe976…`, `index.html` `1f33591ffb34ef72…`.
+- **Candidate:** branch `chore/sync-upstream-2026-12-23` at `6d2d1cc`, the last commit that
+  changes code. `plugin/dist/code.js` SHA-256 `e1d6cbe9c43e314f…`, `index.html` `1f33591ffb34ef72…`.
 - **Relay:** the candidate's own leader on 127.0.0.1:1996 (`server/.smoke/hold-leader.mjs`). The Dev
   plugin (**Dev: sync-upstream-2026-12-23, port 1996**) was started again in each file after the build.
 - **Calls:** all through a follower, each result read back with a separate `run_script`.
 - **Figma:** the desktop app on a Starter plan, scratch files only: **DS** (design), an untitled
   FigJam board and an untitled Slides deck. The runs removed what they made.
 
-## Results on `f6aea97`
+## Results on `6d2d1cc`
 
 | What ran                                                                                                              | Result                |
 | --------------------------------------------------------------------------------------------------------------------- | --------------------- |
@@ -29,6 +29,8 @@ These cases in `upstream-live.mjs` cover the fixes made during review:
   failed, binding its `strokeWeight` was reported as a failure, and unbinding that did nothing.
 - **One corner with the whole radius:** the corner named by itself won, and each corner came back
   with its binding from before the call.
+- **Overridden shorthand (called by hand):** on a frame without auto layout, `paddingY` with both
+  sides set to null no longer gets the call refused, and the `cornerRadius` in it was bound.
 - **Refused binding:** `add_component_property` was given a text layer that already followed another
   property, then a layer inside a nested instance. Figma refused the second, and the first kept its
   old binding.
@@ -42,7 +44,7 @@ These cases in `upstream-live.mjs` cover the fixes made during review:
 ## Results on an earlier build (`e3e4365`)
 
 Later commits did not touch the panel or these tools' own code, except that `create_image` now reads
-a local file through a stricter check. `set_image_fill` uses the same check and ran on `f6aea97`.
+a local file through a stricter check. `set_image_fill` uses the same check and ran on `6d2d1cc`.
 
 | What ran                                                                                                                    | Result                                     |
 | --------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------ |
