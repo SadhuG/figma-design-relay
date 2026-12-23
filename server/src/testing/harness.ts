@@ -123,20 +123,49 @@ export async function until(condition: () => unknown): Promise<void> {
 /** Connect a plugin that answers each request with what `answer` returns, when it does. */
 export async function connectPlugin(
   port: number,
-  query: Record<string, string>,
+  query: string | Record<string, string>,
   answer?: (request: any) => object | undefined
 ) {
   const socket = new WebSocket(`ws://127.0.0.1:${port}/ws?${new URLSearchParams(query)}`);
   const received: any[] = [];
+  const closed = new Promise<void>((resolve) => socket.once("close", () => resolve()));
   const send = (message: object) => socket.send(JSON.stringify(message));
+  const of = (type: string) => received.filter((frame) => frame.type === type);
+  /** One round trip: each side has read every frame the other sent before it. */
+  const settle = () => {
+    const pong = new Promise<void>((resolve) => socket.once("pong", () => resolve()));
+    if (socket.readyState === WebSocket.OPEN) socket.ping();
+    return Promise.race([closed, pong]);
+  };
+  const tell = (message: object) => (send(message), settle());
   socket.on("message", (raw) => {
     const request = JSON.parse(raw.toString());
     received.push(request);
     const reply = answer?.(request);
     if (reply) send({ type: request.type, requestId: request.requestId, ...reply });
   });
-  await new Promise((resolve, reject) => socket.once("open", resolve).once("error", reject));
-  return { received, send, terminate: () => socket.terminate() };
+  await new Promise((resolve, reject) => socket.once("open", resolve).on("error", reject));
+  return {
+    socket,
+    received,
+    closed,
+    send,
+    settle,
+    /** The frames of one type received so far. */
+    of,
+    /** The id of the nth request for a tool, once it has arrived. */
+    async id(tool = "run_script", nth = 0): Promise<string> {
+      await until(() => of(tool).length > nth);
+      return of(tool)[nth].requestId;
+    },
+    reply: (requestId: string, body: object, type = "run_script") =>
+      tell({ type, requestId, ...body }),
+    progress: (jobId: string, progress: object) =>
+      tell({ type: "relay-progress", jobId, progress }),
+    /** What the panel says on connecting: the jobs its run still has. */
+    hello: (...running: unknown[]) => tell({ type: "relay-hello", running }),
+    terminate: () => socket.terminate(),
+  };
 }
 
 /** A real leader on a free port, and plugins to connect to it. Stop it when done. */
@@ -146,7 +175,8 @@ export async function startRelay(options?: ConstructorParameters<typeof Leader>[
   const { port } = leader.address()!;
   const bridge = leader.getBridge();
   const plugins: FakePlugin[] = [];
-  const connected = () => bridge.listConnectedFiles().length;
+  const connections = (bridge as any).connections as Map<string, { ws: WebSocket }>;
+  const served = () => [...connections.values()].map(({ ws }) => ws);
   return {
     leader,
     bridge,
@@ -164,15 +194,22 @@ export async function startRelay(options?: ConstructorParameters<typeof Leader>[
       return { status: response.status, body: await response.json() };
     },
     async plugin(...args: ConnectArgs) {
-      const before = connected();
+      const before = served();
       const plugin = await connectPlugin(port, ...args);
       plugins.push(plugin);
+      await plugin.settle();
+      /** The relay's end of the socket; none when it was turned away. */
+      const ws = served().find((socket) => !before.includes(socket));
       return {
         ...plugin,
+        ws: ws as any,
         /** Disconnect, and wait until the relay has seen it. */
         async close() {
+          const seen = new Promise<unknown>((resolve) =>
+            ws ? ws.once("close", resolve) : resolve(0)
+          );
           plugin.terminate();
-          await until(() => connected() <= before);
+          await seen;
         },
       };
     },
