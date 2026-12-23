@@ -94,7 +94,7 @@ export const BLANK_FILE_KEY =
 
 /**
  * The session keys the plugin generates when Figma hides the real file key
- * (`generateFallbackFileKey` in `plugin/src/main/code.ts`): `unsaved-`, the time in base 36
+ * (`PanelState` in `plugin/src/ui/panel-state.ts`): `unsaved-`, the time in base 36
  * (8 characters today, 9 from about 2059), `-`, and up to 8 random base-36 characters. Only
  * this shape is a session key; a file merely named "unsaved-draft" is a name.
  */

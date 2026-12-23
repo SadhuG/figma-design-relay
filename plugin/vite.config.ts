@@ -25,11 +25,7 @@ export default defineConfig({
     target: "es2015",
     cssCodeSplit: false,
     outDir: "../../dist",
-    rollupOptions: {
-      output: {
-        inlineDynamicImports: true,
-      },
-    },
+    rollupOptions: { output: { inlineDynamicImports: true } },
     emptyOutDir: true,
   },
 });

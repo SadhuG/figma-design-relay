@@ -4,7 +4,6 @@
 
 @font-face {
   font-family: "Zen Kaku Gothic New";
-  font-style: normal;
   font-weight: 400;
   font-display: block;
   src: url("../../node_modules/@fontsource/zen-kaku-gothic-new/files/zen-kaku-gothic-new-latin-400-normal.woff2")
@@ -13,7 +12,6 @@
 
 @font-face {
   font-family: "Zen Kaku Gothic New";
-  font-style: normal;
   font-weight: 500;
   font-display: block;
   src: url("../../node_modules/@fontsource/zen-kaku-gothic-new/files/zen-kaku-gothic-new-latin-500-normal.woff2")
@@ -22,7 +20,6 @@
 
 @font-face {
   font-family: "M PLUS 1 Code";
-  font-style: normal;
   font-weight: 400;
   font-display: block;
   src: url("../../node_modules/@fontsource/m-plus-1-code/files/m-plus-1-code-latin-400-normal.woff2")
@@ -31,7 +28,6 @@
 
 @font-face {
   font-family: "M PLUS 1 Code";
-  font-style: normal;
   font-weight: 500;
   font-display: block;
   src: url("../../node_modules/@fontsource/m-plus-1-code/files/m-plus-1-code-latin-500-normal.woff2")

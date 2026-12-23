@@ -40,7 +40,7 @@ const rectangle = {
 describe("serializeNode", () => {
   test("a plain rectangle gains no new keys", async () => {
     const out = await serializeNode(rectangle);
-    expect(Object.keys(out).sort()).toEqual(["bounds", "id", "name", "styles", "type"]);
+    expect(Object.keys(out).sort()).toEqual(["id", "name", "styles", "type"]);
   });
 
   test("an instance carries its main component", async () => {
@@ -58,46 +58,40 @@ describe("serializeNode", () => {
     });
   });
 
-  test("a bound fill resolves to its token name", async () => {
-    const out = await serializeNode({
+  // Library tokens and styles live on Figma's servers: when that fetch fails, or finds nothing,
+  // the node still serializes with the bare id rather than the whole document call failing.
+  test("bound variables and styles resolve to names, or keep the bare id", async () => {
+    const alias = (id: string) => ({ type: "VARIABLE_ALIAS", id: `VariableID:${id}` });
+    const { design } = await serializeNode({
       ...rectangle,
-      boundVariables: { fills: [{ type: "VARIABLE_ALIAS", id: "VariableID:1:2" }] },
-    } as unknown as SceneNode);
-    expect(out.design?.boundVariables?.[0]).toMatchObject({
-      property: "fills[0]",
-      variableName: "color/brand/primary",
-      collectionName: "Brand",
-    });
-  });
-
-  test("a named text style resolves to its style name", async () => {
-    const out = await serializeNode({
-      ...rectangle,
+      boundVariables: {
+        cornerRadius: alias("1:2"),
+        fills: [alias("9:9"), "not an alias"],
+        opacity: alias("8:8"),
+        name: null,
+      },
       fillStyleId: "S:abc",
+      strokeStyleId: "S:offline",
+      effectStyleId: Symbol("figma.mixed"),
+      gridStyleId: "S:gone",
+      textStyleId: "",
     } as unknown as SceneNode);
-    expect(out.design?.styles?.fill).toEqual({ id: "S:abc", name: "Body/Regular" });
-  });
-
-  // Library tokens, styles and components live on Figma's servers. When that
-  // fetch fails the node still serializes — with the bare id — rather than the
-  // whole document call failing.
-  test("a variable lookup that throws degrades to the bare id", async () => {
-    const out = await serializeNode({
-      ...rectangle,
-      boundVariables: { fills: [{ type: "VARIABLE_ALIAS", id: "VariableID:9:9" }] },
-    } as unknown as SceneNode);
-    expect(out.design?.boundVariables?.[0]).toEqual({
-      property: "fills[0]",
-      variableId: "VariableID:9:9",
+    expect(design?.boundVariables).toEqual([
+      {
+        property: "cornerRadius",
+        variableId: "VariableID:1:2",
+        variableName: "color/brand/primary",
+        collectionName: "Brand",
+      },
+      { property: "fills[0]", variableId: "VariableID:9:9" },
+      { property: "opacity", variableId: "VariableID:8:8" },
+    ]);
+    expect(design?.styles).toEqual({
+      fill: { id: "S:abc", name: "Body/Regular" },
+      stroke: { id: "S:offline" },
+      effect: "mixed",
+      grid: { id: "S:gone" },
     });
-  });
-
-  test("a style lookup that throws degrades to the bare id", async () => {
-    const out = await serializeNode({
-      ...rectangle,
-      fillStyleId: "S:offline",
-    } as unknown as SceneNode);
-    expect(out.design?.styles?.fill).toEqual({ id: "S:offline" });
   });
 
   test("a main component lookup that throws leaves the instance without identity", async () => {

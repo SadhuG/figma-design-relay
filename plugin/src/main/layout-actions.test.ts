@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { executeLayoutAction } from "./layout-actions";
+import { layoutActions } from "./layout-actions";
 
 type Fake = Record<string, any>;
 
@@ -8,390 +8,216 @@ const frame = (id: string, overrides: Fake = {}): Fake => ({
   name: id,
   type: "FRAME",
   layoutMode: "NONE",
-  children: [] as Fake[],
+  children: [],
   ...overrides,
 });
 
-/** A free-positioned child appended to `parent`. */
-const child = (
-  parent: Fake,
-  id: string,
-  x: number,
-  y: number,
-  w: number,
-  h: number,
-  extra = {}
-) => {
-  const node: Fake = {
-    id,
-    name: id,
-    type: "RECTANGLE",
-    x,
-    y,
-    width: w,
-    height: h,
-    rotation: 0,
-    parent,
-    removed: false,
-    writes: 0,
-    remove() {
-      node.removed = true;
-      parent.children = parent.children.filter((c: Fake) => c !== node);
-    },
-    ...extra,
+/** A child of `parent` at [x, y, width, height]. */
+const child = (parent: Fake, id: string, [x, y, width, height]: number[], extra: Fake = {}) => {
+  const node: Fake = { id, name: id, type: "RECTANGLE", x, y, width, height, rotation: 0, parent };
+  node.removed = false;
+  node.remove = () => {
+    node.removed = true;
+    node.parent.children = node.parent.children.filter((c: Fake) => c !== node);
   };
-  parent.children.push(node);
+  parent.children.push(Object.assign(node, extra));
   return node;
 };
+const TILE = [0, 0, 10, 10];
 
-const apiFor = (...nodes: Fake[]) => {
-  const byId = new Map(nodes.map((n) => [n.id, n]));
-  return {
-    async getSceneNodeById(id: string) {
-      const node = byId.get(id);
-      if (!node) throw new Error(`Node not found: ${id}`);
-      return node as unknown as SceneNode;
-    },
-  };
-};
-
-const xs = (...nodes: Fake[]) => nodes.map((n) => n.x);
+type Action = keyof typeof layoutActions;
+/** Runs an action on the first `count` nodes (all by default); every node can be looked up. */
+const run = (type: Action, nodes: Fake[], params: Fake = {}, count = nodes.length) =>
+  layoutActions[type]({
+    type,
+    ids: nodes.slice(0, count).map((node) => node.id),
+    params,
+    find: async (id) =>
+      (nodes.find((node) => node.id === id && node.type !== "GONE") as never) ??
+      Promise.reject(new Error(`Node not found: ${id}`)),
+  }) as Promise<Fake>;
+const at = (...nodes: Fake[]) => nodes.map(({ x, y }) => [x, y]);
 
 describe("distribute", () => {
-  test("keeps the ends exactly and spaces the middle with equal gaps", async () => {
+  test("keeps the ends and gives the middle equal gaps, in any order", async () => {
     const p = frame("p");
-    const a = child(p, "a", 0, 0, 10, 10);
-    const b = child(p, "b", 20, 0, 20, 10);
-    const c = child(p, "c", 100, 0, 30, 10);
-    const result = await executeLayoutAction(
-      "distribute_horizontally",
-      ["c", "a", "b"],
-      {},
-      apiFor(a, b, c)
-    );
-    expect(xs(a, b, c)).toEqual([0, 45, 100]);
-    expect(result).toEqual({
+    const a = child(p, "a", [0, 0, 10, 10]);
+    const b = child(p, "b", [20, 0, 20, 10]);
+    const c = child(p, "c", [100, 0, 30, 10]);
+    expect(await run("distribute_horizontally", [c, a, b])).toEqual({
       axis: "horizontal",
       gap: 35,
       movedCount: 1,
       results: [{ nodeId: "b", x: 45 }],
     });
+    expect(at(a, b, c)).toEqual([
+      [0, 0],
+      [45, 0],
+      [100, 0],
+    ]);
   });
 
-  test("works vertically, with fractional ends and zero sizes", async () => {
+  test("works vertically with fractions, and overlapping nodes get an equal negative gap", async () => {
     const p = frame("p");
-    const a = child(p, "a", 0, 0.25, 10, 0);
-    const b = child(p, "b", 0, 3, 10, 0);
-    const c = child(p, "c", 0, 10.75, 10, 0);
-    await executeLayoutAction("distribute_vertically", ["a", "b", "c"], {}, apiFor(a, b, c));
-    expect([a.y, b.y, c.y]).toEqual([0.25, 5.5, 10.75]);
+    const thin = [0.25, 3, 10.75].map((y, i) => child(p, `t${i}`, [0, y, 10, 0]));
+    expect(await run("distribute_vertically", thin)).toMatchObject({ axis: "vertical", gap: 5.25 });
+    expect(thin.map((node) => node.y)).toEqual([0.25, 5.5, 10.75]);
+    const wide = [0, 10, 40].map((x, i) => child(p, `w${i}`, [x, 0, 50, 10]));
+    expect((await run("distribute_horizontally", wide)).gap).toBe(-30);
+    expect(wide.map((node) => node.x)).toEqual([0, 20, 40]);
   });
 
-  test("an overlapping set gets an equal negative gap", async () => {
+  test("refuses anything but three free, unrotated siblings, before moving one", async () => {
     const p = frame("p");
-    const a = child(p, "a", 0, 0, 50, 10);
-    const b = child(p, "b", 10, 0, 50, 10);
-    const c = child(p, "c", 40, 0, 50, 10);
-    const result = await executeLayoutAction(
-      "distribute_horizontally",
-      ["a", "b", "c"],
-      {},
-      apiFor(a, b, c)
-    );
-    expect(result.gap).toBe(-30);
-    expect(xs(a, b, c)).toEqual([0, 20, 40]);
-  });
-
-  test("refuses fewer than three, repeats, mixed parents, rotation and auto-layout", async () => {
-    const p = frame("p");
-    const q = frame("q");
-    const a = child(p, "a", 0, 0, 10, 10);
-    const b = child(p, "b", 20, 0, 10, 10);
-    const c = child(q, "c", 40, 0, 10, 10);
-    const d = child(p, "d", 60, 0, 10, 10, { rotation: 15 });
-    const api = apiFor(a, b, c, d);
-    const run = (ids: string[]) => executeLayoutAction("distribute_horizontally", ids, {}, api);
-    await expect(run(["a", "b"])).rejects.toThrow(/3/);
-    await expect(run(["a", "b", "a"])).rejects.toThrow(/twice/);
-    await expect(run(["a", "b", "c"])).rejects.toThrow(/parent/);
-    await expect(run(["a", "b", "d"])).rejects.toThrow(/rotated/);
+    const [a, b, c] = ["a", "b", "c"].map((id) => child(p, id, TILE));
     const auto = frame("auto", { layoutMode: "HORIZONTAL" });
-    const e = child(auto, "e", 0, 0, 1, 1);
-    const f = child(auto, "f", 2, 0, 1, 1);
-    const g = child(auto, "g", 4, 0, 1, 1);
-    await expect(
-      executeLayoutAction("distribute_horizontally", ["e", "f", "g"], {}, apiFor(e, f, g))
-    ).rejects.toThrow(/auto-layout/);
-    expect(xs(a, b, c, d)).toEqual([0, 20, 40, 60]);
-  });
-
-  test("a missing node fails before anything moves", async () => {
-    const p = frame("p");
-    const a = child(p, "a", 0, 0, 10, 10);
-    const b = child(p, "b", 20, 0, 10, 10);
-    await expect(
-      executeLayoutAction("distribute_horizontally", ["a", "b", "zz"], {}, apiFor(a, b))
-    ).rejects.toThrow(/zz/);
-    expect(xs(a, b)).toEqual([0, 20]);
+    const inFlow = ["e", "f", "g"].map((id) => child(auto, id, TILE));
+    const refused: Array<[Fake[], RegExp]> = [
+      [[a, b], /at least 3/],
+      [[a, b, a], /lists a twice/],
+      [[a, b, child(frame("q"), "o", TILE)], /o has a different parent from a/],
+      [[a, b, child(p, "r", TILE, { rotation: 15 })], /r is rotated/],
+      [[a, b, { ...c, type: "GONE" }], /not found: c/],
+      [[a, b, { id: "page", parent: p }], /page cannot be positioned/],
+      [inFlow, /e sits in an auto-layout frame/],
+    ];
+    for (const [nodes, message] of refused) {
+      await expect(run("distribute_horizontally", nodes)).rejects.toThrow(message);
+    }
+    expect(at(a, b)).toEqual(at(c, c));
   });
 });
 
-describe("align_to_grid", () => {
-  test("snaps local x and y to the nearest multiple", async () => {
-    const p = frame("p");
-    const a = child(p, "a", -14, 16, 1, 1);
-    const result = await executeLayoutAction("align_to_grid", ["a"], { gridSize: 10 }, apiFor(a));
-    expect([a.x, a.y]).toEqual([-10, 20]);
-    expect(result).toEqual({
-      gridSize: 10,
-      updatedCount: 1,
-      results: [{ nodeId: "a", x: -10, y: 20 }],
-    });
+test("align_to_grid snaps free nodes, absolute ones in auto-layout included", async () => {
+  const a = child(frame("p"), "a", [-14, 16, 1, 1]);
+  const auto = frame("auto", { layoutMode: "VERTICAL" });
+  const pinned = child(auto, "b", [-3, 3, 1, 1], { layoutPositioning: "ABSOLUTE" });
+  expect(await run("align_to_grid", [a, pinned], { gridSize: 10 })).toEqual({
+    gridSize: 10,
+    updatedCount: 2,
+    results: [
+      { nodeId: "a", x: -10, y: 20 },
+      { nodeId: "b", x: 0, y: 0 },
+    ],
   });
-
-  test("refuses a non-positive grid and a node its parent positions", async () => {
-    const p = frame("p");
-    const a = child(p, "a", 3, 3, 1, 1);
-    await expect(
-      executeLayoutAction("align_to_grid", ["a"], { gridSize: 0 }, apiFor(a))
-    ).rejects.toThrow(/gridSize/);
-    const auto = frame("auto", { layoutMode: "VERTICAL" });
-    const b = child(auto, "b", 3, 3, 1, 1);
-    await expect(
-      executeLayoutAction("align_to_grid", ["a", "b"], { gridSize: 10 }, apiFor(a, b))
-    ).rejects.toThrow(/auto-layout/);
-    expect([a.x, a.y]).toEqual([3, 3]);
-  });
-
-  test("an absolutely positioned child of an auto-layout frame can be snapped", async () => {
-    const auto = frame("auto", { layoutMode: "VERTICAL" });
-    const b = child(auto, "b", 3, 3, 1, 1, { layoutPositioning: "ABSOLUTE" });
-    await executeLayoutAction("align_to_grid", ["b"], { gridSize: 4 }, apiFor(b));
-    expect([b.x, b.y]).toEqual([4, 4]);
-  });
+  await expect(run("align_to_grid", [a], { gridSize: 0 })).rejects.toThrow(/positive gridSize/);
+  await expect(run("align_to_grid", [], { gridSize: 4 })).rejects.toThrow(/at least one node/);
+  const inFlow = child(auto, "c", TILE);
+  await expect(run("align_to_grid", [a, inFlow], { gridSize: 7 })).rejects.toThrow(/auto-layout/);
+  expect(at(a)).toEqual([[-10, 20]]);
 });
 
-describe("place_below and place_right_of", () => {
-  const setup = () => {
-    const p = frame("p");
-    const ref = child(p, "ref", 10, 20, 100, 40);
-    const target = child(p, "t", 0, 0, 20, 10);
-    return { p, ref, target, api: apiFor(ref, target) };
-  };
-
-  test("place_below with a gap and centre alignment", async () => {
-    const { target, api } = setup();
-    const result = await executeLayoutAction(
-      "place_below",
-      ["t"],
-      { relativeToId: "ref", gap: 5, align: "center" },
-      api
-    );
-    expect([target.x, target.y]).toEqual([50, 65]);
-    expect(result).toEqual({ nodeId: "t", nodeName: "t", x: 50, y: 65 });
+test("place_below and place_right_of set a node beside a sibling", async () => {
+  const p = frame("p");
+  const target = child(p, "t", [0, 0, 20, 10]);
+  const nodes = [target, child(p, "ref", [10, 20, 100, 40])];
+  const centred = { relativeToId: "ref", gap: 5, align: "center" };
+  expect(await run("place_below", nodes, centred, 1)).toEqual({
+    nodeId: "t",
+    nodeName: "t",
+    x: 50,
+    y: 65,
   });
-
-  test("place_right_of with a gap and centre alignment", async () => {
-    const { target, api } = setup();
-    await executeLayoutAction(
-      "place_right_of",
-      ["t"],
-      { relativeToId: "ref", gap: 5, align: "center" },
-      api
-    );
-    expect([target.x, target.y]).toEqual([115, 35]);
-  });
-
-  test("defaults to no gap and start alignment", async () => {
-    const { target, api } = setup();
-    await executeLayoutAction("place_below", ["t"], { relativeToId: "ref" }, api);
-    expect([target.x, target.y]).toEqual([10, 60]);
-  });
-
-  test("refuses itself, another parent and a rotated reference", async () => {
-    const { p, target, api } = setup();
-    await expect(
-      executeLayoutAction("place_below", ["t"], { relativeToId: "t" }, api)
-    ).rejects.toThrow(/itself/);
-    const other = child(frame("q"), "o", 0, 0, 5, 5);
-    await expect(
-      executeLayoutAction("place_below", ["t"], { relativeToId: "o" }, apiFor(target, other))
-    ).rejects.toThrow(/parent/);
-    const turned = child(p, "r2", 0, 0, 5, 5, { rotation: 90 });
-    await expect(
-      executeLayoutAction("place_right_of", ["t"], { relativeToId: "r2" }, apiFor(target, turned))
-    ).rejects.toThrow(/rotated/);
-    expect([target.x, target.y]).toEqual([0, 0]);
-  });
+  await run("place_right_of", nodes, centred, 1);
+  expect(at(target)).toEqual([[115, 35]]);
+  await run("place_below", nodes, { relativeToId: "ref" }, 1);
+  expect(at(target)).toEqual([[10, 60]]);
+  const refused: Array<[Fake, RegExp]> = [
+    [{}, /needs relativeToId/],
+    [{ relativeToId: "t" }, /relative to itself/],
+    [{ relativeToId: "ref", gap: -1 }, /gap of 0 or more/],
+    [{ relativeToId: "o" }, /different parent/],
+    [{ relativeToId: "r" }, /rotated/],
+  ];
+  nodes.push(child(frame("q"), "o", TILE), child(p, "r", TILE, { rotation: 90 }));
+  for (const [params, message] of refused) {
+    await expect(run("place_below", nodes, params, 1)).rejects.toThrow(message);
+  }
+  await expect(run("place_below", nodes, centred, 0)).rejects.toThrow(/id of the node to move/);
+  expect(at(target)).toEqual([[10, 60]]);
 });
 
-describe("fit_to_content", () => {
-  const section = (id = "s") => {
-    const node: Fake = {
-      id,
-      name: id,
-      type: "SECTION",
-      x: 100,
-      y: 200,
-      width: 500,
-      height: 500,
-      children: [] as Fake[],
-      resizeWithoutConstraints(w: number, h: number) {
-        node.width = w;
-        node.height = h;
-      },
-    };
-    return node;
-  };
-
-  test("shifts children to the padding and wraps them, keeping the section's origin", async () => {
-    const s = section();
-    const a = child(s, "a", -10, 5, 20, 10);
-    const b = child(s, "b", 30, 25, 10, 5);
-    const result = await executeLayoutAction("fit_to_content", ["s"], { padding: 5 }, apiFor(s));
-    expect([s.x, s.y, s.width, s.height]).toEqual([100, 200, 60, 35]);
-    expect([a.x, a.y, b.x, b.y]).toEqual([5, 5, 45, 25]);
-    expect(result).toEqual({
-      nodeId: "s",
-      nodeName: "s",
-      x: 100,
-      y: 200,
-      width: 60,
-      height: 35,
-      childCount: 2,
-    });
+test("fit_to_content wraps a section around its children, keeping its origin", async () => {
+  const section = frame("s", { type: "SECTION", x: 100, y: 200, width: 500, height: 500 });
+  section.resizeWithoutConstraints = (width: number, height: number) =>
+    Object.assign(section, { width, height });
+  // Empty, it shrinks to twice the padding, never below 0.01.
+  expect(await run("fit_to_content", [section])).toMatchObject({ width: 0.01, height: 0.01 });
+  expect(await run("fit_to_content", [section], { padding: 8 })).toMatchObject({ width: 16 });
+  const a = child(section, "a", [-10, 5, 20, 10]);
+  const b = child(section, "b", [30, 25, 10, 5]);
+  expect(await run("fit_to_content", [section], { padding: 5 })).toEqual({
+    nodeId: "s",
+    nodeName: "s",
+    x: 100,
+    y: 200,
+    width: 60,
+    height: 35,
+    childCount: 2,
   });
-
-  test("an empty section shrinks to twice the padding, never below 0.01", async () => {
-    const s = section();
-    await executeLayoutAction("fit_to_content", ["s"], {}, apiFor(s));
-    expect([s.width, s.height]).toEqual([0.01, 0.01]);
-    await executeLayoutAction("fit_to_content", ["s"], { padding: 8 }, apiFor(s));
-    expect([s.width, s.height]).toEqual([16, 16]);
-  });
-
-  test("refuses a non-section and a rotated child without changing anything", async () => {
-    const p = frame("p");
-    await expect(executeLayoutAction("fit_to_content", ["p"], {}, apiFor(p))).rejects.toThrow(
-      /SECTION/
-    );
-    const s = section();
-    const a = child(s, "a", -10, 5, 20, 10, { rotation: 30 });
-    await expect(executeLayoutAction("fit_to_content", ["s"], {}, apiFor(s))).rejects.toThrow(
-      /rotated/
-    );
-    expect([a.x, s.width]).toEqual([-10, 500]);
-  });
-
-  test("refuses negative padding", async () => {
-    const s = section();
-    await expect(
-      executeLayoutAction("fit_to_content", ["s"], { padding: -1 }, apiFor(s))
-    ).rejects.toThrow(/padding/);
-  });
+  expect(at(a, b)).toEqual([
+    [5, 5],
+    [45, 25],
+  ]);
+  await expect(run("fit_to_content", [frame("p")])).rejects.toThrow(/only supports SECTION/);
+  await expect(run("fit_to_content", [])).rejects.toThrow(/needs a section id/);
+  await expect(run("fit_to_content", [section], { padding: -1 })).rejects.toThrow(/padding/);
+  a.rotation = 30;
+  await expect(run("fit_to_content", [section], { padding: 9 })).rejects.toThrow(/rotated/);
+  expect([a.x, section.width]).toEqual([5, 60]);
 });
 
 describe("duplicate_with_offset", () => {
-  const clonable = (parent: Fake, id: string, x: number, y: number, fail = false) => {
-    const node = child(parent, id, x, y, 10, 10);
-    let n = 0;
-    node.clone = () => {
-      if (fail) throw new Error(`cannot clone ${id}`);
-      n += 1;
-      return child(parent, `${id}-copy${n}`, node.x, node.y, 10, 10);
-    };
+  const BY_ONE = { offsetX: 1, offsetY: 1 };
+  /** A clonable child; its clones land in `where`, as Figma puts one from another page elsewhere. */
+  const clonable = (parent: Fake, id: string, where = parent): Fake => {
+    const node = child(parent, id, TILE);
+    node.clone = () => child(where, `${id}-copy`, [node.x, node.y, 10, 10]);
     return node;
   };
 
-  // Seen live: Figma parents the clone of a node on another page under the
-  // current page, so the copy must be moved back beside its original.
-  test("a clone Figma puts on the current page goes back beside its original", async () => {
-    const current = frame("current");
-    const p = frame("p");
+  test("puts each copy beside its original, moved, and removes them all if one fails", async () => {
+    const [p, q, current] = [frame("p"), frame("q"), frame("current")];
     p.insertChild = (index: number, node: Fake) => {
-      node.parent.children = node.parent.children.filter((c: Fake) => c !== node);
+      current.children = [];
       p.children.splice(index, 0, node);
       node.parent = p;
     };
-    const a = child(p, "a", 0, 0, 10, 10);
-    child(p, "z", 50, 0, 10, 10);
-    a.clone = () => child(current, "a-copy", 0, 0, 10, 10);
-    const result = await executeLayoutAction(
-      "duplicate_with_offset",
-      ["a"],
-      { offsetX: 5, offsetY: 5 },
-      apiFor(a)
-    );
-    expect(result.duplicates).toEqual([
-      { sourceNodeId: "a", nodeId: "a-copy", nodeName: "a-copy", parentId: "p", x: 5, y: 5 },
-    ]);
+    const a = clonable(p, "a", current);
+    child(p, "z", TILE);
+    const b = clonable(q, "b");
+    expect(await run("duplicate_with_offset", [a, b], { offsetX: 5, offsetY: -3 })).toEqual({
+      duplicatedCount: 2,
+      duplicates: [
+        { sourceNodeId: "a", nodeId: "a-copy", nodeName: "a-copy", parentId: "p", x: 5, y: -3 },
+        { sourceNodeId: "b", nodeId: "b-copy", nodeName: "b-copy", parentId: "q", x: 5, y: -3 },
+      ],
+    });
     expect(p.children.map((c: Fake) => c.id)).toEqual(["a", "a-copy", "z"]);
+    expect(current.children).toEqual([]);
+    b.clone = () => {
+      throw new Error("cannot clone b");
+    };
+    await expect(run("duplicate_with_offset", [a, b], BY_ONE)).rejects.toThrow(/cannot clone b/);
+    expect(p.children).toHaveLength(3);
     expect(current.children).toEqual([]);
   });
 
-  test("offsets each clone within its own parent and maps sources to copies", async () => {
+  test("refuses what Figma cannot copy, before cloning anything", async () => {
     const p = frame("p");
-    const q = frame("q");
-    const a = clonable(p, "a", 0, 0);
-    const b = clonable(q, "b", 10, 10);
-    const result = await executeLayoutAction(
-      "duplicate_with_offset",
-      ["a", "b"],
-      { offsetX: 5, offsetY: -3 },
-      apiFor(a, b)
-    );
-    expect(result).toEqual({
-      duplicatedCount: 2,
-      duplicates: [
-        { sourceNodeId: "a", nodeId: "a-copy1", nodeName: "a-copy1", parentId: "p", x: 5, y: -3 },
-        { sourceNodeId: "b", nodeId: "b-copy1", nodeName: "b-copy1", parentId: "q", x: 15, y: 7 },
-      ],
-    });
-    expect([a.x, a.y, b.x, b.y]).toEqual([0, 0, 10, 10]);
-  });
-
-  test("a later failure removes every clone already made", async () => {
-    const p = frame("p");
-    const a = clonable(p, "a", 0, 0);
-    const b = clonable(p, "b", 10, 10, true);
-    await expect(
-      executeLayoutAction(
-        "duplicate_with_offset",
-        ["a", "b"],
-        { offsetX: 1, offsetY: 1 },
-        apiFor(a, b)
-      )
-    ).rejects.toThrow(/cannot clone b/);
-    expect(p.children.map((c: Fake) => c.id)).toEqual(["a", "b"]);
-  });
-
-  test("refuses a repeated id and a node that cannot be cloned before cloning anything", async () => {
-    const p = frame("p");
-    const a = clonable(p, "a", 0, 0);
-    const plain = child(p, "plain", 0, 0, 1, 1);
-    const api = apiFor(a, plain);
-    const run = (ids: string[]) =>
-      executeLayoutAction("duplicate_with_offset", ids, { offsetX: 1, offsetY: 1 }, api);
-    await expect(run(["a", "a"])).rejects.toThrow(/twice/);
-    await expect(run(["a", "plain"])).rejects.toThrow(/duplicat/);
-    expect(p.children.map((c: Fake) => c.id)).toEqual(["a", "plain"]);
-  });
-
-  test("refuses a layer inside an instance, nested or direct, before cloning anything", async () => {
-    const instance = frame("inst");
-    instance.type = "INSTANCE";
-    const inner = child(instance, "inner", 0, 0, 20, 20);
-    inner.children = [];
-    const p = frame("p");
-    const a = clonable(p, "a", 0, 0);
-    const direct = clonable(instance, "direct", 0, 0);
-    const nested = clonable(inner, "nested", 0, 0);
-    const api = apiFor(a, direct, nested);
-    for (const id of ["direct", "nested"]) {
-      await expect(
-        executeLayoutAction("duplicate_with_offset", ["a", id], { offsetX: 1, offsetY: 1 }, api)
-      ).rejects.toThrow(/inside the instance inst/);
+    const a = clonable(p, "a");
+    const instance = frame("inst", { type: "INSTANCE" });
+    const inner = child(instance, "inner", TILE, { children: [] });
+    const refused: Array<[Fake, RegExp]> = [
+      [a, /twice/],
+      [child(p, "plain", TILE), /plain \(RECTANGLE\) does not support duplication/],
+      [clonable(instance, "direct"), /inside the instance inst/],
+      [clonable(inner, "nested"), /inside the instance inst/],
+    ];
+    for (const [node, message] of refused) {
+      await expect(run("duplicate_with_offset", [a, node], BY_ONE)).rejects.toThrow(message);
     }
-    expect(p.children.map((c: Fake) => c.id)).toEqual(["a"]);
+    await expect(run("duplicate_with_offset", [a], { offsetX: 1 })).rejects.toThrow(/offsetY/);
+    expect(p.children.map((c: Fake) => c.id)).toEqual(["a", "plain"]);
   });
 });

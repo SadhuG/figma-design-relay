@@ -1,119 +1,66 @@
 import { expect, test } from "bun:test";
-import {
-  buildImportReport,
-  countLayers,
-  htmlLayerDepth,
-  skippedList,
-  takeRelayFields,
-} from "./html-import";
+import { buildImportReport, countLayers, takeRelayFields } from "./html-import";
 
-test("takeRelayFields takes the relay's keys off the root and keeps the rest", () => {
-  const root: Record<string, unknown> = {
+test("takeRelayFields takes the relay's keys off the root, keeping only valid values", () => {
+  const root = {
     type: "FRAME",
     name: "body",
-    relayImages: { i0: "AQ==" },
+    relayImages: { i0: "AQ==", i1: 5 },
     relaySerializer: 1,
-    relaySkipped: { gradient: 2 },
+    relaySkipped: { gradient: 2, transform: "many", half: 1.5, less: -1, none: 0, inf: Infinity },
   };
   expect(takeRelayFields(root)).toEqual({
-    relayImages: { i0: "AQ==" },
-    relaySerializer: 1,
-    relaySkipped: { gradient: 2 },
+    images: { i0: "AQ==" },
+    skipped: new Map([["gradient", 2]]),
   });
-  expect(root).toEqual({ type: "FRAME", name: "body" });
+  expect(root as object).toEqual({ type: "FRAME", name: "body" });
+  expect(takeRelayFields({ relayImages: ["x"] })).toEqual({ images: {}, skipped: new Map() });
 });
 
-test("takeRelayFields ignores malformed values", () => {
-  const root: Record<string, unknown> = {
-    type: "FRAME",
-    relayImages: ["x"],
-    relaySerializer: "1",
-    relaySkipped: { gradient: "many", transform: 1 },
+test("a crafted relaySkipped is bounded in names and in their length", () => {
+  const many = Object.fromEntries(Array.from({ length: 100 }, (_, i) => [`feature-${i}`, 1]));
+  expect(takeRelayFields({ relaySkipped: many }).skipped.size).toBe(32);
+  const long = { ["x".repeat(500)]: 2, ["x".repeat(400)]: 3 };
+  expect([...takeRelayFields({ relaySkipped: long }).skipped]).toEqual([["x".repeat(64), 5]]);
+});
+
+test("countLayers counts every layer, and refuses a tree deeper than 500 without recursing", () => {
+  const nested = (depth: number) => {
+    let tree: object = { type: "FRAME" };
+    for (let i = 0; i < depth; i++) tree = { type: "FRAME", children: [tree, { type: "TEXT" }, 1] };
+    return tree;
   };
-  expect(takeRelayFields(root)).toEqual({ relaySkipped: { transform: 1 } });
-  expect(root).toEqual({ type: "FRAME" });
+  expect(countLayers({ type: "FRAME", children: "none" })).toBe(1);
+  expect(countLayers(nested(500))).toBe(1001);
+  expect(() => countLayers(nested(501))).toThrow("nested 501 levels deep");
+  expect(() => countLayers(nested(50_000))).toThrow("nested 50000 levels deep");
 });
 
-test("takeRelayFields bounds a crafted relaySkipped", () => {
-  const many: Record<string, unknown> = {};
-  for (let i = 0; i < 100; i++) many[`feature-${String(i).padStart(3, "0")}`] = 1;
-  const root: Record<string, unknown> = { type: "FRAME", relaySkipped: many };
-  expect(Object.keys(takeRelayFields(root).relaySkipped!)).toHaveLength(32);
-
-  const long = "x".repeat(500);
-  const odd: Record<string, unknown> = {
-    type: "FRAME",
-    relaySkipped: { [long]: 2, half: 1.5, negative: -1, infinite: Infinity, zero: 0, ok: 3 },
-  };
-  expect(takeRelayFields(odd).relaySkipped).toEqual({ ["x".repeat(64)]: 2, ok: 3 });
-});
-
-test("skippedList merges the serializer's counts with dropped images, biggest first", () => {
-  expect(skippedList({ transform: 2, gradient: 5, filter: 2 }, 3)).toEqual([
-    { feature: "gradient", count: 5 },
-    { feature: "image-not-loaded", count: 3 },
-    { feature: "filter", count: 2 },
-    { feature: "transform", count: 2 },
-  ]);
-});
-
-test("skippedList is empty when nothing was skipped", () => {
-  expect(skippedList(undefined, 0)).toEqual([]);
-  expect(skippedList({}, undefined)).toEqual([]);
-});
-
-test("htmlLayerDepth counts levels without recursing", () => {
-  let deep: Record<string, unknown> = { type: "FRAME" };
-  for (let i = 0; i < 5000; i++) deep = { type: "FRAME", children: [deep] };
-  expect(htmlLayerDepth({ type: "FRAME" })).toBe(0);
-  expect(htmlLayerDepth(deep)).toBe(5000);
-  expect(htmlLayerDepth({ children: [{ children: [{}] }, {}] })).toBe(2);
-});
-
-test("countLayers counts every layer without recursing", () => {
-  let deep: Record<string, unknown> = { type: "FRAME" };
-  for (let i = 0; i < 5000; i++) deep = { type: "FRAME", children: [deep, { type: "TEXT" }] };
-  expect(countLayers(deep)).toBe(10001);
-});
-
-test("buildImportReport merges the server's half with the plugin's, summing a feature once", () => {
-  const report = buildImportReport({ gradient: 5, "image-not-loaded": 1 }, 2, {
-    skipped: { "image-not-loaded": 3, filter: 1 },
-    notes: ["n1"],
+test("the report sums the serializer's, the server's and Figma's halves, biggest first", () => {
+  const css = new Map(Object.entries({ transform: 1, gradient: 5, "image-not-loaded": 1 }));
+  const server = {
+    skipped: { "image-not-loaded": 3, filter: 1, bad: "x" },
+    notes: ["n1", 1],
     note: "made elsewhere",
-  });
-  expect(report).toEqual({
+  };
+  expect(buildImportReport(css, server, 2)).toEqual({
     skipped: [
       { feature: "image-not-loaded", count: 6 },
       { feature: "gradient", count: 5 },
       { feature: "filter", count: 1 },
+      { feature: "transform", count: 1 },
     ],
     notes: ["n1"],
     note: "made elsewhere",
   });
+  expect(buildImportReport(new Map(), { skipped: "x", notes: [], note: 5 })).toEqual({});
 });
 
-test("buildImportReport adds Figma's first upload error to the server's notes, at most five", () => {
-  expect(
-    buildImportReport(undefined, 1, { notes: ["server note"] }, "Image type is unsupported").notes
-  ).toEqual(["server note", "Figma refused an image: Image type is unsupported"]);
-  const many = buildImportReport(
-    undefined,
-    1,
-    { notes: ["a", "b", "c", "d", "e", "f"] },
-    "Image type is unsupported"
-  );
-  expect(many.notes).toHaveLength(5);
-  // Figma's own reason is never the one cut.
-  expect(many.notes!.at(-1)).toBe("Figma refused an image: Image type is unsupported");
-  expect(buildImportReport(undefined, 1, undefined, "bad").notes).toEqual([
+test("Figma's reason for a refused image is never the note cut", () => {
+  const notes = ["a", "b", "c", "d", "e", "f"];
+  expect(buildImportReport(new Map(), { notes }, 1, "bad").notes).toEqual([
+    ...notes.slice(0, 4),
     "Figma refused an image: bad",
   ]);
-});
-
-test("buildImportReport adds nothing when nothing was skipped, and ignores a malformed report", () => {
-  expect(buildImportReport(undefined, 0, undefined)).toEqual({});
-  expect(buildImportReport({}, undefined, { skipped: "x", notes: [1, "ok"], note: 5 })).toEqual({
-    notes: ["ok"],
-  });
+  expect(buildImportReport(new Map(), { notes }).notes).toHaveLength(5);
 });

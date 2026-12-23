@@ -1,7 +1,7 @@
 import type { ConnectedFile } from "../types.js";
 import type { SkippedFile } from "./select-files.js";
 
-/** One hit as a single file's plugin returns it (`plugin/src/main/search.ts`, `SearchHit`). */
+/** One hit as a single file's plugin returns it (`searchDesignSystem` in `plugin/src/main/library.ts`). */
 export interface FileHit {
   id: string;
   name: string;

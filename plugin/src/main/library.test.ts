@@ -1,227 +1,216 @@
 import { describe, expect, test } from "bun:test";
 import {
+  classifyApiError,
+  describeApiError,
   getLibraries,
   importLibraryAsset,
-  findSearchableNodes,
+  rankResults,
   searchDesignSystem,
-  type SearchableNode,
   whoami,
-  type LibraryImporters,
-  type TeamLibraryLike,
 } from "./library";
 
-describe("whoami", () => {
-  test("returns the signed-in user's id, name and photo", async () => {
-    const result = await whoami(() => ({
-      id: "123",
-      name: "Ada",
-      photoUrl: "https://example.com/ada.png",
-      color: "#f00",
-      sessionId: 7,
-    }));
-    expect(result).toEqual({
-      user: { id: "123", name: "Ada", photoUrl: "https://example.com/ada.png" },
-    });
-  });
+const refuse = (message: string) => () => {
+  throw new Error(message);
+};
+const MISSING = 'in get_teamLibrary: "teamlibrary" permission not specified in manifest.json.';
 
-  test("returns an explicit no-user result rather than an empty object", async () => {
-    const result = await whoami(() => null);
-    expect(result.user).toBeNull();
-    expect(result.note).toContain("currentuser");
-  });
-
-  test("maps a permission refusal to the manifest fix", async () => {
-    const failing = whoami(() => {
-      throw new Error('"currentuser" permission is required to access figma.currentUser');
-    });
-    await expect(failing).rejects.toThrow(/manifest\.json/);
-  });
+test.each([
+  ["Missing permission: teamlibrary", "permission", /"teamlibrary".*manifest\.json/],
+  [MISSING, "permission", /add it to the "permissions" array/i],
+  ["Only available in Organization and Enterprise plans", "plan", /teamLibrary.*plan.*teamlibrary/],
+  ["This API is only available on paid plans", "plan", /account's plan/],
+  // Neither a word containing "plan" nor a sharing problem is a refusal the manifest or plan fixes.
+  ["No explanation available", null, /^No explanation available$/],
+  ["You do not have permission to access this library", null, /^You do not have permission to/],
+])("reads Figma's %p", (message, kind, described) => {
+  expect(classifyApiError(new Error(message))).toBe(kind as never);
+  expect(describeApiError(new Error(message), "teamLibrary")).toMatch(described);
 });
 
-const stubTeamLibrary =
-  (overrides: Partial<TeamLibraryLike> = {}): (() => TeamLibraryLike) =>
-  () => ({
-    getAvailableLibraryVariableCollectionsAsync: async () => [
-      { key: "c1", name: "Colors", libraryName: "Core" },
-      { key: "c2", name: "Spacing", libraryName: "Core" },
-      { key: "c3", name: "Brand", libraryName: "Marketing" },
-    ],
-    getVariablesInLibraryCollectionAsync: async (key) =>
-      key === "c1"
-        ? [
-            { key: "v1", name: "color/bg", resolvedType: "COLOR" },
-            { key: "v2", name: "color/fg", resolvedType: "COLOR" },
-          ]
-        : [],
-    ...overrides,
-  });
+test("an unrelated error keeps its own words", () => {
+  expect(describeApiError(new TypeError("nope"), "currentUser")).toBe("TypeError: nope");
+  expect(describeApiError("boom", "currentUser")).toBe("boom");
+});
+
+test("whoami returns id, name and photo, says when there is no user, and maps a refusal", async () => {
+  const user = { id: "123", name: "Ada", photoUrl: "https://example.com/ada.png" };
+  expect(await whoami(() => ({ ...user, color: "#f00", sessionId: 7 }))).toEqual({ user });
+  const nobody = await whoami(() => null);
+  expect(nobody).toMatchObject({ user: null, note: expect.stringContaining("currentuser") });
+  const refused = refuse('"currentuser" permission is required to access figma.currentUser');
+  await expect(whoami(refused)).rejects.toThrow(/manifest\.json/);
+});
+
+const teamLibrary = {
+  getAvailableLibraryVariableCollectionsAsync: async () => [
+    { key: "c1", name: "Colors", libraryName: "Core" },
+    { key: "c2", name: "Spacing", libraryName: "Core" },
+    { key: "c3", name: "Brand", libraryName: "Marketing" },
+  ],
+  getVariablesInLibraryCollectionAsync: async (key: string) => {
+    if (key !== "c1") throw new Error("Collection not found");
+    return [{ key: "v1", name: "color/bg", resolvedType: "COLOR", scopes: [] }];
+  },
+} as unknown as TeamLibraryAPI;
 
 describe("getLibraries", () => {
-  test("groups published variable collections by library, keeping each key", async () => {
-    const result = await getLibraries(stubTeamLibrary());
-    expect(result.libraries).toEqual([
-      {
-        name: "Core",
-        collections: [
-          { key: "c1", name: "Colors" },
-          { key: "c2", name: "Spacing" },
-        ],
-      },
-      { name: "Marketing", collections: [{ key: "c3", name: "Brand" }] },
-    ]);
-    expect(result.note).toContain("not a full component catalogue");
-  });
-
-  test("lists one collection's variables with their import keys when given a collection key", async () => {
-    const result = await getLibraries(stubTeamLibrary(), "c1");
-    expect(result.variables).toEqual([
-      { key: "v1", name: "color/bg", resolvedType: "COLOR" },
-      { key: "v2", name: "color/fg", resolvedType: "COLOR" },
-    ]);
-  });
-
-  test("returns an empty list, not an error, when no library is enabled", async () => {
-    const result = await getLibraries(
-      stubTeamLibrary({ getAvailableLibraryVariableCollectionsAsync: async () => [] })
-    );
-    expect(result.libraries).toEqual([]);
-  });
-
-  test("maps a plan refusal to a message naming the plan and the permission", async () => {
-    const failing = getLibraries(
-      stubTeamLibrary({
-        getAvailableLibraryVariableCollectionsAsync: async () => {
-          throw new Error("This API is only available on paid plans");
+  test("groups published collections by library, keeping each key", async () => {
+    expect(await getLibraries(() => teamLibrary)).toEqual({
+      libraries: [
+        {
+          name: "Core",
+          collections: [
+            { key: "c1", name: "Colors" },
+            { key: "c2", name: "Spacing" },
+          ],
         },
-      })
+        { name: "Marketing", collections: [{ key: "c3", name: "Brand" }] },
+      ],
+      note: expect.stringContaining("not a full component catalogue"),
+    });
+  });
+
+  test("lists one collection's variables, and says where a key comes from", async () => {
+    expect(await getLibraries(() => teamLibrary, "c1")).toMatchObject({
+      collectionKey: "c1",
+      variables: [{ key: "v1", name: "color/bg", resolvedType: "COLOR" }],
+    });
+    await expect(getLibraries(() => teamLibrary, "nope")).rejects.toThrow(
+      /^Collection not found\. Pass a collection key returned by get_libraries/
     );
-    await expect(failing).rejects.toThrow(/plan.*teamlibrary/s);
+  });
+
+  // Without the manifest permission Figma throws on the property read, before any method call.
+  test("maps a refused read of figma.teamLibrary itself", async () => {
+    await expect(getLibraries(refuse(MISSING))).rejects.toThrow(/"permissions" array/);
   });
 });
 
-const stubImporters = (): LibraryImporters & { calls: string[] } => {
-  const calls: string[] = [];
-  return {
-    calls,
-    component: async (key) => (
-      calls.push(`component:${key}`),
-      { id: "1:1", name: "Button", type: "COMPONENT" }
-    ),
-    componentSet: async (key) => (
-      calls.push(`componentSet:${key}`),
-      { id: "1:2", name: "Button", type: "COMPONENT_SET" }
-    ),
-    style: async (key) => (
-      calls.push(`style:${key}`),
-      { id: "S:abc,", name: "Brand/Primary", type: "PAINT" }
-    ),
-    variable: async (key) => (
-      calls.push(`variable:${key}`),
-      { id: "VariableID:1:3", name: "color/bg" }
-    ),
-  };
-};
-
 describe("importLibraryAsset", () => {
-  test.each([
-    ["component", "COMPONENT"],
-    ["componentSet", "COMPONENT_SET"],
-    ["style", "PAINT"],
-  ] as const)("imports a %s through its own importer and returns its id", async (kind, type) => {
-    const importers = stubImporters();
-    const result = await importLibraryAsset(importers, kind, "k1");
-    expect(importers.calls).toEqual([`${kind}:k1`]);
-    expect(result.kind).toBe(kind);
-    expect(result.type).toBe(type);
-    expect(result.id).toBeTruthy();
+  const asset = (id: string, type?: string) => async (key: string) => ({ id, name: key, type });
+  const host = (overrides: object = {}) =>
+    ({
+      importComponentByKeyAsync: asset("1:1", "COMPONENT"),
+      importComponentSetByKeyAsync: asset("1:2", "COMPONENT_SET"),
+      importStyleByKeyAsync: asset("S:abc,", "PAINT"),
+      variables: { importVariableByKeyAsync: asset("VariableID:1:3") },
+      ...overrides,
+    }) as unknown as PluginAPI;
+
+  test("imports each kind through its own importer; a variable has no type", async () => {
+    const kinds = ["component", "componentSet", "style", "variable"];
+    const imported = await Promise.all(kinds.map((k) => importLibraryAsset(host(), k, "k1")));
+    expect(imported).toEqual([
+      { kind: "component", id: "1:1", name: "k1", type: "COMPONENT" },
+      { kind: "componentSet", id: "1:2", name: "k1", type: "COMPONENT_SET" },
+      { kind: "style", id: "S:abc,", name: "k1", type: "PAINT" },
+      { kind: "variable", id: "VariableID:1:3", name: "k1" },
+    ]);
   });
 
-  test("imports a variable, which has no node type", async () => {
-    const result = await importLibraryAsset(stubImporters(), "variable", "k1");
-    expect(result).toEqual({ kind: "variable", id: "VariableID:1:3", name: "color/bg" });
-  });
-
-  test("rejects an unknown kind, naming the valid ones", async () => {
-    await expect(importLibraryAsset(stubImporters(), "page", "k1")).rejects.toThrow(
+  test("refuses an unknown kind and a missing key", async () => {
+    await expect(importLibraryAsset(host(), "page", "k1")).rejects.toThrow(
       /component, componentSet, style, variable/
     );
+    await expect(importLibraryAsset(host(), "component", "")).rejects.toThrow(/key/);
   });
 
-  test("rejects a missing key", async () => {
-    await expect(importLibraryAsset(stubImporters(), "component", "")).rejects.toThrow(/key/);
-  });
-
-  test("maps a permission refusal to the manifest fix", async () => {
-    const importers = stubImporters();
-    importers.component = async () => {
-      throw new Error("Missing permission: teamlibrary");
-    };
-    await expect(importLibraryAsset(importers, "component", "k1")).rejects.toThrow(
-      /manifest\.json/
+  test("tells a missing manifest permission from a key Figma cannot import", async () => {
+    const failing = (message: string) =>
+      importLibraryAsset(host({ importStyleByKeyAsync: refuse(message) }), "style", "k1");
+    await expect(failing("Missing permission: teamlibrary")).rejects.toThrow(/manifest\.json/);
+    await expect(failing("You do not have permission to access this style.")).rejects.toThrow(
+      /^You do not have permission to access this style\. The key must belong to a style published.*enabled/
     );
   });
+});
+
+test.each([
+  // An exact segment or path, a whole word, a prefix, a word's prefix, then the rest.
+  ["button", ["Iconbuttonish:0.5", "Icon Button:0.9", "Button/Primary:1", "Card"]],
+  ["button/primary", ["Button/Primary:1", "Button/Secondary"]],
+  ["button primary", ["Button/Primary:1"]],
+  ["butt", ["Rebutton:0.5", "Icon Button:0.7", "Buttons:0.8"]],
+  ["ボタン", ["大きいボタン:0.5", "ボタン:1", "Card"]],
+  ["botón", ["Botón:1", "Boton"]],
+  ["botn", ["Botón"]],
+  ["zzz", ["Card"]],
+])("ranks the names matching %p", (query, names) => {
+  const candidates = names.map((name) => ({ name: name.split(":")[0] }));
+  const expected = names.filter((name) => name.includes(":")).reverse();
+  expect(rankResults(query, candidates).map((hit) => `${hit.name}:${hit.score}`)).toEqual(expected);
 });
 
 describe("searchDesignSystem", () => {
-  const set: SearchableNode = { id: "10:1", name: "Button", type: "COMPONENT_SET", key: "set-key" };
-  const variant: SearchableNode = {
-    id: "10:2",
-    name: "Size=Large",
-    type: "COMPONENT",
-    key: "variant-key",
-    parent: set,
-  };
-  const card: SearchableNode = { id: "11:1", name: "Card", type: "COMPONENT", key: "card-key" };
-  const remoteSet: SearchableNode = {
+  const set = { id: "10:1", name: "Button", type: "COMPONENT_SET", key: "set-key" };
+  const variant = { id: "10:2", name: "Size=Large", type: "COMPONENT", key: "v", parent: set };
+  const card = { id: "11:1", name: "Card", type: "COMPONENT", key: "card-key" };
+  const ghosts = {
     id: "20:1",
     name: "Button/Ghost",
     type: "COMPONENT_SET",
-    key: "remote-set-key",
+    key: "g",
     remote: true,
   };
-  const remoteVariant: SearchableNode = {
+  const ghost = {
     id: "20:2",
     name: "State=Hover",
     type: "COMPONENT",
-    key: "rv",
     remote: true,
-    parent: remoteSet,
+    parent: ghosts,
   };
-  const instance: SearchableNode = {
-    id: "30:1",
-    name: "Ghost button",
-    type: "INSTANCE",
-    getMainComponentAsync: async () => remoteVariant,
+  const instances = (count: number, main: () => Promise<object>) =>
+    Array.from({ length: count }, (_, i) => ({
+      id: `30:${i}`,
+      name: "Copy",
+      type: "INSTANCE",
+      getMainComponentAsync: main,
+    }));
+  const nodes = [set, variant, card, ...instances(130, async () => ghost)];
+
+  const search = (query: string, found: object[] = nodes, extra: Record<string, unknown> = {}) => {
+    const { onProgress, library = teamLibrary, limit, allPages = false } = extra;
+    const calls: string[] = [];
+    const finder = (where: string) => ({
+      findAllWithCriteria: ({ types }: { types: string[] }) => {
+        calls.push(`${where}:${types}`);
+        return found;
+      },
+    });
+    const host = {
+      currentPage: finder("page"),
+      root: finder("root"),
+      loadAllPagesAsync: async () => void calls.push("load"),
+      get teamLibrary() {
+        return typeof library === "function" ? library() : library;
+      },
+    };
+    return searchDesignSystem(
+      { query, limit, allPages: allPages as boolean },
+      host as never,
+      onProgress as never
+    ).then((result) => ({ ...result, calls }));
   };
-  const nodes = [set, variant, card, instance, { ...instance, id: "30:2" }];
 
-  test("finds local components, representing a variant by its set", async () => {
-    const result = await searchDesignSystem("button", {
-      nodes,
-      readTeamLibrary: stubTeamLibrary(),
-    });
-    const ids = result.results.map((hit) => hit.id);
-    expect(ids).toContain("10:1");
-    expect(ids).not.toContain("10:2");
-  });
-
-  test("finds a library component through an instance of it, once, with its import key", async () => {
-    const result = await searchDesignSystem("ghost", { nodes, readTeamLibrary: stubTeamLibrary() });
-    expect(result.results).toHaveLength(1);
-    expect(result.results[0]).toMatchObject({
-      id: "20:1",
-      kind: "componentSet",
-      key: "remote-set-key",
-      remote: true,
-    });
+  test("finds local sets, and library ones once through their instances", async () => {
+    const reports: number[][] = [];
+    const onProgress = (...report: number[]) => reports.push(report);
+    const { results, total, note } = await search("button", nodes, { onProgress });
+    expect(results).toEqual([
+      { id: "10:1", name: "Button", kind: "componentSet", key: "set-key", score: 1 },
+      { id: "20:1", name: "Button/Ghost", kind: "componentSet", key: "g", remote: true, score: 1 },
+    ]);
+    expect(total).toBeUndefined();
+    expect(note).toContain("does not mean");
+    expect(reports).toEqual([
+      [64, 130],
+      [128, 130],
+      [130, 130],
+    ]);
   });
 
   test("includes published variable collections with their library", async () => {
-    const result = await searchDesignSystem("colors", {
-      nodes,
-      readTeamLibrary: stubTeamLibrary(),
-    });
-    expect(result.results).toEqual([
+    expect((await search("colors")).results).toEqual([
       {
         id: "c1",
         key: "c1",
@@ -233,278 +222,49 @@ describe("searchDesignSystem", () => {
     ]);
   });
 
-  test("still returns local results when team library reach is refused, and says so", async () => {
-    const result = await searchDesignSystem("card", {
-      nodes,
-      readTeamLibrary: stubTeamLibrary({
-        getAvailableLibraryVariableCollectionsAsync: async () => {
-          throw new Error("Missing permission: teamlibrary");
-        },
-      }),
-    });
+  test("keeps local results when team library reach is refused, and says so", async () => {
+    const result = await search("card", nodes, { library: refuse(MISSING) });
     expect(result.results.map((hit) => hit.id)).toEqual(["11:1"]);
     expect(result.libraryError).toContain("manifest.json");
     expect(result.searched).not.toContain("published variable collections");
   });
 
-  test("reports progress after each batch of instances", async () => {
-    const many = Array.from({ length: 130 }, (_, i) => ({ ...instance, id: `40:${i}` }));
-    const reports: Array<[number, number]> = [];
-    await searchDesignSystem("ghost", {
-      nodes: many,
-      readTeamLibrary: stubTeamLibrary(),
-      onProgress: (done, total) => reports.push([done, total]),
-    });
-    expect(reports).toEqual([
-      [64, 130],
-      [128, 130],
-      [130, 130],
-    ]);
-  });
-
-  test("always says an empty result is not proof of absence", async () => {
-    const result = await searchDesignSystem("zzz", { nodes, readTeamLibrary: stubTeamLibrary() });
-    expect(result.results).toEqual([]);
-    expect(result.note).toContain("does not mean");
+  // Loading every page is slow on a large file, so it happens only when asked for.
+  test("stays on the current page unless allPages is set", async () => {
+    const types = "COMPONENT,COMPONENT_SET,INSTANCE";
+    const page = await search("zzz");
+    expect(page.calls).toEqual([`page:${types}`]);
+    expect(page.searched[0]).toEndWith("on the current page");
+    expect(page.note).toContain("allPages: true");
+    const every = await search("zzz", nodes, { allPages: true });
+    expect(every.calls).toEqual(["load", `root:${types}`]);
+    expect(every.searched[0]).toEndWith("on every page");
+    expect(every.note).not.toContain("allPages: true");
   });
 
   test("rejects an empty query", async () => {
-    await expect(
-      searchDesignSystem("  ", { nodes, readTeamLibrary: stubTeamLibrary() })
-    ).rejects.toThrow(/query/);
+    await expect(search("  ")).rejects.toThrow(/query/);
   });
 
-  test("names the current page as its scope and points at allPages", async () => {
-    const result = await searchDesignSystem("zzz", { nodes, readTeamLibrary: stubTeamLibrary() });
-    expect(result.searched[0]).toBe("components and component instances on the current page");
-    expect(result.note).toContain("allPages: true");
-  });
-
-  test("names every page as its scope when allPages was used", async () => {
-    const result = await searchDesignSystem("zzz", {
-      nodes,
-      allPages: true,
-      readTeamLibrary: stubTeamLibrary(),
-    });
-    expect(result.searched[0]).toBe("components and component instances on every page");
-    expect(result.note).not.toContain("allPages: true");
-  });
-});
-
-describe("findSearchableNodes", () => {
-  const stubFigma = () => {
-    const calls: string[] = [];
-    const finder = (where: string) => ({
-      findAllWithCriteria: (criteria: { types: string[] }) => {
-        calls.push(`${where}:${criteria.types.join(",")}`);
-        return [{ id: where, name: where, type: "COMPONENT" }];
-      },
-    });
-    return {
-      calls,
-      figma: {
-        currentPage: finder("page"),
-        root: finder("root"),
-        loadAllPagesAsync: async () => {
-          calls.push("loadAllPages");
-        },
-      },
-    };
-  };
-
-  // Dynamic page loading is why the default stays on one page: loading every
-  // page is slow on a large file, so it happens only when asked for.
-  test("searches the current page without loading the others by default", async () => {
-    const { calls, figma } = stubFigma();
-    const found = await findSearchableNodes(figma, false);
-    expect(found.map((node) => node.id)).toEqual(["page"]);
-    expect(calls).toEqual(["page:COMPONENT,COMPONENT_SET,INSTANCE"]);
-  });
-
-  test("loads every page first, then searches the whole document, when allPages is set", async () => {
-    const { calls, figma } = stubFigma();
-    const found = await findSearchableNodes(figma, true);
-    expect(found.map((node) => node.id)).toEqual(["root"]);
-    expect(calls).toEqual(["loadAllPages", "root:COMPONENT,COMPONENT_SET,INSTANCE"]);
-  });
-});
-
-describe("importLibraryAsset failures", () => {
-  test("says what to do when Figma cannot import the key", async () => {
-    const importers = stubImporters();
-    importers.componentSet = async () => {
-      throw new Error('Failed to import component set by key "abc"');
-    };
-    const failing = importLibraryAsset(importers, "componentSet", "abc");
-    await expect(failing).rejects.toThrow(/Failed to import component set by key "abc"/);
-    await expect(importLibraryAsset(importers, "componentSet", "abc")).rejects.toThrow(
-      /published.*enabled.*local/s
-    );
-  });
-
-  test("joins Figma's sentence and the guidance cleanly", async () => {
-    const importers = stubImporters();
-    importers.component = async () => {
-      throw new Error("Could not find a published component with key abc.");
-    };
-    const error = await importLibraryAsset(importers, "component", "abc").catch((e: Error) => e);
-    expect((error as Error).message).toStartWith(
-      "Could not find a published component with key abc. The key must belong"
-    );
-  });
-
-  test("treats an access refusal as a key problem, not a missing manifest permission", async () => {
-    const importers = stubImporters();
-    importers.component = async () => {
-      throw new Error("You do not have permission to access this component");
-    };
-    const error = await importLibraryAsset(importers, "component", "abc").catch((e: Error) => e);
-    expect((error as Error).message).toContain("enabled for this file");
-    expect((error as Error).message).not.toContain("manifest.json");
-  });
-
-  test("maps an importer that throws synchronously", async () => {
-    const importers = stubImporters();
-    importers.style = (() => {
-      throw new Error("Invalid key");
-    }) as unknown as LibraryImporters["style"];
-    await expect(importLibraryAsset(importers, "style", "abc")).rejects.toThrow(
-      /Invalid key\. The key must belong to a style/
-    );
-  });
-});
-
-describe("getLibraries failures", () => {
-  test("says where a collection key comes from when Figma rejects it", async () => {
-    const failing = getLibraries(
-      stubTeamLibrary({
-        getVariablesInLibraryCollectionAsync: async () => {
-          throw new Error("Collection not found");
-        },
-      }),
-      "nope"
-    );
-    await expect(failing).rejects.toThrow(
-      /^Collection not found\. Pass a collection key returned by get_libraries/
-    );
-  });
-});
-
-describe("reading figma.teamLibrary itself", () => {
-  // Without the manifest permission Figma throws on the property read, before
-  // any method is called — so the read has to happen inside the mapper.
-  const refuse = (): TeamLibraryLike => {
-    throw new Error('in get_teamLibrary: "teamlibrary" permission not specified in manifest.json.');
-  };
-
-  test("get_libraries maps a refused read to the manifest fix", async () => {
-    await expect(getLibraries(refuse)).rejects.toThrow(/add it to the "permissions" array/i);
-  });
-
-  test("search_design_system degrades to local results on a refused read", async () => {
-    const card: SearchableNode = { id: "11:1", name: "Card", type: "COMPONENT" };
-    const result = await searchDesignSystem("card", { nodes: [card], readTeamLibrary: refuse });
-    expect(result.results.map((hit) => hit.id)).toEqual(["11:1"]);
-    expect(result.libraryError).toContain("manifest.json");
-  });
-});
-
-describe("searchDesignSystem limits", () => {
-  const many: SearchableNode[] = Array.from({ length: 60 }, (_, i) => ({
-    id: `40:${i}`,
-    name: `Button ${String(i).padStart(2, "0")}`,
-    type: "COMPONENT",
-  }));
-
-  test("returns at most 50 hits by default and says how many matched", async () => {
-    const result = await searchDesignSystem("button", {
-      nodes: many,
-      readTeamLibrary: stubTeamLibrary(),
-    });
-    expect(result.results).toHaveLength(50);
-    expect(result.total).toBe(60);
+  test("returns 50 hits or the caller's limit, and says how many matched", async () => {
+    const many = Array.from({ length: 60 }, (_, i) => ({ ...card, id: `4:${i}`, name: `B${i}` }));
+    const result = await search("b", many);
+    expect([result.results.length, result.total]).toEqual([50, 61]);
     expect(result.note).toContain("limit");
+    expect((await search("b", many, { limit: 3 })).results).toHaveLength(3);
   });
 
-  test("honours a caller's limit", async () => {
-    const result = await searchDesignSystem(
-      "button",
-      { nodes: many, readTeamLibrary: stubTeamLibrary() },
-      3
-    );
-    expect(result.results.map((hit) => hit.name)).toEqual(["Button 00", "Button 01", "Button 02"]);
-    expect(result.total).toBe(60);
-  });
-
-  test("omits total when nothing was cut", async () => {
-    const result = await searchDesignSystem("card", {
-      nodes: [{ id: "11:1", name: "Card", type: "COMPONENT" }],
-      readTeamLibrary: stubTeamLibrary(),
-    });
-    expect(result.total).toBeUndefined();
-  });
-
-  test("never has more than 64 main-component lookups in flight", async () => {
-    let inFlight = 0;
-    let peak = 0;
-    const main: SearchableNode = { id: "50:1", name: "Chip", type: "COMPONENT" };
-    const instances: SearchableNode[] = Array.from({ length: 200 }, (_, i) => ({
-      id: `51:${i}`,
-      name: "Chip",
-      type: "INSTANCE",
-      getMainComponentAsync: async () => {
-        inFlight++;
-        peak = Math.max(peak, inFlight);
-        await new Promise((resolve) => setTimeout(resolve, 1));
-        inFlight--;
-        return main;
-      },
-    }));
-    const result = await searchDesignSystem("chip", {
-      nodes: instances,
-      readTeamLibrary: stubTeamLibrary(),
-    });
-    expect(peak).toBeLessThanOrEqual(64);
-    expect(result.results.map((hit) => hit.id)).toEqual(["50:1"]);
-  });
-
-  test("stops resolving instances once a whole batch fails, and says why", async () => {
+  test("resolves at most 64 instances at once and stops when a whole batch fails", async () => {
     let calls = 0;
-    const instances: SearchableNode[] = Array.from({ length: 200 }, (_, i) => ({
-      id: `52:${i}`,
-      name: "Chip",
-      type: "INSTANCE",
-      getMainComponentAsync: async () => {
-        calls++;
-        throw new Error("Failed to load");
-      },
-    }));
-    const card: SearchableNode = { id: "11:1", name: "Card", type: "COMPONENT" };
-    const result = await searchDesignSystem("card", {
-      nodes: [card, ...instances],
-      readTeamLibrary: stubTeamLibrary(),
+    const failing = instances(200, async () => {
+      calls++;
+      throw new Error("Failed to load");
     });
+    const result = await search("card", [card, ...failing]);
     expect(calls).toBe(64);
     expect(result.results.map((hit) => hit.id)).toEqual(["11:1"]);
     expect(result.instanceError).toContain("Development menu");
-  });
-});
-
-describe("searchDesignSystem with a broken instance", () => {
-  test("skips an instance whose main component cannot be read, keeping every other hit", async () => {
-    const card: SearchableNode = { id: "11:1", name: "Card", type: "COMPONENT" };
-    const broken: SearchableNode = {
-      id: "30:9",
-      name: "Card copy",
-      type: "INSTANCE",
-      getMainComponentAsync: async () => {
-        throw new Error("The main component of this instance could not be loaded");
-      },
-    };
-    const result = await searchDesignSystem("card", {
-      nodes: [card, broken],
-      readTeamLibrary: stubTeamLibrary(),
-    });
-    expect(result.results.map((hit) => hit.id)).toEqual(["11:1"]);
+    // One unreadable instance is skipped quietly.
+    expect(await search("card", [card, failing[0]])).not.toHaveProperty("instanceError");
   });
 });
