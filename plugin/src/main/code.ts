@@ -288,6 +288,11 @@ const allNodes = async (req: Req): Promise<SceneNode[]> => {
   return Promise.all(req.nodeIds.map(getSceneNodeById));
 };
 
+/** Refuses a node without a property or method; `what` names it in the error. */
+const assertHas = (node: BaseNode, key: string, what = key): void => {
+  if (!(key in node)) fail(`Node does not support ${what}: ${node.id}`);
+};
+
 const supportsChildren = (node: BaseNode): node is ParentNode => "appendChild" in node;
 
 /** Whether a layer holds other layers, so an export too large could be split into them. */
@@ -297,7 +302,7 @@ const hasChildLayers = (node: BaseNode): boolean =>
 /** The request's node, which must have the motion API; `method` names it in the refusal. */
 const motionNode = async (req: Req, method: string): Promise<SceneNode & MotionNodeMixin> => {
   const node = (await oneNode(req)) as SceneNode & MotionNodeMixin;
-  if (!("applyAnimationStyle" in node)) fail(`Node does not support ${method}: ${oneId(req)}`);
+  assertHas(node, "applyAnimationStyle", method);
   return node;
 };
 
@@ -336,7 +341,7 @@ const paintTarget = (value: unknown): PaintTarget => (value === "stroke" ? "stro
 
 const setPaint = (node: SceneNode, target: PaintTarget, paint: Paint): void => {
   const key = `${target}s`;
-  if (!(key in node)) fail(`Node does not support ${key}: ${node.id}`);
+  assertHas(node, key);
   (node as unknown as Record<string, Paint[]>)[key] = [paint];
 };
 
@@ -382,42 +387,79 @@ const resizeNode = (node: SceneNode, { width, height }: Params): void => {
   target.resize(num(width) ?? node.width, num(height) ?? node.height);
 };
 
+/** What every creator answers about its new layer. */
+const describeCreated = (node: SceneNode) => ({
+  nodeId: node.id,
+  nodeName: node.name,
+  parentId: node.parent?.id,
+  ...pick(node, "x", "y", "width", "height"),
+});
+
 /**
- * Creates one layer from the usual params (name, parentId, x, y). The parent is found first and
- * a failure removes the layer, so a refused call leaves nothing on the canvas. The position is
- * set after the append, since it is relative to the parent.
+ * Creates one layer from the usual params (name, parentId, x, y) and describes it, with the
+ * fields `style` returns. The parent is found first and a failure removes the layer, so a refused
+ * call leaves nothing on the canvas. The position is relative to the parent: set after the append.
  */
 const create = async <N extends SceneNode>(
   p: Params,
   make: () => N,
-  style: (node: N) => void | Promise<void>
-): Promise<N> => {
+  style: (node: N) => object | void | Promise<object | void>
+) => {
   const parent = await optionalParent(p.parentId);
   const created: SceneNode[] = [];
   return removeOnFailure(created, async () => {
     const node = make();
     created.push(node);
     if (typeof p.name === "string") node.name = p.name;
-    await style(node);
+    const extra = await style(node);
     parent?.appendChild(node);
     positionNode(node, p);
-    return node;
+    return { ...describeCreated(node), ...extra };
   });
 };
 
-/** What every creator answers about its new layer. */
-const describeCreated = (node: SceneNode) => ({
-  nodeId: node.id,
-  nodeName: node.name,
-  parentId: node.parent?.id,
-  x: node.x,
-  y: node.y,
-  width: node.width,
-  height: node.height,
-});
+/** figma's creators that take no arguments, and what each makes. */
+interface Made {
+  createFrame: FrameNode;
+  createText: TextNode;
+  createSticky: StickyNode;
+  createShapeWithText: ShapeWithTextNode;
+  createSection: SectionNode;
+}
 
-/** The FigJam creators also name the type. */
-const describeFigJam = (node: SceneNode) => ({ ...describeCreated(node), type: node.type });
+/** A tool that creates one such layer. */
+const creator =
+  <K extends keyof Made>(
+    maker: K,
+    style: (node: Made[K], p: Params) => object | void | Promise<object | void>
+  ): Handler =>
+  ({ params }) => {
+    const make = () => figma[maker]() as Made[K];
+    return create<SceneNode>(params, make, (node) => style(node as Made[K], params));
+  };
+
+/** A tool that edits the request's one node and answers with what `edit` says it applied. */
+const nodeEditor =
+  (edit: (node: Layer & SceneNode, p: Params) => object): Handler =>
+  async (req) => {
+    const node = await oneNode(req);
+    const applied = edit(node as Layer & SceneNode, req.params);
+    return { nodeId: node.id, nodeName: node.name, applied };
+  };
+
+/** A motion tool: `prepare` checks the params and gives the edit; the changed field is answered. */
+const motionTool =
+  (
+    method: string,
+    field: "animationStyles" | "manualKeyframeTracks" | "timelines",
+    prepare: (p: Params) => (node: SceneNode & MotionNodeMixin) => void
+  ): Handler =>
+  async (req) => {
+    const edit = prepare(req.params);
+    const node = await motionNode(req, method);
+    edit(node);
+    return { nodeId: node.id, [field]: node[field] };
+  };
 
 const isFigJam = (): boolean => figma.editorType === "figjam";
 const editor = (): EditorType => figma.editorType as EditorType;
@@ -604,6 +646,18 @@ const createShape = {
 };
 
 const GRADIENTS = ["LINEAR", "RADIAL", "ANGULAR", "DIAMOND"];
+const LEFT_TO_RIGHT: Transform = [
+  [1, 0, 0],
+  [0, 1, 0],
+];
+
+const STROKE_PROPERTIES = {
+  strokeWeight: "number",
+  strokeAlign: ["INSIDE", "OUTSIDE", "CENTER"],
+  dashPattern: "object",
+  strokeCap: "string",
+  strokeJoin: "string",
+} as const;
 
 /** Exports one node for get_screenshot; the guards refuse a reply too large for one message. */
 const exportNode = async (
@@ -1023,82 +1077,56 @@ const handlers = {
     });
     return results.length === 1 ? results[0] : { updatedCount: results.length, results };
   },
-  set_solid_fill: async (req) => {
-    const node = await oneNode(req);
-    const hex = str(req.params.hex) ?? fail("hex is required");
-    const target = paintTarget(req.params.target);
-    const paint = solid(hex, req.params.opacity);
+  set_solid_fill: nodeEditor((node, p) => {
+    const hex = str(p.hex) ?? fail("hex is required");
+    const target = paintTarget(p.target);
+    const paint = solid(hex, p.opacity);
     setPaint(node, target, paint);
-    const applied = { target, hex, opacity: paint.opacity };
-    return { nodeId: node.id, nodeName: node.name, applied };
-  },
-  set_gradient_fill: async (req) => {
-    const node = await oneNode(req);
-    const { gradientStops: stops, gradientTransform, opacity } = req.params;
-    const target = paintTarget(req.params.target);
-    const kind = str(req.params.gradientType) ?? "LINEAR";
-    if (!GRADIENTS.includes(kind)) fail(`Unsupported gradient type: ${kind}`);
-    if (!Array.isArray(stops) || stops.length < 2) {
-      return fail("gradientStops must have at least 2 entries");
+    return { target, hex, opacity: paint.opacity };
+  }),
+  set_gradient_fill: nodeEditor(
+    (node, { gradientStops: stops, gradientTransform: matrix, ...p }) => {
+      const target = paintTarget(p.target);
+      const kind = str(p.gradientType) ?? "LINEAR";
+      if (!GRADIENTS.includes(kind)) fail(`Unsupported gradient type: ${kind}`);
+      if (!Array.isArray(stops) || stops.length < 2) {
+        return fail("gradientStops must have at least 2 entries");
+      }
+      const type = `GRADIENT_${kind}` as GradientPaint["type"];
+      setPaint(node, target, {
+        type,
+        gradientStops: stops.map(({ position, hex, opacity = 1 }) => ({
+          position,
+          color: { ...parseHexColor(hex), a: opacity ?? 1 },
+        })),
+        gradientTransform:
+          Array.isArray(matrix) && matrix.length === 2 ? (matrix as Transform) : LEFT_TO_RIGHT,
+        opacity: num(p.opacity) ?? 1,
+      });
+      return { target, gradientType: type, stops: stops.length };
     }
-    const type = `GRADIENT_${kind}` as GradientPaint["type"];
-    setPaint(node, target, {
-      type,
-      gradientStops: stops.map((stop) => ({
-        position: stop.position,
-        color: { ...parseHexColor(stop.hex), a: stop.opacity ?? 1 },
-      })),
-      // The identity by default: horizontal, left to right.
-      gradientTransform:
-        Array.isArray(gradientTransform) && gradientTransform.length === 2
-          ? (gradientTransform as unknown as Transform)
-          : [
-              [1, 0, 0],
-              [0, 1, 0],
-            ],
-      opacity: num(opacity) ?? 1,
-    });
-    const applied = { target, gradientType: type, stops: stops.length };
-    return { nodeId: node.id, nodeName: node.name, applied };
-  },
-  set_effects: async (req) => {
-    const node = await oneNode(req);
-    if (!("effects" in node)) return fail(`Node does not support effects: ${node.id}`);
-    const { effects } = req.params;
+  ),
+  set_effects: nodeEditor((node, { effects }) => {
+    assertHas(node, "effects");
     if (!Array.isArray(effects)) return fail("effects must be an array (pass [] to clear)");
     node.effects = effects.map(buildEffect);
-    return { nodeId: node.id, nodeName: node.name, applied: { count: effects.length } };
-  },
-  set_stroke_properties: async (req) => {
-    const node = await oneNode(req);
-    const pattern = req.params.dashPattern;
-    if (Array.isArray(pattern)) {
-      const bad = pattern.findIndex((n) => typeof n !== "number" || n < 0);
-      if (bad >= 0) fail(`dashPattern[${bad}] must be a non-negative number`);
-    }
-    const applied = assign(
-      node,
-      { ...req.params, dashPattern: Array.isArray(pattern) ? pattern : undefined },
-      {
-        strokeWeight: "number",
-        strokeAlign: ["INSIDE", "OUTSIDE", "CENTER"],
-        dashPattern: "object",
-        strokeCap: "string",
-        strokeJoin: "string",
-      },
-      (key) => fail(`Node does not support ${key}: ${node.id}`)
+    return { count: effects.length };
+  }),
+  set_stroke_properties: nodeEditor((node, p) => {
+    const dashPattern = Array.isArray(p.dashPattern) ? p.dashPattern : undefined;
+    const bad = dashPattern?.findIndex((n) => typeof n !== "number" || n < 0) ?? -1;
+    if (bad >= 0) fail(`dashPattern[${bad}] must be a non-negative number`);
+    return assign(node, { ...p, dashPattern }, STROKE_PROPERTIES, (key) =>
+      fail(`Node does not support ${key}: ${node.id}`)
     );
-    return { nodeId: node.id, nodeName: node.name, applied };
-  },
-  set_auto_layout: async (req) => {
-    const node = await oneNode(req);
+  }),
+  set_auto_layout: nodeEditor((node, p) => {
     if (node.type === "SECTION") {
       fail(`Auto-layout is not supported on sections in Figma's API: ${node.id}`);
     }
-    if (!("layoutMode" in node)) fail(`Node does not support auto-layout: ${node.id}`);
-    const applied = assign(node, req.params, AUTO_LAYOUT_PROPERTIES);
-    return { nodeId: node.id, nodeName: node.name, applied };
-  },
+    assertHas(node, "layoutMode", "auto-layout");
+    return assign(node, p, AUTO_LAYOUT_PROPERTIES);
+  }),
   create_page: async ({ params }) => {
     const page = figma.createPage();
     if (typeof params.name === "string") page.name = params.name;
@@ -1111,37 +1139,18 @@ const handlers = {
       isCurrentPage: figma.currentPage.id === page.id,
     };
   },
-  create_frame: async ({ params }) =>
-    describeCreated(
-      await create(
-        params,
-        () => figma.createFrame(),
-        (frame) => {
-          frame.resize(num(params.width) ?? 100, num(params.height) ?? 100);
-          paintFromParams(frame, { ...params, strokeHex: undefined });
-        }
-      )
-    ),
-  create_text: async ({ params }) => {
-    const text = await create(
-      params,
-      () => figma.createText(),
-      async (node) => {
-        const { fontFamily, fontStyle } = params;
-        node.fontName = await ensureFont(str(fontFamily) ?? "Inter", str(fontStyle) ?? "Regular");
-        assign(node, params, { characters: "string", fontSize: "number" });
-        if (typeof params.fillHex === "string") {
-          node.fills = [solid(params.fillHex, params.fillOpacity)];
-        }
-        assign(node, params, {
-          textAlignHorizontal: TEXT_ALIGN,
-          textAutoResize: TEXT_AUTO_RESIZE,
-        });
-        resizeNode(node, params);
-      }
-    );
-    return { ...describeCreated(text), characters: text.characters };
-  },
+  create_frame: creator("createFrame", (frame, p) => {
+    frame.resize(num(p.width) ?? 100, num(p.height) ?? 100);
+    paintFromParams(frame, { ...p, strokeHex: undefined });
+  }),
+  create_text: creator("createText", async (node, p) => {
+    node.fontName = await ensureFont(str(p.fontFamily) ?? "Inter", str(p.fontStyle) ?? "Regular");
+    assign(node, p, { characters: "string", fontSize: "number" });
+    if (typeof p.fillHex === "string") node.fills = [solid(p.fillHex, p.fillOpacity)];
+    assign(node, p, { textAlignHorizontal: TEXT_ALIGN, textAutoResize: TEXT_AUTO_RESIZE });
+    resizeNode(node, p);
+    return { characters: node.characters };
+  }),
   create_shape: async ({ params }) => {
     const { shapeType } = params;
     if (shapeType === "LINE" && typeof params.fillHex === "string") {
@@ -1153,20 +1162,19 @@ const handlers = {
       );
     }
     const make = createShape[shapeType as keyof typeof createShape] ?? createShape.RECTANGLE;
-    const shape = await create<SceneNode>(params, make, (node) => {
+    return create<SceneNode>(params, make, (node) => {
       resizeNode(node, params);
       paintFromParams(node, params);
       assign(node, params, { rotation: "number", strokeWeight: "number" });
       if ("cornerRadius" in node) assign(node, params, { cornerRadius: "number" });
+      return { shapeType };
     });
-    return { ...describeCreated(shape), shapeType };
   },
   create_image: async ({ params }) => {
     const { imageBase64, imageHash, targetNodeId, width, height } = params;
     if (Boolean(str(imageBase64)) === Boolean(str(imageHash))) {
       fail("create_image needs exactly one of imageBase64 and imageHash");
     }
-    const scaleMode = params.scaleMode === "FIT" ? "FIT" : "FILL";
     const spend = newRetrySpend();
     let size: { width: number; height: number } | undefined;
     // Bytes are uploaded (with retries) and a hash is looked up; either gives the image.
@@ -1184,69 +1192,67 @@ const handlers = {
       } catch {
         return fail("Invalid base64 image payload");
       }
-      try {
-        return await retryTransient(async () => {
-          const image = figma.createImage(bytes);
-          // Figma's connection error surfaces on this round trip, so it belongs in the retry.
-          size = await image.getSizeAsync();
-          return image;
-        }, spend);
-      } catch (error) {
-        // A failed upload still says what its retries cost.
+      const upload = async () => {
+        const image = figma.createImage(bytes);
+        // Figma's connection error surfaces on this round trip, so it belongs in the retry.
+        size = await image.getSizeAsync();
+        return image;
+      };
+      // A failed upload still says what its retries cost.
+      return retryTransient(upload, spend).catch((error) => {
         throw withSpentRetries(error, spend);
-      }
+      });
     };
-    const answer = (node: object, image: Image) => ({
-      ...node,
-      imageHash: image.hash,
+    const paintWith = ({ hash }: Image): ImagePaint => {
+      return {
+        type: "IMAGE",
+        imageHash: hash,
+        scaleMode: params.scaleMode === "FIT" ? "FIT" : "FILL",
+      };
+    };
+    const answer = ({ hash }: Image) => ({
+      imageHash: hash,
       ...(spend.retries > 0 ? { retries: spend.retries } : {}),
     });
 
     if (typeof targetNodeId === "string") {
-      const target = (await figma.getNodeByIdAsync(targetNodeId)) as RectangleNode | null;
-      if (!target) {
-        return fail(
+      const target =
+        ((await figma.getNodeByIdAsync(targetNodeId)) as RectangleNode | null) ??
+        fail(
           `targetNodeId ${targetNodeId} not found in this file. Check the id with get_selection or get_metadata, or leave out targetNodeId to create a new image rectangle.`
         );
-      }
       // A bad target is refused before the upload, so it leaves no orphan image.
-      const replace = params.replaceFills === true;
-      fillsBelowImage(target, replace);
+      const below = () => fillsBelowImage(target, params.replaceFills === true);
+      below();
       const image = await getImage();
-      const paint: ImagePaint = { type: "IMAGE", imageHash: image.hash, scaleMode };
-      target.fills = [...fillsBelowImage(target, replace), paint];
-      return answer({ nodeId: target.id, nodeType: target.type, nodeName: target.name }, image);
+      target.fills = [...below(), paintWith(image)];
+      const { id: nodeId, type: nodeType, name: nodeName } = target;
+      return { nodeId, nodeType, nodeName, ...answer(image) };
     }
 
     const image = await getImage();
-    size ??= await retryTransient(() => image.getSizeAsync());
+    const natural = size ?? (await retryTransient(() => image.getSizeAsync()));
     // One side given: the other keeps the image's proportions.
-    const natural = size;
-    const ratio = size.width / size.height;
-    const node = await create(
-      params,
-      () => figma.createRectangle(),
-      (rectangle) => {
-        rectangle.resize(
-          num(width) ?? (isNumber(height) ? height * ratio : natural.width),
-          num(height) ?? (isNumber(width) ? width / ratio : natural.height)
-        );
-        rectangle.fills = [{ type: "IMAGE", imageHash: image.hash, scaleMode }];
-        assign(rectangle, params, { cornerRadius: "number" });
-      }
-    );
-    return answer(describeCreated(node), image);
+    const ratio = natural.width / natural.height;
+    const w = num(width) ?? (isNumber(height) ? height * ratio : natural.width);
+    const h = num(height) ?? (isNumber(width) ? width / ratio : natural.height);
+    const style = (rectangle: RectangleNode) => {
+      rectangle.resize(w, h);
+      rectangle.fills = [paintWith(image)];
+      assign(rectangle, params, { cornerRadius: "number" });
+      return answer(image);
+    };
+    return create(params, () => figma.createRectangle(), style);
   },
   create_svg: async ({ params }) => {
     if (!str(params.svgText)?.trim()) {
       fail("svgText is required for create_svg. Pass SVG markup or a .svg file path.");
     }
-    const node = await create(
-      params,
-      () => figma.createNodeFromSvg(params.svgText),
-      (svg) => resizeNode(svg, params)
-    );
-    return { ...describeCreated(node), nodeType: node.type, childCount: node.children.length };
+    const make = () => figma.createNodeFromSvg(params.svgText);
+    return create(params, make, (svg) => {
+      resizeNode(svg, params);
+      return { nodeType: svg.type, childCount: svg.children.length };
+    });
   },
   import_html_layers: async (req, job) => {
     const { params } = req;
@@ -1380,44 +1386,38 @@ const handlers = {
       "manualKeyframeTracks",
       "timelines"
     ),
-  apply_animation_style: async (req) => {
-    const styleId =
-      str(req.params.styleId) ?? fail("styleId is required for apply_animation_style");
-    const node = await motionNode(req, "applyAnimationStyle");
-    node.applyAnimationStyle(styleId, req.params.animationStyleData);
-    return { nodeId: node.id, animationStyles: node.animationStyles };
-  },
-  remove_animation_style: async (req) => {
-    const node = await motionNode(req, "removeAnimationStyle");
-    const styleId = str(req.params.animationStyleId);
-    const styleIds =
-      styleId !== undefined ? [styleId] : (node.animationStyles ?? []).map((style) => style.id);
-    for (const id of styleIds) node.removeAnimationStyle(id);
-    return { nodeId: node.id, animationStyles: node.animationStyles };
-  },
-  apply_manual_keyframe_track: async (req) => {
-    const { field, track } = req.params;
-    if (!field || !track) fail("field and track are required for apply_manual_keyframe_track");
-    const node = await motionNode(req, "applyManualKeyframeTrack");
-    node.applyManualKeyframeTrack(field, track);
-    return { nodeId: node.id, manualKeyframeTracks: node.manualKeyframeTracks };
-  },
-  remove_manual_keyframe_track: async (req) => {
-    const { field } = req.params;
-    if (!field) fail("field is required for remove_manual_keyframe_track");
-    const node = await motionNode(req, "removeManualKeyframeTrack");
-    node.removeManualKeyframeTrack(field);
-    return { nodeId: node.id, manualKeyframeTracks: node.manualKeyframeTracks };
-  },
-  set_timeline_duration: async (req) => {
-    const { timelineId, duration } = req.params;
+  apply_animation_style: motionTool("applyAnimationStyle", "animationStyles", (p) => {
+    const styleId = str(p.styleId) ?? fail("styleId is required for apply_animation_style");
+    return (node) => node.applyAnimationStyle(styleId, p.animationStyleData);
+  }),
+  remove_animation_style: motionTool("removeAnimationStyle", "animationStyles", (p) => (node) => {
+    const one = str(p.animationStyleId);
+    const ids = one !== undefined ? [one] : (node.animationStyles ?? []).map(({ id }) => id);
+    for (const id of ids) node.removeAnimationStyle(id);
+  }),
+  apply_manual_keyframe_track: motionTool(
+    "applyManualKeyframeTrack",
+    "manualKeyframeTracks",
+    ({ field, track }) => {
+      if (!field || !track) fail("field and track are required for apply_manual_keyframe_track");
+      return (node) => node.applyManualKeyframeTrack(field, track);
+    }
+  ),
+  remove_manual_keyframe_track: motionTool(
+    "removeManualKeyframeTrack",
+    "manualKeyframeTracks",
+    ({ field }) => {
+      if (!field) fail("field is required for remove_manual_keyframe_track");
+      return (node) => node.removeManualKeyframeTrack(field);
+    }
+  ),
+  set_timeline_duration: motionTool("setTimelineDuration", "timelines", (p) => {
+    const { timelineId, duration } = p;
     if (typeof timelineId !== "string" || typeof duration !== "number") {
       fail("timelineId and duration are required for set_timeline_duration");
     }
-    const node = await motionNode(req, "setTimelineDuration");
-    node.setTimelineDuration(timelineId, duration);
-    return { nodeId: node.id, timelines: node.timelines };
-  },
+    return (node) => node.setTimelineDuration(timelineId, duration);
+  }),
   run_script: runScriptRequest,
   // run_script with fonts to preload. Its own type, so a plugin that predates font preloading
   // refuses it instead of running it without the fonts.
@@ -1442,56 +1442,32 @@ const handlers = {
     const main = node.type === "INSTANCE" ? await node.getMainComponentAsync() : null;
     return describeForCodeConnect(node as never, main?.id);
   },
-  create_sticky: async ({ params }) =>
-    describeFigJam(
-      await create(
-        params,
-        () => figma.createSticky(),
-        async (sticky) => {
-          assign(sticky, params, { isWideWidth: "boolean" });
-          // FigJam text needs its font loaded before characters change, as design text does.
-          await figma.loadFontAsync(sticky.text.fontName as FontName);
-          assign(sticky.text, { characters: params.text }, { characters: "string" });
-        }
-      )
-    ),
-  create_shape_with_text: async ({ params }) =>
-    describeFigJam(
-      await create(
-        params,
-        () => figma.createShapeWithText(),
-        async (shape) => {
-          const { text } = shape;
-          // A new shape takes the one last picked in the toolbar; the tool promises SQUARE.
-          shape.shapeType = (str(params.shapeType) ?? "SQUARE") as ShapeWithTextNode["shapeType"];
-          // The label's current font must be loaded before its text changes, and a new one before
-          // it is assigned.
-          const current = text.fontName as FontName;
-          await figma.loadFontAsync(current);
-          const { fontFamily, fontStyle, textFillHex } = params;
-          if (typeof fontFamily === "string" || typeof fontStyle === "string") {
-            text.fontName = await ensureFont(
-              str(fontFamily) ?? current.family,
-              str(fontStyle) ?? current.style
-            );
-          }
-          assign(
-            text,
-            { characters: params.text, fontSize: params.fontSize },
-            { characters: "string", fontSize: "number" }
-          );
-          if (typeof textFillHex === "string") {
-            text.fills = [solid(textFillHex, params.textFillOpacity)];
-          }
-          paintFromParams(shape, params);
-          assign(shape, params, { strokeWeight: "number" });
-          if (isNumber(params.width) && isNumber(params.height)) {
-            shape.resize(params.width, params.height);
-          }
-          assign(shape, params, { rotation: "number" });
-        }
-      )
-    ),
+  create_sticky: creator("createSticky", async (sticky, p) => {
+    assign(sticky, p, { isWideWidth: "boolean" });
+    // FigJam text needs its font loaded before characters change, as design text does.
+    await figma.loadFontAsync(sticky.text.fontName as FontName);
+    assign(sticky.text, { characters: p.text }, { characters: "string" });
+    return pick(sticky, "type");
+  }),
+  create_shape_with_text: creator("createShapeWithText", async (shape, p) => {
+    const { text } = shape;
+    // A new shape takes the one last picked in the toolbar; the tool promises SQUARE.
+    shape.shapeType = (str(p.shapeType) ?? "SQUARE") as ShapeWithTextNode["shapeType"];
+    // The current font must be loaded before the text changes, a new one before it is assigned.
+    const { family, style } = text.fontName as FontName;
+    await figma.loadFontAsync({ family, style });
+    if (typeof p.fontFamily === "string" || typeof p.fontStyle === "string") {
+      text.fontName = await ensureFont(str(p.fontFamily) ?? family, str(p.fontStyle) ?? style);
+    }
+    const label = { characters: p.text, fontSize: p.fontSize };
+    assign(text, label, { characters: "string", fontSize: "number" });
+    if (typeof p.textFillHex === "string") text.fills = [solid(p.textFillHex, p.textFillOpacity)];
+    paintFromParams(shape, p);
+    assign(shape, p, { strokeWeight: "number" });
+    if (isNumber(p.width) && isNumber(p.height)) shape.resize(p.width, p.height);
+    assign(shape, p, { rotation: "number" });
+    return pick(shape, "type");
+  }),
   create_connector: async ({ params }) => {
     const [start, end] = (["start", "end"] as const).map((side): ConnectorEnd => {
       const nodeId = params[`${side}NodeId`];
@@ -1554,20 +1530,14 @@ const handlers = {
       endNodeId: "nodeId" in end ? end.nodeId : undefined,
     };
   },
-  create_section: async ({ params }) =>
-    describeFigJam(
-      await create(
-        params,
-        () => figma.createSection(),
-        (section) => {
-          if (isNumber(params.width) && isNumber(params.height)) {
-            section.resizeWithoutConstraints(params.width, params.height);
-          }
-          paintFromParams(section, { ...params, strokeHex: undefined });
-          assign(section, params, { sectionContentsHidden: "boolean" });
-        }
-      )
-    ),
+  create_section: creator("createSection", (section, p) => {
+    if (isNumber(p.width) && isNumber(p.height)) {
+      section.resizeWithoutConstraints(p.width, p.height);
+    }
+    paintFromParams(section, { ...p, strokeHex: undefined });
+    assign(section, p, { sectionContentsHidden: "boolean" });
+    return pick(section, "type");
+  }),
   render_diagram: async (req) => {
     // Parsed and laid out server-side; readDiagramPayload refuses anything this could not draw
     // exactly, before anything is created.

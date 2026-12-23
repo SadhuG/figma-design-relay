@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { createElement, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { AppIcon, Chevron, CHIP_GLYPHS, Glyph, Moon, Sun } from "./icons";
+import { AppIcon, Chevron, CHIP_GLYPHS, Glyph, ThemeMark } from "./icons";
 
 const paints = (element: ReactElement) => {
   const markup = renderToStaticMarkup(element);
@@ -17,8 +17,8 @@ test("every glyph paints only with the text colour", () => {
     ),
     createElement(Chevron, { down: true }),
     createElement(Chevron, { down: false }),
-    createElement(Sun),
-    createElement(Moon),
+    createElement(ThemeMark, { dark: true }),
+    createElement(ThemeMark, { dark: false }),
   ];
   expect(glyphs).toHaveLength(16);
   for (const glyph of glyphs) expect(paints(glyph)).toEqual(["currentColor"]);

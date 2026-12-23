@@ -1,5 +1,5 @@
 import { figmaTheme, themeRowText } from "../theme";
-import { AppIcon, Chevron, CHIP_GLYPHS, Glyph, Moon, Sun } from "./icons";
+import { AppIcon, Chevron, CHIP_GLYPHS, Glyph, ThemeMark } from "./icons";
 import type { PanelState } from "./panel-state";
 
 const row = (label: string, value: string, attributes: { title?: string; className?: string }) => (
@@ -26,7 +26,9 @@ function ThemeRow({ panel }: { panel: PanelState }) {
         className="theme-switch"
         onClick={() => panel.flipTheme(figma)}
       >
-        <span className="theme-switch-knob">{dark ? <Moon /> : <Sun />}</span>
+        <span className="theme-switch-knob">
+          <ThemeMark dark={dark} />
+        </span>
       </button>
       <span className="row-value theme-value">{themeRowText(figma, panel.override)}</span>
     </div>
@@ -56,7 +58,7 @@ export function App(props: { panel: PanelState; slot?: string; version: string }
   );
 
   return (
-    <div className="container">
+    <>
       <button
         type="button"
         className="toggle"
@@ -97,6 +99,6 @@ export function App(props: { panel: PanelState; slot?: string; version: string }
           </div>
         </div>
       )}
-    </div>
+    </>
   );
 }
