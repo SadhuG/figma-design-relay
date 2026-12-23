@@ -128,7 +128,7 @@ import {
 } from "./screenshot-budget";
 import { FILE_ID_KEY, FILE_NAME_KEY, createFileIdentity, newRelayId } from "./file-identity";
 import { UI_COLLAPSED_HEIGHT, UI_WIDTH, uiExpandedHeight } from "./panel-size";
-import { createThemeOverrideSaver, loadThemeOverride, type ThemeOverride } from "../theme-override";
+import { createThemeOverrideSaver, loadThemeOverride, type ThemeOverride } from "../theme";
 import { assign, fail, isNumber, messageOf, num, pick, str } from "./util";
 
 /** Request params: JSON the server has validated, still read defensively. */
