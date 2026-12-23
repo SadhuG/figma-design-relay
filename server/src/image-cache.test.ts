@@ -1,120 +1,68 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdtemp, rm, utimes, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import path from "node:path";
+import { expect, test } from "bun:test";
+import { utimes, writeFile } from "node:fs/promises";
 import { ImageCache, MAX_ENTRIES_PER_FILE, resolveImageSource } from "./image-cache.js";
+import { MAX_IMAGE_BYTES } from "./image-fetch.js";
+import { tempDir } from "./testing/harness.js";
 
-let dir: string;
-beforeEach(async () => {
-  dir = await mkdtemp(path.join(tmpdir(), "relay-image-cache-"));
-});
-afterEach(async () => {
-  await rm(dir, { recursive: true, force: true });
-});
+const dir = tempDir();
+const outside = tempDir();
+const keyOf = async (source: string) => (await resolveImageSource(source, dir.path)).key;
 
-test("same path and mtime hit", async () => {
-  const cache = new ImageCache();
-  await writeFile(path.join(dir, "a.png"), "one");
-  const first = await resolveImageSource("a.png", dir, cache);
-  cache.set("f", first.key, "hash1");
-  const again = await resolveImageSource("a.png", dir, cache);
-  expect(again.key).toBe(first.key);
-  expect(cache.get("f", again.key)).toBe("hash1");
-});
-
-test("changed mtime misses", async () => {
-  const cache = new ImageCache();
-  const file = path.join(dir, "a.png");
-  await writeFile(file, "one");
-  const first = await resolveImageSource("a.png", dir, cache);
-  cache.set("f", first.key, "hash1");
+test("a path's key changes with the file, and one outside is refused", async () => {
+  await writeFile(dir.file("a.png"), "one");
+  const key = await keyOf("a.png");
+  expect(await keyOf("a.png")).toBe(key);
+  expect(await (await resolveImageSource("a.png", dir.path)).load()).toBe(btoa("one"));
   const later = new Date(Date.now() + 60_000);
-  await utimes(file, later, later);
-  const changed = await resolveImageSource("a.png", dir, cache);
-  expect(cache.get("f", changed.key)).toBeUndefined();
+  await utimes(dir.file("a.png"), later, later);
+  expect(await keyOf("a.png")).not.toBe(key);
+  await writeFile(outside.file("x.png"), "x");
+  await expect(keyOf(outside.file("x.png"))).rejects.toThrow("outside");
+  await expect(keyOf(".")).rejects.toThrow("Image source is not a regular file: .");
+  await writeFile(dir.file("big.png"), new Uint8Array(MAX_IMAGE_BYTES + 1));
+  await expect(keyOf("big.png")).rejects.toThrow(`Image exceeds ${MAX_IMAGE_BYTES} bytes`);
 });
 
-test("url keys", () => {
-  const cache = new ImageCache();
-  expect(cache.key({ url: "https://x.test/a.png" })).toBe(
-    cache.key({ url: "https://x.test/a.png" })
-  );
-  expect(cache.key({ url: "https://x.test/a.png" })).not.toBe(
-    cache.key({ url: "https://x.test/b.png" })
-  );
+test("a data URI is keyed by its bytes, whatever its type", async () => {
+  const key = await keyOf("data:image/png;base64,AAEC");
+  expect(await keyOf("data:image/jpeg;base64,AAEC")).toBe(key);
+  expect(await keyOf("data:image/png;base64,AAED")).not.toBe(key);
 });
 
-test("data uri keys by byte hash", async () => {
-  const cache = new ImageCache();
-  const a = await resolveImageSource("data:image/png;base64,AAEC", dir, cache);
-  const same = await resolveImageSource("data:image/jpeg;base64,AAEC", dir, cache);
-  const other = await resolveImageSource("data:image/png;base64,AAED", dir, cache);
-  expect(a.key).toBe(same.key);
-  expect(a.key).not.toBe(other.key);
-  expect(cache.key({ bytes: new Uint8Array([0, 1, 2]) })).toBe(a.key);
-});
-
-test("a url hit skips the download until load runs", async () => {
-  const cache = new ImageCache();
-  let fetched = 0;
-  const src = await resolveImageSource("https://x.test/a.png", dir, cache, async () => {
-    fetched += 1;
+test("a URL is downloaded only when it is loaded", async () => {
+  const fetched: string[] = [];
+  const url = "https://x.test/a.png";
+  const source = await resolveImageSource(url, dir.path, async (asked) => {
+    fetched.push(asked);
     return new Uint8Array([1]);
   });
-  expect(fetched).toBe(0);
-  expect(await src.load()).toBe("AQ==");
-  expect(fetched).toBe(1);
+  expect(fetched).toEqual([]);
+  expect(source.key).not.toBe(await keyOf("https://x.test/b.png"));
+  expect(await source.load()).toBe("AQ==");
+  expect(fetched).toEqual([url]);
 });
 
-test("cache forgets a disconnected file", () => {
+test("entries are per file, forgotten with it, and the oldest go first", () => {
   const cache = new ImageCache();
-  cache.set("f1", "k", "h");
-  cache.set("f2", "k", "h2");
-  cache.forgetFile("f1");
-  expect(cache.get("f1", "k")).toBeUndefined();
-  expect(cache.get("f2", "k")).toBe("h2");
+  const hash = (file: string, key: string) => cache.entry(file, key)?.hash;
+  cache.set("other", "k1", "x");
+  for (let i = 0; i < MAX_ENTRIES_PER_FILE; i++) cache.set("f", `k${i}`, `h${i}`);
+  cache.set("f", "k0", "again"); // Refreshed, so k1 is now the oldest.
+  cache.set("f", "new", "h");
+  expect([hash("f", "k0"), hash("f", "k1"), hash("f", "k2")]).toEqual(["again", undefined, "h2"]);
+  cache.forgetFile("f");
+  expect([hash("f", "k2"), hash("other", "k1")]).toEqual([undefined, "x"]);
 });
 
-test("entries are per fileKey", () => {
+test("forgetEntry drops only that upload, even when a fresh one has the same hash", () => {
   const cache = new ImageCache();
-  cache.set("f1", "k", "h1");
-  expect(cache.get("f2", "k")).toBeUndefined();
-  expect(cache.get("", "k")).toBeUndefined();
-});
-
-test("the oldest entries go first past the cap", () => {
-  const cache = new ImageCache();
-  for (let i = 0; i <= MAX_ENTRIES_PER_FILE; i += 1) cache.set("f", `k${i}`, `h${i}`);
-  expect(cache.get("f", "k0")).toBeUndefined();
-  expect(cache.get("f", "k1")).toBe("h1");
-  expect(cache.get("f", `k${MAX_ENTRIES_PER_FILE}`)).toBe(`h${MAX_ENTRIES_PER_FILE}`);
-});
-
-test("a path outside the working directory is refused before any cache hit", async () => {
-  const cache = new ImageCache();
-  const outside = await mkdtemp(path.join(tmpdir(), "relay-image-outside-"));
-  try {
-    const file = path.join(outside, "x.png");
-    await writeFile(file, "x");
-    // Even a pre-seeded entry for this exact key must not be reachable.
-    await expect(resolveImageSource(file, dir, cache)).rejects.toThrow("outside");
-  } finally {
-    await rm(outside, { recursive: true, force: true });
-  }
-});
-
-test("forgetEntry drops only the entry it was given, even when a refresh kept the same hash", () => {
-  const cache = new ImageCache();
-  cache.set("f", "k", "h1");
+  cache.set("f", "k", "h");
   const stale = cache.entry("f", "k")!;
-  // A re-upload of the same bytes brings the same hash back: a new entry all the same.
-  cache.set("f", "k", "h1");
-  const fresh = cache.entry("f", "k")!;
-  expect(fresh.hash).toBe("h1");
-  expect(fresh.generation).not.toBe(stale.generation);
+  cache.set("f", "k", "h");
   cache.forgetEntry("f", "k", stale.generation);
-  expect(cache.get("f", "k")).toBe("h1");
+  const fresh = cache.entry("f", "k")!;
+  expect(fresh.hash).toBe("h");
   cache.forgetEntry("f", "k", fresh.generation);
-  expect(cache.get("f", "k")).toBeUndefined();
-  cache.forgetEntry("missing-file", "k", fresh.generation);
+  expect(cache.entry("f", "k")).toBeUndefined();
+  cache.forgetEntry("missing", "k", fresh.generation);
 });

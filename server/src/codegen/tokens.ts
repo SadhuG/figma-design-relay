@@ -1,17 +1,18 @@
-/**
- * Collects the design tokens a serialized subtree actually uses.
- *
- * Pure: a tree in, a list out. The shapes mirror what phase 2's serializer
- * emits, kept structural rather than imported so the server never depends on
- * the plugin's build.
- */
-
+/** A node as the plugin serializes it: the parts the server reads, spelled out here. */
 export interface SerializedNode {
   id: string;
   name: string;
   type: string;
-  /** Present, in place of `children`, on a container the serializer cut at its depth limit. */
+  /** In place of `children`, on a container cut at the serializer's depth limit. */
   childCount?: number;
+  styles?: {
+    fills?: Array<{ type?: string; color?: string }>;
+    autoLayout?: { direction?: string; gap?: number };
+    padding?: { top: number; right: number; bottom: number; left: number };
+    cornerRadius?: number | string;
+  };
+  layout?: { sizingHorizontal?: string; sizingVertical?: string };
+  characters?: unknown;
   design?: {
     boundVariables?: Array<{
       property: string;
@@ -31,74 +32,67 @@ export interface SerializedNode {
       description?: string;
     };
   };
-  /** Dev Mode annotations: the designer's note and the properties it pins. */
   annotations?: Array<{ label?: string; properties?: string[] }>;
   children?: SerializedNode[];
   [key: string]: unknown;
 }
 
+/** The node and everything under it, in document order. */
+export function* walkNodes(node: SerializedNode): Generator<SerializedNode> {
+  yield node;
+  for (const child of node.children ?? []) yield* walkNodes(child);
+}
+
+/** A layer or token name as a CSS or file name: lower-case words joined by hyphens. */
+export const slugOf = (name: string): string =>
+  name
+    .trim()
+    .toLowerCase()
+    .replace(/[\s/_]+/g, "-")
+    .replace(/[^a-z0-9-]/g, "")
+    .replace(/-+/g, "-");
+
 export interface TokenUse {
-  /** The token's name, or its id when the name never resolved. */
+  /** Its id when the name never resolved. */
   name: string;
   kind: "variable" | "style";
-  /** The node property the token is bound to, e.g. `fills[0]` or `text`. */
+  /** The first property it was seen on, e.g. `fills[0]` or `text`. */
   property: string;
   collection?: string;
   /** Ids of every node using it, in document order. */
   usedBy: string[];
-  /** False when only the id was available. */
-  resolved?: boolean;
+  resolved?: false;
 }
 
-/**
- * Walks a serialized subtree and returns its tokens, deduplicated by name and
- * ordered by first use.
- * @param root - The serialized node to walk.
- * @returns One entry per distinct token.
- */
-export const collectTokens = (root: SerializedNode): TokenUse[] => {
-  // Keyed by kind as well as name: a paint style and a text style can share a
-  // name, and so can a variable and a style.
-  const byIdentity = new Map<string, TokenUse>();
-
-  const record = (token: Omit<TokenUse, "usedBy">, nodeId: string): void => {
-    const key = `${token.kind}:${token.name}`;
-    const existing = byIdentity.get(key);
-    if (existing) {
-      if (!existing.usedBy.includes(nodeId)) existing.usedBy.push(nodeId);
-      return;
-    }
-    byIdentity.set(key, { ...token, usedBy: [nodeId] });
-  };
-
-  const walk = (node: SerializedNode): void => {
-    for (const binding of node.design?.boundVariables ?? []) {
-      const resolved = typeof binding.variableName === "string";
-      const entry: Omit<TokenUse, "usedBy"> = {
-        name: resolved ? (binding.variableName as string) : binding.variableId,
-        kind: "variable",
-        property: binding.property,
-      };
-      if (binding.collectionName) entry.collection = binding.collectionName;
-      if (!resolved) entry.resolved = false;
-      record(entry, node.id);
-    }
-
-    for (const [property, style] of Object.entries(node.design?.styles ?? {})) {
-      if (style === "mixed") continue;
-      const resolved = typeof style.name === "string";
-      const entry: Omit<TokenUse, "usedBy"> = {
-        name: resolved ? (style.name as string) : style.id,
-        kind: "style",
+/** The tokens a tree uses, once each, by first use. A variable and a style may share a name. */
+export function collectTokens(root: SerializedNode): TokenUse[] {
+  const tokens = new Map<string, TokenUse>();
+  for (const { id: nodeId, design } of walkNodes(root)) {
+    const add = (
+      kind: TokenUse["kind"],
+      property: string,
+      id: string,
+      name?: string,
+      collection?: string
+    ) => {
+      const key = `${kind}:${name ?? id}`;
+      const token: TokenUse = tokens.get(key) ?? {
+        name: name ?? id,
+        kind,
         property,
+        ...(collection && { collection }),
+        usedBy: [],
+        ...(name === undefined && { resolved: false }),
       };
-      if (!resolved) entry.resolved = false;
-      record(entry, node.id);
+      tokens.set(key, token);
+      if (!token.usedBy.includes(nodeId)) token.usedBy.push(nodeId);
+    };
+    for (const bound of design?.boundVariables ?? []) {
+      add("variable", bound.property, bound.variableId, bound.variableName, bound.collectionName);
     }
-
-    for (const child of node.children ?? []) walk(child);
-  };
-
-  walk(root);
-  return [...byIdentity.values()];
-};
+    for (const [property, style] of Object.entries(design?.styles ?? {})) {
+      if (style !== "mixed") add("style", property, style.id, style.name);
+    }
+  }
+  return [...tokens.values()];
+}

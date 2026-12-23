@@ -1,5 +1,6 @@
 import http from "node:http";
 import type { AddressInfo } from "node:net";
+import type { z } from "zod";
 import {
   ACTIVITY_LIMIT,
   ActivityLog,
@@ -15,9 +16,9 @@ import { SERIALIZER_FILE, serveDashboard } from "./dashboard-http.js";
 import type { RelayStatus } from "./dashboard-http.js";
 import type { CallHistory } from "./history.js";
 import { LOCAL_TOOLS, withoutJobTools } from "./job-messages.js";
-import { rpcHistoryAs, rpcToolLabel, validateRpc } from "./schema.js";
-import { executeSaveScreenshots, sameFileSender } from "./tools.js";
-import type { ExportFormat } from "./tools.js";
+import { rpcHistoryAs, rpcToolLabel, validateRpc, type toolInputSchemas } from "./schema.js";
+import { sameFileSender } from "./same-file.js";
+import { executeSaveScreenshots } from "./save-files.js";
 import {
   BLANK_FILE_KEY,
   errorText,
@@ -323,13 +324,8 @@ export class Leader {
       exact === true || fileKey !== undefined,
       session
     );
-    const data = await executeSaveScreenshots(
-      sender,
-      params.items as Parameters<typeof executeSaveScreenshots>[1],
-      params.format as ExportFormat | undefined,
-      params.scale as number | undefined,
-      params.clip as boolean | undefined
-    );
+    const { items, ...defaults } = params as z.output<typeof toolInputSchemas.save_screenshots>;
+    const data = await executeSaveScreenshots(sender, items, defaults);
     const refused = exportsSent === 0 ? data.results[0]?.error : undefined;
     if (refused) {
       const finish = this.bridge.getActivity().start("save_screenshots", origin, null);

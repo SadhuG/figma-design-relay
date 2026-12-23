@@ -1,224 +1,149 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
-import type { LookupAddress } from "node:dns";
+import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import {
   fetchImageBytes,
   ImageAddressRefusal,
+  isBlockedIp,
   MAX_IMAGE_BYTES,
-  type ResolveHost,
+  type ImageFetchOptions,
 } from "./image-fetch.js";
 
-// The local test server stands in for a public host: the policy below allows
-// 127.0.0.1 and blocks everything else, so ::1 plays the internal address.
-const allowOnlyTestServer = (address: string) => address !== "127.0.0.1";
-const v4: LookupAddress = { address: "127.0.0.1", family: 4 };
-const v6: LookupAddress = { address: "::1", family: 6 };
+test("isBlockedIp refuses internal addresses, in IPv4, IPv6 and mapped form", () => {
+  const blocked =
+    "0.0.0.0 10.1.2.3 100.64.0.1 100.127.255.255 127.0.0.1 169.254.169.254 172.16.0.1 172.31.255.255 192.168.1.1 224.0.0.1 255.255.255.255 :: ::1 0:0:0:0:0:0:0:1 fc00::1 fdff::1 fe80::1 fe80::1%eth0 febf::1 ff02::1 ::ffff:127.0.0.1 ::ffff:7f00:1 ::FFFF:a9fe:a9fe ::ffff:nonsense nonsense";
+  const open =
+    "1.1.1.1 100.63.255.255 100.128.0.1 169.253.0.1 172.15.0.1 172.32.0.1 192.167.0.1 223.255.255.255 2606:4700::1111 fec0::1 ::ffff:8.8.8.8 ::ffff:808:808 ::2";
+  expect(blocked.split(" ").filter((address) => !isBlockedIp(address))).toEqual([]);
+  expect(open.split(" ").filter(isBlockedIp)).toEqual([]);
+});
 
-let server: http.Server;
-let port: number;
-let hits: http.IncomingMessage[];
-let respond: (req: http.IncomingMessage, res: http.ServerResponse) => void;
-
-beforeEach(async () => {
-  hits = [];
-  respond = (_req, res) => res.end("image-bytes");
-  server = http.createServer((req, res) => {
+describe("fetchImageBytes", () => {
+  // A local server stands in for a public host: the policy allows 127.0.0.1 and blocks the rest,
+  // so ::1 plays the internal address.
+  const isBlocked = (address: string) => address !== "127.0.0.1";
+  const v4 = { address: "127.0.0.1", family: 4 };
+  const v6 = { address: "::1", family: 6 };
+  const HOSTS: Record<string, Array<typeof v4>> = {
+    "image.invalid": [v4],
+    "mixed.invalid": [v4, v6],
+    "internal.invalid": [v6],
+    "nowhere.invalid": [],
+  };
+  let hits: http.IncomingMessage[];
+  let respond: http.RequestListener;
+  let lookups: string[];
+  const server = http.createServer((req, res) => {
     hits.push(req);
     respond(req, res);
   });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  port = (server.address() as AddressInfo).port;
-});
-
-afterEach(async () => {
-  server.closeAllConnections();
-  await new Promise<void>((resolve) => server.close(() => resolve()));
-});
-
-/** A resolver that answers from a table, counting lookups per hostname. */
-function table(entries: Record<string, LookupAddress[][]>) {
-  const calls: Record<string, number> = {};
-  const resolve: ResolveHost = async (hostname) => {
-    const n = calls[hostname] ?? 0;
-    calls[hostname] = n + 1;
-    const answers = entries[hostname];
-    if (!answers) throw new Error(`unexpected lookup: ${hostname}`);
-    return answers[Math.min(n, answers.length - 1)];
-  };
-  return { resolve, calls };
-}
-
-test("connects to the address that passed validation, not a second lookup", async () => {
-  // A rebinding resolver: public on the first answer, internal on every later one.
-  const { resolve, calls } = table({ "image.relay-test.invalid": [[v4], [v6]] });
-  const bytes = await fetchImageBytes(`http://image.relay-test.invalid:${port}/logo.png`, {
-    resolve,
-    isBlocked: allowOnlyTestServer,
+  let port: number;
+  beforeAll(async () => {
+    await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+    port = (server.address() as AddressInfo).port;
   });
-  expect(bytes.toString()).toBe("image-bytes");
-  expect(calls["image.relay-test.invalid"]).toBe(1);
-  expect(hits).toHaveLength(1);
-  // The pinned connection still names the original host.
-  expect(hits[0].headers.host).toBe(`image.relay-test.invalid:${port}`);
-});
-
-test("refuses a hostname when any of its addresses is blocked, without connecting", async () => {
-  const { resolve } = table({ "mixed.relay-test.invalid": [[v4, v6]] });
-  const error = await fetchImageBytes(`http://mixed.relay-test.invalid:${port}/logo.png`, {
-    resolve,
-    isBlocked: allowOnlyTestServer,
-  }).catch((e: unknown) => e);
-  expect(error).toBeInstanceOf(ImageAddressRefusal);
-  expect((error as Error).message).toContain("blocked internal");
-  expect(hits).toHaveLength(0);
-});
-
-test("revalidates and pins every redirect hop", async () => {
-  respond = (_req, res) => {
-    res.writeHead(302, { Location: `http://internal.relay-test.invalid:${port}/secret` });
-    res.end();
-  };
-  const { resolve } = table({
-    "image.relay-test.invalid": [[v4]],
-    "internal.relay-test.invalid": [[v6]],
+  beforeEach(() => {
+    hits = [];
+    lookups = [];
   });
-  const error = await fetchImageBytes(`http://image.relay-test.invalid:${port}/logo.png`, {
-    resolve,
-    isBlocked: allowOnlyTestServer,
-  }).catch((e: unknown) => e);
-  expect(error).toBeInstanceOf(ImageAddressRefusal);
-  expect((error as Error).message).toContain("blocked internal");
-  expect(hits).toHaveLength(1);
-});
+  afterAll(() => {
+    server.closeAllConnections();
+    server.close();
+  });
 
-test("a connected peer that turns out to be blocked is an ImageAddressRefusal", async () => {
-  // The address policy passes at validation time, then refuses the socket's actual peer.
-  let calls = 0;
-  const flipping = () => ++calls > 1;
-  const { resolve } = table({ "image.relay-test.invalid": [[v4]] });
-  const error = await fetchImageBytes(`http://image.relay-test.invalid:${port}/logo.png`, {
-    resolve,
-    isBlocked: flipping,
-  }).catch((e: unknown) => e);
-  expect(error).toBeInstanceOf(ImageAddressRefusal);
-  expect((error as Error).message).toContain("blocked internal");
-});
+  const fetchFrom = (host: string, options: ImageFetchOptions = {}) =>
+    fetchImageBytes(host.includes("://") ? host : `http://${host}:${port}/logo.png`, {
+      isBlocked,
+      resolve: async (hostname) => {
+        lookups.push(hostname);
+        return HOSTS[hostname];
+      },
+      ...options,
+    });
+  const failure = (...args: Parameters<typeof fetchFrom>): Promise<Error> =>
+    fetchFrom(...args).then(
+      () => new Error("It did not fail"),
+      (error) => error
+    );
 
-test("follows a redirect to an allowed host", async () => {
-  respond = (req, res) => {
-    if (req.url === "/logo.png") {
-      res.writeHead(301, { Location: "/final.png" });
-      res.end();
-    } else {
-      res.end("final-bytes");
+  // A second lookup could answer with an internal address (DNS rebinding).
+  test("connects to the validated address, naming the original host, without AVIF", async () => {
+    respond = (_req, res) => res.end("image-bytes");
+    expect((await fetchFrom("image.invalid")).toString()).toBe("image-bytes");
+    expect(lookups).toEqual(["image.invalid"]);
+    const { host, accept } = hits[0].headers;
+    expect(host).toBe(`image.invalid:${port}`);
+    expect(accept).toBe("image/png,image/jpeg,image/webp,image/gif;q=0.9,*/*;q=0.5");
+  });
+
+  test("follows redirects, up to five", async () => {
+    respond = (req, res) => {
+      if (req.url !== "/logo.png") return res.end("final-bytes");
+      return res.writeHead(301, { Location: "/final.png" }).end();
+    };
+    expect((await fetchFrom("image.invalid")).toString()).toBe("final-bytes");
+    respond = (_req, res) => res.writeHead(302, { Location: "/logo.png" }).end();
+    hits = [];
+    expect((await failure("image.invalid")).message).toBe("Image fetch exceeded 5 redirects");
+    expect(hits).toHaveLength(6);
+  });
+
+  test("refuses internal addresses: any of a host's, a literal, a redirect's, the peer's", async () => {
+    respond = (_req, res) =>
+      res.writeHead(302, { Location: `http://internal.invalid:${port}/secret` }).end();
+    let checks = 0;
+    const cases: Array<[string, number, ImageFetchOptions?]> = [
+      ["mixed.invalid", 0],
+      ["[::1]", 0],
+      ["image.invalid", 1],
+      // The address passes at validation, then the connected peer doesn't.
+      ["image.invalid", 0, { isBlocked: () => ++checks > 1 }],
+    ];
+    for (const [host, reached, options] of cases) {
+      hits = [];
+      const error = await failure(host, options);
+      expect(error).toBeInstanceOf(ImageAddressRefusal);
+      expect(error.message).toBe("Image URL resolves to a blocked internal address");
+      if (!options) expect(hits).toHaveLength(reached);
     }
-  };
-  const { resolve } = table({ "image.relay-test.invalid": [[v4]] });
-  const bytes = await fetchImageBytes(`http://image.relay-test.invalid:${port}/logo.png`, {
-    resolve,
-    isBlocked: allowOnlyTestServer,
+    expect(lookups).not.toContain("::1");
+    const scheme = await failure("ftp://example.com/a.png");
+    expect(scheme).toBeInstanceOf(ImageAddressRefusal);
+    expect(scheme.message).toBe("Image URL must use http or https");
   });
-  expect(bytes.toString()).toBe("final-bytes");
-  expect(hits.map((hit) => hit.url)).toEqual(["/logo.png", "/final.png"]);
-});
 
-test("reports a failing status without reading the body", async () => {
-  respond = (_req, res) => {
-    res.writeHead(404, "Not Found");
-    res.end("missing");
-  };
-  const { resolve } = table({ "image.relay-test.invalid": [[v4]] });
-  await expect(
-    fetchImageBytes(`http://image.relay-test.invalid:${port}/logo.png`, {
-      resolve,
-      isBlocked: allowOnlyTestServer,
-    })
-  ).rejects.toThrow("Failed to fetch image: 404 Not Found");
-});
-
-test("refuses a declared Content-Length over the limit", async () => {
-  respond = (_req, res) => {
-    res.writeHead(200, { "Content-Length": String(64 * 1024 * 1024) });
-    res.write("x");
-  };
-  const { resolve } = table({ "image.relay-test.invalid": [[v4]] });
-  await expect(
-    fetchImageBytes(`http://image.relay-test.invalid:${port}/logo.png`, {
-      resolve,
-      isBlocked: allowOnlyTestServer,
-    })
-  ).rejects.toThrow("Image exceeds");
-});
-
-test("the deadline covers a stalled response body", async () => {
-  respond = (_req, res) => {
-    res.writeHead(200, { "Content-Type": "image/png" });
-    res.write("partial");
-  };
-  const { resolve } = table({ "image.relay-test.invalid": [[v4]] });
-  await expect(
-    fetchImageBytes(`http://image.relay-test.invalid:${port}/logo.png`, {
-      resolve,
-      isBlocked: allowOnlyTestServer,
-      timeoutMs: 300,
-    })
-  ).rejects.toThrow("Timed out fetching image after 300ms");
-});
-
-test("literal blocked addresses are refused before any lookup", async () => {
-  const { resolve, calls } = table({});
-  await expect(
-    fetchImageBytes(`http://[::1]:${port}/logo.png`, { resolve, isBlocked: allowOnlyTestServer })
-  ).rejects.toThrow("blocked internal");
-  expect(calls).toEqual({});
-});
-
-test("image downloads never ask for AVIF", async () => {
-  const { resolve } = table({ "image.relay-test.invalid": [[v4]] });
-  await fetchImageBytes(`http://image.relay-test.invalid:${port}/logo.png`, {
-    resolve,
-    isBlocked: allowOnlyTestServer,
+  test("other failures are not address refusals", async () => {
+    const tooBig = `Image exceeds ${MAX_IMAGE_BYTES} bytes`;
+    const chunk = Buffer.alloc(MAX_IMAGE_BYTES / 2 + 1);
+    const cases: Array<[string, http.RequestListener, string?]> = [
+      ["Failed to fetch image: 404 Not Found", (_req, res) => res.writeHead(404).end("missing")],
+      ["Image redirect missing Location header: 302", (_req, res) => res.writeHead(302).end()],
+      [
+        tooBig,
+        (_req, res) => {
+          res.writeHead(200, { "Content-Length": MAX_IMAGE_BYTES + 1 }).write("x");
+        },
+      ],
+      [
+        tooBig,
+        (_req, res) => {
+          res.write(chunk);
+          res.end(chunk);
+        },
+      ],
+      ["Image URL hostname did not resolve", () => {}, "nowhere.invalid"],
+      [
+        "Timed out fetching image after 200ms",
+        (_req, res) => {
+          res.write("partial");
+        },
+      ],
+    ];
+    for (const [message, answer, host = "image.invalid"] of cases) {
+      respond = answer;
+      const error = await failure(host, { timeoutMs: message.startsWith("Timed") ? 200 : 5_000 });
+      expect(error.message).toBe(message);
+      expect(error).not.toBeInstanceOf(ImageAddressRefusal);
+    }
   });
-  const accept = String(hits[0].headers.accept);
-  expect(accept).toBe("image/png,image/jpeg,image/webp,image/gif;q=0.9,*/*;q=0.5");
-  expect(accept).not.toContain("avif");
-  expect(accept).not.toContain("image/*");
-});
-
-test("address-safety refusals are ImageAddressRefusal", async () => {
-  const { resolve } = table({ "mixed.relay-test.invalid": [[v4, v6]] });
-  const blocked = await fetchImageBytes(`http://mixed.relay-test.invalid:${port}/logo.png`, {
-    resolve,
-    isBlocked: allowOnlyTestServer,
-  }).catch((e: unknown) => e);
-  expect(blocked).toBeInstanceOf(ImageAddressRefusal);
-  const scheme = await fetchImageBytes("ftp://example.com/a.png", { resolve }).catch(
-    (e: unknown) => e
-  );
-  expect(scheme).toBeInstanceOf(ImageAddressRefusal);
-});
-
-test("a 404 and an oversize download are not address refusals", async () => {
-  const { resolve } = table({ "image.relay-test.invalid": [[v4]] });
-  const url = `http://image.relay-test.invalid:${port}/logo.png`;
-  respond = (_req, res) => {
-    res.writeHead(404, "Not Found");
-    res.end();
-  };
-  const missing = await fetchImageBytes(url, { resolve, isBlocked: allowOnlyTestServer }).catch(
-    (e: unknown) => e
-  );
-  expect(missing).toBeInstanceOf(Error);
-  expect(missing).not.toBeInstanceOf(ImageAddressRefusal);
-  expect((missing as Error).message).toContain("404");
-  respond = (_req, res) => {
-    res.writeHead(200, { "Content-Length": String(MAX_IMAGE_BYTES + 1) });
-    res.end();
-  };
-  const big = await fetchImageBytes(url, { resolve, isBlocked: allowOnlyTestServer }).catch(
-    (e: unknown) => e
-  );
-  expect(big).not.toBeInstanceOf(ImageAddressRefusal);
-  expect((big as Error).message).toContain("exceeds");
 });

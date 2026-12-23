@@ -3,150 +3,70 @@ import {
   checkResultSize,
   clampCrop,
   cropPixels,
-  MAX_PIXELS,
-  MAX_RESULT_SIDE_PX,
+  isOverSourceLimit,
   orientPixels,
-  sniffFormat,
   targetSize,
 } from "./image-math.js";
 
-describe("targetSize", () => {
-  test("maxSidePx keeps the aspect ratio", () => {
-    expect(targetSize(6000, 4000, { maxSidePx: 2000 })).toEqual({ width: 2000, height: 1333 });
-  });
-  test("never upscales", () => {
-    expect(targetSize(800, 600, { maxSidePx: 2000 })).toEqual({ width: 800, height: 600 });
-  });
-  test("width alone derives height", () => {
-    expect(targetSize(1000, 500, { width: 400 })).toEqual({ width: 400, height: 200 });
-  });
-  test("width and height are bounds: the image fits inside both", () => {
-    expect(targetSize(2400, 1600, { width: 1200, height: 630 })).toEqual({
-      width: 945,
-      height: 630,
-    });
-    expect(targetSize(2000, 1000, { width: 3000, height: 500 })).toEqual({
-      width: 1000,
-      height: 500,
-    });
-  });
-  test("maxSidePx and width together use the tighter bound", () => {
-    expect(targetSize(6000, 4000, { maxSidePx: 2000, width: 500 })).toEqual({
-      width: 500,
-      height: 333,
-    });
-  });
-  test("height alone derives width and is at least 1", () => {
-    expect(targetSize(1000, 500, { height: 100 })).toEqual({ width: 200, height: 100 });
-    expect(targetSize(1000, 1, { maxSidePx: 10 }).height).toBe(1);
-  });
+test.each<[string, number[], object, number[]]>([
+  ["maxSidePx keeps the proportions", [6000, 4000], { maxSidePx: 2000 }, [2000, 1333]],
+  ["nothing is enlarged", [800, 600], { maxSidePx: 2000 }, [800, 600]],
+  ["width alone", [1000, 500], { width: 400 }, [400, 200]],
+  ["height alone", [1000, 500], { height: 100 }, [200, 100]],
+  ["inside both", [2400, 1600], { width: 1200, height: 630 }, [945, 630]],
+  ["the tightest bound wins", [6000, 4000], { maxSidePx: 2000, width: 500 }, [500, 333]],
+  ["at least 1 px", [1000, 1], { maxSidePx: 10 }, [10, 1]],
+])("targetSize: %s", (_name, [width, height], bounds, [targetWidth, targetHeight]) => {
+  const target = { width: targetWidth, height: targetHeight };
+  expect(targetSize(width, height, bounds)).toEqual(target);
 });
 
-describe("clampCrop", () => {
-  test("clampCrop trims to the image", () => {
-    expect(clampCrop({ x: -10, y: 50, width: 200, height: 200 }, 100, 100)).toEqual({
-      x: 0,
-      y: 50,
-      width: 100,
-      height: 50,
-    });
-  });
-  test("clampCrop throws when nothing is left", () => {
-    expect(() => clampCrop({ x: 500, y: 0, width: 10, height: 10 }, 100, 100)).toThrow(
+test("a crop is trimmed to whole pixels inside the image, or refused when none are", () => {
+  const crop = (x: number, y: number, width: number, height: number) =>
+    clampCrop({ x, y, width, height }, 100, 100);
+  expect(crop(-10, 50, 200, 200)).toEqual({ x: 0, y: 50, width: 100, height: 50 });
+  expect(crop(0.6, 1.5, 1, 1)).toEqual({ x: 0, y: 1, width: 2, height: 2 });
+  for (const args of [[100, 0, 10, 10] as const, [0, -10, 10, 10] as const]) {
+    expect(() => crop(...args)).toThrow(
       "Crop area is outside the image (100×100). Pass x, y, width, height inside it."
     );
-  });
+  }
 });
 
-describe("sniffFormat", () => {
-  test("recognises magic bytes", () => {
-    expect(sniffFormat(Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0]))).toBe("png");
-    expect(sniffFormat(Uint8Array.from([0xff, 0xd8, 0xff, 0xe0]))).toBe("jpeg");
-    expect(sniffFormat(new TextEncoder().encode("GIF89a"))).toBe("gif");
-    expect(sniffFormat(new TextEncoder().encode("RIFF\0\0\0\0WEBPVP8 "))).toBe("webp");
-    expect(sniffFormat(new TextEncoder().encode("hello world!!"))).toBe("unknown");
-    expect(sniffFormat(new Uint8Array(0))).toBe("unknown");
-  });
+test("result and source limits: side and pixels", () => {
+  expect(() => checkResultSize(16_384, 2_400)).not.toThrow();
+  expect(() => checkResultSize(16_385, 10)).toThrow(/16385×10 px/);
+  expect(() => checkResultSize(6_325, 6_325)).toThrow(
+    "The result would be 6325×6325 px (40.1 million pixels). The limit is 16,384 px on a side and 40 million pixels; ask for a smaller size."
+  );
+  expect(isOverSourceLimit(32_767, 1_000)).toBe(false);
+  expect(isOverSourceLimit(8_000, 5_000)).toBe(false);
+  expect(isOverSourceLimit(32_768, 1)).toBe(true);
+  expect(isOverSourceLimit(8_001, 5_000)).toBe(true);
 });
 
-describe("checkResultSize", () => {
-  test("checkResultSize allows 16384×2400", () => {
-    expect(() => checkResultSize(16384, 2400)).not.toThrow();
+describe("moving pixels", () => {
+  /** An image whose red channel spells `text`. */
+  const image = (text: string, width: number) => ({
+    rgba: new Uint8Array([...text].flatMap((c) => [c.charCodeAt(0), 0, 0, 255])),
+    width,
+    height: text.length / width,
   });
-  test("checkResultSize refuses 16385 px on a side", () => {
-    expect(() => checkResultSize(16385, 10)).toThrow(/16385×10 px/);
-  });
-  test("checkResultSize's message states the limits it checks", () => {
-    const message = (() => {
-      try {
-        checkResultSize(MAX_RESULT_SIDE_PX + 1, 1);
-      } catch (error) {
-        return (error as Error).message;
-      }
-    })();
-    expect(message).toContain(`${MAX_RESULT_SIDE_PX.toLocaleString("en-US")} px on a side`);
-    expect(message).toContain(`${MAX_PIXELS / 1_000_000} million pixels;`);
-  });
-  test("checkResultSize refuses 6325×6325 and names both numbers", () => {
-    expect(() => checkResultSize(6325, 6325)).toThrow(
-      "The result would be 6325×6325 px (40.1 million pixels). The limit is 16,384 px on a side and 40 million pixels; ask for a smaller size."
-    );
-  });
-});
+  const spell = ({ rgba, width }: { rgba: Uint8Array; width: number }) =>
+    `${width}:${String.fromCharCode(...rgba.filter((_, i) => i % 4 === 0))}`;
 
-describe("cropPixels", () => {
   test("cropPixels copies the right rows and columns", () => {
-    // 4x3 image whose red channel is the pixel index.
-    const rgba = new Uint8Array(4 * 3 * 4);
-    for (let i = 0; i < 12; i++) rgba.set([i, 0, 0, 255], i * 4);
-    const out = cropPixels(rgba, 4, 3, { x: 1, y: 1, width: 2, height: 2 });
-    expect(out.width).toBe(2);
-    expect(out.height).toBe(2);
-    expect([...out.rgba].filter((_, i) => i % 4 === 0)).toEqual([5, 6, 9, 10]);
+    const cut = cropPixels(image("ABCDEFGHIJKL", 4), { x: 1, y: 1, width: 2, height: 9 });
+    expect(spell(cut)).toBe("2:FGJK");
   });
-  // Callers clamp first (clampCrop); an unclamped rectangle is a bug, not a zero-filled image.
-  test("cropPixels refuses a rectangle that is not inside the image", () => {
-    const rgba = new Uint8Array(4 * 3 * 4);
-    for (const rect of [
-      { x: 3, y: 0, width: 2, height: 1 },
-      { x: 0, y: 2, width: 1, height: 2 },
-      { x: -1, y: 0, width: 1, height: 1 },
-      { x: 0.5, y: 0, width: 1, height: 1 },
-    ]) {
-      expect(() => cropPixels(rgba, 4, 3, rect)).toThrow(/not inside the 4×3 image/);
-    }
-    expect(cropPixels(rgba, 4, 3, { x: 0, y: 0, width: 4, height: 3 }).width).toBe(4);
-  });
-});
 
-describe("orientPixels", () => {
-  // A 3x2 image whose pixel value is its own letter: A B C / D E F.
-  const src = new Uint8Array([..."ABCDEF"].flatMap((c) => [c.charCodeAt(0), 0, 0, 255]));
-  const letters = (rgba: Uint8Array) =>
-    String.fromCharCode(...Array.from({ length: rgba.length / 4 }, (_, i) => rgba[i * 4]));
-
-  test("orientation 1 is untouched", () => {
-    expect(orientPixels(src, 3, 2, 1).rgba).toBe(src);
-  });
-  test("orientation 6 turns a 3x2 buffer into a 2x3 one, a quarter turn clockwise", () => {
-    const out = orientPixels(src, 3, 2, 6);
-    expect([out.width, out.height]).toEqual([2, 3]);
-    expect(letters(out.rgba)).toBe("DAEBFC");
-  });
-  test("orientation 8 turns it counter-clockwise", () => {
-    const out = orientPixels(src, 3, 2, 8);
-    expect([out.width, out.height]).toEqual([2, 3]);
-    expect(letters(out.rgba)).toBe("CFBEAD");
-  });
-  test("orientation 3 turns it 180 degrees", () => {
-    const out = orientPixels(src, 3, 2, 3);
-    expect([out.width, out.height]).toEqual([3, 2]);
-    expect(letters(out.rgba)).toBe("FEDCBA");
-  });
-  test("the mirrored orientations", () => {
-    expect(letters(orientPixels(src, 3, 2, 2).rgba)).toBe("CBAFED");
-    expect(letters(orientPixels(src, 3, 2, 4).rgba)).toBe("DEFABC");
-    expect(letters(orientPixels(src, 3, 2, 5).rgba)).toBe("ADBECF");
-    expect(letters(orientPixels(src, 3, 2, 7).rgba)).toBe("FCEBDA");
+  test("orientPixels turns an image upright for each EXIF orientation", () => {
+    const upright = "3:ABCDEF 3:CBAFED 3:FEDCBA 3:DEFABC 2:ADBECF 2:DAEBFC 2:FCEBDA 2:CFBEAD";
+    const turned = [1, 2, 3, 4, 5, 6, 7, 8].map((o) => spell(orientPixels(image("ABCDEF", 3), o)));
+    expect(turned.join(" ")).toBe(upright);
+    // Pixels at an odd offset in a bigger buffer.
+    const { rgba, ...size } = image("ABCDEF", 3);
+    const view = new Uint8Array([9, ...rgba]).subarray(1);
+    expect(spell(orientPixels({ rgba: view, ...size }, 3))).toBe("3:FEDCBA");
   });
 });

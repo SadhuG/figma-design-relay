@@ -1,4 +1,4 @@
-import type { ExportFormat } from "./tools.js";
+export type ExportFormat = "PNG" | "SVG" | "JPG" | "PDF";
 
 /** An MCP tool result's content blocks. */
 export type ContentBlock =
@@ -8,7 +8,7 @@ export type ContentBlock =
 export type ToolResult = { content: ContentBlock[]; isError?: boolean };
 
 /** Formats MCP clients render inline. Support for SVG and PDF varies, so they stay text. */
-export const IMAGE_MIME_TYPES: Partial<Record<ExportFormat, string>> = {
+const IMAGE_MIME_TYPES: Partial<Record<ExportFormat, string>> = {
   PNG: "image/png",
   JPG: "image/jpeg",
 };
