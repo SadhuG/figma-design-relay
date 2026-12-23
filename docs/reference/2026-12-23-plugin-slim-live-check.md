@@ -6,15 +6,20 @@ rather than testing a new feature.
 
 ## Setup
 
-- **Candidate:** branch `chore/plugin-slim` at `e843415`. `plugin/dist/code.js` SHA-256
-  `b3aabc8b42aba530…`, `index.html` `981929ac44661ca3…`.
+- **Candidate:** branch `chore/plugin-slim` at `8f3c548`, the last commit that changes code.
+  `plugin/dist/code.js` SHA-256 `6442f3f043997529…`, `index.html` `d54b6c1f56bac860…`.
+- **Earlier build:** the rows marked † ran on `e843415` only. The commits from there to `8f3c548`
+  change the deep layout check's colour matching, page loading in a prototype trace, how a Dev
+  build stores its theme, the panel's cap on open requests and the ranking of free spots, and tidy the code for a turned
+  layer's corners and the diagram answer.
 - **Relay:** the candidate's own leader on 127.0.0.1:1995 (`server/.smoke/hold-leader.mjs`),
   restarted once in the middle with `FIGMA_DESIGN_RELAY_WAIT_MS=20000` for the job scenarios. The
-  Dev plugin (**Dev: plugin-slim, port 1995**) was started in each file after the build.
+  Dev plugin (**Dev: plugin-slim, port 1995**) was started in each file after each build.
 - **Calls:** through a follower, so each one crossed the follower hop.
 - **Figma:** the desktop app on a Starter plan, with scratch files only: **DS** (design), an
   untitled FigJam board and an untitled Slides deck.
-- **Cleanup:** each run removed the page, section or layers it had made.
+- **Cleanup:** the pages, sections and layers the runs made were removed, two test diagrams in
+  FigJam by hand.
 
 ## Tools
 
@@ -29,18 +34,18 @@ The FigJam miss is `get_libraries`, which answers `TypeError: cannot read proper
 `figma.teamLibrary` on that board. 0.15.0 reads it the same way, so this is not new, and it is left
 for a later fix.
 
-The design run was first done on `4f0cd24`, before the review's fixes: 91 of 91 too, and the
-screenshots of the test page and of the imported HTML are identical in both runs.
+The three runs gave the same results on `e843415`, and the design run on `4f0cd24` too. The pictures
+of the design file's test page and of the imported HTML are identical in all of its runs.
 
 ## Panel
 
 | Case                           | Result | What was seen                                                                                |
 | ------------------------------ | ------ | -------------------------------------------------------------------------------------------- |
 | Connected, light and dark      | PASS   | "Live on port 1995", the Dev pill; light in FigJam, dark in the design file, following Figma |
-| Relay stopped                  | PASS   | "Relay lost · retry in 3 s", "(no answer)" and **Retry now**                                 |
-| Relay started again            | PASS   | All three files came back by themselves with the same file keys                              |
+| Relay stopped †                | PASS   | "Relay lost · retry in 3 s", "(no answer)" and **Retry now**                                 |
+| Relay started again †          | PASS   | All three files came back by themselves with the same file keys                              |
 | A call and a script running    | PASS   | "… is working" for a call and "Script · …" for a job, with the agent's name                  |
-| Collapse and expand            | PASS   | The small bar shows the running script; it opens again to the full size                      |
+| Collapse and expand †          | PASS   | The small bar shows the running script; it opens again to the full size                      |
 | Theme switch (Dev builds only) | PASS   | One click gives "Light · override", the next goes back to "Dark · Figma"                     |
 
 ## Jobs
@@ -48,14 +53,14 @@ screenshots of the test page and of the imported HTML are identical in both runs
 `server/.smoke/jobs-live.mjs` through a follower, in DS: 19 passed, none failed and one was skipped
 (quick-call overhead, which needs a baseline build), the same as for 0.15.0.
 
-Six of the scenarios also ran in FigJam and in Slides: the three script-guard ones, the change
+Six of the scenarios also ran in FigJam and in Slides †: the three script-guard ones, the change
 record, cancelling a script and two scripts in a queue. All six pass in both. With the two tabs in
 the background, the cancel and queue scenarios first failed with Figma's own "Unable to establish
 connection to Figma after 10 seconds"; with the tab in front they pass.
 
-| Case                | Result | What was seen                                                         |
-| ------------------- | ------ | --------------------------------------------------------------------- |
-| One undo per script | PASS   | A script made five frames with pauses between; one Ctrl+Z removed all |
+| Case                  | Result | What was seen                                                         |
+| --------------------- | ------ | --------------------------------------------------------------------- |
+| One undo per script † | PASS   | A script made five frames with pauses between; one Ctrl+Z removed all |
 
 ## Not run
 
