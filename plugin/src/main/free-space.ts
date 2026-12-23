@@ -63,15 +63,14 @@ export function findFreeSpace(
   const bottom = extreme(Math.max, bottomOf);
   const widest = extreme(Math.max, (o) => o.width);
 
-  /** Where the box would sit centred on `near`, or the cluster's own corner. */
-  const target = near
-    ? { x: near.x + near.width / 2 - width / 2, y: near.y + near.height / 2 - height / 2 }
-    : { x: left, y: top };
+  /** Measured from the box's centre to `near`'s, or from its corner to the cluster's own. */
+  const from = near ? { x: width / 2, y: height / 2 } : { x: 0, y: 0 };
+  const to = near && { x: near.x + near.width / 2, y: near.y + near.height / 2 };
   const at = (x: number, y: number, kind: Candidate["kind"]): Candidate => ({
     x,
     y,
     kind,
-    distance: Math.hypot(x - target.x, y - target.y),
+    distance: Math.hypot(x + from.x - (to?.x ?? left), y + from.y - (to?.y ?? top)),
   });
   const order = (a: Candidate, b: Candidate) =>
     a.distance - b.distance ||
