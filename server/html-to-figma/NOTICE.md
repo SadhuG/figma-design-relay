@@ -1,60 +1,39 @@
-# Vendored: html-figma (browser-side serializer)
+# Derived from html-figma (browser-side serializer)
 
-The upstream files in this directory are vendored from
+The files in this directory are a rewrite of the browser half of
 [sergcen/html-to-figma](https://github.com/sergcen/html-to-figma)
-(npm package `html-figma`, version 0.3.1; source taken from commit
-`27dc42d04836044b1e04b3943c5e535db7f86e25`, the "0.3.1" commit at the head of
-`master` — upstream has no git tags), licensed under the MIT License.
+(npm package `html-figma`, version 0.3.1, commit
+`27dc42d04836044b1e04b3943c5e535db7f86e25`), licensed under the MIT License. The
+relay first vendored upstream's files with patches; they were later condensed into
+the four modules here, with the same output.
 
 Copyright (c) Sergei Savelev
 
-Vendored because the upstream package is unmaintained (last release ~5 years
-ago) and the relay serves its own patched copy of the browser half at
+Kept here because the upstream package is unmaintained (last release ~5 years
+ago) and the relay serves its own copy of the browser half at
 `/html-to-figma.js`, so agents no longer bundle html-figma themselves. The
 Figma-side renderer lives separately in `plugin/src/html-figma/`.
 
-## What is included
+- `index.ts` — `htmlToFigma` and `htmlToFigmaAsync`: walks the page, builds the layer tree.
+- `layer.ts` — one element, pseudo-element or text node → one layer, with its constraints.
+- `css.ts` — computed CSS values → Figma values, and SVG colour clean-up.
+- `images.ts` — which address an `<img>` gets, and embedding images in the export.
+- `skipped.ts` — counts the CSS that can't be carried over.
 
-- `browser/*.ts` — all of upstream `src/browser/` (`build-tree.ts` is kept as
-  upstream ships it, although nothing imports it).
-- `utils.ts`, `types.ts` — upstream `src/utils.ts` and `src/types.ts`, which the
-  browser files import.
+## Where it differs from upstream
 
-Upstream's tests, dev plugin and Figma-side files are not included.
-
-## Local changes
-
-Every local change in an upstream file is marked with a `// relay:` comment.
-Files without upstream counterparts (the entry `index.ts`, the relay's patch
-modules and their tests, `tsconfig.json`) are the relay's own. In summary:
-
-- `browser/dom-utils.ts`: removed `processImages` and its private helpers, the
-  only users of the `file-type` dependency; the relay adds no dependencies.
-  `inline-images.ts` fetches images in the page instead (`htmlToFigmaAsync`).
-- Minimal type fixes for current TypeScript and Figma typings: the obsolete
-  fourth `createTreeWalker` argument, `ShadowEffect` → `DropShadowEffect`, and an
-  `unknown` catch variable.
-- `browser/utils.ts`: `context` tolerates a missing `window` (tests set a fake
-  one with `setContext`); `replaceSvgFill` is the fixed one from `svg-colours.ts`.
-- `browser/html-to-figma.ts`: children are ordered top-most first by
-  `paint-order.ts`; skipped CSS is counted with `skipped.ts`; the root layer gains
-  `relaySerializer: 1` and `relaySkipped`. A layer goes under its nearest ancestor that became
-  a layer, so children of a parent with no box (`display: contents`, `<picture>`) are kept; when
-  the exported element itself has no box and holds several layers, a frame goes around them.
-- `browser/dom-utils.ts`: `getBoundingClientRectPseudo` creates its measuring span
-  through `context.document`, like the rest of the module, so `setContext` applies. The span
-  holds the pseudo-element's text (`pseudo-content.ts` reads it from the computed `content`),
-  and the real pseudo-element is switched off while the span is measured, so the box lands
-  where the pseudo-element renders instead of as an empty span after it. `htmlToFigma` adds one
-  `<style>` rule for the whole export (`withPseudoMeasuring`), and each measurement only sets
-  `data-relay-measure="before"` or `"after"` on its element; the attribute, the span and the
-  rule are removed in `finally` blocks.
-- `browser/text-to-figma.ts`: text layers carry `fontWeight` (`font-weight.ts`).
-- `browser/element-to-figma.ts`: SVG markup goes through `svgColours`; an `<img>` in a
-  `<picture>` takes the source the browser chose (`image-url.ts`), not its `src`.
-- `browser/dom-utils.ts`: `isHidden` also hides what a zero-width box clips, and no longer
-  counts `overflow` on a `display: contents` element.
-- All files are reformatted by the repository's Prettier config.
+- Children are ordered top-most first, in CSS paint order, and each layer goes under its nearest
+  ancestor that became a layer, so children of a parent with no box (`display: contents`,
+  `<picture>`) are kept. When the exported element itself has no box and holds several layers, a
+  frame goes around them.
+- The root layer carries `relaySerializer: 1` and `relaySkipped`.
+- A `::before`/`::after` is measured with its text, in its own place, while the real one is
+  switched off by one `<style>` rule for the whole export; the page is put back afterwards.
+- Text layers carry `fontWeight`; SVG colours are rewritten to hex; an `<img>` in a `<picture>`
+  takes the source the browser chose.
+- What a zero-width box clips is hidden too, and `overflow` on a `display: contents` element is
+  not counted.
+- `htmlToFigmaAsync` fetches images in the page; upstream's `processImages` is gone.
 
 ## Known limits
 
