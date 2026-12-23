@@ -3,11 +3,13 @@ import { afterRelayClosed, withDropAdvice } from "./job-messages.js";
 import { withOlderPluginAdvice } from "./older-plugin.js";
 import {
   cleanMatchedBy,
+  compact,
+  errorText,
   GUARDED_RPC_PATH,
   isReservedRelayKey,
   PINNED_RPC_PATH,
-  RPC_JOBS_PATH,
   pinMismatch,
+  RPC_JOBS_PATH,
   withFile,
 } from "./types.js";
 import type {
@@ -20,51 +22,91 @@ import type {
 } from "./types.js";
 import { olderLeaderRefusal, requiredFeature } from "./versions.js";
 
-/**
- * How long a follower waits for the leader. It must outlast the longest a leader holds a call:
- * the 170 s wait limit on a tracked tool, or a `get_job` waitMs of up to 60 s.
- */
+/** Longer than a leader holds any call: 170 s for a tracked tool, 60 s for a get_job wait. */
 export const FOLLOWER_RPC_TIMEOUT_MS = 210_000;
-
-/**
- * Params only a leader with jobs understands. An older leader's validation drops them without a
- * word, so a keyed retry through it would run the call again.
- */
-const JOB_ONLY_PARAMS = ["requestKey"] as const;
 
 /** What a keyed retry an older leader refused must check first: the next leader won't know it. */
 const EARLIER_ATTEMPT =
   "If an earlier attempt may have reached Figma (it timed out, or its answer was lost), the new leader does not know it: make sure that run has ended (closing or relaunching the plugin in its window ends it, and any other job there) and that the file open now is the one it ran in, not a copy of it, then inspect the file before retrying.";
 
-/**
- * The error for a call whose leader gave no answer, or only part of one. fetch's own words ("fetch failed") say
- * nothing of what an edit under way still does, and invite a blind retry.
- */
+/** An error the relay made carries a kind (a plugin's answer never does). */
+const tagged = (message: string, errorKind?: string): Error =>
+  Object.assign(new Error(message), errorKind ? { errorKind } : {});
+
+/** For a leader that gave no whole answer: fetch's own words would invite a blind retry. */
 function noAnswerMessage(requestType: string, err: unknown): string {
   const { code, cause } = (err ?? {}) as { code?: unknown; cause?: { code?: unknown } };
   // Node says ECONNREFUSED on the cause; Bun, on the error itself, that or ConnectionRefused.
   if ([cause?.code, code].some((c) => c === "ECONNREFUSED" || c === "ConnectionRefused")) {
     return "The relay leader session is not answering (the AI tool that ran it probably just closed). Nothing was sent to Figma. Another session takes over within seconds: send the call again.";
   }
-  const why = err instanceof Error ? err.message : String(err);
-  return `The connection to the relay leader session ended before it answered this ${requestType} call (${why}). ${afterRelayClosed(requestType)}`;
+  return `The connection to the relay leader session ended before it answered this ${requestType} call (${errorText(err)}). ${afterRelayClosed(requestType)}`;
+}
+
+/** What an older leader, which lacks a keyed call's route, would have done with it. */
+function noJobsRefusal(requestType: string): string {
+  const restart =
+    "Restart the other relay session (or its MCP client) so both run the same relay version";
+  switch (requestType) {
+    case "get_job":
+      return "The leader relay session is older than this one and can't look up a job by requestKey: it keeps no jobs. Restart the older relay session (or its MCP client) so both run the same relay version, then retry.";
+    case "search_design_system":
+      return `The leader relay session is older than this one and would drop requestKey. Nothing was sent to Figma. ${restart}, then retry; or send the search without requestKey (it changes nothing).`;
+    default:
+      return `The leader relay session is older than this one and would drop requestKey, so a retry could run this ${requestType} call twice. This attempt was not sent to Figma. ${restart}. ${EARLIER_ATTEMPT}`;
+  }
 }
 
 /**
- * Follower proxies MCP tool calls to the leader via HTTP /rpc.
+ * The route for a call, and why it is refused if the leader is too old to have that route: such
+ * a leader answers 404 before dispatching anything, where its /rpc would drop what it can't read.
+ * A newer route also holds what the ones after it are for, so the newest one needed wins.
  */
+function routeFor(
+  requestType: string,
+  params: Record<string, unknown> | undefined,
+  pinned: boolean
+): { path: string; refusal?: string } {
+  const keyed = params?.requestKey !== undefined;
+  const feature = requiredFeature(requestType, params);
+  if (feature) {
+    const refusal = `${olderLeaderRefusal(feature)}${keyed ? ` ${EARLIER_ATTEMPT}` : ""}`;
+    return { path: GUARDED_RPC_PATH, refusal };
+  }
+  if (keyed) return { path: RPC_JOBS_PATH, refusal: noJobsRefusal(requestType) };
+  if (requestType === "get_job" || requestType === "cancel_job") {
+    const refusal = `The leader relay session is older than this one and doesn't know ${requestType}; nothing was sent to Figma. Restart the other session (or this MCP client) so both run the same relay version.`;
+    return { path: RPC_JOBS_PATH, refusal };
+  }
+  if (pinned) {
+    const refusal =
+      "Not sent: the relay leader is older and cannot hold this request to the plugin session that answered this call's first request, so it could reach a copy of the file. Restart the relay so a current leader takes over, then call the tool again.";
+    return { path: PINNED_RPC_PATH, refusal };
+  }
+  return { path: "/rpc" };
+}
+
+const text = (value: unknown): string | undefined =>
+  typeof value === "string" ? value : undefined;
+
+/** Forwards this process's tool calls to the leader over HTTP. */
 export class Follower {
   constructor(private leaderUrl: string) {}
 
-  /** Proxy a request without params or an agent label through the leader's RPC endpoint. */
+  private post(path: string, request: RPCRequest, timeoutMs: number): Promise<Response> {
+    return fetch(`${this.leaderUrl}${path}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", [INSTANCE_HEADER]: INSTANCE_ID },
+      body: JSON.stringify(request),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+  }
+
   send(requestType: string, nodeIds?: string[], fileKey?: string): Promise<BridgeResponse> {
     return this.sendWithParams(requestType, nodeIds, undefined, fileKey);
   }
 
-  /**
-   * Forward tool inputs and an optional agent label with this process's activity identifier.
-   * Return the plugin data, or throw the leader's validation/operation error or a transport failure.
-   */
+  /** Resolves with the plugin's data; rejects with the leader's error or a transport failure. */
   async sendWithParams(
     requestType: string,
     nodeIds?: string[],
@@ -73,228 +115,102 @@ export class Follower {
     agent?: string,
     options: SendOptions = {}
   ): Promise<BridgeResponse> {
-    const rpcReq: RPCRequest = { tool: requestType, jobs: true };
-    if (nodeIds && nodeIds.length > 0) rpcReq.nodeIds = nodeIds;
-    if (params && Object.keys(params).length > 0) rpcReq.params = params;
-    // Sent whenever given, blank included: the leader refuses a blank key rather than read it
-    // as omitted.
-    if (fileKey !== undefined) rpcReq.fileKey = fileKey;
-    if (agent) rpcReq.agent = agent;
-    // A reserved key (`relay-…`, `…-w…`) names one document or window. Sent exact, so an older
-    // leader that would forgive an unknown key onto the only open file refuses it instead. A
-    // current leader knows these keys, and applies its own rules when `exactForKey` says why.
-    if (options.exact || options.session !== undefined) {
-      // A session pins the call, and a pin holds only on an exact call.
-      rpcReq.exact = true;
-    } else if (fileKey !== undefined && isReservedRelayKey(fileKey.trim())) {
-      rpcReq.exact = true;
-      rpcReq.exactForKey = true;
-    }
-    if (options.session !== undefined) rpcReq.session = options.session;
-    if (options.storedOnly) rpcReq.storedOnly = true;
-    if (options.historyAs !== undefined) rpcReq.historyAs = options.historyAs;
-    if (options.storedJobOf !== undefined) rpcReq.storedJobOf = options.storedJobOf;
-    // A request pinned to a session goes only to the route that enforces the pin: an older
-    // leader (elected mid-batch) ignores `session` on /rpc and could answer from a copy.
-    const pinned = options.session !== undefined;
-
-    // Errors the relay made carry `errorKind` (a plugin's answer never does), so a caller can
-    // tell an unknown outcome (timeout, lost connection) from a refusal.
-    const tagged = (message: string, errorKind?: string): Error =>
-      Object.assign(new Error(message), errorKind ? { errorKind } : {});
-    // A call with a newer parameter goes on the 0.15 route: a leader that swapped in older than
-    // 0.15 answers 404 there before dispatching, where its `/rpc` would strip the parameter.
-    const feature = requiredFeature(requestType, params);
-    // A keyed call travels on the jobs route, which a leader without jobs refuses (404) before
-    // dispatching: checked by the request itself, so a leader change in between can't slip by.
-    // A leader with jobs also enforces a pin there, so a keyed call that is pinned goes there too.
-    // So do the job tools: an older leader would pass cancel_job on to a plugin that obeys it.
-    const jobOnly = JOB_ONLY_PARAMS.find((name) => params?.[name] !== undefined);
-    const jobTool = requestType === "get_job" || requestType === "cancel_job";
-    // The 0.15 route comes first: a leader that serves it also has jobs and holds a pin there.
-    const route = feature
-      ? GUARDED_RPC_PATH
-      : jobOnly || jobTool
-        ? RPC_JOBS_PATH
-        : pinned
-          ? PINNED_RPC_PATH
-          : "/rpc";
-    const response = await fetch(`${this.leaderUrl}${route}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", [INSTANCE_HEADER]: INSTANCE_ID },
-      body: JSON.stringify(rpcReq),
-      signal: AbortSignal.timeout(FOLLOWER_RPC_TIMEOUT_MS),
-    }).catch((err: unknown) => {
-      const name = (err as { name?: unknown } | null)?.name;
-      throw tagged(
-        noAnswerMessage(requestType, err),
-        name === "TimeoutError" || name === "AbortError" ? "timeout" : "not-connected"
-      );
+    const { session, storedOnly, historyAs, storedJobOf } = options;
+    const pinned = session !== undefined;
+    // A reserved key is sent exact, so an older leader refuses it rather than forgive it onto the
+    // only open file; `exactForKey` tells a current leader, which knows these keys, why.
+    const reserved = fileKey !== undefined && isReservedRelayKey(fileKey.trim());
+    const exact = options.exact || pinned;
+    const request: RPCRequest = compact({
+      tool: requestType,
+      jobs: true,
+      nodeIds: nodeIds?.length ? nodeIds : undefined,
+      params: params && Object.keys(params).length > 0 ? params : undefined,
+      // Blank included: the leader refuses a blank key rather than read it as omitted.
+      fileKey,
+      agent: agent || undefined,
+      exact: exact || reserved || undefined,
+      exactForKey: (!exact && reserved) || undefined,
+      session,
+      storedOnly: storedOnly || undefined,
+      historyAs,
+      storedJobOf,
     });
-    if (feature && response.status === 404) {
-      // Refused before dispatch, so a caller may act on it (create_image sends plain bytes).
-      const keyed = jobOnly !== undefined ? ` ${EARLIER_ATTEMPT}` : "";
-      throw tagged(`${olderLeaderRefusal(feature)}${keyed}`, "validation");
-    }
-    if (jobOnly !== undefined && response.status === 404) {
-      const restart =
-        "Restart the other relay session (or its MCP client) so both run the same relay version";
-      // get_job by requestKey is a lookup, not a call that could run twice; never a list either.
-      // An older leader has no jobs at all, so get_job is no way round it: only a restart is.
-      throw tagged(
-        requestType === "get_job"
-          ? `The leader relay session is older than this one and can't look up a job by requestKey: it keeps no jobs. Restart the older relay session (or its MCP client) so both run the same relay version, then retry.`
-          : requestType === "search_design_system"
-            ? `The leader relay session is older than this one and would drop ${jobOnly}. Nothing was sent to Figma. ${restart}, then retry; or send the search without ${jobOnly} (it changes nothing).`
-            : `The leader relay session is older than this one and would drop ${jobOnly}, so a retry could run this ${requestType} call twice. This attempt was not sent to Figma. ${restart}. ${EARLIER_ATTEMPT}`,
-        "validation"
-      );
-    }
-
-    if (jobTool && response.status === 404) {
-      throw tagged(
-        `The leader relay session is older than this one and doesn't know ${requestType}; nothing was sent to Figma. Restart the other session (or this MCP client) so both run the same relay version.`,
-        "validation"
-      );
-    }
-
-    if (pinned && response.status === 404) {
-      throw tagged(
-        "Not sent: the relay leader is older and cannot hold this request to the plugin session that answered this call's first request, so it could reach a copy of the file. Restart the relay so a current leader takes over, then call the tool again.",
-        "validation"
-      );
-    }
-
+    const route = routeFor(requestType, params, pinned);
+    const response = await this.post(route.path, request, FOLLOWER_RPC_TIMEOUT_MS).catch((err) => {
+      const timedOut = ["TimeoutError", "AbortError"].includes(err?.name);
+      throw tagged(noAnswerMessage(requestType, err), timedOut ? "timeout" : "not-connected");
+    });
+    if (route.refusal && response.status === 404) throw tagged(route.refusal, "validation");
     if (!response.ok) {
-      // The leader answers validation failures with a 400 whose body names the
-      // offending field — surface it instead of a bare status code (#35).
+      // A 400's body names the offending field (#35).
       const body = (await response.json().catch(() => null)) as RPCResponse | null;
-      throw tagged(
-        body?.error ?? `Leader returned status ${response.status}`,
-        response.status === 400 ? "validation" : undefined
-      );
+      const kind = response.status === 400 ? "validation" : undefined;
+      throw tagged(body?.error ?? `Leader returned status ${response.status}`, kind);
     }
-
-    // The leader answers 200 only once the call is over, so an answer cut off on its way here may
-    // be that of an edit already made.
-    const rpcResp = (await response.json().catch((err: unknown) => {
+    // A 200 means the call is over, so an answer cut off on its way may be of an edit made.
+    const answer = (await response.json().catch((err: unknown) => {
       throw tagged(noAnswerMessage(requestType, err), "not-connected");
     })) as RPCResponse;
 
-    // The file that answered, on a result and on a stored error alike.
-    const matchedBy = cleanMatchedBy(rpcResp.matchedBy);
-    const answeredBy = {
-      ...(rpcResp.fileKey ? { fileKey: rpcResp.fileKey } : {}),
-      ...(rpcResp.fileName !== undefined ? { fileName: rpcResp.fileName } : {}),
-      ...(typeof rpcResp.session === "string" ? { session: rpcResp.session } : {}),
-      ...(matchedBy ? { matchedBy } : {}),
-    };
-
-    // A storedOnly call is a lookup: "no stored job", a job that failed and a requestKey used
-    // for another call are all its answer, so they come back as the bridge gives them locally.
-    // Only a lookup that got no answer throws.
-    if (options.storedOnly && rpcResp.error) {
-      return {
-        type: requestType,
-        requestId: "",
-        error: rpcResp.error,
-        ...(typeof rpcResp.code === "string" ? { code: rpcResp.code } : {}),
-        ...answeredBy,
-      };
-    }
-
-    if (rpcResp.error) {
-      // An older leader adds no advice (to relaunch, or on what a dropped connection leaves
-      // running) and passes no code: the follower adds it here, once, whichever side adds it.
-      const code = typeof rpcResp.code === "string" ? rpcResp.code : undefined;
-      const error = withDropAdvice(
-        withOlderPluginAdvice(rpcResp.error, code, requestType),
-        code,
-        requestType
-      );
-      // Names the file the request reached, when the leader said, as the bridge does locally.
-      // The plugin's structured code (image-missing) rides along for the caller to act on.
-      const failure = Object.assign(tagged(error, rpcResp.errorKind), code ? { code } : {});
-      throw withFile(failure, {
-        ...rpcResp,
-        matchedBy,
+    const answeredBy = compact({
+      fileKey: answer.fileKey || undefined,
+      fileName: answer.fileName,
+      session: text(answer.session),
+      matchedBy: cleanMatchedBy(answer.matchedBy),
+    });
+    const reply = { type: requestType, requestId: "" };
+    const code = text(answer.code);
+    if (answer.error) {
+      // A lookup's refusal is its answer, as the bridge gives it locally.
+      if (storedOnly) return { ...reply, error: answer.error, ...compact({ code }), ...answeredBy };
+      // An older leader adds no advice and passes no code; each side adds the advice once.
+      const advised = withOlderPluginAdvice(answer.error, code, requestType);
+      const failure = tagged(withDropAdvice(advised, code, requestType), answer.errorKind);
+      throw withFile(Object.assign(failure, code ? { code } : {}), {
+        ...answer,
+        matchedBy: answeredBy.matchedBy,
       });
     }
-
-    // Whatever the leader is, a pinned answer is used only from exactly that key and session.
-    if (pinned) {
-      const session = typeof rpcResp.session === "string" ? rpcResp.session : undefined;
-      const mismatch = pinMismatch(
-        { fileKey: rpcResp.fileKey, session },
-        fileKey ?? "",
-        options.session!
-      );
-      if (mismatch) throw new Error(mismatch);
-    }
-
-    return {
-      type: requestType,
-      requestId: "",
-      data: rpcResp.data,
-      ...(rpcResp.notice ? { notice: rpcResp.notice } : {}),
-      ...answeredBy,
-    };
+    // Whatever the leader is, a pinned answer counts only from exactly that key and session.
+    const mismatch = pinned ? pinMismatch(answeredBy, fileKey ?? "", session) : undefined;
+    if (mismatch) throw new Error(mismatch);
+    const notice = answer.notice || undefined;
+    return { ...reply, data: answer.data, ...compact({ notice }), ...answeredBy };
   }
 
-  /** Fetch public connected-file identities via RPC, counting this process as a follower caller. */
   async listConnectedFiles(): Promise<ConnectedFile[]> {
     return (await this.listFiles()).files;
   }
 
   /**
-   * Connected files plus the leader's version (absent from a leader that predates it). With
-   * `sessions`, each file also carries its plugin session (an internal listing; an older leader
-   * leaves them out, and a session that is not a string is dropped).
+   * Connected files, the leader's version and the keys it saw disconnect within the hour (both
+   * absent from a leader too old to send them). `sessions` adds each file's plugin session.
    */
-  async listFiles(options: { sessions?: boolean } = {}): Promise<{
+  async listFiles({ sessions = false }: { sessions?: boolean } = {}): Promise<{
     files: ListedFile[];
     serverVersion?: string;
-    /** Keys the leader saw disconnect within the hour (absent from an older leader). */
     departedKeys?: string[];
   }> {
-    const request: RPCRequest = {
-      tool: "list_files",
-      ...(options.sessions ? { sessions: true } : {}),
-    };
-    const response = await fetch(`${this.leaderUrl}/rpc`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", [INSTANCE_HEADER]: INSTANCE_ID },
-      body: JSON.stringify(request),
-      signal: AbortSignal.timeout(5_000),
-    });
-
-    if (!response.ok) {
-      throw new Error(`Leader returned status ${response.status}`);
-    }
-
-    const rpcResp = (await response.json()) as RPCResponse;
-    if (rpcResp.error) {
-      throw new Error(rpcResp.error);
-    }
-
-    const files = ((rpcResp.data as ListedFile[]) ?? []).map((file) => {
-      const { session, ...rest } = file;
-      return options.sessions && typeof session === "string" ? { ...rest, session } : rest;
-    });
-    return {
+    const request = { tool: "list_files", ...(sessions ? { sessions } : {}) };
+    const response = await this.post("/rpc", request, 5_000);
+    if (!response.ok) throw new Error(`Leader returned status ${response.status}`);
+    const answer = (await response.json()) as RPCResponse;
+    if (answer.error) throw new Error(answer.error);
+    const { serverVersion, departedKeys } = answer;
+    const files = ((answer.data as ListedFile[]) ?? []).map(({ session, ...file }) =>
+      compact({ ...file, session: sessions ? text(session) : undefined })
+    );
+    return compact({
       files,
-      ...(rpcResp.serverVersion ? { serverVersion: rpcResp.serverVersion } : {}),
-      ...(Array.isArray(rpcResp.departedKeys)
-        ? {
-            departedKeys: rpcResp.departedKeys.filter(
-              (key): key is string => typeof key === "string"
-            ),
-          }
-        : {}),
-    };
+      serverVersion: serverVersion || undefined,
+      departedKeys: Array.isArray(departedKeys)
+        ? departedKeys.filter((key) => typeof key === "string")
+        : undefined,
+    });
   }
 
-  /** Send an identified heartbeat; report false on timeout, transport failure or non-OK response. */
+  /** An identified heartbeat: whether a healthy leader answers. */
   async ping(): Promise<boolean> {
     try {
       const response = await fetch(`${this.leaderUrl}/ping`, {
