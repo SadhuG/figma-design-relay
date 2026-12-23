@@ -7,33 +7,35 @@ paths:
 
 ## Landmarks
 
-- `plugin/src/main/code.ts:552` — the dispatcher calls `assertEditorSupports` before any tool runs.
-- `plugin/src/main/capabilities.ts:64` — `CAPABILITIES`; `:148` — `assertEditorSupports`, which
+- `plugin/src/main/code.ts:719` — `handlers`, one entry per request type; `handleRequest` (`:1500`)
+  calls `assertEditorSupports` before any of them runs. `server/src/reads.test.ts` and
+  `capabilities.test.ts` read the table's keys from the source, between `const handlers = {` and
+  `} satisfies`, so keep both lines.
+- `plugin/src/main/capabilities.ts:39` — `CAPABILITIES`; `:70` — `assertEditorSupports`, which
   takes the editor as a parameter rather than reading `figma.editorType`, so the gate is
   unit-testable. **The table is keyed by the request type the plugin receives, not the MCP tool
   name** — `generate_diagram` arrives as `render_diagram`, and an entry under the tool name never
   matches; `tool` on an entry sets the name the refusal shows. Tools absent from the table run
-  everywhere. `capabilities.regression.test.ts` fails if a tool turns design-only without being
+  everywhere. `capabilities.test.ts` fails if a tool turns design-only without being
   listed, or if anything but the three prototype reads (`get_prototype_connections`,
   `trace_prototype_flow`, `get_node_prototype`) allows Dev Mode. `get_node_prototype` is not a
   request type: `get_node` checks it only when `includePrototype` is set, so plain `get_node` runs
   everywhere.
 - The upstream-synced tools keep their Figma-free logic in modules that take lookups as
-  parameters: `prototype.ts` (`PrototypeContext`), `svg.ts`, `node-properties.ts` (preflight, then
-  apply), `layout-actions.ts` and `text-target.ts`. Batches and layout helpers check every input
-  before the first write; the creators resolve `parentId` before creating and `removeOnFailure`
-  after.
-- `plugin/src/main/serializer.ts:506` — `serializeNode`, `async` and awaited at four call sites in
-  `code.ts`. Only `get_design_context` type-errors if you forget an `await` — the other three type
-  `data` as `unknown` and will happily ship an unresolved promise. The `figma` lookups it hands to
-  `references.ts` live at `:412`; the helper modules never name the global.
+  parameters: `prototype.ts` (`PrototypeHost`), `node-properties.ts` (preflight, then apply),
+  `layout-actions.ts` and `text-target.ts`. Batches and layout helpers check every input before
+  the first write. The simple creators in `code.ts` go through `create`/`creator`: it resolves
+  `parentId` before creating and removes the new layer if a later step fails.
+- `plugin/src/main/serializer.ts:205` — `serializeNode`, `async` and awaited at four call sites in
+  `code.ts`. A `Handler` may return anything, so a forgotten `await` type-checks and ships an
+  unresolved promise. Its `figma` lookups live at `:43`; `node-fields.ts`, which reads what needs
+  no waiting, never names the global.
   `docs/reference/serialized-nodes.md` documents the emitted shape — update it with the serializer.
-- `plugin/src/main/code.ts:2564` — the UI block that closes the file: window sizing (numbers in
-  `panel-size.ts`), the `ui-collapsed` and `theme-override` `figma.clientStorage` keys, and the
+- `plugin/src/main/code.ts:1526` — the UI block: window sizing, the `ui-collapsed` and `theme-override` `figma.clientStorage` keys, and the
   `request-ui-state` / `set-ui-collapsed` / `set-theme-override` messages. `figma.showUI` runs
   with `visible: false` and the panel is shown only once both stored values resolve, so anything
   that returns early before `figma.ui.show()` leaves the window invisible. Came from upstream
-  `ef0cf04`; leave it alone when editing the dispatcher above it.
+  `ef0cf04`; leave it alone when editing the handlers above it.
 
 ## Constraints
 
@@ -52,7 +54,7 @@ paths:
   `:root.figma-dark:not([data-theme="light"]), :root[data-theme="dark"]`. `figma-dark` comes from
   `showUI`'s `themeColors: true` and changes live; `data-theme` is the dev build's override and
   is never set by a stable build. Don't key anything on Figma's class beyond that selector and
-  `theme.ts`: Figma rewrites it. **FigJam has no dark UI**, so there the class stays
+  `src/theme.ts`: Figma rewrites it. **FigJam has no dark UI**, so there the class stays
   `figma-light` whatever Figma's theme preference says; a light panel in a dark-preference FigJam
   is correct (seen live on 2026-10-23), not a bug.
 - **Dev-only UI is gated on `VITE_FIGMA_DESIGN_RELAY_SLOT`**, set by `uiDefine` (UI) and
@@ -61,8 +63,8 @@ paths:
   helpers and its message handler: `DEV_BUILD` is `Boolean(import.meta.env.…)`, a value Rollup's
   tree-shaking doesn't fold, and the unminified main bundle keeps those guarded paths. The guards
   keep it from reading, storing or posting an override. Test that behaviour
-  (`theme-override.test.ts`'s stable cases), not the bundle text. A dev build opens at 145 px
-  instead of 121 for its Theme row (`src/main/panel-size.ts`); change both if the panel's rows
+  (`theme.test.ts`'s stable cases), not the bundle text. A dev build opens at 145 px
+  instead of 121 for its Theme row (`UI_EXPANDED_HEIGHT` in `code.ts`); change both if the panel's rows
   change.
 - **The main thread delivers messages to the panel only when it yields.** A walk of resolved
   promises (the serializer) never does, so its `figma.ui.postMessage` calls all arrive with the
@@ -82,7 +84,7 @@ paths:
 - **Reading a permission-gated global is what throws.** Without `teamlibrary` in the manifest, the
   property read `figma.teamLibrary` throws before any method runs, so passing it as an argument
   escapes every try/catch in the callee. Pass a getter (`() => figma.teamLibrary`) and read it
-  inside `withPermissionContext`. Same for `figma.currentUser`.
+  inside `gated` (`library.ts`). Same for `figma.currentUser`.
 - **Direct `eval`, never `(0, eval)`.** Figma wraps plugin code in `with (scopeProxy) { … }`; only a
   direct eval inherits that scope and resolves `figma`. Isolated in `src/main/eval-direct.ts`.
 - **Scripts are not atomic.** The Plugin API has no rollback, so a `run_script` that throws
@@ -94,7 +96,7 @@ paths:
 - **A new FigJam connector is not in a known state.** It takes the line type last picked in the
   user's toolbar, and a `STRAIGHT` one refuses every magnet but `CENTER` and `NONE`; its
   `text.fontName` is `{ family: "", style: "" }` until it has text, and loading that throws. Attach
-  through `attachConnector` and load label fonts through `labelFont` (`diagram.ts`). Both passed
+  through `joinEnds` and load label fonts through `labelFont` (`diagram.ts`). Both passed
   every unit test and failed on the first live board.
 - **`editorType` cannot hold both `dev` and `figjam`.** A manifest Figma rejects closes the plugin
   instead of hot-reloading it — it drops off `list_files` and no rebuild revives it; relaunch from
@@ -112,18 +114,18 @@ paths:
   and `allowedDomains` narrowed to the slot's port) and writes it to `dist/`. Any other manifest
   change — permissions, `editorType` — reaches both builds.
 - **`clone()` of a node on another page lands on the current page,** not beside the original —
-  seen live on 2026-10-18. Put copies back with `keepBesideOriginal` (`layout-actions.ts`), as
+  seen live on 2026-10-18. Copy with `duplicateInPlace` (`layout-actions.ts`), as
   `duplicate_nodes` and `duplicate_with_offset` do. Figma refuses new children anywhere inside an
-  instance, so both refuse instance layers first (`assertDuplicableInPlace`) and remove their
+  instance, so both refuse instance layers first (`assertDuplicable`) and remove their
   copies if a later one fails.
 - **An unattached `ConnectorEndpoint.position` is a canvas location,** whatever the connector's
   parent. `create_connector` takes free ends relative to the parent and maps them through its
-  `absoluteTransform` (`toCanvasPoint`).
+  `absoluteTransform` (`joinEnds`).
 - **Each endpoint assignment can reparent a connector** — seen live on 2026-10-18. Once an end
   names a node, Figma moves the connector into the closest container its ends share, and a bare
   `{ position }` counts as the page, so a node end plus a bare free end in a section lands on the
   page. A free end beside a node end is therefore `{ endpointNodeId: parent.id, position }`
-  (`freeEndBesideNode`), read in the parent's own coordinates — not mapped to the canvas.
+  (`joinEnds`), read in the parent's own coordinates — not mapped to the canvas.
   Appending after the ends are set is no fix: the connector keeps its old geometry shifted by the
   move until something lays it out again. `create_connector` checks the final parent and removes a
   connector that landed elsewhere.

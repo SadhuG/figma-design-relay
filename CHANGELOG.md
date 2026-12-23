@@ -21,6 +21,24 @@ Versions `0.9.0`–`0.11.0` have no tag of their own, so their headings have no 
 
 ## [Unreleased]
 
+## [0.15.1] - 2026-12-23
+
+The Figma plugin has the same tools, panel and answers in half the source.
+
+### Changed
+
+- The plugin's source went from 16,840 lines to 8,403 and its tests from 18,090 to about 9,040.
+  Its main script is a third smaller (333 kB to 220 kB). In a sample of 420 planted bugs, the
+  shorter test suite catches 81%; the longer one caught 64%.
+- A few error messages read differently: a layer that cannot be duplicated, a saved helper that is
+  not a function, a script result Figma cannot send. When a call has two mistakes at once, the
+  other one may be reported first.
+
+### Fixed
+
+- `create_frame`, `create_text`, `create_shape` and `create_image` no longer leave a stray layer
+  behind when a later step of the call fails.
+
 ## [0.15.0] - 2026-12-23
 
 Release 4 of the [relay reliability plan](https://github.com/SadhuG/figma-design-relay/blob/main/docs/superpowers/plans/2026-11-02-relay-reliability/00-overview.md):
@@ -796,7 +814,8 @@ Phase 1: `run_script`, the Plugin API escape hatch (R1–R10). The first version
 
 The upstream `@gethopp/figma-mcp-bridge` code this fork started from.
 
-[Unreleased]: https://github.com/SadhuG/figma-design-relay/compare/v0.15.0...HEAD
+[Unreleased]: https://github.com/SadhuG/figma-design-relay/compare/v0.15.1...HEAD
+[0.15.1]: https://github.com/SadhuG/figma-design-relay/compare/v0.15.0...v0.15.1
 [0.15.0]: https://github.com/SadhuG/figma-design-relay/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/SadhuG/figma-design-relay/compare/v0.13.0...v0.14.0
 [0.13.0]: https://github.com/SadhuG/figma-design-relay/compare/v0.12.0...v0.13.0

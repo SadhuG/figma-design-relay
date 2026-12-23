@@ -2,30 +2,46 @@ import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { CAPABILITIES } from "../../plugin/src/main/capabilities";
+import { layoutActions } from "../../plugin/src/main/layout-actions";
 import { isEditingRequest } from "../../plugin/src/main/undo";
 import { CHANGING_REQUESTS, READ_REQUESTS, isReadRequest } from "./reads.js";
 
 /**
- * Every string-literal case in the dispatcher's `switch (request.type)`, whatever characters it
- * holds (digits included), so no request type escapes classification.
+ * Every key of the dispatcher's `handlers` table, plain, quoted or a method, whatever characters it
+ * holds (digits included), so no request type escapes classification. A spread is returned as
+ * `...name`: its keys are elsewhere.
  */
 const requestTypesIn = (source: string): string[] => {
-  const start = source.indexOf("switch (request.type)");
+  const start = source.indexOf("\nconst handlers = {");
+  const end = source.indexOf("\n} satisfies ", start);
   expect(start).toBeGreaterThan(-1);
-  const cases = source.slice(start).matchAll(/case\s+(["'`])([^"'`]+)\1\s*:/g);
-  return [...new Set([...cases].map((match) => match[2]))].sort();
+  expect(end).toBeGreaterThan(start);
+  const keys = source
+    .slice(start, end)
+    .matchAll(/^ {2}(?:async )?(?:(["'`])([^"'`]+)\1|((?:\.{3})?[\w$]+))\s*[:(,]/gm);
+  return [...new Set([...keys].map((match) => match[2] ?? match[3]))].sort();
 };
 
-/** Every request type the plugin's dispatcher handles, read from its switch. */
-const pluginRequestTypes = (): string[] =>
-  requestTypesIn(
-    readFileSync(path.join(import.meta.dir, "..", "..", "plugin", "src", "main", "code.ts"), "utf8")
-  );
+/** Every request type the plugin's dispatcher handles: its table and the layout actions. */
+const pluginRequestTypes = (): string[] => {
+  const code = path.join(import.meta.dir, "..", "..", "plugin", "src", "main", "code.ts");
+  // The one spread, built from `layoutActions`. Another one would fail the test below.
+  return requestTypesIn(readFileSync(code, "utf8"))
+    .flatMap((key) => (key === "...layoutHandlers" ? Object.keys(layoutActions) : key))
+    .sort();
+};
 
-test("the case reader finds request types with digits and other characters", () => {
+test("the table reader finds quoted keys, methods, digits, shorthands and spreads", () => {
   const source =
-    'switch (request.type) {\n  case "get_node":\n  case "create_3d_shape":\n  case "v2-read": {';
-  expect(requestTypesIn(source)).toEqual(["create_3d_shape", "get_node", "v2-read"]);
+    '\nconst handlers = {\n  get_node: 1,\n    inner: 2,\n  "v2-read": 3,\n  create_3d_shape() {},\n  async paged() {},\n  whoami,\n  ...more,\n} satisfies X';
+  expect(requestTypesIn(source)).toEqual([
+    "...more",
+    "create_3d_shape",
+    "get_node",
+    "paged",
+    "v2-read",
+    "whoami",
+  ]);
 });
 
 // The bridge forgives a wrong fileKey only for a read. A new request type must be classified,
