@@ -827,39 +827,29 @@ const runScriptRequest: Handler = async ({ params, requestId }, job) => {
         use.filter((name) => typeof name === "string")
       )
     : undefined;
-  const outcome = await runScriptWithFonts(
+  const run = (source: string) =>
+    job
+      ? runScript(source, undefined, {
+          figma: guardFigma(figma, job, {
+            onSetCurrentPage: (page) => activeTracker?.visit(page as PageNode),
+          }),
+          relay: {
+            progress: scriptProgress((progress) => postJobProgress(requestId, progress)),
+            cancelled: () => job.cancelled,
+          },
+          // Declared its own figma: no guard, so no cancel and no early queue release.
+          onUnguarded: () => void (job.unguarded = true),
+          helpers,
+          // Checked after its fonts loaded, just before the body runs.
+          mayStart: () => !pastStart(job),
+        })
+      : runScript(source);
+  return runScriptWithFonts(
     code,
-    Array.isArray(fonts) ? fonts : undefined,
+    Array.isArray(fonts) ? fonts : [],
     params.fontsOptional === true,
-    {
-      load: (font) => figma.loadFontAsync(font),
-      catalogue: fontCatalogue,
-      run: (source) =>
-        job
-          ? runScript(source, undefined, {
-              figma: guardFigma(figma, job, {
-                onSetCurrentPage: (page) => activeTracker?.visit(page as PageNode),
-              }),
-              relay: {
-                progress: scriptProgress((progress) => postJobProgress(requestId, progress)),
-                cancelled: () => job.cancelled,
-              },
-              // Declared its own figma: no guard, so no cancel and no early queue release.
-              onUnguarded: () => void (job.unguarded = true),
-              helpers,
-              // Checked after its fonts loaded, just before the body runs.
-              mayStart: () => !pastStart(job),
-              tooLate: PREPARED_TOO_LATE_MESSAGE,
-            })
-          : runScript(source),
-    }
+    { load: (font) => figma.loadFontAsync(font), catalogue: fontCatalogue, run }
   );
-  // On the response's `error` channel, so the MCP layer marks the result as an error.
-  if (!outcome.ok) {
-    const Kind = outcome.notStarted ? NotStartedError : outcome.cancelled ? CancelledError : Error;
-    throw new Kind(outcome.error);
-  }
-  return outcome;
 };
 
 /** Every request type, and what answers it. A handler returns the reply's data or throws. */

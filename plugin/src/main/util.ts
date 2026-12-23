@@ -11,15 +11,17 @@ export const messageOf = (error: unknown): string =>
 export const reasonOf = (error: unknown, fallback: string): string =>
   (error instanceof Error && error.message.trim().replace(/[.\s]+$/, "")) || fallback;
 
-/** A thrown value as "TypeError: message". */
-export const nameAndMessage = (error: unknown): string =>
-  error instanceof Error ? `${error.name}: ${error.message}` : String(error);
-
 export const isNumber = (value: unknown): value is number =>
   typeof value === "number" && Number.isFinite(value);
 
 export const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null;
+
+/** A thrown value as "TypeError: message". One from another realm is no `Error` here. */
+export const nameAndMessage = (error: unknown): string =>
+  isRecord(error) && "message" in error
+    ? `${String(error.name ?? "Error")}: ${String(error.message)}`
+    : String(error);
 
 /** The value when it is a finite number, else undefined so a default applies. */
 export const num = (value: unknown): number | undefined => (isNumber(value) ? value : undefined);

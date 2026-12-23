@@ -2,16 +2,12 @@
  * Font catalogue, `list_fonts`, and the `fonts` preload for `run_script`. Figma's lookups come in
  * as parameters; code.ts holds the one catalogue.
  */
-import type { ScriptOutcome } from "./script-runner";
+import { NotStartedError } from "./edit-queue";
+import type { ScriptResult } from "./script-runner";
 import { messageOf } from "./util";
 
 /** Most families `list_fonts` returns in one call. */
 export const MAX_FONT_FAMILIES = 500;
-
-export interface FamilyStyles {
-  family: string;
-  styles: string[];
-}
 
 /** The fonts Figma can use, listed once and then served from memory until `refresh`. */
 export class FontCatalogue {
@@ -61,7 +57,7 @@ export class FontCatalogue {
   }
 
   /** Every family sorted by name; `filter` keeps those containing it, ignoring case. */
-  async families(filter = ""): Promise<FamilyStyles[]> {
+  async families(filter = ""): Promise<Array<{ family: string; styles: string[] }>> {
     return [...(await this.load())]
       .filter(([family]) => family.toLowerCase().includes(filter.toLowerCase()))
       .map(([family, styles]) => ({ family, styles: [...styles] }))
@@ -75,10 +71,10 @@ export class FontCatalogue {
 
 export const listFonts = async (
   catalogue: FontCatalogue,
-  opts: { family?: string; refresh?: boolean }
-): Promise<{ families: FamilyStyles[]; total: number; truncated: boolean }> => {
-  if (opts.refresh) catalogue.refresh();
-  const all = await catalogue.families(opts.family);
+  { family, refresh }: { family?: string; refresh?: boolean }
+) => {
+  if (refresh) catalogue.refresh();
+  const all = await catalogue.families(family);
   return {
     families: all.slice(0, MAX_FONT_FAMILIES),
     total: all.length,
@@ -86,83 +82,66 @@ export const listFonts = async (
   };
 };
 
-export interface FontFailure {
-  font: FontName;
-  error: string;
-  available: string[];
-  catalogueError?: string;
-  /** Set when the family exists but is spelled in another case; the font was not loaded. */
-  spelledAs?: string;
-}
-
 interface FontDeps {
   load: (font: FontName) => Promise<void>;
   catalogue: FontCatalogue;
 }
 
-const loadOne = async (font: FontName, { load, catalogue }: FontDeps): Promise<FontFailure[]> => {
-  try {
-    // Loading needs the exact spelling, and Figma's error for the wrong case is misleading.
-    const spelledAs = await catalogue.spelling(font.family).catch(() => undefined);
-    if (spelledAs) return [{ font, error: "", available: [], spelledAs }];
-    await load(font);
-    return [];
-  } catch (error) {
-    const failure = { font, error: messageOf(error) };
-    return catalogue.styles(font.family).then(
-      (available) => [{ ...failure, available }],
-      (reason) => [{ ...failure, available: [], catalogueError: messageOf(reason) }]
-    );
-  }
-};
-
-/** Loads every font in parallel and returns the ones that failed, with their family's styles. */
-export const preloadFonts = async (fonts: FontName[], deps: FontDeps): Promise<FontFailure[]> => {
-  const unique = new Map(fonts.map((font) => [JSON.stringify([font.family, font.style]), font]));
-  return (await Promise.all([...unique.values()].map((font) => loadOne(font, deps)))).flat();
-};
-
-const describeFailure = (failure: FontFailure): string => {
-  const { spelledAs, error, available, catalogueError } = failure;
-  const { family, style } = failure.font;
+/** Loads one font; if it can't, says why and what the family does have. */
+const loadOne = async (
+  { family, style }: FontName,
+  { load, catalogue }: FontDeps
+): Promise<string[]> => {
   const font = `${family} / ${style}`;
   const retry = "Next step: retry, or pass fontsOptional: true.";
-  if (spelledAs !== undefined) {
-    return `${font}: the family is spelled "${spelledAs}". Pass {"family":"${spelledAs}","style":"${style}"} in fonts (and use that spelling in the script).`;
+  try {
+    // Loading needs the exact spelling, and Figma's error for the wrong case is misleading.
+    const spelling = await catalogue.spelling(family).catch(() => undefined);
+    if (spelling) {
+      return [
+        `${font}: the family is spelled "${spelling}". Pass {"family":"${spelling}","style":"${style}"} in fonts (and use that spelling in the script).`,
+      ];
+    }
+    await load({ family, style });
+    return [];
+  } catch (error) {
+    const failed = `failed to load: ${messageOf(error)}`;
+    try {
+      const styles = await catalogue.styles(family);
+      if (styles.includes(style)) return [`${font} is installed but ${failed}. ${retry}`];
+      const has = `${family} has: ${styles.join(", ")}`;
+      return [`${font} (${styles.length > 0 ? has : "family not installed"})`];
+    } catch (reason) {
+      const why = `the font list could not be read (${messageOf(reason)})`;
+      return [`${font} ${failed}; ${why}. ${retry}`];
+    }
   }
-  if (catalogueError !== undefined) {
-    return `${font} failed to load: ${error}; the font list could not be read (${catalogueError}). ${retry}`;
-  }
-  if (available.includes(style)) {
-    return `${font} is installed but failed to load: ${error}. ${retry}`;
-  }
-  return available.length > 0
-    ? `${font} (${family} has: ${available.join(", ")})`
-    : `${font} (family not installed)`;
 };
-
-export type FontScriptOutcome = ScriptOutcome & { fontWarnings?: string[] };
 
 /** Loads `fonts`, then runs the script; a missing font stops it before any edit unless optional. */
 export const runScriptWithFonts = async (
   code: string,
-  fonts: FontName[] | undefined,
+  fonts: readonly FontName[],
   optional: boolean,
-  deps: FontDeps & { run: (code: string) => Promise<ScriptOutcome> }
-): Promise<FontScriptOutcome> => {
-  const failures = (await preloadFonts(fonts ?? [], deps)).map(describeFailure);
-  if (failures.length === 0) return deps.run(code);
+  { run, ...deps }: FontDeps & { run: (code: string) => Promise<ScriptResult> }
+): Promise<ScriptResult> => {
+  const unique = new Map(fonts.map((font) => [JSON.stringify([font.family, font.style]), font]));
+  const failures = (
+    await Promise.all([...unique.values()].map((font) => loadOne(font, deps)))
+  ).flat();
+  if (failures.length === 0) return run(code);
   const list = failures.map((line) => `- ${line}`).join("\n");
   if (!optional) {
-    return {
-      ok: false,
-      notStarted: true,
-      error: `The script did not run: ${failures.length} font(s) failed to load.\n${list}\nNext step: use one of the listed styles, call list_fonts to see what is installed, or pass fontsOptional: true to run anyway.`,
-    };
+    throw new NotStartedError(
+      `The script did not run: ${failures.length} font(s) failed to load.\n${list}\nNext step: use one of the listed styles, call list_fonts to see what is installed, or pass fontsOptional: true to run anyway.`
+    );
   }
-  const outcome = await deps.run(code);
-  if (outcome.ok) return { ...outcome, fontWarnings: failures };
-  // A failed script reaches the agent through its error alone, so the warnings go in it.
-  const error = `${outcome.error}\n${failures.length} font(s) did not load before the script ran (fontsOptional):\n${list}`;
-  return { ...outcome, error };
+  try {
+    return { ...(await run(code)), fontWarnings: failures };
+  } catch (error) {
+    // A failed script reaches the agent through its error alone, so the warnings go in it.
+    (error as Error).message +=
+      `\n${failures.length} font(s) did not load before the script ran (fontsOptional):\n${list}`;
+    throw error;
+  }
 };
