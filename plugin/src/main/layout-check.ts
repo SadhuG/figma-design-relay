@@ -14,7 +14,7 @@ import {
   type LocalFrame,
   type Shape,
 } from "./layout-geometry";
-import { compact, isRecord, messageOf, num, toHex, type Layer } from "./util";
+import { compact, isRecord, messageOf, pageOf, num, toHex, type Layer } from "./util";
 
 interface Finding {
   nodeId: string;
@@ -711,8 +711,4 @@ export async function runLayoutCheck(roots: readonly Layer[], opts: LayoutCheckO
 }
 
 /** Loads the node's page: reading `children` on a node of an unloaded page throws. */
-export async function loadOwningPage(node: BaseNode): Promise<void> {
-  let current: BaseNode | null = node;
-  while (current && current.type !== "PAGE") current = current.parent;
-  await current?.loadAsync?.();
-}
+export const loadOwningPage = async (node: BaseNode): Promise<void> => pageOf(node)?.loadAsync?.();

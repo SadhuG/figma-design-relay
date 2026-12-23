@@ -48,6 +48,13 @@ export const toHex = ({ r, g, b }: RGB): string =>
     .map((v) => v.toString(16).padStart(2, "0"))
     .join("")}`;
 
+/** The page a node is on (itself, when it is one), or null when it is on none. */
+export const pageOf = (node: BaseNode): PageNode | null => {
+  let current: BaseNode | null = node;
+  while (current && current.type !== "PAGE") current = current.parent;
+  return current ?? null;
+};
+
 /** Throws; usable where an expression is needed. */
 export const fail = (message: string): never => {
   throw new Error(message);

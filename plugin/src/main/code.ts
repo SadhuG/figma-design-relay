@@ -88,21 +88,9 @@ import {
   type RenderEdge,
   type RenderSegment,
 } from "./diagram";
-import type { Box } from "./intent";
-import { describeForCodeConnect } from "./component-identity";
-import {
-  findSearchableNodes,
-  getLibraries,
-  importLibraryAsset,
-  searchDesignSystem,
-  whoami,
-} from "./library";
-import {
-  getPrototypeConnections,
-  scanPrototype,
-  tracePrototypeFlow,
-  type PrototypeContext,
-} from "./prototype";
+import { describeForCodeConnect } from "./node-fields";
+import { getLibraries, importLibraryAsset, searchDesignSystem, whoami } from "./library";
+import { getPrototypeConnections, scanPrototype, tracePrototypeFlow } from "./prototype";
 import {
   applyNodeProperties,
   preflightNodeProperties,
@@ -127,7 +115,7 @@ import {
 import { FILE_ID_KEY, FILE_NAME_KEY, createFileIdentity, newRelayId } from "./file-identity";
 import { UI_COLLAPSED_HEIGHT, UI_WIDTH, uiExpandedHeight } from "./panel-size";
 import { createThemeOverrideSaver, loadThemeOverride, type ThemeOverride } from "../theme";
-import { assign, fail, isNumber, messageOf, num, pick, str, type Layer } from "./util";
+import { assign, fail, isNumber, messageOf, num, pageOf, pick, str, type Layer } from "./util";
 
 /** Request params: JSON the server has validated, still read defensively. */
 type Params = Record<string, any>;
@@ -487,15 +475,6 @@ const describeFigJam = (node: SceneNode) => ({ ...describeCreated(node), type: n
 const isFigJam = (): boolean => figma.editorType === "figjam";
 const editor = (): EditorType => figma.editorType as EditorType;
 
-/** The Figma lookups prototype.ts takes, so it never names the global itself. */
-const prototypeContext = (): PrototypeContext => ({
-  getNodeByIdAsync: (id) => figma.getNodeByIdAsync(id),
-  getVariableByIdAsync: (id) => figma.variables.getVariableByIdAsync(id),
-  getVariableCollectionByIdAsync: (id) => figma.variables.getVariableCollectionByIdAsync(id),
-  fileName: figma.root.name,
-  fileKey: figma.fileKey,
-});
-
 /**
  * A node, or an error that says how to find a real id: Figma reports an unknown id in an unsaved
  * file as a network error.
@@ -506,14 +485,6 @@ const findNode = async (nodeId: string, advice: string): Promise<BaseNode> =>
 
 const findPrototypeNode = (nodeId: string): Promise<BaseNode> =>
   findNode(nodeId, "get_document or get_selection, and the fileKey with list_files.");
-
-/** The page a node sits on, or the node itself when it is a page. */
-const pageOf = (node: BaseNode): PageNode | null => {
-  for (let current: BaseNode | null = node; current; current = current.parent) {
-    if (current.type === "PAGE") return current as PageNode;
-  }
-  return null;
-};
 
 /** One end of a create_connector: a node it attaches to, or a free point in the parent. */
 type ConnectorEnd = { nodeId: string; anchor?: ConnectorAnchor } | { position: Vector };
@@ -888,13 +859,13 @@ const handlers = {
     await loadIfPage(node);
     const data = await serializeNode(node, readOptions(req, [node]));
     if (!includePrototype) return data;
-    return { ...data, prototype: await scanPrototype(node, undefined, prototypeContext()) };
+    return { ...data, prototype: await scanPrototype(node, undefined, figma) };
   },
   get_prototype_connections: async ({ nodeIds, params }) =>
     getPrototypeConnections(
       (nodeIds[0] ? await findPrototypeNode(nodeIds[0]) : figma.currentPage) as PageNode,
       { maxNodes: num(params.maxNodes), includeEmpty: params.includeEmpty === true },
-      prototypeContext()
+      figma
     ),
   trace_prototype_flow: async ({ nodeIds, params }) =>
     tracePrototypeFlow(
@@ -906,7 +877,7 @@ const handlers = {
         maxScreens: num(params.maxScreens),
         maxNodesPerScreen: num(params.maxNodesPerScreen),
       },
-      prototypeContext()
+      figma
     ),
   get_styles: async () => {
     const notes: string[] = [];
@@ -1739,7 +1710,7 @@ const handlers = {
     const origin = placementOrigin(
       figma.currentPage.children
         .map((child) => child.absoluteBoundingBox)
-        .filter((box): box is Box => box !== null)
+        .filter((box): box is Rect => box !== null)
     );
     const at = ({ x, y }: Vector): Vector => ({ x: origin.x + x, y: origin.y + y });
     const created: SceneNode[] = [];
@@ -1806,23 +1777,8 @@ const handlers = {
   list_fonts: ({ params }) =>
     listFonts(fontCatalogue, { family: str(params.family), refresh: params.refresh === true }),
   find_free_space: ({ params }) => {
-    const width = num(params.width);
-    const height = num(params.height);
-    if (width === undefined || height === undefined) {
-      return fail("find_free_space needs width and height.");
-    }
-    return findFreeSpaceInFile(
-      {
-        pageId: str(params.pageId),
-        sectionId: str(params.sectionId),
-        nearNodeId: str(params.nearNodeId),
-        prefer: params.prefer === "below" || params.prefer === "right" ? params.prefer : undefined,
-        gap: num(params.gap),
-        width,
-        height,
-      },
-      figma as never
-    );
+    const prefer = ["below", "right"].includes(params.prefer) ? params.prefer : undefined;
+    return findFreeSpaceInFile({ ...params, gap: num(params.gap), prefer }, figma);
   },
   check_layout: async ({ nodeIds: [nodeId], params }) => {
     let roots = selectionOrPage();
@@ -1868,31 +1824,15 @@ const handlers = {
     return withLimits(who, planLimits.get());
   },
   get_libraries: ({ params }) => getLibraries(() => figma.teamLibrary, str(params.collectionKey)),
-  import_library_asset: ({ params }) =>
-    importLibraryAsset(
-      {
-        component: (key) => figma.importComponentByKeyAsync(key),
-        componentSet: (key) => figma.importComponentSetByKeyAsync(key),
-        style: (key) => figma.importStyleByKeyAsync(key),
-        variable: (key) => figma.variables.importVariableByKeyAsync(key),
-      },
-      params.kind,
-      params.key
-    ),
+  import_library_asset: ({ params: { kind, key } }) => importLibraryAsset(figma, kind, key),
   search_design_system: async (req) => {
+    const { query, limit } = req.params;
     const allPages = req.params.allPages === true;
     const progress = toolProgress(req);
     // Loading every page can take minutes on a large file: say it has begun.
     if (allPages) progress(0, undefined, "loading every page");
-    return searchDesignSystem(
-      req.params.query,
-      {
-        nodes: await findSearchableNodes(figma as never, allPages),
-        allPages,
-        readTeamLibrary: () => figma.teamLibrary,
-        onProgress: (done, total) => progress(done, total, "instances resolved"),
-      },
-      req.params.limit
+    return searchDesignSystem({ query, limit, allPages }, figma, (done, total) =>
+      progress(done, total, "instances resolved")
     );
   },
 } satisfies Record<string, Handler>;

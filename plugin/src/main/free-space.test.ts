@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { CAPABILITIES, assertEditorSupports } from "./capabilities";
-import { findFreeSpace, findFreeSpaceInFile, type FreeSpaceNode, type Rect } from "./free-space";
+import { findFreeSpace, findFreeSpaceInFile, type Rect } from "./free-space";
 import { isEditingRequest } from "./undo";
 
 const rect = (x: number, y: number, width: number, height: number): Rect => ({

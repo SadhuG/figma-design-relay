@@ -2,14 +2,7 @@
  * find_free_space: a spot on a page, or inside a section, where a box of a given size sits clear of
  * the existing top-level layers by a gap. It reads boxes and changes nothing.
  */
-import { fail } from "./util";
-
-export interface Rect {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-}
+import { fail, isNumber, pageOf, type Layer } from "./util";
 
 type Size = Pick<Rect, "width" | "height">;
 
@@ -38,11 +31,7 @@ export const MAX_CANDIDATES = 1000;
 /** In a section, the nearest this many layer edges on each axis make corners to try. */
 const MAX_CORNER_EDGES = 100;
 
-interface Spot {
-  x: number;
-  y: number;
-}
-type Candidate = Spot & { kind: "right" | "below" | "anchor"; distance: number };
+type Candidate = Vector & { kind: "right" | "below" | "anchor"; distance: number };
 
 /**
  * Picks the clear spot nearest to `near` (or to the top-left of the occupied cluster), among the
@@ -58,8 +47,8 @@ export function findFreeSpace(
     !bounds || (x >= bounds.x - EPSILON && x + width <= bounds.x + bounds.width + EPSILON);
   const fitsY = (y: number) =>
     !bounds || (y >= bounds.y - EPSILON && y + height <= bounds.y + bounds.height + EPSILON);
-  const fits = ({ x, y }: Spot) => fitsX(x) && fitsY(y);
-  const place = (spot: Spot): FreeSpace => {
+  const fits = ({ x, y }: Vector) => fitsX(x) && fitsY(y);
+  const place = (spot: Vector): FreeSpace => {
     const { x, y } = spot;
     return { x, y, width, height, ...(bounds ? { fitsInBounds: fits(spot) } : {}) };
   };
@@ -117,7 +106,7 @@ export function findFreeSpace(
 
   // Layers by left edge, so a check looks only at those that could reach the box.
   const byLeft = [...occupied].sort((a, b) => a.x - b.x);
-  const isClear = ({ x, y }: Spot, g: number): boolean => {
+  const isClear = ({ x, y }: Vector, g: number): boolean => {
     let i = 0;
     for (let end = byLeft.length; i < end;) {
       const middle = (i + end) >> 1;
@@ -143,7 +132,7 @@ export function findFreeSpace(
    * a layer's bottom edge or the bounds' top, so each such y is tried, moving down, with the
    * layers crossing that row.
    */
-  const sweep = (area: Rect, g: number): Spot | undefined => {
+  const sweep = (area: Rect, g: number): Vector | undefined => {
     const byTop = [...occupied].sort((a, b) => a.y - b.y);
     const rows = new Set([area.y, ...occupied.map((o) => o.y + o.height + g)].filter(fitsY));
     const byBottom = [...occupied].sort((a, b) => bottomOf(a) - bottomOf(b));
@@ -180,72 +169,49 @@ export function findFreeSpace(
   return place(inside ?? candidates.find((spot) => isClear(spot, gap))!);
 }
 
-/** The slice of a Figma node this tool reads. */
-export interface FreeSpaceNode {
-  id: string;
-  type: string;
-  parent?: FreeSpaceNode | null;
-  children?: readonly FreeSpaceNode[];
-  absoluteBoundingBox?: Rect | null;
-  absoluteRenderBounds?: Rect | null;
-  loadAsync?: () => Promise<void>;
-}
-
-export interface FreeSpaceApi {
-  currentPage: FreeSpaceNode;
-  getNodeByIdAsync(id: string): Promise<FreeSpaceNode | null>;
-}
-
-export interface FreeSpaceParams extends Size, Pick<FreeSpaceOptions, "prefer" | "gap"> {
+/** The request's params; the ids and `prefer` arrive unchecked. */
+export type FreeSpaceParams = Partial<Size & Pick<FreeSpaceOptions, "prefer" | "gap">> & {
   pageId?: string;
   sectionId?: string;
   nearNodeId?: string;
-}
-
-export interface FreeSpaceResult extends FreeSpace {
-  pageId: string;
-  occupiedCount: number;
-  /** With sectionId: the section, and the spot in its own coordinates, for a `parentId`. */
-  sectionId?: string;
-  relativeX?: number;
-  relativeY?: number;
-}
-
-const pageOf = (node: FreeSpaceNode): FreeSpaceNode | undefined => {
-  let current: FreeSpaceNode | null | undefined = node;
-  while (current && current.type !== "PAGE") current = current.parent;
-  return current ?? undefined;
 };
 
-const layersIn = ({ children = [] }: FreeSpaceNode): Rect[] =>
-  children.flatMap((child) => child.absoluteRenderBounds ?? child.absoluteBoundingBox ?? []);
+const boxOf = (node: BaseNode): Rect | undefined => {
+  const { absoluteBoundingBox, absoluteRenderBounds } = node as unknown as Layer;
+  return absoluteBoundingBox ?? absoluteRenderBounds ?? undefined;
+};
 
-const positionOf = (node: FreeSpaceNode): Rect | undefined =>
-  node.absoluteBoundingBox ?? node.absoluteRenderBounds ?? undefined;
+const layersIn = ({ children = [] }: PageNode | SectionNode): Rect[] =>
+  (children as unknown as Layer[]).flatMap(
+    (child) => child.absoluteRenderBounds ?? child.absoluteBoundingBox ?? []
+  );
 
 /** Reads the occupied boxes and runs the search. Throws errors that say what to do next. */
 export async function findFreeSpaceInFile(
   { pageId, sectionId, nearNodeId, width, height, prefer, gap }: FreeSpaceParams,
-  api: FreeSpaceApi
-): Promise<FreeSpaceResult> {
-  const section = sectionId ? await api.getNodeByIdAsync(sectionId) : undefined;
+  host: Pick<PluginAPI, "currentPage" | "getNodeByIdAsync">
+) {
+  if (!isNumber(width) || !isNumber(height)) {
+    return fail("find_free_space needs width and height.");
+  }
+  const section = sectionId ? await host.getNodeByIdAsync(sectionId) : undefined;
   if (section === null) {
-    fail(
+    return fail(
       `Section ${sectionId} not found in this file. Check the id with get_metadata or get_selection.`
     );
   }
   if (section && section.type !== "SECTION") {
-    fail(
+    return fail(
       `${sectionId} is a ${section.type}, not a section. Pass a section's id, or omit sectionId to search the page.`
     );
   }
-  const sectionPage = section ? pageOf(section) : undefined;
-  const page = pageId ? await api.getNodeByIdAsync(pageId) : (sectionPage ?? api.currentPage);
+  const sectionPage = section && pageOf(section);
+  const page = pageId ? await host.getNodeByIdAsync(pageId) : (sectionPage ?? host.currentPage);
   if (!page) {
     return fail(`Page ${pageId} not found in this file. Check the id with get_document.`);
   }
-  if (page.type !== "PAGE" && pageId) {
-    fail(
+  if (page.type !== "PAGE") {
+    return fail(
       `${pageId} is a ${page.type}, not a page. Pass a page's id from get_document, or use sectionId for a section.`
     );
   }
@@ -259,7 +225,7 @@ export async function findFreeSpaceInFile(
 
   let near: Rect | undefined;
   if (nearNodeId) {
-    const target = await api.getNodeByIdAsync(nearNodeId);
+    const target = await host.getNodeByIdAsync(nearNodeId);
     if (!target || target.type === "DOCUMENT") {
       return fail(
         `nearNodeId ${nearNodeId} not found in this file. Check the id with get_selection or get_metadata.`
@@ -271,7 +237,7 @@ export async function findFreeSpaceInFile(
       );
     }
     near =
-      positionOf(target) ??
+      boxOf(target) ??
       fail(
         `nearNodeId ${nearNodeId} has no position on the canvas. Pass a layer that is drawn on the page.`
       );
@@ -279,23 +245,16 @@ export async function findFreeSpaceInFile(
 
   const size = { width, height };
   const occupied = layersIn(section ?? page);
-  const bounds = section ? positionOf(section) : undefined;
+  const bounds = section && boxOf(section);
   let found = findFreeSpace(occupied, size, { gap, near, prefer, bounds });
   if (bounds && !found.fitsInBounds) {
     // The spot outside the section lands on the page, so it must clear the page's own layers.
     const outside = findFreeSpace(layersIn(page), size, { gap, near: near ?? bounds, prefer });
     found = { ...outside, fitsInBounds: false };
   }
-  return {
-    ...found,
-    pageId: page.id,
-    occupiedCount: occupied.length,
-    ...(section && bounds
-      ? {
-          sectionId: section.id,
-          relativeX: found.x - bounds.x,
-          relativeY: found.y - bounds.y,
-        }
-      : {}),
-  };
+  const answer = { ...found, pageId: page.id, occupiedCount: occupied.length };
+  if (!section || !bounds) return answer;
+  // The spot in the section's own coordinates too, for a `parentId`.
+  const relative = { relativeX: found.x - bounds.x, relativeY: found.y - bounds.y };
+  return { ...answer, sectionId: section.id, ...relative };
 }

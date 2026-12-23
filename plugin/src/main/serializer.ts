@@ -1,17 +1,18 @@
-import { resolveBoundVariables, resolveStyleRef } from "./references";
-import { serializeComponentIdentity, serializeInstanceIdentity } from "./component-identity";
 import {
   serializeAnnotations,
+  serializeComponentIdentity,
   serializeExportSettings,
+  serializeFigJamNode,
+  serializeInstanceIdentity,
   serializeLayoutIntent,
   serializeReactions,
   serializeRenderBounds,
-} from "./intent";
-import { serializeFigJamNode } from "./figjam-serializer";
+  serializeStyles,
+  textStyles,
+  type Raw,
+} from "./node-fields";
 import { acquire, charge, release, type ReadBudget } from "./paged-read";
-import { compact, orNothing, pick, toHex } from "./util";
-
-type Raw = Record<string, any>;
+import { compact, orNothing, pick } from "./util";
 
 /** A serialized node. docs/reference/serialized-nodes.md documents every field. */
 export type SerializedNode = {
@@ -22,137 +23,6 @@ export type SerializedNode = {
   /** Visible children, in place of `children` at the depth limit. */
   childCount?: number;
   [field: string]: unknown;
-};
-
-/** `figma.mixed` is a symbol. */
-const unmix = (value: unknown): unknown => (typeof value === "symbol" ? "mixed" : value);
-
-const serializePaint = (paint: Paint): Raw[] => {
-  switch (paint.type) {
-    case "SOLID":
-      return [{ type: "SOLID", color: toHex(paint.color), opacity: paint.opacity }];
-    case "GRADIENT_LINEAR":
-    case "GRADIENT_RADIAL":
-    case "GRADIENT_ANGULAR":
-    case "GRADIENT_DIAMOND":
-      return [
-        {
-          ...pick(paint, "type", "gradientTransform", "opacity"),
-          gradientStops: paint.gradientStops.map(({ color, position }) => ({
-            color: toHex(color),
-            opacity: color.a,
-            position,
-          })),
-        },
-      ];
-    case "IMAGE":
-      return [pick(paint, "type", "scaleMode", "imageHash", "imageTransform", "opacity")];
-    default:
-      return [];
-  }
-};
-
-const serializeEffect = (effect: Effect): Raw[] => {
-  switch (effect.type) {
-    case "DROP_SHADOW":
-    case "INNER_SHADOW":
-      return [
-        {
-          ...pick(effect, "type", "offset", "radius", "spread", "blendMode"),
-          color: toHex(effect.color),
-          opacity: effect.color.a,
-        },
-      ];
-    case "LAYER_BLUR":
-    case "BACKGROUND_BLUR":
-      return [pick(effect, "type", "radius")];
-    default:
-      return [];
-  }
-};
-
-/** The visible entries of a paint or effect list. */
-const shown = <T extends { visible?: boolean }>(
-  list: unknown,
-  describe: (entry: T) => Raw[]
-): Raw[] | "mixed" => {
-  if (typeof list === "symbol") return "mixed";
-  return (Array.isArray(list) ? (list as T[]) : [])
-    .filter((entry) => entry.visible !== false)
-    .flatMap(describe);
-};
-
-/** Text styles that go out as they are, or as "mixed". */
-const TEXT_STYLES = [
-  "fontSize",
-  "fontWeight",
-  "textDecoration",
-  "textAlignHorizontal",
-  "textAlignVertical",
-  "textAutoResize",
-];
-
-const textStyles = (node: Raw): Raw => {
-  const measure = (value: Raw | symbol) =>
-    typeof value === "symbol" ? "mixed" : compact({ value: value.value, unit: value.unit });
-  const mixedFont = typeof node.fontName === "symbol";
-  return {
-    ...Object.fromEntries(TEXT_STYLES.map((key) => [key, unmix(node[key])])),
-    fontFamily: mixedFont ? "mixed" : node.fontName?.family,
-    fontStyle: mixedFont ? "mixed" : node.fontName?.style,
-    lineHeight: measure(node.lineHeight),
-    letterSpacing: measure(node.letterSpacing),
-  };
-};
-
-/** Styles that go out as they are, or as "mixed", when the node has them. */
-const PLAIN_STYLES = [
-  "opacity",
-  "blendMode",
-  "visible",
-  "strokeWeight",
-  "strokeAlign",
-  "cornerRadius",
-  "clipsContent",
-];
-
-const serializeStyles = (node: Raw): Raw => {
-  const styles: Raw = {};
-  for (const key of PLAIN_STYLES) if (key in node) styles[key] = unmix(node[key]);
-  for (const key of ["fills", "strokes"]) {
-    if (key in node) styles[key] = shown(node[key], serializePaint);
-  }
-  if (node.dashPattern?.length > 0) styles.dashPattern = [...node.dashPattern];
-  if (node.effects?.length > 0) styles.effects = shown(node.effects, serializeEffect);
-  if ("topLeftRadius" in node) {
-    const radii = {
-      topLeft: node.topLeftRadius,
-      topRight: node.topRightRadius,
-      bottomRight: node.bottomRightRadius,
-      bottomLeft: node.bottomLeftRadius,
-    };
-    if (new Set(Object.values(radii)).size > 1) styles.cornerRadii = radii;
-  }
-  if (node.cornerSmoothing > 0) styles.cornerSmoothing = node.cornerSmoothing;
-  if ("layoutMode" in node && node.layoutMode !== "NONE") {
-    styles.autoLayout = {
-      direction: node.layoutMode,
-      gap: node.itemSpacing,
-      primaryAxisAlign: node.primaryAxisAlignItems,
-      counterAxisAlign: node.counterAxisAlignItems,
-      primaryAxisSizing: node.primaryAxisSizingMode,
-      counterAxisSizing: node.counterAxisSizingMode,
-      wrap: node.layoutWrap,
-      counterAxisSpacing: node.counterAxisSpacing,
-    };
-  }
-  const { paddingTop: top, paddingRight: right, paddingBottom: bottom, paddingLeft: left } = node;
-  if ([top, right, bottom, left].some((side) => side > 0)) {
-    styles.padding = { top, right, bottom, left };
-  }
-  if ("rotation" in node && node.rotation !== 0) styles.rotation = node.rotation;
-  if ("constraints" in node) styles.constraints = pick(node.constraints, "horizontal", "vertical");
-  return styles;
 };
 
 const STYLE_FIELDS = {
@@ -188,30 +58,60 @@ const pass = async (checkpoint: SerializeOptions["onNode"]) => {
   if (pause) await pause;
 };
 
+/** `{ fills: [alias], cornerRadius: alias }` as one list, array entries named by position. */
+const flattenAliases = (bound: Raw): Array<{ property: string; id: string }> =>
+  Object.entries(bound)
+    .flatMap(([field, value]) =>
+      Array.isArray(value)
+        ? value.map((alias, i) => ({ property: `${field}[${i}]`, alias }))
+        : [{ property: field, alias: value }]
+    )
+    .filter(({ alias }) => alias?.type === "VARIABLE_ALIAS" && typeof alias.id === "string")
+    .map(({ property, alias }) => ({ property, id: alias.id }));
+
+const resolveVariable = async ({ property, id }: { property: string; id: string }) => {
+  const variable = await lookupVariable(id);
+  const collection = variable && (await lookupCollection(variable.variableCollectionId));
+  return compact({
+    property,
+    variableId: id,
+    variableName: variable?.name,
+    collectionName: collection?.name,
+  });
+};
+
+/** A `*StyleId` as a named reference; "mixed" for figma.mixed, undefined when unset. */
+const resolveStyle = async (id: unknown) => {
+  if (typeof id === "symbol") return "mixed";
+  if (typeof id !== "string" || id === "") return undefined;
+  return compact({ id, name: (await lookupStyle(id))?.name });
+};
+
 /** What ties a node to the design system: component identity, bound variables and styles. */
 const serializeDesign = async (
   node: Raw,
   checkpoint: SerializeOptions["onNode"]
 ): Promise<Raw | undefined> => {
   const identity =
-    node.type === "INSTANCE"
-      ? await instanceIdentity(node as never)
-      : serializeComponentIdentity(node as never);
+    node.type === "INSTANCE" ? await instanceIdentity(node) : serializeComponentIdentity(node);
   await pass(checkpoint);
-  const boundVariables = await resolveBoundVariables(
-    node.boundVariables,
-    lookupVariable,
-    lookupCollection
-  );
+  const aliases = flattenAliases(node.boundVariables ?? {});
+  const variables = await Promise.all(aliases.map(resolveVariable));
   await pass(checkpoint);
   // Concurrently: a slow library style then costs one round trip per node, not one per field.
   const refs = await Promise.all(
     Object.entries(STYLE_FIELDS).map(
-      async ([name, field]) => [name, await resolveStyleRef(node[field], lookupStyle)] as const
+      async ([name, field]) => [name, await resolveStyle(node[field])] as const
     )
   );
   const styles = orNothing(compact(Object.fromEntries(refs)));
-  return orNothing(compact({ ...identity, boundVariables, styles }));
+  return orNothing(
+    compact({
+      ...identity,
+      boundVariables: variables.length > 0 ? variables : undefined,
+      styles,
+    })
+  );
 };
 
 export interface SerializeOptions {

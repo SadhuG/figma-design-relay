@@ -1,10 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import {
-  getPrototypeConnections,
-  scanPrototype,
-  tracePrototypeFlow,
-  type PrototypeContext,
-} from "./prototype";
+import { getPrototypeConnections, scanPrototype, tracePrototypeFlow } from "./prototype";
 
 /**
  * Fake scene graph. Pages behave like `documentAccess: "dynamic-page"`: reading
@@ -63,21 +58,25 @@ const onClick = (...actions: unknown[]) => ({ trigger: { type: "ON_CLICK" }, act
 
 const contextFor = (
   nodes: FakeNode[],
-  extra: Partial<PrototypeContext> = {}
-): PrototypeContext & { lookups: string[] } => {
+  { getNodeByIdAsync, ...variables }: Record<string, any> = {}
+): any => {
   const byId = new Map(nodes.map((n) => [n.id, n]));
   const lookups: string[] = [];
   return {
     lookups,
-    fileName: "Proto file",
+    root: { name: "Proto file" },
     fileKey: "abc",
-    getNodeByIdAsync: async (id) => {
-      lookups.push(id);
-      return (byId.get(id) ?? null) as unknown as BaseNode | null;
+    getNodeByIdAsync:
+      getNodeByIdAsync ??
+      (async (id: string) => {
+        lookups.push(id);
+        return byId.get(id) ?? null;
+      }),
+    variables: {
+      getVariableByIdAsync: async () => null,
+      getVariableCollectionByIdAsync: async () => null,
+      ...variables,
     },
-    getVariableByIdAsync: async () => null,
-    getVariableCollectionByIdAsync: async () => null,
-    ...extra,
   };
 };
 
@@ -495,11 +494,10 @@ describe("scanPrototype and getPrototypeConnections", () => {
 
   test("fileKey falls back to null when the context has none", async () => {
     const f = buildLoop();
-    const result = await getPrototypeConnections(
-      f.a as any,
-      undefined,
-      contextFor([f.b], { fileKey: undefined })
-    );
+    const result = await getPrototypeConnections(f.a as any, undefined, {
+      ...contextFor([f.b]),
+      fileKey: undefined,
+    });
     expect(result.fileKey).toBeNull();
   });
 });

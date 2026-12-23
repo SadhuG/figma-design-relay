@@ -3,7 +3,6 @@
  * node is created, and maps its vocabulary onto FigJam's. The follower → leader hop passes this
  * payload through unvalidated, and one that failed half-way would leave half a diagram behind.
  */
-import type { Box } from "./intent";
 import { fail, isNumber, isRecord } from "./util";
 
 type ShapeType = ShapeWithTextNode["shapeType"];
@@ -22,7 +21,7 @@ interface Line {
   endCap?: string;
 }
 
-export type RenderNode = Box & { id: string; label: string; shape: string };
+export type RenderNode = Rect & { id: string; label: string; shape: string };
 export type RenderEdge = Line & { from: string; to: string };
 export type RenderSegment = Line & { role: string; start: Point; end: Point };
 
@@ -221,7 +220,7 @@ export const strokeFor = (style: string): { dashPattern: number[]; strokeWeight:
 const PLACEMENT_GAP = 200;
 
 /** Where to put a new diagram: to the right of everything on the page, top-aligned with it. */
-export const placementOrigin = (existing: Box[]): Point =>
+export const placementOrigin = (existing: Rect[]): Point =>
   existing.length === 0
     ? { x: 0, y: 0 }
     : {
