@@ -1,316 +1,195 @@
 /**
- * The pure half of render_diagram: checks the laid-out graph the server sends
- * and maps its vocabulary onto FigJam's. The dispatcher in code.ts does the
- * creating; everything that can be decided without the `figma` global is
- * decided here, so it is tested under Bun.
- *
- * Validation happens before a single node is created. render_diagram is not a
- * tool name, so the follower → leader hop passes it through unvalidated, and a
- * payload that failed half-way would leave half a diagram on the board.
+ * render_diagram's helpers: they check the laid-out graph before a node is created (the follower →
+ * leader hop passes it through unvalidated) and map its vocabulary onto FigJam's.
  */
-
-import type { Box } from "./intent";
+import { fail, isNumber, isRecord } from "./util";
 
 type ShapeType = ShapeWithTextNode["shapeType"];
 type StrokeCap = ConnectorNode["connectorEndStrokeCap"];
 type Magnet = ConnectorEndpointEndpointNodeIdAndMagnet["magnet"];
 
-export interface Point {
-  x: number;
-  y: number;
-}
-
-export interface RenderNode extends Box {
-  id: string;
-  label: string;
-  shape: string;
-}
-
-export interface RenderEdge {
-  from: string;
-  to: string;
-  label?: string;
-  style: string;
-  startCap?: string;
-  endCap?: string;
-}
-
-export interface RenderSegment {
-  role: string;
-  start: Point;
-  end: Point;
-  label?: string;
-  style: string;
-  startCap?: string;
-  endCap?: string;
-}
+export type RenderLine = { label?: string; style: string; startCap?: string; endCap?: string };
 
 export interface RenderDiagram {
   kind: string;
-  nodes: RenderNode[];
-  edges: RenderEdge[];
-  segments: RenderSegment[];
+  nodes: Array<Rect & { id: string; label: string; shape: string }>;
+  edges: Array<RenderLine & { from: string; to: string }>;
+  segments: Array<RenderLine & { role: string; start: Vector; end: Vector }>;
 }
 
-// Maps, not object literals: the payload is unvalidated, and a lookup on an
-// object would accept "constructor" or "toString" as a shape or cap.
-const SHAPES = new Map<string, ShapeType>([
-  ["rect", "SQUARE"],
-  ["round", "ROUNDED_RECTANGLE"],
-  ["stadium", "ROUNDED_RECTANGLE"],
-  ["subroutine", "PREDEFINED_PROCESS"],
-  ["cylinder", "ENG_DATABASE"],
-  ["circle", "ELLIPSE"],
-  ["hexagon", "HEXAGON"],
-  ["diamond", "DIAMOND"],
-  ["parallelogram", "PARALLELOGRAM_RIGHT"],
-  ["parallelogram-alt", "PARALLELOGRAM_LEFT"],
-  ["trapezoid", "TRAPEZOID"],
-  ["actor", "ROUNDED_RECTANGLE"],
-  ["entity", "SQUARE"],
-  ["state", "ROUNDED_RECTANGLE"],
-  ["start", "ELLIPSE"],
-  ["end", "ELLIPSE"],
-]);
+// Maps, because a lookup on an object would accept "constructor" as a shape or cap.
+const SHAPES = new Map(
+  Object.entries<ShapeType>({
+    ...{ rect: "SQUARE", entity: "SQUARE" },
+    ...{ round: "ROUNDED_RECTANGLE", stadium: "ROUNDED_RECTANGLE" },
+    ...{ actor: "ROUNDED_RECTANGLE", state: "ROUNDED_RECTANGLE" },
+    ...{ circle: "ELLIPSE", start: "ELLIPSE", end: "ELLIPSE" },
+    ...{ parallelogram: "PARALLELOGRAM_RIGHT", "parallelogram-alt": "PARALLELOGRAM_LEFT" },
+    ...{ hexagon: "HEXAGON", diamond: "DIAMOND", trapezoid: "TRAPEZOID" },
+    ...{ subroutine: "PREDEFINED_PROCESS", cylinder: "ENG_DATABASE" },
+  })
+);
 
-const CAPS = new Map<string, StrokeCap>([
-  ["none", "NONE"],
-  ["arrow", "ARROW_EQUILATERAL"],
-  ["open-arrow", "ARROW_LINES"],
-  ["circle", "CIRCLE_FILLED"],
-  ["zero-or-one", "ERD_ZERO_OR_ONE"],
-  ["exactly-one", "ERD_EXACTLY_ONE"],
-  ["zero-or-more", "ERD_ZERO_OR_MORE"],
-  ["one-or-more", "ERD_ONE_OR_MORE"],
-]);
+const CAPS = new Map(
+  Object.entries<StrokeCap>({
+    none: "NONE",
+    arrow: "ARROW_EQUILATERAL",
+    "open-arrow": "ARROW_LINES",
+    circle: "CIRCLE_FILLED",
+    "zero-or-one": "ERD_ZERO_OR_ONE",
+    "exactly-one": "ERD_EXACTLY_ONE",
+    "zero-or-more": "ERD_ZERO_OR_MORE",
+    "one-or-more": "ERD_ONE_OR_MORE",
+  })
+);
 
-const STYLES = new Set(["solid", "dashed", "thick"]);
-
-const malformed = (what: string): never => {
-  throw new Error(
+const malformed = (what: string): never =>
+  fail(
     `render_diagram received a malformed diagram: ${what}. Call generate_diagram with Mermaid source instead of render_diagram directly.`
   );
-};
 
-const isNumber = (value: unknown): value is number =>
-  typeof value === "number" && Number.isFinite(value);
+const isPoint = (value: unknown) => isRecord(value) && isNumber(value.x) && isNumber(value.y);
 
-const isPoint = (value: unknown): value is Point => {
-  const point = value as Point | undefined;
-  return isNumber(point?.x) && isNumber(point?.y);
-};
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null;
-
-const checkLine = (line: Record<string, unknown>, where: string): void => {
-  if (typeof line.style !== "string" || !STYLES.has(line.style)) {
-    malformed(`${where} has style ${String(line.style)}`);
+const checkLine = ({ style, startCap, endCap, label }: Record<string, unknown>, where: string) => {
+  if (!["solid", "dashed", "thick"].includes(style as string)) {
+    malformed(`${where} has style ${String(style)}`);
   }
-  for (const cap of [line.startCap, line.endCap]) {
-    if (cap !== undefined && (typeof cap !== "string" || !CAPS.has(cap))) {
+  for (const cap of [startCap, endCap]) {
+    if (cap !== undefined && !CAPS.has(cap as string)) {
       malformed(`${where} has an unknown cap ${String(cap)}`);
     }
   }
-  if (line.label !== undefined && typeof line.label !== "string") {
-    malformed(`${where} has a non-text label`);
-  }
+  if (label !== undefined && typeof label !== "string") malformed(`${where} has a non-text label`);
 };
 
-/**
- * Checks a laid-out diagram before anything is drawn from it.
- * @param value - `request.params.diagram`.
- * @throws When any part of it cannot be drawn exactly.
- */
+/** The FigJam shape that draws a parser shape; never a substitute for one without. */
+export const shapeFor = (shape: string): ShapeType =>
+  SHAPES.get(shape) ?? malformed(`shape "${shape}" has no FigJam equivalent`);
+
+/** Checks `request.params.diagram`; throws when any part of it cannot be drawn exactly. */
 export const readDiagramPayload = (value: unknown): RenderDiagram => {
   if (!isRecord(value)) return malformed("no diagram object");
-  const { nodes, edges, segments } = value;
+  const { kind, nodes, edges, segments } = value;
   if (!Array.isArray(nodes) || !Array.isArray(edges) || !Array.isArray(segments)) {
     return malformed("nodes, edges and segments must all be arrays");
   }
+  type Check = (item: Record<string, unknown>, where: string) => void;
+  const each = (list: unknown[], noun: string, check: Check) =>
+    list.forEach((item, i) => {
+      const where = `${noun} ${i}`;
+      check(isRecord(item) ? item : malformed(`${where} is not an object`), where);
+    });
 
-  const ids = new Set<string>();
-  nodes.forEach((node: unknown, index) => {
-    if (!isRecord(node)) return malformed(`node ${index} is not an object`);
-    const { id, label, shape, x, y, width, height } = node;
+  each(nodes, "node", ({ id, label, shape, x, y, width, height }, where) => {
     if (typeof id !== "string" || typeof label !== "string") {
-      malformed(`node ${index} lacks an id or label`);
+      malformed(`${where} lacks an id or label`);
     }
     if (![x, y].every(isNumber) || ![width, height].every((n) => isNumber(n) && n > 0)) {
-      malformed(`node ${index} (${String(id)}) has no position or size`);
+      malformed(`${where} (${String(id)}) has no position or size`);
     }
     shapeFor(shape as string);
-    ids.add(id as string);
   });
-
-  edges.forEach((edge: unknown, index) => {
-    if (!isRecord(edge)) return malformed(`edge ${index} is not an object`);
-    for (const end of [edge.from, edge.to]) {
-      if (typeof end !== "string" || !ids.has(end)) {
-        malformed(`edge ${index} names ${String(end)}, which is not a node in the diagram`);
-      }
+  const ids = new Set<unknown>(nodes.map(({ id }) => id as unknown));
+  each(edges, "edge", (edge, where) => {
+    const lost = [edge.from, edge.to].filter((end) => !ids.has(end));
+    if (lost.length > 0) {
+      malformed(`${where} names ${String(lost[0])}, which is not a node in the diagram`);
     }
-    checkLine(edge, `edge ${index}`);
+    checkLine(edge, where);
   });
-
-  segments.forEach((segment: unknown, index) => {
-    if (!isRecord(segment)) return malformed(`segment ${index} is not an object`);
+  each(segments, "segment", (segment, where) => {
     if (!isPoint(segment.start) || !isPoint(segment.end)) {
-      malformed(`segment ${index} has no start or end point`);
+      malformed(`${where} has no start or end point`);
     }
-    checkLine(segment, `segment ${index}`);
+    checkLine(segment, where);
   });
-
-  return {
-    kind: typeof value.kind === "string" ? value.kind : "diagram",
-    nodes: nodes as RenderNode[],
-    edges: edges as RenderEdge[],
-    segments: segments as RenderSegment[],
-  };
+  return { kind: typeof kind === "string" ? kind : "diagram", nodes, edges, segments };
 };
 
-/**
- * The FigJam shape that draws a parser shape.
- * @throws For a shape with no FigJam equivalent — never substitutes one.
- */
-export const shapeFor = (shape: string): ShapeType => {
-  const mapped = SHAPES.get(shape);
-  if (!mapped) return malformed(`shape "${shape}" has no FigJam equivalent`);
-  return mapped;
-};
-
-/**
- * The connector cap for one end of a link.
- * @param cap - The parser's cap, or undefined for that end's default.
- * @param end - Which end: a link's start defaults to no cap, its end to an arrow.
- */
+/** The cap for one end of a link: by default none at its start and an arrow at its end. */
 export const capFor = (cap: string | undefined, end: "start" | "end"): StrokeCap =>
   CAPS.get(cap ?? (end === "start" ? "none" : "arrow")) ?? "NONE";
 
-/**
- * The sides a connector attaches to. FigJam picks them between two nodes, but
- * AUTO on both ends of a self-loop collapses the connector to a point.
- */
-export const connectorMagnets = (from: string, to: string): { start: Magnet; end: Magnet } =>
-  from === to ? { start: "RIGHT", end: "TOP" } : { start: "AUTO", end: "AUTO" };
+/** One end of a connector: a node, by a side the caller may choose, or a free point. */
+export type ConnectorEnd = { nodeId: string; anchor?: string } | { position: Vector };
 
-interface Attachable {
-  connectorLineType: string;
-  connectorStart: ConnectorEndpoint;
-  connectorEnd: ConnectorEndpoint;
-}
-
-/** The side of a node a create_connector end attaches to, as the tool spells it. */
-export type ConnectorAnchor = "top" | "bottom" | "left" | "right" | "auto";
-
-const ANCHOR_MAGNETS = new Map<string, Magnet>([
-  ["top", "TOP"],
-  ["bottom", "BOTTOM"],
-  ["left", "LEFT"],
-  ["right", "RIGHT"],
-  ["auto", "AUTO"],
-]);
-
-/** Figma's magnet for an anchor; anything unset is AUTO. */
-export const magnetFor = (anchor: ConnectorAnchor | undefined): Magnet =>
-  (anchor && ANCHOR_MAGNETS.get(anchor)) || "AUTO";
-
-/**
- * Joins a connector to two nodes. A new connector takes the line type last
- * picked in FigJam's toolbar, and a straight one refuses every magnet but
- * CENTER and NONE, so the line type is set before either end.
- * @param anchors - Sides the caller chose; an end without one keeps the default.
- */
-export const attachConnector = (
-  connector: Attachable,
-  startId: string,
-  endId: string,
-  anchors: { start?: ConnectorAnchor; end?: ConnectorAnchor } = {}
-): void => {
-  const magnets = connectorMagnets(startId, endId);
-  connector.connectorLineType = "ELBOWED";
-  connector.connectorStart = {
-    endpointNodeId: startId,
-    magnet: anchors.start ? magnetFor(anchors.start) : magnets.start,
-  };
-  connector.connectorEnd = {
-    endpointNodeId: endId,
-    magnet: anchors.end ? magnetFor(anchors.end) : magnets.end,
-  };
+/** FigJam picks the sides, except on a self-loop: AUTO on both ends would collapse it to a point. */
+const magnetFor = (anchor: string | undefined, onLoop: Magnet | false): Magnet => {
+  if (!anchor) return onLoop || "AUTO";
+  return /^(top|bottom|left|right)$/.test(anchor) ? (anchor.toUpperCase() as Magnet) : "AUTO";
 };
 
-interface Removable {
-  readonly removed: boolean;
-  remove(): void;
-}
-
 /**
- * Runs `work`, and if it throws removes every node in `created` before
- * rethrowing — the Plugin API has no rollback, so a creator that fails
- * part-way would otherwise leave its half-built nodes on the board.
- * @param created - Filled by `work` as it creates nodes.
+ * Joins a connector's ends. A new one takes the line type last picked in FigJam's toolbar, and a
+ * straight one refuses most magnets, so the line type is set before either end.
+ *
+ * With one end on a node, Figma keeps a connector in the closest container its ends share, and a
+ * bare position belongs to the page: anchored to the parent, the free end stays in it, in its own
+ * coordinates. With no node, Figma reads both ends as canvas locations while the caller's are
+ * relative to the parent: they are mapped through its transform.
  */
+export const joinEnds = (
+  connector: ConnectorNode,
+  start: ConnectorEnd,
+  end: ConnectorEnd,
+  parent?: BaseNode
+): void => {
+  const joined = [start, end].flatMap((side) => ("nodeId" in side ? side.nodeId : []));
+  const loop = joined.length === 2 && joined[0] === joined[1];
+  const container = parent && parent.type !== "PAGE" ? (parent as SceneNode) : undefined;
+  const endpoint = (side: ConnectorEnd, onLoop: Magnet): ConnectorEndpoint => {
+    if ("nodeId" in side) {
+      return { endpointNodeId: side.nodeId, magnet: magnetFor(side.anchor, loop && onLoop) };
+    }
+    const { x, y } = side.position;
+    if (!container) return { position: { x, y } };
+    if (joined.length > 0) return { endpointNodeId: container.id, position: { x, y } };
+    if (!("absoluteTransform" in container)) return { position: { x, y } };
+    const [[a, b, tx], [c, d, ty]] = container.absoluteTransform;
+    return { position: { x: a * x + b * y + tx, y: c * x + d * y + ty } };
+  };
+  connector.connectorLineType = "ELBOWED";
+  connector.connectorStart = endpoint(start, "RIGHT");
+  connector.connectorEnd = endpoint(end, "TOP");
+};
+
+/** Runs `work`; if it throws, removes every node it put in `created`, having no rollback. */
 export const removeOnFailure = async <T>(
-  created: Removable[],
+  created: Array<{ readonly removed: boolean; remove(): void }>,
   work: () => Promise<T>
 ): Promise<T> => {
   try {
     return await work();
-  } catch (err) {
+  } catch (error) {
     for (const node of created) if (!node.removed) node.remove();
-    throw err;
+    throw error;
   }
 };
 
-/**
- * Wraps `figma.loadFontAsync` so each font loads once per call site — a
- * diagram's shapes and connectors all share a default font, and awaiting it per
- * node adds up inside the bridge's timeout. A failed load is forgotten, so it
- * can be retried.
- */
-export const fontLoader = (
-  load: (font: FontName) => Promise<void>
-): ((font: FontName) => Promise<void>) => {
+/** `figma.loadFontAsync`, once per font: awaiting it per node adds up. A failure can be retried. */
+export const fontLoader = (load: (font: FontName) => Promise<void>) => {
   const pending = new Map<string, Promise<void>>();
-  return (font) => {
+  return (font: FontName): Promise<void> => {
     const key = `${font.family}::${font.style}`;
-    let loading = pending.get(key);
-    if (!loading) {
-      loading = load(font).catch((err: unknown) => {
-        pending.delete(key);
-        throw err;
-      });
-      pending.set(key, loading);
-    }
+    if (!pending.has(key)) pending.set(key, load(font));
+    const loading = pending.get(key)!;
+    loading.catch(() => pending.delete(key));
     return loading;
   };
 };
 
-/**
- * The font to load before writing a label. A new connector has no text and
- * reports `{ family: "", style: "" }`, which `loadFontAsync` rejects; FigJam
- * gives the label Inter Medium, as it does stickies and shapes.
- */
+/** The font to load before writing a label. A new connector reports none; FigJam uses this one. */
 export const labelFont = (font: FontName): FontName =>
   font.family === "" ? { family: "Inter", style: "Medium" } : font;
 
-/** How a link style is stroked. */
-export const strokeFor = (style: string): { dashPattern: number[]; strokeWeight: number } => {
-  if (style === "dashed") return { dashPattern: [8, 8], strokeWeight: 2 };
-  if (style === "thick") return { dashPattern: [], strokeWeight: 5 };
-  return { dashPattern: [], strokeWeight: 2 };
-};
+export const strokeFor = (style: string): { dashPattern: number[]; strokeWeight: number } => ({
+  dashPattern: style === "dashed" ? [8, 8] : [],
+  strokeWeight: style === "thick" ? 5 : 2,
+});
 
-const PLACEMENT_GAP = 200;
-
-/**
- * Where to put a new diagram: to the right of everything already on the page,
- * top-aligned with it, so drawing never covers existing work.
- * @param existing - The bounding boxes of the page's top-level nodes.
- */
-export const placementOrigin = (existing: Box[]): Point => {
+/** Where to put a new diagram: 200 px right of everything on the page, top-aligned with it. */
+export const placementOrigin = (existing: Rect[]): Vector => {
   if (existing.length === 0) return { x: 0, y: 0 };
   const right = Math.max(...existing.map((box) => box.x + box.width));
-  const top = Math.min(...existing.map((box) => box.y));
-  return { x: right + PLACEMENT_GAP, y: top };
+  return { x: right + 200, y: Math.min(...existing.map((box) => box.y)) };
 };

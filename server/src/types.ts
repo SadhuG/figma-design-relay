@@ -14,8 +14,8 @@ export const LOOPBACK_HOST = "127.0.0.1";
  */
 export const GUARDED_RPC_PATH = "/rpc/v15";
 
-/** The same for parameters added in 0.15.1 (stroke weights per side), which 0.15.0 strips. */
-export const GUARDED_RPC_PATH_0_15_1 = "/rpc/v15.1";
+/** The same for parameters added in 0.15.2 (stroke weights per side), which 0.15.1 strips. */
+export const GUARDED_RPC_PATH_0_15_2 = "/rpc/v15.2";
 
 /**
  * The leader's RPC route for calls carrying a requestKey: `/rpc` under another name. A leader
@@ -97,7 +97,7 @@ export const BLANK_FILE_KEY =
 
 /**
  * The session keys the plugin generates when Figma hides the real file key
- * (`generateFallbackFileKey` in `plugin/src/main/code.ts`): `unsaved-`, the time in base 36
+ * (`PanelState` in `plugin/src/ui/panel-state.ts`): `unsaved-`, the time in base 36
  * (8 characters today, 9 from about 2059), `-`, and up to 8 random base-36 characters. Only
  * this shape is a session key; a file merely named "unsaved-draft" is a name.
  */

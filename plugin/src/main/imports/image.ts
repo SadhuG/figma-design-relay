@@ -2,7 +2,7 @@ import { serializePaints } from "../appearance/paints";
 import { runBatch } from "../batch";
 import { getSceneNodeById } from "../figma/lookup";
 import type { OperationInput } from "../registry";
-import { newRetrySpend, retryTransient, uploadImage, withSpentRetries } from "../retry";
+import { newRetrySpend, retryTransient, withSpentRetries } from "../retry";
 
 const decodeBase64ToBytes = (base64: string): Uint8Array => {
   try {
@@ -21,13 +21,15 @@ export const setImageFill = async ({ nodeIds, params }: OperationInput<"set_imag
   const bytes = decodeBase64ToBytes(params.imageBase64);
   // Figma's upload can hit a connection blip: retried as create_image does.
   const spend = newRetrySpend();
-  const { image } = (
-    await retryTransient(() => uploadImage((b) => figma.createImage(b), bytes), { spend }).catch(
-      (error: unknown) => {
-        throw withSpentRetries(error, spend);
-      }
-    )
-  ).value;
+  const upload = async () => {
+    const image = figma.createImage(bytes);
+    // Figma reports a failed upload here, not from createImage.
+    await image.getSizeAsync();
+    return image;
+  };
+  const image = await retryTransient(upload, spend).catch((error: unknown) => {
+    throw withSpentRetries(error, spend);
+  });
 
   return runBatch(toolName, nodeIds, async (nodeId) => {
     const node = await getSceneNodeById(nodeId);

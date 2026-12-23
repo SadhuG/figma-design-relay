@@ -1,27 +1,20 @@
+import { fail, pageOf } from "./util";
+
 /** Read-only geometry, deliberately independent of screenshot export. */
 export async function getLayoutTree(
   rootId: string,
-  maxNodes = 2000,
-  context: {
-    getNodeByIdAsync: (id: string) => Promise<BaseNode | null>;
-    fileKey?: string;
-    fileName: string;
-  }
+  maxNodes: number,
+  host: Pick<PluginAPI, "getNodeByIdAsync" | "fileKey" | "root">
 ) {
-  const root = await context.getNodeByIdAsync(rootId);
-  if (!root || root.type === "DOCUMENT" || root.type === "PAGE")
-    throw new Error(
-      "Scene root required. Pass a scene node id from get_selection or get_node and retry."
-    );
-  let page: BaseNode | null = root.parent;
-  while (page && page.type !== "PAGE") page = page.parent;
+  const root = await host.getNodeByIdAsync(rootId);
+  const refusal =
+    "Scene root required. Pass a scene node id from get_selection or get_node and retry.";
+  if (!root || root.type === "DOCUMENT" || root.type === "PAGE") return fail(refusal);
   const nodes: unknown[] = [];
   let truncated = false;
-  function visit(node: SceneNode, depth: number) {
-    if (nodes.length >= maxNodes || depth > 100) {
-      truncated = true;
-      return;
-    }
+  /** False for a layer past a limit: that ends its siblings, which are never read. */
+  const visit = (node: SceneNode, depth: number): boolean => {
+    if (nodes.length >= maxNodes || depth > 100) return false;
     nodes.push({
       id: node.id,
       parentId: node.parent?.id,
@@ -34,34 +27,25 @@ export async function getLayoutTree(
       absoluteRenderBounds: "absoluteRenderBounds" in node ? node.absoluteRenderBounds : null,
       clipsContent: "clipsContent" in node ? node.clipsContent : false,
     });
-    if ("children" in node) {
-      for (const child of node.children) {
-        if (nodes.length >= maxNodes || depth >= 100) {
-          truncated = true;
-          break;
-        }
-        visit(child, depth + 1);
-      }
-    }
-  }
-  visit(root, 0);
+    const fits = !("children" in node) || node.children.every((child) => visit(child, depth + 1));
+    truncated ||= !fits;
+    return true;
+  };
   return {
     schemaVersion: 1,
     snapshotId: new Date().toISOString(),
     atomicWithScreenshot: false,
-    fileKey: context.fileKey ?? null,
-    fileName: context.fileName,
-    pageId: page?.id ?? null,
+    fileKey: host.fileKey ?? null,
+    fileName: host.root.name,
+    pageId: pageOf(root)?.id ?? null,
     rootId,
-    truncated,
+    truncated: !visit(root, 0) || truncated,
     nodes,
     capture: {
       coordinateSpace: "document-absolute",
       window: root.absoluteBoundingBox,
       exportSettings: {
-        format: "PNG",
-        contentsOnly: true,
-        useAbsoluteBounds: true,
+        ...{ format: "PNG", contentsOnly: true, useAbsoluteBounds: true },
         constraint: { type: "SCALE", value: 1 },
       },
       dimensionsAreMeasuredFromImage: false,

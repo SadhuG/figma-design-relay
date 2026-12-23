@@ -34,7 +34,7 @@ import {
   BLANK_FILE_KEY,
   fileOfError,
   GUARDED_RPC_PATH,
-  GUARDED_RPC_PATH_0_15_1,
+  GUARDED_RPC_PATH_0_15_2,
   isBlankFileKey,
   isReservedRelayKey,
   LOOPBACK_HOST,
@@ -59,7 +59,7 @@ function rpcSession(value: unknown): string | undefined {
  *   /ping — Health check
  *   /rpc  — JSON RPC for follower tool calls
  *   /rpc/v15 — the same, for calls with parameters older leaders drop (GUARDED_RPC_PATH);
- *     /rpc/v15.1 for the ones 0.15.0 drops too (GUARDED_RPC_PATH_0_15_1)
+ *     /rpc/v15.2 for the ones 0.15.1 drops too (GUARDED_RPC_PATH_0_15_2)
  *   /rpc/pinned — the same, for a call pinned to a plugin session (exact + session only)
  *   /            — read-only status page (server/dashboard/)
  *   /api/status  — the JSON the page renders
@@ -126,15 +126,15 @@ export class Leader {
 
         // `/rpc/v15` is `/rpc` under a path 0.15 added: a follower sends calls with newer
         // parameters there, so a leader older than 0.15 answers 404 before dispatching anything
-        // instead of stripping those parameters and running the call without them. `/rpc/v15.1` is
-        // the same for the parameters 0.15.1 added.
+        // instead of stripping those parameters and running the call without them. `/rpc/v15.2` is
+        // the same for the parameters 0.15.2 added.
         // `/rpc/jobs` is `/rpc` for calls carrying a requestKey. A leader from before jobs has no
         // such route and answers 404 before dispatching anything, where its `/rpc` would strip
         // the key and run a retry twice. A pin on it is held by the bridge (exact + session).
         const rpcRoute =
           req.url === "/rpc" ||
           req.url === GUARDED_RPC_PATH ||
-          req.url === GUARDED_RPC_PATH_0_15_1 ||
+          req.url === GUARDED_RPC_PATH_0_15_2 ||
           req.url === PINNED_RPC_PATH ||
           req.url === RPC_JOBS_PATH;
         if (rpcRoute && req.method === "POST") {

@@ -63,12 +63,12 @@ export const RELAY_FEATURES = {
   },
   // An older plugin ignores the four side weights: it would answer success with nothing changed.
   sideStrokes: {
-    since: "0.15.1",
+    since: "0.15.2",
     what: "set stroke weights per side (set_stroke_properties strokeTopWeight and the others)",
   },
 } as const;
 
-/** The per-side weights set_stroke_properties takes from 0.15.1 on. */
+/** The per-side weights set_stroke_properties takes from 0.15.2 on. */
 const SIDE_WEIGHTS = [
   "strokeTopWeight",
   "strokeRightWeight",

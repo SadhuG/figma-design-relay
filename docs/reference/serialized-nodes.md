@@ -114,7 +114,7 @@ layout box. When the two boxes are identical the render bounds are pure noise, s
 ## FigJam fields
 
 Nodes that exist only in FigJam carry their meaning outside the geometry, so
-[`figjam-serializer.ts`](../../plugin/src/main/figjam-serializer.ts) lifts it onto the top level of the
+[`node-fields.ts`](../../plugin/src/main/node-fields.ts) lifts it onto the top level of the
 node. Every field is omitted on every other node type.
 
 | Field          | Node types                                           | Omitted when                                                 |
@@ -196,6 +196,5 @@ accessors this shape needs do not exist. Component identity comes from
 `Promise.all` so a wide frame does not serialize one child at a time.
 
 The resolvers short-circuit before touching any lookup when a node carries no reference, so a plain
-rectangle never reaches the `figma` global at all. That is what makes the modules behind this shape
-— `references.ts`, `component-identity.ts` and `intent.ts` — unit-testable under Bun: they take
-their lookups as parameters and never name the `figma` global themselves.
+rectangle never reaches the `figma` global at all. The lookups live in `serializer.ts`;
+`node-fields.ts`, which reads everything that needs no waiting, never names the `figma` global.

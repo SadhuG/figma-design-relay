@@ -97,7 +97,7 @@ test("a follower's cursor continuation goes on /rpc/v15: an older leader refuses
   }
 });
 
-test("side stroke weights go on /rpc/v15.1, which a 0.15.0 leader refuses before dispatch", async () => {
+test("side stroke weights go on /rpc/v15.2, which an older leader refuses before dispatch", async () => {
   const old = await oldLeaderAfterSwap();
   try {
     const follower = new Follower(`http://127.0.0.1:${old.port}`);
@@ -105,8 +105,8 @@ test("side stroke weights go on /rpc/v15.1, which a 0.15.0 leader refuses before
       .sendWithParams("set_stroke_properties", ["1:2"], { strokeRightWeight: 6 }, "relay-a")
       .catch((e) => e);
     expect(err).toBeInstanceOf(Error);
-    expect(err.message).toContain("older than 0.15.1");
-    expect(old.seen.map((s) => s.url)).toEqual(["/rpc/v15.1"]);
+    expect(err.message).toContain("older than 0.15.2");
+    expect(old.seen.map((s) => s.url)).toEqual(["/rpc/v15.2"]);
   } finally {
     old.close();
   }
@@ -124,7 +124,7 @@ test("an unguarded follower call still uses /rpc, which every leader serves", as
   }
 });
 
-test("a current leader serves /rpc/v15 and /rpc/v15.1 like /rpc", async () => {
+test("a current leader serves /rpc/v15 and /rpc/v15.2 like /rpc", async () => {
   const leader = new Leader(0);
   await leader.start();
   const port = leader.address()!.port;

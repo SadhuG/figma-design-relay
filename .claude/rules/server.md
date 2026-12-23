@@ -12,7 +12,7 @@ paths:
   `toolInputSchemas` without its mapper here is a compile error.** That is deliberate; do not work
   around it.
 - `server/src/schema.ts:3165` — `validateRpc`, the follower → leader guard.
-- `server/src/tools.ts:668` — `registerTools`; `:2895` — `renderResponse`, the shared handler
+- `server/src/tools.ts:669` — `registerTools`; `:2897` — `renderResponse`, the shared handler
   wrapper that turns a `BridgeResponse.error` into an MCP error result.
 
 Adding a tool? Use the `add-mcp-tool` skill — it is a checklist across both packages.

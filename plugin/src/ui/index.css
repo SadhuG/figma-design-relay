@@ -47,40 +47,36 @@
   padding: 0;
 }
 
+/* 15 px is 140 %, rounded to the whole pixel the screens' rows use. */
 body {
-  margin: 0;
-  font-family: var(--font-ui);
-  font-size: 11px;
-  /* 140 %, rounded to the whole pixel the screens' rows use. */
-  line-height: 15px;
+  font: 11px/15px var(--font-ui);
   background: var(--surface-paper);
   color: var(--text-primary);
   overflow: hidden;
 }
 
-.container {
-  position: relative;
-  height: 100vh;
-  overflow: hidden;
+button {
+  cursor: pointer;
 }
 
-/* One toggle for both views, in the same spot: 6 px down, 8 px in from the right. */
+/* The one toggle, in the same spot in both views. */
 .toggle {
   position: absolute;
-  top: 6px;
-  right: 8px;
+  inset: 6px 8px auto auto;
   z-index: 1;
-  display: flex;
-  align-items: center;
-  justify-content: center;
   width: 24px;
   height: 24px;
-  padding: 0;
   border: none;
   border-radius: 4px;
   background: transparent;
   color: var(--text-secondary);
-  cursor: pointer;
+}
+
+.toggle,
+.theme-switch-knob {
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .toggle:hover {
@@ -88,8 +84,13 @@ body {
   color: var(--text-primary);
 }
 
-.toggle:focus-visible {
+.toggle:focus-visible,
+.theme-switch:focus-visible {
   outline: 2px solid #0d99ff;
+  outline-offset: 1px;
+}
+
+.toggle:focus-visible {
   outline-offset: -2px;
 }
 
@@ -98,18 +99,19 @@ body {
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  height: 100%;
+  height: 100vh;
 }
 
+/* 40 px on the right keeps a long file name clear of the toggle. */
 .rows {
-  display: flex;
-  flex-direction: column;
+  display: grid;
   gap: 6px;
-  /* 40 px on the right keeps a long file name clear of the toggle. */
   padding: 14px 40px 10px 12px;
 }
 
-.row {
+.row,
+.bar,
+.footer {
   display: flex;
   gap: 8px;
   min-width: 0;
@@ -120,15 +122,25 @@ body {
   color: var(--text-secondary);
 }
 
-.row-value {
+.row-value,
+.chip-text,
+.dev-pill {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.row-value.mono {
-  font-family: var(--font-mono);
+/* The footer, and the collapsed view (320 × 36), whose right padding leaves room for the toggle. */
+.bar,
+.footer {
+  align-items: center;
+  height: 36px;
+  padding: 0 12px;
+}
+
+.bar {
+  padding: 0 40px 0 10px;
 }
 
 /* Go to layer: a field and its button on one 18 px line. */
@@ -160,30 +172,23 @@ body {
 }
 
 .footer {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  height: 36px;
-  padding: 0 12px;
   border-top: 1px solid var(--line-hairline);
 }
 
 .grow {
   flex: 1;
-  min-width: 0;
-}
-
-/* Collapsed view: 320 × 36. The right padding leaves room for the toggle. */
-.bar {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  height: 36px;
-  padding: 0 40px 0 10px;
 }
 
 .app-icon {
   display: flex;
+}
+
+.app-icon,
+.version,
+.button,
+.chip,
+.chip svg,
+.theme-switch {
   flex-shrink: 0;
 }
 
@@ -193,27 +198,18 @@ body {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  flex-shrink: 0;
   max-width: 200px;
   height: 18px;
   padding: 0 5px;
   border-radius: 2px;
   background: var(--surface-well);
-  color: var(--text-primary);
   font-weight: 500;
-  white-space: nowrap;
 }
 
 /* Connecting and Live carry no mark, so they get a little more room. */
 .chip:not(.has-icon) {
   height: 19px;
   padding: 0 7px;
-}
-
-.chip-text {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 .bar .chip {
@@ -224,11 +220,9 @@ body {
   line-height: 14px;
 }
 
-.chip svg {
-  flex-shrink: 0;
-}
-
-.chip.connecting {
+.chip.connecting,
+.version,
+.theme-value {
   color: var(--text-secondary);
 }
 
@@ -240,17 +234,22 @@ body {
   color: var(--status-error);
 }
 
-/* The one chip in ink: an agent is at work. */
-.chip.working {
+/* In ink: an agent is at work, and 06's Select it. */
+.chip.working,
+.button.diagram {
   background: var(--surface-ink);
   color: var(--text-on-ink);
 }
 
-.version {
-  flex-shrink: 0;
+.mono,
+.version,
+.dev-pill {
   font-family: var(--font-mono);
+}
+
+.version,
+.dev-pill {
   font-size: 10px;
-  color: var(--text-secondary);
 }
 
 /* Shrinks before the state chip does, so the state stays readable next to a long slot name. */
@@ -262,17 +261,11 @@ body {
   border-radius: 2px;
   background: var(--sun-rising);
   color: var(--text-on-sun);
-  font-family: var(--font-mono);
-  font-size: 10px;
   font-weight: 500;
   line-height: 18px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .button {
-  flex-shrink: 0;
   height: 17px;
   padding: 0 8px;
   border: 1px solid var(--line-horizon);
@@ -281,51 +274,37 @@ body {
   color: var(--text-primary);
   font: inherit;
   font-weight: 500;
-  line-height: 15px;
-  cursor: pointer;
 }
 
 .button:hover {
   background: var(--surface-well);
 }
 
-/* 06's Select it: filled in ink. */
-.button.diagram {
-  border-color: var(--surface-ink);
-  background: var(--surface-ink);
-  color: var(--text-on-ink);
-}
-
 .button.diagram:hover {
+  background: var(--surface-ink);
   opacity: 0.85;
 }
 
 /* The dev build's Theme row (App.tsx): a switch as Figma's "Theme toggle", Size=Small. The track's
    1 px border sits inside its 32 × 18, so the knob's 2 px inset is 1 px from the border. */
+.row.theme {
+  align-items: center;
+  height: 18px;
+}
+
 .theme-switch {
   position: relative;
-  flex-shrink: 0;
   width: 32px;
   height: 18px;
-  padding: 0;
   border: 1px solid var(--line-hairline);
   border-radius: 9px;
   background: var(--surface-well);
-  cursor: pointer;
-}
-
-.theme-switch:focus-visible {
-  outline: 2px solid #0d99ff;
-  outline-offset: 1px;
 }
 
 .theme-switch-knob {
   position: absolute;
   top: 1px;
   left: 1px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
   width: 14px;
   height: 14px;
   border-radius: 7px;
@@ -337,13 +316,4 @@ body {
 .theme-switch[aria-checked="true"] .theme-switch-knob {
   left: 15px;
   color: var(--text-primary);
-}
-
-.row.theme {
-  align-items: center;
-  height: 18px;
-}
-
-.theme-value {
-  color: var(--text-secondary);
 }

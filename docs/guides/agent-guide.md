@@ -118,7 +118,7 @@ Every tip carries a mark:
 ## Components, variables and styles
 
 These tools run in design files only, except `set_image_fill` (also FigJam) and `clear_paints`
-(every editor except Dev Mode). _fixed in v0.15.1_ (before that, all of this needed `run_script`)
+(every editor except Dev Mode). _fixed in v0.15.2_ (before that, all of this needed `run_script`)
 
 - **Build in this order:** variables, then styles, then components, then instances. Each step can
   refer to the one before it.

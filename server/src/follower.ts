@@ -4,7 +4,7 @@ import { withOlderPluginAdvice } from "./older-plugin.js";
 import {
   cleanMatchedBy,
   GUARDED_RPC_PATH,
-  GUARDED_RPC_PATH_0_15_1,
+  GUARDED_RPC_PATH_0_15_2,
   isReservedRelayKey,
   PINNED_RPC_PATH,
   RPC_JOBS_PATH,
@@ -115,7 +115,7 @@ export class Follower {
     // The 0.15 route comes first: a leader that serves it also has jobs and holds a pin there.
     const route = feature
       ? feature === "sideStrokes"
-        ? GUARDED_RPC_PATH_0_15_1
+        ? GUARDED_RPC_PATH_0_15_2
         : GUARDED_RPC_PATH
       : jobOnly || jobTool
         ? RPC_JOBS_PATH

@@ -22,7 +22,7 @@ export const TYPES_OLDER_PLUGINS_LACK = new Set([
   "list_fonts",
   "cancel_job",
   RUN_SCRIPT_FONTS,
-  // The design system tools from upstream v0.0.31, in 0.15.1.
+  // The design system tools from upstream v0.0.31, in 0.15.2.
   "add_component_property",
   "apply_effect_style",
   "apply_paint_style",

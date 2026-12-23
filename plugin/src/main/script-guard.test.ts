@@ -269,15 +269,9 @@ describe("guardFigma", () => {
         order.push(`switch:${(p as { id: string }).id}`);
       },
     };
-    const guarded = guardFigma(
-      figma,
-      { cancelled: false },
-      {
-        onSetCurrentPage: async (p) => {
-          order.push(`hook:${(p as { id: string }).id}`);
-        },
-      }
-    );
+    const guarded = guardFigma(figma, { cancelled: false }, async (p) => {
+      order.push(`hook:${(p as { id: string }).id}`);
+    });
     await guarded.setCurrentPageAsync(page);
     expect(order).toEqual(["hook:0:5", "switch:0:5"]);
   });
@@ -289,15 +283,9 @@ describe("guardFigma", () => {
         switched = true;
       },
     };
-    const guarded = guardFigma(
-      figma,
-      { cancelled: false },
-      {
-        onSetCurrentPage: async () => {
-          throw new Error("snapshot failed");
-        },
-      }
-    );
+    const guarded = guardFigma(figma, { cancelled: false }, async () => {
+      throw new Error("snapshot failed");
+    });
     await guarded.setCurrentPageAsync({ id: "0:5" });
     expect(switched).toBe(true);
   });

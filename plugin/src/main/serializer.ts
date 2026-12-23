@@ -1,577 +1,231 @@
 import {
-  resolveBoundVariables,
-  resolveStyleRef,
-  resolveVariableModes,
-  type StyleRef,
-  type VariableModeRef,
-  type VariableRef,
-} from "./references";
-import {
-  serializeComponentIdentity,
-  serializeInstanceIdentity,
-  type ComponentRef,
-} from "./component-identity";
-import {
   serializeAnnotations,
+  serializeComponentIdentity,
   serializeExportSettings,
+  serializeFigJamNode,
+  serializeInstanceIdentity,
   serializeLayoutIntent,
   serializeReactions,
   serializeRenderBounds,
-  type AnnotationSummary,
-  type Box,
-  type ExportSummary,
-  type LayoutIntent,
-  type ReactionSummary,
-} from "./intent";
-import { serializeFigJamNode, type FigJamFields } from "./figjam-serializer";
-import { acquire, charge, checkBudget, release, type ReadBudget } from "./paged-read";
+  serializeStyles,
+  textStyles,
+  type Raw,
+} from "./node-fields";
+import { compact, orNothing, pick } from "./util";
 
-// --- Serialized paint types (discriminated union) ---
-type SerializedSolidPaint = {
-  type: "SOLID";
-  color: string;
-  opacity?: number;
-};
-
-type SerializedGradientPaint = {
-  type: "GRADIENT_LINEAR" | "GRADIENT_RADIAL" | "GRADIENT_ANGULAR" | "GRADIENT_DIAMOND";
-  gradientStops: { color: string; opacity: number; position: number }[];
-  gradientTransform: Transform;
-  opacity?: number;
-};
-
-type SerializedImagePaint = {
-  type: "IMAGE";
-  scaleMode: string;
-  imageHash?: string | null;
-  imageTransform?: Transform;
-  opacity?: number;
-};
-
-type SerializedPaint = SerializedSolidPaint | SerializedGradientPaint | SerializedImagePaint;
-
-// --- Serialized effect types ---
-type SerializedShadowEffect = {
-  type: "DROP_SHADOW" | "INNER_SHADOW";
-  color: string;
-  opacity: number;
-  offset: { x: number; y: number };
-  radius: number;
-  spread?: number;
-  blendMode: string;
-};
-
-type SerializedBlurEffect = {
-  type: "LAYER_BLUR" | "BACKGROUND_BLUR";
-  radius: number;
-};
-
-type SerializedEffect = SerializedShadowEffect | SerializedBlurEffect;
-
-// --- Serialized auto-layout ---
-type SerializedAutoLayout = {
-  direction: "HORIZONTAL" | "VERTICAL";
-  gap: number;
-  primaryAxisAlign: string;
-  counterAxisAlign: string;
-  primaryAxisSizing: string;
-  counterAxisSizing: string;
-  wrap?: string;
-  counterAxisSpacing?: number;
-};
-
-// --- Serialized styles ---
-type SerializedStyles = {
-  opacity?: number;
-  blendMode?: string;
-  visible?: boolean;
-  fills?: SerializedPaint[] | "mixed";
-  strokes?: SerializedPaint[] | "mixed";
-  strokeWeight?: number | "mixed";
-  strokeAlign?: string;
-  dashPattern?: number[];
-  effects?: SerializedEffect[];
-  cornerRadius?: number | "mixed";
-  cornerRadii?: {
-    topLeft: number;
-    topRight: number;
-    bottomRight: number;
-    bottomLeft: number;
-  };
-  cornerSmoothing?: number;
-  autoLayout?: SerializedAutoLayout;
-  padding?: { top: number; right: number; bottom: number; left: number };
-  clipsContent?: boolean;
-  rotation?: number;
-  constraints?: { horizontal: string; vertical: string };
-};
-
-type SerializedBounds = {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-};
-
-export interface SerializedDesign {
-  mainComponent?: ComponentRef;
-  componentProperties?: Record<string, { type: string; value: unknown }>;
-  key?: string;
-  propertyDefinitions?: Record<string, unknown>;
-  propertyOwnerId?: string;
-  boundVariables?: VariableRef[];
-  variableModes?: VariableModeRef[];
-  propertyReferences?: Record<string, string>;
-  styles?: Record<string, StyleRef | "mixed">;
-}
-
-export type SerializedNode = FigJamFields & {
+/** A serialized node. docs/reference/serialized-nodes.md documents every field. */
+export type SerializedNode = {
   id: string;
   name: string;
   type: string;
-  bounds?: SerializedBounds;
-  characters?: string;
-  styles?: SerializedStyles;
   children?: SerializedNode[];
+  /** Visible children, in place of `children` at the depth limit. */
   childCount?: number;
-  design?: SerializedDesign;
-  layout?: LayoutIntent;
-  reactions?: ReactionSummary[];
-  annotations?: AnnotationSummary[];
-  exportSettings?: ExportSummary[];
-  renderBounds?: Box;
+  [field: string]: unknown;
 };
 
-const isMixed = (value: unknown): value is symbol => typeof value === "symbol";
+const STYLE_KINDS = ["fill", "stroke", "effect", "grid", "text"];
 
-const toHex = (color: RGB): string => {
-  const clamp = (value: number) => Math.min(255, Math.max(0, Math.round(value * 255)));
-  const [r, g, b] = [clamp(color.r), clamp(color.g), clamp(color.b)];
-  return `#${[r, g, b].map((v) => v.toString(16).padStart(2, "0")).join("")}`;
-};
-
-const serializeGradientStops = (
-  stops: readonly ColorStop[]
-): { color: string; opacity: number; position: number }[] =>
-  stops.map((stop) => ({
-    color: toHex(stop.color),
-    opacity: stop.color.a,
-    position: stop.position,
-  }));
-
-const serializePaints = (
-  paints: readonly Paint[] | symbol | undefined
-): SerializedPaint[] | "mixed" => {
-  if (isMixed(paints)) return "mixed";
-  if (!paints || !Array.isArray(paints)) return [];
-
-  return paints
-    .filter((paint) => paint.visible !== false)
-    .flatMap((paint): SerializedPaint[] => {
-      switch (paint.type) {
-        case "SOLID":
-          return [
-            {
-              type: "SOLID",
-              color: toHex(paint.color),
-              opacity: paint.opacity,
-            },
-          ];
-        case "GRADIENT_LINEAR":
-        case "GRADIENT_RADIAL":
-        case "GRADIENT_ANGULAR":
-        case "GRADIENT_DIAMOND":
-          return [
-            {
-              type: paint.type,
-              gradientStops: serializeGradientStops(paint.gradientStops),
-              gradientTransform: paint.gradientTransform,
-              opacity: paint.opacity,
-            },
-          ];
-        case "IMAGE":
-          return [
-            {
-              type: "IMAGE",
-              scaleMode: paint.scaleMode,
-              imageHash: paint.imageHash,
-              imageTransform: paint.imageTransform,
-              opacity: paint.opacity,
-            },
-          ];
-        default:
-          return [];
-      }
-    });
-};
-
-const serializeEffects = (effects: readonly Effect[]): SerializedEffect[] =>
-  effects
-    .filter((effect) => effect.visible !== false)
-    .flatMap((effect): SerializedEffect[] => {
-      switch (effect.type) {
-        case "DROP_SHADOW":
-        case "INNER_SHADOW":
-          return [
-            {
-              type: effect.type,
-              color: toHex(effect.color),
-              opacity: effect.color.a,
-              offset: effect.offset,
-              radius: effect.radius,
-              spread: effect.spread,
-              blendMode: effect.blendMode,
-            },
-          ];
-        case "LAYER_BLUR":
-        case "BACKGROUND_BLUR":
-          return [{ type: effect.type, radius: effect.radius }];
-        default:
-          return [];
-      }
-    });
-
-const serializeLineHeight = (lineHeight: LineHeight | symbol) => {
-  if (isMixed(lineHeight)) return "mixed";
-  if ("value" in lineHeight) {
-    return { value: lineHeight.value, unit: lineHeight.unit };
-  }
-  return { unit: lineHeight.unit };
-};
-
-const serializeLetterSpacing = (letterSpacing: LetterSpacing | symbol) => {
-  if (isMixed(letterSpacing)) return "mixed";
-  return { value: letterSpacing.value, unit: letterSpacing.unit };
-};
-
-const getBounds = (node: SceneNode | PageNode): SerializedBounds | undefined => {
-  if ("x" in node && "y" in node && "width" in node && "height" in node) {
-    return {
-      x: node.x,
-      y: node.y,
-      width: node.width,
-      height: node.height,
-    };
-  }
-  return undefined;
-};
-
-const serializeText = (node: TextNode, base: SerializedNode) => {
-  let fontFamily: string | undefined;
-  let fontStyle: string | undefined;
-  if (typeof node.fontName === "symbol") {
-    fontFamily = "mixed";
-    fontStyle = "mixed";
-  } else if (node.fontName) {
-    fontFamily = node.fontName.family;
-    fontStyle = node.fontName.style;
-  }
-  return {
-    ...base,
-    characters: node.characters,
-    styles: {
-      ...base.styles,
-      fontSize: isMixed(node.fontSize) ? "mixed" : node.fontSize,
-      fontFamily,
-      fontStyle,
-      fontWeight: isMixed(node.fontWeight) ? "mixed" : node.fontWeight,
-      textDecoration: isMixed(node.textDecoration) ? "mixed" : node.textDecoration,
-      lineHeight: serializeLineHeight(node.lineHeight),
-      letterSpacing: serializeLetterSpacing(node.letterSpacing),
-      textAlignHorizontal: isMixed(node.textAlignHorizontal) ? "mixed" : node.textAlignHorizontal,
-      textAlignVertical: isMixed(node.textAlignVertical) ? "mixed" : node.textAlignVertical,
-      textAutoResize: node.textAutoResize,
-    },
+/**
+ * A lookup that treats a failure as unresolved. Library assets are fetched from Figma's servers on
+ * first use, and one unreachable token must not fail a whole document read: it keeps its bare id.
+ */
+const orNull =
+  <A extends unknown[], T>(lookup: (...args: A) => Promise<T | null | undefined>) =>
+  async (...args: A): Promise<T | null> => {
+    try {
+      return (await lookup(...args)) ?? null;
+    } catch {
+      return null;
+    }
   };
-};
 
-const serializeStyles = (node: SceneNode | PageNode): SerializedStyles => {
-  const styles: SerializedStyles = {};
+const lookupVariable = orNull((id: string) => figma.variables.getVariableByIdAsync(id));
+const lookupCollection = orNull((id: string) => figma.variables.getVariableCollectionByIdAsync(id));
+const lookupStyle = orNull((id: string) => figma.getStyleByIdAsync(id));
+const instanceIdentity = orNull(serializeInstanceIdentity);
 
-  if ("opacity" in node) {
-    styles.opacity = node.opacity as number;
-  }
-  if ("blendMode" in node) {
-    styles.blendMode = node.blendMode as string;
-  }
-  if ("visible" in node) {
-    styles.visible = node.visible;
-  }
-
-  if ("fills" in node) {
-    styles.fills = serializePaints(node.fills);
-  }
-  if ("strokes" in node) {
-    styles.strokes = serializePaints(node.strokes);
-  }
-  if ("strokeWeight" in node) {
-    styles.strokeWeight = isMixed(node.strokeWeight) ? "mixed" : (node.strokeWeight as number);
-  }
-  if ("strokeAlign" in node) {
-    styles.strokeAlign = node.strokeAlign as string;
-  }
-  if ("dashPattern" in node) {
-    const pattern = node.dashPattern as readonly number[];
-    if (pattern.length > 0) {
-      styles.dashPattern = [...pattern];
-    }
-  }
-
-  if ("effects" in node) {
-    const effects = node.effects as readonly Effect[];
-    if (effects.length > 0) {
-      styles.effects = serializeEffects(effects);
-    }
-  }
-
-  if ("cornerRadius" in node) {
-    styles.cornerRadius = isMixed(node.cornerRadius) ? "mixed" : (node.cornerRadius as number);
-  }
-  if ("topLeftRadius" in node) {
-    const tl = node.topLeftRadius as number;
-    const tr = node.topRightRadius as number;
-    const br = node.bottomRightRadius as number;
-    const bl = node.bottomLeftRadius as number;
-    if (tl !== tr || tr !== br || br !== bl) {
-      styles.cornerRadii = {
-        topLeft: tl,
-        topRight: tr,
-        bottomRight: br,
-        bottomLeft: bl,
-      };
-    }
-  }
-  if ("cornerSmoothing" in node) {
-    const smoothing = node.cornerSmoothing as number;
-    if (smoothing > 0) {
-      styles.cornerSmoothing = smoothing;
-    }
-  }
-
-  if ("layoutMode" in node) {
-    const mode = node.layoutMode as string;
-    if (mode !== "NONE") {
-      styles.autoLayout = {
-        direction: mode as "HORIZONTAL" | "VERTICAL",
-        gap: (node as FrameNode).itemSpacing,
-        primaryAxisAlign: (node as FrameNode).primaryAxisAlignItems as string,
-        counterAxisAlign: (node as FrameNode).counterAxisAlignItems as string,
-        primaryAxisSizing: (node as FrameNode).primaryAxisSizingMode as string,
-        counterAxisSizing: (node as FrameNode).counterAxisSizingMode as string,
-        wrap: "layoutWrap" in node ? (node.layoutWrap as string) : undefined,
-        counterAxisSpacing:
-          "counterAxisSpacing" in node ? (node.counterAxisSpacing as number) : undefined,
-      };
-    }
-  }
-
-  if ("paddingLeft" in node) {
-    const top = node.paddingTop as number;
-    const right = node.paddingRight as number;
-    const bottom = node.paddingBottom as number;
-    const left = node.paddingLeft as number;
-    if (top > 0 || right > 0 || bottom > 0 || left > 0) {
-      styles.padding = { top, right, bottom, left };
-    }
-  }
-
-  if ("clipsContent" in node) {
-    styles.clipsContent = node.clipsContent as boolean;
-  }
-  if ("rotation" in node) {
-    const rotation = node.rotation as number;
-    if (rotation !== 0) {
-      styles.rotation = rotation;
-    }
-  }
-  if ("constraints" in node) {
-    const c = node.constraints as Constraints;
-    styles.constraints = { horizontal: c.horizontal, vertical: c.vertical };
-  }
-
-  return styles;
-};
-
-const STYLE_FIELDS = {
-  fill: "fillStyleId",
-  stroke: "strokeStyleId",
-  effect: "effectStyleId",
-  grid: "gridStyleId",
-  text: "textStyleId",
-} as const;
+/** Thrown once a budgeted walk passes its limit. */
+export class OverBudget extends Error {}
 
 /**
- * Library variables, styles and components are fetched from Figma's servers on
- * first use, and that fetch can fail ("Unable to establish connection to
- * Figma"). A failed lookup is treated as unresolved — the reference keeps its
- * bare id — so one unreachable library token cannot fail a whole document read.
+ * The characters a walk may still spend, and a window on the nodes it serializes at once: as many
+ * as the budget left could still hold, guessing low. A parent starts all its children together, so
+ * without a window a wide page would be almost fully read before the first leaf added its length.
  */
-const orNull = async <T>(lookup: () => Promise<T | null>): Promise<T | null> => {
-  try {
-    return await lookup();
-  } catch {
-    return null;
+export class ReadBudget {
+  /** The serialized length of what the walk has finished. */
+  spent = 0;
+  private active = 0;
+  private readonly waiting: (() => void)[] = [];
+
+  constructor(private readonly limit: number) {}
+
+  private hasRoom(): boolean {
+    const room = Math.floor((this.limit - this.spent) / 150);
+    return this.active < Math.min(1000, Math.max(64, room));
   }
-};
 
-const lookupVariable = (id: string) =>
-  orNull(async () => {
-    const variable = await figma.variables.getVariableByIdAsync(id);
-    return variable
-      ? { name: variable.name, variableCollectionId: variable.variableCollectionId }
-      : null;
-  });
+  /** Adds a node's own characters; throws once the budget is spent, so a concurrent walk stops. */
+  charge(chars = 0): void {
+    this.spent += chars;
+    if (this.spent > this.limit) throw new OverBudget("The read passed its character budget.");
+  }
 
-const lookupCollection = (id: string) =>
-  orNull(async () => {
-    const collection = await figma.variables.getVariableCollectionByIdAsync(id);
-    return collection ? { name: collection.name, modes: collection.modes } : null;
-  });
+  /** Runs one node's reading once the window has a place for it, first come first served. */
+  async inWindow<T>(read: () => Promise<T>): Promise<T> {
+    if (this.hasRoom()) this.active++;
+    // Counted in by whoever lets it through, before it resumes.
+    else await new Promise<void>((resolve) => this.waiting.push(resolve));
+    try {
+      return await read();
+    } finally {
+      this.active--;
+      while (this.waiting.length > 0 && this.hasRoom()) {
+        this.active++;
+        this.waiting.shift()!();
+      }
+    }
+  }
+}
 
-const lookupStyle = (id: string) =>
-  orNull(async () => {
-    const style = await figma.getStyleByIdAsync(id);
-    return style ? { name: style.name } : null;
-  });
-
-/**
- * Collects everything that ties a node to the design system: its component
- * identity, the variables bound to its properties, and the named styles it uses.
- * @param node - The scene node.
- * @returns The design block, or undefined when the node references nothing.
- */
 /** Awaits a checkpoint's pause, if it opened one. */
 const pass = async (checkpoint: SerializeOptions["onNode"]) => {
   const pause = checkpoint?.();
   if (pause) await pause;
 };
 
-const serializeDesign = async (
-  node: SceneNode | PageNode,
-  checkpoint: SerializeOptions["onNode"]
-): Promise<SerializedDesign | undefined> => {
-  const raw = node as unknown as Record<string, unknown>;
-  const design: SerializedDesign = {};
-
-  if (node.type === "INSTANCE") {
-    const identity = await orNull(() => serializeInstanceIdentity(node as never));
-    if (identity) Object.assign(design, identity);
-  } else if (node.type === "COMPONENT" || node.type === "COMPONENT_SET") {
-    const identity = serializeComponentIdentity(node as never);
-    if (identity) Object.assign(design, identity);
-  }
-  await pass(checkpoint);
-
-  const [bound, modes] = await Promise.all([
-    resolveBoundVariables(
-      raw.boundVariables as Record<string, unknown> | undefined,
-      lookupVariable,
-      lookupCollection
-    ),
-    resolveVariableModes(raw.explicitVariableModes, lookupCollection),
-  ]);
-  if (bound) design.boundVariables = bound;
-  if (modes) design.variableModes = modes;
-  // Which component property drives this layer's text, visibility or swapped component.
-  const references = Object.entries(raw.componentPropertyReferences ?? {}).filter(
-    (entry): entry is [string, string] => typeof entry[1] === "string"
-  );
-  if (references.length > 0) design.propertyReferences = Object.fromEntries(references);
-  await pass(checkpoint);
-
-  // Resolved concurrently: a library style that is slow or unreachable then costs
-  // one round-trip per node rather than one per style field.
-  const styles: Record<string, StyleRef | "mixed"> = {};
-  const resolved = await Promise.all(
-    Object.entries(STYLE_FIELDS).map(
-      async ([name, field]) => [name, await resolveStyleRef(raw[field], lookupStyle)] as const
+/** `{ fills: [alias], cornerRadius: alias }` as one list, array entries named by position. */
+const flattenAliases = (bound: Raw): Array<{ property: string; id: string }> =>
+  Object.entries(bound)
+    .flatMap(([field, value]) =>
+      Array.isArray(value)
+        ? value.map((alias, i) => ({ property: `${field}[${i}]`, alias }))
+        : [{ property: field, alias: value }]
     )
-  );
-  for (const [name, ref] of resolved) {
-    if (ref) styles[name] = ref;
-  }
-  if (Object.keys(styles).length > 0) design.styles = styles;
+    .filter(({ alias }) => alias?.type === "VARIABLE_ALIAS" && typeof alias.id === "string")
+    .map(({ property, alias }) => ({ property, id: alias.id }));
 
-  return Object.keys(design).length > 0 ? design : undefined;
+const resolveVariable = async ({ property, id }: { property: string; id: string }) => {
+  const variable = await lookupVariable(id);
+  const collection = variable && (await lookupCollection(variable.variableCollectionId));
+  return compact({
+    property,
+    variableId: id,
+    variableName: variable?.name,
+    collectionName: collection?.name,
+  });
+};
+
+/** The modes pinned on the node itself (`explicitVariableModes`): "Theme is Dark here". */
+const resolvePinnedModes = (modes: Record<string, string>) =>
+  Promise.all(
+    Object.entries(modes).map(async ([collectionId, modeId]) => {
+      const collection = await lookupCollection(collectionId);
+      return compact({
+        collectionId,
+        collectionName: collection?.name,
+        modeId,
+        modeName: collection?.modes?.find((mode) => mode.modeId === modeId)?.name,
+      });
+    })
+  );
+
+/** A `*StyleId` as a named reference; "mixed" for figma.mixed, undefined when unset. */
+const resolveStyle = async (id: unknown) => {
+  if (typeof id === "symbol") return "mixed";
+  if (typeof id !== "string" || id === "") return undefined;
+  return compact({ id, name: (await lookupStyle(id))?.name });
+};
+
+/** What ties a node to the design system: component identity, bound variables and styles. */
+const serializeDesign = async (
+  node: Raw,
+  checkpoint: SerializeOptions["onNode"]
+): Promise<Raw | undefined> => {
+  const identity =
+    node.type === "INSTANCE" ? await instanceIdentity(node) : serializeComponentIdentity(node);
+  await pass(checkpoint);
+  const aliases = flattenAliases(node.boundVariables ?? {});
+  const [variables, modes] = await Promise.all([
+    Promise.all(aliases.map(resolveVariable)),
+    resolvePinnedModes(node.explicitVariableModes ?? {}),
+  ]);
+  await pass(checkpoint);
+  // Concurrently: a slow library style then costs one round trip per node, not one per field.
+  const refs = await Promise.all(
+    STYLE_KINDS.map(async (kind) => [kind, await resolveStyle(node[`${kind}StyleId`])] as const)
+  );
+  const styles = orNothing(compact(Object.fromEntries(refs)));
+  return orNothing(
+    compact({
+      ...identity,
+      boundVariables: orNothing(variables),
+      variableModes: orNothing(modes),
+      // Which component property drives this layer's text, visibility or swapped component.
+      propertyReferences: orNothing(compact({ ...node.componentPropertyReferences })),
+      styles,
+    })
+  );
 };
 
 export interface SerializeOptions {
-  /**
-   * How many levels of children to descend. A node at the limit reports
-   * `childCount` — visible children only — in place of `children`, so the
-   * walk is bounded without a second pass. Omit to walk the whole tree.
-   */
+  /** How many levels of children to descend; omit to walk the whole tree. */
   maxDepth?: number;
-  /**
-   * Called at each of a node's CHECKPOINTS_PER_NODE checkpoints; the panel's read progress counts
-   * these. A returned promise is awaited, which lets the walk yield to Figma.
-   */
+  /** Called CHECKPOINTS_PER_NODE times a node, for progress; a returned promise is awaited. */
   onNode?: () => Promise<void> | undefined | void;
   /**
-   * A paged read's character budget (paged-read.ts). Each node adds its own serialized length as
-   * it is finished, so `spent` ends as the subtree's exact JSON length, and the walk throws
-   * OverBudget as soon as it passes `limit`. Omit for an unbounded read; the output is the same.
+   * A paged read's character budget. Each finished node adds its own length, so `spent` ends as
+   * the subtree's exact JSON length, and the walk throws OverBudget once it passes `limit`.
    */
   budget?: ReadBudget;
 }
 
 /**
- * Where a walk can yield: on entry, after each of the design lookups (instance identity, bound
- * variables, styles). A parent starts all its children at once and their lookups resolve
- * together, so the work after each await runs as one burst across the whole tree unless it can
- * pause there.
+ * Where a walk can yield: on entry and after each design lookup. Sibling lookups resolve together,
+ * so the work after each await is one burst across the whole tree unless it can pause there.
  */
 export const CHECKPOINTS_PER_NODE = 4;
 
 /** A node's own fields: everything but its children. */
 const serializeOwn = async (
   node: SceneNode | PageNode,
-  options: SerializeOptions
+  { onNode, budget }: SerializeOptions
 ): Promise<SerializedNode> => {
-  await pass(options.onNode);
-  checkBudget(options.budget);
-  const raw = node as unknown as Record<string, unknown>;
-  const base: SerializedNode = {
+  await pass(onNode);
+  budget?.charge();
+  const raw = node as unknown as Raw;
+  const bounds = ["x", "y", "width", "height"];
+  const styles = serializeStyles(raw);
+  const design = await serializeDesign(raw, onNode);
+  await pass(onNode);
+  budget?.charge();
+  return compact({
     id: node.id,
     name: node.name,
     type: node.type,
-    bounds: getBounds(node),
-    styles: serializeStyles(node),
-  };
-
-  const design = await serializeDesign(node, options.onNode);
-  if (design) base.design = design;
-  await pass(options.onNode);
-  checkBudget(options.budget);
-
-  const layout = serializeLayoutIntent(raw);
-  if (layout) base.layout = layout;
-
-  const reactions = serializeReactions(raw);
-  if (reactions) base.reactions = reactions;
-
-  const annotations = serializeAnnotations(raw);
-  if (annotations) base.annotations = annotations;
-
-  const exportSettings = serializeExportSettings(raw);
-  if (exportSettings) base.exportSettings = exportSettings;
-
-  const renderBounds = serializeRenderBounds(raw);
-  if (renderBounds) base.renderBounds = renderBounds;
-
-  // Stickies, connectors, shapes-with-text, code blocks and tables (FigJam).
-  const figjam = serializeFigJamNode(raw);
-  if (figjam && Object.keys(figjam).length > 0) Object.assign(base, figjam);
-
-  if (node.type === "TEXT") {
-    return serializeText(node, base);
-  }
-  return base;
+    bounds: bounds.every((key) => key in raw) ? pick(raw, ...bounds) : undefined,
+    styles: node.type === "TEXT" ? { ...styles, ...textStyles(raw) } : styles,
+    design,
+    layout: serializeLayoutIntent(raw),
+    reactions: serializeReactions(raw),
+    annotations: serializeAnnotations(raw),
+    exportSettings: serializeExportSettings(raw),
+    renderBounds: serializeRenderBounds(raw),
+    ...serializeFigJamNode(raw),
+    ...(node.type === "TEXT" ? { characters: node.characters } : {}),
+  });
 };
 
-/** Adds a finished node's own length to a budget; only a budgeted read pays for the stringify. */
-const chargeFor = (budget: ReadBudget | undefined, value: unknown, extra = 0) => {
-  if (budget) charge(budget, JSON.stringify(value).length + extra);
+/** A node with `children: []` to fill, or `childCount` at the depth limit, and the children. */
+const openNode = async (node: SceneNode | PageNode, options: SerializeOptions, depth: number) => {
+  const own = await serializeOwn(node, options);
+  if (node.type === "TEXT" || !("children" in node)) return { shell: own, children: [] };
+  const children = node.children.filter((child) => child.visible !== false);
+  if (options.maxDepth !== undefined && depth >= options.maxDepth) {
+    return { shell: { ...own, childCount: children.length }, children: [] };
+  }
+  return { shell: { ...own, children: [] }, children };
 };
 
 export const serializeNode = async (
@@ -580,56 +234,25 @@ export const serializeNode = async (
   depth = 0
 ): Promise<SerializedNode> => {
   const { budget } = options;
-  // A budgeted walk holds a place in its window while it serializes and charges this node, and
-  // gives it back before the children start, so a parent never blocks its own children.
-  if (budget) await acquire(budget);
-  let base: SerializedNode;
-  let visible: readonly SceneNode[] | undefined;
-  try {
-    base = await serializeOwn(node, options);
-    if (node.type !== "TEXT" && "children" in node) {
-      const shown = node.children.filter((child) => child.visible !== false);
-      if (options.maxDepth !== undefined && depth >= options.maxDepth) {
-        base = { ...base, childCount: shown.length };
-        chargeFor(budget, base);
-      } else {
-        visible = shown;
-        // The children's lengths, plus a comma between each, complete the parent's.
-        chargeFor(budget, { ...base, children: [] }, Math.max(0, shown.length - 1));
-      }
-    } else {
-      chargeFor(budget, base);
-    }
-  } finally {
-    if (budget) release(budget);
-  }
-
-  if (!visible) return base;
+  const open = async () => {
+    const opened = await openNode(node, options, depth);
+    // The children's lengths, plus a comma between each, complete the parent's.
+    const commas = Math.max(0, opened.children.length - 1);
+    budget?.charge(JSON.stringify(opened.shell).length + commas);
+    return opened;
+  };
+  // Its place in the window goes back before the children start, so a parent never blocks its own.
+  const { shell, children } = await (budget ? budget.inWindow(open) : open());
+  if (!("children" in shell)) return shell;
   return {
-    ...base,
-    children: await Promise.all(visible.map((child) => serializeNode(child, options, depth + 1))),
+    ...shell,
+    children: await Promise.all(children.map((child) => serializeNode(child, options, depth + 1))),
   };
 };
 
-/**
- * A node's own fields with `children: []` (or `childCount` at the depth limit), for a paged
- * read that splits it: its children follow as items of their own.
- */
+/** A node without its children, for a paged read that sends them as items of their own. */
 export const serializeShell = async (
   node: SceneNode | PageNode,
-  options: SerializeOptions = {},
+  { budget: _, ...options }: SerializeOptions = {},
   depth = 0
-): Promise<SerializedNode> => {
-  const own = { ...options, budget: undefined };
-  const base = await serializeOwn(node, own);
-  if (node.type !== "TEXT" && "children" in node) {
-    if (options.maxDepth !== undefined && depth >= options.maxDepth) {
-      return {
-        ...base,
-        childCount: node.children.filter((child) => child.visible !== false).length,
-      };
-    }
-    return { ...base, children: [] };
-  }
-  return base;
-};
+): Promise<SerializedNode> => (await openNode(node, options, depth)).shell;

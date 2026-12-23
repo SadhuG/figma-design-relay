@@ -1,7 +1,7 @@
 /**
  * The operations ported from upstream (gethopp/figma-mcp-bridge) as modules, by request type.
- * Each keeps upstream's folder, so a later sync merges into the same file. `code.ts` runs them
- * from its own switch: the editor gate (capabilities.ts), the edit queue and the undo step apply
+ * Each keeps upstream's folder, so a later sync merges into the same file. `code.ts` spreads them
+ * into its handler table: the editor gate (capabilities.ts), the edit queue and the undo step apply
  * to them as to every other request.
  */
 import type { PluginParamsMap } from "../../../server/src/schema";
@@ -39,15 +39,15 @@ import {
 } from "./variables/authoring";
 import { bindVariables, setVariableMode } from "./variables/bindings";
 
-/** The tools handled here. */
-export type RegistryTool = keyof typeof registry;
-
 export type OperationInput<K extends keyof PluginParamsMap> = {
   nodeIds: string[];
   params: PluginParamsMap[K];
 };
 
-type Operation<K extends keyof PluginParamsMap> = (input: OperationInput<K>) => unknown;
+/** One of the operations below, for a caller that knows its tool only as a string. */
+export type Operation = (input: { nodeIds: string[]; params: unknown }) => unknown;
+
+type OperationOf<K extends keyof PluginParamsMap> = (input: OperationInput<K>) => unknown;
 
 export const registry = {
   set_solid_fill: setSolidFill,
@@ -83,15 +83,4 @@ export const registry = {
   update_style: updateStyle,
   update_variable_collection: updateVariableCollection,
   update_variables: updateVariables,
-} satisfies { [K in keyof PluginParamsMap]?: Operation<K> };
-
-/** Runs one of the operations above. The server has already validated the params. */
-export const runOperation = async (
-  type: RegistryTool,
-  nodeIds: string[] | undefined,
-  params: Record<string, unknown> | undefined
-): Promise<unknown> => {
-  // Safe: the relay sends only params its schema for this same tool accepted.
-  const run = registry[type] as (input: { nodeIds: string[]; params: unknown }) => unknown;
-  return run({ nodeIds: nodeIds ?? [], params: params ?? {} });
-};
+} satisfies { [K in keyof PluginParamsMap]?: OperationOf<K> };
