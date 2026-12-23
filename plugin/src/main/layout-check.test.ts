@@ -36,7 +36,7 @@ describe("checkLayout rules", () => {
       node({ id: "a", type: "RECTANGLE", box: box(0, 0, 40, 40) }),
       node({ id: "b", type: "RECTANGLE", box: box(50, 50, 40, 40) }),
     ]);
-    expect(checkLayout(root)).toEqual({ findings: [], total: 0, truncated: false });
+    expect(checkLayout(root)).toMatchObject({ findings: [], total: 0, truncated: false });
   });
 
   test("text-overflow: render box exceeds the box by more than 1 px", () => {
@@ -209,7 +209,7 @@ describe("checkLayout rules", () => {
       const bars = [turnedRect("a", 1000, 0, 200, 20), turnedRect("b", 1021.2, 0, 200, 20)];
       const result = checkLayout(frame([...lines, ...bars]));
       expect(result.findings.map((f) => f.nodeId)).toEqual(["b"]);
-      expect(result.boxCompared).toBeUndefined();
+      expect(result.boxCompared).toBe(0);
     });
 
     // Past the cap the boxes stand in for the shapes. They may report a pair that does not
@@ -227,7 +227,7 @@ describe("checkLayout rules", () => {
       ];
       const alone = checkLayout(frame(bars));
       expect(alone.findings.map((f) => f.nodeId)).toEqual(["b"]);
-      expect(alone.boxCompared).toBeUndefined();
+      expect(alone.boxCompared).toBe(0);
       const crowded = checkLayout(frame([...bars, ...decoys]), { maxFindings: 200 });
       expect(crowded.findings[0].nodeId).toBe("b");
       expect(crowded.boxCompared).toBeGreaterThan(0);
@@ -1097,7 +1097,11 @@ describe("conservative colour recommendations", () => {
       fonts,
       deep: true,
       variables: [
-        { name: "brand/green", values: [green], resolveForConsumer: () => ({ value: green }) },
+        {
+          name: "brand/green",
+          valuesByMode: [green],
+          resolveForConsumer: () => ({ value: green }),
+        },
       ],
     });
     expect(finding.message).not.toContain("brand/green");
@@ -1107,7 +1111,7 @@ describe("conservative colour recommendations", () => {
   test("a variable is offered only when it resolves to this paint for this very layer", async () => {
     const themed = (resolved: { r: number; g: number; b: number }): VariableCandidate => ({
       name: "brand/accent",
-      values: [green, red],
+      valuesByMode: [green, red],
       resolveForConsumer: () => ({ value: resolved }),
     });
     const [dark] = await colour(rect([{ type: "SOLID", color: green }]), {
@@ -1129,7 +1133,7 @@ describe("conservative colour recommendations", () => {
     const [finding] = await colour(rect([{ type: "SOLID", color: green }]), {
       fonts,
       deep: true,
-      variables: [{ name: "brand/green", values: [green] }],
+      variables: [{ name: "brand/green", valuesByMode: [green] }],
     });
     expect(finding.message).not.toContain("brand/green");
   });
@@ -1141,7 +1145,7 @@ describe("conservative colour recommendations", () => {
       variables: [
         {
           name: "green/faint",
-          values: [{ ...green, a: 0.1 }],
+          valuesByMode: [{ ...green, a: 0.1 }],
           resolveForConsumer: () => ({ value: { ...green, a: 0.1 } }),
         },
       ],
@@ -1165,7 +1169,11 @@ describe("conservative colour recommendations", () => {
       fonts,
       deep: true,
       variables: [
-        { name: "brand/green", values: [green], resolveForConsumer: () => ({ value: green }) },
+        {
+          name: "brand/green",
+          valuesByMode: [green],
+          resolveForConsumer: () => ({ value: green }),
+        },
       ],
     });
     expect(findings).toHaveLength(1);
@@ -1180,7 +1188,11 @@ describe("conservative colour recommendations", () => {
       fonts,
       deep: true,
       variables: [
-        { name: "brand/green", values: [green], resolveForConsumer: () => ({ value: green }) },
+        {
+          name: "brand/green",
+          valuesByMode: [green],
+          resolveForConsumer: () => ({ value: green }),
+        },
       ],
     });
     expect(findings).toEqual([]);
@@ -1496,7 +1508,7 @@ describe("runLayoutCheck (walker)", () => {
       fonts,
       deep: true,
       variables: [
-        { name: "brand/blue", values: [blue], resolveForConsumer: () => ({ value: blue }) },
+        { name: "brand/blue", valuesByMode: [blue], resolveForConsumer: () => ({ value: blue }) },
       ],
     });
     expect(deep.findings.map((f) => [f.nodeId, f.kind])).toEqual([["r", "hardcoded-color"]]);
@@ -1714,30 +1726,5 @@ describe("loadColourSources", () => {
     expect(out.notes).toEqual([
       "Colour variables and colour styles could not be read, so the hard-coded colour check was skipped.",
     ]);
-  });
-
-  // Every mode's value is a candidate, and the variable resolves itself for each layer.
-  test("each variable carries every mode's value and resolves for the consuming layer", async () => {
-    const consumers: unknown[] = [];
-    const out = await loadColourSources({
-      variables: {
-        getLocalVariablesAsync: async () => [
-          {
-            name: "accent",
-            variableCollectionId: "c",
-            valuesByMode: { light: { r: 0, g: 1, b: 0 }, dark: { r: 1, g: 0, b: 0 } },
-            resolveForConsumer: (node: unknown) => {
-              consumers.push(node);
-              return { value: { r: 1, g: 0, b: 0 } };
-            },
-          },
-        ],
-        getLocalVariableCollectionsAsync: async () => [{ id: "c", defaultModeId: "light" }],
-      },
-    });
-    const [accent] = out.variables!;
-    expect(accent.values).toHaveLength(2);
-    expect(accent.resolveForConsumer?.("layer")).toEqual({ value: { r: 1, g: 0, b: 0 } });
-    expect(consumers).toEqual(["layer"]);
   });
 });

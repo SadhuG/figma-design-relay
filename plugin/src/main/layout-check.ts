@@ -14,25 +14,12 @@ import {
   type LocalFrame,
   type Shape,
 } from "./layout-geometry";
-import { compact, isRecord, messageOf, num, toHex } from "./util";
+import { compact, isRecord, messageOf, num, toHex, type Layer } from "./util";
 
-export type { Box } from "./layout-geometry";
-
-export type FindingKind =
-  | "text-overflow"
-  | "overlap"
-  | "outside-clip"
-  | "missing-font"
-  | "mixed-font"
-  | "empty-frame"
-  | "zero-size"
-  | "hidden-exported"
-  | "hardcoded-color";
-
-export interface Finding {
+interface Finding {
   nodeId: string;
   name: string;
-  kind: FindingKind;
+  kind: string;
   message: string;
 }
 
@@ -42,8 +29,9 @@ export interface CheckNode {
   name: string;
   type: string;
   visible: boolean;
-  /** Layout box, in the same coordinate space as the siblings' boxes. */
+  /** Layout box; `boxless` when Figma gave none, so geometry rules skip it. */
   box: Box;
+  boxless?: boolean;
   /** Where the glyphs or strokes actually paint (Figma's absoluteRenderBounds). */
   renderBox?: Box;
   /** Its absolute transform and own size, when Figma gave them: turned layers need them. */
@@ -51,29 +39,22 @@ export interface CheckNode {
   clipsContent?: boolean;
   layoutMode?: string;
   textAutoResize?: string;
-  /** The largest font size in a text layer; glyphs may overhang the line box by a share of it. */
   maxFontSize?: number;
-  /** How many export settings the layer has. */
   exportSettings?: number;
   /** Fonts a text layer uses, as `fontKey` strings (family|style). */
   fontNames?: string[];
-  /** The layer's whole fill stack, hidden paints included. Only read in a deep check. */
+  /** The whole fill stack, hidden paints included, and whether a style sets it. Deep checks only. */
   paints?: PaintInfo[];
-  /** A paint style is applied to the layer's fills: the colour rule leaves the layer alone. */
   fillStyled?: boolean;
   /** It has a visible fill or stroke. */
   painted?: boolean;
   /** Visible effects or strokes widen the render bounds, so text overflow cannot be judged. */
   decorated?: boolean;
-  /** Figma gave no absolute bounding box, so geometry rules skip it. */
-  boxless?: boolean;
   /** Its children were not all walked (the node limit was hit), so it may not really be empty. */
   partial?: boolean;
-  /** On a requested root only: the clipping frames above it, nearest first. */
+  /** On a requested root only: the clips above it, nearest first, and what its parent is. */
   ancestorClips?: ClipFrame[];
-  /** On a requested root only: it sits inside an instance. */
   underInstance?: boolean;
-  /** On a requested root only: its parent's layout mode, to tell a spacer. */
   parentLayout?: string;
   children: CheckNode[];
 }
@@ -84,13 +65,11 @@ interface ClipFrame {
 }
 
 /** One paint as the colour rule compares it. */
-export interface PaintInfo {
-  /** `SOLID`, `GRADIENT_LINEAR`, `IMAGE`, … */
+interface PaintInfo {
   type: string;
   visible: boolean;
-  /** A solid paint's RGB, 0-1 per channel. */
   color?: RGB;
-  /** The opacity it paints with: the paint's opacity times its colour's alpha. */
+  /** The paint's opacity times its colour's alpha. */
   opacity: number;
   blendMode: string;
   /** Its colour is bound to a variable. */
@@ -102,19 +81,15 @@ export interface PaintInfo {
 }
 
 /** A local paint style and its whole paint stack, hidden paints included. */
-export interface PaintStyleEntry {
+interface PaintStyleEntry {
   name: string;
   paints: PaintInfo[];
 }
 
-/** A local colour variable: every mode's value, and its value for one layer when the API has it. */
-export interface VariableCandidate {
-  name: string;
-  values: unknown[];
-  resolveForConsumer?: (node: unknown) => { value: unknown };
-}
+/** What the variable match reads; FigJam's lack `resolveForConsumer`. */
+type ColourVariable = Pick<Variable, "name" | "valuesByMode"> & Partial<Variable>;
 
-export interface CheckOptions {
+interface CheckOptions {
   maxFindings?: number;
   deep?: boolean;
   /** `fontKey`s that the font catalogue does not have. */
@@ -122,16 +97,6 @@ export interface CheckOptions {
   /** Share of the smaller layer's area two siblings must overlap by to be flagged. */
   overlapThreshold?: number;
   paintStyles?: PaintStyleEntry[];
-}
-
-export interface CheckResult {
-  findings: Finding[];
-  total: number;
-  truncated: boolean;
-  /** Text layers left out of the overflow check because of effects or strokes; absent when 0. */
-  skippedText?: number;
-  /** Pairs with a turned layer judged by their boxes, past MAX_SHAPE_CHECKS; absent when 0. */
-  boxCompared?: number;
 }
 
 export const DEFAULT_MAX_FINDINGS = 200;
@@ -236,7 +201,7 @@ interface Above {
 }
 
 /** Runs every rule over the snapshot. Findings come in tree order; `total` counts all of them. */
-export function checkLayout(root: CheckNode, opts: CheckOptions = {}): CheckResult {
+export function checkLayout(root: CheckNode, opts: CheckOptions = {}) {
   const {
     maxFindings = DEFAULT_MAX_FINDINGS,
     overlapThreshold = DEFAULT_OVERLAP_THRESHOLD,
@@ -248,7 +213,7 @@ export function checkLayout(root: CheckNode, opts: CheckOptions = {}): CheckResu
   let skippedText = 0;
   let boxCompared = 0;
 
-  const add = ({ id, name }: CheckNode, kind: FindingKind, message: string) => {
+  const add = ({ id, name }: CheckNode, kind: string, message: string) => {
     total++;
     if (findings.length < maxFindings) findings.push({ nodeId: id, name, kind, message });
   };
@@ -414,8 +379,10 @@ export function checkLayout(root: CheckNode, opts: CheckOptions = {}): CheckResu
     findings,
     total,
     truncated: total > findings.length,
-    ...(skippedText > 0 ? { skippedText } : {}),
-    ...(boxCompared > 0 ? { boxCompared } : {}),
+    /** Text layers left out of the overflow check because of effects or strokes. */
+    skippedText,
+    /** Pairs with a turned layer judged by their boxes, past MAX_SHAPE_CHECKS. */
+    boxCompared,
   };
 }
 
@@ -431,7 +398,7 @@ const sameRgb = (a: RGB | undefined, b: RGB | undefined): boolean =>
   (["r", "g", "b"] as const).every((channel) => Math.abs(a[channel] - b[channel]) <= 1e-6);
 
 /** Compared before any rounding: a 99.9% fill must not pass, as a swap would visibly change it. */
-const isOpaque = (alpha: number): boolean => Math.abs(alpha - 1) <= 1e-4;
+const isOpaque = (alpha: unknown = 1): boolean => Math.abs((alpha as number) - 1) <= 1e-4;
 
 /** A solid paint that shows and is not bound to a variable. */
 const isHardcoded = (paint: PaintInfo): boolean =>
@@ -447,24 +414,29 @@ const isSinglePlain = ([paint, ...rest]: PaintInfo[]): boolean =>
 
 /** A paint list as the colour rule compares it. Only a paint's own variable binding is read. */
 const paintInfos = (paints: unknown): PaintInfo[] =>
-  (Array.isArray(paints) ? (paints as unknown[]) : []).map((raw) => {
-    const paint = isRecord(raw) ? raw : {};
-    const { type, color, blendMode, boundVariables } = paint;
-    const { a } = isRecord(color) ? color : {};
-    const solid = type === "SOLID" && isRgb(color);
+  (Array.isArray(paints) ? (paints as Array<Partial<SolidPaint> | null>) : []).map((raw) => {
+    const {
+      type = "UNKNOWN",
+      visible = true,
+      opacity = 1,
+      blendMode = "NORMAL",
+      ...paint
+    } = raw ?? {};
+    const color = paint.color as RGBA | undefined;
     return {
-      type: typeof type === "string" ? type : "UNKNOWN",
-      visible: paint.visible !== false,
-      opacity:
-        (typeof paint.opacity === "number" ? paint.opacity : 1) * (typeof a === "number" ? a : 1),
-      blendMode: typeof blendMode === "string" ? blendMode : "NORMAL",
-      bound: isRecord(boundVariables) && Boolean(boundVariables.color),
-      ...(solid ? { color: { r: color.r, g: color.g, b: color.b } } : {}),
+      type,
+      visible,
+      opacity: opacity * (num(color?.a) ?? 1),
+      blendMode,
+      bound: Boolean(paint.boundVariables?.color),
+      ...(type === "SOLID" && isRgb(color)
+        ? { color: { r: color.r, g: color.g, b: color.b } }
+        : {}),
     };
   });
 
 export const paintStyleEntries = (
-  styles: { name: string; paints: readonly unknown[] }[]
+  styles: Pick<PaintStyle, "name" | "paints">[]
 ): PaintStyleEntry[] => styles.map(({ name, paints }) => ({ name, paints: paintInfos(paints) }));
 
 /**
@@ -474,17 +446,17 @@ export const paintStyleEntries = (
 function matchVariables(
   { color }: PaintInfo,
   eligible: boolean,
-  consumer: unknown,
-  variables: readonly VariableCandidate[]
+  consumer: SceneNode,
+  variables: readonly ColourVariable[]
 ): Pick<PaintInfo, "near" | "variable"> {
   const matches = (value: unknown): value is RGB & { a?: unknown } =>
     isRgb(value) && sameRgb(value, color);
-  const near = variables.filter(({ values }) => values.some(matches));
+  const near = variables.filter((v) => Object.values(v.valuesByMode).some(matches));
   if (near.length === 0) return {};
   const exact = near.find((candidate) => {
     try {
       const value = candidate.resolveForConsumer?.(consumer)?.value;
-      return matches(value) && isOpaque(typeof value.a === "number" ? value.a : 1);
+      return matches(value) && isOpaque(num(value.a));
     } catch {
       return false;
     }
@@ -492,31 +464,11 @@ function matchVariables(
   return { near: true, ...(eligible && exact ? { variable: exact.name } : {}) };
 }
 
-/** The slice of Figma's API the colour sources come from; FigJam has neither. */
-export interface ColourSourceEnv {
-  variables?: {
-    getLocalVariablesAsync: (type: "COLOR") => Promise<
-      Array<{
-        name: string;
-        variableCollectionId: string;
-        valuesByMode: Record<string, unknown>;
-        resolveForConsumer?: (node: never) => { value: unknown };
-      }>
-    >;
-    getLocalVariableCollectionsAsync: () => Promise<{ id: string; defaultModeId: string }[]>;
-  };
-  getLocalPaintStylesAsync?: () => Promise<{ name: string; paints: readonly unknown[] }[]>;
-}
-
 /**
- * The colours a deep check matches hard-coded fills against. A source the editor lacks, or that
- * fails, is skipped and named in `notes`: the rest of the check still runs.
+ * The colours a deep check matches hard-coded fills against. A source the editor lacks (FigJam has
+ * neither), or that fails, is skipped and named in `notes`: the rest of the check still runs.
  */
-export async function loadColourSources(env: ColourSourceEnv): Promise<{
-  variables?: VariableCandidate[];
-  paintStyles?: PaintStyleEntry[];
-  notes: string[];
-}> {
+export async function loadColourSources(env: Partial<PluginAPI>) {
   let failed = false;
   const load = async <T>(read: (() => Promise<T>) | false | undefined): Promise<T | undefined> => {
     try {
@@ -530,13 +482,6 @@ export async function loadColourSources(env: ColourSourceEnv): Promise<{
   const styles = await load(
     env.getLocalPaintStylesAsync && (() => env.getLocalPaintStylesAsync!())
   );
-  const variables = list?.map((variable) => ({
-    name: variable.name,
-    values: Object.values(variable.valuesByMode),
-    ...(typeof variable.resolveForConsumer === "function"
-      ? { resolveForConsumer: (node: unknown) => variable.resolveForConsumer!(node as never) }
-      : {}),
-  }));
   const why = failed ? "could not be read" : "are not available in this editor";
   const matchedOnly = (missing: string, had: string) =>
     `Colour ${missing} ${why}, so hard-coded colours were only matched against colour ${had}.`;
@@ -550,43 +495,12 @@ export async function loadColourSources(env: ColourSourceEnv): Promise<{
           : [
               `Colour variables and colour styles ${why}, so the hard-coded colour check was skipped.`,
             ];
-  return { variables, paintStyles: styles && paintStyleEntries(styles), notes };
+  return { variables: list, paintStyles: styles && paintStyleEntries(styles), notes };
 }
 
 // --- The walk ---
 
-type Rectangle = { x: number; y: number; width: number; height: number };
-
-/** The slice of a Figma node the walker reads. */
-export interface SourceNode extends Partial<Rectangle> {
-  id: string;
-  name: string;
-  type: string;
-  visible?: boolean;
-  absoluteBoundingBox?: Rectangle | null;
-  absoluteRenderBounds?: Rectangle | null;
-  absoluteTransform?: Affine;
-  clipsContent?: boolean;
-  layoutMode?: string;
-  textAutoResize?: string;
-  exportSettings?: readonly unknown[];
-  characters?: string;
-  fontName?: unknown;
-  fills?: unknown;
-  fillStyleId?: unknown;
-  fontSize?: unknown;
-  getStyledTextSegments?: (
-    fields: string[]
-  ) => readonly { fontSize?: unknown; fontName?: { family: string; style: string } }[];
-  strokes?: unknown;
-  effects?: unknown;
-  boundVariables?: { fills?: unknown } | undefined;
-  children?: readonly SourceNode[];
-  /** Read only for a requested root, to find the clips above the walk. */
-  parent?: SourceNode | null;
-}
-
-const fromRect = (r: Rectangle): Box => ({ x: r.x, y: r.y, w: r.width, h: r.height });
+const fromRect = (r: Rect): Box => ({ x: r.x, y: r.y, w: r.width, h: r.height });
 
 /** Undefined for a value Figma refuses to give: the rules that need it then skip the layer. */
 const attempt = <T>(read: () => T): T | undefined => {
@@ -597,7 +511,7 @@ const attempt = <T>(read: () => T): T | undefined => {
   }
 };
 
-const localFrameOf = (source: SourceNode): LocalFrame | undefined =>
+const localFrameOf = (source: Layer): LocalFrame | undefined =>
   attempt(() => {
     const { absoluteTransform: transform, width: w, height: h } = source;
     if (!transform || typeof w !== "number" || typeof h !== "number") return undefined;
@@ -609,11 +523,13 @@ const localFrameOf = (source: SourceNode): LocalFrame | undefined =>
 
 /** What sits above a requested root, as a walk from its page would pass it down. */
 const contextAbove = (
-  root: SourceNode
+  root: Layer
 ): Pick<CheckNode, "ancestorClips" | "underInstance" | "parentLayout"> => {
-  const parents: SourceNode[] = [];
-  let up = attempt(() => root.parent);
-  for (; up && up.type !== "PAGE" && up.type !== "DOCUMENT"; up = up.parent) parents.push(up);
+  const parents: Layer[] = [];
+  let up = attempt(() => root.parent as Layer | null);
+  for (; up && up.type !== "PAGE" && up.type !== "DOCUMENT"; up = up.parent as Layer | null) {
+    parents.push(up);
+  }
   const underInstance = parents.some(({ type }) => type === "INSTANCE");
   const clips = parents
     .filter((node) => node.clipsContent && node.visible !== false && node.absoluteBoundingBox)
@@ -631,14 +547,14 @@ const contextAbove = (
 const hasVisible = (list: unknown): boolean =>
   Array.isArray(list) && list.some((entry) => isRecord(entry) && entry.visible !== false);
 
-const fontNamesOf = (node: SourceNode): string[] | undefined => {
+const fontNamesOf = (node: Layer): string[] | undefined => {
   const segments = (node.characters && node.getStyledTextSegments?.(["fontName"])) || [];
-  const keys = new Set(segments.flatMap(({ fontName }) => (fontName ? [fontKey(fontName)] : [])));
+  const keys = new Set(segments.map(({ fontName }) => fontKey(fontName)));
   if (keys.size > 0) return [...keys];
-  return isRecord(node.fontName) ? [fontKey(node.fontName as never)] : undefined;
+  return isRecord(node.fontName) ? [fontKey(node.fontName as FontName)] : undefined;
 };
 
-const maxFontSizeOf = (node: SourceNode): number | undefined => {
+const maxFontSizeOf = (node: Layer): number | undefined => {
   if (typeof node.fontSize === "number") return node.fontSize;
   const sizes = (node.getStyledTextSegments?.(["fontSize"]) ?? []).flatMap(
     ({ fontSize }) => num(fontSize) ?? []
@@ -652,18 +568,18 @@ export interface WalkOptions {
   /** Called once per node; a returned promise is awaited, so the host can yield to Figma. */
   tick?: () => Promise<void> | undefined;
   /** Colour variables, resolved per layer in a deep walk. */
-  variables?: readonly VariableCandidate[];
+  variables?: readonly ColourVariable[];
 }
 
 /** Builds the snapshot of `roots`, visiting at most `limit` nodes and never entering hidden ones. */
 export async function walkSnapshot(
-  roots: readonly SourceNode[],
+  roots: readonly Layer[],
   { limit, deep, tick, variables = [] }: WalkOptions
 ): Promise<{ root: CheckNode; walkedNodes: number; stopped: boolean }> {
   let walkedNodes = 0;
   let stopped = false;
 
-  const describe = (source: SourceNode): CheckNode => {
+  const describe = (source: Layer): CheckNode => {
     const { id, name, type, absoluteBoundingBox: rect, absoluteRenderBounds: render } = source;
     const { x = 0, y = 0, width: w = 0, height: h = 0 } = source;
     const base = {
@@ -697,14 +613,17 @@ export async function walkSnapshot(
         : undefined,
       paints: paints?.map((paint) =>
         isHardcoded(paint)
-          ? { ...paint, ...matchVariables(paint, eligible, source, variables) }
+          ? {
+              ...paint,
+              ...matchVariables(paint, eligible, source as unknown as SceneNode, variables),
+            }
           : paint
       ),
     });
   };
 
   /** Builds each source into `into`; false once the limit is reached. */
-  const buildAll = async (sources: readonly SourceNode[], into: CheckNode[]): Promise<boolean> => {
+  const buildAll = async (sources: readonly Layer[], into: CheckNode[]): Promise<boolean> => {
     for (const source of sources) {
       if (walkedNodes >= limit) {
         stopped = true;
@@ -715,8 +634,8 @@ export async function walkSnapshot(
       walkedNodes++;
       const node = describe(source);
       into.push(node);
-      const complete = !node.visible || (await buildAll(source.children ?? [], node.children));
-      if (!complete) node.partial = true;
+      const inside = node.visible ? ((source.children ?? []) as unknown as readonly Layer[]) : [];
+      if (!(await buildAll(inside, node.children))) node.partial = true;
     }
     return true;
   };
@@ -732,20 +651,13 @@ export async function walkSnapshot(
   return { root: single ? children[0] : parent, walkedNodes, stopped };
 }
 
-export interface LayoutCheckOptions extends Partial<WalkOptions> {
+interface LayoutCheckOptions extends Partial<WalkOptions> {
   maxFindings?: number;
-  fonts: { has: (font: { family: string; style: string }) => Promise<boolean> };
+  fonts: { has: (font: FontName) => Promise<boolean> };
   paintStyles?: PaintStyleEntry[];
   /** Notes from setting the check up, shown ahead of the walk's own. */
   notes?: string[];
 }
-
-export type LayoutCheckResult = Omit<CheckResult, "skippedText" | "boxCompared"> & {
-  walkedNodes: number;
-  /** Present when the walk hit the node limit and the rest of the tree was not checked. */
-  stoppedAt?: number;
-  notes?: string[];
-};
 
 const fontsIn = (node: CheckNode): string[] => [
   ...(node.fontNames ?? []),
@@ -753,10 +665,7 @@ const fontsIn = (node: CheckNode): string[] => [
 ];
 
 /** The whole tool: walk, look up which fonts are missing, run the rules. */
-export async function runLayoutCheck(
-  roots: readonly SourceNode[],
-  opts: LayoutCheckOptions
-): Promise<LayoutCheckResult> {
+export async function runLayoutCheck(roots: readonly Layer[], opts: LayoutCheckOptions) {
   const { limit = MAX_CHECK_NODES, deep = false, tick, variables, maxFindings, paintStyles } = opts;
   const walk = await walkSnapshot(roots, { limit, deep, tick, variables });
   const notes = [...(opts.notes ?? [])];
@@ -801,16 +710,9 @@ export async function runLayoutCheck(
   });
 }
 
-/** A node that may live on a page that is not loaded yet. */
-export interface PageLinked {
-  type: string;
-  parent?: PageLinked | null;
-  loadAsync?: () => Promise<void>;
-}
-
 /** Loads the node's page: reading `children` on a node of an unloaded page throws. */
-export async function loadOwningPage(node: PageLinked): Promise<void> {
-  let current: PageLinked | null | undefined = node;
+export async function loadOwningPage(node: BaseNode): Promise<void> {
+  let current: BaseNode | null = node;
   while (current && current.type !== "PAGE") current = current.parent;
   await current?.loadAsync?.();
 }

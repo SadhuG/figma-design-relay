@@ -1,5 +1,9 @@
 /** Small readers shared by the main-thread modules. Request params arrive as unchecked JSON. */
 
+/** Any Figma node, for code that reads properties only some types have: each may be missing. */
+export type Layer = Omit<FrameNode, "type" | "clone"> &
+  Omit<TextNode, "type" | "clone"> & { type: string };
+
 export const messageOf = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
 

@@ -129,7 +129,7 @@ import {
 import { FILE_ID_KEY, FILE_NAME_KEY, createFileIdentity, newRelayId } from "./file-identity";
 import { UI_COLLAPSED_HEIGHT, UI_WIDTH, uiExpandedHeight } from "./panel-size";
 import { createThemeOverrideSaver, loadThemeOverride, type ThemeOverride } from "../theme";
-import { assign, fail, isNumber, messageOf, num, pick, str } from "./util";
+import { assign, fail, isNumber, messageOf, num, pick, str, type Layer } from "./util";
 
 /** Request params: JSON the server has validated, still read defensively. */
 type Params = Record<string, any>;
@@ -1893,15 +1893,15 @@ const handlers = {
       }
       roots = [found as SceneNode | PageNode];
     }
-    for (const root of roots) await loadOwningPage(root as never);
+    for (const root of roots) await loadOwningPage(root);
     const deep = params.deep === true;
     // No progress tick: the walk is bounded and short, and in a background tab every pause waits
     // on a throttled timer.
-    return runLayoutCheck(roots as never, {
+    return runLayoutCheck(roots as unknown as Layer[], {
       deep,
       maxFindings: num(params.maxFindings),
       fonts: fontCatalogue,
-      ...(deep ? await loadColourSources(figma as never) : {}),
+      ...(deep ? await loadColourSources(figma) : {}),
     });
   },
   cancel_job: ({ params: { jobId } }) => {
