@@ -27,7 +27,7 @@ The Figma plugin has the same tools, panel and answers in half the source.
 
 ### Changed
 
-- The plugin's source went from 16,840 lines to 8,403 and its tests from 18,090 to about 9,040.
+- The plugin's source went from 16,840 lines to 8,420 and its tests from 18,090 to 9,045.
   Its main script is a third smaller (333 kB to 220 kB). In a sample of 420 planted bugs, the
   shorter test suite catches 81%; the longer one caught 64%.
 - A few error messages read differently: a layer that cannot be duplicated, a saved helper that is

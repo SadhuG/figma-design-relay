@@ -77,13 +77,8 @@ export const shapeOf = ({ x, y, w, h }: Box, frame?: LocalFrame): Shape => {
         [0, 1, y],
       ];
   const [right, bottom] = isTurned(frame) ? [frame.w, frame.h] : [w, h];
-  const ring = [
-    [0, 0],
-    [right, 0],
-    [right, bottom],
-    [0, bottom],
-  ];
-  return shapeFrom(ring.map(([x, y]) => ({ x: a * x + c * y + e, y: b * x + d * y + f })));
+  const at = (u: number, v: number) => ({ x: a * u + c * v + e, y: b * u + d * v + f });
+  return shapeFrom([at(0, 0), at(right, 0), at(right, bottom), at(0, bottom)]);
 };
 
 /** How far a point lies past the furthest side; 0 or less inside. */

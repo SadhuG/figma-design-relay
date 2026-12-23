@@ -7,10 +7,11 @@ paths:
 
 ## Landmarks
 
-- `plugin/src/main/code.ts:719` — `handlers`, one entry per request type; `handleRequest` (`:1500`)
-  calls `assertEditorSupports` before any of them runs. `server/src/reads.test.ts` and
-  `capabilities.test.ts` read the table's keys from the source, between `const handlers = {` and
-  `} satisfies`, so keep both lines.
+- `plugin/src/main/code.ts:719` — `handlers`, one entry per request type; `handleRequest` (`:1495`)
+  calls `assertEditorSupports` before any of them runs. Two tests read the
+  table's keys from the source, so keep its first and last lines: `server/src/reads.test.ts` parses
+  `const handlers`, and `capabilities.test.ts` takes what lies between `const handlers = {` and
+  `} satisfies`.
 - `plugin/src/main/capabilities.ts:39` — `CAPABILITIES`; `:70` — `assertEditorSupports`, which
   takes the editor as a parameter rather than reading `figma.editorType`, so the gate is
   unit-testable. **The table is keyed by the request type the plugin receives, not the MCP tool
@@ -31,7 +32,7 @@ paths:
   unresolved promise. Its `figma` lookups live at `:43`; `node-fields.ts`, which reads what needs
   no waiting, never names the global.
   `docs/reference/serialized-nodes.md` documents the emitted shape — update it with the serializer.
-- `plugin/src/main/code.ts:1526` — the UI block: window sizing, the `ui-collapsed` and `theme-override` `figma.clientStorage` keys, and the
+- `plugin/src/main/code.ts:1521` — the UI block: window sizing, the `ui-collapsed` and `theme-override` `figma.clientStorage` keys, and the
   `request-ui-state` / `set-ui-collapsed` / `set-theme-override` messages. `figma.showUI` runs
   with `visible: false` and the panel is shown only once both stored values resolve, so anything
   that returns early before `figma.ui.show()` leaves the window invisible. Came from upstream

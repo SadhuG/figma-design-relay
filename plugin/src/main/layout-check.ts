@@ -337,6 +337,10 @@ const paintInfos = (paints: unknown): PaintInfo[] =>
 export const paintStyleEntries = (styles: Pick<PaintStyle, "name" | "paints">[]) =>
   styles.map(({ name, paints }): PaintStyleEntry => ({ name, paints: paintInfos(paints) }));
 
+/** A colour variable with its modes' values, read once: every read of them crosses into Figma. */
+export const colourEntry = (v: Variable) => ({ v, values: Object.values(v.valuesByMode) });
+type ColourEntry = ReturnType<typeof colourEntry>;
+
 /**
  * What the variables say about one hard-coded paint on `consumer`: `near` when some variable has
  * its RGB in some mode and, when `eligible`, the first one that resolves to exactly it here.
@@ -345,21 +349,22 @@ function matchVariables(
   { color }: PaintInfo,
   eligible: boolean,
   consumer: SceneNode,
-  variables: readonly Variable[]
+  variables: readonly ColourEntry[]
 ): Pick<PaintInfo, "near" | "variable"> {
   const matches = (value: unknown): value is RGBA => isRgb(value) && sameRgb(value, color);
-  const near = variables.filter((v) => Object.values(v.valuesByMode).some(matches));
+  const near = variables.filter(({ values }) => values.some(matches));
   if (near.length === 0) return {};
-  const exact = near.find((candidate) => {
+  if (!eligible) return { near: true };
+  const exact = near.find(({ v }) => {
     try {
       // FigJam's variables lack it.
-      const value = candidate.resolveForConsumer?.(consumer)?.value;
+      const value = v.resolveForConsumer?.(consumer)?.value;
       return matches(value) && isOpaque(num(value.a));
     } catch {
       return false;
     }
   });
-  return { near: true, ...(eligible && exact ? { variable: exact.name } : {}) };
+  return { near: true, ...(exact ? { variable: exact.v.name } : {}) };
 }
 
 /**
@@ -376,7 +381,8 @@ export async function loadColourSources(env: Partial<PluginAPI>) {
       return undefined;
     }
   };
-  const list = await load(env.variables && (() => env.variables!.getLocalVariablesAsync("COLOR")));
+  const all = await load(env.variables && (() => env.variables!.getLocalVariablesAsync("COLOR")));
+  const list = all?.map(colourEntry);
   const styles = await load(
     env.getLocalPaintStylesAsync && (() => env.getLocalPaintStylesAsync!())
   );
@@ -454,7 +460,7 @@ interface WalkOptions {
   limit: number;
   deep: boolean;
   /** Colour variables, resolved per layer in a deep walk. */
-  variables?: readonly Variable[];
+  variables?: readonly ColourEntry[];
 }
 
 /** One layer's values for the rules; a hidden one only has its export settings checked. */

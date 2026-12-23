@@ -172,7 +172,7 @@ describe("tracePrototypeFlow", () => {
     expect(trace.pending.map((s) => s.name)).toEqual(["B"]);
   });
 
-  test("a cross-page target on an unloaded page is loaded before it is expanded", async () => {
+  test("a target's page is loaded before it is expanded, once for all its screens", async () => {
     const page1 = makePage("1:0", "Page 1", true);
     const page2 = makePage("2:0", "Page 2", false);
     const a = add(page1, { id: "1:1", name: "A", type: "FRAME", reactions: [], children: [] });
@@ -187,11 +187,12 @@ describe("tracePrototypeFlow", () => {
       id: "2:2",
       name: "Back",
       type: "FRAME",
-      reactions: [onClick(navigate("1:1"))],
+      reactions: [onClick(navigate("1:1"), navigate("2:3"))],
     });
-    const trace = await tracePrototypeFlow(a as any, {}, contextFor([a, btn, far, back]));
+    const near = add(page2, { id: "2:3", name: "Near", type: "FRAME", reactions: [] });
+    const trace = await tracePrototypeFlow(a as any, {}, contextFor([a, btn, far, back, near]));
     expect(page2.loads).toBe(1);
-    expect(trace.screens.map((s) => s.name)).toEqual(["A", "Far"]);
+    expect(trace.screens.map((s) => s.name)).toEqual(["A", "Far", "Near"]);
     expect(trace.edges[0].action).toMatchObject({
       destination: { status: "resolved", page: { id: "2:0", name: "Page 2" } },
     });

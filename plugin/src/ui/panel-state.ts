@@ -553,6 +553,8 @@ export class PanelState {
     const panelTracked = Number.isFinite(payload.startBy);
     this.requestSeq++;
     if (!panelTracked) this.asked.add(this.requestSeq);
+    // Some are never answered: past a thousand, the oldest is forgotten.
+    if (this.asked.size > 1000) this.asked.delete([...this.asked][0]);
     // Any other request starting means the agent has moved on from the diagram.
     if (this.notices.diagram?.requestId !== requestId) delete this.notices.diagram;
     this.post({

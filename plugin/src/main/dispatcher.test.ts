@@ -707,48 +707,25 @@ test("a connector with a free end stays in the parent asked for, its point where
     [
       { startX: 3, startY: 4, endNodeId: node, ...left, ...look, ...inSection },
       "8:1",
-      [
-        [103, 104],
-        [node, "LEFT"],
-      ],
+      [103, 104, node, "LEFT"],
     ],
     [
       { startNodeId: node, ...top, endX: -20, endY: 30, ...inSection },
       "8:1",
-      [
-        [node, "TOP"],
-        [80, 130],
-      ],
+      [node, "TOP", 80, 130],
     ],
-    [
-      { startX: 50, startY: 60, endNodeId: node, ...inSection },
-      "8:1",
-      [
-        [150, 160],
-        [node, "AUTO"],
-      ],
-    ],
-    [
-      { startNodeId: node, endX: 7, endY: 8 },
-      page.id,
-      [
-        [node, "AUTO"],
-        [7, 8],
-      ],
-    ],
-    [
-      { startX: 3, startY: 4, endX: 5, endY: 6, parentId: page.id },
-      page.id,
-      [
-        [3, 4],
-        [5, 6],
-      ],
-    ],
+    [{ startX: 50, startY: 60, endNodeId: node, ...inSection }, "8:1", [150, 160, node, "AUTO"]],
+    [{ startNodeId: node, endX: 7, endY: 8 }, page.id, [node, "AUTO", 7, 8]],
+    [{ startX: 3, startY: 4, endX: 5, endY: 6, parentId: page.id }, page.id, [3, 4, 5, 6]],
   ];
   const lines: any[] = [];
   for (const [params, parentId, drawn] of cases) {
     const { data, line } = await connect(params);
-    expect([data.parentId, line.parent.id, line.drawn()]).toEqual([parentId, parentId, drawn]);
+    expect([data.parentId, line.parent.id, line.drawn().flat()]).toEqual([
+      parentId,
+      parentId,
+      drawn,
+    ]);
     lines.push(line);
   }
   expect(lines[0]).toMatchObject({ name: "Flow", connectorLineType: "ELBOWED", strokeWeight: 4 });

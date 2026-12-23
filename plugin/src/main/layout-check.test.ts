@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
+  colourEntry,
   loadColourSources,
   loadOwningPage,
   paintStyleEntries,
@@ -417,7 +418,9 @@ describe("hard-coded colours", () => {
   });
   const variable = (value?: object, valuesByMode: object = { light: green, dark: red }) => {
     const resolveForConsumer = value && (() => ({ value }));
-    return { variables: [{ name: "brand/green", valuesByMode, resolveForConsumer }] };
+    return {
+      variables: [colourEntry({ name: "brand/green", valuesByMode, resolveForConsumer } as any)],
+    };
   };
   const [byStyle, byVariable] = ['style "Brand"', 'variable "brand/green"'];
   const none = "none is recommended";
@@ -459,9 +462,24 @@ describe("hard-coded colours", () => {
     expect(await found(styled, { deep: true, ...style(solid()) })).toEqual([]);
   });
 
+  test("a variable's modes are read once, and it is resolved only for a fill it may replace", async () => {
+    let [reads, resolves] = [0, 0];
+    const brand = {
+      get valuesByMode() {
+        return { light: (reads++, green) };
+      },
+      resolveForConsumer: () => (resolves++, { value: green }),
+    };
+    const env: any = { variables: { getLocalVariablesAsync: async () => [brand] } };
+    const layer = at("g", [0, 0, 10, 10], { fills: [solid(), solid(), solid()] });
+    const [advice] = await messages(layer, { deep: true, ...(await loadColourSources(env)) });
+    expect(advice).toContain(none);
+    expect([reads, resolves]).toEqual([1, 0]);
+  });
+
   test("a source the editor lacks, or that fails, is skipped with a note", async () => {
     const getLocalPaintStylesAsync = async () => [{ name: "Brand", paints: [solid()] }];
-    const variables = { getLocalVariablesAsync: async () => variable(green).variables };
+    const variables = { getLocalVariablesAsync: async () => [{ valuesByMode: {} }] };
     const fails = async () => Promise.reject(new Error("no"));
     const broken = { getLocalVariablesAsync: fails };
     const only = (missing: string, had: string) =>

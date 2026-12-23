@@ -1428,13 +1428,8 @@ const handlers = {
     figma.currentPage.selection = created;
     figma.viewport.scrollAndZoomIntoView(created);
     postPanelEvent("diagram-drawn", req.requestId, created);
-    return {
-      kind,
-      createdNodeIds: idsOf(created),
-      nodeCount: nodes.length,
-      connectorCount: edges.length + segments.length,
-      origin,
-    };
+    const counts = { nodeCount: nodes.length, connectorCount: edges.length + segments.length };
+    return { kind, createdNodeIds: idsOf(created), ...counts, origin };
   },
   // The reads from here on are absent from CAPABILITIES: they work in every editor.
   list_fonts: ({ params }) =>
@@ -1636,9 +1631,9 @@ figma.ui.onmessage = async (message) => {
       return sendStatus();
     case "set-theme-override":
       if (!DEV_BUILD) return;
-      themeOverride = parseThemeOverride(message.override);
+      const override = (themeOverride = parseThemeOverride(message.override));
       themeStored = themeStored
-        .then(() => figma.clientStorage.setAsync(THEME_OVERRIDE_KEY, themeOverride))
+        .then(() => figma.clientStorage.setAsync(THEME_OVERRIDE_KEY, override))
         .catch(() => {});
       return;
     case "set-ui-collapsed":

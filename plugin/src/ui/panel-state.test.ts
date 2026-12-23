@@ -258,6 +258,10 @@ describe("requests and answers", () => {
     wait(1000);
     p.live();
     p.answer(second);
+    // One that never answers is forgotten after a thousand more.
+    const lost = p.request("lost");
+    for (let i = 0; i < 1000; i++) p.request("later");
+    p.answer(lost);
     expect(FakeSocket.all.flatMap((socket) => socket.frames("get_document"))).toHaveLength(1);
   });
 

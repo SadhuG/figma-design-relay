@@ -87,6 +87,7 @@ function memoize<T>(load: (id: string) => Promise<T | null>) {
 
 /** Scans and traces for one request, resolving each id once however many reactions name it. */
 function createReader(host: PrototypeHost) {
+  const pageLoads: Record<string, Promise<void>> = {};
   const getNode = memoize((id) => host.getNodeByIdAsync(id));
   const getVariable = memoize((id) => host.variables.getVariableByIdAsync(id));
   const getCollection = memoize((id) => host.variables.getVariableCollectionByIdAsync(id));
@@ -165,7 +166,8 @@ function createReader(host: PrototypeHost) {
     { maxNodes = DEFAULT_MAX_NODES, includeEmpty = false }: ScanOptions
   ) => {
     // Under dynamic-page access a page's children are unreadable until it is loaded.
-    await pageOf(root)?.loadAsync();
+    const page = pageOf(root);
+    if (page) await (pageLoads[page.id] ??= page.loadAsync());
     const found: Array<ReturnType<typeof describeNode>> = [];
     let nodesScanned = 0;
     /** `maxNodes` was reached before the whole subtree was inspected. */
