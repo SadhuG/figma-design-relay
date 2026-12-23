@@ -125,8 +125,8 @@ These tools run in design files only, except `set_image_fill` (also FigJam) and 
 - **Name or id both work** for local variables, collections, modes and styles. A name that matches
   several is refused with the candidate ids. Library variables and styles are not covered: bring
   those in with `import_library_asset`.
-- **`create_variables` and `update_variables` check the whole list first.** One bad item means
-  nothing was written.
+- **`create_variables` and `update_variables` check the whole list first.** A wrong type, mode,
+  alias or library variable is refused before anything is written.
 - **Anything that deletes needs `confirm: true`:** `delete_variables`, `delete_styles`,
   `delete_component_property`, and removing modes with `update_variable_collection`.
 - **`set_reactions` replaces every reaction on the layer.** Send back the ones to keep, read

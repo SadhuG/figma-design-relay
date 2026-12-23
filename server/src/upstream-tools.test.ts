@@ -1193,7 +1193,9 @@ describe("the design system tools from upstream v0.0.31", () => {
 
   test("get_screenshot takes one nodeId", async () => {
     await call("get_screenshot", { nodeId: "1:2", raw: true });
-    expect(sent[0].nodeIds).toEqual(["1:2"]);
+    await call("get_screenshot", { nodeId: "1:2", nodeIds: [], raw: true });
+    await call("get_screenshot", { nodeId: "1:2", nodeIds: ["1:3", "1:2"], raw: true });
+    expect(sent.map((request) => request.nodeIds)).toEqual([["1:2"], ["1:2"], ["1:2", "1:3"]]);
   });
 
   test("apply_animation_style names where a preset's option belongs", async () => {
@@ -1204,6 +1206,15 @@ describe("the design system tools from upstream v0.0.31", () => {
     });
     expect(result.isError).toBe(true);
     expect(result.content[0].text).toContain("under props");
+  });
+
+  test("a refused argument is named, not just called required", async () => {
+    const result = await call("create_effect_style", {
+      name: "Card",
+      effects: [{ type: "DROP_SHADOW", radius: 4 }],
+    });
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toBe("effects.0.color is required");
   });
 
   test("a refusal over the follower hop names the tool and the field", () => {

@@ -11,12 +11,18 @@ const RESOLVED_FIELDS = new Set(["destination", "variable", "collectionName", "m
 const REACTION_HINT =
   "Figma rejects unknown keys and incomplete actions: a NODE action needs destinationId, navigation and transition (null, or { type, easing, duration } with duration in seconds; MOVE_IN, MOVE_OUT, PUSH, SLIDE_IN and SLIDE_OUT also need direction and matchLayers). CHANGE_TO only works from a variant, or an instance of one, to another variant of the same set.";
 
+/**
+ * Drops what get_prototype_connections adds. Its `condition: null` marks an else branch, which
+ * Figma accepts only with `condition` left out.
+ */
 const stripResolvedFields = (value: unknown): unknown => {
   if (Array.isArray(value)) return value.map(stripResolvedFields);
   if (!isRecord(value)) return value;
   return Object.fromEntries(
     Object.entries(value)
-      .filter(([key]) => !RESOLVED_FIELDS.has(key))
+      .filter(
+        ([key, entry]) => !RESOLVED_FIELDS.has(key) && !(key === "condition" && entry === null)
+      )
       .map(([key, entry]) => [key, stripResolvedFields(entry)])
   );
 };

@@ -14,6 +14,9 @@ export const LOOPBACK_HOST = "127.0.0.1";
  */
 export const GUARDED_RPC_PATH = "/rpc/v15";
 
+/** The same for parameters added in 0.15.1 (stroke weights per side), which 0.15.0 strips. */
+export const GUARDED_RPC_PATH_0_15_1 = "/rpc/v15.1";
+
 /**
  * The leader's RPC route for calls carrying a requestKey: `/rpc` under another name. A leader
  * from before jobs answers it 404 before dispatching anything, where its `/rpc` would strip the

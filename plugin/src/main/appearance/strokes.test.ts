@@ -44,6 +44,8 @@ test("sets per-side stroke weights after the uniform weight", async () => {
 
 test("rejects per-side weights on nodes without them", async () => {
   await expect(
-    setStrokeProperties({ nodeIds: ["1:2"], params: { strokeTopWeight: 2 } })
+    setStrokeProperties({ nodeIds: ["1:2"], params: { strokeWeight: 4, strokeTopWeight: 2 } })
   ).rejects.toThrow("Node does not support per-side stroke weights: 1:2 (LINE)");
+  // The uniform weight is not written either.
+  expect(nodes.get("1:2")).toMatchObject({ strokeWeight: 1 });
 });

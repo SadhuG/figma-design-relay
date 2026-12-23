@@ -73,6 +73,7 @@ import {
   clearPaintsShape,
   setImageFillShape,
   toolInputSchemas,
+  describeIssue,
 } from "./schema.js";
 import {
   fileOfError,
@@ -1136,7 +1137,8 @@ export function registerTools(
     "Returns images of the selected nodes or specific nodes by nodeId or nodeIds, sized to fit (about 2,000 px and 1.5 MB each), instead of the base64 JSON text it returned before 0.13.0: a client that parses that JSON must pass raw: true to keep getting it. A PNG of a very tall or large node can come back as tiles; a JPG is one fitted image per node. When the images are too many or too large for one reply, or one is still over the limit, they are saved as files and one preview comes inline: the first image, shrunk to fit if needed; else a later image that fits as it is, at its own size; and no preview when none fits. When multiple files are connected, specify fileKey.",
     toolInputSchemas.get_screenshot.shape,
     async ({ nodeId, nodeIds, format, scale, clip, raw, fileKey }): Promise<ToolResult> => {
-      const ids = nodeIds ?? (nodeId !== undefined ? [nodeId] : undefined);
+      // Both given: every named node is exported, so neither is silently ignored.
+      const ids = nodeId !== undefined ? [...new Set([nodeId, ...(nodeIds ?? [])])] : nodeIds;
       const params: Record<string, unknown> = {};
       if (format) params.format = format;
       if (scale !== undefined && scale > 0) params.scale = scale;
@@ -2947,7 +2949,7 @@ function parseToolInput<T>(
   return {
     success: false,
     error: {
-      content: [{ type: "text", text: result.error.issues[0].message }],
+      content: [{ type: "text", text: describeIssue(result.error.issues[0]) }],
       isError: true,
     },
   };

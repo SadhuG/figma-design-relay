@@ -195,6 +195,17 @@ describe("bind_variables", () => {
     ).rejects.toThrow("fills[0] on 1:1 is a GRADIENT_LINEAR paint; only solid paints can be bound");
   });
 
+  test("checks the paint before binding the other fields", async () => {
+    const node = addNode("1:1", "FRAME", { fills: [{ type: "GRADIENT_LINEAR" }] });
+    await expect(
+      bindVariables({
+        nodeIds: ["1:1"],
+        params: { bindings: { itemSpacing: "space/md", fills: "color/primary" } },
+      })
+    ).rejects.toThrow("only solid paints can be bound");
+    expect(node.boundVariables).toEqual({});
+  });
+
   test("rejects a type mismatch before touching any node", async () => {
     const node = addNode("1:1");
     await expect(

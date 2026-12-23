@@ -280,22 +280,47 @@ describe("update_variable_collection", () => {
     expect(result.removedModes.map((mode) => mode.name)).toEqual(["Light", "Dark"]);
   });
 
-  test("names the removed modes when an addition fails after them", async () => {
-    await themeWithModes();
+  test("checks the plan's mode limit before removing a mode and its values", async () => {
+    const theme = await themeWithModes();
+    createVariable("bg", theme, "FLOAT").setValueForMode(theme.modes[1].modeId, 7);
     modeLimit = 2;
+    const before = structuredClone(theme.modes);
     await expect(
       updateVariableCollection({
         nodeIds: [],
         params: {
           collection: "Theme",
+          name: "Renamed",
           addModes: ["Dim", "Sepia"],
           removeModes: ["Dark"],
           confirm: true,
         },
       })
-    ).rejects.toThrow(
-      'The collection was partly updated; removed modes and their values: "Dark". Re-read it with get_variable_defs before retrying.'
-    );
+    ).rejects.toThrow(/refused to add "Dim", "Sepia" to "Theme".*Nothing was changed\./);
+    expect(theme.modes).toEqual(before);
+    expect(theme.name).toBe("Theme");
+  });
+
+  test("keeps the only mode when a one-mode plan can't replace it", async () => {
+    const theme = createCollection("Solo");
+    modeLimit = 1;
+    const before = structuredClone(theme.modes);
+    await expect(
+      updateVariableCollection({
+        nodeIds: [],
+        params: { collection: "Solo", addModes: ["Day"], removeModes: ["Mode 1"], confirm: true },
+      })
+    ).rejects.toThrow("Nothing was changed.");
+    expect(theme.modes).toEqual(before);
+  });
+
+  test("leaves no trace of the check when there is room", async () => {
+    const theme = await themeWithModes();
+    await updateVariableCollection({
+      nodeIds: [],
+      params: { collection: "Theme", addModes: ["Dim", "Sepia"] },
+    });
+    expect(theme.modes.map((mode) => mode.name)).toEqual(["Light", "Dark", "Dim", "Sepia"]);
   });
 });
 
@@ -455,6 +480,24 @@ describe("update_variables", () => {
       previous: { name: "color/base" },
       name: "color/primary",
     });
+  });
+
+  test("refuses a library variable before editing the local ones beside it", async () => {
+    const theme = await themeWithModes();
+    const local = createVariable("local", theme, "FLOAT");
+    const library = Object.assign(createVariable("shared", theme, "FLOAT"), { remote: true });
+    await expect(
+      updateVariables({
+        nodeIds: [],
+        params: {
+          items: [
+            { variable: local.id, value: 9 },
+            { variable: library.id, hiddenFromPublishing: true },
+          ],
+        },
+      })
+    ).rejects.toThrow('items[1] "shared" comes from a library');
+    expect(local.valuesByMode).toEqual({});
   });
 
   test("names the candidates when a variable name is ambiguous", async () => {

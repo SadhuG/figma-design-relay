@@ -34,6 +34,41 @@ const addModeWithHint = (
   }
 };
 
+/**
+ * Checks that the plan allows `count` more modes, before anything is changed: removing modes
+ * deletes their values, so finding out halfway would lose them. Figma has no way to ask, so the
+ * modes are added and taken away again (in the same undo step).
+ */
+const requireRoomForModes = (
+  collection: VariableCollection,
+  count: number,
+  names: string[],
+  toolName: string
+) => {
+  const probes: string[] = [];
+  try {
+    for (let index = 0; index < count; index++) {
+      probes.push(collection.addMode(`relay check ${index + 1}`));
+    }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    const listed = names.map((name) => `"${name}"`).join(", ");
+    throw new Error(
+      `${toolName}: Figma refused to add ${listed} to "${collection.name}": ${message}. The number of modes per collection is limited by the file's Figma plan. Nothing was changed.`
+    );
+  } finally {
+    for (const modeId of probes) collection.removeMode(modeId);
+  }
+};
+
+const requireLocal = (variable: Variable, where: string, toolName: string) => {
+  if (variable.remote) {
+    throw new Error(
+      `${toolName}: ${where} "${variable.name}" comes from a library and can only be changed in the library file. Nothing was changed.`
+    );
+  }
+};
+
 // --- Collections ---
 
 export const createVariableCollection = async ({
@@ -103,6 +138,12 @@ export const updateVariableCollection = async ({
   if (collection.modes.length + addModes.length - removeModes.length < 1) {
     throw new Error(`${toolName}: a collection must keep at least one mode`);
   }
+
+  const count = collection.modes.length;
+  const finalCount = count + addModes.length - removeModes.length;
+  // When every existing mode goes, the first new one is added while one old mode still stands.
+  const peak = removeModes.length === count ? Math.max(finalCount, 2) : finalCount;
+  if (peak > count) requireRoomForModes(collection, peak - count, addModes, toolName);
 
   const previous = describeCollection(collection);
   if (name !== undefined) {
@@ -357,6 +398,7 @@ export const updateVariables = async ({ params }: OperationInput<"update_variabl
       const where = `items[${index}]`;
       const { name, scopes, description, hiddenFromPublishing } = item;
       const variable = await resolver.variable(item.variable);
+      requireLocal(variable, where, toolName);
       const type = variable.resolvedType;
       if (!isTokenType(type)) {
         throw new Error(`${toolName}: ${where} is a ${type} variable, which this tool cannot edit`);
@@ -427,6 +469,7 @@ export const deleteVariables = async ({ params }: OperationInput<"delete_variabl
 
   const resolved = await Promise.all(refs.map((ref) => resolver.variable(ref)));
   const variables = [...new Map(resolved.map((variable) => [variable.id, variable])).values()];
+  for (const variable of variables) requireLocal(variable, "variable", toolName);
   const deleted = variables.map(({ id, name }) => ({ id, name }));
   for (const variable of variables) variable.remove();
   return { deletedCount: deleted.length, deleted };

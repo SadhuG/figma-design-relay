@@ -208,6 +208,25 @@ const requireSupport = (node: SceneNode, field: Field) => {
   }
 };
 
+/** The solid paint at `index`, or undefined for the empty slot after the last one. */
+const bindablePaint = (
+  node: SceneNode,
+  field: "fills" | "strokes",
+  index: number
+): SolidPaint | undefined => {
+  const paints = readPaints(node, field);
+  if (index > paints.length) {
+    throw new Error(`paintIndex ${index} is past the end of ${field} on ${node.id}`);
+  }
+  const existing = paints[index];
+  if (existing && existing.type !== "SOLID") {
+    throw new Error(
+      `${field}[${index}] on ${node.id} is a ${existing.type} paint; only solid paints can be bound (use clear_paints or set_solid_fill first)`
+    );
+  }
+  return existing;
+};
+
 const bindPaint = (
   node: SceneNode,
   field: PaintField,
@@ -215,16 +234,8 @@ const bindPaint = (
   variable: Variable | null
 ) => {
   const paints = [...readPaints(node, field)];
-  if (index > paints.length) {
-    throw new Error(`paintIndex ${index} is past the end of ${field} on ${node.id}`);
-  }
-  const existing = paints[index];
+  const existing = bindablePaint(node, field, index);
   if (!existing && !variable) return;
-  if (existing && existing.type !== "SOLID") {
-    throw new Error(
-      `${field}[${index}] on ${node.id} is a ${existing.type} paint; only solid paints can be bound (use clear_paints or set_solid_fill first)`
-    );
-  }
   // An empty slot gets a solid paint whose color the variable then overrides.
   const paint: SolidPaint = existing ?? { type: "SOLID", color: { r: 0, g: 0, b: 0 } };
   paints[index] = figma.variables.setBoundVariableForPaint(paint, "color", variable);
@@ -293,6 +304,7 @@ const bindOnNode = async (nodeId: string, bindings: Binding[], paintIndex: numbe
   for (const { field, variable } of bindings) {
     requireSupport(node, field);
     if (variable) requireLayoutFor(node, field);
+    if (field.kind === "paint") bindablePaint(node, field.name, paintIndex);
   }
 
   if (

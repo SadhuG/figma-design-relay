@@ -73,6 +73,29 @@ test("writes reactions read back from get_prototype_connections without the reso
   expect(source.reactions).toEqual([{ trigger: { type: "ON_CLICK" }, actions: [navigate("1:1")] }]);
 });
 
+test("writes an else branch without the null condition the reader adds", async () => {
+  const reactions = [
+    {
+      trigger: { type: "ON_CLICK" },
+      actions: [
+        {
+          type: "CONDITIONAL",
+          conditionalBlocks: [
+            { condition: { type: "BOOLEAN", value: true }, actions: [{ type: "BACK" }] },
+            { condition: null, actions: [{ type: "CLOSE" }] },
+          ],
+        },
+      ],
+    },
+  ] as unknown as Reaction[];
+  await setReactions({ nodeIds: ["3:1"], params: { reactions } });
+  expect((source.reactions as any)[0].actions[0].conditionalBlocks).toEqual([
+    { condition: { type: "BOOLEAN", value: true }, actions: [{ type: "BACK" }] },
+    { actions: [{ type: "CLOSE" }] },
+  ]);
+  expect("condition" in (source.reactions as any)[0].actions[0].conditionalBlocks[1]).toBe(false);
+});
+
 test("accepts CHANGE_TO to a variant", async () => {
   const reactions: Reaction[] = [
     { trigger: { type: "ON_HOVER" }, actions: [navigate("2:1", "CHANGE_TO")] },

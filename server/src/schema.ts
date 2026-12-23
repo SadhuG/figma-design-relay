@@ -3148,12 +3148,12 @@ export const SERVER_ONLY_RPC_REFUSALS: Readonly<Record<string, string>> = {
     "process_image runs in the MCP server process, not in Figma, so the relay's /rpc does not forward it to the plugin. Call process_image over MCP stdio, through the figma-design-relay server your client started.",
 };
 
-/** Names the tool and field, since zod's own messages (e.g. "Required") name neither. */
-function describeIssue(tool: string, issue: z.ZodIssue): string {
+/** Names the field, since zod's own messages (e.g. "Required") don't. */
+export function describeIssue(issue: z.ZodIssue): string {
   const field = issue.path.join(".");
-  if (field && issue.message === "Required") return `${tool}: ${field} is required`;
+  if (field && issue.message === "Required") return `${field} is required`;
   const prefix = field && !issue.message.startsWith(field) ? `${field}: ` : "";
-  return `${tool}: ${prefix}${issue.message}`;
+  return `${prefix}${issue.message}`;
 }
 
 /**
@@ -3176,7 +3176,7 @@ export function validateRpc(
   const name = schemaTool as ToolName;
   const result = rpcInputSchemas[name].safeParse(rpcToArgs[name](nodeIds, params));
   if (!result.success) {
-    return { error: describeIssue(name, result.error.issues[0]) };
+    return { error: `${name}: ${describeIssue(result.error.issues[0])}` };
   }
 
   // `rpcToArgs` folds the transport-level `nodeIds` into the tool schema's own

@@ -51,7 +51,7 @@ checks and follower checks.
 
 - `get_styles` and `get_variable_defs` return more of each style and variable, such as scopes, code
   syntax and the variables a style is bound to.
-- Errors from checks on a tool's input start with the tool's name and the field.
+- Errors from the relay's own checks on a tool's input name the field, not just "Required".
 
 ## [0.15.0] - 2026-12-23
 
