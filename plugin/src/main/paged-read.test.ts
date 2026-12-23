@@ -235,6 +235,7 @@ test("cursors go stale on an edit on the page, by the relay, a deleted root and 
     "relay edit": ({ versions }) => (versions.edited(1), versions.edited(-1)),
     "removed root": () => (root.removed = true),
     "missing root": () => byId.delete("0:1"),
+    "page that will not load": () => (root.loadAsync = () => Promise.reject(new Error("offline"))),
   };
   for (const [name, change] of Object.entries(spoil)) {
     const file = open();
@@ -242,7 +243,7 @@ test("cursors go stale on an edit on the page, by the relay, a deleted root and 
     expect((await file.next(cursor)).nodes.length).toBeGreaterThan(0);
     change(file);
     await expect(file.next(cursor), name).rejects.toThrow(STALE);
-    root.removed = false;
+    Object.assign(root, { removed: false, loadAsync: async () => {} });
     byId.set("0:1", root);
   }
   const { cursor } = await open().first(root);

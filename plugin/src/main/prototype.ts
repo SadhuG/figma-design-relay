@@ -170,14 +170,14 @@ function createReader(host: PrototypeHost) {
     let nodesScanned = 0;
     /** `maxNodes` was reached before the whole subtree was inspected. */
     let truncated = false;
-    const visit = (node: BaseNode) => {
-      truncated ||= nodesScanned >= maxNodes;
-      if (truncated) return;
+    /** Returns `truncated`: true ends the walk, so siblings past the budget are never read. */
+    const visit = (node: BaseNode): boolean => {
+      if (nodesScanned >= maxNodes) return (truncated = true);
       nodesScanned++;
       if ("reactions" in node && (includeEmpty || node.reactions.length > 0)) {
         found.push(describeNode(node));
       }
-      if ("children" in node) for (const child of node.children) visit(child);
+      return "children" in node && node.children.some((child) => visit(child));
     };
     visit(root);
     return { root: toRef(root), nodesScanned, truncated, connections: await Promise.all(found) };
@@ -268,7 +268,11 @@ export const getPrototypeConnections = async (
   root: BaseNode,
   options: ScanOptions,
   host: PrototypeHost
-) => ({ ...describeFile(root, host), ...(await scanPrototype(root, options, host)) });
+) => {
+  // The scan loads the page, whose details are unreadable before that.
+  const scan = await scanPrototype(root, options, host);
+  return { ...describeFile(root, host), ...scan };
+};
 
 /** Traces screen-to-screen navigation from the screen containing `start`. */
 export async function tracePrototypeFlow(

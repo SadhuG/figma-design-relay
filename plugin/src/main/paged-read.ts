@@ -317,11 +317,15 @@ export async function continueRead(
   const owner: PagedTool = cursor.depth === undefined ? "get_document" : "get_design_context";
   const wrong = `Cursor refused: it belongs to ${owner}. Pass it to ${owner}, or omit it to read from the start.`;
   if (owner !== tool) fail(wrong);
-  const root = (await figma.getNodeByIdAsync(cursor.rootId).catch(() => null)) as ReadNode | null;
+  const load = async () => {
+    const node = await figma.getNodeByIdAsync(cursor.rootId);
+    if (node?.type === "PAGE") await node.loadAsync();
+    return node as ReadNode | null;
+  };
+  const root = await load().catch(() => null);
   const page = root && !root.removed ? pageOf(root) : null;
   const unchanged = () => page && versions.current(page.id) === cursor.version;
   if (!root || !page || !unchanged()) return fail(CURSOR_STALE);
-  await page.loadAsync();
   const options = optionsFor(root, cursor.depth);
   const { items, next } = await walkPages(root, cursor.path, options, limit);
   if (versions.running > 0) return paged(tool, root.id, items, undefined, true);

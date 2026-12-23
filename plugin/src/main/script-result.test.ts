@@ -6,6 +6,10 @@ const card = { id: "1:2", name: "Card", type: "FRAME" };
 const loop: Record<string, unknown> = { name: "a" };
 loop.self = loop;
 const shared = { k: 1 };
+const unreadable = () => {
+  throw new Error("node removed");
+};
+const broken = Object.defineProperty({ ok: 1 }, "type", { enumerable: true, get: unreadable });
 /** Plugin API objects that are not nodes expose everything through prototype getters. */
 class Variable {
   get id() {
@@ -15,7 +19,7 @@ class Variable {
     return { "1:0": { r: 1 } };
   }
   get removed(): boolean {
-    throw new Error("node removed");
+    return unreadable();
   }
   getPublishStatusAsync() {}
 }
@@ -37,6 +41,7 @@ test.each<[string, unknown, unknown]>([
     { fn: () => 1, big: 10n, nan: NaN, inf: Infinity },
     { fn: "[function]", big: "10", nan: "NaN", inf: "Infinity" },
   ],
+  ["the rest beside a getter that throws", broken, { ok: 1, type: "[unreadable]" }],
   ["objects of prototype getters", [new Variable()], [variable]],
 ])("toJsonSafe keeps %s", (_name, value, expected) => {
   expect(toJsonSafe(value)).toEqual(expected);

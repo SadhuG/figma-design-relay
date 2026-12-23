@@ -250,7 +250,7 @@ describe("requests and answers", () => {
   test("a plain answer goes back without the tag, and only on the socket that asked", () => {
     const p = connected();
     const [first, second] = [p.request("r1"), p.request("r2")];
-    p.answer(first);
+    for (const reply of [first, first, { ...second, panelSeq: 99 }]) p.answer(reply);
     expect(p.socket().frames("get_document")).toEqual([
       { type: "get_document", requestId: "r1", data: 1 },
     ]);
@@ -499,7 +499,7 @@ describe("what the agent just read or drew", () => {
     expect(p.chip()).toBe("Live on port 1994");
   });
 
-  test("a later request pushes Sent back; an event after its own answer still expires", () => {
+  test("a later request pushes Sent back, but not once it is gone, though sent after its answer", () => {
     const p = connected();
     p.answer(p.request("r1"));
     p.plugin("selection-sent", { requestId: "r1" });
@@ -508,6 +508,9 @@ describe("what the agent just read or drew", () => {
     wait(19_999);
     expect(p.chip()).toBe("Sent to your agent");
     wait(1);
+    expect(p.chip()).toBe("Live on port 1994");
+    p.answer(p.request("r3"));
+    wait(10_000);
     expect(p.chip()).toBe("Live on port 1994");
   });
 
@@ -555,14 +558,12 @@ describe("the panel's own switches", () => {
   });
 
   test("a stored theme override applies only in a dev build", () => {
-    for (const [slot, override] of [
-      ["", null],
-      ["x", "dark"],
-    ] as const) {
+    const overrides = ["", "x"].map((slot) => {
       const p = start({ slot });
       p.plugin("ui-theme-override", { payload: { override: "dark" } });
-      expect(p.panel.override).toBe(override);
-    }
+      return p.panel.override;
+    });
+    expect(overrides).toEqual([null, "dark"]);
   });
 
   test("flipping the theme overrides Figma's, or follows it again", () => {

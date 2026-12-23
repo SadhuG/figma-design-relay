@@ -1,25 +1,36 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import path from "node:path";
+import ts from "typescript";
 import { CAPABILITIES } from "../../plugin/src/main/capabilities";
 import { layoutActions } from "../../plugin/src/main/layout-actions";
 import { isEditingRequest } from "../../plugin/src/main/undo";
 import { CHANGING_REQUESTS, READ_REQUESTS, isReadRequest } from "./reads.js";
 
 /**
- * Every key of the dispatcher's `handlers` table, plain, quoted or a method, whatever characters it
- * holds (digits included), so no request type escapes classification. A spread is returned as
- * `...name`: its keys are elsewhere.
+ * Every key of the dispatcher's `handlers` table, read with TypeScript's own parser, so no way of
+ * writing one escapes classification. A spread is returned as `...name`, its keys being elsewhere,
+ * and a computed key as written, `[…]`; neither can match a classified request type.
  */
 const requestTypesIn = (source: string): string[] => {
-  const start = source.indexOf("\nconst handlers = {");
-  const end = source.indexOf("\n} satisfies ", start);
-  expect(start).toBeGreaterThan(-1);
-  expect(end).toBeGreaterThan(start);
-  const keys = source
-    .slice(start, end)
-    .matchAll(/^ {2}(?:async )?(?:(["'`])([^"'`]+)\1|((?:\.{3})?[\w$]+))\s*[:(,]/gm);
-  return [...new Set([...keys].map((match) => match[2] ?? match[3]))].sort();
+  const file = ts.createSourceFile("code.ts", source, ts.ScriptTarget.Latest, true);
+  const tables = file.statements
+    .filter(ts.isVariableStatement)
+    .flatMap(({ declarationList }) => [...declarationList.declarations])
+    .filter(({ name }) => name.getText() === "handlers")
+    .map(({ initializer }) =>
+      initializer && ts.isSatisfiesExpression(initializer) ? initializer.expression : initializer
+    );
+  const [table] = tables;
+  if (tables.length !== 1 || !table || !ts.isObjectLiteralExpression(table)) {
+    throw new Error("code.ts has no single `handlers` table to read");
+  }
+  const keys = table.properties.map((property) => {
+    if (ts.isSpreadAssignment(property)) return property.getText();
+    const { name } = property;
+    return ts.isStringLiteralLike(name) ? name.text : name.getText();
+  });
+  return [...new Set(keys)].sort();
 };
 
 /** Every request type the plugin's dispatcher handles: its table and the layout actions. */
@@ -31,17 +42,15 @@ const pluginRequestTypes = (): string[] => {
     .sort();
 };
 
-test("the table reader finds quoted keys, methods, digits, shorthands and spreads", () => {
-  const source =
-    '\nconst handlers = {\n  get_node: 1,\n    inner: 2,\n  "v2-read": 3,\n  create_3d_shape() {},\n  async paged() {},\n  whoami,\n  ...more,\n} satisfies X';
-  expect(requestTypesIn(source)).toEqual([
-    "...more",
-    "create_3d_shape",
-    "get_node",
-    "paged",
-    "v2-read",
-    "whoami",
-  ]);
+test("the table reader finds a key however it is written", () => {
+  const source = `const handlers = {
+    get_node: 1, "v2-read": { inner: 2 }, create_3d_shape() {}, async paged() {}, whoami,
+    ...more, ["future_read"]: 4, [\`old\`]: 5, get lazy() { return 6; },
+  } satisfies X;`;
+  const expected =
+    '...more ["future_read"] [`old`] create_3d_shape get_node lazy paged v2-read whoami';
+  expect(requestTypesIn(source)).toEqual(expected.split(" "));
+  expect(() => requestTypesIn("const other = {};")).toThrow("no single `handlers` table");
 });
 
 // The bridge forgives a wrong fileKey only for a read. A new request type must be classified,

@@ -63,7 +63,7 @@ paths:
   helpers and its message handler: `DEV_BUILD` is `Boolean(import.meta.env.…)`, a value Rollup's
   tree-shaking doesn't fold, and the unminified main bundle keeps those guarded paths. The guards
   keep it from reading, storing or posting an override. Test that behaviour
-  (`theme.test.ts`'s stable cases), not the bundle text. A dev build opens at 145 px
+  (`dispatcher.test.ts`'s and `panel-state.test.ts`'s stable cases), not the bundle text. A dev build opens at 145 px
   instead of 121 for its Theme row (`UI_EXPANDED_HEIGHT` in `code.ts`); change both if the panel's rows
   change.
 - **The main thread delivers messages to the panel only when it yields.** A walk of resolved

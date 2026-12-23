@@ -38,8 +38,11 @@ test("stops at the node budget, never reading past it, and at 100 levels", async
       throw new Error("over budget");
     },
   };
-  const cut = await capture(layer("3:0", { children: [layer("3:1"), unread] }), 2);
-  expect([cut.nodes.length, cut.truncated]).toEqual([2, true]);
+  let touched = 0;
+  const get = (list: any, key: any) => (/^\d/.test(String(key)) && touched++, list[key]);
+  const children = new Proxy([layer("3:1"), ...Array(500).fill(unread)], { get });
+  const cut = await capture(layer("3:0", { children }), 2);
+  expect([cut.nodes.length, cut.truncated, touched]).toEqual([2, true, 2]);
   expect((await capture(layer("3:0"), 1)).truncated).toBe(false);
   let deep = layer("leaf");
   for (let i = 100; i >= 0; i--) deep = layer(`3:${i}`, { children: [deep] });

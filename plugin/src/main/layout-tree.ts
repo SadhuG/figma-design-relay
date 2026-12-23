@@ -11,7 +11,8 @@ export async function getLayoutTree(
     "Scene root required. Pass a scene node id from get_selection or get_node and retry.";
   if (!root || root.type === "DOCUMENT" || root.type === "PAGE") return fail(refusal);
   const nodes: unknown[] = [];
-  /** False once a limit cut the tree short. */
+  let truncated = false;
+  /** False for a layer past a limit: that ends its siblings, which are never read. */
   const visit = (node: SceneNode, depth: number): boolean => {
     if (nodes.length >= maxNodes || depth > 100) return false;
     nodes.push({
@@ -26,11 +27,10 @@ export async function getLayoutTree(
       absoluteRenderBounds: "absoluteRenderBounds" in node ? node.absoluteRenderBounds : null,
       clipsContent: "clipsContent" in node ? node.clipsContent : false,
     });
-    if (!("children" in node)) return true;
-    // Every sibling is tried: one cut short by depth still lets the next one in.
-    return node.children.map((child) => visit(child, depth + 1)).every(Boolean);
+    const fits = !("children" in node) || node.children.every((child) => visit(child, depth + 1));
+    truncated ||= !fits;
+    return true;
   };
-  const complete = visit(root, 0);
   return {
     schemaVersion: 1,
     snapshotId: new Date().toISOString(),
@@ -39,7 +39,7 @@ export async function getLayoutTree(
     fileName: host.root.name,
     pageId: pageOf(root)?.id ?? null,
     rootId,
-    truncated: !complete,
+    truncated: !visit(root, 0) || truncated,
     nodes,
     capture: {
       coordinateSpace: "document-absolute",

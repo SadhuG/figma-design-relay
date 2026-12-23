@@ -1,4 +1,5 @@
 /** Turns what a `run_script` script returned into JSON an agent can read. */
+import { str } from "./util";
 
 /** The deepest nesting, and the most entries of an array, it reproduces. */
 export const MAX_RESULT_DEPTH = 12;
@@ -42,11 +43,11 @@ export const toJsonSafe = (value: unknown, ancestors: object[] = []): unknown =>
   if (typeof value === "number") return Number.isFinite(value) ? value : String(value);
   if (value === null || typeof value !== "object") return value;
 
-  const { id, type, setPluginData } = value as Raw;
-  if (typeof id === "string" && typeof type === "string" && typeof setPluginData === "function") {
-    // A Figma node.
-    const { name } = value as Raw;
-    return { id, name: typeof name === "string" ? name : undefined, type };
+  const { id } = value as Raw;
+  // A Figma node. `type` is read only beside a string id: a script's own getter may throw.
+  const type = typeof id === "string" && (value as Raw).type;
+  if (typeof type === "string" && typeof (value as Raw).setPluginData === "function") {
+    return { id, name: str((value as Raw).name), type };
   }
   if (ancestors.includes(value)) return "[circular]";
   if (ancestors.length >= MAX_RESULT_DEPTH) return "[max depth]";

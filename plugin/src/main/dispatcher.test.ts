@@ -71,6 +71,8 @@ const otherPage = {
   loadAsync: async () => void (loaded = true),
 };
 const pluginData = new Map<string, string>();
+/** Every clientStorage key read or written since the plugin started. */
+const storageKeys: string[] = [];
 const api: any = {
   editorType: "figma",
   fileKey: "test",
@@ -88,7 +90,10 @@ const api: any = {
   showUI() {},
   commitUndo: () => void commits++,
   ui: { postMessage: (message: any) => void messages.push(message), resize() {}, show() {} },
-  clientStorage: { getAsync: async () => false, async setAsync() {} },
+  clientStorage: {
+    getAsync: async (key: string) => (storageKeys.push(key), false),
+    setAsync: async (key: string) => void storageKeys.push(key),
+  },
   getNodeByIdAsync: async (id: string) => (nodes.has(id) ? nodes.get(id) : otherPage),
   loadFontAsync: async () => {},
   base64Encode: (bytes: Uint8Array) => Buffer.from(bytes).toString("base64"),
@@ -205,6 +210,13 @@ test("the panel can ask for the status, which lists the selection and the runnin
   ]);
   await done;
   expect(status().runningJobs).toEqual([]);
+});
+
+test("a stable build never reads or stores a theme override", async () => {
+  await panel({ type: "set-theme-override", override: "dark" });
+  await panel({ type: "set-ui-collapsed", collapsed: false });
+  expect(storageKeys.filter((key) => key === "ui-collapsed")).toHaveLength(2);
+  expect(storageKeys).not.toContain("theme-override");
 });
 
 test("reading the selection tells the panel what was sent; reading given ids does not", async () => {

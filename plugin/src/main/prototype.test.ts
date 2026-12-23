@@ -26,7 +26,9 @@ const makePage = (id: string, name: string, loaded: boolean) => {
     parent: doc,
     loaded,
     loads: 0,
-    flowStartingPoints: [{ nodeId: "1:1", name: "Start" }],
+    get flowStartingPoints() {
+      return page.loaded ? [{ nodeId: "1:1", name: "Start" }] : undefined;
+    },
     get children() {
       if (!page.loaded) throw new Error("Cannot access children before loadAsync");
       return kids;
@@ -442,18 +444,15 @@ describe("scanPrototype and getPrototypeConnections", () => {
     expect(ctx.lookups.filter((id) => id === "1:3").length).toBe(1);
   });
 
-  test("maxNodes 1 scans exactly one node and reports the rest as truncated", async () => {
+  test("a spent maxNodes ends the walk; exactly using it up is not truncation", async () => {
     const f = buildLoop();
-    const result = await scanPrototype(f.a as any, { maxNodes: 1 }, contextFor([]));
-    expect(result.nodesScanned).toBe(1);
-    expect(result.truncated).toBe(true);
-  });
-
-  test("exactly exhausting maxNodes is not truncation", async () => {
-    const f = buildLoop();
-    const result = await scanPrototype(f.a as any, { maxNodes: 2 }, contextFor([f.b]));
-    expect(result.nodesScanned).toBe(2);
-    expect(result.truncated).toBe(false);
+    let touched = 0;
+    const get = (list: any, key: any) => (/^\d/.test(String(key)) && touched++, list[key]);
+    const root = { ...f.a, children: new Proxy(Array(500).fill(f.button), { get }) };
+    const cut = await scanPrototype(root as any, { maxNodes: 1 }, contextFor([]));
+    expect([cut.nodesScanned, cut.truncated, touched < 2]).toEqual([1, true, true]);
+    const exact = await scanPrototype(f.a as any, { maxNodes: 2 }, contextFor([f.b]));
+    expect([exact.nodesScanned, exact.truncated]).toEqual([2, false]);
   });
 
   test("includeEmpty lists nodes that support reactions but have none", async () => {
@@ -470,16 +469,12 @@ describe("scanPrototype and getPrototypeConnections", () => {
     const result = await getPrototypeConnections(page as any, {}, contextFor([]));
     expect(page.loads).toBe(1);
     expect(result.connections.map((c) => c.name)).toEqual(["Far"]);
+    expect(result.flowStartingPoints).toHaveLength(1);
   });
 
   test("a node on an unloaded page loads that page before scanning", async () => {
     const page = makePage("2:0", "Page 2", false);
-    const far = add(page, {
-      id: "2:1",
-      name: "Far",
-      type: "FRAME",
-      reactions: [onClick({ type: "BACK" })],
-    });
+    const far = add(page, { id: "2:1", name: "Far", type: "FRAME", reactions: [] });
     await scanPrototype(far as any, {}, contextFor([]));
     expect(page.loads).toBe(1);
   });
@@ -490,14 +485,8 @@ describe("scanPrototype and getPrototypeConnections", () => {
 
   test("fileKey falls back to null when the context has none", async () => {
     const f = buildLoop();
-    const result = await getPrototypeConnections(
-      f.a as any,
-      {},
-      {
-        ...contextFor([f.b]),
-        fileKey: undefined,
-      }
-    );
+    const host = { ...contextFor([f.b]), fileKey: undefined };
+    const result = await getPrototypeConnections(f.a as any, {}, host);
     expect(result.fileKey).toBeNull();
   });
 });

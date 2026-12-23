@@ -121,8 +121,11 @@ export class PanelState {
   private failed = false;
   /** Followers the leader heard from in the last minute. */
   private followers = 0;
-  /** Connection attempts this plugin run has made; also names the current socket. */
+  /** Connection attempts this plugin run has made. */
   private dials = 0;
+  private requestSeq = 0;
+  /** This socket's untracked requests that still have no answer. */
+  private readonly asked = new Set<number>();
   private retries = 0;
   /** When the pending retry fires; unset while an attempt is under way. */
   private retryAt?: number;
@@ -367,8 +370,9 @@ export class PanelState {
     this.jobs.delete(requestId);
     const request = this.requests.get(requestId);
     if (!request || now - (request.finishedAt ?? now) >= WORKING_WINDOW_MS) return;
-    if (request.finishedAt === undefined && this.notices.sent) {
-      this.notices.sent.expiresAt = now + WORKING_WINDOW_MS + SENT_WINDOW_MS;
+    const { sent } = this.notices;
+    if (request.finishedAt === undefined && sent && now < sent.expiresAt) {
+      sent.expiresAt = now + WORKING_WINDOW_MS + SENT_WINDOW_MS;
     }
     request.finishedAt = now;
     for (const [id, { finishedAt = now }] of this.requests) {
@@ -377,7 +381,7 @@ export class PanelState {
   }
 
   /**
-   * An untracked answer goes back only on the socket that brought its request: a restarted older
+   * An untracked answer goes back once, on the socket that brought its request: a restarted older
    * leader can reuse the id. A tracked one goes on any open socket, and is kept until it is settled.
    */
   private onAnswer(msg: Record<string, any>, now: number): void {
@@ -390,7 +394,7 @@ export class PanelState {
       this.undelivered.push({ requestId, frame, at: now });
       this.undelivered = this.undelivered.slice(-UNDELIVERED_LIMIT);
     }
-    if (panelTracked === true || panelSeq === this.dials) this.send(frame);
+    if (panelTracked === true || this.asked.delete(panelSeq)) this.send(frame);
   }
 
   private noteProgress(job: Job | undefined, update: unknown): void {
@@ -461,6 +465,7 @@ export class PanelState {
   private forgetRequests(): void {
     this.post({ type: "relay-socket-gone" });
     this.requests.clear();
+    this.asked.clear();
     this.jobs.clear();
     this.notices = {};
     this.followers = 0;
@@ -545,6 +550,9 @@ export class PanelState {
     this.requests.set(requestId, { agent, startedAt });
     this.jobs.set(requestId, { tool, agent, startedAt, tracked: false, progress: {} });
     this.announced.set(requestId, null);
+    const panelTracked = Number.isFinite(payload.startBy);
+    this.requestSeq++;
+    if (!panelTracked) this.asked.add(this.requestSeq);
     // Any other request starting means the agent has moved on from the diagram.
     if (this.notices.diagram?.requestId !== requestId) delete this.notices.diagram;
     this.post({
@@ -554,8 +562,8 @@ export class PanelState {
         // An older relay stamps no deadline: an edit's wait counts from here.
         panelReceivedAt: startedAt,
         // The plugin echoes these on the answer. Only a relay that keeps jobs sends `startBy`.
-        panelSeq: this.dials,
-        panelTracked: Number.isFinite(payload.startBy),
+        panelSeq: this.requestSeq,
+        panelTracked,
       },
     });
   }

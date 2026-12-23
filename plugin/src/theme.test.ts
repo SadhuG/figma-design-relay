@@ -9,12 +9,8 @@ test("reads Figma's theme from a whole class name, light when there is none", ()
 test("the switch flips the theme shown, following Figma again when that lands on its own", () => {
   expect([nextOverride("light", null), nextOverride("light", "dark")]).toEqual(["dark", null]);
   expect(nextOverride("dark", "dark")).toBe("light");
-  expect(["dark", "light", "blue", false].map(parseThemeOverride)).toEqual([
-    "dark",
-    "light",
-    null,
-    null,
-  ]);
+  const parsed = ["dark", "light", "blue", false].map(parseThemeOverride);
+  expect(parsed).toEqual(["dark", "light", null, null]);
   expect(themeRowText("dark", null)).toBe("Dark · Figma");
   expect(themeRowText("dark", "light")).toBe("Light · override");
 });
