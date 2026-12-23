@@ -638,24 +638,29 @@ try {
           [1, 0.5],
           "solid"
         );
-        await call("set_gradient_fill", {
-          nodeId: id,
-          gradientStops: [
-            { position: 0, hex: "#ff0000" },
-            { position: 1, hex: "#0000ff" },
-          ],
-        });
-        eq(await read(`${node(id)} return n.fills[0].type`), "GRADIENT_LINEAR", "gradient");
         await call("set_solid_fill", { nodeId: id, target: "stroke", hex: "#00FF00" });
-        await call("set_stroke_properties", { nodeId: id, strokeWeight: 3, dashPattern: [4, 2] });
-        eq(await read(`${node(id)} return [n.strokeWeight, n.dashPattern]`), [3, [4, 2]], "stroke");
-        if (editor !== "FigJam") {
+        const stops = [
+          { position: 0, hex: "#ff0000" },
+          { position: 1, hex: "#0000ff" },
+        ];
+        // The other three are design-only, as they were before the sync.
+        if (editor === "design") {
+          await call("set_gradient_fill", { nodeId: id, gradientStops: stops });
+          eq(await read(`${node(id)} return n.fills[0].type`), "GRADIENT_LINEAR", "gradient");
+          await call("set_stroke_properties", { nodeId: id, strokeWeight: 3, dashPattern: [4, 2] });
+          eq(
+            await read(`${node(id)} return [n.strokeWeight, n.dashPattern]`),
+            [3, [4, 2]],
+            "stroke"
+          );
           await call("set_effects", { nodeId: id, effects: [{ type: "LAYER_BLUR", radius: 4 }] });
           eq(
             await read(`${node(id)} return n.effects.map(e => e.type)`),
             ["LAYER_BLUR"],
             "effects"
           );
+        } else {
+          await refused("set_gradient_fill", { nodeId: id, gradientStops: stops }, /design/i);
         }
         await call("clear_paints", { nodeId: id, target: "stroke" });
         eq(await read(`${node(id)} return n.strokes.length`), 0, "strokes cleared");
