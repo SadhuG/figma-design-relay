@@ -206,7 +206,7 @@ export async function exportFitted({
   let bytes = await exportAt(scale);
   if (bytes.length > MAX_BYTES) {
     // Once more, smaller, and that is kept whatever its size.
-    scale *= Math.sqrt(MAX_BYTES / bytes.length) * 0.9;
+    scale = scale * Math.sqrt(MAX_BYTES / bytes.length) * 0.9;
     bytes = await exportAt(scale);
   }
   return { bytes, scaleUsed: scale, ...sizeOf(bytes, scale) };

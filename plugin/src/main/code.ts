@@ -1,23 +1,21 @@
 import { getLayoutTree } from "./layout-tree";
 import {
   CHECKPOINTS_PER_NODE,
+  OverBudget,
+  ReadBudget,
   serializeNode,
-  serializeShell,
   type SerializeOptions,
   type SerializedNode,
 } from "./serializer";
 import {
-  OverBudget,
   READ_PAGE_CHARS,
   ReadVersions,
   continueRead,
-  openCursor,
   readFromStart,
   wholeAsPaged,
-  type CursorDeps,
   type PagedRead,
   type PagedTool,
-  type ReadDeps,
+  type ReadNode,
 } from "./paged-read";
 import { countNodes, progressReporter, scriptProgress, type Countable } from "./read-progress";
 import { addLayerToFrame, type HtmlLayer } from "../html-figma/figma";
@@ -184,7 +182,7 @@ const sendStatus = () => {
  */
 const readOptions = (
   request: Req,
-  roots: readonly (SceneNode | PageNode)[],
+  roots: readonly ReadNode[],
   maxDepth?: number,
   ceiling?: number
 ): SerializeOptions => ({
@@ -203,9 +201,6 @@ const PART_PROGRESS_NODES = 5000;
 const postReadDone = (request: Req) =>
   readProgressMessages(request.type, request.requestId, 100).forEach(post);
 
-/** What a paged read walks: scene nodes and pages. */
-type ReadNode = SceneNode | PageNode;
-
 /** Page versions for read cursors (paged-read.ts); edits move them through `whileEditing`. */
 const readVersions = new ReadVersions();
 
@@ -221,11 +216,11 @@ const whileEditing = async <T>(request: ServerRequest, run: () => Promise<T>): P
   if (!isEditingRequest(request.type, request.params) || ROOT_DATA_ONLY.has(request.type)) {
     return run();
   }
-  readVersions.editStarted();
+  readVersions.edited(1);
   try {
     return await run();
   } finally {
-    readVersions.editFinished();
+    readVersions.edited(-1);
   }
 };
 
@@ -235,27 +230,11 @@ const loadIfPage = async <N extends BaseNode>(node: N): Promise<N> => {
   return node;
 };
 
-const readCursors: CursorDeps = {
-  versions: readVersions,
-  pageOf: (node) => pageOf(node),
-  resolve: async (id) => {
-    const node = await figma.getNodeByIdAsync(id);
-    return !node || node.type === "DOCUMENT" ? null : ((await loadIfPage(node)) as ReadNode);
-  },
-};
-
-/** The serializer for a paged read, with the request's progress reporting. */
-const pagedReadDeps = (options: SerializeOptions): ReadDeps => ({
-  serialize: (node, { depth, maxDepth, budget }) =>
-    serializeNode(node, { ...options, maxDepth, budget }, depth),
-  shell: (node, { depth, maxDepth }) => serializeShell(node, { ...options, maxDepth }, depth),
-});
-
 /** The part a cursor asks for. The cursor names its own root and depth. */
 const readNextPart = async (req: Req, tool: PagedTool): Promise<PagedRead> => {
-  const opened = await openCursor(tool, req.params.cursor, readCursors);
-  const options = readOptions(req, [opened.root], opened.cursor.depth, PART_PROGRESS_NODES);
-  const part = await continueRead(opened, pagedReadDeps(options), readCursors);
+  const options = (root: ReadNode, depth?: number) =>
+    readOptions(req, [root], depth, PART_PROGRESS_NODES);
+  const part = await continueRead(tool, req.params.cursor, options, readVersions);
   postReadDone(req);
   return part;
 };
@@ -677,7 +656,7 @@ const screenshotFormat = (p: Params): "PNG" | "SVG" | "JPG" | "PDF" =>
   ["SVG", "PDF", "JPG"].includes(p.format) ? p.format : "PNG";
 
 /** What get_design_context reads when no node is named: the selection, else the page. */
-const selectionOrPage = (): (SceneNode | PageNode)[] => {
+const selectionOrPage = (): ReadNode[] => {
   const { selection } = figma.currentPage;
   return selection.length > 0 ? [...selection] : [figma.currentPage];
 };
@@ -687,8 +666,7 @@ const selectionOrPage = (): (SceneNode | PageNode)[] => {
  * only when the relay asks for them (R11): an older leader drops `pageable`.
  */
 const readContext = async (
-  roots: readonly (SceneNode | PageNode)[],
-  depth: number,
+  roots: readonly ReadNode[],
   options: SerializeOptions,
   pageable: boolean
 ): Promise<{ context: SerializedNode[] } | PagedRead> => {
@@ -698,13 +676,12 @@ const readContext = async (
   if (!pageable) return { context: await all() };
   if (roots.length > 1) {
     try {
-      return { context: await all({ budget: { spent: 0, limit: READ_PAGE_CHARS } }) };
+      return { context: await all({ budget: new ReadBudget(READ_PAGE_CHARS) }) };
     } catch (err) {
       if (!(err instanceof OverBudget)) throw err;
     }
   }
-  const root = roots[0] as ReadNode;
-  const read = await readFromStart(tool, root, depth, pagedReadDeps(options), readCursors);
+  const read = await readFromStart(tool, roots[0], options, readVersions);
   if (!("whole" in read)) return read;
   return roots.length > 1 ? wholeAsPaged(tool, read.whole) : { context: [read.whole] };
 };
@@ -773,11 +750,10 @@ const runScriptRequest: Handler = async ({ params, requestId }, job) => {
 const handlers = {
   get_document: async (req) => {
     if (req.params.cursor !== undefined) return readNextPart(req, "get_document");
-    const page = figma.currentPage as ReadNode;
+    const page = figma.currentPage;
     const options = readOptions(req, [page]);
     if (req.params.pageable !== true) return serializeNode(page, options);
-    const deps = pagedReadDeps(options);
-    const read = await readFromStart("get_document", page, undefined, deps, readCursors);
+    const read = await readFromStart("get_document", page, options, readVersions);
     if ("whole" in read) return read.whole;
     postReadDone(req);
     return read;
@@ -884,7 +860,7 @@ const handlers = {
     }
     const options = readOptions(req, roots, depth);
     const { selection } = figma.currentPage;
-    const read = await readContext(roots, depth, options, req.params.pageable === true);
+    const read = await readContext(roots, options, req.params.pageable === true);
     if (typeof requestedId !== "string") {
       postPanelEvent("selection-sent", req.requestId, selection);
     }

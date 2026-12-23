@@ -1,694 +1,367 @@
-import { beforeAll, describe, expect, test } from "bun:test";
-import type { SerializedNode } from "./serializer";
-
-// The synthetic nodes reference no styles or variables, so these lookups only guard against a
-// serializer that reaches for them anyway.
-beforeAll(() => {
-  (globalThis as Record<string, unknown>).figma = {
-    getStyleByIdAsync: async () => null,
-    variables: {
-      getVariableByIdAsync: async () => null,
-      getVariableCollectionByIdAsync: async () => null,
-    },
-  };
-});
-
-const { serializeNode, serializeShell } = await import("./serializer");
-const {
-  CURSOR_STALE,
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import {
   MAX_CURSOR_CHARS,
   MAX_CURSOR_PATH,
-  PAGE_CHANGED_DURING_READ,
-  ReadVersions,
   READ_PAGE_CHARS,
+  ReadVersions,
   continueRead,
   decodeCursor,
   encodeCursor,
-  openCursor,
   readFromStart,
-} = await import("./paged-read");
-type PagedRead = import("./paged-read").PagedRead;
-type PagedItem = import("./paged-read").PagedItem;
+  type PagedRead,
+  type PagedTool,
+} from "./paged-read";
+import { ReadBudget, serializeNode, type SerializedNode } from "./serializer";
 
-type FakeNode = {
-  id: string;
-  name: string;
-  type: string;
-  visible: boolean;
-  opacity: number;
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-  children?: FakeNode[];
-  removed?: boolean;
+type Any = any;
+
+const byId = new Map<string, Any>();
+const api: Any = {
+  getStyleByIdAsync: async () => null,
+  getNodeByIdAsync: async (id: string) => byId.get(id) ?? null,
+  base64Encode: (bytes: Uint8Array) => Buffer.from(bytes).toString("base64"),
+  base64Decode: (text: string) => new Uint8Array(Buffer.from(text, "base64")),
+};
+const realFigma = (globalThis as Any).figma;
+beforeEach(() => void ((globalThis as Any).figma = { ...api }));
+afterEach(() => {
+  (globalThis as Any).figma = realFigma;
+  byId.clear();
+});
+
+const node = (id: string, fields: object = {}): Any => {
+  const made: Any = { id, name: `Node ${id}`, type: "RECTANGLE", visible: true, opacity: 1 };
+  Object.assign(made, { x: 0, y: 0, width: 10, height: 10 }, fields);
+  for (const child of made.children ?? []) child.parent = made;
+  byId.set(id, made);
+  return made;
+};
+const frame = (id: string, children: Any[]) => node(id, { type: "FRAME", children });
+const many = (count: number, make: (i: number) => Any) =>
+  Array.from({ length: count }, (_, i) => make(i));
+
+/** A page whose nodechange the test fires with `change()`. */
+const page = (children: Any[], id = "0:1") => {
+  const handlers = new Set<() => void>();
+  return node(id, {
+    type: "PAGE",
+    children,
+    handlers,
+    loadAsync: async () => {},
+    on: (_: string, handler: () => void) => handlers.add(handler),
+    off: (_: string, handler: () => void) => handlers.delete(handler),
+    change: () => handlers.forEach((handler) => handler()),
+  });
 };
 
-const rect = (id: string): FakeNode => ({
-  id,
-  name: `Rectangle ${id}`,
-  type: "RECTANGLE",
-  visible: true,
-  opacity: 1,
-  x: 0,
-  y: 0,
-  width: 10,
-  height: 10,
-});
-
-const frame = (id: string, children: FakeNode[], type = "FRAME"): FakeNode => ({
-  ...rect(id),
-  name: `Frame ${id}`,
-  type,
-  children,
-});
-
 /** A page of 50 frames, each with 10 groups of 9 rectangles: 5,051 nodes. */
-const bigPage = (): FakeNode =>
-  frame(
-    "0:1",
-    Array.from({ length: 50 }, (_, f) =>
+const bigPage = (id = "0:1") =>
+  page(
+    many(50, (f) =>
       frame(
-        `1:${f}`,
-        Array.from({ length: 10 }, (_, g) =>
+        `${id}/${f}`,
+        many(10, (g) =>
           frame(
-            `2:${f}:${g}`,
-            Array.from({ length: 9 }, (_, r) => rect(`3:${f}:${g}:${r}`)),
-            "GROUP"
+            `${id}/${f}.${g}`,
+            many(9, (r) => node(`${id}/${f}.${g}.${r}`))
           )
         )
       )
     ),
-    "PAGE"
+    id
   );
 
-const countAll = (node: FakeNode): number =>
-  1 + (node.children ?? []).reduce((sum, child) => sum + countAll(child), 0);
+const count = (root: Any): number =>
+  1 + (root.children ?? []).reduce((sum: number, child: Any) => sum + count(child), 0);
+const full = async (root: Any, maxDepth?: number) =>
+  JSON.stringify(await serializeNode(root, { maxDepth }));
 
-/** A page that can be watched, with a hook to fire its nodechange. */
-const watchable = (id: string) => {
-  const handlers = new Set<() => void>();
-  return {
-    id,
-    on: (_type: "nodechange", handler: () => void) => handlers.add(handler),
-    off: (_type: "nodechange", handler: () => void) => handlers.delete(handler),
-    change: () => handlers.forEach((handler) => handler()),
-    handlers,
+/** One file: its page versions, and reads whose first checkpoint runs `during`. */
+const open = (tool: PagedTool = "get_document") => {
+  const versions = new ReadVersions();
+  const once = (during?: () => void) => () => {
+    during?.();
+    during = undefined;
   };
+  const first = (root: Any, o: { maxDepth?: number; limit?: number; during?: () => void } = {}) =>
+    readFromStart(
+      tool,
+      root,
+      { maxDepth: o.maxDepth, onNode: once(o.during) },
+      versions,
+      o.limit
+    ) as Promise<PagedRead>;
+  const next = (cursor: unknown, limit?: number, during?: () => void) =>
+    continueRead(
+      tool,
+      cursor,
+      (_, maxDepth) => ({ maxDepth, onNode: once(during) }),
+      versions,
+      limit
+    );
+  /** Every part of a read, first to last. */
+  const all = async (root: Any, limit?: number, maxDepth?: number) => {
+    const parts = [await first(root, { limit, maxDepth })];
+    while (parts.at(-1)!.cursor && parts.length < 500) {
+      parts.push(await next(parts.at(-1)!.cursor, limit));
+    }
+    return parts;
+  };
+  return { versions, first, next, all };
 };
 
-const setup = (root: FakeNode, maxDepth?: number) => {
-  const page = watchable(root.id);
-  const byId = new Map<string, FakeNode>();
-  const index = (node: FakeNode) => {
-    byId.set(node.id, node);
-    for (const child of node.children ?? []) index(child);
+/** The tree the parts describe: each item put at children[index] of its parent, as the note says. */
+const rebuild = (parts: PagedRead[]): string => {
+  const seen = new Map<string, SerializedNode>();
+  const register = (item: SerializedNode) => {
+    seen.set(item.id, item);
+    item.children?.forEach(register);
   };
-  index(root);
-  const versions = new ReadVersions(1000);
-  const read = {
-    serialize: (node: FakeNode, at: { depth: number; maxDepth?: number; budget?: any }) =>
-      serializeNode(
-        node as unknown as SceneNode,
-        { maxDepth: at.maxDepth, budget: at.budget },
-        at.depth
-      ),
-    shell: (node: FakeNode, at: { depth: number; maxDepth?: number }) =>
-      serializeShell(node as unknown as SceneNode, { maxDepth: at.maxDepth }, at.depth),
-  };
-  const cursors = {
-    versions,
-    pageOf: () => page,
-    resolve: async (id: string) => byId.get(id) ?? null,
-  };
-  return { page, byId, versions, read, cursors, maxDepth };
-};
-
-type Setup = ReturnType<typeof setup>;
-
-const next = async (env: Setup, tool: "get_document" | "get_design_context", cursor: string) => {
-  const opened = await openCursor(tool, cursor, env.cursors);
-  return continueRead(opened, env.read, env.cursors);
-};
-
-/** Every part of a read, first to last. */
-const readAll = async (
-  env: Setup,
-  root: FakeNode,
-  budget = READ_PAGE_CHARS,
-  tool: "get_document" | "get_design_context" = "get_document"
-): Promise<PagedRead[]> => {
-  const first = await readFromStart(tool, root, env.maxDepth, env.read, env.cursors, budget);
-  if ("whole" in first) throw new Error("expected a paged read");
-  const parts = [first];
-  while (parts.at(-1)!.cursor) {
-    const opened = await openCursor(tool, parts.at(-1)!.cursor, env.cursors);
-    parts.push(await continueRead(opened, env.read, env.cursors, budget));
-    if (parts.length > 500) throw new Error("the read never ends");
-  }
-  return parts;
-};
-
-/** Puts each item at children[index] of its parent, as the note tells an agent to. */
-const rebuild = (parts: PagedRead[]): SerializedNode => {
-  const byId = new Map<string, SerializedNode>();
-  let root: SerializedNode | undefined;
-  const items: PagedItem[] = parts.flatMap((part) => part.nodes);
-  const register = (node: SerializedNode) => {
-    byId.set(node.id, node);
-    for (const child of node.children ?? []) register(child);
-  };
+  const items = parts.flatMap((part) => part.nodes);
   for (const item of items) {
-    if (item.parentId === null) root = item.node;
-    else byId.get(item.parentId)!.children![item.index] = item.node;
+    if (item.parentId !== null) seen.get(item.parentId)!.children![item.index] = item.node;
     register(item.node);
   }
-  return root!;
+  return JSON.stringify(items[0].node);
 };
 
-describe("paged reads", () => {
-  test("the synthetic tree has about 5,000 nodes", () => {
-    expect(countAll(bigPage())).toBe(5051);
-  });
+const STALE = /Cursor refused: the document changed since this cursor; read again from the start/;
+const CHANGED = (tool: string) =>
+  `The page changed while this read ran, so no cursor was handed out (the next part could repeat a layer and miss another). Call ${tool} again without a cursor`;
 
-  test("pages end on whole nodes", async () => {
-    const root = bigPage();
-    const env = setup(root);
-    const parts = await readAll(env, root);
-    expect(parts.length).toBeGreaterThan(2);
-    for (const part of parts) {
-      expect(part.paged).toBe(true);
-      expect(part.rootId).toBe("0:1");
-      // A part stops at the budget unless one item alone is over it.
-      if (part.nodes.length > 1)
-        expect(JSON.stringify(part.nodes).length).toBeLessThan(READ_PAGE_CHARS + 200);
-      for (const item of part.nodes) {
-        const original = env.byId.get(item.node.id)!;
-        if (item.split) {
-          expect(item.node.children).toEqual([]);
-        } else {
-          // A whole subtree: identical to serializing that node on its own.
-          const alone = await serializeNode(original as unknown as SceneNode, {}, 0);
-          expect(JSON.stringify(item.node)).toBe(JSON.stringify(alone));
-        }
-      }
+test("parts stay within the budget, end on whole layers and rebuild the full read", async () => {
+  const root = bigPage();
+  const whole = await full(root);
+  const parts = await open().all(root);
+  expect(parts.length).toBeGreaterThan(2);
+  const ids: string[] = [];
+  for (const part of parts) {
+    expect(part).toMatchObject({ paged: true, rootId: "0:1" });
+    expect(JSON.stringify(part.nodes).length).toBeLessThan(READ_PAGE_CHARS + 200);
+    for (const item of part.nodes) {
+      ids.push(item.node.id);
+      if (item.split) expect(item.node.children).toEqual([]);
+      else expect(JSON.stringify(item.node)).toBe(await full(byId.get(item.node.id)));
     }
-    expect(parts.at(-1)!.cursor).toBeUndefined();
-    expect(parts.at(-1)!.note).toMatch(/last part/i);
-    expect(parts[0].note).toContain("cursor");
-  });
-
-  test("pages concatenate to the full read", async () => {
-    const root = bigPage();
-    const env = setup(root);
-    const parts = await readAll(env, root);
-    const full = await serializeNode(root as unknown as PageNode);
-    const rebuilt = rebuild(parts);
-    expect(rebuilt).toEqual(full);
-    expect(JSON.stringify(rebuilt)).toBe(JSON.stringify(full));
-    // No node is sent twice.
-    const ids = parts.flatMap((part) => part.nodes.map((item) => item.node.id));
-    expect(new Set(ids).size).toBe(ids.length);
-  });
-
-  test("a depth-limited read pages and rebuilds to the same depth-limited tree", async () => {
-    const root = bigPage();
-    const env = setup(root, 2);
-    const parts = await readAll(env, root, 4000, "get_design_context");
-    expect(parts.length).toBeGreaterThan(1);
-    const full = await serializeNode(root as unknown as PageNode, { maxDepth: 2 });
-    expect(JSON.stringify(rebuild(parts))).toBe(JSON.stringify(full));
-  });
-
-  test("a budgeted walk measures the exact serialized length and changes nothing", async () => {
-    const root = bigPage();
-    const budget = { spent: 0, limit: Number.MAX_SAFE_INTEGER };
-    const budgeted = await serializeNode(root as unknown as PageNode, { budget });
-    const plain = await serializeNode(root as unknown as PageNode);
-    expect(JSON.stringify(budgeted)).toBe(JSON.stringify(plain));
-    expect(budget.spent).toBe(JSON.stringify(plain).length);
-  });
-
-  test("the first part stops walking near the budget instead of serializing the page", async () => {
-    // Ten times the synthetic page: about 50,000 nodes.
-    const root = frame(
-      "0:1",
-      Array.from({ length: 10 }, (_, i) => ({ ...bigPage(), id: `p:${i}`, type: "FRAME" })),
-      "PAGE"
-    );
-    let visits = 0;
-    const env = setup(root);
-    const counted = {
-      serialize: (node: FakeNode, at: { depth: number; maxDepth?: number; budget?: any }) =>
-        serializeNode(
-          node as unknown as SceneNode,
-          { budget: at.budget, onNode: () => void visits++ },
-          at.depth
-        ),
-      shell: env.read.shell,
-    };
-    const first = await readFromStart("get_document", root, undefined, counted, env.cursors);
-    expect("whole" in first).toBe(false);
-    // Each node passes 4 checkpoints; the page has about 50,000 nodes.
-    expect(visits / 4).toBeLessThan(countAll(root) / 5);
-  });
-
-  test("an under-budget read is unchanged", async () => {
-    const root = frame("0:1", [frame("1:1", [rect("2:1"), rect("2:2")]), rect("1:2")], "PAGE");
-    const env = setup(root);
-    const first = await readFromStart("get_document", root, undefined, env.read, env.cursors);
-    const full = await serializeNode(root as unknown as PageNode);
-    expect("whole" in first).toBe(true);
-    expect(JSON.stringify((first as { whole: SerializedNode }).whole)).toBe(JSON.stringify(full));
-    // Nothing was watched: no cursor was handed out.
-    expect(env.page.handlers.size).toBe(0);
-  });
-
-  test("a subtree larger than the budget is split by descending", async () => {
-    // One frame holding 200 rectangles, inside a page: the frame alone is over the budget.
-    const big = frame(
-      "1:1",
-      Array.from({ length: 200 }, (_, i) => rect(`2:${i}`))
-    );
-    const root = frame("0:1", [big], "PAGE");
-    const env = setup(root);
-    const one = JSON.stringify(await serializeNode(rect("2:0") as unknown as SceneNode)).length;
-    const budget = one * 40;
-    const parts = await readAll(env, root, budget);
-    const first = parts[0].nodes;
-    expect(first[0]).toMatchObject({ parentId: null, index: 0, split: true });
-    expect(first[1]).toMatchObject({ parentId: "0:1", index: 0, split: true });
-    expect(first[1].node.id).toBe("1:1");
-    expect(first[2]).toMatchObject({ parentId: "1:1", index: 0 });
-    expect(first[2].split).toBeUndefined();
-    // Later parts carry only the frame's children, each a whole node.
-    for (const part of parts.slice(1)) {
-      for (const item of part.nodes) {
-        expect(item.parentId).toBe("1:1");
-        expect(item.split).toBeUndefined();
-      }
-    }
-    const full = await serializeNode(root as unknown as PageNode);
-    expect(JSON.stringify(rebuild(parts))).toBe(JSON.stringify(full));
-  });
-
-  test("a leaf larger than the budget goes alone on its part", async () => {
-    const huge = { ...rect("1:2"), name: "x".repeat(5000) };
-    const root = frame("0:1", [rect("1:1"), huge, rect("1:3")], "PAGE");
-    const env = setup(root);
-    const parts = await readAll(env, root, 1000);
-    const alone = parts.find((part) => part.nodes.some((item) => item.node.id === "1:2"))!;
-    expect(alone.nodes).toHaveLength(1);
-    const full = await serializeNode(root as unknown as PageNode);
-    expect(JSON.stringify(rebuild(parts))).toBe(JSON.stringify(full));
-  });
-
-  test("stale cursor says the document changed", async () => {
-    const root = bigPage();
-    const env = setup(root);
-    const first = await readFromStart("get_document", root, undefined, env.read, env.cursors);
-    const cursor = (first as PagedRead).cursor!;
-    // The page is watched once a cursor exists; a user's edit there fires nodechange.
-    expect(env.page.handlers.size).toBe(1);
-    env.page.change();
-    await expect(next(env, "get_document", cursor)).rejects.toThrow(CURSOR_STALE);
-  });
-
-  test("a finished editing request makes an old cursor stale", async () => {
-    const root = bigPage();
-    const env = setup(root);
-    const first = (await readFromStart(
-      "get_document",
-      root,
-      undefined,
-      env.read,
-      env.cursors
-    )) as PagedRead;
-    env.versions.editFinished();
-    await expect(next(env, "get_document", first.cursor!)).rejects.toThrow(CURSOR_STALE);
-  });
-
-  test("a deleted root makes the cursor stale", async () => {
-    const root = bigPage();
-    const env = setup(root);
-    const first = (await readFromStart(
-      "get_document",
-      root,
-      undefined,
-      env.read,
-      env.cursors
-    )) as PagedRead;
-    root.removed = true;
-    await expect(next(env, "get_document", first.cursor!)).rejects.toThrow(CURSOR_STALE);
-    root.removed = false;
-    env.byId.delete("0:1");
-    await expect(next(env, "get_document", first.cursor!)).rejects.toThrow(CURSOR_STALE);
-  });
-
-  test("a cursor from before a plugin restart is stale", async () => {
-    const root = bigPage();
-    const env = setup(root);
-    const first = (await readFromStart(
-      "get_document",
-      root,
-      undefined,
-      env.read,
-      env.cursors
-    )) as PagedRead;
-    const restarted = { ...env.cursors, versions: new ReadVersions(5000) };
-    await expect(openCursor("get_document", first.cursor!, restarted)).rejects.toThrow(
-      CURSOR_STALE
-    );
-  });
-
-  test("a malformed cursor is refused", async () => {
-    const root = bigPage();
-    const env = setup(root);
-    for (const bad of [
-      "not base64!",
-      "e30=", // {}
-      encodeCursor({ rootId: "", path: [1], version: 1 }),
-      btoa(JSON.stringify({ rootId: "0:1", path: [-1], version: 1 })),
-      btoa(JSON.stringify({ rootId: "0:1", path: [1.5], version: 1 })),
-      btoa("not json"),
-      42,
-      // Hostile: a path deeper than any tree, a string version, a negative depth, a huge text.
-      btoa(JSON.stringify({ rootId: "0:1", path: Array(MAX_CURSOR_PATH + 1).fill(0), version: 1 })),
-      btoa(JSON.stringify({ rootId: "0:1", path: [1], version: "1001" })),
-      btoa(JSON.stringify({ rootId: "0:1", path: [1], version: 1, depth: -1 })),
-      "A".repeat(MAX_CURSOR_CHARS + 4),
-    ]) {
-      await expect(openCursor("get_document", bad, env.cursors)).rejects.toThrow(
-        /Cursor refused: .*omit it to read from the start/
-      );
-    }
-  });
-
-  test("a tree 300 levels deep pages to the end: every cursor the encoder hands out decodes", async () => {
-    // Each level holds a rectangle and the next level, so a part can stop far down the chain.
-    let chain: FakeNode = rect("9:leaf");
-    for (let level = 300; level > 0; level--) {
-      chain = frame(`5:${level}`, [rect(`6:${level}`), chain]);
-    }
-    const root = frame("0:1", [chain], "PAGE");
-    const env = setup(root);
-    const parts = await readAll(env, root, 6_000);
-    expect(parts.length).toBeGreaterThan(2);
-    // A cursor at least 270 levels deep came out and was accepted on the way back in.
-    const depths = parts
-      .filter((part) => part.cursor)
-      .map((part) => decodeCursor(part.cursor!).path.length);
-    expect(Math.max(...depths)).toBeGreaterThan(270);
-    const seen = new Set<string>();
-    const visit = (node: SerializedNode) => {
-      seen.add(node.id);
-      for (const child of node.children ?? []) visit(child as SerializedNode);
-    };
-    for (const part of parts) for (const item of part.nodes) visit(item.node as SerializedNode);
-    expect(seen.size).toBe(countAll(root));
-  });
-
-  test("a depth past the largest safe whole number still gives a cursor that reads on", async () => {
-    const root = bigPage();
-    const env = setup(root, 1e16);
-    const first = (await readFromStart(
-      "get_design_context",
-      root,
-      1e16,
-      env.read,
-      env.cursors
-    )) as PagedRead;
-    expect(first.cursor).toBeDefined();
-    expect(decodeCursor(first.cursor!).depth).toBe(Number.MAX_SAFE_INTEGER);
-    const opened = await openCursor("get_design_context", first.cursor!, env.cursors);
-    const second = await continueRead(opened, env.read, env.cursors);
-    expect(second.nodes.length).toBeGreaterThan(0);
-  });
-
-  test("a cursor deeper than any cursor can hold is refused with what to do, not handed out", () => {
-    expect(() =>
-      encodeCursor({ rootId: "0:1", path: Array(MAX_CURSOR_PATH + 1).fill(0), version: 1 })
-    ).toThrow(/nodeId/);
-  });
-
-  test("a cursor from the other tool is refused, naming the tool it belongs to", async () => {
-    const root = bigPage();
-    const env = setup(root);
-    const first = (await readFromStart(
-      "get_document",
-      root,
-      undefined,
-      env.read,
-      env.cursors
-    )) as PagedRead;
-    await expect(openCursor("get_design_context", first.cursor!, env.cursors)).rejects.toThrow(
-      /get_document/
-    );
-  });
-
-  test("the source spells U+FFFF as an escape, never as an invisible character", async () => {
-    const source = await Bun.file(new URL("./paged-read.ts", import.meta.url)).text();
-    expect(source).not.toContain(String.fromCharCode(0xffff));
-    // Characters up to U+FFFF are still escaped in a cursor.
-    const cursor = { rootId: `a${String.fromCharCode(0xffff)}b`, path: [0], version: 1 };
-    expect(decodeCursor(encodeCursor(cursor))).toEqual(cursor);
-  });
-
-  test("a cursor round-trips through its encoding", () => {
-    const cursor = { rootId: "I1:2;3:4", path: [0, 12, 3], version: 1717, depth: 2 };
-    expect(decodeCursor(encodeCursor(cursor))).toEqual(cursor);
-    expect(encodeCursor(cursor)).toMatch(/^[A-Za-z0-9+/]+=*$/);
-  });
-
-  test("watching is bounded: the oldest page stops being watched", () => {
-    const versions = new ReadVersions(1, 2);
-    const [a, b, c] = ["a", "b", "c"].map(watchable);
-    versions.watch(a);
-    versions.watch(b);
-    versions.watch(c);
-    expect(a.handlers.size).toBe(0);
-    expect(versions.current("a")).toBeUndefined();
-    expect(b.handlers.size).toBe(1);
-    expect(c.handlers.size).toBe(1);
-  });
+  }
+  expect(new Set(ids).size).toBe(ids.length);
+  expect(parts[0].note).toMatch(/with this reply's cursor/);
+  expect(parts.at(-1)!.note).toMatch(/^Last part/);
+  expect(rebuild(parts)).toBe(whole);
 });
 
-describe("paged reads: edges", () => {
-  /** A page holding one rectangle whose name pads the whole read to `chars` characters. */
-  const pageOf = async (chars: number) => {
-    const probe = frame("0:1", [{ ...rect("1:1"), name: "" }], "PAGE");
-    const base = JSON.stringify(await serializeNode(probe as unknown as PageNode)).length;
-    return frame("0:1", [{ ...rect("1:1"), name: "n".repeat(chars - base) }], "PAGE");
+test("a depth-limited read rebuilds to the same depth-limited tree", async () => {
+  const root = bigPage();
+  const parts = await open("get_design_context").all(root, 4000, 2);
+  expect(parts.length).toBeGreaterThan(1);
+  expect(rebuild(parts)).toBe(await full(root, 2));
+});
+
+test("a budgeted walk measures the exact length, changes nothing, and stops near its budget", async () => {
+  const root = bigPage();
+  const budget = new ReadBudget(Infinity);
+  const whole = await full(root);
+  expect(JSON.stringify(await serializeNode(root, { budget }))).toBe(whole);
+  expect(budget.spent).toBe(whole.length);
+
+  // Ten times the page: the first part visits a fraction of it, 4 checkpoints a node.
+  const huge = page(
+    many(10, (i) => frame(`h${i}`, bigPage(`p${i}`).children)),
+    "0:2"
+  );
+  let visits = 0;
+  const first = await readFromStart(
+    "get_document",
+    huge,
+    { onNode: () => void visits++ },
+    open().versions
+  );
+  expect(first).toHaveProperty("cursor");
+  expect(visits / 4).toBeLessThan(count(huge) / 5);
+});
+
+test("a read of exactly the budget is whole and leaves nothing watched; one more is paged", async () => {
+  const named = (length: number) => page([node("1:1", { name: "n".repeat(length) })]);
+  const base = (await full(named(0))).length;
+  const exact = named(READ_PAGE_CHARS - base);
+  const whole = JSON.parse(await full(exact));
+  expect(await open().first(exact)).toEqual({ whole } as Any);
+  expect(exact.handlers.size).toBe(0);
+  const over = await open().first(named(READ_PAGE_CHARS - base + 1));
+  expect(over.nodes[0]).toMatchObject({ parentId: null, split: true });
+});
+
+test("a subtree over the budget is split; a leaf over it goes alone in its part", async () => {
+  const root = page([
+    frame(
+      "1:1",
+      many(200, (i) => node(`2:${i}`))
+    ),
+  ]);
+  const parts = await open().all(root, 40 * (await full(byId.get("2:0"))).length);
+  const [page0, frame0, leaf] = parts[0].nodes;
+  expect(page0).toMatchObject({ parentId: null, index: 0, split: true });
+  expect(frame0).toMatchObject({ parentId: "0:1", index: 0, split: true, node: { id: "1:1" } });
+  expect(leaf).toMatchObject({ parentId: "1:1", index: 0 });
+  for (const item of [leaf, ...parts.slice(1).flatMap((part) => part.nodes)]) {
+    expect(item.parentId).toBe("1:1");
+    expect(item).not.toHaveProperty("split");
+  }
+  expect(rebuild(parts)).toBe(await full(root));
+
+  const huge = node("3:2", { name: "x".repeat(5000) });
+  const mixed = page([node("3:1"), huge, node("3:3")]);
+  const cut = await open().all(mixed, 1000);
+  expect(cut.map((part) => part.nodes.map((item) => item.node.id))).toContainEqual(["3:2"]);
+  expect(rebuild(cut)).toBe(await full(mixed));
+});
+
+test("a tree 300 levels deep reads to the end, through cursors over 270 levels deep", async () => {
+  let chain = node("leaf");
+  for (let level = 300; level > 0; level--) {
+    chain = frame(`5:${level}`, [node(`6:${level}`), chain]);
+  }
+  const root = page([chain]);
+  const parts = await open().all(root, 6000);
+  const depths = parts.map(({ cursor }) => (cursor ? decodeCursor(cursor).path.length : 0));
+  expect(Math.max(...depths)).toBeGreaterThan(270);
+  expect(rebuild(parts)).toBe(await full(root));
+});
+
+test("cursors go stale on an edit on the page, by the relay, a deleted root and a restart", async () => {
+  const root = bigPage();
+  const spoil: Record<string, (file: ReturnType<typeof open>) => unknown> = {
+    "edit in Figma": () => root.change(),
+    "relay edit": ({ versions }) => (versions.edited(1), versions.edited(-1)),
+    "removed root": () => (root.removed = true),
+    "missing root": () => byId.delete("0:1"),
   };
+  for (const [name, change] of Object.entries(spoil)) {
+    const file = open();
+    const { cursor } = await file.first(root);
+    expect((await file.next(cursor)).nodes.length).toBeGreaterThan(0);
+    change(file);
+    await expect(file.next(cursor), name).rejects.toThrow(STALE);
+    root.removed = false;
+    byId.set("0:1", root);
+  }
+  const { cursor } = await open().first(root);
+  await Bun.sleep(5);
+  const restarted = open();
+  restarted.versions.watch(root);
+  await expect(restarted.next(cursor)).rejects.toThrow(STALE);
+});
 
-  test("a read of exactly 150,000 characters is whole; 150,001 is paged", async () => {
-    const exact = await pageOf(READ_PAGE_CHARS);
-    expect(JSON.stringify(await serializeNode(exact as unknown as PageNode)).length).toBe(
-      READ_PAGE_CHARS
+test("a malformed or hostile cursor is refused, and so is the other tool's", async () => {
+  const good = { rootId: "0:1", path: [1], version: 1 };
+  const file = open();
+  const bad = [
+    ...["not base64!", "", "e30=", btoa("not json"), 42, "A".repeat(MAX_CURSOR_CHARS + 4)],
+    ...[
+      { rootId: "" },
+      { path: [-1] },
+      { path: [1.5] },
+      { path: "1" },
+      { path: Array(MAX_CURSOR_PATH + 1).fill(0) },
+      { version: "1001" },
+      { depth: -1 },
+    ].map((fields) => btoa(JSON.stringify({ ...good, ...fields }))),
+  ];
+  for (const cursor of bad) {
+    await expect(file.next(cursor)).rejects.toThrow(
+      /Cursor refused: .*omit it to read from the start/
     );
-    const env = setup(exact);
-    const fits = await readFromStart("get_document", exact, undefined, env.read, env.cursors);
-    expect("whole" in fits).toBe(true);
+  }
+  const { cursor } = await file.first(bigPage());
+  await expect(open("get_design_context").next(cursor)).rejects.toThrow(
+    /it belongs to get_document\./
+  );
+});
 
-    const over = await pageOf(READ_PAGE_CHARS + 1);
-    const env2 = setup(over);
-    const paged = await readFromStart("get_document", over, undefined, env2.read, env2.cursors);
-    expect("whole" in paged).toBe(false);
-    expect((paged as PagedRead).nodes[0]).toMatchObject({ parentId: null, split: true });
-  });
+test("cursors round-trip; none is handed out that the decoder would refuse", async () => {
+  const cursor = { rootId: "I1:2;3:4", path: [0, 12, 3], version: 1717, depth: 2 };
+  expect(encodeCursor(cursor)).toMatch(/^[A-Za-z0-9+/]+=*$/);
+  expect(decodeCursor(` ${encodeCursor(cursor)}\n`)).toEqual(cursor);
+  const path = Array(MAX_CURSOR_PATH + 1).fill(0);
+  expect(() => encodeCursor({ ...cursor, path })).toThrow(/Read the deep layers by their own id/);
+  // A depth past the largest safe whole number is held to it.
+  const file = open("get_design_context");
+  const first = await file.first(bigPage(), { maxDepth: 1e16 });
+  expect(decodeCursor(first.cursor).depth).toBe(Number.MAX_SAFE_INTEGER);
+  expect((await file.next(first.cursor)).nodes.length).toBeGreaterThan(0);
+});
 
-  test("a relay edit during the first walk hands out no cursor and says to restart", async () => {
-    const root = bigPage();
-    const env = setup(root);
-    let edited = false;
-    const editing = {
-      ...env.read,
-      serialize: async (node: FakeNode, at: { depth: number; maxDepth?: number; budget?: any }) => {
-        if (!edited) {
-          edited = true;
-          env.versions.editFinished();
-        }
-        return env.read.serialize(node, at);
-      },
-    };
-    await expect(
-      readFromStart("get_document", root, undefined, editing, env.cursors)
-    ).rejects.toThrow(PAGE_CHANGED_DURING_READ("get_document"));
-  });
+test("only the 16 most recently read pages stay watched", () => {
+  const { versions } = open();
+  const pages = many(17, (i) => page([], `w${i}`));
+  pages.slice(0, 16).forEach((each) => versions.watch(each));
+  versions.watch(pages[0]);
+  versions.watch(pages[16]);
+  expect(pages.filter((each) => each.handlers.size === 0)).toEqual([pages[1]]);
+  expect(versions.current("w1")).toBeUndefined();
+  expect(versions.current("w0")).toBeDefined();
+});
 
-  test("a reorder during the first walk of an unwatched page hands out no cursor", async () => {
-    // The page is watched before the walk starts, so a change made by a person while the first
-    // part is serialized (nodechange) is heard, and no cursor that would join a layer twice and
-    // drop another goes out.
-    const root = bigPage();
-    const env = setup(root);
-    expect(env.versions.current(root.id)).toBeUndefined();
-    let changed = false;
-    const reordering = {
-      ...env.read,
-      serialize: async (node: FakeNode, at: { depth: number; maxDepth?: number; budget?: any }) => {
-        if (!changed) {
-          changed = true;
-          const kids = root.children!;
-          kids.push(kids.shift()!);
-          env.page.change();
-        }
-        return env.read.serialize(node, at);
-      },
-    };
-    const error = await readFromStart(
-      "get_design_context",
-      root,
-      undefined,
-      reordering,
-      env.cursors
-    ).catch((err: Error) => err);
-    expect(error).toBeInstanceOf(Error);
-    expect((error as Error).message).toBe(PAGE_CHANGED_DURING_READ("get_design_context"));
-    expect((error as Error).message).toMatch(/without a cursor/);
-    // The next read from the start, with no change under it, pages normally.
-    const again = (await readFromStart(
-      "get_design_context",
-      root,
-      undefined,
-      env.read,
-      env.cursors
-    )) as PagedRead;
-    expect(again.cursor).toBeDefined();
-  });
+test("a change while a read walks refuses it, and the next read pages normally", async () => {
+  const root = bigPage();
+  const reorder = () => {
+    root.children.push(root.children.shift());
+    root.change();
+  };
+  const file = open("get_design_context");
+  await expect(file.first(root, { during: reorder })).rejects.toThrow(
+    CHANGED("get_design_context")
+  );
+  const edit = () => file.versions.edited(-1);
+  await expect(file.first(root, { during: edit })).rejects.toThrow(CHANGED("get_design_context"));
+  expect(root.handlers.size).toBe(0);
+  const { cursor } = await file.first(root, { maxDepth: 5 });
+  await expect(file.next(cursor, undefined, reorder)).rejects.toThrow(STALE);
+});
 
-  test("a page whose on() throws is still versioned: relay edits retire its cursors", async () => {
-    const root = bigPage();
-    const env = setup(root);
-    const deaf = {
-      id: root.id,
-      on: () => {
-        throw new Error("nodechange is not supported here");
-      },
-      off: () => {},
-    };
-    const cursors = { ...env.cursors, pageOf: () => deaf };
-    const first = (await readFromStart(
-      "get_document",
-      root,
-      undefined,
-      env.read,
-      cursors
-    )) as PagedRead;
-    const opened = await openCursor("get_document", first.cursor!, cursors);
-    const second = await continueRead(opened, env.read, cursors);
-    expect(second.nodes.length).toBeGreaterThan(0);
-    env.versions.editFinished();
-    await expect(openCursor("get_document", second.cursor!, cursors)).rejects.toThrow(CURSOR_STALE);
-  });
+test("a page that can't be watched still has versions: relay edits retire its cursors", async () => {
+  const root = bigPage();
+  root.on = () => {
+    throw new Error("nodechange is not supported here");
+  };
+  const file = open();
+  const second = await file.next((await file.first(root)).cursor);
+  file.versions.edited(-1);
+  await expect(file.next(second.cursor)).rejects.toThrow(STALE);
+});
 
-  test("a first part read while an edit runs hands out no cursor and says to read again", async () => {
-    const root = bigPage();
-    const env = setup(root);
-    env.versions.editStarted();
-    const during = (await readFromStart(
-      "get_document",
-      root,
-      undefined,
-      env.read,
-      env.cursors
-    )) as PagedRead;
-    expect(during.paged).toBe(true);
-    expect(during.nodes.length).toBeGreaterThan(0);
-    expect(during.cursor).toBeUndefined();
-    expect(during.editRunning).toBe(true);
-    expect(during.note).toMatch(/edit was running/);
-    expect(during.note).toMatch(/without a cursor/);
-    env.versions.editFinished();
-    const after = (await readFromStart(
-      "get_document",
-      root,
-      undefined,
-      env.read,
-      env.cursors
-    )) as PagedRead;
-    expect(after.cursor).toBeDefined();
-    expect(after.editRunning).toBeUndefined();
-  });
+test("a part read while any edit runs has no cursor and says to read again", async () => {
+  const root = bigPage();
+  const file = open();
+  const during = async (part: Promise<PagedRead>) => {
+    const { cursor, editRunning, note, nodes } = await part;
+    expect({ cursor, editRunning }).toEqual({ cursor: undefined, editRunning: true });
+    expect(note).toMatch(/An edit was running.*get_document again without a cursor/);
+    expect(nodes.length).toBeGreaterThan(0);
+  };
+  // One editing request, and a job the queue released while it still runs.
+  file.versions.edited(1);
+  file.versions.edited(1);
+  file.versions.edited(-1);
+  await during(file.first(root));
+  file.versions.edited(-1);
+  const { cursor, editRunning } = await file.first(root);
+  expect(cursor).toBeDefined();
+  expect(editRunning).toBeUndefined();
+  await during(file.next(cursor, undefined, () => file.versions.edited(1)));
+  // An extra finish never takes the count below zero.
+  file.versions.edited(-1);
+  file.versions.edited(-1);
+  expect(file.versions.running).toBe(0);
+});
 
-  test("an edit that starts during a later part's walk: that part has no cursor", async () => {
-    const root = bigPage();
-    const env = setup(root);
-    const first = (await readFromStart(
-      "get_document",
-      root,
-      undefined,
-      env.read,
-      env.cursors
-    )) as PagedRead;
-    let started = false;
-    const editing = {
-      ...env.read,
-      serialize: async (node: FakeNode, at: { depth: number; maxDepth?: number; budget?: any }) => {
-        if (!started) {
-          started = true;
-          env.versions.editStarted();
-        }
-        return env.read.serialize(node, at);
-      },
-    };
-    const opened = await openCursor("get_document", first.cursor!, env.cursors);
-    const second = await continueRead(opened, editing, env.cursors);
-    expect(second.cursor).toBeUndefined();
-    expect(second.editRunning).toBe(true);
-    expect(second.note).toMatch(/edit was running/);
-  });
-
-  test("every edit in flight counts: a cursor comes back only once all of them end", async () => {
-    const root = bigPage();
-    const env = setup(root);
-    const read = () =>
-      readFromStart("get_document", root, undefined, env.read, env.cursors) as Promise<PagedRead>;
-    // One editing request, and a job the queue released while it still runs.
-    env.versions.editStarted();
-    env.versions.editStarted();
-    env.versions.editFinished();
-    expect((await read()).cursor).toBeUndefined();
-    env.versions.editFinished();
-    expect((await read()).cursor).toBeDefined();
-    // An extra finish never takes the count below zero.
-    env.versions.editFinished();
-    expect(env.versions.running).toBe(0);
-  });
-
-  test("a small tree is serialized fully in parallel, as before paged reads", async () => {
-    const figma = (globalThis as Record<string, any>).figma;
-    const previous = figma.getStyleByIdAsync;
-    const pending: (() => void)[] = [];
-    let resolvedBeforeAllStarted = false;
-    const children = 300;
-    figma.getStyleByIdAsync = (id: string) =>
-      new Promise((resolve) => pending.push(() => resolve({ name: `style ${id}` })));
-    try {
-      const root = frame(
-        "0:1",
-        Array.from({ length: children }, (_, i) => ({ ...rect(`1:${i}`), fillStyleId: `S:${i}` })),
-        "PAGE"
-      );
-      const env = setup(root);
-      const read = readFromStart("get_document", root, undefined, env.read, env.cursors);
-      // Let every child that can start reach its style lookup.
-      for (let i = 0; i < 20 && pending.length < children; i++) {
-        await new Promise((resolve) => setTimeout(resolve, 0));
-      }
-      if (pending.length < children) resolvedBeforeAllStarted = true;
-      expect(pending.length).toBe(children);
-      while (pending.length > 0) pending.shift()!();
-      // Lookups resolved later (if any) are released as they appear.
-      const drain = setInterval(() => {
-        while (pending.length > 0) pending.shift()!();
-      }, 0);
-      const result = await read;
-      clearInterval(drain);
-      expect(resolvedBeforeAllStarted).toBe(false);
-      expect("whole" in result).toBe(true);
-    } finally {
-      figma.getStyleByIdAsync = previous;
-    }
-  });
+test("a small tree is read fully in parallel", async () => {
+  const pending: (() => void)[] = [];
+  (globalThis as Any).figma.getStyleByIdAsync = () =>
+    new Promise((resolve) => pending.push(() => resolve({ name: "style" })));
+  const read = open().first(page(many(300, (i) => node(`1:${i}`, { fillStyleId: `S:${i}` }))));
+  await Bun.sleep(20);
+  expect(pending).toHaveLength(300);
+  pending.forEach((resolve) => resolve());
+  expect(await read).toHaveProperty("whole");
 });

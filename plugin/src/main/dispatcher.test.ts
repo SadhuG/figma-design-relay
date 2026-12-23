@@ -91,7 +91,8 @@ const api: any = {
   clientStorage: { getAsync: async () => false, async setAsync() {} },
   getNodeByIdAsync: async (id: string) => (nodes.has(id) ? nodes.get(id) : otherPage),
   loadFontAsync: async () => {},
-  base64Encode: () => "AQID",
+  base64Encode: (bytes: Uint8Array) => Buffer.from(bytes).toString("base64"),
+  base64Decode: (text: string) => new Uint8Array(Buffer.from(text, "base64")),
   mixed: Symbol("mixed"),
 };
 const fresh = { ...api, root: { ...api.root } };
@@ -866,7 +867,8 @@ const shot = (
 };
 
 test("get_screenshot: a plain export, one lowered to fit, and one with a tile plan", async () => {
-  const plain = { nodeName: "30:1", format: "PNG", base64: "AQID", width: 1440, height: 900 };
+  const base64 = expect.stringMatching(/^iVBORw0KGgo/);
+  const plain = { nodeName: "30:1", format: "PNG", base64, width: 1440, height: 900 };
   let seen = shot("30:1", [1440, 900]);
   const scaleOf = () => seen.map(({ constraint }) => constraint.value);
   const first = await ok("get_screenshot", { scale: 2 }, ["30:1"]);
@@ -882,7 +884,7 @@ test("get_screenshot: a plain export, one lowered to fit, and one with a tile pl
   seen = shot("30:3");
   const [tiled] = (await ok("get_screenshot", { scale: 2, fit: "tiles" }, ["30:3"])).exports;
   expect(scaleOf()).toEqual([1]);
-  expect(tiled).toMatchObject({ base64: "AQID", scaleUsed: 1, width: 1440, height: 9000 });
+  expect(tiled).toMatchObject({ base64, scaleUsed: 1, width: 1440, height: 9000 });
   expect(tiled.tiles).toHaveLength(5);
   expect(tiled.tiles[0]).toEqual({ x: 0, y: 0, width: 1440, height: 2000 });
   expect(tiled.tiles[4]).toEqual({ x: 0, y: 8000, width: 1440, height: 1000 });
@@ -1520,7 +1522,6 @@ describe("import_html_layers", () => {
         set: (target, key, value) => (written.push(String(key)), (target[key] = value), true),
       });
     };
-    api.base64Decode = (base64: string) => new Uint8Array(Buffer.from(base64, "base64"));
     api.createImage = (bytes: Uint8Array) => {
       uploads.push([...bytes]);
       const getSizeAsync = async () => ({ width: 1, height: 1 });

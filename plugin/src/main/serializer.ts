@@ -11,7 +11,6 @@ import {
   textStyles,
   type Raw,
 } from "./node-fields";
-import { acquire, charge, release, type ReadBudget } from "./paged-read";
 import { compact, orNothing, pick } from "./util";
 
 /** A serialized node. docs/reference/serialized-nodes.md documents every field. */
@@ -51,6 +50,50 @@ const lookupVariable = orNull((id: string) => figma.variables.getVariableByIdAsy
 const lookupCollection = orNull((id: string) => figma.variables.getVariableCollectionByIdAsync(id));
 const lookupStyle = orNull((id: string) => figma.getStyleByIdAsync(id));
 const instanceIdentity = orNull(serializeInstanceIdentity);
+
+/** Thrown once a budgeted walk passes its limit. */
+export class OverBudget extends Error {}
+
+/**
+ * The characters a walk may still spend, and a window on the nodes it serializes at once: as many
+ * as the budget left could still hold, guessing low. A parent starts all its children together, so
+ * without a window a wide page would be almost fully read before the first leaf added its length.
+ */
+export class ReadBudget {
+  /** The serialized length of what the walk has finished. */
+  spent = 0;
+  private active = 0;
+  private readonly waiting: (() => void)[] = [];
+
+  constructor(private readonly limit: number) {}
+
+  private hasRoom(): boolean {
+    const room = Math.floor((this.limit - this.spent) / 150);
+    return this.active < Math.min(1000, Math.max(64, room));
+  }
+
+  /** Adds a node's own characters; throws once the budget is spent, so a concurrent walk stops. */
+  charge(chars = 0): void {
+    this.spent += chars;
+    if (this.spent > this.limit) throw new OverBudget("The read passed its character budget.");
+  }
+
+  /** Runs one node's reading once the window has a place for it, first come first served. */
+  async inWindow<T>(read: () => Promise<T>): Promise<T> {
+    if (this.hasRoom()) this.active++;
+    // Counted in by whoever lets it through, before it resumes.
+    else await new Promise<void>((resolve) => this.waiting.push(resolve));
+    try {
+      return await read();
+    } finally {
+      this.active--;
+      while (this.waiting.length > 0 && this.hasRoom()) {
+        this.active++;
+        this.waiting.shift()!();
+      }
+    }
+  }
+}
 
 /** Awaits a checkpoint's pause, if it opened one. */
 const pass = async (checkpoint: SerializeOptions["onNode"]) => {
@@ -142,13 +185,13 @@ const serializeOwn = async (
   { onNode, budget }: SerializeOptions
 ): Promise<SerializedNode> => {
   await pass(onNode);
-  charge(budget);
+  budget?.charge();
   const raw = node as unknown as Raw;
   const bounds = ["x", "y", "width", "height"];
   const styles = serializeStyles(raw);
   const design = await serializeDesign(raw, onNode);
   await pass(onNode);
-  charge(budget);
+  budget?.charge();
   return compact({
     id: node.id,
     name: node.name,
@@ -183,19 +226,15 @@ export const serializeNode = async (
   depth = 0
 ): Promise<SerializedNode> => {
   const { budget } = options;
-  // A budgeted walk holds a place in its window while it serializes this node, and gives it back
-  // before the children start, so a parent never blocks its own children.
-  if (budget) await acquire(budget);
-  let opened: Awaited<ReturnType<typeof openNode>>;
-  try {
-    opened = await openNode(node, options, depth);
+  const open = async () => {
+    const opened = await openNode(node, options, depth);
     // The children's lengths, plus a comma between each, complete the parent's.
     const commas = Math.max(0, opened.children.length - 1);
-    charge(budget, JSON.stringify(opened.shell).length + commas);
-  } finally {
-    if (budget) release(budget);
-  }
-  const { shell, children } = opened;
+    budget?.charge(JSON.stringify(opened.shell).length + commas);
+    return opened;
+  };
+  // Its place in the window goes back before the children start, so a parent never blocks its own.
+  const { shell, children } = await (budget ? budget.inWindow(open) : open());
   if (!("children" in shell)) return shell;
   return {
     ...shell,
