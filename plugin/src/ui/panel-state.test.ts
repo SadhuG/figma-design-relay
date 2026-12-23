@@ -487,7 +487,7 @@ describe("what the agent just read or drew", () => {
     wait(10_000);
     expect([p.chip(), p.short()]).toEqual(["Sent to your agent", "Sent"]);
     expect(p.shown().selection).toBe("2 nodes · sent just now");
-    p.panel.showSent(p.shown().sentNodes!);
+    p.panel.showNodes(p.shown().sentNodes!, false);
     expect(p.posts.at(-1)).toEqual({ type: "show-nodes", nodeIds: ["1:1", "1:2"], select: false });
     p.status({ selectionCount: 1, selectionIds: ["1:1"] });
     expect(p.shown().selection).toBe("1 node");
@@ -522,7 +522,7 @@ describe("what the agent just read or drew", () => {
     p.request("r2");
     expect(p.chip()).toBe("Agent working");
     draw("r3");
-    p.panel.selectDiagram(p.shown().diagramNodes!);
+    p.panel.showNodes(p.shown().diagramNodes!, true);
     expect(p.posts.at(-1)).toEqual({ type: "show-nodes", nodeIds: ["5:5"], select: true });
     expect(p.chip()).toBe("Agent working");
     draw("r4");

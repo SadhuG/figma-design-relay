@@ -34,7 +34,6 @@ import {
   EditQueue,
   NOT_STARTED_CODE,
   NotStartedError,
-  PREPARED_TOO_LATE_MESSAGE,
   LEGACY_WAIT_MS,
   dispatchDeadline,
   startDeadline,
@@ -524,7 +523,7 @@ const withChangeRecord = async (
   job: Job | undefined,
   run: () => Promise<PluginResponse>
 ): Promise<PluginResponse> => {
-  const { type, requestId } = request;
+  const { type } = request;
   // A tool this editor refuses (a write in Dev Mode) fails in `run` at once: never walk the page.
   const refused = !CAPABILITIES[type]?.editors.includes(editor());
   if (!job || refused || !isEditingRequest(type, request.params)) return run();
@@ -554,9 +553,7 @@ const withChangeRecord = async (
       () => false
     );
     // The snapshot of a big page can take seconds: past the deadline now, the job never starts.
-    if (pastStart(job)) {
-      return { type, requestId, error: PREPARED_TOO_LATE_MESSAGE, code: NOT_STARTED_CODE };
-    }
+    if (pastStart(job)) throw new NotStartedError();
     if (opened && !job.released) activeTracker = tracker;
     else letGo();
     const response = await run();
@@ -831,7 +828,7 @@ const handlers = {
     await loadIfPage(node);
     const data = await serializeNode(node, readOptions(req, [node]));
     if (!includePrototype) return data;
-    return { ...data, prototype: await scanPrototype(node, undefined, figma) };
+    return { ...data, prototype: await scanPrototype(node, {}, figma) };
   },
   get_prototype_connections: async ({ nodeIds, params }) =>
     getPrototypeConnections(
@@ -1277,7 +1274,7 @@ const handlers = {
       return found;
     });
     // The lookup may have outlasted the job's own start deadline, which is the relay's.
-    if (job && pastStart(job)) throw new NotStartedError(PREPARED_TOO_LATE_MESSAGE);
+    if (job && pastStart(job)) throw new NotStartedError();
     const wrapper = figma.createFrame();
     parent?.appendChild(wrapper);
     wrapper.name = str(params.name) || "imported layers";

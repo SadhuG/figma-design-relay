@@ -1,5 +1,5 @@
 import { evalDirect } from "./eval-direct";
-import { CANCELLED_BEFORE_START, NotStartedError, PREPARED_TOO_LATE_MESSAGE } from "./edit-queue";
+import { CANCELLED_BEFORE_START, NotStartedError } from "./edit-queue";
 import type { HelperSource } from "./helpers-store";
 import { CancelledError, type RelayScriptApi } from "./script-guard";
 import { toJsonSafe } from "./script-result";
@@ -39,13 +39,12 @@ type Evaluate = (source: string) => unknown;
 type Factory = (...args: unknown[]) => Promise<unknown>;
 type Scoped = "figma" | "relay";
 
-const PARAMETERS = { figma: "__relayFigma", relay: "__relayApi" };
-
 /**
- * How each scoped name reaches a script: a binding in the body's own scope, because `var figma`
- * may legally redeclare a parameter and would drop the guard unseen. All on the first line, so
- * line numbers don't move.
+ * How each scoped name reaches a script: a parameter, and a binding in the body's own scope,
+ * because `var figma` may legally redeclare a parameter and would drop the guard unseen. All on
+ * the first line, so line numbers don't move.
  */
+const PARAMETERS = { figma: "__relayFigma", relay: "__relayApi" };
 const BINDINGS = { figma: "const figma = __relayFigma;", relay: "let relay = __relayApi;" };
 
 /** The names bound in each form tried, in order. A script with helpers always keeps the guard. */
@@ -57,10 +56,9 @@ const reworded = (error: unknown, message: string): Error =>
   error instanceof CancelledError ? new CancelledError(message) : new Error(message);
 
 /**
- * Compiles the script wrapped in an async function, which gives it top-level `await` and
- * `return`, with the scoped names bound in its own scope and its helpers' exports as parameters.
- * Engines word a redeclaration differently, so any SyntaxError tries the next form; a real one
- * fails every form. Compiling runs nothing.
+ * Compiles the script wrapped in an async function (for top-level `await` and `return`), with its
+ * helpers' exports as parameters. Engines word a redeclaration differently, so any SyntaxError
+ * tries the next form; a real one fails every form. Compiling runs nothing.
  */
 const compile = (
   code: string,
@@ -99,10 +97,7 @@ const RESERVED_WORDS =
 /** The sourceURL prefix that marks a helper's compiled source in stack frames. */
 const SOURCE_TAG = "relay-helper-";
 
-/**
- * The helper and line an error was thrown in: the topmost stack frame that names one of `names`.
- * The frame decides, not the error's type: a SyntaxError thrown at run time (JSON.parse) has one.
- */
+/** The helper and line an error was thrown in: the topmost stack frame that names one of `names`. */
 export const helperAt = (
   error: unknown,
   names: readonly string[]
@@ -123,9 +118,8 @@ export const helperAt = (
 };
 
 /**
- * Runs each helper in order as an async function with the script's own (guarded) `figma` and
- * `relay`, and gathers their exports, which the script takes as parameters. A failure names the
- * helper and, when known, the line.
+ * Runs each helper in order with the script's own (guarded) `figma` and `relay`, and gathers their
+ * exports. A failure names the helper and, when known, the line.
  */
 const evaluateHelpers = async (
   helpers: readonly HelperSource[],
@@ -176,10 +170,7 @@ const evaluateHelpers = async (
   return values;
 };
 
-/**
- * Executes agent-authored JavaScript against the Figma Plugin API.
- * @param evaluate - Injectable for tests; must be a direct eval in the plugin.
- */
+/** Runs agent-authored JavaScript against the Figma Plugin API; `evaluate` is a direct eval. */
 export const runScript = async (
   code: string,
   evaluate: Evaluate = evalDirect,
@@ -196,7 +187,7 @@ export const runScript = async (
   // The guard alone would let a body cancelled by now run until its first call into figma.
   const checkStart = () => {
     if (scope?.relay.cancelled()) throw new NotStartedError(CANCELLED_BEFORE_START);
-    if (scope?.mayStart?.() === false) throw new NotStartedError(PREPARED_TOO_LATE_MESSAGE);
+    if (scope?.mayStart?.() === false) throw new NotStartedError();
   };
   const helpers = scope?.helpers ?? [];
   const forms = !scope ? [[]] : helpers.length > 0 ? HELPER_FORMS : SCOPED_FORMS;
@@ -217,10 +208,8 @@ export const runScript = async (
     json = JSON.stringify(toJsonSafe(value));
   } catch (error) {
     // Thrown inside a helper's exported function: name the helper and its line, as a load does.
-    const at = helperAt(
-      error,
-      helpers.map(({ name }) => name)
-    );
+    const names = helpers.map(({ name }) => name);
+    const at = helperAt(error, names);
     const where = at ? ` (thrown in helper "${at.name}" line ${at.line})` : "";
     throw reworded(error, nameAndMessage(error) + where);
   }

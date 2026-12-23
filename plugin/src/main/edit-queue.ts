@@ -5,19 +5,21 @@ import { num } from "./util";
 /** The answer code that marks a call the plugin refused before its work began. */
 export const NOT_STARTED_CODE = "not-started";
 
-/**
- * A refusal to start a call: nothing was changed. Its answer carries NOT_STARTED_CODE, which the
- * relay trusts over the words (a script can throw any text).
- */
-export class NotStartedError extends Error {}
+/** What a call answers when its preparation (the opening snapshot, fonts) used up its time. */
+const PREPARED_TOO_LATE =
+  "Not run: the relay's deadline passed while Figma prepared the call (its snapshot or fonts), so its work never started. Nothing was changed. Check the file, then retry.";
+
+/** A refusal to start a call: nothing was changed. The relay trusts the code over the words. */
+export class NotStartedError extends Error {
+  constructor(message = PREPARED_TOO_LATE) {
+    super(message);
+  }
+}
 
 /** What a task removed from the queue rejects with. */
 export const CANCELLED_BEFORE_START = "Cancelled before it started. Nothing was changed.";
 
-/**
- * How long before the relay stops waiting a call may no longer start. The relay would time out,
- * and the call would run later as a duplicate of a retry.
- */
+/** A call may not start this shortly before the relay times out: it could then duplicate a retry. */
 const QUEUE_GIVE_UP_MARGIN_MS = 10_000;
 
 /** The task a waiting one is stuck behind. */
@@ -41,10 +43,6 @@ const notRunMessage = (blocker: Blocker, waitedMs: number): string => {
 const ARRIVED_LATE_MESSAGE =
   "Not run: it reached Figma after the relay had stopped waiting for it (the plugin was busy). Nothing was changed. Check the file, then retry.";
 
-/** What a call answers when its preparation (the opening snapshot, fonts) used up its time. */
-export const PREPARED_TOO_LATE_MESSAGE =
-  "Not run: the relay's deadline passed while Figma prepared the call (its snapshot or fonts), so its work never started. Nothing was changed. Check the file, then retry.";
-
 /** What a call dropped from the queue with its relay socket rejects with (nobody hears it). */
 const ORPHANED_MESSAGE =
   "Not run: the relay connection that sent it closed while it waited. Nothing was changed.";
@@ -56,9 +54,8 @@ export const startDeadline = (deadlineAt: number): number => deadlineAt - QUEUE_
 export const LEGACY_WAIT_MS = 180_000;
 
 /**
- * When the relay stops waiting for a call: its `deadlineAt`, stamped when it sent the call. An
- * older relay sends none, so its wait counts from receipt: the panel's stamp when it has one (the
- * hop into the sandbox can wait on a busy Figma), unless that lies in the future.
+ * When the relay stops waiting for a call: its `deadlineAt`. An older relay sends none, so its wait
+ * counts from receipt: the panel's stamp when it has one, unless that lies in the future.
  */
 export const dispatchDeadline = (
   request: { deadlineAt?: unknown; waitBudgetMs?: unknown; panelReceivedAt?: unknown },
@@ -93,9 +90,9 @@ interface Call extends Blocker {
 }
 
 /**
- * Runs editing requests one at a time, in arrival order: two scripts interleaving their awaits
- * would tangle each other's writes. Reads run at once. `onQueued` hears each waiting task's
- * position (1 = next, with the task it waits behind) whenever it moves, and 0 when it starts.
+ * Runs editing requests one at a time, in arrival order, so their writes never interleave. Reads
+ * run at once. `onQueued` hears each waiting task's position (1 = next, with the task it waits
+ * behind) whenever it moves, and 0 when it starts.
  */
 export class EditQueue {
   private current: Call | undefined;
@@ -129,15 +126,8 @@ export class EditQueue {
           .then(resolve, reject)
           .finally(() => this.leave(call));
       };
-      const call: Call = {
-        requestId,
-        type: publicToolName(type),
-        relayJob: relayJob === true,
-        joinedAt,
-        giveUpAt,
-        start,
-        reject,
-      };
+      const name = { requestId, type: publicToolName(type), relayJob: relayJob === true };
+      const call: Call = { ...name, joinedAt, giveUpAt, start, reject };
       if (!this.current && this.waiting.length === 0) return start();
       if (giveUpAt < Infinity) {
         call.timer = setTimeout(() => this.giveUp(call), giveUpAt - joinedAt);
@@ -158,9 +148,8 @@ export class EditQueue {
   }
 
   /**
-   * A cancel was requested for the running task. If it hasn't finished HUNG_RELEASE_MS later,
-   * the next task starts anyway, unless `canRelease` then says no (a script running without
-   * the guard could still write anywhere).
+   * The running task was cancelled: if it hasn't finished HUNG_RELEASE_MS later, the next starts
+   * anyway, unless `canRelease` says no (a script without the guard could still write anywhere).
    */
   cancelRequested(requestId: string, canRelease: () => boolean = () => true): void {
     const running = this.current;

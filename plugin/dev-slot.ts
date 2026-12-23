@@ -1,11 +1,7 @@
-// A dev slot lets a feature worktree run as its own plugin beside the stable
-// one: its own name in Figma's Development menu, its own plugin id, its own
-// relay port. The main checkout has no slot file and builds the stable plugin
-// on 1994; a worktree claims a slot with `bun scripts/dev-slot.mjs`, which
-// writes .dev-slot.json at its root. Both Vite configs and the server read it.
-//
-// Pure except readDevSlot, so the build and the claim script share one set of
-// rules and Bun can test them.
+// A dev slot lets a feature worktree run as its own plugin beside the stable one: its own name in
+// Figma's Development menu, plugin id and relay port. The main checkout has none and builds the
+// stable plugin on 1994; `bun scripts/dev-slot.mjs` claims one by writing .dev-slot.json at the
+// worktree's root. Both Vite configs and the server read it.
 
 import { existsSync, readFileSync } from "node:fs";
 import { join, posix } from "node:path";
@@ -31,12 +27,9 @@ export function parseDevSlot(text: string, source: string): DevSlot {
       `${source}: name must be lowercase letters, digits and dashes (at most 40), got ${JSON.stringify(name)}.`
     );
   }
-  if (
-    typeof port !== "number" ||
-    !Number.isInteger(port) ||
-    port < FIRST_SLOT_PORT ||
-    port > LAST_SLOT_PORT
-  ) {
+  const inRange = (value: unknown): value is number =>
+    Number.isInteger(value) && value! >= FIRST_SLOT_PORT && value! <= LAST_SLOT_PORT;
+  if (!inRange(port)) {
     throw new Error(
       `${source}: port must be an integer between ${FIRST_SLOT_PORT} and ${LAST_SLOT_PORT}, got ${JSON.stringify(port)}.`
     );
@@ -70,11 +63,7 @@ export function pickSlotPort(taken: number[]): number {
   );
 }
 
-type Manifest = {
-  name: string;
-  id: string;
-  main: string;
-  ui: string;
+type Manifest = Record<"name" | "id" | "main" | "ui", string> & {
   networkAccess: { allowedDomains: string[]; reasoning: string };
   [key: string]: unknown;
 };
@@ -87,10 +76,7 @@ export function devManifest<M extends Manifest>(base: M, slot: DevSlot): M {
     id: `${base.id}-dev-${slot.name}`,
     main: posix.relative("dist", base.main),
     ui: posix.relative("dist", base.ui),
-    networkAccess: {
-      ...base.networkAccess,
-      allowedDomains: [`ws://localhost:${slot.port}`],
-    },
+    networkAccess: { ...base.networkAccess, allowedDomains: [`ws://localhost:${slot.port}`] },
   };
 }
 
@@ -109,33 +95,21 @@ export function devManifestPlugin(base: Manifest, slot: DevSlot | null) {
   };
 }
 
-/**
- * The UI build's `define` map: the version always, and in a slotted checkout the slot's name and
- * the relay it dials. The panel shows the Dev pill only when the slot name is present.
- */
-export function uiDefine(slot: DevSlot | null, version: string): Record<string, string> {
-  const define: Record<string, string> = {
-    "import.meta.env.VITE_FIGMA_DESIGN_RELAY_VERSION": JSON.stringify(version),
-  };
-  if (slot) {
-    define[SLOT_ENV_KEY] = JSON.stringify(slot.name);
-    define["import.meta.env.VITE_FIGMA_DESIGN_RELAY_WS"] = JSON.stringify(slotWsUrl(slot));
-  }
-  return define;
-}
-
-/** Where both builds find the slot's name; absent in a stable build. */
-const SLOT_ENV_KEY = "import.meta.env.VITE_FIGMA_DESIGN_RELAY_SLOT";
+const ENV = "import.meta.env.VITE_FIGMA_DESIGN_RELAY_";
 
 /**
- * The main build's `define` map: in a slotted checkout, the slot's name, so the main thread can
- * size the window for the dev panel's extra row. Nothing in a stable build.
+ * The main build's `define` map: a slotted checkout's slot name, so the main thread can size the
+ * window for the dev panel's extra row. Nothing in a stable build.
  */
-export function mainDefine(slot: DevSlot | null): Record<string, string> {
-  return slot ? { [SLOT_ENV_KEY]: JSON.stringify(slot.name) } : {};
-}
+export const mainDefine = (slot: DevSlot | null): Record<string, string> =>
+  slot ? { [`${ENV}SLOT`]: JSON.stringify(slot.name) } : {};
+
+/** The UI build's: the version always, and a slot's name (for the Dev pill) and relay. */
+export const uiDefine = (slot: DevSlot | null, version: string): Record<string, string> => ({
+  [`${ENV}VERSION`]: JSON.stringify(version),
+  ...mainDefine(slot),
+  ...(slot ? { [`${ENV}WS`]: JSON.stringify(slotWsUrl(slot)) } : {}),
+});
 
 /** The relay a slotted UI dials. */
-export function slotWsUrl(slot: DevSlot): string {
-  return `ws://localhost:${slot.port}/ws`;
-}
+export const slotWsUrl = (slot: DevSlot): string => `ws://localhost:${slot.port}/ws`;

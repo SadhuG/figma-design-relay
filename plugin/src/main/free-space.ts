@@ -1,7 +1,4 @@
-/**
- * find_free_space: a spot on a page, or inside a section, where a box of a given size sits clear of
- * the existing top-level layers by a gap. It reads boxes and changes nothing.
- */
+/** find_free_space: where a box of a given size sits clear of the top-level layers. Reads only. */
 import { fail, isNumber, pageOf, type Layer } from "./util";
 
 type Size = Pick<Rect, "width" | "height">;
@@ -24,11 +21,8 @@ export interface FreeSpace extends Rect {
 
 export const DEFAULT_GAP = 200;
 const EPSILON = 1e-9;
-
-/** The most spots beside layers one search tries: a page of 10,000 layers offers 20,000. */
+/** The most spots beside layers one search tries, and layer edges per axis that make corners. */
 export const MAX_CANDIDATES = 1000;
-
-/** In a section, the nearest this many layer edges on each axis make corners to try. */
 const MAX_CORNER_EDGES = 100;
 
 type Candidate = Vector & { kind: "right" | "below" | "anchor"; distance: number };
@@ -68,16 +62,15 @@ export function findFreeSpace(
   const bottom = extreme(Math.max, (o) => o.y + o.height);
   const widest = extreme(Math.max, (o) => o.width);
 
+  /** Where the box would sit centred on `near`, or the cluster's own corner. */
+  const target = near
+    ? { x: near.x + near.width / 2 - width / 2, y: near.y + near.height / 2 - height / 2 }
+    : { x: left, y: top };
   const at = (x: number, y: number, kind: Candidate["kind"]): Candidate => ({
     x,
     y,
     kind,
-    distance: near
-      ? Math.hypot(
-          x + width / 2 - (near.x + near.width / 2),
-          y + height / 2 - (near.y + near.height / 2)
-        )
-      : Math.hypot(x - left, y - top),
+    distance: Math.hypot(x - target.x, y - target.y),
   });
   const order = (a: Candidate, b: Candidate) =>
     a.distance - b.distance ||
@@ -128,9 +121,8 @@ export function findFreeSpace(
   const bottomOf = (o: Rect) => o.y + o.height;
 
   /**
-   * The topmost fit in the bounds, if there is any: a spot that fits can slide up until it meets
-   * a layer's bottom edge or the bounds' top, so each such y is tried, moving down, with the
-   * layers crossing that row.
+   * The topmost fit in the bounds, if any: a spot that fits can slide up to a layer's bottom edge or
+   * the bounds' top, so each such y is tried, moving down, with the layers crossing that row.
    */
   const sweep = (area: Rect, g: number): Vector | undefined => {
     const byTop = [...occupied].sort((a, b) => a.y - b.y);
@@ -169,7 +161,6 @@ export function findFreeSpace(
   return place(inside ?? candidates.find((spot) => isClear(spot, gap))!);
 }
 
-/** The request's params; the ids and `prefer` arrive unchecked. */
 export type FreeSpaceParams = Partial<Size & Pick<FreeSpaceOptions, "prefer" | "gap">> & {
   pageId?: string;
   sectionId?: string;

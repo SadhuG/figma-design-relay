@@ -1,7 +1,6 @@
 /**
- * The seven layout helpers. Positions are a node's local x/y, so a helper that relates nodes to
- * each other asks for unrotated siblings under one freely positioned parent. Every input is found
- * and checked before the first write, and duplicates are removed if any step fails.
+ * The seven layout helpers. Positions are a node's local x/y, so relating nodes needs unrotated
+ * siblings under one freely positioned parent. Everything is checked before the first write.
  */
 import { removeOnFailure } from "./diagram";
 import { fail, isNumber } from "./util";
@@ -60,11 +59,9 @@ const resolveSiblings = async (call: LayoutCall): Promise<Positioned[]> => {
 };
 
 /** An axis's position and size keys, so one body serves both directions. */
-const AXES = {
-  x: { at: "x", size: "width" },
-  y: { at: "y", size: "height" },
-} as const;
-type Axis = (typeof AXES)["x" | "y"];
+type Axis = { at: "x" | "y"; size: "width" | "height" };
+const X: Axis = { at: "x", size: "width" };
+const Y: Axis = { at: "y", size: "height" };
 
 /** Equalizes the gaps between siblings. The first and last stay put. */
 const distribute =
@@ -138,7 +135,7 @@ const fitToContent = async ({ type, ids: [nodeId], params, find }: LayoutCall) =
     if (min !== padding) for (const child of children) child[at] += padding - min;
     return Math.max(max - min + padding * 2, 0.01);
   };
-  section.resizeWithoutConstraints(fit(AXES.x), fit(AXES.y));
+  section.resizeWithoutConstraints(fit(X), fit(Y));
   const { id, name, x, y, width, height } = section;
   return { nodeId: id, nodeName: name, x, y, width, height, childCount: children.length };
 };
@@ -158,14 +155,10 @@ export const assertDuplicable = (type: string, node: BaseNode): void => {
 };
 
 /**
- * Copies checked nodes beside their originals, moved by `offset` when given, and removes every
- * copy if one fails. Figma puts the clone of a node on another page on the current page (seen
- * live), so each copy is moved back next to its original first.
+ * Copies checked nodes beside their originals, moved by `offset` when given. Figma puts the clone
+ * of a node on another page on the current page, so each copy first goes back beside its original.
  */
-export const duplicateInPlace = async (
-  nodes: readonly SceneNode[],
-  offset?: { x: number; y: number }
-) => {
+export const duplicateInPlace = async (nodes: readonly SceneNode[], offset?: Vector) => {
   const created: SceneNode[] = [];
   const duplicates = await removeOnFailure(created, async () =>
     nodes.map((node) => {
@@ -175,17 +168,12 @@ export const duplicateInPlace = async (
       if (parent && copy.parent?.id !== parent.id) {
         parent.insertChild(parent.children.findIndex((child) => child.id === node.id) + 1, copy);
       }
-      if (offset) {
-        copy.x = node.x + offset.x;
-        copy.y = node.y + offset.y;
-      }
-      return {
-        sourceNodeId: node.id,
-        nodeId: copy.id,
-        nodeName: copy.name,
-        parentId: copy.parent?.id,
-        ...(offset ? { x: copy.x, y: copy.y } : {}),
-      };
+      const { id: nodeId, name: nodeName } = copy;
+      const made = { sourceNodeId: node.id, nodeId, nodeName, parentId: copy.parent?.id };
+      if (!offset) return made;
+      copy.x = node.x + offset.x;
+      copy.y = node.y + offset.y;
+      return { ...made, x: copy.x, y: copy.y };
     })
   );
   return { duplicatedCount: duplicates.length, duplicates };
@@ -206,10 +194,10 @@ const duplicateWithOffset = async (call: LayoutCall) => {
 /** Each throws before any write when an input cannot be honoured. */
 export const layoutActions = {
   fit_to_content: fitToContent,
-  distribute_horizontally: distribute("horizontal", AXES.x),
-  distribute_vertically: distribute("vertical", AXES.y),
+  distribute_horizontally: distribute("horizontal", X),
+  distribute_vertically: distribute("vertical", Y),
   align_to_grid: alignToGrid,
-  place_below: placeAfter(AXES.y, AXES.x),
-  place_right_of: placeAfter(AXES.x, AXES.y),
+  place_below: placeAfter(Y, X),
+  place_right_of: placeAfter(X, Y),
   duplicate_with_offset: duplicateWithOffset,
 };

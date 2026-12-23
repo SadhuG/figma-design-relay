@@ -92,9 +92,9 @@ export function App(props: { panel: PanelState; slot?: string; version: string }
             {lost
               ? button("Retry now", () => panel.retryNow())
               : diagramNodes
-                ? button("Select it", () => panel.selectDiagram(diagramNodes), "button diagram")
+                ? button("Select it", () => panel.showNodes(diagramNodes, true), "button diagram")
                 : sentNodes
-                  ? button("Show in canvas", () => panel.showSent(sentNodes))
+                  ? button("Show in canvas", () => panel.showNodes(sentNodes, false))
                   : (pill ?? <span className="version">v{version}</span>)}
           </div>
         </div>

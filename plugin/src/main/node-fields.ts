@@ -1,8 +1,4 @@
-/**
- * What one node says about itself, read without waiting: its styles, layout intent, prototyping,
- * annotations, component identity and FigJam content. Each returns `undefined` (or `{}`) when the
- * node carries nothing worth saying.
- */
+/** What one node says about itself, read without waiting; undefined when it has nothing to say. */
 import { compact, fail, num, orNothing, pick, str, toHex } from "./util";
 
 /** A Figma node, read for properties only some types have. */
@@ -12,47 +8,28 @@ export type Raw = Record<string, any>;
 const unmix = (value: unknown): unknown => (typeof value === "symbol" ? "mixed" : value);
 
 const serializePaint = (paint: Paint): Raw[] => {
-  switch (paint.type) {
-    case "SOLID":
-      return [{ type: "SOLID", color: toHex(paint.color), opacity: paint.opacity }];
-    case "GRADIENT_LINEAR":
-    case "GRADIENT_RADIAL":
-    case "GRADIENT_ANGULAR":
-    case "GRADIENT_DIAMOND":
-      return [
-        {
-          ...pick(paint, "type", "gradientTransform", "opacity"),
-          gradientStops: paint.gradientStops.map(({ color, position }) => ({
-            color: toHex(color),
-            opacity: color.a,
-            position,
-          })),
-        },
-      ];
-    case "IMAGE":
-      return [pick(paint, "type", "scaleMode", "imageHash", "imageTransform", "opacity")];
-    default:
-      return [];
+  if (paint.type === "SOLID") {
+    return [{ type: "SOLID", color: toHex(paint.color), opacity: paint.opacity }];
   }
+  if (paint.type === "IMAGE") {
+    return [pick(paint, "type", "scaleMode", "imageHash", "imageTransform", "opacity")];
+  }
+  if (!("gradientStops" in paint)) return [];
+  const gradientStops = paint.gradientStops.map(({ color, position }) => ({
+    color: toHex(color),
+    opacity: color.a,
+    position,
+  }));
+  return [{ ...pick(paint, "type", "gradientTransform", "opacity"), gradientStops }];
 };
 
 const serializeEffect = (effect: Effect): Raw[] => {
-  switch (effect.type) {
-    case "DROP_SHADOW":
-    case "INNER_SHADOW":
-      return [
-        {
-          ...pick(effect, "type", "offset", "radius", "spread", "blendMode"),
-          color: toHex(effect.color),
-          opacity: effect.color.a,
-        },
-      ];
-    case "LAYER_BLUR":
-    case "BACKGROUND_BLUR":
-      return [pick(effect, "type", "radius")];
-    default:
-      return [];
+  if (effect.type === "DROP_SHADOW" || effect.type === "INNER_SHADOW") {
+    const shape = pick(effect, "type", "offset", "radius", "spread", "blendMode");
+    return [{ ...shape, color: toHex(effect.color), opacity: effect.color.a }];
   }
+  const blur = effect.type === "LAYER_BLUR" || effect.type === "BACKGROUND_BLUR";
+  return blur ? [pick(effect, "type", "radius")] : [];
 };
 
 /** The visible entries of a paint or effect list. */
@@ -67,38 +44,28 @@ const shown = <T extends { visible?: boolean }>(
 };
 
 /** Text styles that go out as they are, or as "mixed". */
-const TEXT_STYLES = [
-  "fontSize",
-  "fontWeight",
-  "textDecoration",
-  "textAlignHorizontal",
-  "textAlignVertical",
-  "textAutoResize",
-];
+const TEXT_STYLES =
+  "fontSize fontWeight textDecoration textAlignHorizontal textAlignVertical textAutoResize".split(
+    " "
+  );
 
 export const textStyles = (node: Raw): Raw => {
   const measure = (value: Raw | symbol) =>
     typeof value === "symbol" ? "mixed" : compact({ value: value.value, unit: value.unit });
-  const mixedFont = typeof node.fontName === "symbol";
+  const { family, style } =
+    typeof node.fontName === "symbol" ? { family: "mixed", style: "mixed" } : (node.fontName ?? {});
   return {
     ...Object.fromEntries(TEXT_STYLES.map((key) => [key, unmix(node[key])])),
-    fontFamily: mixedFont ? "mixed" : node.fontName?.family,
-    fontStyle: mixedFont ? "mixed" : node.fontName?.style,
+    fontFamily: family,
+    fontStyle: style,
     lineHeight: measure(node.lineHeight),
     letterSpacing: measure(node.letterSpacing),
   };
 };
 
-/** Styles that go out as they are, or as "mixed", when the node has them. */
-const PLAIN_STYLES = [
-  "opacity",
-  "blendMode",
-  "visible",
-  "strokeWeight",
-  "strokeAlign",
-  "cornerRadius",
-  "clipsContent",
-];
+/** The same for any node, when it has them. */
+const PLAIN_STYLES =
+  "opacity blendMode visible strokeWeight strokeAlign cornerRadius clipsContent".split(" ");
 
 export const serializeStyles = (node: Raw): Raw => {
   const styles: Raw = {};
@@ -185,9 +152,7 @@ export const serializeReactions = (node: Raw): Raw[] | undefined =>
 /** A designer's Dev Mode notes and the property types they pinned. */
 export const serializeAnnotations = (node: Raw): Raw[] | undefined =>
   summarise(node.annotations, ({ label, properties }) => {
-    const types = listOf(properties)
-      .map((property) => property.type)
-      .filter((type) => typeof type === "string");
+    const types = listOf(properties).flatMap(({ type }) => str(type) ?? []);
     return { label: label || undefined, properties: types.length > 0 ? types : undefined };
   });
 
@@ -211,9 +176,8 @@ export const serializeRenderBounds = ({
 };
 
 /**
- * The node that owns `componentPropertyDefinitions`, or null when the node is no component. They
- * are readable only there: reading them from a variant (a COMPONENT in a COMPONENT_SET) throws, so
- * narrow the owner first, always.
+ * The node that owns `componentPropertyDefinitions`, or null when the node is no component:
+ * reading them from a variant (a COMPONENT in a COMPONENT_SET) throws.
  */
 const componentPropertyOwner = (node: Raw): Raw | null => {
   if (node.type === "COMPONENT_SET") return node;
@@ -233,8 +197,7 @@ export const serializeComponentIdentity = (node: Raw): Raw | undefined => {
 
 /**
  * An instance's main component and set properties, or undefined when it has neither. A variant's
- * own name is its property string ("Size=M"), so its set's name and id come along, and its set's
- * description when it has none.
+ * own name is its property string ("Size=M"), so its set's name, id and description help out.
  */
 export const serializeInstanceIdentity = async (instance: Raw): Promise<Raw | undefined> => {
   const main: Raw | null = await instance.getMainComponentAsync();
@@ -281,10 +244,6 @@ export const describeForCodeConnect = (node: Raw, mainComponentId?: string): Raw
   };
 };
 
-/**
- * The node types that exist only in FigJam. Connector endpoints are the point: without them a
- * board reads as unrelated shapes. Sections need nothing here, being plain containers.
- */
 const textOf = (node: Raw): string | undefined => str(node.text?.characters);
 
 /** The attached node's id, or null when the endpoint floats free. */

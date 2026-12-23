@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { NotStartedError, PREPARED_TOO_LATE_MESSAGE } from "./edit-queue";
+import { NotStartedError } from "./edit-queue";
 import { CancelledError, guardFigma } from "./script-guard";
 import {
   CANCELLED_AFTER_HELPERS,
@@ -122,7 +122,7 @@ describe("runScript", () => {
         "not started",
         "Cancelled before it started. Nothing was changed.",
       ]);
-      const late = ["not started", PREPARED_TOO_LATE_MESSAGE];
+      const late = ["not started", new NotStartedError().message];
       expect(await run(code, { mayStart: () => false })).toEqual(late);
     }
     expect(seen).toEqual([]);
@@ -224,7 +224,7 @@ describe("runScript with helpers", () => {
         "return f()",
         guarded(mark, () => false)
       )
-    ).toEqual(["not started", PREPARED_TOO_LATE_MESSAGE]);
+    ).toEqual(["not started", new NotStartedError().message]);
     expect(seen).toEqual([]);
     // The deadline is asked once: helpers that ran are followed by their script.
     let asked = 0;

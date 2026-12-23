@@ -1,12 +1,8 @@
-/**
- * The identity and team-library tools. The permission-gated surfaces come in as getters, because
- * reading the property is itself what throws without the permission.
- */
+/** The identity and team-library tools. A gated API comes as a getter: reading it can itself throw. */
 import { compact, fail, messageOf, nameAndMessage, pick } from "./util";
 
 const MANIFEST_PERMISSION = { teamLibrary: "teamlibrary", currentUser: "currentuser" };
 
-/** The permission-gated API surfaces this plugin touches. */
 type GatedApi = keyof typeof MANIFEST_PERMISSION;
 
 /** Whether Figma refused a call for a manifest permission, for the account's plan, or for neither. */
@@ -21,9 +17,8 @@ export const classifyApiError = (error: unknown): "permission" | "plan" | null =
 };
 
 /**
- * A thrown value as a message an agent can act on: a raw "Missing permission" gets the same call
- * retried; naming the permission, the plan and the next step stops that. An unrelated error keeps
- * its own words, with `nextStep` appended.
+ * A thrown value as a message an agent can act on: it names the permission or plan that is missing.
+ * An unrelated error keeps its own words, with `nextStep` appended.
  */
 export const describeApiError = (error: unknown, api: GatedApi, nextStep?: string): string => {
   const permission = MANIFEST_PERMISSION[api];
@@ -39,17 +34,10 @@ export const describeApiError = (error: unknown, api: GatedApi, nextStep?: strin
 };
 
 /** Runs a permission-gated call and rethrows with an actionable message. */
-const gated = async <T>(
-  api: GatedApi,
-  call: () => T | Promise<T>,
-  nextStep?: string
-): Promise<T> => {
-  try {
-    return await call();
-  } catch (error) {
-    return fail(describeApiError(error, api, nextStep));
-  }
-};
+const gated = <T>(api: GatedApi, call: () => T | Promise<T>, nextStep?: string): Promise<T> =>
+  Promise.resolve()
+    .then(call)
+    .catch((error) => fail(describeApiError(error, api, nextStep)));
 
 export const whoami = async (readUser: () => User | null) => {
   const user = await gated("currentUser", readUser);
@@ -122,15 +110,13 @@ interface Candidate {
   id: string;
   name: string;
   kind: "component" | "componentSet" | "variableCollection";
-  /** The published key, which is what `import_library_asset` takes. */
+  /** The published key, for `import_library_asset`; `remote` when it comes from a library. */
   key?: string;
-  /** True when the component comes from a library rather than this file. */
   remote?: boolean;
   libraryName?: string;
 }
 
-// Whitespace and ASCII punctuation, so a query in any script still has something to match. The
-// sandbox is not promised to support Unicode property escapes such as `\p{L}`.
+// Whitespace and ASCII punctuation, so a query in any script still has something to match.
 const SEPARATORS = /[\s!-/:-@[-`{-~]+/g;
 
 const normalise = (value: string): string =>
@@ -172,9 +158,8 @@ const toCandidate = (node: ComponentNode | ComponentSetNode): Candidate => {
 
 /**
  * Searches what the plugin can reach: components, the main components of instances (which is how
- * library components are found), and published variable collections. Loading every page is slow on
- * a large file, so that happens only when the caller asks for it.
- * @param onProgress - Hears how many instances have been resolved, after each batch.
+ * library components are found), and published variable collections. `onProgress` hears how many
+ * instances have been resolved, after each batch.
  */
 export const searchDesignSystem = async (
   { query, limit, allPages }: { query?: unknown; limit?: unknown; allPages: boolean },
@@ -189,14 +174,10 @@ export const searchDesignSystem = async (
     return fail("search_design_system requires a non-empty `query` string parameter.");
   }
   const byId = new Map<string, Candidate>();
-  const add = (candidate: Candidate) => {
-    if (!byId.has(candidate.id)) byId.set(candidate.id, candidate);
-  };
-  const instances: InstanceNode[] = [];
-  for (const node of nodes) {
-    if (node.type === "INSTANCE") instances.push(node);
-    else add(toCandidate(node));
-  }
+  const add = (candidate: Candidate) =>
+    void (byId.has(candidate.id) || byId.set(candidate.id, candidate));
+  const instances = nodes.filter((node) => node.type === "INSTANCE");
+  for (const node of nodes) if (node.type !== "INSTANCE") add(toCandidate(node));
 
   // A batch at a time: a large page holds thousands, too many main components to load at once.
   let instanceError: string | undefined;
@@ -207,8 +188,8 @@ export const searchDesignSystem = async (
     );
     for (const main of mains) if (main) add(toCandidate(main));
     onProgress?.(start + batch.length, instances.length);
-    // A whole batch failing is a sandbox that cannot load main components, where each lookup takes
-    // seconds and throws. The rest would only fail the same way, slowly.
+    // A whole batch failing is a sandbox that cannot load main components: the rest would fail too,
+    // seconds apiece.
     if (batch.length === MAIN_COMPONENT_BATCH && mains.every((main) => main === null)) {
       instanceError = `The main components of ${MAIN_COMPONENT_BATCH} instances in a row could not be read, so the remaining ${instances.length - start - batch.length} instances were skipped. If the plugin was hot-reloaded after a rebuild, close it and run it again from Figma's Development menu, then retry.`;
       break;

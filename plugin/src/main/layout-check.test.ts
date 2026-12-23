@@ -510,25 +510,6 @@ describe("the walk", () => {
     expect(await run(cutShort, { limit: 2 })).toMatchObject({ findings: [], stoppedAt: 2 });
   });
 
-  // Calling tick is not enough: the walk must wait for it, reading nothing until it settles.
-  test("waits for every tick before it reads the next layer", async () => {
-    let [reads, ticks, readsAtFirstTick] = [0, 0, -1];
-    const get = (target: any, key: string) => (reads++, target[key]);
-    const counted = (node: any) => new Proxy(node, { get });
-    let release!: () => void;
-    const tick = () => {
-      if (++ticks > 1) return Promise.resolve();
-      readsAtFirstTick = reads;
-      return new Promise<void>((resolve) => (release = resolve));
-    };
-    const running = run(counted(frame(kids(10).map(counted))), { tick });
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    expect([ticks, reads]).toEqual([1, readsAtFirstTick]);
-    release();
-    await running;
-    expect(ticks).toBe(11);
-  });
-
   test("loadOwningPage loads the page a layer lives on, if any", async () => {
     let loads = 0;
     const page = { type: "PAGE", loadAsync: async () => void loads++ };

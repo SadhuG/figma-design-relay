@@ -106,7 +106,7 @@ describe("tracePrototypeFlow", () => {
   test("A -> B -> A expands each screen once and records one revisit", async () => {
     const f = buildLoop();
     const ctx = contextFor([f.a, f.button, f.b, f.sub, f.c]);
-    const trace = await tracePrototypeFlow(f.a as any, undefined, ctx);
+    const trace = await tracePrototypeFlow(f.a as any, {}, ctx);
     expect(trace.screens.map((s) => s.name)).toEqual(["A", "B"]);
     expect(trace.screens.map((s) => s.depth)).toEqual([0, 1]);
     expect(trace.screens[1].reachedVia).toBe("1:2");
@@ -142,7 +142,7 @@ describe("tracePrototypeFlow", () => {
         ),
       ],
     });
-    const trace = await tracePrototypeFlow(a as any, undefined, contextFor([a, node, target]));
+    const trace = await tracePrototypeFlow(a as any, {}, contextFor([a, node, target]));
     expect(trace.edges.map((e) => [e.actionPath, e.kind])).toEqual([
       ["reactions[0].actions[0]", "url"],
       ["reactions[0].actions[1].conditionalBlocks[0].actions[0]", "screen"],
@@ -187,7 +187,7 @@ describe("tracePrototypeFlow", () => {
       type: "FRAME",
       reactions: [onClick(navigate("1:1"))],
     });
-    const trace = await tracePrototypeFlow(a as any, undefined, contextFor([a, btn, far, back]));
+    const trace = await tracePrototypeFlow(a as any, {}, contextFor([a, btn, far, back]));
     expect(page2.loads).toBe(1);
     expect(trace.screens.map((s) => s.name)).toEqual(["A", "Far"]);
     expect(trace.edges[0].action).toMatchObject({
@@ -213,7 +213,7 @@ describe("tracePrototypeFlow", () => {
         return base.getNodeByIdAsync(id);
       },
     });
-    const trace = await tracePrototypeFlow(a as any, undefined, ctx);
+    const trace = await tracePrototypeFlow(a as any, {}, ctx);
     expect(trace.edges.map((e) => (e.action as any).destination.status)).toEqual([
       "missing",
       "error",
@@ -228,16 +228,14 @@ describe("tracePrototypeFlow", () => {
 
   test("a page is not a valid start", async () => {
     const page = makePage("1:0", "Page 1", true);
-    await expect(tracePrototypeFlow(page as any, undefined, contextFor([]))).rejects.toThrow(
-      /screen/
-    );
+    await expect(tracePrototypeFlow(page as any, {}, contextFor([]))).rejects.toThrow(/screen/);
   });
 
   test("a section is not a valid start; a screen inside one is", async () => {
     const f = buildLoop();
     f.c.reactions = [onClick(navigate("1:1"))];
     const ctx = contextFor([f.a, f.c]);
-    await expect(tracePrototypeFlow(f.section as any, undefined, ctx)).rejects.toThrow(
+    await expect(tracePrototypeFlow(f.section as any, {}, ctx)).rejects.toThrow(
       /not a section\. Pass one of its screens/
     );
     const trace = await tracePrototypeFlow(f.c as any, { maxScreens: 1 }, ctx);
@@ -317,7 +315,7 @@ describe("scanPrototype and getPrototypeConnections", () => {
           ],
         }) as unknown as VariableCollection,
     });
-    const result = await getPrototypeConnections(screen as any, undefined, ctx);
+    const result = await getPrototypeConnections(screen as any, {}, ctx);
     expect(result.page).toEqual({ id: "1:0", name: "Page 1", type: "PAGE" });
     expect(result.flowStartingPoints).toEqual([{ nodeId: "1:1", name: "Start" }]);
     const reactions = result.connections[0].reactions;
@@ -358,7 +356,7 @@ describe("scanPrototype and getPrototypeConnections", () => {
         throw new Error("no access");
       },
     });
-    const result = await scanPrototype(screen as any, undefined, ctx);
+    const result = await scanPrototype(screen as any, {}, ctx);
     expect(result.connections[0].reactions[0].actions).toEqual([
       { type: "SET_VARIABLE", variableId: "V:1", variableValue: null, variable: null },
       {
@@ -401,7 +399,7 @@ describe("scanPrototype and getPrototypeConnections", () => {
         getVariableByIdAsync: fail("variable"),
         getVariableCollectionByIdAsync: fail("collection"),
       });
-      const result = await scanPrototype(screen as any, undefined, ctx);
+      const result = await scanPrototype(screen as any, {}, ctx);
       const [nav, variable, mode, url] = result.connections[0].reactions[0].actions as any[];
       expect(nav.destination).toEqual({ status: "error", id: "9:9", error: "node broke" });
       expect(variable.variable).toBeNull();
@@ -415,7 +413,7 @@ describe("scanPrototype and getPrototypeConnections", () => {
     wide.loadAsync = async () => {};
     const tiny = await scanPrototype(wide, { maxNodes: 1 }, contextFor([]));
     expect([tiny.nodesScanned, tiny.truncated, reads()]).toEqual([1, true, 1]);
-    const all = await scanPrototype(wide, undefined, contextFor([]));
+    const all = await scanPrototype(wide, {}, contextFor([]));
     expect([all.nodesScanned, all.truncated, reads()]).toEqual([2001, false, 2]);
     expect(all.connections.map((c) => c.name)).toEqual(["Child 1999"]);
   });
@@ -440,7 +438,7 @@ describe("scanPrototype and getPrototypeConnections", () => {
     const f = buildLoop();
     f.button.reactions = [onClick(navigate("1:3")), onClick(navigate("1:3"))];
     const ctx = contextFor([f.a, f.button, f.b]);
-    await scanPrototype(f.a as any, undefined, ctx);
+    await scanPrototype(f.a as any, {}, ctx);
     expect(ctx.lookups.filter((id) => id === "1:3").length).toBe(1);
   });
 
@@ -460,7 +458,7 @@ describe("scanPrototype and getPrototypeConnections", () => {
 
   test("includeEmpty lists nodes that support reactions but have none", async () => {
     const f = buildLoop();
-    const without = await scanPrototype(f.a as any, undefined, contextFor([f.b]));
+    const without = await scanPrototype(f.a as any, {}, contextFor([f.b]));
     const withEmpty = await scanPrototype(f.a as any, { includeEmpty: true }, contextFor([f.b]));
     expect(without.connections.map((c) => c.name)).toEqual(["Button"]);
     expect(withEmpty.connections.map((c) => c.name)).toEqual(["A", "Button"]);
@@ -469,7 +467,7 @@ describe("scanPrototype and getPrototypeConnections", () => {
   test("an unloaded page root is loaded before its children are read", async () => {
     const page = makePage("2:0", "Page 2", false);
     add(page, { id: "2:1", name: "Far", type: "FRAME", reactions: [onClick({ type: "BACK" })] });
-    const result = await getPrototypeConnections(page as any, undefined, contextFor([]));
+    const result = await getPrototypeConnections(page as any, {}, contextFor([]));
     expect(page.loads).toBe(1);
     expect(result.connections.map((c) => c.name)).toEqual(["Far"]);
   });
@@ -482,22 +480,24 @@ describe("scanPrototype and getPrototypeConnections", () => {
       type: "FRAME",
       reactions: [onClick({ type: "BACK" })],
     });
-    await scanPrototype(far as any, undefined, contextFor([]));
+    await scanPrototype(far as any, {}, contextFor([]));
     expect(page.loads).toBe(1);
   });
 
   test("the document root is rejected", async () => {
-    await expect(getPrototypeConnections(doc as any, undefined, contextFor([]))).rejects.toThrow(
-      /page/
-    );
+    await expect(getPrototypeConnections(doc as any, {}, contextFor([]))).rejects.toThrow(/page/);
   });
 
   test("fileKey falls back to null when the context has none", async () => {
     const f = buildLoop();
-    const result = await getPrototypeConnections(f.a as any, undefined, {
-      ...contextFor([f.b]),
-      fileKey: undefined,
-    });
+    const result = await getPrototypeConnections(
+      f.a as any,
+      {},
+      {
+        ...contextFor([f.b]),
+        fileKey: undefined,
+      }
+    );
     expect(result.fileKey).toBeNull();
   });
 });

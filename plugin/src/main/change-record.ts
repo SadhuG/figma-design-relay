@@ -12,22 +12,8 @@ const SLOW_SNAPSHOT_MS = 2000;
 /** Ids shown in a failure's error text. */
 const ERROR_ID_LIMIT = 20;
 
-export interface ChangeRecord {
-  created: string[];
-  changed: string[];
-  removed: string[];
-  counts: { created: number; changed: number | null; removed: number };
-  truncated: boolean;
-  /** An earlier job the queue released still ran beside this one: some ids may be that job's. */
-  unreliable?: true;
-  overlapped?: true;
-  /** Some page was not compared from the start: a listed id may be a layer moved in or away. */
-  mayIncludeMoved?: true;
-  /** Likewise: layers may be missing from the lists, also when they are empty. */
-  mayBeIncomplete?: true;
-  /** Absent when nothing was created, removed, skipped or missed and the snapshots were quick. */
-  note?: string;
-}
+/** `finish`'s answer: what an editing job created and removed. */
+export type ChangeRecord = Awaited<ReturnType<ChangeTracker["finish"]>>;
 
 /** What a job released from the queue while still running reports instead of ids. */
 export type UnreliableChanges = { unreliable: true; overlapped?: true; note: string };
@@ -52,20 +38,6 @@ const INCOMPLETE_NOTE =
 const BASE_NOTE =
   "Figma doesn't report which existing layers a plugin changed; only created and removed layers are listed. Edits by other people during the job may be included. Only the start page, the pages made current during the job and the page of an import's parent are compared; layers made on any other page are not listed.";
 
-/** Depth first, stopping at the first node over the limit: no full walk of an oversized page. */
-const walkIds = (page: PageNode): Set<string> | null => {
-  const ids = new Set<string>();
-  const stack: SceneNode[] = [...page.children].reverse();
-  for (let node = stack.pop(); node; node = stack.pop()) {
-    ids.add(node.id);
-    if (ids.size > PAGE_NODE_LIMIT) return null;
-    // Read once: Figma builds the list on every read.
-    const { children } = node as Partial<FrameNode>;
-    if (children) for (const child of [...children].reverse()) stack.push(child);
-  }
-  return ids;
-};
-
 /**
  * The node ids of a page, or null past the node limit. A script that turned on Figma's
  * `skipInvisibleInstanceChildren` would seem to have removed the hidden layers inside instances,
@@ -76,12 +48,21 @@ const snapshotPage = async (
   host: Pick<PluginAPI, "skipInvisibleInstanceChildren">
 ): Promise<Set<string> | null> => {
   await page.loadAsync();
-  if (!host.skipInvisibleInstanceChildren) return walkIds(page);
-  host.skipInvisibleInstanceChildren = false;
+  const skipping = host.skipInvisibleInstanceChildren;
+  if (skipping) host.skipInvisibleInstanceChildren = false;
   try {
-    return walkIds(page);
+    const ids = new Set<string>();
+    const stack: SceneNode[] = [...page.children].reverse();
+    for (let node = stack.pop(); node; node = stack.pop()) {
+      ids.add(node.id);
+      if (ids.size > PAGE_NODE_LIMIT) return null;
+      // Read once: Figma builds the list on every read.
+      const { children } = node as Partial<FrameNode>;
+      if (children) for (const child of [...children].reverse()) stack.push(child);
+    }
+    return ids;
   } finally {
-    host.skipInvisibleInstanceChildren = true;
+    if (skipping) host.skipInvisibleInstanceChildren = true;
   }
 };
 
@@ -109,9 +90,8 @@ export class ChangeTracker {
   constructor(private readonly host: Pick<PluginAPI, "root" | "skipInvisibleInstanceChildren">) {}
 
   /**
-   * Snapshots the start page; call before the job runs. Resolves once every page reached so far
-   * has its first snapshot, those reached while waiting included: what the job adds before that
-   * would read as already present. The work begins after.
+   * Snapshots the start page, before the job runs. Resolves once every page reached meanwhile has
+   * its first snapshot too: what the job adds before that would read as already present.
    */
   async begin(page: PageNode): Promise<void> {
     this.notePages();
@@ -192,7 +172,7 @@ export class ChangeTracker {
   }
 
   /** Snapshots every touched page again and compares it with the first snapshots. */
-  async finish(): Promise<ChangeRecord> {
+  async finish() {
     await this.settled();
     // The pages count as one scope, so a layer moved between two of them is neither made nor
     // removed. A page that lacks either snapshot is left out.
@@ -225,18 +205,17 @@ export class ChangeTracker {
       removed: removed.slice(0, CHANGE_ID_LIMIT),
       counts: { created: created.length, changed: null, removed: removed.length },
       truncated: Math.max(created.length, removed.length) > CHANGE_ID_LIMIT,
+      // A listed id may be a layer moved in or away; layers may be missing from the lists.
       ...(uncompared && changed ? { mayIncludeMoved: true } : {}),
       ...(uncompared ? { mayBeIncomplete: true } : {}),
       ...(changed || extra.length > 0 ? { note: [BASE_NOTE, ...extra].join(" ") } : {}),
+      // Some ids may be an earlier job's, released from the queue but still running.
       ...(this.overlapped ? { unreliable: true, overlapped: true } : {}),
     };
   }
 }
 
-/**
- * Adds every page made current while the job runs, including switches outside the script's
- * guard (by hand, or the panel's "show nodes"). Returns the function that stops listening.
- */
+/** Adds every page made current while the job runs, by anyone. Returns what stops listening. */
 export const followPageSwitches = (
   source: Pick<PluginAPI, "currentPage" | "on" | "off">,
   tracker: ChangeTracker
@@ -265,21 +244,14 @@ const attach = <T extends ResponseLike>(
   return { ...response, data: { ...data, changes } };
 };
 
-/**
- * Marks a released job's changes as unreliable: a note, and no ids. With `overlapped`, the
- * released jobs it ran beside instead: a job with no record to give.
- */
-export const attachUnreliable = <T extends ResponseLike>(
-  response: T,
-  overlapped: readonly string[] = []
-): T =>
-  overlapped.length > 0
-    ? attach(
-        response,
-        { unreliable: true, overlapped: true, note: overlapNote(overlapped) },
-        `\n${OVERLAP_ERROR_NOTE}`
-      )
-    : attach(response, { unreliable: true, note: RELEASED_NOTE }, `\n${RELEASED_NOTE}`);
+/** A note and no ids, for a released job or one with no record that ran beside released ones. */
+export const attachUnreliable = <T extends ResponseLike>(response: T, beside: string[] = []): T => {
+  if (beside.length === 0) {
+    return attach(response, { unreliable: true, note: RELEASED_NOTE }, `\n${RELEASED_NOTE}`);
+  }
+  const changes = { unreliable: true, overlapped: true, note: overlapNote(beside) } as const;
+  return attach(response, changes, `\n${OVERLAP_ERROR_NOTE}`);
+};
 
 /**
  * Adds the record to a response. A failure's text gains the counts, the first ids and what makes

@@ -1,8 +1,6 @@
 /**
- * Read-only inspection of prototype interactions. Reactions come back as Figma's own `Reaction`
- * data, with the destinations, variables and modes they reference by id resolved to names, and
- * destinations to their screen and page. A lookup that returns null or throws marks only the
- * reference it was resolving; the rest of the scan stands.
+ * Read-only inspection of prototype interactions: Figma's own `Reaction` data, with what they
+ * reference by id resolved to names. A failed lookup marks only its own reference.
  */
 import { fail, messageOf, pageOf, pick } from "./util";
 
@@ -15,16 +13,14 @@ export type PrototypeHost = Pick<PluginAPI, "getNodeByIdAsync" | "fileKey"> & {
   variables: Pick<VariablesAPI, "getVariableByIdAsync" | "getVariableCollectionByIdAsync">;
 };
 
-export type ScanOptions = { maxNodes?: number; includeEmpty?: boolean };
-export type TraceOptions = { maxScreens?: number; maxNodesPerScreen?: number };
-
-type NodeRef = Pick<BaseNode, "id" | "name" | "type">;
+type ScanOptions = { maxNodes?: number; includeEmpty?: boolean };
+type TraceOptions = { maxScreens?: number; maxNodesPerScreen?: number };
 
 /** An action, its nested blocks and its destination, as they go out. */
 type Raw = Record<string, any>;
 
-const toRef = ({ id, name, type }: BaseNode): NodeRef => ({ id, name, type });
-const refOrNull = (node?: BaseNode | null): NodeRef | null => (node ? toRef(node) : null);
+const toRef = ({ id, name, type }: BaseNode) => ({ id, name, type });
+const refOrNull = (node?: BaseNode | null) => (node ? toRef(node) : null);
 
 /** `node` and its ancestors below the nearest page or section, outermost (the screen) first. */
 function screenChain(node: BaseNode): BaseNode[] {
@@ -52,9 +48,9 @@ const edgeKind = ({ type, navigation }: Raw): string => {
 };
 
 /**
- * Every non-conditional action, descending into CONDITIONAL blocks: where it sits (such as
- * `reactions[0].actions[1].conditionalBlocks[0].actions[0]`), and the branch conditions around
- * it, outermost first. A null condition is the else branch.
+ * Every action outside or inside CONDITIONAL blocks: where it sits (such as
+ * `reactions[0].actions[1].conditionalBlocks[0].actions[0]`), and the conditions around it,
+ * outermost first (null for the else branch).
  */
 const flattenActions = (
   actions: Raw[],
@@ -99,7 +95,6 @@ function createReader(host: PrototypeHost) {
   const resolveDestination = async ({ destinationId: id, navigation }: Raw) => {
     if (!id) return null;
     const { value: node, error } = await getNode(id);
-    // The lookup can throw, e.g. for a node the plugin cannot read.
     if (error !== undefined) return { status: "error", id, error };
     if (!node) return { status: "missing", id };
     const opensOverlay = navigation === "SWAP" || navigation === "OVERLAY";
@@ -127,11 +122,8 @@ function createReader(host: PrototypeHost) {
         const { variableCollectionId: id, variableModeId } = action;
         const collection = id ? (await getCollection(id)).value : null;
         const mode = collection?.modes.find(({ modeId }) => modeId === variableModeId);
-        return {
-          ...action,
-          collectionName: collection?.name ?? null,
-          modeName: mode?.name ?? null,
-        };
+        const names = { collectionName: collection?.name ?? null, modeName: mode?.name ?? null };
+        return { ...action, ...names };
       }
       case "CONDITIONAL":
         return {
@@ -171,7 +163,7 @@ function createReader(host: PrototypeHost) {
   /** Scans in layer order, stopping before the node budget is exceeded. */
   const scan = async (
     root: BaseNode,
-    { maxNodes = DEFAULT_MAX_NODES, includeEmpty = false }: ScanOptions = {}
+    { maxNodes = DEFAULT_MAX_NODES, includeEmpty = false }: ScanOptions
   ) => {
     // Under dynamic-page access a page's children are unreadable until it is loaded.
     const page = pageOf(root);
@@ -181,8 +173,7 @@ function createReader(host: PrototypeHost) {
       await loading;
     }
     const connections: Array<ReturnType<typeof describeNode>> = [];
-    // One cursor per open container: `children` copies the array on every read, so each is read
-    // once, and siblings past the budget are never touched.
+    // `children` copies the array on every read, so each container is read once, as a cursor.
     const stack: Array<{ nodes: readonly BaseNode[]; next: number }> = [{ nodes: [root], next: 0 }];
     let nodesScanned = 0;
     while (stack.length > 0 && nodesScanned < maxNodes) {
@@ -210,7 +201,7 @@ function createReader(host: PrototypeHost) {
   /** Expands screens breadth-first within both budgets; every conditional branch is followed. */
   const trace = async (
     start: SceneNode,
-    { maxScreens = DEFAULT_MAX_SCREENS, maxNodesPerScreen = DEFAULT_MAX_NODES }: TraceOptions = {}
+    { maxScreens = DEFAULT_MAX_SCREENS, maxNodesPerScreen = DEFAULT_MAX_NODES }: TraceOptions
   ) => {
     const startScreen = screenChain(start)[0] ?? start;
     const result = {
@@ -221,7 +212,7 @@ function createReader(host: PrototypeHost) {
       unresolved: [] as Raw[],
       truncated: false,
       /** Screens discovered but not expanded because `maxScreens` was reached. */
-      pending: [] as NodeRef[],
+      pending: [] as ReturnType<typeof toRef>[],
     };
     const reached = new Set([startScreen.id]);
     const queue = [{ screen: startScreen, depth: 0, reachedVia: null as string | null }];
@@ -282,11 +273,7 @@ function describeFile(node: BaseNode, { fileKey, root }: PrototypeHost) {
 }
 
 /** Reactions on `root` and all its descendants, including instance sublayers. */
-export async function scanPrototype(
-  root: BaseNode,
-  options: ScanOptions | undefined,
-  host: PrototypeHost
-) {
+export async function scanPrototype(root: BaseNode, options: ScanOptions, host: PrototypeHost) {
   if (root.type === "DOCUMENT") {
     fail(
       "The document root has no prototype of its own. Pass a page id (see get_metadata), a screen or a node id, or omit nodeId to scan the current page."
@@ -298,24 +285,24 @@ export async function scanPrototype(
 /** A bounded subtree scan together with its owning page and flow starting points. */
 export const getPrototypeConnections = async (
   root: BaseNode,
-  options: ScanOptions | undefined,
+  options: ScanOptions,
   host: PrototypeHost
 ) => ({ ...describeFile(root, host), ...(await scanPrototype(root, options, host)) });
 
 /** Traces screen-to-screen navigation from the screen containing `start`. */
 export async function tracePrototypeFlow(
   start: BaseNode,
-  options: TraceOptions | undefined,
+  options: TraceOptions,
   host: PrototypeHost
 ) {
   const { type } = start;
   if (type === "PAGE" || type === "DOCUMENT" || type === "SECTION") {
+    const instead =
+      type === "SECTION"
+        ? "Pass one of its screens (see get_metadata), or use get_prototype_connections to scan the whole section."
+        : "Use get_prototype_connections to scan a whole page.";
     return fail(
-      `trace_prototype_flow starts from a screen or a node inside one, not a ${type.toLowerCase()}. ${
-        type === "SECTION"
-          ? "Pass one of its screens (see get_metadata), or use get_prototype_connections to scan the whole section."
-          : "Use get_prototype_connections to scan a whole page."
-      }`
+      `trace_prototype_flow starts from a screen or a node inside one, not a ${type.toLowerCase()}. ${instead}`
     );
   }
   const trace = await createReader(host).trace(start, options);
