@@ -130,7 +130,7 @@ try {
   });
   await test("create_variables, with an alias in the same list", async () => {
     const made = await call("create_variables", {
-      collection: "Live Theme",
+      collection: ids.collection,
       items: [
         { name: "live/bg", type: "COLOR", value: "#3366FF" },
         { name: "live/accent", type: "COLOR", valuesByMode: { Light: { alias: "live/bg" } } },
@@ -140,6 +140,7 @@ try {
     });
     eq(made.createdCount, 4, "createdCount");
     ids.bg = made.variables.find((v) => v.name === "live/bg").id;
+    ids.gap = made.variables.find((v) => v.name === "live/gap").id;
     ids.labelVariable = made.variables.find((v) => v.name === "live/label").id;
     eq(
       await read(
@@ -153,7 +154,7 @@ try {
     const said = await refused(
       "create_variables",
       {
-        collection: "Live Theme",
+        collection: ids.collection,
         items: [
           { name: "live/ok", type: "FLOAT", value: 1 },
           { name: "live/bad", type: "FLOAT", value: "x" },
@@ -172,7 +173,7 @@ try {
   });
   await test("update_variables", async () => {
     await call("update_variables", {
-      items: [{ variable: "live/gap", value: 16, name: "live/space" }],
+      items: [{ variable: ids.gap, value: 16, name: "live/space" }],
     });
     eq(
       await read(
