@@ -1,5 +1,5 @@
 import { INSTANCE_HEADER, INSTANCE_ID } from "./activity.js";
-import { afterRelayClosed, withDropAdvice } from "./bridge.js";
+import { afterRelayClosed, withDropAdvice } from "./job-messages.js";
 import { withOlderPluginAdvice } from "./older-plugin.js";
 import {
   cleanMatchedBy,

@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { discoverCodeConnectFiles } from "./discover.js";
 import type { SerializedNode } from "../codegen/tokens.js";
-import { matchFile, matchFileName } from "../bridge.js";
+import { matchFile, matchFileName } from "../connections.js";
 import { isRelayMadeKey, isReservedRelayKey } from "../types.js";
 import type { ConnectedFile, MatchedBy } from "../types.js";
 import { parseCodeConnect, type Mapping } from "./parse.js";

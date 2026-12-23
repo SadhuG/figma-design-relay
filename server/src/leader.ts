@@ -12,7 +12,8 @@ import {
 } from "./activity.js";
 import type { CallOrigin } from "./activity.js";
 import { cleanAgentName } from "./agent.js";
-import { Bridge, LOCAL_TOOLS, withoutJobTools } from "./bridge.js";
+import { Bridge } from "./bridge.js";
+import { LOCAL_TOOLS, withoutJobTools } from "./job-messages.js";
 import {
   DASHBOARD_DIR,
   DASHBOARD_FILES,

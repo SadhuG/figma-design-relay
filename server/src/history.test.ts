@@ -11,7 +11,8 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { CANCEL_BUSY_MESSAGE, matchFile, timeoutMessage } from "./bridge.js";
+import { matchFile } from "./connections.js";
+import { CANCEL_BUSY_MESSAGE, timeoutMessage } from "./job-messages.js";
 import { CallHistory, classifyError, defaultHistoryPath, WEEK_MS } from "./history.js";
 import { rpcToolLabel, validateRpc } from "./schema.js";
 

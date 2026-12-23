@@ -1,5 +1,5 @@
 import { cleanAgentName } from "./agent.js";
-import { LOCAL_TOOLS } from "./bridge.js";
+import { LOCAL_TOOLS } from "./job-messages.js";
 import { Leader } from "./leader.js";
 import { Follower } from "./follower.js";
 import type { CallFinish } from "./activity.js";

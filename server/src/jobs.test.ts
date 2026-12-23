@@ -428,8 +428,8 @@ describe("JobStore", () => {
     expect(rec.state).toBe("done");
   });
 
-  test("waitFor rejects for an unknown job", async () => {
-    await expect(new JobStore().waitFor("nope", 10)).rejects.toThrow("Unknown job nope");
+  test("waitFor answers nothing for an unknown job", async () => {
+    expect(await new JobStore().waitFor("nope", 10)).toBeUndefined();
   });
 
   test("waitFor returns immediately for a finished job", async () => {

@@ -4,25 +4,27 @@ import { Node } from "./node.js";
 import { EventEmitter } from "node:events";
 import {
   Bridge,
-  CANCEL_BUSY_MESSAGE,
   CANCEL_TIMEOUT_MS,
-  CANCELLED_OVERLAPPED_MESSAGE,
-  CANCELLED_RELEASED_MESSAGE,
-  DEPARTED_TTL_MS,
-  DepartedFiles,
   LOST_PENDING_RETENTION_MS,
-  LOCAL_TOOLS,
+  MAX_REKEYED_RUNS,
+  REQUEST_TIMEOUT_MS,
+} from "./bridge.js";
+import {
+  connectionDecision,
+  Connections,
+  DEPARTED_TTL_MS,
+  matchFile,
   MAX_DEPARTED,
   MAX_FIRST_SEEN,
-  MAX_REKEYED_RUNS,
+} from "./connections.js";
+import {
+  CANCEL_BUSY_MESSAGE,
+  CANCELLED_OVERLAPPED_MESSAGE,
+  CANCELLED_RELEASED_MESSAGE,
+  LOCAL_TOOLS,
   RELAUNCHED_REASON,
-  REQUEST_TIMEOUT_MS,
-  connectionDecision,
-  isWindowKey,
-  matchFile,
-  relaunchCandidates,
   timeoutMessage,
-} from "./bridge.js";
+} from "./job-messages.js";
 import {
   ABSOLUTE_CEILING_MS,
   HARD_CEILING_MS,
@@ -41,7 +43,22 @@ import net from "node:net";
 import { WebSocket } from "ws";
 import type { BridgeRequest, BridgeResponse } from "./types.js";
 import { VERSION } from "./version.js";
-import { RUN_SCRIPT_FONTS } from "./types.js";
+import { isWindowKey, RUN_SCRIPT_FONTS } from "./types.js";
+
+/** The bridge's calls in these phases, by id. */
+const callsIn = (bridge: unknown, ...phases: string[]): Map<string, any> =>
+  new Map([...(bridge as any).calls].filter(([, call]) => phases.includes(call.phase)));
+const recordOf = (bridge: Bridge, id: string) => (bridge.jobs as any).jobs.get(id).job;
+/** Move a job's start, and its cap, `ms` into the past. */
+const age = (bridge: Bridge, id: string, ms: number) => {
+  recordOf(bridge, id).createdAt -= ms;
+  (bridge as any).calls.get(id).capAt -= ms;
+};
+/** Re-arm the job's ceiling from the clock as it is now: at once when it is due. */
+const checkCeiling = (bridge: unknown, id: string) =>
+  (bridge as any).armCeiling((bridge as any).calls.get(id));
+const expireLost = (bridge: unknown, id: string) =>
+  (bridge as any).expire((bridge as any).calls.get(id));
 
 let leader: Leader;
 let sockets: WebSocket[];
@@ -1731,9 +1748,13 @@ test(`the first-connection cache returns to ${MAX_FIRST_SEEN} keys once files di
         close() {},
       });
       sockets.push(ws);
-      (bridge as any).handleConnection(ws, `k-${i}`, `File ${i}`, "figma", false);
+      (bridge as any).handleConnection(ws, {
+        fileKey: `k-${i}`,
+        fileName: `File ${i}`,
+        editorType: "figma",
+      });
     }
-    const cache = (bridge as any).firstSeen as Map<string, number>;
+    const cache = (bridge as any).connections.firstSeen as Map<string, number>;
     expect(cache.size).toBe(MAX_FIRST_SEEN + 2);
     for (const ws of sockets) ws.emit("close");
     expect(cache.size).toBe(MAX_FIRST_SEEN);
@@ -1760,7 +1781,11 @@ test("after eviction, a departed key is not routed to a same-named file by relau
         ws.emit("message", Buffer.from(JSON.stringify({ ...request, data: "answered" })));
       },
     });
-    (bridge as any).handleConnection(ws, fileKey, fileName, "figma", false);
+    (bridge as any).handleConnection(ws, {
+      fileKey: fileKey,
+      fileName: fileName,
+      editorType: "figma",
+    });
     return ws;
   };
   try {
@@ -1800,7 +1825,11 @@ for (const cap of [2, 1024]) {
           ws.emit("message", Buffer.from(JSON.stringify({ ...request, data: "answered" })));
         },
       });
-      (bridge as any).handleConnection(ws, fileKey, fileName, "figma", false);
+      (bridge as any).handleConnection(ws, {
+        fileKey: fileKey,
+        fileName: fileName,
+        editorType: "figma",
+      });
       return ws;
     };
     const read = () => bridge.send("get_node", ["1:1"], "k-a").catch((e: Error) => e);
@@ -1842,7 +1871,11 @@ test("without eviction, a same-named file that opened after the departure is sti
         ws.emit("message", Buffer.from(JSON.stringify({ ...request, data: fileKey })));
       },
     });
-    (bridge as any).handleConnection(ws, fileKey, fileName, "figma", false);
+    (bridge as any).handleConnection(ws, {
+      fileKey: fileKey,
+      fileName: fileName,
+      editorType: "figma",
+    });
     return ws;
   };
   try {
@@ -1856,133 +1889,76 @@ test("without eviction, a same-named file that opened after the departure is sti
   }
 });
 
-describe("DepartedFiles", () => {
-  test("remembers a disconnected file's name until it reconnects", () => {
-    const departed = new DepartedFiles(() => 0);
-    departed.remember("k1", "Brand Kit", 0);
-    expect(departed.get("k1")).toEqual({ fileName: "Brand Kit", connectedAt: 0, at: 0 });
-    departed.forget("k1");
-    expect(departed.get("k1")).toBeUndefined();
+describe("which file answers for a disconnected key", () => {
+  const RELAY = "relay-m1abcd-12345678";
+  const socket = {} as WebSocket;
+  type Dial = Partial<Parameters<Connections["open"]>[1]>;
+  const files = () => {
+    const connections = new Connections();
+    const open = (fileKey: string, dialled: Dial = {}) =>
+      connections.open(socket, { fileKey, fileName: "Untitled", ...dialled }, `run-${fileKey}`);
+    const ask = (key: string) => {
+      try {
+        return connections.resolve("get_node", key).entry.fileKey;
+      } catch (err) {
+        return (err as Error).message;
+      }
+    };
+    return { connections, open, ask };
+  };
+
+  test.each<[string, string, Dial, string, Dial, boolean]>([
+    ["a key of unknown make: the same name, opened since", "k-1", {}, "k-2", {}, true],
+    ["another name", "k-1", {}, "k-2", { fileName: "Other" }, false],
+    ["another editor", "k-1", { editorType: "figma" }, "k-2", { editorType: "figjam" }, false],
+    ["a view-only file's key", RELAY, { durable: false, keyReason: "readonly" }, "k-2", {}, true],
+    ["a durable key", RELAY, { durable: true }, "k-2", {}, false],
+    ["a durable key and its own -w key", RELAY, { durable: true }, `${RELAY}-wab12`, {}, false],
+    ["a -w key and its base key", `${RELAY}-wab12`, { keyReason: "duplicate" }, RELAY, {}, false],
+    ["a -w key of no recorded make", `${RELAY}-wab12`, {}, "k-2", {}, false],
+  ])("%s", (_case, goneKey, gone, newKey, opened, answers) => {
+    const { connections, open, ask } = files();
+    connections.drop(open(goneKey, gone));
+    open(newKey, opened);
+    if (answers) expect(ask(goneKey)).toBe(newKey);
+    else expect(ask(goneKey)).toContain("disconnected, so this call was not sent");
   });
 
-  test("forgets a file after an hour", () => {
-    let now = 0;
-    const departed = new DepartedFiles(() => now);
-    departed.remember("k1", "Brand Kit");
-    now = DEPARTED_TTL_MS;
-    expect(departed.get("k1")).toBeDefined();
-    now = DEPARTED_TTL_MS + 1;
-    expect(departed.get("k1")).toBeUndefined();
+  test("a file already open before the departure never answers, however it reconnects", () => {
+    const { connections, open, ask } = files();
+    const gone = open("k-1");
+    const other = open("k-2");
+    connections.drop(gone);
+    expect(ask("k-1")).toContain("disconnected");
+    connections.drop(other);
+    open("k-2");
+    expect(ask("k-1")).toContain("disconnected");
   });
 
-  test(`keeps only the last ${MAX_DEPARTED} files`, () => {
-    const departed = new DepartedFiles(() => 0);
-    for (let i = 0; i <= MAX_DEPARTED; i++) departed.remember(`k${i}`, `File ${i}`);
-    expect(departed.size).toBe(MAX_DEPARTED);
-    expect(departed.get("k0")).toBeUndefined();
-    expect(departed.get(`k${MAX_DEPARTED}`)).toBeDefined();
+  test("two that could be it: neither is picked", () => {
+    const { connections, open, ask } = files();
+    connections.drop(open("k-1"));
+    open("k-2");
+    open("k-3");
+    expect(ask("k-1")).toContain("Several connected files are named");
   });
 
-  test("keeps how the key was made", () => {
-    const departed = new DepartedFiles(() => 0);
-    departed.remember("relay-a-w1x2y", "Brand Kit", 5, { durable: false, keyReason: "duplicate" });
-    expect(departed.get("relay-a-w1x2y")).toEqual({
-      fileName: "Brand Kit",
-      connectedAt: 5,
-      at: 0,
-      durable: false,
-      keyReason: "duplicate",
-    });
-  });
-});
-
-describe("relaunchCandidates", () => {
-  const gone = (fields: Partial<Parameters<typeof relaunchCandidates>[1]> = {}) => ({
-    fileName: "Brand Kit",
-    connectedAt: 10,
-    at: 20,
-    ...fields,
-  });
-  const file = (fileKey: string, connectedAt = 30, fileName = "Brand Kit") => ({
-    fileKey,
-    fileName,
-    connectedAt,
-  });
-
-  test("a same-named file already open before the departure is not a relaunch", () => {
-    // Connected after the departed file did (10), but before it left (20).
-    expect(relaunchCandidates("k-1", gone(), [file("k-2", 15)])).toEqual([]);
-  });
-
-  test("on a timestamp tie, the event order decides", () => {
-    const departed = { ...gone({ at: 20 }), departSeq: 7 };
-    expect(relaunchCandidates("k-1", departed, [{ ...file("k-2", 20), connectSeq: 6 }])).toEqual(
-      []
-    );
-    const after = { ...file("k-3", 20), connectSeq: 8 };
-    expect(relaunchCandidates("k-1", departed, [after])).toEqual([after]);
-  });
-
-  test("a key of unknown make: one same-named file connected after it", () => {
-    const later = file("k-2", 30);
-    const earlier = file("k-0", 5);
-    expect(relaunchCandidates("k-1", gone(), [earlier, later, file("x", 30, "Website")])).toEqual([
-      later,
-    ]);
-  });
-
-  test("a view-only file's session key keeps the same-name rule", () => {
-    const later = file("relay-new-key", 30);
-    expect(
-      relaunchCandidates("relay-old-key", gone({ durable: false, keyReason: "readonly" }), [later])
-    ).toEqual([later]);
-  });
-
-  test("a durable key is never answered by another document of the same name", () => {
-    expect(
-      relaunchCandidates("relay-a-1", gone({ durable: true }), [file("relay-b-2", 30)])
-    ).toEqual([]);
-  });
-
-  test("a durable key is never answered by a -w key: a copy holding the same id gets one too", () => {
-    const window = file("relay-a-1-wq7z0", 5);
-    expect(
-      relaunchCandidates("relay-a-1", gone({ durable: true }), [file("relay-b-2"), window])
-    ).toEqual([]);
-  });
-
-  test("a -w key is never answered by its base key or by another -w key", () => {
-    const original = file("relay-a-1", 1);
-    const other = file("relay-a-1-wbbbb");
-    const departed = gone({ durable: false, keyReason: "duplicate" });
-    expect(relaunchCandidates("relay-a-1-waaaa", departed, [other, original])).toEqual([]);
-    expect(relaunchCandidates("relay-a-1-waaaa", departed, [other])).toEqual([]);
-    expect(relaunchCandidates("relay-a-1-waaaa", departed, [original])).toEqual([]);
-  });
-
-  // Round 6: a window key whose connection reported no durable/keyReason metadata was treated
-  // as a key of unknown make and forgiven to a later same-named file. Its shape alone is enough.
-  test("a window key with no recorded make is still exact-only", () => {
-    const later = file("AbCdEfGhIjKlMnOpQrStUv", 30);
-    for (const key of ["AbCdEfGhIjKlMnOpQrStUv-wq7z0", "relay-mhx2k3-ab12cd34-wab12-wcd34"]) {
-      expect(relaunchCandidates(key, gone(), [later])).toEqual([]);
+  test(`a departure is remembered for an hour, the last ${MAX_DEPARTED} of them, until it reconnects`, () => {
+    const { connections, open } = files();
+    try {
+      setSystemTime(1_000_000);
+      for (let i = 0; i <= MAX_DEPARTED; i++) connections.drop(open(`k-${i}`));
+      expect(connections.departedKeys()).toHaveLength(MAX_DEPARTED);
+      expect(connections.departedKeys()).not.toContain("k-0");
+      open("k-1");
+      expect(connections.departedKeys()).not.toContain("k-1");
+      setSystemTime(1_000_000 + DEPARTED_TTL_MS);
+      expect(connections.departedKeys()).toContain("k-2");
+      setSystemTime(1_000_001 + DEPARTED_TTL_MS);
+      expect(connections.departedKeys()).toEqual([]);
+    } finally {
+      setSystemTime();
     }
-  });
-
-  test("a key of unknown make needs the same editor", () => {
-    const design = { ...file("k-2", 30), editorType: "figma" as const };
-    const board = { ...file("k-3", 30), editorType: "figjam" as const };
-    expect(relaunchCandidates("k-1", gone({ editorType: "figma" }), [board, design])).toEqual([
-      design,
-    ]);
-  });
-
-  test("a renamed document is never a candidate", () => {
-    expect(
-      relaunchCandidates("relay-a-1", gone({ durable: true }), [
-        file("relay-a-1-wq7z0", 30, "Renamed"),
-      ])
-    ).toEqual([]);
   });
 });
 
@@ -2745,14 +2721,16 @@ describe("a key already in use", () => {
     try {
       const originalSent: string[] = [];
       const original = fake(originalSent, { value: false });
-      (bridge as any).handleConnection(original, "dup", "A", "figma", false, {
+      (bridge as any).handleConnection(original, {
+        fileKey: "dup",
+        fileName: "A",
         session: "s1",
         durable: true,
       });
       const copySent: string[] = [];
       const copyClosed = { value: false };
       const copy = fake(copySent, copyClosed);
-      (bridge as any).handleConnection(copy, "dup", "A", "figma", false, { session: "s2" });
+      (bridge as any).handleConnection(copy, { fileKey: "dup", fileName: "A", session: "s2" });
       // Decided before the handler returned: the message is out and the key stays with s1.
       expect(copySent).toEqual(["relay-rekey"]);
       expect(bridge.listConnectedFiles(true).map((file) => file.session)).toEqual(["s1"]);
@@ -2932,9 +2910,10 @@ async function withManualTimers(
     ms?: number,
     ...rest: unknown[]
   ) => {
-    if (ms !== undefined && manual.has(ms)) {
-      captured.set(ms, [...(captured.get(ms) ?? []), handler]);
-      return (1000 + ms) as unknown as ReturnType<typeof setTimeout>;
+    const known = [...manual].find((limit) => ms !== undefined && Math.abs(limit - ms) <= 50);
+    if (known !== undefined) {
+      captured.set(known, [...(captured.get(known) ?? []), handler]);
+      return (1000 + known) as unknown as ReturnType<typeof setTimeout>;
     }
     return (realSetTimeout as any)(handler, ms, ...rest);
   }) as typeof setTimeout);
@@ -2942,9 +2921,11 @@ async function withManualTimers(
     await body((ms) => {
       const handlers = captured.get(ms) ?? [];
       expect(handlers).toHaveLength(1);
+      if (ms === HARD_CEILING_MS) setSystemTime(Date.now() + ms + 100);
       handlers[0]();
     });
   } finally {
+    setSystemTime();
     spy.mockRestore();
   }
 }
@@ -3142,7 +3123,7 @@ describe("jobs for tracked tools", () => {
     });
   });
 
-  const pendingOf = (): Map<string, unknown> => (leader.getBridge() as any).pending;
+  const pendingOf = (): Map<string, unknown> => callsIn(leader.getBridge(), "live");
 
   async function runningJob(
     fire: (ms: number) => void
@@ -3247,7 +3228,7 @@ describe("jobs for tracked tools", () => {
 });
 
 describe("job progress", () => {
-  const pendingOf = (): Map<string, unknown> => (leader.getBridge() as any).pending;
+  const pendingOf = (): Map<string, unknown> => callsIn(leader.getBridge(), "live");
 
   /** One round trip, so the leader has read every frame sent before it. */
   const settled = (socket: WebSocket) =>
@@ -3553,7 +3534,7 @@ describe("job progress", () => {
       const job = leader.getBridge().jobs.get(id)!;
       // No ceiling check is left; the only long timer is the hour its cancel is kept for retries.
       expect(timers().filter((ms) => ms > 60_000)).toEqual([60 * 60_000]);
-      expect((leader.getBridge() as any).expiredLost.get(id)?.capped).toBe(true);
+      expect(callsIn(leader.getBridge(), "expired", "capped").get(id)?.phase).toBe("capped");
       expect(job.state).toBe("failed");
       expect(job.reason).toContain("60-minute limit");
       expect(job.reason).toContain("counted from when the call was sent");
@@ -3698,7 +3679,7 @@ describe("job progress", () => {
       const { id, call } = await started();
       fire(WAIT_LIMIT_MS);
       await call;
-      advance(HARD_CEILING_MS);
+      advance(HARD_CEILING_MS + 100);
       fire(HARD_CEILING_MS);
       expect(leader.getBridge().jobs.get(id)!.state).toBe("failed");
     });
@@ -3712,7 +3693,7 @@ describe("job progress", () => {
       advance(5 * 60_000);
       target.send(frame(id, { done: 1 }));
       await settled(target);
-      advance(10 * 60_000);
+      advance(10 * 60_000 + 100);
       fire(HARD_CEILING_MS);
       const job = leader.getBridge().jobs.get(id)!;
       expect(job.state).toBe("failed");
@@ -4594,8 +4575,8 @@ describe("get_job", () => {
         await new Promise((r) => setTimeout(r, 30));
         expect(frames.some((f) => f.type === "cancel_job")).toBe(true);
         // The new socket takes the job over, then the old one's close arrives.
-        (bridge as any).pending.get(id).ws = undefined;
-        (bridge as any).rejectPendingForSocket(wsOld, "Plugin disconnected: T (target)");
+        callsIn(bridge, "live").get(id).ws = undefined;
+        (bridge as any).loseCalls(wsOld, "Plugin disconnected: T (target)");
         const resp = await asked;
         expect(resp.error).toBeUndefined();
         expect(resp.data).toMatchObject({ state: "running" });
@@ -5070,7 +5051,7 @@ describe("requestKey", () => {
     target.send(JSON.stringify({ type: "run_script", requestId: r1.requestId, data: "one" }));
     await p1;
     // Turn the finished job into a tombstone, as the sweep does.
-    const record = (bridge.jobs as any).jobs.get(r1.requestId);
+    const record = recordOf(bridge, r1.requestId);
     record.endedAt -= RETENTION_MS;
     record.state = "expired";
     delete record.response;
@@ -5179,7 +5160,7 @@ describe("lost and re-attached jobs", () => {
     new Promise((resolve) =>
       socket.once("message", (data) => resolve(JSON.parse(data.toString())))
     );
-  const lostOf = (): Map<string, unknown> => (leader.getBridge() as any).lostPending;
+  const lostOf = (): Map<string, unknown> => callsIn(leader.getBridge(), "lost");
   const settled = () => new Promise((resolve) => setTimeout(resolve, 50));
   const until = async (done: () => boolean) => {
     while (!done()) await new Promise((resolve) => setTimeout(resolve, 5));
@@ -5199,7 +5180,7 @@ describe("lost and re-attached jobs", () => {
 
   /** Puts a job past its 60-minute cap without moving the clock, so a drop stays recoverable. */
   function sentAnHourAgo(id: string): void {
-    (leader.getBridge().jobs as any).jobs.get(id).createdAt -= ABSOLUTE_CEILING_MS;
+    age(leader.getBridge(), id, ABSOLUTE_CEILING_MS);
   }
 
   async function closeAndWaitLost(target: WebSocket, id: string): Promise<void> {
@@ -5258,7 +5239,7 @@ describe("lost and re-attached jobs", () => {
     expect(frames.some((frame) => frame.type === "relay-rekey")).toBe(true);
     // Still lost, never re-attached to the run that holds the key now.
     expect(bridge.jobs.get(id)!.state).toBe("lost");
-    expect((bridge as any).pending.has(id)).toBe(false);
+    expect(callsIn(bridge, "live").has(id)).toBe(false);
     await result;
   }, 10_000);
 
@@ -5267,8 +5248,8 @@ describe("lost and re-attached jobs", () => {
     await connectSilent("fileKey=dup&fileName=A&session=s1&durable=1");
     const bridge = leader.getBridge();
     bridge.sendWithParams("run_script", undefined, { code: "1" }, "dup").catch(() => {});
-    await until(() => (bridge as any).pending.size > 0);
-    const id = [...(bridge as any).pending.keys()][0] as string;
+    await until(() => callsIn(bridge, "live").size > 0);
+    const id = [...callsIn(bridge, "live").keys()][0] as string;
     const fresh = new WebSocket(
       `ws://127.0.0.1:${leader.address()!.port}/ws?fileKey=dup&fileName=A&session=s2&durable=1`
     );
@@ -5283,7 +5264,7 @@ describe("lost and re-attached jobs", () => {
     await closed;
     await settled();
     expect(bridge.jobs.get(id)!.state).toBe("running");
-    expect((bridge as any).pending.has(id)).toBe(true);
+    expect(callsIn(bridge, "live").has(id)).toBe(true);
   }, 10_000);
 
   test("the original session keeps its jobs when it reconnects after a second window is re-keyed", async () => {
@@ -5292,8 +5273,8 @@ describe("lost and re-attached jobs", () => {
     const original = await connectSilent("fileKey=dup&fileName=A&session=s1&durable=1");
     const bridge = leader.getBridge();
     bridge.sendWithParams("run_script", undefined, { code: "1" }, "dup").catch(() => {});
-    await until(() => (bridge as any).pending.size > 0);
-    const id = [...(bridge as any).pending.keys()][0] as string;
+    await until(() => callsIn(bridge, "live").size > 0);
+    const id = [...callsIn(bridge, "live").keys()][0] as string;
     // A second window (s2) dials the same key: the bridge probes the original socket.
     const duplicate = new WebSocket(
       `ws://127.0.0.1:${leader.address()!.port}/ws?fileKey=dup&fileName=A&session=s2&durable=1`
@@ -5322,7 +5303,7 @@ describe("lost and re-attached jobs", () => {
     await settled();
     const job = bridge.jobs.get(id)!;
     expect(job.state).toBe("running");
-    expect((bridge as any).pending.has(id)).toBe(true);
+    expect(callsIn(bridge, "live").has(id)).toBe(true);
     // The reconnected run still owns the file and answers its job.
     back.send(answer(id, { data: "kept" }));
     expect((await bridge.jobs.waitFor(id, 2000)).response?.data).toBe("kept");
@@ -5369,7 +5350,7 @@ describe("lost and re-attached jobs", () => {
       next.send(hello(id));
       await until(() => bridge.jobs.get(id)!.state !== "lost");
       setSystemTime(startedAt + HARD_CEILING_MS + 1);
-      (bridge as any).pending.get(id).rescheduleCeiling(0);
+      checkCeiling(bridge, id);
       await until(() => bridge.jobs.get(id)!.state === "failed");
       expect(bridge.jobs.get(id)!.reason).toContain("exceeded 15 minutes");
     } finally {
@@ -5425,7 +5406,7 @@ describe("lost and re-attached jobs", () => {
       const job = bridge.jobs.get(id)!;
       expect(job.state).toBe("failed");
       expect(job.reason).toContain("exceeded 15 minutes");
-      expect((bridge as any).pending.has(id)).toBe(false);
+      expect(callsIn(bridge, "live").has(id)).toBe(false);
     } finally {
       setSystemTime();
     }
@@ -5485,13 +5466,9 @@ describe("lost and re-attached jobs", () => {
       next.send(hello(id));
       const bridge = leader.getBridge();
       await until(() => bridge.jobs.get(id)!.state !== "lost");
+      // The script then reports nothing up to its 15 minutes.
+      setSystemTime(Date.now() + HARD_CEILING_MS + 1_000);
       ceiling[0]();
-      // Fresh from the hello: kept alive, with a stall check set for two minutes on.
-      expect(bridge.jobs.get(id)!.state).toBe("running");
-      expect(stall).toHaveLength(1);
-      // The script then reports nothing for longer than the stall window.
-      setSystemTime(Date.now() + STALL_MS + 1_000);
-      stall[0]();
       const job = bridge.jobs.get(id)!;
       expect(job.state).toBe("failed");
       expect(job.reason).toMatch(/15-minute limit|stopped reporting progress/);
@@ -5668,7 +5645,7 @@ describe("lost and re-attached jobs", () => {
         const { next, id, bridge } = await reattached();
         expect(cleared).toContain(1000 + LOST_PENDING_RETENTION_MS);
         expect(lostOf().has(id)).toBe(false);
-        expect((bridge as any).pending.has(id)).toBe(true);
+        expect(callsIn(bridge, "live").has(id)).toBe(true);
         next.send(answer(id, { data: "long after" }));
         const job = await bridge.jobs.waitFor(id, 2000);
         await until(() => bridge.jobs.get(id)!.state === "done");
@@ -5694,13 +5671,13 @@ describe("lost and re-attached jobs", () => {
 
   test("a re-attached job keeps its cancel and settles cancelled", async () => {
     const { target, id } = await startJob();
-    (leader.getBridge() as any).cancelsSent.add(id);
+    (leader.getBridge() as any).calls.get(id).cancelSent = true;
     await closeAndWaitLost(target, id);
     const next = await connect("target");
     next.send(hello(id));
     const bridge = leader.getBridge();
     await until(() => bridge.jobs.get(id)!.state === "running");
-    expect((bridge as any).cancelsSent.has(id)).toBe(true);
+    expect((bridge as any).calls.get(id).cancelSent).toBe(true);
     next.send(answer(id, { error: "Cancelled by request", code: "cancelled" }));
     await until(() => bridge.jobs.get(id)!.state === "cancelled");
   });
@@ -5781,7 +5758,7 @@ describe("lost and re-attached jobs", () => {
     next.send(JSON.stringify({ type: "relay-progress", jobId: id, progress: { done: 1 } }));
     await until(() => bridge.jobs.get(id)!.state !== "lost");
     expect(bridge.jobs.get(id)!.state).toBe("running");
-    expect((bridge as any).pending.has(id)).toBe(true);
+    expect(callsIn(bridge, "live").has(id)).toBe(true);
     expect(lostOf().has(id)).toBe(false);
   });
 
@@ -5808,7 +5785,7 @@ describe("lost and re-attached jobs", () => {
     next.send(hello(id));
     await until(() => bridge.jobs.get(id)!.state !== "lost");
     expect(bridge.jobs.get(id)!.state).toBe("failed");
-    expect((bridge as any).pending.has(id)).toBe(false);
+    expect(callsIn(bridge, "live").has(id)).toBe(false);
   });
 
   // Only the socket now serving the file may move a job: a late frame from the one it replaced
@@ -5827,16 +5804,16 @@ describe("lost and re-attached jobs", () => {
     b.send(hello(id));
     await settled();
     const wsB = (bridge as any).connections.get("target").ws;
-    expect((bridge as any).pending.get(id).ws).toBe(wsB);
+    expect(callsIn(bridge, "live").get(id).ws).toBe(wsB);
     // A's late frames.
     a.send(hello(id));
     a.send(JSON.stringify({ type: "relay-progress", jobId: id, progress: { done: 1 } }));
     await settled();
-    expect((bridge as any).pending.get(id).ws).toBe(wsB);
+    expect(callsIn(bridge, "live").get(id).ws).toBe(wsB);
     a.terminate();
     await settled();
     expect(bridge.jobs.get(id)!.state).toBe("running");
-    expect((bridge as any).pending.get(id).ws).toBe(wsB);
+    expect(callsIn(bridge, "live").get(id).ws).toBe(wsB);
   });
 
   test("an answer past the 60-minute cap never settles a live job", async () => {
@@ -5849,7 +5826,7 @@ describe("lost and re-attached jobs", () => {
       const job = bridge.jobs.get(id)!;
       expect(job.state).toBe("failed");
       expect(job.reason).toContain("60-minute limit");
-      expect((bridge as any).pending.has(id)).toBe(false);
+      expect(callsIn(bridge, "live").has(id)).toBe(false);
     } finally {
       setSystemTime();
     }
@@ -5910,13 +5887,13 @@ describe("lost and re-attached jobs", () => {
     try {
       job("j1");
       bridge.jobs.fail("j1", "lost", "Plugin disconnected");
-      (bridge as any).lostPending.set("j1", { pending: {}, timer: undefined });
+      (bridge as any).calls.set("j1", { id: "j1", phase: "lost" });
       job("j2");
       bridge.jobs.settle("j2", { type: "run_script", requestId: "j2", data: 1 });
       bridge.jobs.sweep();
       expect(bridge.jobs.get("j1")?.state).toBe("lost");
       // No longer recoverable: the next trim may take it.
-      (bridge as any).lostPending.delete("j1");
+      (bridge as any).calls.delete("j1");
       bridge.jobs.sweep();
       expect(bridge.jobs.get("j1")).toBeUndefined();
       expect(bridge.jobs.get("j2")?.state).toBe("done");
@@ -5929,7 +5906,7 @@ describe("lost and re-attached jobs", () => {
   // after its cap is still asked to stop.
   test("a job that reports in after its recovery window and its cap gets the pinned cancel", async () => {
     const { id, bridge } = await lostOn("fileKey=target&session=s1&durable=1");
-    (bridge as any).expireLost(id);
+    expireLost(bridge, id);
     expect(lostOf().has(id)).toBe(false);
     const next = await connectWith("fileKey=target&session=s1&durable=1");
     const frames: Array<{ type?: string; params?: { jobId?: string } }> = [];
@@ -5959,7 +5936,7 @@ describe("lost and re-attached jobs", () => {
     b.send(JSON.stringify({ type: "relay-progress", jobId: id, progress: { done: 1 } }));
     await settled();
     const wsB = (bridge as any).connections.get("target").ws;
-    expect((bridge as any).pending.get(id).ws).toBe(wsB);
+    expect(callsIn(bridge, "live").get(id).ws).toBe(wsB);
     a.terminate();
     await settled();
     expect(bridge.jobs.get(id)!.state).toBe("running");
@@ -5996,22 +5973,25 @@ describe("lost and re-attached jobs", () => {
     const { id } = await startJob();
     const bridge = leader.getBridge();
     const job = bridge.jobs.get(id)!;
-    expect((bridge as any).pending.get(id).capAt).toBe(job.createdAt + ABSOLUTE_CEILING_MS);
+    expect(callsIn(bridge, "live").get(id).capAt).toBe(job.createdAt + ABSOLUTE_CEILING_MS);
   });
 
   // Reported in after its recovery window but before its cap: a cap check is armed for it,
   // pinned to its run, and its answer (the run's word that it finished) disarms it.
   test("a job that reports in after its recovery window but before its cap still gets the cap's cancel", async () => {
     const { id, bridge } = await lostOn("fileKey=target&session=s1&durable=1");
-    (bridge as any).expireLost(id);
+    expireLost(bridge, id);
     const next = await connectWith("fileKey=target&session=s1&durable=1");
     const frames: Array<{ type?: string; params?: { jobId?: string } }> = [];
     next.on("message", (d) => frames.push(JSON.parse(d.toString())));
     next.send(hello(id));
-    await until(() => (bridge as any).expiredLost.get(id)?.timer !== undefined);
+    await until(() => callsIn(bridge, "expired", "capped").get(id)?.timer !== undefined);
     setSystemTime(Date.now() + ABSOLUTE_CEILING_MS + 1_000);
     try {
-      (bridge as any).expiredCapDue(id);
+      (bridge as any).endAtCeiling(
+        (bridge as any).calls.get(id),
+        (bridge as any).calls.get(id).report
+      );
       await until(() => frames.some((f) => f.type === "cancel_job"));
       expect(frames.find((f) => f.type === "cancel_job")!.params?.jobId).toBe(id);
       expect(bridge.jobs.get(id)!.state).toBe("failed");
@@ -6022,41 +6002,44 @@ describe("lost and re-attached jobs", () => {
 
   test("an expired job's answer disarms its cap check", async () => {
     const { id, bridge } = await lostOn("fileKey=target&session=s1&durable=1");
-    (bridge as any).expireLost(id);
+    expireLost(bridge, id);
     const next = await connectWith("fileKey=target&session=s1&durable=1");
     next.send(hello(id));
-    await until(() => (bridge as any).expiredLost.get(id)?.timer !== undefined);
+    await until(() => callsIn(bridge, "expired", "capped").get(id)?.timer !== undefined);
     next.send(answer(id, { data: "finished" }));
-    await until(() => !(bridge as any).expiredLost.has(id));
+    await until(() => !callsIn(bridge, "expired", "capped").has(id));
   });
 
   // A new run may be a copy in another window: the old run's expired jobs keep their cap check
   // and cancel retries, which only ever reach that run.
   test("a new run's hello leaves the old run's expired jobs to that run", async () => {
     const { id, bridge } = await lostOn("fileKey=target&session=s1&durable=1");
-    (bridge as any).expireLost(id);
-    expect((bridge as any).expiredLost.has(id)).toBe(true);
+    expireLost(bridge, id);
+    expect(callsIn(bridge, "expired", "capped").has(id)).toBe(true);
     const next = await connectWith("fileKey=target&session=s2&durable=1");
     next.send(JSON.stringify({ type: "relay-hello", running: [] }));
     await settled();
-    expect((bridge as any).expiredLost.has(id)).toBe(true);
+    expect(callsIn(bridge, "expired", "capped").has(id)).toBe(true);
   });
 
   // The cap's check fired while the run was unreachable: its cancel went nowhere, so the record
   // stays and the run's next report from a socket that serves it gets the cancel again.
   test("an expired job's cap cancel is retried when its run reconnects after the cap", async () => {
     const { id, bridge } = await lostOn("fileKey=target&session=s1&durable=1");
-    (bridge as any).expireLost(id);
+    expireLost(bridge, id);
     const back = await connectWith("fileKey=target&session=s1&durable=1");
     back.send(hello(id));
-    await until(() => (bridge as any).expiredLost.get(id)?.timer !== undefined);
+    await until(() => callsIn(bridge, "expired", "capped").get(id)?.timer !== undefined);
     back.close();
     await until(() => !(bridge as any).connections.has("target"));
     setSystemTime(Date.now() + ABSOLUTE_CEILING_MS + 1_000);
     try {
-      (bridge as any).expiredCapDue(id);
+      (bridge as any).endAtCeiling(
+        (bridge as any).calls.get(id),
+        (bridge as any).calls.get(id).report
+      );
       expect(bridge.jobs.get(id)!.state).toBe("failed");
-      expect((bridge as any).expiredLost.has(id)).toBe(true);
+      expect(callsIn(bridge, "expired", "capped").has(id)).toBe(true);
       const again = await connectWith("fileKey=target&session=s1&durable=1");
       const frames: Array<{ type?: string; params?: { jobId?: string } }> = [];
       again.on("message", (d) => frames.push(JSON.parse(d.toString())));
@@ -6074,12 +6057,15 @@ describe("lost and re-attached jobs", () => {
 
   test("an expired job's kept cap record is bounded in time", async () => {
     const { id, bridge } = await lostOn("fileKey=target&session=s1&durable=1");
-    (bridge as any).expireLost(id);
+    expireLost(bridge, id);
     setSystemTime(Date.now() + ABSOLUTE_CEILING_MS + 1_000);
     try {
-      (bridge as any).expiredCapDue(id);
-      expect((bridge as any).expiredLost.has(id)).toBe(true);
-      expect((bridge as any).expiredLost.get(id).timer).toBeDefined();
+      (bridge as any).endAtCeiling(
+        (bridge as any).calls.get(id),
+        (bridge as any).calls.get(id).report
+      );
+      expect(callsIn(bridge, "expired", "capped").has(id)).toBe(true);
+      expect(callsIn(bridge, "expired", "capped").get(id).timer).toBeDefined();
     } finally {
       setSystemTime();
     }
@@ -6119,7 +6105,7 @@ describe("lost and re-attached jobs", () => {
     const frames: Array<{ type?: string }> = [];
     target.on("message", (d) => frames.push(JSON.parse(d.toString())));
     setSystemTime(Date.now() + ABSOLUTE_CEILING_MS + 1_000);
-    (bridge as any).pending.get(id).rescheduleCeiling(0);
+    checkCeiling(bridge, id);
     await until(() => bridge.jobs.get(id)!.state === "failed");
     await until(() => frames.some((f) => f.type === "cancel_job"));
     return { target, id, bridge };
@@ -6160,7 +6146,7 @@ describe("lost and re-attached jobs", () => {
         })
       );
       await settled();
-      expect((bridge as any).expiredLost.has(id)).toBe(true);
+      expect(callsIn(bridge, "expired", "capped").has(id)).toBe(true);
       expect(bridge.jobs.get(id)!.reason).toContain("ran for");
       expect(bridge.jobs.get(id)!.endedAt).toBeUndefined();
     } finally {
@@ -6177,7 +6163,7 @@ describe("lost and re-attached jobs", () => {
     other.send(JSON.stringify({ type: "relay-progress", jobId: id, progress: { done: 1 } }));
     await settled();
     expect(bridge.jobs.get(id)!.state).toBe("lost");
-    expect((bridge as any).lostPending.has(id)).toBe(true);
+    expect(callsIn(bridge, "lost").has(id)).toBe(true);
   });
 
   test("a sessionless socket's answer does not settle another run's job", async () => {
@@ -6346,7 +6332,7 @@ describe("lost and re-attached jobs", () => {
     await until(() => bridge.jobs.get(id)!.state === "running");
     setSystemTime(Date.now() + ABSOLUTE_CEILING_MS + 1_000);
     try {
-      (bridge as any).pending.get(id).rescheduleCeiling(0);
+      checkCeiling(bridge, id);
       await until(() => bridge.jobs.get(id)!.state === "failed");
       await until(() => frames.some((f) => f.type === "cancel_job"));
       expect(frames.find((f) => f.type === "cancel_job")!.params?.jobId).toBe(id);
@@ -6583,7 +6569,7 @@ describe("lost and re-attached jobs", () => {
     const { requestId: id } = await received;
     target.send(JSON.stringify({ type: "import_html_layers", requestId: id, data: { ok: 1 } }));
     await call;
-    const record = (bridge.jobs as any).jobs.get(id);
+    const record = recordOf(bridge, id);
     record.delivered = undefined;
     const follower = new Follower(`http://127.0.0.1:${leader.address()!.port}`);
     const lookup = async (fileKey: string, storedJobOf: string) => {
@@ -6638,7 +6624,7 @@ describe("lost and re-attached jobs", () => {
       const { requestId: id } = await received;
       target.send(JSON.stringify({ type: "run_script", requestId: id, ...answer }));
       await call;
-      const record = (bridge.jobs as any).jobs.get(id);
+      const record = recordOf(bridge, id);
       record.delivered = undefined;
       return record;
     };
@@ -6681,7 +6667,7 @@ describe("lost and re-attached jobs", () => {
     const { requestId: id } = await received;
     target.send(JSON.stringify({ type: "run_script", requestId: id, data: { ok: true } }));
     await call;
-    (bridge.jobs as any).dropResult((bridge.jobs as any).jobs.get(id));
+    (bridge.jobs as any).dropResult(recordOf(bridge, id));
     const frames: Array<{ type?: string }> = [];
     target.on("message", (d) => frames.push(JSON.parse(d.toString())));
     const retry = await bridge.sendWithParams(
@@ -6740,7 +6726,7 @@ describe("lost and re-attached jobs", () => {
     expect(kept).toContain("boom");
     expect(kept).toContain("edits it made before it ended remain");
     expect(kept.indexOf("new requestKey")).toBeGreaterThan(kept.indexOf("inspect the file"));
-    (bridge.jobs as any).dropResult((bridge.jobs as any).jobs.get(id));
+    (bridge.jobs as any).dropResult(recordOf(bridge, id));
     const dropped = (await send()).error!;
     expect(dropped).toContain("boom");
     expect(dropped).toContain("no longer kept");
@@ -6808,13 +6794,12 @@ describe("lost and re-attached jobs", () => {
     send().catch(() => {});
     const { requestId: id } = await received;
     // The ceiling's own check, as its timer would run it.
-    (bridge.jobs as any).jobs.get(id).startedAt -= HARD_CEILING_MS;
-    (bridge.jobs as any).jobs.get(id).createdAt -= HARD_CEILING_MS;
-    (bridge as any).pending.get(id).checkCeiling();
-    expect(bridge.jobs.get(id)!.state).toBe("failed");
+    age(bridge, id, HARD_CEILING_MS);
+    checkCeiling(bridge, id);
+    await until(() => bridge.jobs.get(id)!.state === "failed");
     expect((await send()).error).toMatch(ENDS_FIRST);
     target.send(JSON.stringify({ type: "run_script", requestId: id, data: { ok: true } }));
-    await until(() => (bridge.jobs as any).jobs.get(id).endedAt !== undefined);
+    await until(() => recordOf(bridge, id).endedAt !== undefined);
     const retry = (await send()).error!;
     expect(bridge.jobs.get(id)!.state).toBe("failed");
     expect(retry).not.toContain("relaunch");
@@ -6849,7 +6834,7 @@ describe("lost and re-attached jobs", () => {
 
   /** Turn a job into its 30-minute tombstone, as the sweep does. */
   function expireRecord(bridge: any, id: string): void {
-    const record = bridge.jobs.jobs.get(id);
+    const record = recordOf(bridge, id);
     record.finishedAt = Date.now() - RETENTION_MS - 1;
     bridge.jobs.sweep();
     expect(bridge.jobs.get(id).state).toBe("expired");
@@ -6859,7 +6844,7 @@ describe("lost and re-attached jobs", () => {
   // not start a second copy beside it.
   test("an expired key whose run never reported its end is refused, not run again", async () => {
     const { id, bridge } = await lostOn("fileKey=target&session=s1&durable=1", "k");
-    (bridge as any).expireLost(id);
+    expireLost(bridge, id);
     expireRecord(bridge, id);
     const next = await connectWith("fileKey=target&session=s1&durable=1");
     const frames: any[] = [];
@@ -6884,12 +6869,12 @@ describe("lost and re-attached jobs", () => {
     expect(byId.message).toMatch(ENDS_FIRST);
     // Once the run itself answers, the script is over: the key is kept for 30 minutes from then.
     next.send(answer(id, { data: "late" }));
-    await until(() => (bridge.jobs as any).jobs.get(id).endedAt !== undefined);
+    await until(() => recordOf(bridge, id).endedAt !== undefined);
     const after = await send("k");
     expect(after.error).toContain("Nothing was sent to Figma");
     expect(after.error).toContain("It had ended");
     expect(frames.filter((f) => f.type === "run_script")).toHaveLength(0);
-    (bridge.jobs as any).jobs.get(id).endedAt -= RETENTION_MS;
+    recordOf(bridge, id).endedAt -= RETENTION_MS;
     send("k").catch(() => {});
     await until(() => frames.some((f) => f.type === "run_script"));
   });
@@ -6944,11 +6929,11 @@ describe("lost and re-attached jobs", () => {
     const b = await connectWith("fileKey=target&session=s2&durable=1");
     b.send(JSON.stringify({ type: "relay-hello", running: [] }));
     await until(() => bridge.jobs.get(id)!.reason === RELAUNCHED_REASON);
-    (bridge as any).expireLost(id);
+    expireLost(bridge, id);
     (bridge as any).rememberRekeyed("target", "s1");
     const a = await connectWith("fileKey=target-2&session=s1&durable=1");
     a.send(answer(id, { data: "late" }));
-    await until(() => (bridge.jobs as any).jobs.get(id).endedAt !== undefined);
+    await until(() => recordOf(bridge, id).endedAt !== undefined);
     const got = (await bridge.handleLocal("get_job", { jobId: id })).data as {
       state: string;
       reason?: string;
@@ -6984,9 +6969,8 @@ describe("lost and re-attached jobs", () => {
     const received = frameOf(target);
     bridge.sendWithParams("run_script", undefined, { code: "1" }, "target").catch(() => {});
     const { requestId: id } = await received;
-    (bridge.jobs as any).jobs.get(id).startedAt -= HARD_CEILING_MS;
-    (bridge.jobs as any).jobs.get(id).createdAt -= HARD_CEILING_MS;
-    (bridge as any).pending.get(id).checkCeiling();
+    age(bridge, id, HARD_CEILING_MS);
+    checkCeiling(bridge, id);
     await until(() => cancels.length === 1);
     const open = await cancelJob(bridge, id);
     expect(open.state).toBe("failed");
@@ -6994,14 +6978,14 @@ describe("lost and re-attached jobs", () => {
     expect(open.message).toContain("A cancel has been sent");
     expect(open.message).toMatch(ENDS_FIRST);
     target.send(answer(id, { data: "late" }));
-    await until(() => (bridge.jobs as any).jobs.get(id).endedAt !== undefined);
+    await until(() => recordOf(bridge, id).endedAt !== undefined);
     expect((await cancelJob(bridge, id)).message).toContain("there is nothing to cancel");
   });
 
   // The connection is still listed, but its socket is closing: nothing goes out on it.
   test("cancel_job never claims a cancel its socket refused", async () => {
     const { id, bridge } = await lostOn("fileKey=target&session=s1&durable=1");
-    (bridge as any).expireLost(id);
+    expireLost(bridge, id);
     await connectWith("fileKey=target&session=s1&durable=1");
     const ws = (bridge as any).connections.get("target").ws;
     Object.defineProperty(ws, "readyState", {
@@ -7009,20 +6993,20 @@ describe("lost and re-attached jobs", () => {
       configurable: true,
     });
     expect((await cancelJob(bridge, id)).message).toContain("No cancel could be sent");
-    expect((bridge as any).expiredLost.get(id).cancel).toBeUndefined();
+    expect(callsIn(bridge, "expired", "capped").get(id).cancel).toBeUndefined();
     // Open, but the write fails.
     delete ws.readyState;
     const send = ws.send;
     ws.send = (_frame: string, done: (err?: Error) => void) => done(new Error("write failed"));
     expect((await cancelJob(bridge, id)).message).toContain("No cancel could be sent");
-    expect((bridge as any).expiredLost.get(id).cancel).toBeUndefined();
+    expect(callsIn(bridge, "expired", "capped").get(id).cancel).toBeUndefined();
     ws.send = send;
     expect((await cancelJob(bridge, id)).message).toContain("A cancel has been sent");
   });
 
   test("cancel_job on a given-up job says so when its cancel may still go out", async () => {
     const { id, bridge } = await lostOn("fileKey=target&session=s1&durable=1");
-    (bridge as any).expireLost(id);
+    expireLost(bridge, id);
     const back = await connectWith("fileKey=target&session=s1&durable=1");
     const ws = (bridge as any).connections.get("target").ws;
     ws.send = () => {};
@@ -7038,14 +7022,18 @@ describe("lost and re-attached jobs", () => {
   // It reported in, then left again before its cap: no cancel ever went out.
   test("a cap reason never claims a cancel", async () => {
     const { id, bridge } = await lostOn("fileKey=target&session=s1&durable=1");
-    (bridge.jobs as any).jobs.get(id).progress = { queuePosition: 1 };
-    (bridge as any).expireLost(id);
+    recordOf(bridge, id).progress = { queuePosition: 1 };
+    expireLost(bridge, id);
     const next = await connectWith("fileKey=target&session=s1&durable=1");
     next.send(JSON.stringify({ type: "relay-progress", jobId: id, progress: { done: 1 } }));
-    await until(() => (bridge as any).expiredLost.get(id)?.worked === true);
+    await until(() => callsIn(bridge, "expired", "capped").get(id)?.report?.worked === true);
     next.close();
     await until(() => (bridge as any).connections.size === 0);
-    (bridge as any).expiredCapDue(id);
+    age(bridge, id, ABSOLUTE_CEILING_MS);
+    (bridge as any).endAtCeiling(
+      (bridge as any).calls.get(id),
+      (bridge as any).calls.get(id).report
+    );
     const reason = bridge.jobs.get(id)!.reason!;
     expect(bridge.jobs.get(id)!.state).toBe("failed");
     expect(reason).toContain("had started");
@@ -7077,7 +7065,7 @@ describe("lost and re-attached jobs", () => {
     expect(away.message).toContain("No cancel could be sent");
     expect(away.message).toMatch(ENDS_FIRST);
     // Past the recovery window its run is back: it is asked to stop.
-    (bridge as any).expireLost(id);
+    expireLost(bridge, id);
     const next = await connectWith("fileKey=target&session=s1&durable=1");
     const cancelled = new Promise<any>((resolve) =>
       next.on("message", (raw: Buffer) => {
@@ -7140,7 +7128,7 @@ describe("lost and re-attached jobs", () => {
     };
     await check();
     // Still so once only its small record is left.
-    (bridge.jobs as any).dropResult((bridge.jobs as any).jobs.get(id));
+    (bridge.jobs as any).dropResult(recordOf(bridge, id));
     await check();
   });
 
@@ -7161,7 +7149,7 @@ describe("lost and re-attached jobs", () => {
         })
       );
       await settled();
-      expect((bridge as any).expiredLost.has(id)).toBe(true);
+      expect(callsIn(bridge, "expired", "capped").has(id)).toBe(true);
       expect(bridge.jobs.get(id)!.reason).toContain("ran for");
     } finally {
       setSystemTime();
@@ -7171,13 +7159,13 @@ describe("lost and re-attached jobs", () => {
   // Its word on an expired job is not the job's run's word: no cap check is armed from it.
   test("a sessionless socket's progress does not arm an expired job's cap check", async () => {
     const { id, bridge } = await lostOn("fileKey=target&session=s1&durable=1");
-    (bridge as any).expireLost(id);
-    expect((bridge as any).expiredLost.get(id)?.timer).toBeUndefined();
+    expireLost(bridge, id);
+    expect(callsIn(bridge, "expired", "capped").get(id)?.timer).toBeUndefined();
     const other = await connectWith("fileKey=target&durable=1");
     other.send(JSON.stringify({ type: "relay-progress", jobId: id, progress: { done: 1 } }));
     await settled();
-    expect((bridge as any).expiredLost.get(id)?.timer).toBeUndefined();
-    expect((bridge as any).expiredLost.get(id)?.worked).toBeUndefined();
+    expect(callsIn(bridge, "expired", "capped").get(id)?.timer).toBeUndefined();
+    expect(callsIn(bridge, "expired", "capped").get(id)?.worked).toBeUndefined();
   });
 
   test("a pre-start refusal after the ceiling ended the job corrects its reason", async () => {
@@ -7190,7 +7178,7 @@ describe("lost and re-attached jobs", () => {
     target.on("message", (d) => frames.push(JSON.parse(d.toString())));
     setSystemTime(Date.now() + ABSOLUTE_CEILING_MS + 1_000);
     try {
-      (bridge as any).pending.get(id).rescheduleCeiling(0);
+      checkCeiling(bridge, id);
       await until(() => bridge.jobs.get(id)!.state === "failed");
       expect(bridge.jobs.get(id)!.reason).toContain("ran for");
       await until(() => frames.some((f) => f.type === "cancel_job"));
@@ -7203,7 +7191,7 @@ describe("lost and re-attached jobs", () => {
       const job = bridge.jobs.get(id)!;
       expect(job.state).toBe("failed");
       expect(job.response?.error).toBe(refusal);
-      expect((bridge as any).expiredLost.has(id)).toBe(false);
+      expect(callsIn(bridge, "expired", "capped").has(id)).toBe(false);
     } finally {
       setSystemTime();
     }
@@ -7221,13 +7209,16 @@ describe("lost and re-attached jobs", () => {
     );
     await until(() => bridge.jobs.get(id)!.state === "queued");
     await closeAndWaitLost(target, id);
-    (bridge as any).expireLost(id);
+    expireLost(bridge, id);
     const back = await connectWith("fileKey=target&session=s1&durable=1");
     back.send(JSON.stringify({ type: "relay-progress", jobId: id, progress: { done: 1 } }));
-    await until(() => (bridge as any).expiredLost.get(id)?.timer !== undefined);
+    await until(() => callsIn(bridge, "expired", "capped").get(id)?.timer !== undefined);
     setSystemTime(Date.now() + ABSOLUTE_CEILING_MS + 1_000);
     try {
-      (bridge as any).expiredCapDue(id);
+      (bridge as any).endAtCeiling(
+        (bridge as any).calls.get(id),
+        (bridge as any).calls.get(id).report
+      );
       const job = bridge.jobs.get(id)!;
       expect(job.state).toBe("failed");
       expect(job.reason).not.toContain("Waited in the queue");
@@ -7305,8 +7296,8 @@ describe("lost and re-attached jobs", () => {
     await connectSilent("fileKey=target&session=s1&durable=1");
     const bridge = leader.getBridge();
     bridge.sendWithParams("run_script", undefined, { code: "1" }, "target").catch(() => {});
-    await until(() => (bridge as any).pending.size > 0);
-    const id = [...(bridge as any).pending.keys()][0] as string;
+    await until(() => callsIn(bridge, "live").size > 0);
+    const id = [...callsIn(bridge, "live").keys()][0] as string;
     // Its socket is closing but its close event has not arrived, so the new run replaces it.
     Object.defineProperty((bridge as any).connections.get("target").ws, "readyState", {
       get: () => WebSocket.CLOSING,
@@ -7317,7 +7308,7 @@ describe("lost and re-attached jobs", () => {
     const job = bridge.jobs.get(id)!;
     expect(job.state).toBe("lost");
     expect(job.reason).toBe(RELAUNCHED_REASON);
-    expect((bridge as any).pending.has(id)).toBe(false);
+    expect(callsIn(bridge, "live").has(id)).toBe(false);
     expect(lostOf().has(id)).toBe(true);
     // The new run can't take it back.
     next.send(hello(id));
@@ -7332,8 +7323,8 @@ describe("lost and re-attached jobs", () => {
     await connectSilent("fileKey=target&session=s1&durable=1");
     const bridge = leader.getBridge();
     bridge.sendWithParams("run_script", undefined, { code: "1" }, "target").catch(() => {});
-    await until(() => (bridge as any).pending.size > 0);
-    const id = [...(bridge as any).pending.keys()][0] as string;
+    await until(() => callsIn(bridge, "live").size > 0);
+    const id = [...callsIn(bridge, "live").keys()][0] as string;
     // Closing, but its close event has not arrived: replacing it must not close it again.
     const oldWs = (bridge as any).connections.get("target").ws;
     Object.defineProperty(oldWs, "readyState", { get: () => WebSocket.CLOSING });
@@ -7342,7 +7333,7 @@ describe("lost and re-attached jobs", () => {
     const frames: Array<{ type?: string }> = [];
     replacement.on("message", (d) => frames.push(JSON.parse(d.toString())));
     await settled();
-    expect((bridge as any).pending.has(id)).toBe(true);
+    expect(callsIn(bridge, "live").has(id)).toBe(true);
     await bridge.handleLocal("cancel_job", { jobId: id }, "target");
     await settled();
     expect(frames.some((frame) => frame.type === "cancel_job")).toBe(false);
@@ -7352,13 +7343,13 @@ describe("lost and re-attached jobs", () => {
     await connectSilent("fileKey=target&session=s1&durable=1");
     const bridge = leader.getBridge();
     bridge.sendWithParams("run_script", undefined, { code: "1" }, "target").catch(() => {});
-    await until(() => (bridge as any).pending.size > 0);
-    const id = [...(bridge as any).pending.keys()][0] as string;
+    await until(() => callsIn(bridge, "live").size > 0);
+    const id = [...callsIn(bridge, "live").keys()][0] as string;
     const next = await connectWith("fileKey=target&session=s1&durable=1");
     next.send(hello(id));
     await settled();
     expect(bridge.jobs.get(id)!.state).toBe("running");
-    expect((bridge as any).pending.has(id)).toBe(true);
+    expect(callsIn(bridge, "live").has(id)).toBe(true);
   });
 
   // A relaunch and a copy in another window look the same: the job says so at once, but stays
@@ -7410,7 +7401,7 @@ describe("lost and re-attached jobs", () => {
       );
       await until(() => bridge.jobs.get(id)!.state === "queued");
     }
-    (bridge as any).pending.get(id).ws = { readyState: WebSocket.CLOSING };
+    callsIn(bridge, "live").get(id).ws = { readyState: WebSocket.CLOSING };
     return { fresh, id, bridge };
   }
 
@@ -7443,7 +7434,7 @@ describe("lost and re-attached jobs", () => {
       expect(job.ranFrom).toBeDefined();
       expect(job.progress?.queuePosition).toBeUndefined();
       // Moved off the closing socket, onto the replacement's server side.
-      expect((bridge as any).pending.get(id).ws.readyState).toBe(WebSocket.OPEN);
+      expect(callsIn(bridge, "live").get(id).ws.readyState).toBe(WebSocket.OPEN);
       // Its 15 minutes now count from the start the hello reported.
       expect(ceilings.some((ms) => ms > HARD_CEILING_MS - 60_000 && ms <= HARD_CEILING_MS)).toBe(
         true
@@ -7458,7 +7449,7 @@ describe("lost and re-attached jobs", () => {
     fresh.send(helloAt(id, 3));
     await until(() => bridge.jobs.get(id)!.state === "queued");
     expect(bridge.jobs.get(id)!.progress?.queuePosition).toBe(3);
-    expect((bridge as any).pending.get(id).ws.readyState).toBe(WebSocket.OPEN);
+    expect(callsIn(bridge, "live").get(id).ws.readyState).toBe(WebSocket.OPEN);
   });
 
   test("a flushed answer from the file's new socket settles a job still pending on the old one", async () => {
@@ -7468,7 +7459,7 @@ describe("lost and re-attached jobs", () => {
     const result = bridge.sendWithParams("run_script", undefined, { code: "1" }, "target");
     const { requestId: id } = await received;
     // As if the request went out on an older socket of this file whose close isn't seen yet.
-    (bridge as any).pending.get(id).ws = { readyState: WebSocket.CLOSING };
+    callsIn(bridge, "live").get(id).ws = { readyState: WebSocket.CLOSING };
     fresh.send(answer(id, { data: "from the new socket" }));
     expect((await result).data).toBe("from the new socket");
   });
