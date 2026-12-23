@@ -13,6 +13,9 @@ paths:
 - Server and plugin always carry the same version. `CHANGELOG.md` (Keep a Changelog) gets a
   `## [x.y.z] - YYYY-MM-DD` entry in the same commit as the bump. `bun scripts/check-version.mjs`
   fails otherwise, and CI runs it on every push.
+- The same commit adds the version's compare link at the bottom of `CHANGELOG.md`
+  (`[x.y.z]: …/compare/v<previous>...vx.y.z`) and moves `[Unreleased]` on to `vx.y.z...HEAD`. No
+  script checks this, and it was missed from 0.7.8 to 0.15.0.
 - **A finished phase bumps the minor; a fix, hardening or tooling change bumps the patch;
   docs-only commits do not bump.** Done without being asked, in the task's last commit.
 - `0.2.0`–`0.5.0` were assigned after the fact: their tags mark where each phase finished, but the
