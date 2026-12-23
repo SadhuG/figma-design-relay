@@ -3,7 +3,7 @@ import { requireFigmaDesign } from "../figma/editor";
 import { getSceneNodeById } from "../figma/lookup";
 import { appendToParentIfProvided, positionNode } from "../figma/placement";
 import type { OperationInput } from "../registry";
-import { resolvePropertyKey } from "./properties";
+import { hasProperty, resolvePropertyKey } from "./properties";
 import { serializeComponentProperties } from "./serialize";
 import { variantAxes } from "./variants";
 
@@ -69,6 +69,37 @@ const resolveComponent = async (
   return node;
 };
 
+/** How long an instance gets to list a property its component already has, and how often to look. */
+const LISTING_WAIT_MS = 1000;
+const LISTING_POLL_MS = 25;
+
+/**
+ * Waits for the instance to list every property of `refs` that its component defines. Right after
+ * a component's properties were edited, Figma can report an instance without them for a moment.
+ * A name the component lacks too is not waited for: the caller refuses it.
+ */
+const awaitListedProperties = async (
+  instance: InstanceNode,
+  component: ComponentNode | null,
+  refs: string[],
+  toolName: string
+) => {
+  const missing = () =>
+    refs.filter((ref) => !hasProperty(Object.keys(instance.componentProperties), ref));
+  if (!component || missing().length === 0) return;
+  const owner = component.parent?.type === "COMPONENT_SET" ? component.parent : component;
+  const defined = Object.keys(owner.componentPropertyDefinitions);
+  const late = () => missing().filter((ref) => hasProperty(defined, ref));
+  for (let waited = 0; late().length > 0; waited += LISTING_POLL_MS) {
+    if (waited >= LISTING_WAIT_MS) {
+      throw new Error(
+        `${toolName}: Figma does not list "${late().join('", "')}" on instance ${instance.id} yet, though "${owner.name}" has it. Nothing was set. Try again in a moment.`
+      );
+    }
+    await new Promise((resolve) => setTimeout(resolve, LISTING_POLL_MS));
+  }
+};
+
 /**
  * Maps display names to full property keys and checks each value against the property's
  * type, so `setProperties` only sees values Figma will accept.
@@ -78,8 +109,10 @@ const resolvePropertyValues = async (
   input: PropertyValues,
   toolName: string
 ): Promise<PropertyValues> => {
+  const component = await instance.getMainComponentAsync();
+  await awaitListedProperties(instance, component, Object.keys(input), toolName);
   const current = instance.componentProperties;
-  const axes = variantAxesOf(await instance.getMainComponentAsync());
+  const axes = variantAxesOf(component);
   // A Map, so keys such as "toString" never collide with Object.prototype.
   const resolved = new Map<string, string | boolean>();
   for (const [ref, value] of Object.entries(input)) {

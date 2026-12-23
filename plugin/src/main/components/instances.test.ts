@@ -239,6 +239,41 @@ describe("set_instance_properties", () => {
     ).rejects.toThrow(`property "Show icon#2:0" on ${instance.id} needs a boolean`);
   });
 
+  /** Figma can take a moment to list a property on an instance after the set's were edited. */
+  const lagging = (reads: number) => {
+    const instance = makeInstance(buttonVariants[0]);
+    const read = Object.getOwnPropertyDescriptor(instance, "componentProperties")!.get!;
+    let left = reads;
+    Object.defineProperty(instance, "componentProperties", {
+      get: () => {
+        const { "Label#1:0": label, ...rest } = read.call(instance);
+        return left-- > 0 ? rest : { "Label#1:0": label, ...rest };
+      },
+    });
+    return instance;
+  };
+
+  test("waits for a property the component has and the instance does not list yet", async () => {
+    const instance = lagging(3);
+    const set = { nodeIds: [instance.id], params: { properties: { Label: "Save" } } };
+    expect(await setInstanceProperties(set)).toMatchObject({
+      componentProperties: { "Label#1:0": { value: "Save" } },
+      verified: true,
+    });
+  });
+
+  test("a property that never shows up is refused with what to do, a wrong name at once", async () => {
+    const instance = lagging(Infinity);
+    const set = (properties: Record<string, string>) =>
+      setInstanceProperties({ nodeIds: [instance.id], params: { properties } });
+    await expect(set({ Label: "Save" })).rejects.toThrow(
+      /does not list "Label" on instance I:1 yet.*Nothing was set.*Try again/
+    );
+    const start = Date.now();
+    await expect(set({ Size: "Large" })).rejects.toThrow('has no property "Size"');
+    expect(Date.now() - start).toBeLessThan(200);
+  });
+
   test("reports unconfirmed values and non-instances per node", async () => {
     const instance = makeInstance(buttonVariants[0]);
     const result = await setInstanceProperties({

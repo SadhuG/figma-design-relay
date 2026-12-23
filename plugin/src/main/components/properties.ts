@@ -32,6 +32,10 @@ const isAuthoredType = (value: unknown): value is AuthoredPropertyType =>
 /** Non-variant property keys carry a unique `#id` suffix, e.g. `Label#12:3`. */
 const displayName = (key: string) => key.replace(/#\d+:\d+$/, "");
 
+/** Whether `ref`, a full key or display name, is one of `keys`. */
+export const hasProperty = (keys: readonly string[], ref: string) =>
+  keys.some((key) => key === ref || displayName(key) === ref);
+
 /** Finds a property key by full key or display name. */
 export const resolvePropertyKey = (
   keys: readonly string[],
