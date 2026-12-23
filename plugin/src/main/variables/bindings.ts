@@ -67,6 +67,16 @@ const SHORTHANDS: Record<string, VariableBindableNodeField[]> = {
   paddingY: ["paddingTop", "paddingBottom"],
 };
 
+/**
+ * Figma stores these whole-shape fields as one binding per corner or side on a layer that has
+ * them, and unbinding the whole-shape field there does nothing (seen live), so they are bound
+ * part by part. Other shapes, such as an ellipse, hold the whole-shape binding itself.
+ */
+const PARTS: Partial<Record<string, VariableBindableNodeField[]>> = {
+  cornerRadius: ["topLeftRadius", "topRightRadius", "bottomLeftRadius", "bottomRightRadius"],
+  strokeWeight: ["strokeTopWeight", "strokeRightWeight", "strokeBottomWeight", "strokeLeftWeight"],
+};
+
 type Field =
   | { kind: "node"; name: VariableBindableNodeField }
   | { kind: "text"; name: VariableBindableTextField }
@@ -128,14 +138,18 @@ const readPaints = (node: SceneNode, field: PaintField): readonly Paint[] => {
   return paints;
 };
 
-/** The alias currently bound to `field`. A cornerRadius binding is reported per corner. */
+const onEachPart = (node: SceneNode, binding: Binding): Binding[] => {
+  const parts = PARTS[binding.field.name];
+  if (!parts?.every((name) => name in node)) return [binding];
+  return parts.map((name) => ({ ...binding, field: { kind: "node", name } }));
+};
+
+/** The alias currently bound to `field`. */
 const readBinding = (node: SceneNode, field: Field, paintIndex: number) => {
   const bound = node.boundVariables ?? {};
   switch (field.kind) {
     case "node":
-      return field.name === "cornerRadius"
-        ? (bound.cornerRadius ?? bound.topLeftRadius)
-        : bound[field.name];
+      return bound[field.name];
     case "text":
       return bound[field.name]?.[0];
     case "paint": {
@@ -315,7 +329,7 @@ const bindOnNode = async (nodeId: string, bindings: Binding[], paintIndex: numbe
   }
 
   const results = [];
-  for (const { field, variable } of bindings) {
+  for (const { field, variable } of bindings.flatMap((binding) => onEachPart(node, binding))) {
     const previous = await refOf(readBinding(node, field, paintIndex));
     if (field.kind === "paint") {
       bindPaint(node, field.name, paintIndex, variable);

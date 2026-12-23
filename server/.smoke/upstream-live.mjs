@@ -80,6 +80,20 @@ const PNG =
 
 const ids = {};
 let startPage;
+/** Whether this plan let the suite add a second mode. */
+let secondMode = false;
+
+// Styles and variables belong to the whole file and are looked up by name, so a file that already
+// has one of the suite's names is left alone rather than changed.
+const taken = await read(
+  `const s = [...await figma.getLocalPaintStylesAsync(), ...await figma.getLocalTextStylesAsync(), ...await figma.getLocalEffectStylesAsync()]; const c = await figma.variables.getLocalVariableCollectionsAsync(); const v = await figma.variables.getLocalVariablesAsync(); return [...s.filter(s => s.name.startsWith("Live/")), ...c.filter(c => /^Live (Theme|Tokens|Flags)$/.test(c.name)), ...v.filter(v => v.name.startsWith("live/") || v.name === "live-flag")].map(x => x.name)`
+);
+if (taken.length > 0) {
+  console.error(`This file already has ${taken.join(", ")}. Remove them or name another file.`);
+  await client.close().catch(() => {});
+  rmSync(work, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  process.exit(2);
+}
 try {
   await test("setup: a page with layers to work on", async () => {
     const made = await read(`
@@ -190,6 +204,31 @@ try {
       "unbound"
     );
   });
+  await test("bind and unbind a whole corner radius and stroke weight", async () => {
+    for (const [make, corners, sides] of [
+      ["createFrame", 4, 4],
+      ["createRectangle", 4, 4],
+      ["createSection", 4, 1],
+      ["createEllipse", 1, 1],
+      ["createStar", 1, 1],
+    ]) {
+      const id = await read(`return figma.${make}().id`);
+      const keys = `${node(id)} return Object.keys(n.boundVariables ?? {}).length`;
+      try {
+        for (const [field, count] of [
+          ["cornerRadius", corners],
+          ["strokeWeight", sides],
+        ]) {
+          await call("bind_variables", { nodeId: id, bindings: { [field]: "live/space" } });
+          eq(await read(keys), count, `${make} ${field} bound`);
+          await call("bind_variables", { nodeId: id, bindings: { [field]: null } });
+          eq(await read(keys), 0, `${make} ${field} unbound`);
+        }
+      } finally {
+        await read(`${node(id)} n.remove(); return 1`);
+      }
+    }
+  });
   await test("set_variable_mode, and the reads show it", async () => {
     await call("set_variable_mode", { nodeId: ids.a, collection: "Live Theme", mode: "Light" });
     const doc = await raw("get_node", { nodeId: ids.a });
@@ -218,6 +257,7 @@ try {
       ["Live Tokens", "Day"],
       "renamed"
     );
+    secondMode = !reply.error;
     return reply.error ? `mode refused: ${reply.text.slice(0, 140)}` : "a second mode was added";
   });
 
@@ -228,7 +268,7 @@ try {
       solid: { variable: "live/bg" },
     });
     ids.paint = solid.styleId;
-    await call("create_paint_style", {
+    const fade = await call("create_paint_style", {
       name: "Live/Fade",
       gradient: {
         angle: 90,
@@ -238,6 +278,7 @@ try {
         ],
       },
     });
+    ids.fade = fade.styleId;
     eq(
       await read(
         `const s = await figma.getLocalPaintStylesAsync(); return s.filter(s => s.name.startsWith("Live/")).map(s => [s.name, s.paints[0].type]).sort()`
@@ -539,6 +580,7 @@ try {
       /solid paints/
     );
     eq(await read(`${node(line)} return Object.keys(n.boundVariables)`), [], "bindings");
+    if (secondMode) return "the plan allows more modes, so there is no mode refusal to check";
     return refused(
       "update_variable_collection",
       {
@@ -767,7 +809,7 @@ try {
         (await figma.getNodeByIdAsync(${JSON.stringify(ids.page)}))?.remove();
         const c = ${JSON.stringify(ids.collection ?? "")} && await figma.variables.getVariableCollectionByIdAsync(${JSON.stringify(ids.collection ?? "x")}).catch(() => null);
         if (c) c.remove();
-        for (const id of ${JSON.stringify([ids.paint, ids.textStyle, ids.effect].filter(Boolean))}) (await figma.getStyleByIdAsync(id).catch(() => null))?.remove();
+        for (const id of ${JSON.stringify([ids.paint, ids.fade, ids.textStyle, ids.effect].filter(Boolean))}) (await figma.getStyleByIdAsync(id).catch(() => null))?.remove();
         return 1;`);
     });
   }

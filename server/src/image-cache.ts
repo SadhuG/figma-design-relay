@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto";
-import { readFile, stat } from "node:fs/promises";
+import { stat } from "node:fs/promises";
 import { fetchImageBytes, MAX_IMAGE_BYTES } from "./image-fetch.js";
+import { readImageFile } from "./image-source.js";
+import { nodeFs } from "./svg.js";
 import { resolveWorkspacePath } from "./workspace-path.js";
 
 /** Most image hashes remembered per file; the oldest go first. */
@@ -150,11 +152,17 @@ export async function resolveImageSource(
   return {
     key: cache.key({ path: resolvedPath, mtimeMs: info.mtimeMs, size: info.size }),
     load: async () => {
-      const bytes = await readFile(resolvedPath);
+      const { bytes } = await readImageFile(
+        source,
+        workspaceRoot,
+        nodeFs,
+        undefined,
+        "image source"
+      );
       if (bytes.length > MAX_IMAGE_BYTES) {
         throw new Error(`Image exceeds ${MAX_IMAGE_BYTES} bytes`);
       }
-      return bytes.toString("base64");
+      return Buffer.from(bytes).toString("base64");
     },
   };
 }

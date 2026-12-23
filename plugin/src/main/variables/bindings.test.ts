@@ -12,6 +12,9 @@ type FakeVariable = {
 type FakePaint = { type: string; color?: unknown; boundVariables?: { color?: Alias } };
 
 const CORNERS = ["topLeftRadius", "topRightRadius", "bottomLeftRadius", "bottomRightRadius"];
+const SIDES = ["strokeTopWeight", "strokeRightWeight", "strokeBottomWeight", "strokeLeftWeight"];
+/** Shapes without corners or sides of their own hold the whole-shape binding itself. */
+const WHOLE_SHAPES = ["ELLIPSE", "TEXT"];
 
 const variables: FakeVariable[] = [
   { id: "VariableID:1:1", name: "color/primary", resolvedType: "COLOR", scopes: ["ALL_SCOPES"] },
@@ -63,9 +66,18 @@ const makeNode = (id: string, type = "FRAME", extra: Record<string, unknown> = {
     paddingLeft: 0,
     itemSpacing: 0,
     cornerRadius: 0,
+    strokeWeight: 1,
+    ...(WHOLE_SHAPES.includes(type)
+      ? {}
+      : Object.fromEntries([...CORNERS, ...SIDES].map((name) => [name, 0]))),
     setBoundVariable(field: string, variable: FakeVariable | null) {
-      // Figma reports a cornerRadius binding on each corner.
-      const fields = field === "cornerRadius" ? CORNERS : [field];
+      // As Figma does (seen live): the whole-shape fields bind each corner or side, and
+      // unbinding them does nothing.
+      const parts = WHOLE_SHAPES.includes(type)
+        ? undefined
+        : { cornerRadius: CORNERS, strokeWeight: SIDES }[field];
+      if (parts && !variable) return;
+      const fields = parts ?? [field];
       for (const name of fields) {
         if (!variable) delete boundVariables[name];
         else if (type === "TEXT" && name.startsWith("font"))
@@ -162,6 +174,43 @@ describe("bind_variables", () => {
     });
     expect(node.boundVariables.topRightRadius).toEqual(aliasOf(variables[2]));
     expect(result).toMatchObject({ verified: true });
+  });
+
+  test.each([
+    ["cornerRadius", CORNERS],
+    ["strokeWeight", SIDES],
+  ])("binds and unbinds %s on every corner or side", async (field, parts) => {
+    const node = addNode("1:1");
+    await bindVariables({ nodeIds: ["1:1"], params: { bindings: { [field]: "radius/md" } } });
+    expect(Object.keys(node.boundVariables).sort()).toEqual([...parts].sort());
+    await bindVariables({ nodeIds: ["1:1"], params: { bindings: { [field]: null } } });
+    expect(node.boundVariables).toEqual({});
+  });
+
+  test("returns what each corner was bound to before", async () => {
+    const node = addNode("1:1");
+    node.boundVariables.topLeftRadius = aliasOf(variables[1]);
+    node.boundVariables.bottomRightRadius = aliasOf(variables[3]);
+    const result = await bindVariables({
+      nodeIds: ["1:1"],
+      params: { bindings: { cornerRadius: "radius/md" } },
+    });
+    expect(result).toMatchObject({
+      bindings: [
+        { field: "topLeftRadius", previous: { name: "space/md" } },
+        { field: "topRightRadius", previous: null },
+        { field: "bottomLeftRadius", previous: null },
+        { field: "bottomRightRadius", previous: { name: "font/size/body" } },
+      ],
+    });
+  });
+
+  test("binds strokeWeight itself on a shape without sides", async () => {
+    const node = addNode("1:1", "ELLIPSE");
+    await bindVariables({ nodeIds: ["1:1"], params: { bindings: { strokeWeight: "radius/md" } } });
+    expect(Object.keys(node.boundVariables)).toEqual(["strokeWeight"]);
+    await bindVariables({ nodeIds: ["1:1"], params: { bindings: { strokeWeight: null } } });
+    expect(node.boundVariables).toEqual({});
   });
 
   test("binds a solid fill at paintIndex, creating one when the slot is empty", async () => {
@@ -276,7 +325,7 @@ describe("bind_variables", () => {
       params: { bindings: { cornerRadius: "space/md" } },
     });
     expect(result).toMatchObject({
-      warnings: [expect.stringContaining('"space/md" is scoped to GAP')],
+      warnings: [expect.stringContaining("will not offer it for cornerRadius")],
     });
   });
 

@@ -2,7 +2,7 @@ import type { Stats } from "node:fs";
 import * as fsPromises from "node:fs/promises";
 import path from "node:path";
 import { MAX_SVG_BYTES } from "./schema.js";
-import { isInsideWorkspace } from "./workspace-path.js";
+import { isInsideWorkspace, isSameFile } from "./workspace-path.js";
 
 /**
  * create_svg's source loader. Inline markup passes through; a file path is read
@@ -116,14 +116,6 @@ function hasSvgRoot(source: string): boolean {
     rest = rest.slice(end + close.length).trimStart();
   }
   return /^<svg[\s/>]/.test(rest);
-}
-
-/**
- * Compares filesystem identities rather than path strings. Node exposes the
- * device and inode/file-index values through Stats on both POSIX and Windows.
- */
-export function isSameFile(opened: Stats, current: Stats): boolean {
-  return opened.dev === current.dev && opened.ino === current.ino;
 }
 
 /**

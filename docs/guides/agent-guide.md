@@ -130,7 +130,8 @@ These tools run in design files only, except `set_image_fill` (also FigJam) and 
 - **Anything that deletes needs `confirm: true`:** `delete_variables`, `delete_styles`,
   `delete_component_property`, and removing modes with `update_variable_collection`.
 - **`set_reactions` replaces every reaction on the layer.** Send back the ones to keep, read
-  with `get_prototype_connections`. The reply returns what was there before.
+  with `get_prototype_connections`. Leave out one whose destination reads `missing`: Figma has no
+  layer to link it to, so the call is refused. The reply returns what was there before.
 - **A plan can cap the modes in a collection.** Figma's refusal says so, and `whoami` then
   remembers the limit.
 

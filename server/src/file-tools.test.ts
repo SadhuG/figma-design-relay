@@ -116,6 +116,20 @@ test("overwrite refuses a folder swapped for an outside link, keeping the file t
   expect(await readdir(outside)).toEqual(["icon.png"]);
 });
 
+test("overwrite works for a file name near the length limit", async () => {
+  const file = path.join(workspace, `${"a".repeat(220)}.png`);
+  await writeFile(file, "old");
+  await replaceWorkspaceFile(workspace, file, Buffer.from("new"));
+  expect(await readFile(file, "utf8")).toBe("new");
+});
+
+test.skipIf(process.platform === "win32")("overwrite keeps the file's permissions", async () => {
+  const file = path.join(workspace, "icon.png");
+  await writeFile(file, "old", { mode: 0o600 });
+  await replaceWorkspaceFile(workspace, file, Buffer.from("new"));
+  expect((await stat(file)).mode & 0o777).toBe(0o600);
+});
+
 test("overwrite never replaces a folder", async () => {
   await mkdir(path.join(workspace, "icon.png"));
   const result = await executeSaveScreenshots(sender, [

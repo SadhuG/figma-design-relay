@@ -64,9 +64,9 @@ Adding a tool? Use the `add-mcp-tool` skill — it is a checklist across both pa
   re-check of the path after the read (dev/ino, size, mtime). Node has no openat/O_BENEATH, so a
   directory swapped and swapped back around the read is the residual, accepted race.
 - **Replace files only through `replaceWorkspaceFile`** (`src/workspace-path.ts`; `save_screenshots`
-  with `overwrite: true`): it writes a new temporary file beside the target, checks that file's real
-  path, then renames it, so a folder swapped for an outside link never costs a file there. Every
-  other write stays exclusive (`wx`).
+  with `overwrite: true`): it opens a new temporary file beside the target, checks that the open
+  file is the one inside the workspace, writes it, then renames it. Every other write stays
+  exclusive (`wx`).
 - **The relay's `fileKey` is usually not a Figma file key.** `figma.fileKey` is exposed only to
   private plugins, so this plugin connects under a document key starting `relay-` (a second
   window adds a session-only `-w…` suffix). The id is stored with the file's name and replaced
