@@ -1,4 +1,4 @@
-import { serializePaints } from "../appearance/paints";
+import { previousPaintFields, snapshotPaints } from "../appearance/fills";
 import { runBatch } from "../batch";
 import { getSceneNodeById } from "../figma/lookup";
 import type { OperationInput } from "../registry";
@@ -36,7 +36,7 @@ export const setImageFill = async ({ nodeIds, params }: OperationInput<"set_imag
     if (!("fills" in node)) {
       throw new Error(`Node does not support fills: ${node.id} (${node.type})`);
     }
-    const previousFills = serializePaints(node.fills, { includeHidden: true });
+    const previous = snapshotPaints(node, "fill");
     node.fills = [{ type: "IMAGE", imageHash: image.hash, scaleMode }];
     const [applied] = typeof node.fills === "symbol" ? [] : node.fills;
     if (applied?.type !== "IMAGE" || applied.imageHash !== image.hash) {
@@ -45,7 +45,7 @@ export const setImageFill = async ({ nodeIds, params }: OperationInput<"set_imag
     return {
       nodeId: node.id,
       nodeName: node.name,
-      previousFills,
+      ...previousPaintFields(previous, "previousFills"),
       imageHash: image.hash,
       scaleMode,
       verified: true,

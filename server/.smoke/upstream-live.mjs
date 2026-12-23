@@ -378,6 +378,33 @@ try {
       "properties"
     );
   });
+  await test("a refused binding puts the earlier ones back", async () => {
+    const made = await read(`await figma.loadFontAsync({ family: "Inter", style: "Regular" });
+      const inner = figma.createComponent(); inner.name = "Live inner"; const t = figma.createText(); t.characters = "In"; inner.appendChild(t);
+      const outer = figma.createComponent(); outer.name = "Live outer"; const first = figma.createText(); first.characters = "Out"; outer.appendChild(first);
+      const nested = inner.createInstance(); outer.appendChild(nested);
+      const old = outer.addComponentProperty("Old", "TEXT", "Out"); first.componentPropertyReferences = { characters: old };
+      return { outer: outer.id, first: first.id, nested: nested.children[0].id, old }`);
+    const said = await refused(
+      "add_component_property",
+      {
+        componentId: made.outer,
+        name: "New",
+        type: "TEXT",
+        defaultValue: "x",
+        bindTo: [made.first, made.nested],
+      },
+      /removed again/
+    );
+    eq(
+      await read(
+        `const f = await figma.getNodeByIdAsync("${made.first}"); const o = await figma.getNodeByIdAsync("${made.outer}"); return [f.componentPropertyReferences.characters, Object.keys(o.componentPropertyDefinitions)]`
+      ),
+      [made.old, [made.old]],
+      "earlier binding"
+    );
+    return said;
+  });
   await test("create_instance and set_instance_properties", async () => {
     const made = await call("create_instance", {
       componentId: ids.set,
@@ -573,6 +600,44 @@ try {
     );
     await call("clear_paints", { nodeIds: [ids.rect, ids.a] });
     eq(await read(`${node(ids.a)} return n.fills.length`), 0, "cleared");
+  });
+  await test("clear_paints returns paints a script can restore", async () => {
+    const rect = await read(`const r = figma.createRectangle(); r.name = "Live paints";
+      const s = figma.createPaintStyle(); s.name = "Live/Restore"; s.paints = [
+        { type: "SOLID", color: { r: 1, g: 0, b: 0 }, blendMode: "MULTIPLY", opacity: 0.4 },
+        { type: "SOLID", color: { r: 0, g: 0, b: 1 }, visible: false }];
+      await r.setFillStyleIdAsync(s.id);
+      return { id: r.id, style: s.id, fills: r.fills }`);
+    try {
+      const cleared = await call("clear_paints", { nodeId: rect.id });
+      eq(cleared.previousStyleId, rect.style, "style id");
+      eq(
+        await read(
+          `${node(rect.id)} n.fills = ${JSON.stringify(cleared.previousPaints)}; return n.fills`
+        ),
+        rect.fills,
+        "restored paints"
+      );
+      const text = await read(`await figma.loadFontAsync({ family: "Inter", style: "Regular" });
+        const t = figma.createText(); t.name = "Live mixed"; t.characters = "Hi you";
+        t.setRangeFills(0, 3, [{ type: "SOLID", color: { r: 1, g: 0, b: 0 } }]);
+        await t.setRangeFillStyleIdAsync(3, 6, "${rect.style}");
+        return { id: t.id, segments: t.getStyledTextSegments(["fills", "fillStyleId"]) }`);
+      const { previousRanges } = await call("clear_paints", { nodeId: text.id });
+      eq(await read(`${node(text.id)} return n.fills`), [], "text cleared");
+      eq(
+        await read(`${node(text.id)} await figma.loadFontAsync(n.fontName);
+          for (const r of ${JSON.stringify(previousRanges)}) {
+            if (r.styleId) await n.setRangeFillStyleIdAsync(r.start, r.end, r.styleId);
+            else n.setRangeFills(r.start, r.end, r.paints);
+          }
+          return n.getStyledTextSegments(["fills", "fillStyleId"])`),
+        text.segments,
+        "restored text ranges"
+      );
+    } finally {
+      await read(`(await figma.getStyleByIdAsync("${rect.style}"))?.remove(); return 1`);
+    }
   });
   await test("set_stroke_properties, one side", async () => {
     await call("set_stroke_properties", { nodeId: ids.a, strokeWeight: 1, strokeBottomWeight: 4 });

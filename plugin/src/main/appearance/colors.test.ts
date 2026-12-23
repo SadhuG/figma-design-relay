@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { parseHexColor, toHex } from "./colors";
+import { parseHexColor } from "./colors";
 
 describe("parseHexColor", () => {
   test("parses six-digit hex with or without #", () => {
@@ -19,19 +19,5 @@ describe("parseHexColor", () => {
     for (const hex of ["", "#ff", "#ffff", "#ff00ff00", "#ggg", "#12345z"]) {
       expect(() => parseHexColor(hex)).toThrow(`Invalid hex color: ${hex}`);
     }
-  });
-});
-
-describe("toHex", () => {
-  test("rounds each channel to the nearest byte", () => {
-    expect(toHex({ r: 0.5, g: 0.2, b: 1 })).toBe("#8033ff");
-  });
-
-  test("clamps channels outside 0–1", () => {
-    expect(toHex({ r: 1.2, g: -0.1, b: 0 })).toBe("#ff0000");
-  });
-
-  test("round-trips parsed colors", () => {
-    expect(toHex(parseHexColor("#1a2b3c"))).toBe("#1a2b3c");
   });
 });

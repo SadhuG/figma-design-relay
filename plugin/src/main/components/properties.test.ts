@@ -183,6 +183,41 @@ describe("add_component_property", () => {
     );
     expect(card.definitions).toEqual({});
   });
+
+  test("gives layers their earlier bindings back when a later layer is refused", async () => {
+    const title = nodes.get("20:1");
+    if (!title) throw new Error("fixture");
+    title.componentPropertyReferences = { characters: "Old#1:0", visible: "Shown#2:0" };
+    await expect(
+      addComponentProperty({
+        nodeIds: ["20:0"],
+        params: { name: "Title", type: "TEXT", defaultValue: "x", bindTo: ["20:1", "20:2"] },
+      })
+    ).rejects.toThrow("so it was removed again");
+    expect(title.componentPropertyReferences).toEqual({
+      characters: "Old#1:0",
+      visible: "Shown#2:0",
+    });
+    expect(card.definitions).toEqual({});
+  });
+
+  test("names a layer whose earlier binding could not be put back", async () => {
+    let references: Record<string, string> = { characters: "Old#1:0" };
+    Object.defineProperty(nodes.get("20:1"), "componentPropertyReferences", {
+      get: () => references,
+      set: (next: Record<string, string>) => {
+        if (next.characters === "Old#1:0") throw new Error("locked");
+        references = next;
+      },
+    });
+    await expect(
+      addComponentProperty({
+        nodeIds: ["20:0"],
+        params: { name: "Title", type: "TEXT", defaultValue: "x", bindTo: ["20:1", "20:2"] },
+      })
+    ).rejects.toThrow("The earlier bindings of 20:1 could not be put back; bind them again.");
+    expect(card.definitions).toEqual({});
+  });
 });
 
 describe("edit_component_property", () => {

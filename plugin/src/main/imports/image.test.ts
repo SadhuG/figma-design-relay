@@ -54,3 +54,12 @@ test("set_image_fill validates its input before decoding", async () => {
   );
   expect(createdImages).toBe(0);
 });
+
+test("set_image_fill returns the fills and style it replaced as Figma holds them", async () => {
+  const fills = [{ type: "SOLID", color: { r: 1, g: 0, b: 0 }, blendMode: "MULTIPLY" }];
+  Object.assign(nodes.get("1:1") ?? {}, { fills, fillStyleId: "S:brand," });
+  expect(await setImageFill({ nodeIds: ["1:1"], params: { imageBase64: "AAA" } })).toMatchObject({
+    previousFills: fills,
+    previousStyleId: "S:brand,",
+  });
+});

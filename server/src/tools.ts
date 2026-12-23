@@ -1,6 +1,6 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { createHash, randomUUID } from "node:crypto";
-import { mkdir, readFile, realpath, rename, stat, unlink, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { mkdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { z } from "zod";
 import type { Node } from "./node.js";
@@ -130,7 +130,7 @@ import {
   type ImageResize,
   type ResolvedImageSource,
 } from "./image-cache.js";
-import { isInsideWorkspace, resolveWorkspacePath } from "./workspace-path.js";
+import { isInsideWorkspace, replaceWorkspaceFile, resolveWorkspacePath } from "./workspace-path.js";
 import { loadSvgSource } from "./svg.js";
 import {
   buildProcessOp,
@@ -1658,7 +1658,7 @@ export function registerTools(
 
   server.tool(
     "clear_paints",
-    "Remove every fill (target='fill', default) or stroke (target='stroke') from one or more nodes, also unlinking any paint style. Returns the previous paints per node so they can be restored. Works in design files, FigJam and Slides; refused in Dev Mode.",
+    "Remove every fill (target='fill', default) or stroke (target='stroke') from one or more nodes, also unlinking any paint style. Returns what was there per node, so run_script can restore it: previousPaints in Figma's own paint format (previousStyleId is the unlinked style; text with mixed fills returns previousRanges). A shape whose regions have different fills is refused. Works in design files, FigJam and Slides; refused in Dev Mode.",
     clearPaintsShape.shape,
     async (args): Promise<ToolResult> => {
       const parsed = parseToolInput(toolInputSchemas.clear_paints, args);
@@ -1774,7 +1774,7 @@ export function registerTools(
 
   server.tool(
     "set_image_fill",
-    "Replace the fills of existing nodes with an image from a local file path (inside the MCP server working directory), remote URL, or data URI, using FILL, FIT, CROP or TILE scaling. Supports nodeId or nodeIds; the image is uploaded once and per-node errors are reported. Returns the previous fills and the image hash. Images over 4096 px are shrunk to fit. Works in design files and FigJam; refused in Slides and Dev Mode. To add an image above a layer's existing fills, use create_image with targetNodeId.",
+    "Replace the fills of existing nodes with an image from a local file path (inside the MCP server working directory), remote URL, or data URI, using FILL, FIT, CROP or TILE scaling. Supports nodeId or nodeIds; the image is uploaded once and per-node errors are reported. Returns the image hash and previousFills in Figma's own paint format (previousStyleId is the unlinked style; text with mixed fills returns previousRanges). A shape whose regions have different fills is refused. Images over 4096 px are shrunk to fit. Works in design files and FigJam; refused in Slides and Dev Mode. To add an image above a layer's existing fills, use create_image with targetNodeId.",
     setImageFillShape.shape,
     async (args): Promise<ToolResult> => {
       const parsed = parseToolInput(toolInputSchemas.set_image_fill, args);
@@ -3365,7 +3365,7 @@ async function saveScreenshotItemToFile(
     const bytesWritten = await writeBase64ToFile(
       screenshotExport.base64,
       resolvedOutputPath,
-      item.overwrite ?? false
+      item.overwrite ? workspaceRoot : undefined
     );
 
     return {
@@ -3394,40 +3394,17 @@ async function saveScreenshotItemToFile(
  * Writes base64-encoded bytes to a file, creating parent directories as needed.
  * @param base64 - Base64-encoded file contents.
  * @param outputPath - Destination file path, already checked to be inside the workspace.
- * @param overwrite - Replace an existing file instead of failing.
+ * @param replaceInside - Replace an existing file, inside this folder, instead of failing.
  * @returns Number of bytes written.
  */
 async function writeBase64ToFile(
   base64: string,
   outputPath: string,
-  overwrite: boolean
+  replaceInside: string | undefined
 ): Promise<number> {
   const bytes = Buffer.from(base64, "base64");
-  return overwrite ? replaceFile(bytes, outputPath) : writeBytesToFile(bytes, outputPath);
-}
-
-/**
- * Writes bytes to a file, replacing one already there. The bytes land in a temporary file beside
- * it first, so a failed write leaves the old file whole; the rename swaps the name itself, so a
- * link at the destination is replaced, never written through.
- */
-async function replaceFile(bytes: Uint8Array, outputPath: string): Promise<number> {
-  const existing = await stat(outputPath).catch(() => undefined);
-  if (existing?.isDirectory()) {
-    throw new Error(
-      `outputPath must name a file, such as out/result.png; ${outputPath} is a folder.`
-    );
-  }
-  const folder = path.dirname(outputPath);
-  await mkdir(folder, { recursive: true });
-  const temp = path.join(folder, `.${path.basename(outputPath)}.${randomUUID()}.tmp`);
-  try {
-    await writeFile(temp, bytes, { flag: "wx" });
-    await rename(temp, outputPath);
-  } catch (err) {
-    await unlink(temp).catch(() => {});
-    throw err;
-  }
+  if (replaceInside === undefined) return writeBytesToFile(bytes, outputPath);
+  await replaceWorkspaceFile(replaceInside, outputPath, bytes);
   return bytes.length;
 }
 

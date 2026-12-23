@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { executeSaveScreenshots, registerTools, sameFileSender } from "./tools.js";
 import { exportAssets } from "./assets.js";
+import { replaceWorkspaceFile } from "./workspace-path.js";
 import type { BridgeResponse } from "./types.js";
 
 /**
@@ -101,6 +102,18 @@ test("screenshots replace an existing file only with overwrite: true", async () 
   expect(await readFile(file, "utf8")).toBe("new");
   // No temporary file is left beside it.
   expect(await readdir(workspace)).toEqual(["icon.png"]);
+});
+
+// The state a folder swap leaves behind when it lands after the caller's last path check.
+test("overwrite refuses a folder swapped for an outside link, keeping the file there", async () => {
+  await writeFile(path.join(outside, "icon.png"), "private");
+  await symlink(outside, path.join(workspace, "out"), "junction");
+  await expect(
+    replaceWorkspaceFile(workspace, path.join(workspace, "out", "icon.png"), Buffer.from("new"))
+  ).rejects.toThrow("outside");
+  expect(await readFile(path.join(outside, "icon.png"), "utf8")).toBe("private");
+  // The temporary file is cleaned up too.
+  expect(await readdir(outside)).toEqual(["icon.png"]);
 });
 
 test("overwrite never replaces a folder", async () => {

@@ -31,18 +31,73 @@ test("clear_paints removes fills and returns what was there", async () => {
     nodeId: "1:1",
     nodeName: "Ghost",
     target: "fill",
-    previousPaints: [{ type: "SOLID", color: "#ffffff", opacity: 1 }],
+    previousPaints: [{ type: "SOLID", color: { r: 1, g: 1, b: 1 }, opacity: 1 }],
     verified: true,
   });
   expect(nodes.get("1:1")?.fills).toEqual([]);
 });
 
-test("clear_paints keeps hidden paints in the snapshot it returns", async () => {
-  const node = nodes.get("1:1");
-  if (node) node.fills = [{ type: "SOLID", color: { r: 0, g: 0, b: 0 }, visible: false }];
+test("clear_paints returns every paint as Figma holds it, and the style it unlinks", async () => {
+  const fills = [
+    {
+      type: "SOLID",
+      color: { r: 0, g: 0, b: 0 },
+      visible: false,
+      blendMode: "MULTIPLY",
+      boundVariables: { color: { type: "VARIABLE_ALIAS", id: "VariableID:1:2" } },
+    },
+    { type: "IMAGE", scaleMode: "TILE", imageHash: "abc", scalingFactor: 0.5, rotation: 90 },
+    { type: "VIDEO", scaleMode: "FILL", videoHash: "def" },
+  ];
+  Object.assign(nodes.get("1:1") ?? {}, { fills, fillStyleId: "S:brand," });
   expect(await clearPaints({ nodeIds: ["1:1"], params: {} })).toMatchObject({
-    previousPaints: [{ type: "SOLID", color: "#000000", visible: false }],
+    previousPaints: fills,
+    previousStyleId: "S:brand,",
   });
+});
+
+test("clear_paints returns the stroke style when it clears strokes", async () => {
+  Object.assign(nodes.get("1:1") ?? {}, { fillStyleId: "S:fill,", strokeStyleId: "S:line," });
+  expect(await clearPaints({ nodeIds: ["1:1"], params: { target: "stroke" } })).toMatchObject({
+    previousPaints: [],
+    previousStyleId: "S:line,",
+  });
+});
+
+test("clear_paints returns text with mixed fills range by range", async () => {
+  const red = [{ type: "SOLID", color: { r: 1, g: 0, b: 0 } }];
+  const blue = [{ type: "SOLID", color: { r: 0, g: 0, b: 1 } }];
+  nodes.set("1:3", {
+    id: "1:3",
+    type: "TEXT",
+    name: "Title",
+    fills: Symbol("mixed"),
+    fillStyleId: Symbol("mixed"),
+    getStyledTextSegments: () => [
+      { characters: "Hi ", start: 0, end: 3, fills: red, fillStyleId: "S:red," },
+      { characters: "you", start: 3, end: 6, fills: blue, fillStyleId: "" },
+    ],
+  });
+  const result = await clearPaints({ nodeIds: ["1:3"], params: {} });
+  expect(result).toEqual({
+    nodeId: "1:3",
+    nodeName: "Title",
+    target: "fill",
+    previousRanges: [
+      { start: 0, end: 3, paints: red, styleId: "S:red," },
+      { start: 3, end: 6, paints: blue },
+    ],
+    verified: true,
+  });
+});
+
+test("clear_paints refuses mixed fills it cannot capture, before clearing", async () => {
+  const mixed = Symbol("mixed");
+  nodes.set("1:4", { id: "1:4", type: "VECTOR", name: "Logo", fills: mixed });
+  await expect(clearPaints({ nodeIds: ["1:4"], params: {} })).rejects.toThrow(
+    "1:4 (VECTOR) has different fills in different regions"
+  );
+  expect(nodes.get("1:4")?.fills).toBe(mixed);
 });
 
 test("clear_paints reports unsupported nodes per node", async () => {

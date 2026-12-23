@@ -182,6 +182,25 @@ const bindLayer = (node: SceneNode, field: ReferenceField, key: string) => {
   return { nodeId: node.id, nodeName: node.name, field };
 };
 
+/** Puts back the bindings a failed call replaced; returns the ids of layers that refused them. */
+const restoreBindings = (
+  targets: {
+    node: SceneNode;
+    field: ReferenceField;
+    previous: SceneNode["componentPropertyReferences"];
+  }[]
+) =>
+  targets.flatMap(({ node, field, previous }) => {
+    const key = previous?.[field];
+    if (!key || node.componentPropertyReferences?.[field] === key) return [];
+    try {
+      node.componentPropertyReferences = previous;
+    } catch {
+      return [node.id];
+    }
+    return node.componentPropertyReferences?.[field] === key ? [] : [node.id];
+  });
+
 const definitionOf = (owner: PropertyOwner, key: string) =>
   serializePropertyDefinitions(owner.componentPropertyDefinitions)?.[key];
 
@@ -207,6 +226,11 @@ export const addComponentProperty = async ({
       ? undefined
       : await readPreferredValues(params.preferredValues, toolName);
   const targets = await resolveBindTargets(params.bindTo, type, owner, toolName);
+  const previousBindings = targets.map(({ node, field }) => ({
+    node,
+    field,
+    previous: node.componentPropertyReferences && { ...node.componentPropertyReferences },
+  }));
 
   const key = owner.addComponentProperty(
     name,
@@ -225,9 +249,16 @@ export const addComponentProperty = async ({
       boundLayers: targets.map(({ node, field }) => bindLayer(node, field, key)),
     };
   } catch (error) {
+    const unrestored = restoreBindings(previousBindings);
     if (type !== "VARIANT") owner.deleteComponentProperty(key);
     const message = error instanceof Error ? error.message : String(error);
-    throw new Error(`${toolName}: could not bind "${name}", so it was removed again: ${message}`);
+    const lost =
+      unrestored.length > 0
+        ? `. The earlier bindings of ${unrestored.join(", ")} could not be put back; bind them again.`
+        : "";
+    throw new Error(
+      `${toolName}: could not bind "${name}", so it was removed again: ${message}${lost}`
+    );
   }
 };
 
