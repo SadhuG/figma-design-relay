@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { addLayersToFrame } from "./index";
+import { addLayerToFrame } from "./index";
 import { HTML_IMPORT_DEADLINE_MS, newImportTally, partialImportWarning } from "./images";
 
 const previousFigma = globalThis.figma;
@@ -54,8 +54,8 @@ test("slow uploads that cross the deadline: nothing is created after it", async 
   const tally = newImportTally(() => clock);
   tally.deadline!.at = 25_000;
   let processed = 0;
-  await addLayersToFrame(
-    [root as any],
+  await addLayerToFrame(
+    root as any,
     { appendChild() {} } as any,
     () => {
       processed += 1;
@@ -91,8 +91,8 @@ test("a create that straddles the deadline is finished; the next layer is skippe
   const tally = newImportTally(() => clock);
   tally.deadline!.at = 25_000;
   let processed = 0;
-  await addLayersToFrame(
-    [root as any],
+  await addLayerToFrame(
+    root as any,
     { appendChild() {} } as any,
     () => {
       processed += 1;
@@ -140,7 +140,7 @@ test("a Figma call that never answers: the import still finishes at its deadline
   const tally = newImportTally();
   tally.deadline = { at: Date.now() + 40, now: Date.now };
   const started = Date.now();
-  await addLayersToFrame([root as any], { appendChild() {} } as any, undefined, tally);
+  await addLayerToFrame(root as any, { appendChild() {} } as any, undefined, tally);
   // Stopped at the 40 ms deadline; the bound allows for a loaded machine.
   expect(Date.now() - started).toBeLessThan(2000);
   expect(created).toBe(1); // only the frame, made before the deadline
@@ -187,7 +187,7 @@ test("delayed async failures: no Figma call starts after the deadline", async ()
   tally.sleep = async (ms) => {
     clock += ms;
   };
-  await addLayersToFrame([root as any], { appendChild() {} } as any, undefined, tally);
+  await addLayerToFrame(root as any, { appendChild() {} } as any, undefined, tally);
   expect(calls.every((at) => at < HTML_IMPORT_DEADLINE_MS)).toBe(true);
   expect(clock).toBeLessThanOrEqual(HTML_IMPORT_DEADLINE_MS + 10_000);
   expect(calls.length).toBeLessThan(30);

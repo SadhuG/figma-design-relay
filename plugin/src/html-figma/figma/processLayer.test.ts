@@ -1,6 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { processLayer } from "./processLayer";
-import { clearFontCaches } from "./getFont";
+import { clearFontCaches, processLayer } from "./index";
 import { newImportTally } from "./images";
 const previousFigma = globalThis.figma;
 afterEach(() => {
@@ -34,7 +33,6 @@ test("normalizes image bytes before assigning Figma fills", async () => {
       height: 10,
       fills: [{ type: "IMAGE", scaleMode: "FILL", intArr: [1, 2, 3] }] as any,
     },
-    null,
     { appendChild() {} } as any
   );
   expect(fills).toEqual([{ type: "IMAGE", scaleMode: "FILL", imageHash: "image-hash" }]);
@@ -72,7 +70,6 @@ test("FRAME image fill uploads", async () => {
         { type: "IMAGE", scaleMode: "FIT", imageHash: null, url: "https://x.example/gone.png" },
       ] as any,
     },
-    null,
     { appendChild() {} } as any
   );
   expect(fills).toEqual([
@@ -103,7 +100,6 @@ test("relay keys on a layer never reach the Figma node", async () => {
       relaySerializer: 1,
       relaySkipped: { gradient: 2 },
     } as any,
-    null,
     { appendChild() {} } as any
   );
   expect(set).toContain("name");
@@ -139,7 +135,6 @@ test("a font lookup pending past the deadline creates no text node", async () =>
   await expect(
     processLayer(
       { type: "TEXT", x: 0, y: 0, width: 10, height: 10, fontFamily: "Inter" } as any,
-      null,
       { appendChild() {} } as any,
       tally
     )
@@ -174,7 +169,6 @@ test("a font that loads in time: the text node is made after it, and appended", 
   const parent = { appendChild: () => order.push("append") };
   await processLayer(
     { type: "TEXT", x: 0, y: 0, width: 10, height: 10, fontFamily: "Inter" } as any,
-    null,
     parent as any,
     newImportTally()
   );
@@ -209,7 +203,6 @@ test("an image upload that fails still makes its rectangle, without the picture"
   const tally = newImportTally();
   await processLayer(
     pictureLayer("RECTANGLE"),
-    null,
     { appendChild: (n: unknown) => appended.push(n) } as any,
     tally
   );
@@ -235,7 +228,7 @@ test("the deadline passing during an upload creates no node, whatever the layer'
     const tally = newImportTally();
     tally.deadline = { at: Date.now() + 30, now: Date.now };
     await expect(
-      processLayer(pictureLayer(type), null, { appendChild() {} } as any, tally)
+      processLayer(pictureLayer(type), { appendChild() {} } as any, tally)
     ).rejects.toThrow("import deadline");
     expect(created).toBe(0);
   }

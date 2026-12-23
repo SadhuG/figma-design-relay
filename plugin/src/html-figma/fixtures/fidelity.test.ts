@@ -3,7 +3,7 @@
 // The live import in Figma is phase 4d's check.
 import { afterEach, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { addLayersToFrame } from "../figma";
+import { addLayerToFrame } from "../figma";
 import type { RetryTally } from "../figma/images";
 import { takeRelayFields } from "../../main/html-import";
 
@@ -252,7 +252,7 @@ async function importFixture(prepare?: (root: Layer) => void) {
   const tally: RetryTally = { imageRetries: 0, relayImages };
   const wrapper = new FakeNode("FRAME", fake.refusals);
   let rendered = 0;
-  await addLayersToFrame([root as never], wrapper as never, () => (rendered += 1), tally);
+  await addLayerToFrame(root as never, wrapper as never, () => (rendered += 1), tally);
   return { ...fake, wrapper, tally, rendered };
 }
 

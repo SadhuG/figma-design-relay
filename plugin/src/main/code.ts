@@ -21,7 +21,7 @@ import {
   type ReadDeps,
 } from "./paged-read";
 import { countNodes, progressReporter, scriptProgress, type Countable } from "./read-progress";
-import { addLayersToFrame } from "../html-figma/figma";
+import { addLayerToFrame, type HtmlLayer } from "../html-figma/figma";
 import {
   HTML_IMPORT_DEADLINE_MS,
   findImportParent,
@@ -1468,8 +1468,8 @@ const handlers = {
     const expectedLayerCount = countLayers(root);
     let layerCount = 0;
     const progress = toolProgress(req);
-    await addLayersToFrame(
-      [root],
+    await addLayerToFrame(
+      root as HtmlLayer,
       wrapper,
       () => progress(++layerCount, expectedLayerCount, "layers imported"),
       tally
