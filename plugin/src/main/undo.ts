@@ -10,10 +10,6 @@ export function isEditingRequest(type: string, params?: Record<string, unknown>)
   return capability !== undefined && !capability.editors.includes("dev");
 }
 
-/** The commit for an editor: Dev Mode is read-only, so it never commits. */
-export const safeCommit = (editor: string, commit: () => void): (() => void) =>
-  editor === "dev" ? () => {} : commit;
-
 /**
  * Runs one request so Figma records its edits as a single undo step: commit before (closing
  * anything earlier) and again after. A read, or a request the editor refuses, never commits: that
@@ -21,18 +17,17 @@ export const safeCommit = (editor: string, commit: () => void): (() => void) =>
  */
 export async function withUndoStep<T>(
   type: string,
+  params: Record<string, unknown> | undefined,
   editor: EditorType,
   run: () => Promise<T>,
-  commit: () => void,
-  log: (error: unknown) => void = (error) => console.error("commitUndo failed", error),
-  params?: Record<string, unknown>
+  commit: () => void
 ): Promise<T> {
   if (!isEditingRequest(type, params) || !CAPABILITIES[type].editors.includes(editor)) return run();
   const tryCommit = () => {
     try {
       commit();
     } catch (error) {
-      log(error);
+      console.error("commitUndo failed", error);
     }
   };
   tryCommit();

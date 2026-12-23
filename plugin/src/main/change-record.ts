@@ -52,12 +52,12 @@ const INCOMPLETE_NOTE =
 const BASE_NOTE =
   "Figma doesn't report which existing layers a plugin changed; only created and removed layers are listed. Edits by other people during the job may be included. Only the start page, the pages made current during the job and the page of an import's parent are compared; layers made on any other page are not listed.";
 
-export interface SkippedPage {
+interface SkippedPage {
   pageId: string;
   reason: "too-large" | "unreadable";
 }
 
-export interface DiffOptions {
+interface DiffOptions {
   limit?: number;
   skipped?: SkippedPage[];
   elapsedMs?: number;
@@ -105,30 +105,15 @@ export const diffSnapshots = (
   };
 };
 
-export interface SnapshotPage {
-  id: string;
-}
-
-export interface WalkNode {
-  id: string;
-  children?: ReadonlyArray<WalkNode>;
-}
-
-/** The part of a PageNode `snapshotPage` reads. */
-export interface FindablePage extends SnapshotPage {
-  loadAsync(): Promise<void>;
-  children: ReadonlyArray<WalkNode>;
-}
-
 /** Depth first, stopping at the first node over the limit: no full walk of an oversized page. */
-const walkIds = (page: FindablePage): Set<string> | null => {
+const walkIds = (page: PageNode): Set<string> | null => {
   const ids = new Set<string>();
-  const stack: WalkNode[] = [...page.children].reverse();
+  const stack: SceneNode[] = [...page.children].reverse();
   for (let node = stack.pop(); node; node = stack.pop()) {
     ids.add(node.id);
     if (ids.size > PAGE_NODE_LIMIT) return null;
     // Read once: Figma builds the list on every read.
-    const { children } = node;
+    const { children } = node as Partial<FrameNode>;
     if (children) for (const child of [...children].reverse()) stack.push(child);
   }
   return ids;
@@ -140,8 +125,8 @@ const walkIds = (page: FindablePage): Set<string> | null => {
  * instances, so the walk turns it off meanwhile.
  */
 export const snapshotPage = async (
-  page: FindablePage,
-  host?: { skipInvisibleInstanceChildren: boolean }
+  page: PageNode,
+  host?: { skipInvisibleInstanceChildren?: boolean }
 ): Promise<Set<string> | null> => {
   await page.loadAsync();
   if (!host?.skipInvisibleInstanceChildren) return walkIds(page);
@@ -155,22 +140,23 @@ export const snapshotPage = async (
 
 export interface TrackerDeps {
   /** The node ids of a page, or null when it is too large to snapshot. May throw. */
-  snapshot: (page: SnapshotPage) => Promise<Set<string> | null>;
+  snapshot: (page: PageNode) => Promise<Set<string> | null>;
   now?: () => number;
-  /** True for a page deleted during the job: its layers then count as removed. */
-  isRemoved?: (page: SnapshotPage) => boolean;
   /** The ids of all the file's pages now. May throw: then some page counts as not compared. */
   pageIds?: () => readonly string[];
 }
 
+/** A page the job reached, with its first snapshot once `ready`: null when it was not taken. */
+interface Reached {
+  page: PageNode;
+  ids: Set<string> | null;
+  ready?: Promise<void>;
+}
+
 /** Takes the before and after snapshots of every page a job touches. */
 export class ChangeTracker {
-  private readonly pages = new Map<string, SnapshotPage>();
-  private readonly before = new Map<string, Set<string>>();
+  private readonly pages = new Map<string, Reached>();
   private readonly skipped: SkippedPage[] = [];
-  /** Each page's first snapshot, taken or in progress. */
-  private readonly baselines = new Map<string, Promise<void>>();
-  private readonly visiting = new Set<Promise<void>>();
   private readonly notes: string[] = [];
   /** Every page the file had when the job began or ended; undefined once they can't be read. */
   private allPages: Set<string> | undefined = new Set();
@@ -183,11 +169,24 @@ export class ChangeTracker {
 
   constructor(private readonly deps: TrackerDeps) {}
 
-  /** Snapshots the start page; call before the job runs. */
-  begin(page: SnapshotPage): Promise<void> {
+  /**
+   * Snapshots the start page; call before the job runs. Resolves once every page reached so far
+   * has its first snapshot, those reached while waiting included: what the job adds before that
+   * would read as already present. The work begins after.
+   */
+  async begin(page: PageNode): Promise<void> {
     this.notePages();
     this.firstPages = [...(this.allPages ?? [])];
-    return this.baseline(page);
+    void this.baseline(page);
+    await this.settled();
+    this.working = true;
+  }
+
+  private async settled(): Promise<void> {
+    for (let known = 0; known < this.pages.size;) {
+      known = this.pages.size;
+      await Promise.all([...this.pages.values()].map(({ ready }) => ready));
+    }
   }
 
   /** Remembers the file's pages: a layer can have come from, or gone to, any of them. */
@@ -215,24 +214,19 @@ export class ChangeTracker {
    * A page the job switched to, snapshotted the first time it is reached. `untouched`: the caller
    * has edited nothing yet. A page made during the job has only new layers, whenever it is reached.
    */
-  visit(page: SnapshotPage, { untouched = false } = {}): Promise<void> {
-    if (this.working && !untouched && !this.baselines.has(page.id)) {
+  async visit(page: PageNode, { untouched = false } = {}): Promise<void> {
+    if (this.working && !untouched && !this.pages.has(page.id)) {
       if (this.firstPages.length > 0 && !this.firstPages.includes(page.id)) {
-        this.pages.set(page.id, page);
-        this.before.set(page.id, new Set());
-        this.baselines.set(page.id, Promise.resolve());
+        this.pages.set(page.id, { page, ids: new Set() });
       } else {
         this.lateBaseline = true;
       }
     }
-    const visit = this.baseline(page);
-    this.visiting.add(visit);
-    void visit.finally(() => this.visiting.delete(visit));
-    return visit;
+    await this.baseline(page);
   }
 
   /** A page's ids now, or null once it is noted as skipped. */
-  private async take(page: SnapshotPage, isLast = false): Promise<Set<string> | null> {
+  private async take(page: PageNode, isLast = false): Promise<Set<string> | null> {
     const now = this.deps.now ?? Date.now;
     const started = now();
     let reason: SkippedPage["reason"] = "too-large";
@@ -241,7 +235,8 @@ export class ChangeTracker {
       ids = await this.deps.snapshot(page);
     } catch {
       reason = "unreadable";
-      if (isLast && this.deps.isRemoved?.(page)) ids = new Set();
+      // The layers of a page deleted during the job count as removed.
+      if (isLast && page.removed) ids = new Set();
     }
     this.elapsedMs += now() - started;
     if (!ids) this.skipped.push({ pageId: page.id, reason });
@@ -249,46 +244,34 @@ export class ChangeTracker {
   }
 
   /** Once per page: a later visit gets the same promise, and so waits for it too. */
-  private baseline(page: SnapshotPage): Promise<void> {
-    const known = this.baselines.get(page.id);
-    if (known) return known;
-    this.pages.set(page.id, page);
-    const baseline = this.take(page).then((ids) => void (ids && this.before.set(page.id, ids)));
-    this.baselines.set(page.id, baseline);
-    return baseline;
-  }
-
-  /**
-   * Resolves once every page reached so far has its first snapshot, including pages reached while
-   * waiting: what the job adds before that would read as already present. The work begins after.
-   */
-  async ready(): Promise<void> {
-    while (this.visiting.size > 0) await Promise.all(this.visiting);
-    this.working = true;
+  private baseline(page: PageNode): Promise<void> | undefined {
+    const known = this.pages.get(page.id);
+    if (known) return known.ready;
+    const entry: Reached = { page, ids: null };
+    entry.ready = this.take(page).then((ids) => void (entry.ids = ids));
+    this.pages.set(page.id, entry);
+    return entry.ready;
   }
 
   /** Snapshots every touched page again and diffs against the first snapshots. */
   async finish(): Promise<ChangeRecord> {
-    await Promise.all(this.visiting);
+    await this.settled();
+    const before = new Map<string, Set<string>>();
     const after = new Map<string, Set<string>>();
-    for (const [id, page] of this.pages) {
-      const ids = this.before.has(id) && (await this.take(page, true));
-      if (ids) after.set(id, ids);
+    for (const [id, { page, ids: first }] of this.pages) {
+      const last = first && (await this.take(page, true));
+      if (first && last) {
+        before.set(id, first);
+        after.set(id, last);
+      }
     }
     this.notePages();
     const { skipped, elapsedMs, notes } = this;
     const missed = !this.allPages || [...this.allPages].some((id) => !after.has(id));
     const uncompared = this.lateBaseline || skipped.length > 0 || missed;
-    const record = diffSnapshots(this.before, after, { uncompared, skipped, elapsedMs, notes });
+    const record = diffSnapshots(before, after, { uncompared, skipped, elapsedMs, notes });
     return this.overlapped ? { ...record, unreliable: true, overlapped: true } : record;
   }
-}
-
-/** The part of `figma` that reports page switches. */
-export interface PageSwitchSource {
-  readonly currentPage: SnapshotPage;
-  on(type: "currentpagechange", callback: () => void): void;
-  off(type: "currentpagechange", callback: () => void): void;
 }
 
 /**
@@ -296,16 +279,12 @@ export interface PageSwitchSource {
  * guard (by hand, or the panel's "show nodes"). Returns the function that stops listening.
  */
 export const followPageSwitches = (
-  source: PageSwitchSource,
+  source: Pick<PluginAPI, "currentPage" | "on" | "off">,
   tracker: ChangeTracker
 ): (() => void) => {
   const onSwitch = () => void tracker.visit(source.currentPage);
   source.on("currentpagechange", onSwitch);
-  let following = true;
-  return () => {
-    if (following) source.off("currentpagechange", onSwitch);
-    following = false;
-  };
+  return () => source.off("currentpagechange", onSwitch);
 };
 
 interface ResponseLike {

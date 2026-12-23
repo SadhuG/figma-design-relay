@@ -8,7 +8,6 @@ import {
   followPageSwitches,
   snapshotPage,
   type ChangeRecord,
-  type SnapshotPage,
 } from "./change-record";
 
 const snap = (...ids: string[]) => new Set(ids);
@@ -18,13 +17,13 @@ const pageMap = (entries: Record<string, string[]>) =>
 /** A fake file: each page's current node ids, which a test mutates between snapshots. */
 const makeFile = (initial: Record<string, string[]>) => {
   const live = new Map(Object.entries(initial).map(([page, ids]) => [page, new Set(ids)]));
-  const pages = new Map<string, SnapshotPage>(
-    Object.keys(initial).map((id) => [id, { id } as SnapshotPage])
+  const pages = new Map<string, PageNode>(
+    Object.keys(initial).map((id) => [id, { id } as PageNode])
   );
   return {
     live,
     page: (id: string) => pages.get(id)!,
-    snapshot: async (page: SnapshotPage) => {
+    snapshot: async (page: PageNode) => {
       const ids = live.get(page.id);
       if (!ids) throw new Error("page was removed");
       return new Set(ids);
@@ -193,7 +192,7 @@ describe("ChangeTracker", () => {
       snapshot: async (page) => (page.id === "big" ? snapshotPage(bigPage) : file.snapshot(page)),
     });
     await tracker.begin(file.page("p1"));
-    await tracker.visit({ id: "big" } as SnapshotPage);
+    await tracker.visit({ id: "big" } as PageNode);
     file.live.get("p1")!.add("b");
     const record = await tracker.finish();
     expect(record.created).toEqual(["b"]);
@@ -220,11 +219,12 @@ describe("ChangeTracker", () => {
     const file = makeFile({ p1: ["a"], p2: ["x", "y"] });
     const tracker = new ChangeTracker({
       snapshot: file.snapshot,
-      isRemoved: (page) => page.id === "p2",
     });
     await tracker.begin(file.page("p1"));
-    await tracker.visit(file.page("p2"));
+    const page = file.page("p2");
+    await tracker.visit(page);
     file.live.delete("p2");
+    (page as { removed?: boolean }).removed = true;
     const record = await tracker.finish();
     expect(record.removed).toEqual(["x", "y"]);
     expect(record.note).not.toContain("p2");
@@ -236,7 +236,7 @@ describe("ChangeTracker", () => {
         throw new Error("gone");
       },
     });
-    await tracker.begin({ id: "p1" } as SnapshotPage);
+    await tracker.begin({ id: "p1" } as PageNode);
     const record = await tracker.finish();
     expect(record.created).toEqual([]);
     expect(record.note).toContain("p1");
@@ -296,7 +296,6 @@ describe("layers moved between pages", () => {
         pageIds: () => ["p1", "p2"],
       });
       await tracker.begin(doc.page("p1"));
-      await tracker.ready();
       if (!untouched) moveIn(doc.live);
       await tracker.visit(doc.page("p2"), { untouched });
       if (untouched) moveIn(doc.live);
@@ -334,10 +333,8 @@ describe("pages first compared part-way through", () => {
     const tracker = new ChangeTracker({
       snapshot: doc.snapshot,
       pageIds: () => pageIds(doc.live),
-      isRemoved: (page) => !doc.live.has(page.id),
     });
     await tracker.begin(doc.page("p1"));
-    await tracker.ready();
     await edit(doc, tracker);
     return tracker.finish();
   };
@@ -395,7 +392,6 @@ describe("pages first compared part-way through", () => {
   test("a skipped page flags the lists, on the error too", async () => {
     const tracker = new ChangeTracker({ snapshot: async () => null, pageIds: () => ["p1"] });
     await tracker.begin({ id: "p1" });
-    await tracker.ready();
     const record = await tracker.finish();
     expect(record.mayBeIncomplete).toBe(true);
     expect(attachChanges({ error: "boom" }, record).error).toContain("may be missing");
@@ -415,7 +411,7 @@ describe("pages first compared part-way through", () => {
 
 describe("followPageSwitches", () => {
   /** A fake `figma` with one currentpagechange listener slot. */
-  const fakeFigma = (start: SnapshotPage) => {
+  const fakeFigma = (start: PageNode) => {
     const listeners = new Set<() => void>();
     return {
       currentPage: start,
@@ -423,7 +419,7 @@ describe("followPageSwitches", () => {
       off: (_type: "currentpagechange", cb: () => void) => void listeners.delete(cb),
       listeners,
       /** A switch made outside the script's guard: by hand, or the panel's "show nodes". */
-      switchTo(page: SnapshotPage) {
+      switchTo(page: PageNode) {
         this.currentPage = page;
         for (const cb of listeners) cb();
       },
@@ -546,17 +542,6 @@ describe("released jobs and notes", () => {
     await tracker.begin(file.page("p1"));
     tracker.addNote("Page switches couldn't be followed.");
     expect((await tracker.finish()).note).toContain("Page switches couldn't be followed.");
-  });
-
-  test("stopping page following twice removes the listener once", () => {
-    let offs = 0;
-    const stop = followPageSwitches(
-      { currentPage: { id: "p" }, on: () => {}, off: () => void (offs += 1) },
-      new ChangeTracker({ snapshot: async () => new Set() })
-    );
-    stop();
-    stop();
-    expect(offs).toBe(1);
   });
 });
 

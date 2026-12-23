@@ -38,25 +38,24 @@ import {
   takeRelayFields,
 } from "./html-import";
 import { runScript } from "./script-runner";
-import { cancelJob, PluginJobs, readProgressMessages, TRACKED_TOOLS } from "./jobs";
-import { CancelledError, guardFigma, type CancelToken } from "./script-guard";
+import { cancelJob, PluginJobs, readProgressMessages, TRACKED_TOOLS, type Job } from "./jobs";
+import { CancelledError, guardFigma } from "./script-guard";
 import { FontCatalogue, listFonts, runScriptWithFonts } from "./fonts";
 import { findFreeSpaceInFile } from "./free-space";
 import { appendNote, hasNotes, readNotes, replaceNotes } from "./file-notes";
 import { deleteHelper, listHelpers, loadHelpers, saveHelper } from "./helpers-store";
 import { loadColourSources, loadOwningPage, runLayoutCheck } from "./layout-check";
-import { assertEditorSupports, type EditorType } from "./capabilities";
+import { CAPABILITIES, assertEditorSupports, type EditorType } from "./capabilities";
 import {
   EditQueue,
   NOT_STARTED_CODE,
   NotStartedError,
   PREPARED_TOO_LATE_MESSAGE,
-  ReleasedJobs,
   LEGACY_WAIT_MS,
   dispatchDeadline,
   startDeadline,
 } from "./edit-queue";
-import { safeCommit, isEditingRequest, withUndoStep } from "./undo";
+import { isEditingRequest, withUndoStep } from "./undo";
 import {
   ChangeTracker,
   attachChanges,
@@ -155,7 +154,7 @@ type ServerRequest = {
 
 /** A request as a handler receives it: params and nodeIds are always there. */
 type Req = ServerRequest & { params: Params; nodeIds: string[] };
-type Handler = (req: Req, token?: CancelToken) => unknown;
+type Handler = (req: Req, job?: Job) => unknown;
 
 type PluginResponse = {
   type: RequestType;
@@ -222,11 +221,7 @@ const sendStatus = () => {
       selectionCount: selection.length,
       /** Lets the panel tell whether the selection is still the one an agent just read. */
       selectionIds: selection.map((node) => node.id),
-      // The panel lists these in its hello after a reconnect. A released job may run on: it stays
-      // listed so the relay keeps its recovery, marked so the panel stops showing it.
-      runningJobs: pluginJobs
-        .running()
-        .map((job) => (releasedJobs.isReleased(job.requestId) ? { ...job, released: true } : job)),
+      runningJobs: pluginJobs.running(),
     },
   });
 };
@@ -558,13 +553,12 @@ const styleConnector = async (
 
 const pluginJobs = new PluginJobs();
 
-/** Jobs the queue moved on from while they still ran (a hung, cancelled script). */
-const releasedJobs = new ReleasedJobs();
-
 /** This window's editing calls run one at a time; a tracked one tells the relay its place in line. */
 const editQueue = new EditQueue(
   (requestId, queuePosition, behind) => {
-    if (!pluginJobs.setQueuePosition(requestId, queuePosition)) return;
+    const job = pluginJobs.get(requestId);
+    if (!job) return;
+    job.queuePosition = queuePosition;
     // Names the job it waits behind. An untracked call is no job, so the relay then says "behind
     // other editing calls".
     const waitingBehind =
@@ -577,7 +571,7 @@ const editQueue = new EditQueue(
   },
   undefined,
   (requestId) => {
-    releasedJobs.release(requestId);
+    pluginJobs.release(requestId);
     // The panel stops showing it; the relay still hears of it; a late answer still goes through.
     post({ type: "job-released", requestId });
     sendStatus();
@@ -591,20 +585,8 @@ const NO_PAGE_FOLLOWING_NOTE =
 /** The change tracker of the editing job now running; the edit queue keeps it to one at a time. */
 let activeTracker: ChangeTracker | undefined;
 
-/**
- * Each call's start deadline: checked by the queue before it starts the call, and again once the
- * call is prepared. Boxed, so a call can tell its own entry from a newer one under the same id.
- */
-const startDeadlines = new Map<string, { at: number }>();
-
-/** True once the call may no longer start its work: the relay has (nearly) stopped waiting. */
-const pastStart = (requestId: string): boolean => {
-  const deadline = startDeadlines.get(requestId);
-  return deadline !== undefined && Date.now() >= deadline.at;
-};
-
-/** A refusal to start (font preload, deadline, cancel before start): it changed nothing. */
-const notStarted = (response: PluginResponse): boolean => response.code === NOT_STARTED_CODE;
+/** True once the job may no longer start its work. */
+const pastStart = (job: Job): boolean => Date.now() >= job.startBefore;
 
 /** Whether the relay keeps this job (0.14 and later send startBy). An older one has no get_job. */
 const relayKeepsJob = (request: ServerRequest): boolean => request.startBy !== undefined;
@@ -616,92 +598,61 @@ const relayKeepsJob = (request: ServerRequest): boolean => request.startBy !== u
  */
 const withChangeRecord = async (
   request: ServerRequest,
+  job: Job | undefined,
   run: () => Promise<PluginResponse>
 ): Promise<PluginResponse> => {
   const { type, requestId } = request;
-  if (!TRACKED_TOOLS.has(type) || !isEditingRequest(type, request.params)) return run();
   // A tool this editor refuses (a write in Dev Mode) fails in `run` at once: never walk the page.
-  try {
-    assertEditorSupports(type, editor());
-  } catch {
-    return run();
-  }
-  const tooLate = (): PluginResponse => ({
-    type,
-    requestId,
-    error: PREPARED_TOO_LATE_MESSAGE,
-    code: NOT_STARTED_CODE,
-  });
+  const refused = !CAPABILITIES[type]?.editors.includes(editor());
+  if (!job || refused || !isEditingRequest(type, request.params)) return run();
   const tracker = new ChangeTracker({
-    snapshot: (page) => snapshotPage(page as PageNode, figma),
-    isRemoved: (page) => (page as PageNode).removed,
+    snapshot: (page) => snapshotPage(page, figma),
     pageIds: () => figma.root.children.map((page) => page.id),
   });
   // A released script still running can edit the file beside this job until it ends.
-  const beside = releasedJobs.othersRunning(requestId);
+  const beside = pluginJobs.releasedBeside(job);
   tracker.markOverlapped(beside);
-  /** The answer of a job with no record: the overlap must be said all the same. */
-  const withoutRecord = (answer: PluginResponse): PluginResponse =>
-    beside.length > 0 && !notStarted(answer) ? attachUnreliable(answer, beside) : answer;
   // Pages made current outside the script's guard are compared too, from before the opening
   // snapshot. A listener Figma refuses costs only that, never the job.
-  let stopFollowing = (): void => {};
+  let stopFollowing: (() => void) | undefined;
   try {
     stopFollowing = followPageSwitches(figma, tracker);
   } catch {
     tracker.addNote(NO_PAGE_FOLLOWING_NOTE);
   }
   const letGo = (): void => {
-    stopFollowing();
     // A hung job the queue moved on from may end while the next job's tracker is active.
     if (activeTracker === tracker) activeTracker = undefined;
+    stopFollowing?.();
+    stopFollowing = undefined;
   };
   // Released at any point from here, the next job owns the file: stop following at once.
-  const keepOnRelease = releasedJobs.atRelease(requestId, letGo);
-  /** Every way out of this function. */
-  const done = (): void => {
-    keepOnRelease();
+  job.onRelease = letGo;
+  try {
+    const opened = await tracker.begin(figma.currentPage).then(
+      () => true,
+      () => false
+    );
+    // The snapshot of a big page can take seconds: past the deadline now, the job never starts.
+    if (pastStart(job)) {
+      return { type, requestId, error: PREPARED_TOO_LATE_MESSAGE, code: NOT_STARTED_CODE };
+    }
+    if (opened && !job.released) activeTracker = tracker;
+    else letGo();
+    const response = await run();
     letGo();
-  };
-  try {
-    await tracker.begin(figma.currentPage);
-    // Every page made current meanwhile has its baseline before the job starts counting.
-    await tracker.ready();
-  } catch {
-    done();
-    return pastStart(requestId) ? tooLate() : withoutRecord(await run());
-  }
-  // The snapshot of a big page can take seconds: past the deadline now, the job never starts.
-  if (pastStart(requestId)) {
-    done();
-    return tooLate();
-  }
-  // Released during the first snapshot: nothing this job lists can be told from the next job's.
-  if (releasedJobs.isReleased(requestId)) {
-    done();
-    const answer = await run();
-    return notStarted(answer) ? answer : attachUnreliable(answer);
-  }
-  activeTracker = tracker;
-  let response: PluginResponse;
-  try {
-    response = await run();
+    // Its work never began: whatever the snapshots differ by is someone else's.
+    if (response.code === NOT_STARTED_CODE) return response;
+    const record = opened && !job.released && (await tracker.finish().catch(() => null));
+    // Released meanwhile, the snapshots hold the next job's edits too: say so, and list no ids.
+    if (opened && job.released) return attachUnreliable(response);
+    if (record) return attachChanges(response, record, relayKeepsJob(request));
+    // No record to give: the overlap must be said all the same.
+    return beside.length > 0 ? attachUnreliable(response, beside) : response;
   } finally {
-    done();
+    job.onRelease = undefined;
+    letGo();
   }
-  // Its work never began: whatever the snapshots differ by is someone else's.
-  if (notStarted(response)) return response;
-  // An after-snapshot would hold the next job's edits too: say so instead of listing ids.
-  if (releasedJobs.isReleased(requestId)) return attachUnreliable(response);
-  let record: ChangeRecord;
-  try {
-    record = await tracker.finish();
-  } catch {
-    return withoutRecord(response);
-  }
-  // Released while the last snapshot was taken: it may hold the next job's layers.
-  if (releasedJobs.isReleased(requestId)) return attachUnreliable(response);
-  return attachChanges(response, record, relayKeepsJob(request));
 };
 
 const TEXT_ALIGN = ["LEFT", "CENTER", "RIGHT", "JUSTIFIED"];
@@ -862,11 +813,11 @@ const layoutAction: Handler = (req) =>
   });
 
 /** run_script, with its helpers and fonts loaded first. */
-const runScriptRequest: Handler = async ({ params, requestId }, token) => {
+const runScriptRequest: Handler = async ({ params, requestId }, job) => {
   const { code, fonts, use } = params;
   if (typeof code !== "string") fail("run_script requires a `code` string parameter.");
   const wantsHelpers = Array.isArray(use) && use.length > 0;
-  if (wantsHelpers && !token) {
+  if (wantsHelpers && !job) {
     fail("run_script's use needs a tracked job, and this call has none.");
   }
   // An unknown helper fails before any font loads or the script runs.
@@ -884,20 +835,20 @@ const runScriptRequest: Handler = async ({ params, requestId }, token) => {
       load: (font) => figma.loadFontAsync(font),
       catalogue: fontCatalogue,
       run: (source) =>
-        token
+        job
           ? runScript(source, undefined, {
-              figma: guardFigma(figma, token, {
+              figma: guardFigma(figma, job, {
                 onSetCurrentPage: (page) => activeTracker?.visit(page as PageNode),
               }),
               relay: {
                 progress: scriptProgress((progress) => postJobProgress(requestId, progress)),
-                cancelled: () => token.cancelled,
+                cancelled: () => job.cancelled,
               },
               // Declared its own figma: no guard, so no cancel and no early queue release.
-              onUnguarded: () => pluginJobs.markUnguarded(requestId),
+              onUnguarded: () => void (job.unguarded = true),
               helpers,
               // Checked after its fonts loaded, just before the body runs.
-              mayStart: () => !pastStart(requestId),
+              mayStart: () => !pastStart(job),
               tooLate: PREPARED_TOO_LATE_MESSAGE,
             })
           : runScript(source),
@@ -1412,7 +1363,7 @@ const handlers = {
     );
     return { ...describeCreated(node), nodeType: node.type, childCount: node.children.length };
   },
-  import_html_layers: async (req) => {
+  import_html_layers: async (req, job) => {
     const { params } = req;
     // The import's deadline and retry budget start before any await: a slow parent lookup counts
     // too. A relay from before jobs stops waiting 180 s after it sent the call, queue included.
@@ -1459,7 +1410,7 @@ const handlers = {
       },
       (frame) => positionNode(frame, params),
       // The lookup may have outlasted the job's own start deadline, which is the relay's.
-      () => !pastStart(req.requestId)
+      () => !job || !pastStart(job)
     );
 
     // The renderer catches a layer's error and goes on, so count the tree up front and compare
@@ -1917,7 +1868,7 @@ const handlers = {
     // A script that ignores the cancel must not hold the queue: 10 s on, the next call starts,
     // unless the script turns out by then to run without the guard.
     if (answer.outcome === "cancelled") {
-      editQueue.cancelRequested(answer.jobId, () => !pluginJobs.unguarded(answer.jobId));
+      editQueue.cancelRequested(answer.jobId, () => !pluginJobs.get(answer.jobId)?.unguarded);
     }
     return answer;
   },
@@ -1966,10 +1917,7 @@ const codeOf = (error: unknown): PluginResponse["code"] =>
       ? "cancelled"
       : (errorCode(error) ?? "tool-error");
 
-const handleRequest = async (
-  request: ServerRequest,
-  token?: CancelToken
-): Promise<PluginResponse> => {
+const handleRequest = async (request: ServerRequest, job?: Job): Promise<PluginResponse> => {
   const { type, requestId, params = {} } = request;
   let known = true;
   try {
@@ -1980,7 +1928,7 @@ const handleRequest = async (
     known = Object.prototype.hasOwnProperty.call(handlers, type);
     if (!known) fail(`Unknown request type: ${type}`);
     const handler: Handler = handlers[type];
-    const data = await handler({ ...request, params, nodeIds: request.nodeIds ?? [] }, token);
+    const data = await handler({ ...request, params, nodeIds: request.nodeIds ?? [] }, job);
     return { type, requestId, data };
   } catch (error) {
     // Learn from Figma's error before the hint, so the hint can name the remembered limit.
@@ -2063,33 +2011,22 @@ const answerServerRequest = async (request: ServerRequest) => {
   const { type, requestId, params } = request;
   // Read first: the relay's deadline can already be near if Figma was busy when it arrived.
   const relayDeadline = dispatchDeadline(request, Date.now());
-  const token = TRACKED_TOOLS.has(type) ? pluginJobs.start(requestId, type) : undefined;
-  if (token) sendStatus();
+  const tracked = TRACKED_TOOLS.has(type);
   // A tracked job outlives the relay's wait on a relay with jobs: its own limit is that relay's
   // 60-minute cap (startBy). An older relay sends none and times it out like any other call.
-  const deadlineAt = (token && num(request.startBy)) ?? relayDeadline;
-  const startBefore = { at: startDeadline(deadlineAt) };
-  startDeadlines.set(requestId, startBefore);
+  const deadlineAt = (tracked ? num(request.startBy) : undefined) ?? relayDeadline;
+  const job = tracked ? pluginJobs.start(requestId, type, startDeadline(deadlineAt)) : undefined;
+  if (job) sendStatus();
+  const run = () => withChangeRecord(request, job, () => handleRequest(request, job));
+  // A released job's late end must not close the next job's undo step.
+  const commit = () => void (job?.released || figma.commitUndo());
   let response: PluginResponse;
   try {
     response = await editQueue.run(
       requestId,
       type,
-      () =>
-        whileEditing(request, () =>
-          withUndoStep(
-            type,
-            editor(),
-            () => withChangeRecord(request, () => handleRequest(request, token)),
-            // A released job's late end must not close the next job's undo step.
-            safeCommit(figma.editorType, () => {
-              if (!releasedJobs.isReleased(requestId)) figma.commitUndo();
-            }),
-            undefined,
-            params
-          )
-        ),
-      { params, deadlineAt, ...(token ? { tracked: true, relayJob: relayKeepsJob(request) } : {}) }
+      () => whileEditing(request, () => withUndoStep(type, params, editor(), run, commit)),
+      { params, deadlineAt, tracked, relayJob: tracked && relayKeepsJob(request) }
     );
   } catch (err) {
     // A task removed from the queue, or an error handleRequest did not answer itself.
@@ -2098,13 +2035,10 @@ const answerServerRequest = async (request: ServerRequest) => {
     const code = err instanceof NotStartedError ? { code: NOT_STARTED_CODE } : {};
     response = { type, requestId, error, ...(code as Pick<PluginResponse, "code">) };
   } finally {
-    if (token) pluginJobs.finish(requestId, token);
-    releasedJobs.forget(requestId);
-    // A newer call under the same id has set its own.
-    if (startDeadlines.get(requestId) === startBefore) startDeadlines.delete(requestId);
+    if (job) pluginJobs.finish(job);
   }
   // Before the response, so the panel's list never names a job whose answer it already holds.
-  if (token || type === "file_notes") sendStatus();
+  if (job || type === "file_notes") sendStatus();
   // The panel sends the answer only on the socket that brought the request, unless the relay
   // marked it tracked.
   const tags = {

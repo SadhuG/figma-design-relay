@@ -1,65 +1,71 @@
 import type { CancelToken } from "./script-guard";
-import { fail } from "./util";
+import { compact, fail, pick } from "./util";
 
-interface Job {
+/** A tracked request running in this plugin. A script's guard reads it as its cancel token. */
+export interface Job extends CancelToken {
+  requestId: string;
   type: string;
   startedAt: number;
   /** Its place in the edit queue: 0 once it runs (or for a job that never waits). */
   queuePosition: number;
-  token: CancelToken;
+  /** From then on its work may no longer start: the relay has (nearly) stopped waiting. */
+  startBefore: number;
   /** A script that declared its own `figma`: it runs without the guard, so it can't stop. */
-  unguarded?: boolean;
+  unguarded?: true;
+  /**
+   * The edit queue moved on while it still ran (a hung, cancelled script). Its late finish then
+   * commits no undo step and reports no change record: the next job's edits are mixed in.
+   */
+  released?: true;
+  /** What to let go of at that moment. */
+  onRelease?: () => void;
 }
 
-/** The tracked requests running in this plugin, each with the token its script checks. */
+/** The tracked requests running now, by request id. */
 export class PluginJobs {
   private readonly jobs = new Map<string, Job>();
 
-  constructor(private readonly now: () => number = Date.now) {}
-
-  start(requestId: string, type: string): CancelToken {
-    const token: CancelToken = { cancelled: false };
-    this.jobs.set(requestId, { type, startedAt: this.now(), queuePosition: 0, token });
-    return token;
+  start(requestId: string, type: string, startBefore = Infinity, startedAt = Date.now()): Job {
+    const job = { requestId, type, startedAt, queuePosition: 0, startBefore, cancelled: false };
+    this.jobs.set(requestId, job);
+    return job;
   }
 
-  /** Records a job's place in the edit queue; false for a request that is not a job. */
-  setQueuePosition(requestId: string, position: number): boolean {
+  get(requestId: string): Job | undefined {
+    return this.jobs.get(requestId);
+  }
+
+  /** Marks a job the queue moved on from. */
+  release(requestId: string): void {
     const job = this.jobs.get(requestId);
-    if (job) job.queuePosition = position;
-    return job !== undefined;
+    if (!job) return;
+    job.released = true;
+    try {
+      job.onRelease?.();
+    } catch {
+      // Cleanup is best effort: the queue moves on regardless.
+    }
   }
 
-  markUnguarded(requestId: string): void {
-    const job = this.jobs.get(requestId);
-    if (job) job.unguarded = true;
+  /** The other released jobs still running: asked when a job starts, all that can overlap it. */
+  releasedBeside(job: Job): string[] {
+    const beside = [...this.jobs.values()].filter((other) => other.released && other !== job);
+    return beside.map(({ requestId }) => requestId);
   }
 
-  unguarded(requestId: string): boolean {
-    return this.jobs.get(requestId)?.unguarded === true;
+  /** Forgets a finished job; a newer one under the same id (a restarted relay) stays. */
+  finish(job: Job): void {
+    if (this.jobs.get(job.requestId) === job) this.jobs.delete(job.requestId);
   }
 
-  /** Flips the job's token. Whether the work can actually stop is the caller's business. */
-  cancel(requestId: string): "cancelled" | "not-running" {
-    const job = this.jobs.get(requestId);
-    if (!job) return "not-running";
-    job.token.cancelled = true;
-    return "cancelled";
-  }
-
-  /** Forgets the job `token` belongs to; a newer one under the same id (a restarted relay) stays. */
-  finish(requestId: string, token: CancelToken): void {
-    if (this.jobs.get(requestId)?.token === token) this.jobs.delete(requestId);
-  }
-
-  /** The jobs, each with its current queue place, so a reconnect's hello re-attaches it right. */
-  running(): Array<{ requestId: string; type: string; startedAt: number; queuePosition: number }> {
-    return [...this.jobs].map(([requestId, { type, startedAt, queuePosition }]) => ({
-      requestId,
-      type,
-      startedAt,
-      queuePosition,
-    }));
+  /**
+   * The panel's list, which its hello repeats after a reconnect. A released job stays listed, so
+   * the relay keeps its recovery, marked so the panel stops showing it.
+   */
+  running(): object[] {
+    return [...this.jobs.values()].map((job) =>
+      compact(pick(job, "requestId", "type", "startedAt", "queuePosition", "released"))
+    );
   }
 }
 
@@ -79,45 +85,37 @@ export const TRACKED_TOOLS: ReadonlySet<string> = new Set([
 ]);
 
 /** What a read posts to the UI at each percent; only a tracked request has a job to feed too. */
-export function readProgressMessages(
-  requestType: string,
-  requestId: string,
-  percent: number
-): object[] {
+export function readProgressMessages(type: string, requestId: string, percent: number): object[] {
   const panel = { type: "read-progress", requestId, percent };
   const job = { type: "job-progress", jobId: requestId, progress: { percent } };
-  return TRACKED_TOOLS.has(requestType) ? [panel, job] : [panel];
+  return TRACKED_TOOLS.has(type) ? [panel, job] : [panel];
 }
 
-export interface CancelAnswer {
-  jobId: string;
-  /** `cancelled`: the work will stop. `cannot-stop`: it will finish. `not-running`: unknown here. */
-  outcome: "cancelled" | "cannot-stop" | "not-running";
-  message: string;
-}
-
-/** The plugin's answer to a `cancel_job` request. */
-export function cancelJob(jobs: PluginJobs, jobId: unknown): CancelAnswer {
+/**
+ * The plugin's answer to a `cancel_job` request. `cancelled`: the work will stop. `cannot-stop`:
+ * it will finish. `not-running`: unknown here.
+ */
+export function cancelJob(jobs: PluginJobs, jobId: unknown) {
   if (typeof jobId !== "string" || jobId === "") {
     return fail("cancel_job requires a `jobId` string parameter.");
   }
-  const answer = (outcome: CancelAnswer["outcome"], message: string) => ({
+  const answer = (outcome: "cancelled" | "cannot-stop" | "not-running", message: string) => ({
     jobId,
     outcome,
     message,
   });
-  const job = jobs.running().find((entry) => entry.requestId === jobId);
+  const job = jobs.get(jobId);
   if (!job) {
     const message = "This plugin is not running that job (it may have finished already).";
     return answer("not-running", message);
   }
-  if (jobs.unguarded(jobId)) {
+  if (job.unguarded) {
     const message = "This script declares its own figma, so it can't be cancelled; it will finish.";
     return answer("cannot-stop", message);
   }
   if (!STOPPABLE_TOOLS.includes(job.type)) {
     return answer("cannot-stop", "This tool can't stop mid-way; it will finish.");
   }
-  const message = "Cancel requested: the script stops at its next call into figma.";
-  return answer(jobs.cancel(jobId), message);
+  job.cancelled = true;
+  return answer("cancelled", "Cancel requested: the script stops at its next call into figma.");
 }
