@@ -1,23 +1,17 @@
-import { fail } from "./util";
+import { fail, pageOf } from "./util";
 
 /** Read-only geometry, deliberately independent of screenshot export. */
 export async function getLayoutTree(
   rootId: string,
-  maxNodes = 2000,
-  context: {
-    getNodeByIdAsync: (id: string) => Promise<BaseNode | null>;
-    fileKey?: string;
-    fileName: string;
-  }
+  maxNodes: number,
+  host: Pick<PluginAPI, "getNodeByIdAsync" | "fileKey" | "root">
 ) {
-  const root = await context.getNodeByIdAsync(rootId);
+  const root = await host.getNodeByIdAsync(rootId);
   if (!root || root.type === "DOCUMENT" || root.type === "PAGE") {
     return fail(
       "Scene root required. Pass a scene node id from get_selection or get_node and retry."
     );
   }
-  let page: BaseNode | null = root.parent;
-  while (page && page.type !== "PAGE") page = page.parent;
   const nodes: unknown[] = [];
   /** False once a limit cut the tree short. */
   const visit = (node: SceneNode, depth: number): boolean => {
@@ -43,9 +37,9 @@ export async function getLayoutTree(
     schemaVersion: 1,
     snapshotId: new Date().toISOString(),
     atomicWithScreenshot: false,
-    fileKey: context.fileKey ?? null,
-    fileName: context.fileName,
-    pageId: page?.id ?? null,
+    fileKey: host.fileKey ?? null,
+    fileName: host.root.name,
+    pageId: pageOf(root)?.id ?? null,
     rootId,
     truncated: !complete,
     nodes,

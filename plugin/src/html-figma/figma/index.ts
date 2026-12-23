@@ -1,11 +1,5 @@
-import { isRecord } from "../../main/util";
-import {
-  checkDeadline,
-  deadlinePassed,
-  processImages,
-  raceDeadline,
-  type RetryTally,
-} from "./images";
+import { fail, isRecord } from "../../main/util";
+import type { HtmlImport } from "./images";
 
 /** One layer of the serialized page: Figma node properties, plus what the font lookup needs. */
 export interface HtmlLayer extends Record<string, unknown> {
@@ -15,6 +9,7 @@ export interface HtmlLayer extends Record<string, unknown> {
   width?: number;
   height?: number;
   svg?: string;
+  fills?: unknown;
   lineHeight?: LineHeight;
   fontFamily?: string;
   fontWeight?: number;
@@ -22,8 +17,6 @@ export interface HtmlLayer extends Record<string, unknown> {
 }
 
 type Parent = Pick<ChildrenMixin, "appendChild">;
-
-const DEFAULT_FONT: FontName = { family: "Roboto", style: "Regular" };
 
 let matchedFonts = new Map<string, FontName>();
 let availableFonts: Font[] | undefined;
@@ -35,41 +28,35 @@ export const clearFontCaches = (): void => {
 };
 
 /** Figma names weights by style, and which names a family ships varies: the ones to try, in order. */
-const styleCandidates = (weight = 400): string[] => {
-  if (weight >= 900) return ["Black", "ExtraBold", "Bold", "Regular"];
-  if (weight >= 800) return ["ExtraBold", "Bold", "Regular"];
-  if (weight >= 700) return ["Bold", "SemiBold", "Regular"];
-  if (weight >= 600) return ["SemiBold", "Bold", "Medium", "Regular"];
-  if (weight >= 500) return ["Medium", "SemiBold", "Regular"];
-  return ["Regular"];
-};
+const STYLES_BY_WEIGHT: Array<[atLeast: number, styles: string[]]> = [
+  [900, ["Black", "ExtraBold", "Bold", "Regular"]],
+  [800, ["ExtraBold", "Bold", "Regular"]],
+  [700, ["Bold", "SemiBold", "Regular"]],
+  [600, ["SemiBold", "Bold", "Medium", "Regular"]],
+  [500, ["Medium", "SemiBold", "Regular"]],
+];
 
 const normalizeName = (name: string) => name.toLowerCase().replace(/[^a-z]/g, "");
 
 /** Finds and loads the best match for a CSS font stack; a late answer is dropped, never cached. */
-async function getMatchingFont(
-  stack: string,
-  weight: number | undefined,
-  tally?: RetryTally
-): Promise<FontName> {
-  const key = `${stack}|${weight ?? ""}`;
+async function getMatchingFont(stack: string, weight: unknown, run: HtmlImport): Promise<FontName> {
+  const key = `${stack}|${String(weight ?? "")}`;
   const cached = matchedFonts.get(key);
   if (cached) return cached;
 
-  checkDeadline(tally);
-  availableFonts ??= await raceDeadline(figma.listAvailableFontsAsync(), tally);
+  availableFonts ??= await run.step(() => figma.listAvailableFontsAsync());
   const fonts = availableFonts.map(({ fontName }) => fontName);
-  const styles = styleCandidates(typeof weight === "number" ? weight : undefined);
-  const match = stack
+  const styles = STYLES_BY_WEIGHT.find(([least]) => typeof weight === "number" && weight >= least);
+  const [font = { family: "Roboto", style: "Regular" }] = stack
     .split(/\s*,\s*/)
     .map(normalizeName)
     .flatMap((wanted) => {
       const family = fonts.filter((font) => normalizeName(font.family) === wanted);
-      return styles.flatMap((style) => family.find((font) => font.style === style) ?? []);
-    })[0];
-  const font = match ?? DEFAULT_FONT;
-  checkDeadline(tally);
-  await raceDeadline(figma.loadFontAsync(font), tally);
+      return (styles?.[1] ?? ["Regular"]).flatMap(
+        (style) => family.find((font) => font.style === style) ?? []
+      );
+    });
+  await run.step(() => figma.loadFontAsync(font));
   matchedFonts.set(key, font);
   return font;
 }
@@ -99,28 +86,28 @@ const createNode = ({ type, svg }: HtmlLayer) => {
   if (type === "RECTANGLE") return figma.createRectangle();
   if (type === "TEXT") return figma.createText();
   if (type === "COMPONENT") return figma.createComponent();
-  throw Error(`${type} not implemented`);
+  return fail(`${type} not implemented`);
 };
 
 /** Creates one layer's node inside `parent`. */
 export async function processLayer(
   layer: HtmlLayer,
   parent: Parent,
-  tally?: RetryTally
+  run: HtmlImport
 ): Promise<SceneNode> {
   const { type, x, y, width, height, fontFamily } = layer;
-  if (typeof x !== "number" || typeof y !== "number") throw Error("Layer coords not defined");
+  if (typeof x !== "number" || typeof y !== "number") fail("Layer coords not defined");
 
   // Images are uploaded and the font loaded before the node exists: a new node sits on the current
   // page until it is appended, so one made before the deadline passed would be left behind there.
-  await processImages(layer, tally);
+  await run.processImages(layer);
   const font =
     type === "TEXT" && fontFamily
-      ? await getMatchingFont(fontFamily, layer.fontWeight, tally)
+      ? await getMatchingFont(fontFamily, layer.fontWeight, run)
       : undefined;
 
   // Every await is behind us: the layer finishes as a whole.
-  checkDeadline(tally);
+  run.checkDeadline();
   const node = createNode(layer);
   if (type !== "TEXT") {
     Object.assign(node, { x, y });
@@ -159,29 +146,26 @@ export async function processLayer(
 
 /**
  * Renders a layer tree into `parent`, last child first, as html-figma does. A layer that fails is
- * skipped with a warning, its children going to `baseFrame`.
+ * skipped with a warning, its children going to `baseFrame`; so is every layer past the deadline.
  */
 export async function addLayerToFrame(
   layer: HtmlLayer,
   baseFrame: Parent,
-  onLayer?: () => void,
-  tally?: RetryTally,
-  parent: Parent = baseFrame
+  run: HtmlImport,
+  onLayer: () => void,
+  parent = baseFrame
 ): Promise<void> {
-  let node: SceneNode | undefined;
-  // Past the import's deadline, every remaining layer is skipped: no upload, no node.
-  if (!deadlinePassed(tally)) {
+  let node = baseFrame;
+  if (!run.deadlinePassed()) {
     try {
-      node = await processLayer(layer, parent, tally);
-      onLayer?.();
+      node = (await processLayer(layer, parent, run)) as FrameNode;
+      onLayer();
     } catch (err) {
       console.warn("Error on layer:", layer, err);
     }
   }
-  if (!Array.isArray(layer.children)) return;
-  for (const child of (layer.children as Array<HtmlLayer | null>).reverse()) {
-    if (child) {
-      await addLayerToFrame(child, baseFrame, onLayer, tally, (node as FrameNode) ?? baseFrame);
-    }
+  const children = Array.isArray(layer.children) ? (layer.children as unknown[]) : [];
+  for (const child of children.reverse()) {
+    if (child) await addLayerToFrame(child as HtmlLayer, baseFrame, run, onLayer, node);
   }
 }

@@ -7,41 +7,9 @@ export type Theme = "light" | "dark";
 /** `null` follows Figma's theme. */
 export type ThemeOverride = Theme | null;
 
-export const THEME_OVERRIDE_KEY = "theme-override";
-
 /** Anything but light or dark means follow Figma. */
 export const parseThemeOverride = (value: unknown): ThemeOverride =>
   value === "light" || value === "dark" ? value : null;
-
-/** The override the main thread starts with; a stable build never reads the key. */
-export async function loadThemeOverride(
-  devBuild: boolean,
-  read: (key: string) => Promise<unknown>
-): Promise<ThemeOverride> {
-  if (!devBuild) return null;
-  try {
-    return parseThemeOverride(await read(THEME_OVERRIDE_KEY));
-  } catch {
-    return null;
-  }
-}
-
-/**
- * The main thread's saver for the panel's clicks: returns the new override at once and stores the
- * clicks one at a time, since overlapping clientStorage writes may finish in any order.
- */
-export function createThemeOverrideSaver(
-  devBuild: boolean,
-  write: (key: string, value: unknown) => Promise<void>
-): (value: unknown) => ThemeOverride {
-  let queue: Promise<unknown> = Promise.resolve();
-  return (value) => {
-    if (!devBuild) return null;
-    const override = parseThemeOverride(value);
-    queue = queue.then(() => write(THEME_OVERRIDE_KEY, override)).catch(() => {});
-    return override;
-  };
-}
 
 /** Figma's theme from the <html> class list; light when Figma set none. */
 export const figmaTheme = (className: string): Theme =>

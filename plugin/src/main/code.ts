@@ -21,28 +21,14 @@ import {
 } from "./paged-read";
 import { countNodes, progressReporter, scriptProgress, type Countable } from "./read-progress";
 import { addLayerToFrame, type HtmlLayer } from "../html-figma/figma";
-import {
-  HTML_IMPORT_DEADLINE_MS,
-  findImportParent,
-  newImportTally,
-  partialImportWarning,
-  placeImportWrapper,
-  type ImportParent,
-} from "../html-figma/figma/images";
-import {
-  MAX_HTML_LAYER_DEPTH,
-  buildImportReport,
-  countLayers,
-  htmlDepthRefusal,
-  htmlLayerDepth,
-  takeRelayFields,
-} from "./html-import";
+import { HTML_IMPORT_DEADLINE_MS, HtmlImport } from "../html-figma/figma/images";
+import { buildImportReport, countLayers, takeRelayFields } from "./html-import";
 import { runScript } from "./script-runner";
 import { cancelJob, PluginJobs, readProgressMessages, TRACKED_TOOLS, type Job } from "./jobs";
 import { CancelledError, guardFigma } from "./script-guard";
 import { FontCatalogue, listFonts, runScriptWithFonts } from "./fonts";
 import { findFreeSpaceInFile } from "./free-space";
-import { appendNote, hasNotes, readNotes, replaceNotes } from "./file-notes";
+import { hasNotes, readNotes, writeNote } from "./file-notes";
 import { deleteHelper, listHelpers, loadHelpers, saveHelper } from "./helpers-store";
 import { loadColourSources, loadOwningPage, runLayoutCheck } from "./layout-check";
 import { CAPABILITIES, assertEditorSupports, type EditorType } from "./capabilities";
@@ -65,28 +51,19 @@ import {
   type ChangeRecord,
   type UnreliableChanges,
 } from "./change-record";
+import { newRetrySpend, retryTransient, withSpentRetries } from "./retry";
 import {
-  IMAGE_MISSING,
-  errorCode,
-  imageFromHash,
-  prepareImageFill,
-  targetNotFound,
-} from "./image-fill";
-import { newRetrySpend, retryTransient, uploadImage, withSpentRetries } from "./retry";
-import {
-  attachConnector,
   capFor,
   fontLoader,
+  joinEnds,
   labelFont,
-  magnetFor,
   placementOrigin,
   readDiagramPayload,
   removeOnFailure,
   shapeFor,
   strokeFor,
-  type ConnectorAnchor,
-  type RenderEdge,
-  type RenderSegment,
+  type ConnectorEnd,
+  type RenderLine,
 } from "./diagram";
 import { describeForCodeConnect } from "./node-fields";
 import { getLibraries, importLibraryAsset, searchDesignSystem, whoami } from "./library";
@@ -96,13 +73,8 @@ import {
   preflightNodeProperties,
   readNodePropertyPatch,
 } from "./node-properties";
-import {
-  assertDuplicableInPlace,
-  duplicateInPlace,
-  executeLayoutAction,
-  type LayoutRequestType,
-} from "./layout-actions";
-import { assertTextPropertiesSupported, getTextTargetById } from "./text-target";
+import { assertDuplicable, duplicateInPlace, layoutActions } from "./layout-actions";
+import { assertTextPropertiesSupported, getTextTarget } from "./text-target";
 import { withHint } from "./error-hints";
 import { PlanLimits, withLimits } from "./plan-limits";
 import {
@@ -112,10 +84,20 @@ import {
   entrySize,
   exportFitted,
 } from "./screenshot-budget";
-import { FILE_ID_KEY, FILE_NAME_KEY, createFileIdentity, newRelayId } from "./file-identity";
-import { UI_COLLAPSED_HEIGHT, UI_WIDTH, uiExpandedHeight } from "./panel-size";
-import { createThemeOverrideSaver, loadThemeOverride, type ThemeOverride } from "../theme";
-import { assign, fail, isNumber, messageOf, num, pageOf, pick, str, type Layer } from "./util";
+import { FileIdentity } from "./file-identity";
+import { parseThemeOverride, type ThemeOverride } from "../theme";
+import {
+  assign,
+  compact,
+  fail,
+  isNumber,
+  messageOf,
+  num,
+  pageOf,
+  pick,
+  str,
+  type Layer,
+} from "./util";
 
 /** Request params: JSON the server has validated, still read defensively. */
 type Params = Record<string, any>;
@@ -162,26 +144,10 @@ type PluginResponse = {
 
 type ParentNode = BaseNode & ChildrenMixin;
 
-const fileIdentity = createFileIdentity({
-  figmaFileKey: () => figma.fileKey,
-  fileName: () => figma.root.name,
-  readStored: () => figma.root.getPluginData(FILE_ID_KEY),
-  readStoredName: () => figma.root.getPluginData(FILE_NAME_KEY),
-  writeStored: (id, name) => {
-    figma.root.setPluginData(FILE_ID_KEY, id);
-    figma.root.setPluginData(FILE_NAME_KEY, name);
-  },
-  newId: newRelayId,
-});
+const fileIdentity = new FileIdentity(figma);
 
 /** Plan limits learned from Figma's refusals, kept per file key (R-CAP-01). */
-const planLimits = new PlanLimits({
-  fileKey: () => fileIdentity.current().fileKey,
-  storage: {
-    getAsync: (key) => figma.clientStorage.getAsync(key),
-    setAsync: (key, value) => figma.clientStorage.setAsync(key, value),
-  },
-});
+const planLimits = new PlanLimits(() => fileIdentity.current().fileKey, figma);
 
 const safeHasNotes = (): boolean => {
   try {
@@ -358,12 +324,16 @@ const motionNode = async (req: Req, method: string): Promise<SceneNode & MotionN
   return node;
 };
 
-const getParentNodeById = async (parentId: string): Promise<ParentNode> => {
-  const parent = await figma.getNodeByIdAsync(parentId);
+/** A node that can hold children, its page loaded. `step` runs each wait, so one can be timed. */
+const getParentNodeById = async (
+  parentId: string,
+  step: <T>(run: () => Promise<T>) => Promise<T> = (run) => run()
+): Promise<ParentNode> => {
+  const parent = await step(() => figma.getNodeByIdAsync(parentId));
   if (!parent || parent.type === "DOCUMENT" || !supportsChildren(parent)) {
     return fail(`Parent does not support children: ${parentId}`);
   }
-  return loadIfPage(parent);
+  return parent.type === "PAGE" ? step(() => loadIfPage(parent)) : parent;
 };
 
 /** A creator's parent, resolved (and its page loaded) before anything is created. */
@@ -485,42 +455,6 @@ const findNode = async (nodeId: string, advice: string): Promise<BaseNode> =>
 
 const findPrototypeNode = (nodeId: string): Promise<BaseNode> =>
   findNode(nodeId, "get_document or get_selection, and the fileKey with list_files.");
-
-/** One end of a create_connector: a node it attaches to, or a free point in the parent. */
-type ConnectorEnd = { nodeId: string; anchor?: ConnectorAnchor } | { position: Vector };
-
-/**
- * Figma reads an unattached connector end as a canvas location, while create_connector takes it
- * relative to the parent: map it through the parent's transform. A page's space is the canvas.
- */
-const toCanvasPoint = (parent: BaseNode | undefined, { x, y }: Vector): Vector => {
-  if (!parent || parent.type === "PAGE" || !("absoluteTransform" in parent)) return { x, y };
-  const [[a, b, tx], [c, d, ty]] = (parent as SceneNode).absoluteTransform;
-  return { x: a * x + b * y + tx, y: c * x + d * y + ty };
-};
-
-/**
- * The free end of a connector whose other end is a node. Figma keeps such a connector in the
- * closest container its ends share, and a bare position belongs to the page. Anchored to the
- * parent instead, the point stays in it, in the parent's own coordinates.
- */
-const freeEndBesideNode = (parent: BaseNode | undefined, position: Vector): ConnectorEndpoint =>
-  parent && parent.type !== "PAGE" ? { endpointNodeId: parent.id, position } : { position };
-
-/** Caps, stroke and label shared by node-to-node edges and free segments. */
-const styleConnector = async (
-  connector: ConnectorNode,
-  line: RenderEdge | RenderSegment,
-  loadFont: (font: FontName) => Promise<void>
-): Promise<void> => {
-  connector.connectorStartStrokeCap = capFor(line.startCap, "start");
-  connector.connectorEndStrokeCap = capFor(line.endCap, "end");
-  Object.assign(connector, strokeFor(line.style));
-  if (line.label) {
-    await loadFont(labelFont(connector.text.fontName as FontName));
-    connector.text.characters = line.label;
-  }
-};
 
 const pluginJobs = new PluginJobs();
 
@@ -672,6 +606,24 @@ const buildEffect = (raw: Params, i: number): Effect => {
   };
 };
 
+/** The answer code the relay looks for: a cached image hash that Figma no longer knows. */
+const IMAGE_MISSING = "image-missing" as const;
+class ImageMissingError extends Error {}
+
+/** The fills an image joins on a layer: none with `replaceFills`, else the layer's own. */
+const fillsBelowImage = (node: RectangleNode, replaceFills: boolean): Paint[] => {
+  const where = `Node ${node.id} (${node.type})`;
+  if (!("fills" in node)) {
+    return fail(
+      `${where} can't take an image fill. Pass a layer that has fills (a frame, rectangle, ellipse, vector or text), or leave out targetNodeId to create a new image rectangle.`
+    );
+  }
+  if (replaceFills) return [];
+  return Array.isArray(node.fills)
+    ? [...node.fills]
+    : fail(`${where} has mixed fills. Pass replaceFills: true to replace them with the image.`);
+};
+
 const createShape = {
   ELLIPSE: () => figma.createEllipse(),
   LINE: () => figma.createLine(),
@@ -778,10 +730,12 @@ const readUnlessFigJam = async <T>(
   }
 };
 
-const layoutAction: Handler = (req) =>
-  executeLayoutAction(req.type as LayoutRequestType, req.nodeIds, req.params, {
-    getSceneNodeById,
-  });
+const layoutHandlers = Object.fromEntries(
+  Object.entries(layoutActions).map(([type, act]) => [
+    type,
+    ({ nodeIds, params }: Req) => act({ type, ids: nodeIds, params, find: getSceneNodeById }),
+  ])
+) as Record<keyof typeof layoutActions, Handler>;
 
 /** run_script, with its helpers and fonts loaded first. */
 const runScriptRequest: Handler = async ({ params, requestId }, job) => {
@@ -844,11 +798,7 @@ const handlers = {
     return data;
   },
   get_layout_tree: ({ nodeIds, params }) =>
-    getLayoutTree(nodeIds[0] || fail("rootId is required"), Number(params.maxNodes ?? 2000), {
-      getNodeByIdAsync: (id) => figma.getNodeByIdAsync(id),
-      fileKey: figma.fileKey,
-      fileName: figma.root.name,
-    }),
+    getLayoutTree(nodeIds[0] || fail("rootId is required"), Number(params.maxNodes ?? 2000), figma),
   get_node: async (req) => {
     const nodeId = oneId(req);
     const node = (await figma.getNodeByIdAsync(nodeId)) as SceneNode | PageNode | null;
@@ -1022,7 +972,7 @@ const handlers = {
   set_text_content: async (req) => {
     const nodeId = oneId(req);
     const text = str(req.params.text) ?? fail("text is required for set_text_content");
-    const target = await getTextTargetById(nodeId, req.type, (id) => figma.getNodeByIdAsync(id));
+    const target = await getTextTarget(nodeId, req.type, figma);
     await loadFontsForTextNode(target.text);
     const previousCharacters = target.text.characters;
     target.text.characters = text;
@@ -1035,9 +985,7 @@ const handlers = {
   },
   set_text_properties: async (req) => {
     const { params } = req;
-    const target = await getTextTargetById(oneId(req), req.type, (id) =>
-      figma.getNodeByIdAsync(id)
-    );
+    const target = await getTextTarget(oneId(req), req.type, figma);
     // Refuse what the target cannot take before the first write.
     assertTextPropertiesSupported(target, params);
     const { node, text } = target;
@@ -1251,61 +1199,69 @@ const handlers = {
       fail("create_image needs exactly one of imageBase64 and imageHash");
     }
     const scaleMode = params.scaleMode === "FIT" ? "FIT" : "FILL";
-    let retries = 0;
-    let knownSize: { width: number; height: number } | undefined;
+    const spend = newRetrySpend();
+    let size: { width: number; height: number } | undefined;
     // Bytes are uploaded (with retries) and a hash is looked up; either gives the image.
     const getImage = async (): Promise<Image> => {
-      if (!imageBase64) return imageFromHash((h) => figma.getImageByHash(h), imageHash);
+      if (!imageBase64) {
+        const image = figma.getImageByHash(imageHash);
+        if (image) return image;
+        throw new ImageMissingError(
+          `${IMAGE_MISSING}: Figma has no image with hash ${imageHash}. Send the image bytes again.`
+        );
+      }
       let bytes: Uint8Array;
       try {
         bytes = figma.base64Decode(imageBase64);
       } catch {
         return fail("Invalid base64 image payload");
       }
-      // A failed upload still says what its retries cost.
-      const spend = newRetrySpend();
-      const uploaded = await retryTransient(() => uploadImage((b) => figma.createImage(b), bytes), {
-        spend,
-      }).catch((error: unknown) => {
+      try {
+        return await retryTransient(async () => {
+          const image = figma.createImage(bytes);
+          // Figma's connection error surfaces on this round trip, so it belongs in the retry.
+          size = await image.getSizeAsync();
+          return image;
+        }, spend);
+      } catch (error) {
+        // A failed upload still says what its retries cost.
         throw withSpentRetries(error, spend);
-      });
-      knownSize = uploaded.value.imageSize;
-      retries = uploaded.retries;
-      return uploaded.value.image;
+      }
     };
     const answer = (node: object, image: Image) => ({
       ...node,
       imageHash: image.hash,
-      ...(retries > 0 ? { retries } : {}),
+      ...(spend.retries > 0 ? { retries: spend.retries } : {}),
     });
 
     if (typeof targetNodeId === "string") {
       const target = (await figma.getNodeByIdAsync(targetNodeId)) as RectangleNode | null;
-      if (!target) return fail(targetNotFound(targetNodeId));
+      if (!target) {
+        return fail(
+          `targetNodeId ${targetNodeId} not found in this file. Check the id with get_selection or get_metadata, or leave out targetNodeId to create a new image rectangle.`
+        );
+      }
       // A bad target is refused before the upload, so it leaves no orphan image.
       const replace = params.replaceFills === true;
-      const { image, fills } = await prepareImageFill(
-        target,
-        replace,
-        figma.mixed,
-        scaleMode,
-        getImage
-      );
-      target.fills = fills as Paint[];
+      fillsBelowImage(target, replace);
+      const image = await getImage();
+      const paint: ImagePaint = { type: "IMAGE", imageHash: image.hash, scaleMode };
+      target.fills = [...fillsBelowImage(target, replace), paint];
       return answer({ nodeId: target.id, nodeType: target.type, nodeName: target.name }, image);
     }
 
     const image = await getImage();
-    const size = knownSize ?? (await retryTransient(() => image.getSizeAsync())).value;
+    size ??= await retryTransient(() => image.getSizeAsync());
     // One side given: the other keeps the image's proportions.
+    const natural = size;
     const ratio = size.width / size.height;
     const node = await create(
       params,
       () => figma.createRectangle(),
       (rectangle) => {
         rectangle.resize(
-          num(width) ?? (isNumber(height) ? height * ratio : size.width),
-          num(height) ?? (isNumber(width) ? width / ratio : size.height)
+          num(width) ?? (isNumber(height) ? height * ratio : natural.width),
+          num(height) ?? (isNumber(width) ? width / ratio : natural.height)
         );
         rectangle.fills = [{ type: "IMAGE", imageHash: image.hash, scaleMode }];
         assign(rectangle, params, { cornerRadius: "number" });
@@ -1326,100 +1282,60 @@ const handlers = {
   },
   import_html_layers: async (req, job) => {
     const { params } = req;
-    // The import's deadline and retry budget start before any await: a slow parent lookup counts
-    // too. A relay from before jobs stops waiting 180 s after it sent the call, queue included.
-    const tally = newImportTally(
-      Date.now,
-      relayKeepsJob(req)
-        ? undefined
-        : dispatchDeadline(req, Date.now()) - (LEGACY_WAIT_MS - HTML_IMPORT_DEADLINE_MS)
-    );
     const root = params.layers;
     if (typeof root?.type !== "string") {
       fail("layers (an html-figma LayerNode tree) is required for import_html_layers");
     }
-    // The relay's keys on the root are data, not node properties: take them off before the
-    // renderer assigns the root.
-    const { relayImages, relaySkipped } = takeRelayFields(root);
-    tally.relayImages = relayImages;
-    const depth = htmlLayerDepth(root);
-    if (depth > MAX_HTML_LAYER_DEPTH) fail(htmlDepthRefusal(depth));
-
-    // The parent is found first, each lookup raced against the deadline, and the wrapper is
-    // created, appended and placed in one step that checks the deadline again.
-    const wrapper = await placeImportWrapper(
-      tally,
-      async () =>
-        typeof params.parentId === "string"
-          ? findImportParent<ParentNode & ImportParent>(
-              params.parentId,
-              {
-                getNodeByIdAsync: (id) => figma.getNodeByIdAsync(id),
-                supportsChildren: (node: BaseNode) => supportsChildren(node),
-                visitPage: (page) => activeTracker?.visit(page as PageNode, { untouched: true }),
-              },
-              tally
-            )
-          : undefined,
-      () => {
-        const frame = figma.createFrame();
-        frame.name = str(params.name) || "imported layers";
-        frame.resize(Math.max(num(root.width) ?? 100, 1), Math.max(num(root.height) ?? 100, 1));
-        frame.fills = [];
-        frame.clipsContent = true;
-        return frame;
-      },
-      (frame) => positionNode(frame, params),
-      // The lookup may have outlasted the job's own start deadline, which is the relay's.
-      () => !job || !pastStart(job)
-    );
-
-    // The renderer catches a layer's error and goes on, so count the tree up front and compare
-    // with how many layers rendered.
+    const { images, skipped } = takeRelayFields(root);
     const expectedLayerCount = countLayers(root);
+    // The deadline starts before any await: a slow parent lookup counts too. A relay from before
+    // jobs stops waiting 180 s after it sent the call, queue included.
+    const latest = relayKeepsJob(req)
+      ? undefined
+      : dispatchDeadline(req, Date.now()) - (LEGACY_WAIT_MS - HTML_IMPORT_DEADLINE_MS);
+    const run = new HtmlImport(latest, images);
+    const parent = await run.prepare(async (step) => {
+      if (typeof params.parentId !== "string") return undefined;
+      const found = await getParentNodeById(params.parentId, step);
+      // The change record needs the page's first snapshot before anything is created there.
+      const page = pageOf(found);
+      if (page) await step(async () => activeTracker?.visit(page, { untouched: true }));
+      return found;
+    });
+    // The lookup may have outlasted the job's own start deadline, which is the relay's.
+    if (job && pastStart(job)) throw new NotStartedError(PREPARED_TOO_LATE_MESSAGE);
+    const wrapper = figma.createFrame();
+    parent?.appendChild(wrapper);
+    wrapper.name = str(params.name) || "imported layers";
+    wrapper.resize(Math.max(num(root.width) ?? 100, 1), Math.max(num(root.height) ?? 100, 1));
+    wrapper.fills = [];
+    wrapper.clipsContent = true;
+    positionNode(wrapper, params);
+
+    // The renderer catches a layer's error and goes on: compare how many rendered with the count.
     let layerCount = 0;
     const progress = toolProgress(req);
-    await addLayerToFrame(
-      root as HtmlLayer,
-      wrapper,
-      () => progress(++layerCount, expectedLayerCount, "layers imported"),
-      tally
+    await addLayerToFrame(root as HtmlLayer, wrapper, run, () =>
+      progress(++layerCount, expectedLayerCount, "layers imported")
     );
     const missing = expectedLayerCount - layerCount;
-    return {
+    return compact({
       ...describeCreated(wrapper),
       layerCount,
       expectedLayerCount,
-      ...(tally.imageRetries > 0 ? { imageRetries: tally.imageRetries } : {}),
-      ...buildImportReport(
-        relaySkipped,
-        tally.imagesDropped,
-        params.relayReport,
-        tally.firstUploadError
-      ),
-      ...(missing > 0
-        ? { warning: partialImportWarning(missing, expectedLayerCount, wrapper.id, tally) }
-        : {}),
-    };
+      imageRetries: run.imageRetries || undefined,
+      ...buildImportReport(skipped, params.relayReport, run.imagesDropped, run.firstUploadError),
+      warning:
+        missing > 0 ? run.partialWarning(missing, expectedLayerCount, wrapper.id) : undefined,
+    });
   },
   duplicate_nodes: async (req) => {
     // Check every node before the first clone, so a refusal copies nothing.
     const originals = await allNodes(req);
-    for (const node of originals) {
-      if (typeof (node as Partial<FrameNode>).clone !== "function") {
-        fail(`Node does not support duplication: ${node.id}`);
-      }
-      assertDuplicableInPlace(req.type, node);
-    }
+    for (const node of originals) assertDuplicable(req.type, node);
     return duplicateInPlace(originals);
   },
-  fit_to_content: layoutAction,
-  distribute_horizontally: layoutAction,
-  distribute_vertically: layoutAction,
-  align_to_grid: layoutAction,
-  place_below: layoutAction,
-  place_right_of: layoutAction,
-  duplicate_with_offset: layoutAction,
+  ...layoutHandlers,
   reparent_nodes: async (req) => {
     oneId(req);
     const parentId = str(req.params.parentId) ?? fail("parentId is required for reparent_nodes");
@@ -1546,8 +1462,9 @@ const handlers = {
   },
   file_notes: ({ params: { action, text }, agent }) => {
     if (action === "read") return readNotes(figma.root);
-    if (action === "append") return appendNote(figma.root, text, agent);
-    if (action === "replace") return replaceNotes(figma.root, text, agent);
+    if (action === "append" || action === "replace") {
+      return writeNote(figma.root, action, text, agent);
+    }
     return fail("file_notes action must be read, append or replace.");
   },
   get_context_for_code_connect: async ({ nodeIds: [nodeId] }) => {
@@ -1643,27 +1560,7 @@ const handlers = {
       assign(connector, params, { name: "string" });
       // Join the parent first, so node ends attach in their final parent.
       parent?.appendChild(connector);
-      if ("nodeId" in start && "nodeId" in end) {
-        attachConnector(connector, start.nodeId, end.nodeId, {
-          start: start.anchor,
-          end: end.anchor,
-        });
-      } else {
-        // A connector takes the toolbar's line type, and a straight one refuses side magnets:
-        // set it before any node end.
-        connector.connectorLineType = "ELBOWED";
-        const mixed = "nodeId" in start || "nodeId" in end;
-        const endpoint = (side: ConnectorEnd): ConnectorEndpoint => {
-          if ("nodeId" in side) {
-            return { endpointNodeId: side.nodeId, magnet: magnetFor(side.anchor) };
-          }
-          return mixed
-            ? freeEndBesideNode(parent, side.position)
-            : { position: toCanvasPoint(parent, side.position) };
-        };
-        connector.connectorStart = endpoint(start);
-        connector.connectorEnd = endpoint(end);
-      }
+      joinEnds(connector, start, end, parent);
       paintFromParams(connector, { strokeHex: params.strokeHex });
       assign(connector, params, { strokeWeight: "number" });
       if (typeof params.text === "string" && params.text !== "") {
@@ -1720,14 +1617,17 @@ const handlers = {
     const progress = toolProgress(req);
     const steps = nodes.length + edges.length + segments.length;
     const drawn = (): void => progress(created.length, steps, "shapes and connectors drawn");
-    const drawLine = async (
-      line: RenderEdge | RenderSegment,
-      place: (connector: ConnectorNode) => void
-    ): Promise<void> => {
+    const drawLine = async (line: RenderLine, place: (connector: ConnectorNode) => void) => {
       const connector = figma.createConnector();
       created.push(connector);
       place(connector);
-      await styleConnector(connector, line, loadFont);
+      connector.connectorStartStrokeCap = capFor(line.startCap, "start");
+      connector.connectorEndStrokeCap = capFor(line.endCap, "end");
+      Object.assign(connector, strokeFor(line.style));
+      if (line.label) {
+        await loadFont(labelFont(connector.text.fontName as FontName));
+        connector.text.characters = line.label;
+      }
       drawn();
     };
     try {
@@ -1747,9 +1647,8 @@ const handlers = {
           drawn();
         }
         for (const edge of edges) {
-          await drawLine(edge, (connector) =>
-            attachConnector(connector, shapeIds.get(edge.from)!, shapeIds.get(edge.to)!)
-          );
+          const [from, to] = [edge.from, edge.to].map((id) => ({ nodeId: shapeIds.get(id)! }));
+          await drawLine(edge, (connector) => joinEnds(connector, from, to));
         }
         for (const segment of segments) {
           await drawLine(segment, (connector) => {
@@ -1845,7 +1744,9 @@ const codeOf = (error: unknown): PluginResponse["code"] =>
     ? NOT_STARTED_CODE
     : error instanceof CancelledError
       ? "cancelled"
-      : (errorCode(error) ?? "tool-error");
+      : error instanceof ImageMissingError
+        ? IMAGE_MISSING
+        : "tool-error";
 
 const handleRequest = async (request: ServerRequest, job?: Job): Promise<PluginResponse> => {
   const { type, requestId, params = {} } = request;
@@ -1864,7 +1765,7 @@ const handleRequest = async (request: ServerRequest, job?: Job): Promise<PluginR
     // Learn from Figma's error before the hint, so the hint can name the remembered limit.
     const message = messageOf(error);
     await planLimits.load();
-    planLimits.learn(message);
+    void planLimits.learn(message);
     return {
       type,
       requestId,
@@ -1876,15 +1777,21 @@ const handleRequest = async (request: ServerRequest, job?: Job): Promise<PluginR
 
 /** Set only in a dev slot's build (dev-slot.ts): its panel has an extra Theme row. */
 const DEV_BUILD = Boolean(import.meta.env.VITE_FIGMA_DESIGN_RELAY_SLOT);
-const UI_EXPANDED_HEIGHT = uiExpandedHeight(DEV_BUILD);
+/**
+ * The panel's window, from its layout in src/ui/index.css: keep the two in step. Collapsed it is
+ * the status bar alone; open, rows 81 + spacer 4 + footer 36, and a dev build's Theme row 24.
+ */
+const UI_WIDTH = 320;
+const UI_COLLAPSED_HEIGHT = 36;
+const UI_EXPANDED_HEIGHT = DEV_BUILD ? 145 : 121;
 const UI_COLLAPSED_KEY = "ui-collapsed";
+const THEME_OVERRIDE_KEY = "theme-override";
 
 let uiCollapsed = false;
-/** A dev build's theme override (theme-override.ts); always null in a stable build. */
+/** A dev build's theme override; always null in a stable build, which never reads or stores it. */
 let themeOverride: ThemeOverride = null;
-const saveThemeOverride = createThemeOverrideSaver(DEV_BUILD, (key, value) =>
-  figma.clientStorage.setAsync(key, value)
-);
+/** Clicks are stored one at a time: overlapping clientStorage writes may finish in any order. */
+let themeStored: Promise<unknown> = Promise.resolve();
 
 const applyUiSize = () =>
   figma.ui.resize(UI_WIDTH, uiCollapsed ? UI_COLLAPSED_HEIGHT : UI_EXPANDED_HEIGHT);
@@ -1906,10 +1813,10 @@ figma.showUI(__html__, {
 // Each read falls back on its own, so a failed one never keeps the window hidden.
 Promise.all([
   figma.clientStorage.getAsync(UI_COLLAPSED_KEY).catch(() => false),
-  loadThemeOverride(DEV_BUILD, (key) => figma.clientStorage.getAsync(key)),
+  DEV_BUILD ? figma.clientStorage.getAsync(THEME_OVERRIDE_KEY).catch(() => null) : null,
 ]).then(([collapsed, override]) => {
   uiCollapsed = collapsed === true;
-  themeOverride = override;
+  themeOverride = parseThemeOverride(override);
   applyUiSize();
   postUiState();
   figma.ui.show();
@@ -1961,7 +1868,7 @@ const answerServerRequest = async (request: ServerRequest) => {
   } catch (err) {
     // A task removed from the queue, or an error handleRequest did not answer itself.
     const error = messageOf(err);
-    planLimits.learn(error);
+    void planLimits.learn(error);
     const code = err instanceof NotStartedError ? { code: NOT_STARTED_CODE } : {};
     response = { type, requestId, error, ...(code as Pick<PluginResponse, "code">) };
   } finally {
@@ -1998,7 +1905,11 @@ figma.ui.onmessage = async (message) => {
       postUiState();
       return sendStatus();
     case "set-theme-override":
-      themeOverride = saveThemeOverride(message.override);
+      if (!DEV_BUILD) return;
+      themeOverride = parseThemeOverride(message.override);
+      themeStored = themeStored
+        .then(() => figma.clientStorage.setAsync(THEME_OVERRIDE_KEY, themeOverride))
+        .catch(() => {});
       return;
     case "set-ui-collapsed":
       uiCollapsed = message.collapsed === true;

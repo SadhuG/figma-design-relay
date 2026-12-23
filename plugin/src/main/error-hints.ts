@@ -2,58 +2,51 @@
  * Plain next steps for Figma errors agents keep tripping over (R-GUIDE-03), appended under
  * Figma's own text. Added here, where the message starts, so every follower shows them too.
  */
+import type { PlanLimitValues } from "./plan-limits";
 
-/** What the relay has learned about this file's plan (see plan-limits.ts). */
-export interface KnownLimits {
-  variableModesPerCollection?: number;
-}
+type Hint = (stated: string, limits: PlanLimitValues) => string;
 
-const modes = (n: number): string => `${n} mode${n === 1 ? "" : "s"}`;
-
-export const ERROR_HINTS: ReadonlyArray<{
-  match: RegExp;
-  hint: (match: RegExpMatchArray, limits?: KnownLimits) => string;
-}> = [
-  {
-    match: /object is not extensible/,
-    hint: () =>
-      "That property does not exist on this layer type; check node.type (text has no padding).",
-  },
-  {
-    match: /Limited to (\d+) modes? only/,
-    hint: ([, stated], limits) => {
-      const known = limits?.variableModesPerCollection;
-      return `${known ? "This" : "The"} file's Figma plan allows ${modes(known || Number(stated))} per collection${known ? " (remembered; whoami reports it)" : ""}. Use a second collection, or upgrade.`;
+/** Each error's pattern, and its hint, given what the pattern captured. */
+const HINTS: Array<[RegExp, Hint]> = [
+  [
+    /object is not extensible/,
+    () => "That property does not exist on this layer type; check node.type (text has no padding).",
+  ],
+  [
+    /Limited to (\d+) modes? only/,
+    (stated, { variableModesPerCollection: known }) => {
+      const limit = known || Number(stated);
+      return `${known ? "This" : "The"} file's Figma plan allows ${limit} mode${limit === 1 ? "" : "s"} per collection${known ? " (remembered; whoami reports it)" : ""}. Use a second collection, or upgrade.`;
     },
-  },
-  {
-    match: /Cannot call with documentAccess: dynamic-page/,
-    hint: () => "Use the ...Async version named in the message.",
-  },
-  {
-    match: /does not satisfy the allowedDomains/,
-    hint: () => "Scripts cannot fetch web images. Call create_image with the URL instead.",
-  },
-  {
-    match: /Image is too large/,
-    hint: () =>
+  ],
+  [
+    /Cannot call with documentAccess: dynamic-page/,
+    () => "Use the ...Async version named in the message.",
+  ],
+  [
+    /does not satisfy the allowedDomains/,
+    () => "Scripts cannot fetch web images. Call create_image with the URL instead.",
+  ],
+  [
+    /Image is too large/,
+    () =>
       "Figma's limit is 4096 px per side. Resize the image to 4096 px or less on its longest side and call create_image again.",
-  },
-  {
-    match: /unloaded font "([^"]+)"/,
-    hint: ([, font]) =>
+  ],
+  [
+    /unloaded font "([^"]+)"/,
+    (font) =>
       `Load ${font} before editing: pass the fonts in run_script's \`fonts\` list so they load before the script runs, or call await figma.loadFontAsync({ family: "<family>", style: "<style>" }) and load every font the script uses once with Promise.all.`,
-  },
+  ],
 ];
 
 const MARKER = "Next step:";
 
 /** Appends the first matching hint; unknown or already-hinted text is returned as is. */
-export function withHint(message: string, limits?: KnownLimits): string {
+export const withHint = (message: string, limits: PlanLimitValues = {}): string => {
   if (message.includes(MARKER)) return message;
-  for (const { match, hint } of ERROR_HINTS) {
-    const found = message.match(match);
-    if (found) return `${message}\n\n${MARKER} ${hint(found, limits)}`;
+  for (const [pattern, hint] of HINTS) {
+    const found = pattern.exec(message);
+    if (found) return `${message}\n\n${MARKER} ${hint(found[1], limits)}`;
   }
   return message;
-}
+};

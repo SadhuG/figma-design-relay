@@ -1741,7 +1741,7 @@ test("duplicate_nodes checks every node before its first clone", async () => {
   duplicable("13:1", current, current, made);
   nodes.set("13:2", { id: "13:2", name: "Plain", type: "FRAME", parent: current });
   const response = await dispatch("duplicate_nodes", ["13:1", "13:2"]);
-  expect(response.error).toMatch(/does not support duplication: 13:2/);
+  expect(response.error).toMatch(/13:2 .*does not support duplication/);
   expect(made).toEqual([]);
 });
 

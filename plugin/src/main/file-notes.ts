@@ -1,58 +1,46 @@
-import { fail, isRecord, reasonOf } from "./util";
+import { compact, fail, isRecord, reasonOf } from "./util";
 
 /** Plugin-data key on `figma.root` holding the notes, as a JSON array. */
-export const NOTES_KEY = "relayNotes";
-
+const NOTES_KEY = "relayNotes";
 /** Most characters the stored JSON may hold. Mirrored in the tool description. */
-export const MAX_NOTES_CHARS = 20_000;
-
+const MAX_NOTES_CHARS = 20_000;
 /** Longest text of one entry. Mirrored by the server's Zod schema. */
-export const MAX_NOTE_TEXT = 4_000;
+const MAX_NOTE_TEXT = 4_000;
 
-/** Used when the request carries no agent label. */
-export const UNKNOWN_AGENT = "unknown agent";
+export type NotesRoot = Pick<PluginDataMixin, "getPluginData" | "setPluginData">;
 
-/** The slice of `figma.root` the store needs. */
-export interface NotesRoot {
-  getPluginData(key: string): string;
-  setPluginData(key: string, value: string): void;
-}
-
-export interface NoteEntry {
+interface NoteEntry {
   at: string;
   agent: string;
   text: string;
 }
 
-export interface NotesRead {
-  entries: NoteEntry[];
-  totalChars: number;
-  limit: number;
-  /** Present when the stored value could not be read and reads as empty. */
-  note?: string;
-}
-
 const isEntry = (value: unknown): value is NoteEntry =>
   isRecord(value) && [value.at, value.agent, value.text].every((v) => typeof v === "string");
 
-const parse = (raw: string): NotesRead => {
-  const empty = { entries: [], totalChars: 0, limit: MAX_NOTES_CHARS };
-  if (raw === "") return empty;
+/** The stored notes, or undefined when the text is not a list of them. */
+const parse = (raw: string): NoteEntry[] | undefined => {
   try {
-    const entries: unknown = JSON.parse(raw);
-    if (Array.isArray(entries) && entries.every(isEntry)) {
-      return { entries, totalChars: raw.length, limit: MAX_NOTES_CHARS };
-    }
+    const entries: unknown = JSON.parse(raw || "[]");
+    return Array.isArray(entries) && entries.every(isEntry) ? entries : undefined;
   } catch {
-    // Unreadable, as below.
+    return undefined;
   }
-  const note =
-    "The stored notes were unreadable and read as empty. The next append or replace overwrites them.";
-  return { ...empty, note };
 };
 
 /** The notes, oldest first, with their stored size. Never writes. */
-export const readNotes = (root: NotesRoot): NotesRead => parse(root.getPluginData(NOTES_KEY));
+export const readNotes = (root: NotesRoot) => {
+  const raw = root.getPluginData(NOTES_KEY);
+  const entries = parse(raw);
+  return compact({
+    entries: entries ?? [],
+    totalChars: entries ? raw.length : 0,
+    limit: MAX_NOTES_CHARS,
+    note: entries
+      ? undefined
+      : "The stored notes were unreadable and read as empty. The next append or replace overwrites them.",
+  });
+};
 
 let lastChecked: { raw: string; has: boolean } | undefined;
 
@@ -62,27 +50,37 @@ let lastChecked: { raw: string; has: boolean } | undefined;
  */
 export const hasNotes = (root: NotesRoot): boolean => {
   const raw = root.getPluginData(NOTES_KEY);
-  if (lastChecked?.raw !== raw) lastChecked = { raw, has: parse(raw).entries.length > 0 };
+  if (lastChecked?.raw !== raw) lastChecked = { raw, has: (parse(raw) ?? []).length > 0 };
   return lastChecked.has;
 };
 
-/** Stores the kept entries plus one with this text, stamped with the time and the agent's label. */
-const store = (
+/**
+ * Adds an entry with this text, stamped with the time and the agent's label. `replace` leaves
+ * exactly that entry; there an empty text clears every note.
+ */
+export const writeNote = (
   root: NotesRoot,
-  kept: NoteEntry[],
-  text: string,
-  agent: string | undefined,
-  now: Date
-): NotesRead => {
+  action: "append" | "replace",
+  text: unknown,
+  agent?: string
+) => {
+  if (action === "append" && (typeof text !== "string" || text.trim() === "")) {
+    fail("file_notes append requires a non-empty `text`.");
+  }
+  if (typeof text !== "string") {
+    return fail("file_notes replace requires `text` (an empty string clears the notes).");
+  }
   if (text.length > MAX_NOTE_TEXT) {
     fail(`A note is at most ${MAX_NOTE_TEXT} characters; this one is ${text.length}. Shorten it.`);
   }
-  const entry = { at: now.toISOString(), agent: agent?.trim() ? agent : UNKNOWN_AGENT, text };
-  const entries = text === "" ? [] : [...kept, entry];
-  const json = entries.length > 0 ? JSON.stringify(entries) : "";
+  const before = readNotes(root);
+  const at = new Date().toISOString();
+  const entry = { at, agent: agent?.trim() ? agent : "unknown agent", text };
+  const kept = action === "append" ? before.entries : [];
+  const json = text === "" ? "" : JSON.stringify([...kept, entry]);
   if (json.length > MAX_NOTES_CHARS) {
     fail(
-      `Notes are ${readNotes(root).totalChars} characters; this entry would make ${json.length}, over the ${MAX_NOTES_CHARS} limit. Call file_notes with action replace to rewrite them shorter.`
+      `Notes are ${before.totalChars} characters; this entry would make ${json.length}, over the ${MAX_NOTES_CHARS} limit. Call file_notes with action replace to rewrite them shorter.`
     );
   }
   try {
@@ -90,26 +88,5 @@ const store = (
   } catch (error) {
     fail(`${reasonOf(error, "Saving the notes failed")}. Shorten the notes.`);
   }
-  return { entries, totalChars: json.length, limit: MAX_NOTES_CHARS };
+  return readNotes(root);
 };
-
-export const appendNote = (
-  root: NotesRoot,
-  text: unknown,
-  agent: string | undefined,
-  now: Date = new Date()
-): NotesRead =>
-  typeof text === "string" && text.trim() !== ""
-    ? store(root, readNotes(root).entries, text, agent, now)
-    : fail("file_notes append requires a non-empty `text`.");
-
-/** Leaves exactly one entry with this text; an empty text clears every note. */
-export const replaceNotes = (
-  root: NotesRoot,
-  text: unknown,
-  agent: string | undefined,
-  now: Date = new Date()
-): NotesRead =>
-  typeof text === "string"
-    ? store(root, [], text, agent, now)
-    : fail("file_notes replace requires `text` (an empty string clears the notes).");

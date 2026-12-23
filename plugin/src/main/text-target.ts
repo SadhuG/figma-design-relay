@@ -4,20 +4,19 @@
  */
 import { fail } from "./util";
 
-export type TextTarget =
-  | { kind: "text"; node: TextNode; text: TextNode }
-  | { kind: "sublayer"; node: StickyNode | ShapeWithTextNode; text: TextSublayerNode };
+export interface TextTarget {
+  node: TextNode | StickyNode | ShapeWithTextNode;
+  text: TextNode | TextSublayerNode;
+}
 
-export async function getTextTargetById(
+export async function getTextTarget(
   id: string,
   toolName: string,
-  getNodeByIdAsync: (id: string) => Promise<BaseNode | null>
+  host: Pick<PluginAPI, "getNodeByIdAsync">
 ): Promise<TextTarget> {
-  const node = await getNodeByIdAsync(id);
-  if (node?.type === "TEXT") return { kind: "text", node, text: node };
-  if (node?.type === "STICKY" || node?.type === "SHAPE_WITH_TEXT") {
-    return { kind: "sublayer", node, text: node.text };
-  }
+  const node = await host.getNodeByIdAsync(id);
+  if (node?.type === "TEXT") return { node, text: node };
+  if (node?.type === "STICKY" || node?.type === "SHAPE_WITH_TEXT") return { node, text: node.text };
   return fail(
     node
       ? `${toolName} supports TEXT, STICKY and SHAPE_WITH_TEXT nodes (got ${node.type}: ${id}). Pick the text layer itself; get_node lists a frame's children.`
@@ -27,10 +26,10 @@ export async function getTextTargetById(
 
 /** Refuses set_text_properties options the target cannot take, before any of them is written. */
 export function assertTextPropertiesSupported(
-  { kind, node }: TextTarget,
+  { node }: TextTarget,
   params: Record<string, unknown>
 ): void {
-  if (kind === "text") return;
+  if (node.type === "TEXT") return;
   const given = (key: string) => params[key] !== undefined;
   const refused = ["textAlignHorizontal", "textAlignVertical", "textAutoResize"].filter(given);
   if (refused.length > 0) {

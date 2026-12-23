@@ -9,27 +9,13 @@ type ShapeType = ShapeWithTextNode["shapeType"];
 type StrokeCap = ConnectorNode["connectorEndStrokeCap"];
 type Magnet = ConnectorEndpointEndpointNodeIdAndMagnet["magnet"];
 
-export interface Point {
-  x: number;
-  y: number;
-}
-
-interface Line {
-  label?: string;
-  style: string;
-  startCap?: string;
-  endCap?: string;
-}
-
-export type RenderNode = Rect & { id: string; label: string; shape: string };
-export type RenderEdge = Line & { from: string; to: string };
-export type RenderSegment = Line & { role: string; start: Point; end: Point };
+export type RenderLine = { label?: string; style: string; startCap?: string; endCap?: string };
 
 export interface RenderDiagram {
   kind: string;
-  nodes: RenderNode[];
-  edges: RenderEdge[];
-  segments: RenderSegment[];
+  nodes: Array<Rect & { id: string; label: string; shape: string }>;
+  edges: Array<RenderLine & { from: string; to: string }>;
+  segments: Array<RenderLine & { role: string; start: Vector; end: Vector }>;
 }
 
 // Maps, because a lookup on an object would accept "constructor" as a shape or cap.
@@ -72,8 +58,7 @@ const malformed = (what: string): never =>
     `render_diagram received a malformed diagram: ${what}. Call generate_diagram with Mermaid source instead of render_diagram directly.`
   );
 
-const isPoint = (value: unknown): value is Point =>
-  isRecord(value) && isNumber(value.x) && isNumber(value.y);
+const isPoint = (value: unknown) => isRecord(value) && isNumber(value.x) && isNumber(value.y);
 
 const checkLine = ({ style, startCap, endCap, label }: Record<string, unknown>, where: string) => {
   if (!["solid", "dashed", "thick"].includes(style as string)) {
@@ -140,41 +125,47 @@ export const readDiagramPayload = (value: unknown): RenderDiagram => {
 export const capFor = (cap: string | undefined, end: "start" | "end"): StrokeCap =>
   CAPS.get(cap ?? (end === "start" ? "none" : "arrow")) ?? "NONE";
 
-/** The side of a node a create_connector end attaches to, as the tool spells it. */
-export type ConnectorAnchor = "top" | "bottom" | "left" | "right" | "auto";
-
-/** Figma's magnet for an anchor; anything unset is AUTO. */
-export const magnetFor = (anchor: ConnectorAnchor | undefined): Magnet =>
-  anchor && ["top", "bottom", "left", "right"].includes(anchor)
-    ? (anchor.toUpperCase() as Magnet)
-    : "AUTO";
+/** One end of a connector: a node, by a side the caller may choose, or a free point. */
+export type ConnectorEnd = { nodeId: string; anchor?: string } | { position: Vector };
 
 /** FigJam picks the sides, except on a self-loop: AUTO on both ends would collapse it to a point. */
-export const connectorMagnets = (from: string, to: string): { start: Magnet; end: Magnet } =>
-  from === to ? { start: "RIGHT", end: "TOP" } : { start: "AUTO", end: "AUTO" };
+const magnetFor = (anchor: string | undefined, onLoop: Magnet | false): Magnet => {
+  if (!anchor) return onLoop || "AUTO";
+  return /^(top|bottom|left|right)$/.test(anchor) ? (anchor.toUpperCase() as Magnet) : "AUTO";
+};
 
 /**
- * Joins a connector to two nodes. A new one takes the line type last picked in FigJam's toolbar,
- * and a straight one refuses most magnets, so the line type is set before either end.
- * @param anchors - Sides the caller chose; an end without one keeps the default.
+ * Joins a connector's ends. A new one takes the line type last picked in FigJam's toolbar, and a
+ * straight one refuses most magnets, so the line type is set before either end.
+ *
+ * With one end on a node, Figma keeps a connector in the closest container its ends share, and a
+ * bare position belongs to the page: anchored to the parent, the free end stays in it, in its own
+ * coordinates. With no node, Figma reads both ends as canvas locations while the caller's are
+ * relative to the parent: they are mapped through its transform.
  */
-export const attachConnector = (
-  connector: {
-    connectorLineType: string;
-    connectorStart: ConnectorEndpoint;
-    connectorEnd: ConnectorEndpoint;
-  },
-  startId: string,
-  endId: string,
-  { start, end }: { start?: ConnectorAnchor; end?: ConnectorAnchor } = {}
+export const joinEnds = (
+  connector: ConnectorNode,
+  start: ConnectorEnd,
+  end: ConnectorEnd,
+  parent?: BaseNode
 ): void => {
-  const magnets = connectorMagnets(startId, endId);
-  connector.connectorLineType = "ELBOWED";
-  connector.connectorStart = {
-    endpointNodeId: startId,
-    magnet: start ? magnetFor(start) : magnets.start,
+  const joined = [start, end].flatMap((side) => ("nodeId" in side ? side.nodeId : []));
+  const loop = joined.length === 2 && joined[0] === joined[1];
+  const container = parent && parent.type !== "PAGE" ? (parent as SceneNode) : undefined;
+  const endpoint = (side: ConnectorEnd, onLoop: Magnet): ConnectorEndpoint => {
+    if ("nodeId" in side) {
+      return { endpointNodeId: side.nodeId, magnet: magnetFor(side.anchor, loop && onLoop) };
+    }
+    const { x, y } = side.position;
+    if (!container) return { position: { x, y } };
+    if (joined.length > 0) return { endpointNodeId: container.id, position: { x, y } };
+    if (!("absoluteTransform" in container)) return { position: { x, y } };
+    const [[a, b, tx], [c, d, ty]] = container.absoluteTransform;
+    return { position: { x: a * x + b * y + tx, y: c * x + d * y + ty } };
   };
-  connector.connectorEnd = { endpointNodeId: endId, magnet: end ? magnetFor(end) : magnets.end };
+  connector.connectorLineType = "ELBOWED";
+  connector.connectorStart = endpoint(start, "RIGHT");
+  connector.connectorEnd = endpoint(end, "TOP");
 };
 
 /** Runs `work`; if it throws, removes every node it put in `created`, having no rollback. */
@@ -220,7 +211,7 @@ export const strokeFor = (style: string): { dashPattern: number[]; strokeWeight:
 const PLACEMENT_GAP = 200;
 
 /** Where to put a new diagram: to the right of everything on the page, top-aligned with it. */
-export const placementOrigin = (existing: Rect[]): Point =>
+export const placementOrigin = (existing: Rect[]): Vector =>
   existing.length === 0
     ? { x: 0, y: 0 }
     : {
