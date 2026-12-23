@@ -21,18 +21,15 @@ export function parseDevSlot(text: string, source: string): DevSlot {
   } catch {
     throw new Error(`${source} is not valid JSON. Delete it and run bun scripts/dev-slot.mjs.`);
   }
-  const { name, port } = (raw ?? {}) as Record<string, unknown>;
+  const { name, port } = (raw ?? {}) as DevSlot;
+  const refuse = (rule: string, value: unknown) => {
+    throw new Error(`${source}: ${rule}, got ${JSON.stringify(value)}.`);
+  };
   if (typeof name !== "string" || !NAME.test(name)) {
-    throw new Error(
-      `${source}: name must be lowercase letters, digits and dashes (at most 40), got ${JSON.stringify(name)}.`
-    );
+    refuse("name must be lowercase letters, digits and dashes (at most 40)", name);
   }
-  const inRange = (value: unknown): value is number =>
-    Number.isInteger(value) && value! >= FIRST_SLOT_PORT && value! <= LAST_SLOT_PORT;
-  if (!inRange(port)) {
-    throw new Error(
-      `${source}: port must be an integer between ${FIRST_SLOT_PORT} and ${LAST_SLOT_PORT}, got ${JSON.stringify(port)}.`
-    );
+  if (!Number.isInteger(port) || port < FIRST_SLOT_PORT || port > LAST_SLOT_PORT) {
+    refuse(`port must be an integer between ${FIRST_SLOT_PORT} and ${LAST_SLOT_PORT}`, port);
   }
   return { name, port };
 }
@@ -86,21 +83,15 @@ export function devManifestPlugin(base: Manifest, slot: DevSlot | null) {
     name: "figma-design-relay-dev-manifest",
     generateBundle(this: { emitFile(file: object): string }) {
       if (!slot) return;
-      this.emitFile({
-        type: "asset",
-        fileName: "manifest.json",
-        source: JSON.stringify(devManifest(base, slot), null, 2) + "\n",
-      });
+      const source = JSON.stringify(devManifest(base, slot), null, 2) + "\n";
+      this.emitFile({ type: "asset", fileName: "manifest.json", source });
     },
   };
 }
 
 const ENV = "import.meta.env.VITE_FIGMA_DESIGN_RELAY_";
 
-/**
- * The main build's `define` map: a slotted checkout's slot name, so the main thread can size the
- * window for the dev panel's extra row. Nothing in a stable build.
- */
+/** The main build's `define` map: a slot's name, as its panel's extra row needs a taller window. */
 export const mainDefine = (slot: DevSlot | null): Record<string, string> =>
   slot ? { [`${ENV}SLOT`]: JSON.stringify(slot.name) } : {};
 

@@ -1,7 +1,4 @@
-/**
- * Which tools work in which Figma editor. Anything absent from the table is allowed everywhere.
- * `editor` is passed in, so a test can exercise Dev Mode's refusals without a paid seat.
- */
+/** Which tools work in which Figma editor. Anything absent from the table is allowed everywhere. */
 import { fail } from "./util";
 
 export type EditorType = "figma" | "figjam" | "slides" | "dev";

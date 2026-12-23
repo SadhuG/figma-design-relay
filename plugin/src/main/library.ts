@@ -66,17 +66,13 @@ export const getLibraries = async (
     };
   }
 
-  const collections = await gated("teamLibrary", () =>
-    readTeamLibrary().getAvailableLibraryVariableCollectionsAsync()
-  );
-  const names = [...new Set(collections.map(({ libraryName }) => libraryName))];
+  const readAll = () => readTeamLibrary().getAvailableLibraryVariableCollectionsAsync();
+  const libraries = new Map<string, object[]>();
+  for (const { libraryName, key, name } of await gated("teamLibrary", readAll)) {
+    libraries.set(libraryName, [...(libraries.get(libraryName) ?? []), { key, name }]);
+  }
   return {
-    libraries: names.map((name) => ({
-      name,
-      collections: collections
-        .filter(({ libraryName }) => libraryName === name)
-        .map((collection) => pick(collection, "key", "name")),
-    })),
+    libraries: Array.from(libraries, ([name, collections]) => ({ name, collections })),
     note: "The Plugin API exposes published variable collections per library, not a full component catalogue. Libraries that publish no variables do not appear here. Pass a collection key back as collectionKey to list its variables; use search_design_system for components.",
   };
 };
@@ -89,11 +85,9 @@ export const importLibraryAsset = async (host: PluginAPI, kind: unknown, key: un
     style: (k) => host.importStyleByKeyAsync(k),
     variable: (k) => host.variables.importVariableByKeyAsync(k),
   };
-  const known = Object.keys(importers).find((candidate) => candidate === kind);
-  if (!known) {
-    const kinds = Object.keys(importers).join(", ");
-    return fail(`Unknown kind "${String(kind)}". Use one of: ${kinds}.`);
-  }
+  const kinds = Object.keys(importers);
+  const known = kinds.find((candidate) => candidate === kind);
+  if (!known) return fail(`Unknown kind "${String(kind)}". Use one of: ${kinds.join(", ")}.`);
   if (typeof key !== "string" || key === "") {
     return fail("import_library_asset requires a non-empty `key` string parameter.");
   }
@@ -106,14 +100,12 @@ export const importLibraryAsset = async (host: PluginAPI, kind: unknown, key: un
   return compact({ kind: known, ...pick(asset, "id", "name", "type") });
 };
 
-interface Candidate {
+/** A search hit: `key` is for `import_library_asset`; `remote` means it comes from a library. */
+interface Candidate extends Partial<Record<"key" | "libraryName", string>> {
   id: string;
   name: string;
   kind: "component" | "componentSet" | "variableCollection";
-  /** The published key, for `import_library_asset`; `remote` when it comes from a library. */
-  key?: string;
   remote?: boolean;
-  libraryName?: string;
 }
 
 // Whitespace and ASCII punctuation, so a query in any script still has something to match.
@@ -174,8 +166,7 @@ export const searchDesignSystem = async (
     return fail("search_design_system requires a non-empty `query` string parameter.");
   }
   const byId = new Map<string, Candidate>();
-  const add = (candidate: Candidate) =>
-    void (byId.has(candidate.id) || byId.set(candidate.id, candidate));
+  const add = (found: Candidate) => void (byId.has(found.id) || byId.set(found.id, found));
   const instances = nodes.filter((node) => node.type === "INSTANCE");
   for (const node of nodes) if (node.type !== "INSTANCE") add(toCandidate(node));
 
@@ -183,9 +174,8 @@ export const searchDesignSystem = async (
   let instanceError: string | undefined;
   for (let start = 0; start < instances.length; start += MAIN_COMPONENT_BATCH) {
     const batch = instances.slice(start, start + MAIN_COMPONENT_BATCH);
-    const mains = await Promise.all(
-      batch.map((node) => node.getMainComponentAsync().catch(() => null))
-    );
+    const main = (node: InstanceNode) => node.getMainComponentAsync().catch(() => null);
+    const mains = await Promise.all(batch.map(main));
     for (const main of mains) if (main) add(toCandidate(main));
     onProgress?.(start + batch.length, instances.length);
     // A whole batch failing is a sandbox that cannot load main components: the rest would fail too,
@@ -196,9 +186,8 @@ export const searchDesignSystem = async (
     }
   }
 
-  const searched = [
-    `components and component instances on ${allPages ? "every page" : "the current page"}`,
-  ];
+  const where = allPages ? "every page" : "the current page";
+  const searched = [`components and component instances on ${where}`];
   let libraryError: string | undefined;
   try {
     const collections = await host.teamLibrary.getAvailableLibraryVariableCollectionsAsync();

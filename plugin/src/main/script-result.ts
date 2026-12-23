@@ -1,9 +1,7 @@
 /** Turns what a `run_script` script returned into JSON an agent can read. */
 
-/** Deepest object nesting reproduced before bailing out. */
+/** The deepest nesting, and the most entries of an array, it reproduces. */
 export const MAX_RESULT_DEPTH = 12;
-
-/** Most array entries reproduced per array before bailing out. */
 export const MAX_ARRAY_ITEMS = 500;
 
 type Raw = Record<string, unknown>;

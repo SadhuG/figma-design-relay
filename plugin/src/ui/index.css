@@ -62,8 +62,7 @@ button {
 /* The one toggle, in the same spot in both views. */
 .toggle {
   position: absolute;
-  top: 6px;
-  right: 8px;
+  inset: 6px 8px auto auto;
   z-index: 1;
   width: 24px;
   height: 24px;

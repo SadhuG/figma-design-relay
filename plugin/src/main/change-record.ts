@@ -4,13 +4,13 @@
  */
 import { isRecord } from "./util";
 
+/** The most ids a record lists, and shows in a failure's error text. */
 const CHANGE_ID_LIMIT = 2000;
+const ERROR_ID_LIMIT = 20;
 /** A page with more nodes than this is skipped: its snapshot would cost too much. */
 const PAGE_NODE_LIMIT = 50_000;
 /** Together, the two snapshots take longer than this and the note says how long. */
 const SLOW_SNAPSHOT_MS = 2000;
-/** Ids shown in a failure's error text. */
-const ERROR_ID_LIMIT = 20;
 
 /** `finish`'s answer: what an editing job created and removed. */
 export type ChangeRecord = Awaited<ReturnType<ChangeTracker["finish"]>>;
@@ -22,26 +22,21 @@ export type UnreliableChanges = { unreliable: true; overlapped?: true; note: str
 const overlapNote = (released: readonly string[]): string =>
   `An earlier job the queue had released was still running beside this one (${released.join(", ")}): some of these layers may be its, and its edits may share this job's undo step, so inspect the file before undoing. Relaunch the plugin to end a script that never finishes.`;
 
-const RELEASED_NOTE =
-  "This job was released from the queue while still running; its changes can't be told apart from the next job's.";
-
 /** The same on a failure's one line of changes; the full note is in its record. */
 const OVERLAP_ERROR_NOTE =
   "Unreliable: an earlier job the queue had released was still running and may have edited the file too; inspect the file before undoing or re-running.";
-
+const RELEASED_NOTE =
+  "This job was released from the queue while still running; its changes can't be told apart from the next job's.";
 const MOVED_NOTE =
   "Not every page was compared from the start, so a created id may be an existing layer moved in from another page, and a removed id one moved away: check a layer (get_node) before deleting or remaking it.";
-
 const INCOMPLETE_NOTE =
   "Layers may be missing from these lists: not every page was compared from the start. If the job touched another page, inspect it.";
-
 const BASE_NOTE =
   "Figma doesn't report which existing layers a plugin changed; only created and removed layers are listed. Edits by other people during the job may be included. Only the start page, the pages made current during the job and the page of an import's parent are compared; layers made on any other page are not listed.";
 
 /**
- * The node ids of a page, or null past the node limit. A script that turned on Figma's
- * `skipInvisibleInstanceChildren` would seem to have removed the hidden layers inside instances,
- * so the walk turns it off meanwhile.
+ * The node ids of a page, or null past the node limit. Figma's `skipInvisibleInstanceChildren` is
+ * off meanwhile: a script that turned it on would seem to have removed hidden layers.
  */
 const snapshotPage = async (
   page: PageNode,
@@ -135,11 +130,9 @@ export class ChangeTracker {
    */
   async visit(page: PageNode, { untouched = false } = {}): Promise<void> {
     if (this.working && !untouched && !this.pages.has(page.id)) {
-      if (this.firstPages.length > 0 && !this.firstPages.includes(page.id)) {
-        this.pages.set(page.id, { page, ids: new Set() });
-      } else {
-        this.lateBaseline = true;
-      }
+      const isNew = this.firstPages.length > 0 && !this.firstPages.includes(page.id);
+      if (isNew) this.pages.set(page.id, { page, ids: new Set() });
+      else this.lateBaseline = true;
     }
     await this.baseline(page);
   }
@@ -181,8 +174,8 @@ export class ChangeTracker {
       const last = first && (await this.take(page, true));
       if (!first || !last) continue;
       compared.add(page.id);
-      for (const id of first) was.add(id);
-      for (const id of last) now.add(id);
+      first.forEach((id) => was.add(id));
+      last.forEach((id) => now.add(id));
     }
     this.notePages();
     const missed = !this.allPages || [...this.allPages].some((id) => !compared.has(id));
@@ -190,15 +183,14 @@ export class ChangeTracker {
     const created = [...now].filter((id) => !was.has(id));
     const removed = [...was].filter((id) => !now.has(id));
     const changed = created.length + removed.length > 0;
+    const seconds = (this.elapsedMs / 1000).toFixed(1);
     const extra = [
-      ...(uncompared && changed ? [MOVED_NOTE] : []),
-      ...(uncompared ? [INCOMPLETE_NOTE] : []),
+      uncompared && changed && MOVED_NOTE,
+      uncompared && INCOMPLETE_NOTE,
       ...this.notes,
       ...this.skipped,
-      ...(this.elapsedMs > SLOW_SNAPSHOT_MS
-        ? [`Taking the two snapshots took ${(this.elapsedMs / 1000).toFixed(1)} s.`]
-        : []),
-    ];
+      this.elapsedMs > SLOW_SNAPSHOT_MS && `Taking the two snapshots took ${seconds} s.`,
+    ].filter(Boolean);
     return {
       created: created.slice(0, CHANGE_ID_LIMIT),
       changed: [],
@@ -225,19 +217,12 @@ export const followPageSwitches = (
   return () => source.off("currentpagechange", onSwitch);
 };
 
-interface ResponseLike {
-  data?: unknown;
-  error?: string;
-  /** A failure's change record; the relay keeps it on the job for get_job. */
-  changes?: ChangeRecord | UnreliableChanges;
-}
+type Changes = ChangeRecord | UnreliableChanges;
+/** `changes` is a failure's record; the relay keeps it on the job for get_job. */
+type ResponseLike = { data?: unknown; error?: string; changes?: Changes };
 
 /** On a success's `data.changes`, for object data only, or beside a failure and in its text. */
-const attach = <T extends ResponseLike>(
-  response: T,
-  changes: ChangeRecord | UnreliableChanges,
-  errorLines: string
-): T => {
+const attach = <T extends ResponseLike>(response: T, changes: Changes, errorLines: string): T => {
   const { error, data } = response;
   if (error !== undefined) return { ...response, error: error + errorLines, changes };
   if (!isRecord(data) || Array.isArray(data)) return response;
@@ -253,10 +238,7 @@ export const attachUnreliable = <T extends ResponseLike>(response: T, beside: st
   return attach(response, changes, `\n${OVERLAP_ERROR_NOTE}`);
 };
 
-/**
- * Adds the record to a response. A failure's text gains the counts, the first ids and what makes
- * them doubtful. A relay that keeps no jobs has no get_job to name.
- */
+/** Adds the record to a response, and its gist to a failure's text. */
 export const attachChanges = <T extends ResponseLike>(
   response: T,
   record: ChangeRecord,

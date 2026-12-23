@@ -1,7 +1,6 @@
 /**
- * Plan limits the relay learns from Figma's own refusals (R-CAP-01), such as "Limited to 1 modes
- * only": no API reports them. `whoami` then tells the next agent before it tries. Kept in
- * `figma.clientStorage`, because root plugin data would be an undoable edit.
+ * Plan limits learned from Figma's refusals (R-CAP-01), such as "Limited to 1 modes only": no API
+ * reports them, so `whoami` does. In `clientStorage`, as root plugin data would be an undoable edit.
  */
 import { compact, isRecord, str } from "./util";
 
@@ -24,7 +23,7 @@ export class PlanLimits {
     private readonly host: Pick<PluginAPI, "clientStorage">
   ) {}
 
-  /** Reads this file's stored limits once. A storage failure never fails the request. */
+  /** Reads this file's stored limits once. A storage failure, here or later, fails no request. */
   async load(): Promise<void> {
     const key = this.fileKey();
     if (this.loaded.has(key)) return;

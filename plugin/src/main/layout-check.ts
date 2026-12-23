@@ -11,22 +11,22 @@ import {
   type LocalFrame,
   type Shape,
 } from "./layout-geometry";
-import { compact, isRecord, messageOf, num, pageOf, pick, toHex, type Layer } from "./util";
+import {
+  compact,
+  isRecord,
+  messageOf,
+  num,
+  orNothing,
+  pageOf,
+  pick,
+  toHex,
+  type Layer,
+} from "./util";
 
-interface Finding {
-  nodeId: string;
-  name: string;
-  kind: string;
-  message: string;
-}
+type Finding = Record<"nodeId" | "name" | "kind" | "message", string>;
 
-/** What sits above a requested root. */
-interface Seed {
-  /** The clips above it, nearest first. */
-  ancestorClips?: ClipFrame[];
-  underInstance?: boolean;
-  parentLayout?: string;
-}
+/** What sits above a requested root; its clips nearest first. */
+type Seed = { ancestorClips?: ClipFrame[]; underInstance?: boolean; parentLayout?: string };
 
 /** What the rules know about one layer. */
 interface CheckNode extends ReturnType<typeof describe>, Seed {
@@ -35,10 +35,7 @@ interface CheckNode extends ReturnType<typeof describe>, Seed {
   partial?: boolean;
 }
 
-interface ClipFrame {
-  name: string;
-  shape: Shape;
-}
+type ClipFrame = { name: string; shape: Shape };
 
 /** One paint as the colour rule compares it. */
 interface PaintInfo {
@@ -57,12 +54,7 @@ interface PaintInfo {
 }
 
 /** A local paint style and its whole paint stack, hidden paints included. */
-interface PaintStyleEntry {
-  name: string;
-  paints: PaintInfo[];
-}
-
-type ColourVariable = Variable;
+type PaintStyleEntry = { name: string; paints: PaintInfo[] };
 
 const DEFAULT_MAX_FINDINGS = 200;
 const MAX_CHECK_NODES = 5000;
@@ -72,11 +64,7 @@ const OVERLAP_THRESHOLD = 0.1;
 const TOLERANCE = 1;
 /** Glyphs (descenders, ascenders, italics) may paint past the line box by this share of the size. */
 const GLYPH_OVERHANG = 0.25;
-
-/**
- * How many pairs with a turned layer one frame compares by shape; the rest go by their boxes, which
- * may report a pair that does not touch but never leaves one out.
- */
+/** The pairs with a turned layer one frame compares by shape; the rest go by their larger boxes. */
 const MAX_SHAPE_CHECKS = 200_000;
 
 const fontKey = ({ family, style }: FontName): string => `${family}|${style}`;
@@ -89,11 +77,6 @@ const spill = (box: Box, outer: Box): { x: number; y: number } => ({
   x: Math.max(outer.x - box.x, box.x + box.w - (outer.x + outer.w), 0),
   y: Math.max(outer.y - box.y, box.y + box.h - (outer.y + outer.h), 0),
 });
-
-const contains = (outer: Box, inner: Box): boolean => {
-  const { x, y } = spill(inner, outer);
-  return Math.max(x, y) <= TOLERANCE;
-};
 
 /**
  * Overlapping sibling pairs, by index: the first `room` in layer order, and how many there are.
@@ -113,7 +96,8 @@ function overlappingPairs(kids: CheckNode[], room: number) {
     const [outer, inner] = a.shape.area >= b.shape.area ? [a, b] : [b, a];
     if (shared / inner.shape.area <= OVERLAP_THRESHOLD) return false;
     // A smaller layer sitting inside a bigger one is layering (a label on a card), not a clash.
-    const inside = !outer.turned && contains(outer.box, inner.box);
+    const { x, y } = spill(inner.box, outer.box);
+    const inside = !outer.turned && Math.max(x, y) <= TOLERANCE;
     return !inside || inner.shape.area >= 0.9 * outer.shape.area;
   };
 
@@ -176,7 +160,9 @@ function checkLayout(root: CheckNode, opts: CheckOptions) {
   const { maxFindings = DEFAULT_MAX_FINDINGS, missingFonts, paintStyles = [] } = opts;
   const findings: Finding[] = [];
   let total = 0;
+  /** Text layers left out of the overflow check because of effects or strokes. */
   let skippedText = 0;
+  /** Pairs with a turned layer judged by their boxes, past MAX_SHAPE_CHECKS. */
   let boxCompared = 0;
 
   const add = ({ id, name }: CheckNode, kind: string, message: string) => {
@@ -192,28 +178,17 @@ function checkLayout(root: CheckNode, opts: CheckOptions) {
       const { x, y } = spill(renderBox, box);
       const allowed = TOLERANCE + GLYPH_OVERHANG * (node.maxFontSize ?? 0);
       const over = Math.max(x > TOLERANCE ? x : 0, mode !== "HEIGHT" && y > allowed ? y : 0);
-      if (over > 0) {
-        add(
-          node,
-          "text-overflow",
-          `Text overflows its box by ${px(over)}. Set it to auto-height or widen the frame.`
-        );
-      }
+      const text = `Text overflows its box by ${px(over)}. Set it to auto-height or widen the frame.`;
+      if (over > 0) add(node, "text-overflow", text);
     }
     for (const key of fontNames.filter((font) => missingFonts.has(font))) {
-      add(
-        node,
-        "missing-font",
-        `Font ${key.replace("|", " / ")} is not available. Call list_fonts for the styles you can use, then change the font.`
-      );
+      const text = `Font ${key.replace("|", " / ")} is not available. Call list_fonts for the styles you can use, then change the font.`;
+      add(node, "missing-font", text);
     }
     const families = [...new Set(fontNames.map((key) => key.split("|")[0]))];
     if (families.length > 1) {
-      add(
-        node,
-        "mixed-font",
-        `Text mixes ${families.length} font families (${families.join(", ")}). Pick one family unless the mix is intended.`
-      );
+      const text = `Text mixes ${families.length} font families (${families.join(", ")}). Pick one family unless the mix is intended.`;
+      add(node, "mixed-font", text);
     }
   };
 
@@ -224,11 +199,9 @@ function checkLayout(root: CheckNode, opts: CheckOptions) {
    */
   const checkColours = (node: CheckNode, paints: PaintInfo[]) => {
     const single = isSinglePlain(paints);
-    const style =
-      single &&
-      paintStyles.find(
-        (s) => isSinglePlain(s.paints) && sameRgb(s.paints[0].color, paints[0].color)
-      );
+    const matches = (s: PaintStyleEntry) =>
+      isSinglePlain(s.paints) && sameRgb(s.paints[0].color, paints[0].color);
+    const style = single && paintStyles.find(matches);
     for (const paint of paints.filter(isHardcoded)) {
       const near =
         paint.near || paintStyles.some((s) => s.paints.some((p) => sameRgb(p.color, paint.color)));
@@ -246,55 +219,39 @@ function checkLayout(root: CheckNode, opts: CheckOptions) {
   };
 
   /** Reports the clip that cuts a child the most, and returns it with the child's shape. */
-  const checkClips = (child: CheckNode, { clips, reported }: Above): Above["reported"] => {
+  const checkClips = (child: CheckNode, { clips: above, reported }: Above): Above["reported"] => {
     // A line has no height or no width but still a length; only a point has nothing to cut.
     const sizeless = child.box.w <= 0 && child.box.h <= 0;
-    if (clips.length === 0 || !child.visible || child.boxless || sizeless) return [];
+    if (above.length === 0 || !child.visible || child.boxless || sizeless) return [];
     const shape = shapeOf(child.box, child.frame);
-    const [hit] = clips
+    const accounted = (clip: ClipFrame) =>
+      reported.some((r) => r.clip === clip && isCovered(shape, clip.shape, r.shape, TOLERANCE));
+    const [hit] = above
       .map((clip) => ({ clip, cut: reachPast(shape, clip.shape) }))
-      .filter(({ clip, cut }) => {
-        if (cut <= TOLERANCE) return false;
-        return !reported.some(
-          (above) => above.clip === clip && isCovered(shape, clip.shape, above.shape, TOLERANCE)
-        );
-      })
+      .filter(({ clip, cut }) => cut > TOLERANCE && !accounted(clip))
       .map((hit) => ({ ...hit, gone: isOutside(shape, hit.clip.shape) }))
       .sort((a, b) => Number(b.gone) - Number(a.gone) || b.cut - a.cut);
     if (!hit) return [];
-    const { name } = hit.clip;
-    add(
-      child,
-      "outside-clip",
-      hit.gone
-        ? `Layer is entirely outside "${name}", which clips its content, so it is invisible. Move it inside or turn off Clip content.`
-        : `${px(hit.cut)} of the layer is cut off by "${name}", which clips its content. Move it inside or turn off Clip content.`
-    );
+    const clips = `"${hit.clip.name}", which clips its content`;
+    const text = hit.gone
+      ? `Layer is entirely outside ${clips}, so it is invisible.`
+      : `${px(hit.cut)} of the layer is cut off by ${clips}.`;
+    add(child, "outside-clip", `${text} Move it inside or turn off Clip content.`);
     return [{ clip: hit.clip, shape }];
   };
 
   const visit = (node: CheckNode, above: Above) => {
     const { type, box, children, visible } = node;
     if (!visible) {
-      if (node.exportSettings && !above.inInstance) {
-        add(
-          node,
-          "hidden-exported",
-          `Hidden layer has ${plural(node.exportSettings, "export setting")}, so it is exported while invisible. Show the layer or remove its export settings.`
-        );
-      }
+      const text = `Hidden layer has ${plural(node.exportSettings, "export setting")}, so it is exported while invisible. Show the layer or remove its export settings.`;
+      if (node.exportSettings && !above.inInstance) add(node, "hidden-exported", text);
       return;
     }
     /** A page or the selection has no size, and clips nothing. */
     const structural = type === "PAGE" || type === "ROOT";
     if (!above.inInstance && !structural && type !== "LINE" && type !== "VECTOR") {
-      if (box.w <= 0 || box.h <= 0) {
-        add(
-          node,
-          "zero-size",
-          `Layer has no ${box.w <= 0 ? "width" : "height"}, so it draws nothing. Resize it or delete it.`
-        );
-      }
+      const text = `Layer has no ${box.w <= 0 ? "width" : "height"}, so it draws nothing. Resize it or delete it.`;
+      if (box.w <= 0 || box.h <= 0) add(node, "zero-size", text);
       const spacer = ["HORIZONTAL", "VERTICAL", "GRID"].includes(above.parentLayout ?? "");
       const empty = children.length === 0 && !node.painted && !node.partial;
       if (type === "FRAME" && empty && !spacer) {
@@ -328,26 +285,15 @@ function checkLayout(root: CheckNode, opts: CheckOptions) {
       total += found.count - found.pairs.length;
       boxCompared += found.boxCompared;
       for (const { upper, lower } of found.pairs) {
-        add(
-          children[upper],
-          "overlap",
-          `Layer overlaps "${children[lower].name}" in a frame without auto layout. Move one of them, or put the frame on auto layout.`
-        );
+        const text = `Layer overlaps "${children[lower].name}" in a frame without auto layout. Move one of them, or put the frame on auto layout.`;
+        add(children[upper], "overlap", text);
       }
     }
     children.forEach((child, i) => visit(child, below[i]));
   };
 
   visit(root, { clips: [], reported: [] });
-  return {
-    findings,
-    total,
-    truncated: total > findings.length,
-    /** Text layers left out of the overflow check because of effects or strokes. */
-    skippedText,
-    /** Pairs with a turned layer judged by their boxes, past MAX_SHAPE_CHECKS. */
-    boxCompared,
-  };
+  return { findings, total, truncated: total > findings.length, skippedText, boxCompared };
 }
 
 // --- Colours ---
@@ -356,10 +302,8 @@ const isRgb = (value: unknown): value is RGB & { a?: unknown } =>
   isRecord(value) && [value.r, value.g, value.b].every((channel) => typeof channel === "number");
 
 /** Channels must match exactly; this only absorbs floating-point noise. */
-const sameRgb = (a: RGB | undefined, b: RGB | undefined): boolean =>
-  !!a &&
-  !!b &&
-  (["r", "g", "b"] as const).every((channel) => Math.abs(a[channel] - b[channel]) <= 1e-6);
+const sameRgb = (a?: RGB, b?: RGB): boolean =>
+  !!a && !!b && [a.r - b.r, a.g - b.g, a.b - b.b].every((gap) => Math.abs(gap) <= 1e-6);
 
 /** Compared before any rounding: a 99.9% fill must not pass, as a swap would visibly change it. */
 const isOpaque = (alpha: unknown = 1): boolean => Math.abs((alpha as number) - 1) <= 1e-4;
@@ -369,12 +313,11 @@ const isHardcoded = (paint: PaintInfo): boolean =>
   paint.type === "SOLID" && paint.visible && !paint.bound && !!paint.color;
 
 /** The one kind of paint stack a recommendation is offered for, or matched against. */
-const isSinglePlain = ([paint, ...rest]: PaintInfo[]): boolean =>
-  !!paint &&
-  rest.length === 0 &&
-  isHardcoded(paint) &&
-  paint.blendMode === "NORMAL" &&
-  isOpaque(paint.opacity);
+const isSinglePlain = (paints: PaintInfo[]): boolean =>
+  paints.length === 1 &&
+  isHardcoded(paints[0]) &&
+  paints[0].blendMode === "NORMAL" &&
+  isOpaque(paints[0].opacity);
 
 /** A paint list as the colour rule compares it. Only a paint's own variable binding is read. */
 const paintInfos = (paints: unknown): PaintInfo[] =>
@@ -402,7 +345,7 @@ function matchVariables(
   { color }: PaintInfo,
   eligible: boolean,
   consumer: SceneNode,
-  variables: readonly ColourVariable[]
+  variables: readonly Variable[]
 ): Pick<PaintInfo, "near" | "variable"> {
   const matches = (value: unknown): value is RGBA => isRgb(value) && sameRgb(value, color);
   const near = variables.filter((v) => Object.values(v.valuesByMode).some(matches));
@@ -438,18 +381,12 @@ export async function loadColourSources(env: Partial<PluginAPI>) {
     env.getLocalPaintStylesAsync && (() => env.getLocalPaintStylesAsync!())
   );
   const why = failed ? "could not be read" : "are not available in this editor";
-  const matchedOnly = (missing: string, had: string) =>
-    `Colour ${missing} ${why}, so hard-coded colours were only matched against colour ${had}.`;
-  const notes =
-    list && styles
-      ? []
-      : list
-        ? [matchedOnly("styles", "variables")]
-        : styles
-          ? [matchedOnly("variables", "styles")]
-          : [
-              `Colour variables and colour styles ${why}, so the hard-coded colour check was skipped.`,
-            ];
+  const [missing, had] = list ? ["styles", "variables"] : ["variables", "styles"];
+  const note =
+    list || styles
+      ? `Colour ${missing} ${why}, so hard-coded colours were only matched against colour ${had}.`
+      : `Colour variables and colour styles ${why}, so the hard-coded colour check was skipped.`;
+  const notes = list && styles ? [] : [note];
   return { variables: list, paintStyles: styles && paintStyleEntries(styles), notes };
 }
 
@@ -469,11 +406,9 @@ const attempt = <T>(read: () => T): T | undefined => {
 const localFrameOf = (source: Layer): LocalFrame | undefined =>
   attempt(() => {
     const { absoluteTransform: transform, width: w, height: h } = source;
-    if (!transform || typeof w !== "number" || typeof h !== "number") return undefined;
-    const valid =
-      transform.length === 2 &&
-      transform.every((row) => row.length === 3 && row.every(Number.isFinite));
-    return valid ? { transform, w, h } : undefined;
+    const rows = transform?.length === 2 ? transform : [];
+    const valid = [...rows, [w]].flat().filter(Number.isFinite).length === 7;
+    return valid && typeof h === "number" ? { transform, w, h } : undefined;
   });
 
 /** What sits above a requested root, as a walk from its page would pass it down. */
@@ -491,7 +426,7 @@ const contextAbove = (root: Layer): Seed => {
       : []
   );
   return compact({
-    ancestorClips: clips.length > 0 ? clips : undefined,
+    ancestorClips: orNothing(clips),
     parentLayout: parents[0]?.layoutMode,
   });
 };
@@ -511,17 +446,15 @@ const fontNamesOf = (node: Layer): string[] | undefined => {
 
 const maxFontSizeOf = (node: Layer): number | undefined => {
   if (typeof node.fontSize === "number") return node.fontSize;
-  const sizes = (node.getStyledTextSegments?.(["fontSize"]) ?? []).flatMap(
-    ({ fontSize }) => num(fontSize) ?? []
-  );
-  return sizes.length > 0 ? Math.max(...sizes) : undefined;
+  const segments = node.getStyledTextSegments?.(["fontSize"]) ?? [];
+  return Math.max(0, ...segments.map(({ fontSize }) => num(fontSize) ?? 0));
 };
 
 interface WalkOptions {
   limit: number;
   deep: boolean;
   /** Colour variables, resolved per layer in a deep walk. */
-  variables?: readonly ColourVariable[];
+  variables?: readonly Variable[];
 }
 
 /** One layer's values for the rules; a hidden one only has its export settings checked. */
@@ -533,10 +466,9 @@ const describe = (source: Layer, { deep, variables = [] }: WalkOptions) => {
   const strokes = visible && hasVisible(source.strokes);
   const paints = deep && visible ? paintInfos(source.fills) : [];
   const eligible = isSinglePlain(paints);
+  const node = source as unknown as SceneNode;
   const variablesFor = (paint: PaintInfo) =>
-    isHardcoded(paint)
-      ? matchVariables(paint, eligible, source as unknown as SceneNode, variables)
-      : {};
+    isHardcoded(paint) ? matchVariables(paint, eligible, node, variables) : {};
   return {
     ...(pick(source, "id", "name", "type") as Record<"id" | "name" | "type", string>),
     visible,
@@ -590,11 +522,8 @@ function walkSnapshot(roots: readonly Layer[], options: WalkOptions) {
   children.forEach((node, i) => Object.assign(node, seeds[i]));
   // A seeded root is tested as a child of the selection, so it meets its own ancestors' clips.
   const single = children.length === 1 && Object.keys(seeds[0]).length === 0;
-  const selection = {
-    ...describe({ name: "selection", type: "ROOT" } as Layer, options),
-    children,
-  };
-  return { root: single ? children[0] : selection, walkedNodes, stopped };
+  const root = describe({ name: "selection", type: "ROOT" } as Layer, options);
+  return { root: single ? children[0] : { ...root, children }, walkedNodes, stopped };
 }
 
 interface LayoutCheckOptions extends Partial<WalkOptions> {
@@ -605,10 +534,8 @@ interface LayoutCheckOptions extends Partial<WalkOptions> {
   notes?: string[];
 }
 
-const fontsIn = (node: CheckNode): string[] => [
-  ...(node.fontNames ?? []),
-  ...node.children.flatMap(fontsIn),
-];
+const fontsIn = ({ fontNames = [], children }: CheckNode): string[] =>
+  fontNames.concat(children.flatMap(fontsIn));
 
 /** The whole tool: walk, look up which fonts are missing, run the rules. */
 export async function runLayoutCheck(roots: readonly Layer[], opts: LayoutCheckOptions) {
@@ -633,26 +560,24 @@ export async function runLayoutCheck(roots: readonly Layer[], opts: LayoutCheckO
 
   const checked = checkLayout(walk.root, { maxFindings, missingFonts, paintStyles });
   const { skippedText, boxCompared, ...result } = checked;
-  if (skippedText) {
-    notes.push(
-      `${plural(skippedText, "text layer")} with effects or strokes ${skippedText === 1 ? "was" : "were"} not checked for overflow.`
-    );
-  }
-  if (boxCompared) {
-    notes.push(
-      "A frame has too many rotated layers to compare them all by shape, so some were compared by their bounding boxes: an overlap reported there that involves a rotated layer may not be real, so confirm it in a screenshot."
-    );
-  }
-  if (walk.stopped) {
-    notes.push(
-      `Stopped after ${limit} nodes; the rest was not checked. Pass a nodeId for a smaller part of the file.`
-    );
-  }
+  const noteIf = (when: unknown, note: string) => void (when && notes.push(note));
+  noteIf(
+    skippedText,
+    `${plural(skippedText, "text layer")} with effects or strokes ${skippedText === 1 ? "was" : "were"} not checked for overflow.`
+  );
+  noteIf(
+    boxCompared,
+    "A frame has too many rotated layers to compare them all by shape, so some were compared by their bounding boxes: an overlap reported there that involves a rotated layer may not be real, so confirm it in a screenshot."
+  );
+  noteIf(
+    walk.stopped,
+    `Stopped after ${limit} nodes; the rest was not checked. Pass a nodeId for a smaller part of the file.`
+  );
   return compact({
     ...result,
     walkedNodes: walk.walkedNodes,
     stoppedAt: walk.stopped ? limit : undefined,
-    notes: notes.length > 0 ? notes : undefined,
+    notes: orNothing(notes),
   });
 }
 

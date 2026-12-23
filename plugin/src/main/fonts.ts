@@ -1,7 +1,4 @@
-/**
- * Font catalogue, `list_fonts`, and the `fonts` preload for `run_script`. Figma's lookups come in
- * as parameters; code.ts holds the one catalogue.
- */
+/** Font catalogue, `list_fonts`, and the `fonts` preload for `run_script`. */
 import { NotStartedError } from "./edit-queue";
 import type { ScriptResult } from "./script-runner";
 import { messageOf } from "./util";
@@ -20,9 +17,7 @@ export class FontCatalogue {
     const pending = this.list().then((fonts) => {
       const map = new Map<string, string[]>();
       for (const { family, style } of fonts.map((font) => font.fontName)) {
-        const styles = map.get(family) ?? [];
-        if (!styles.includes(style)) styles.push(style);
-        map.set(family, styles);
+        map.set(family, [...new Set(map.get(family)).add(style)]);
       }
       return map;
     });
@@ -30,8 +25,7 @@ export class FontCatalogue {
     pending.catch(() => {
       if (this.byFamily === pending) this.byFamily = null;
     });
-    this.byFamily = pending;
-    return pending;
+    return (this.byFamily = pending);
   }
 
   /** The catalogue's own spelling: a suggestion should not miss "inter" for "Inter". */
@@ -46,8 +40,8 @@ export class FontCatalogue {
   }
 
   async styles(family: string): Promise<string[]> {
-    const all = await this.load();
-    return [...(all.get((await this.find(family)) ?? "") ?? [])];
+    const found = await this.find(family);
+    return [...((await this.load()).get(found ?? "") ?? [])];
   }
 
   /** The catalogue's spelling of a family that is only spelled in another case, else undefined. */

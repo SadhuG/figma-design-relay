@@ -12,8 +12,6 @@ export interface HtmlLayer extends Record<string, unknown> {
   fills?: unknown;
   lineHeight?: LineHeight;
   fontFamily?: string;
-  fontWeight?: number;
-  children?: unknown;
 }
 
 type Parent = Pick<ChildrenMixin, "appendChild">;
@@ -21,7 +19,7 @@ type Parent = Pick<ChildrenMixin, "appendChild">;
 let matchedFonts = new Map<string, FontName>();
 let availableFonts: Font[] | undefined;
 
-/** Forgets the cached font list and matches; for tests, which swap the `figma` global. */
+/** For tests, which swap the `figma` global. */
 export const clearFontCaches = (): void => {
   matchedFonts = new Map();
   availableFonts = undefined;
@@ -80,13 +78,12 @@ function assign(node: SceneNode, layer: HtmlLayer) {
   }
 }
 
-const createNode = ({ type, svg }: HtmlLayer) => {
+const createNode = ({ type, svg }: HtmlLayer): SceneNode => {
   if (type === "FRAME" || type === "GROUP") return figma.createFrame();
   if (type === "SVG" && svg) return figma.createNodeFromSvg(svg);
   if (type === "RECTANGLE") return figma.createRectangle();
   if (type === "TEXT") return figma.createText();
-  if (type === "COMPONENT") return figma.createComponent();
-  return fail(`${type} not implemented`);
+  return type === "COMPONENT" ? figma.createComponent() : fail(`${type} not implemented`);
 };
 
 /** Creates one layer's node inside `parent`. */
@@ -98,8 +95,7 @@ export async function processLayer(
   const { type, x, y, width, height, fontFamily } = layer;
   if (typeof x !== "number" || typeof y !== "number") fail("Layer coords not defined");
 
-  // Images are uploaded and the font loaded before the node exists: a new node sits on the current
-  // page until it is appended, so one made before the deadline passed would be left behind there.
+  // Waits come before the node exists: one made before the deadline passed would be left behind.
   await run.processImages(layer);
   const font =
     type === "TEXT" && fontFamily
@@ -109,9 +105,10 @@ export async function processLayer(
   // Every await is behind us: the layer finishes as a whole.
   run.checkDeadline();
   const node = createNode(layer);
+  const resize = () => (node as FrameNode).resize(width || 1, height || 1);
   if (type !== "TEXT") {
     Object.assign(node, { x, y });
-    node.resize(width || 1, height || 1);
+    resize();
     assign(node, layer);
     parent.appendChild(node);
     return node;
@@ -125,15 +122,11 @@ export async function processLayer(
   // Consumed above; TextNode.fontWeight is read-only.
   delete layer.fontWeight;
   assign(text, layer);
-  text.resize(width || 1, height || 1);
+  resize();
   text.textAutoResize = "HEIGHT";
   if (layer.lineHeight) text.lineHeight = layer.lineHeight;
   // Text that wraps taller here than it did in the browser gets a little more width.
-  for (let tries = 0; typeof height === "number" && text.height > height; tries++) {
-    if (tries > 5) {
-      console.warn("Too many font adjustments", text, layer);
-      break;
-    }
+  for (let tries = 0; tries < 6 && typeof height === "number" && text.height > height; tries++) {
     try {
       text.resize(text.width + 1, text.height);
     } catch (err) {

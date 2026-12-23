@@ -1,12 +1,9 @@
 /** Progress for long layer-tree reads, which the panel shows as "Syncing layers". */
-import { isNumber, num } from "./util";
+import { compact, isNumber, num, str } from "./util";
 
 export type Countable = { visible?: boolean; children?: readonly Countable[] };
 
-/**
- * How many nodes `serializeNode` will visit for these roots. The walk stops at `ceiling`, so a
- * huge page is not walked in full only to size a progress bar.
- */
+/** How many nodes `serializeNode` will visit; it stops at `ceiling`, being only for a progress bar. */
 export function countNodes(
   roots: readonly Countable[],
   maxDepth = Infinity,
@@ -27,22 +24,19 @@ export function countNodes(
 
 /** The panel needs no more than five updates a second. */
 export const PROGRESS_INTERVAL_MS = 200;
-
 /** The fewest steps let through between pauses, so a slow walk still moves. */
 export const MIN_BATCH = 50;
-
 /** A longer pause means Figma's tab is throttled in the background: the walk stops pausing. */
 export const SLOW_PAUSE_MS = 1000;
 
 /**
- * Returns a tick to call at each serializer checkpoint (a step). Every interval the reporter
- * posts the percent done and opens a pause: ticks then return a promise the step must await,
- * which lets the main thread yield so Figma can deliver the message. A walk of resolved promises
- * never yields by itself, and its messages would all arrive with the response.
+ * Returns a tick to call at each serializer checkpoint (a step). Every interval the reporter posts
+ * the percent done and opens a pause: ticks then return a promise the step must await, so the main
+ * thread yields and Figma delivers the message, which a walk of resolved promises never lets it.
  *
- * Steps parked on a pause resume together, before any has done its work, so a clock can't tell
- * when to stop them. Instead each pause lets through a batch: as many steps as the last cycle got
- * through per interval. A cycle ends when the pause's timer fires, once the batch's work is done.
+ * Steps parked on a pause resume together, before any has done its work, so no clock can stop them:
+ * each pause lets through a batch, as many steps as the last cycle managed per interval. A cycle
+ * ends when the pause's timer fires, once the batch's work is done.
  */
 export function progressReporter(
   total: number,
@@ -92,19 +86,16 @@ export function progressReporter(
     admitted++;
     budget--;
   };
-  const waitTurn = async (first: Promise<void>) => {
-    await first;
-    while (due()) await pause;
+  const waitTurn = async () => {
+    do await pause;
+    while (due());
     admit();
   };
-  return () => {
-    const first = due();
-    return first ? waitTurn(first) : void admit();
-  };
+  return () => (due() ? waitTurn() : void admit());
 }
 
 /** What a script's `relay.progress` sends, plus a percent when it knows the total. */
-export interface ScriptProgress {
+interface ScriptProgress {
   done?: number;
   total?: number;
   percent?: number;
@@ -128,26 +119,24 @@ export function scriptProgress(
     if (!held) return;
     const left = lastPostAt + PROGRESS_INTERVAL_MS - now();
     if (left > 0) {
-      if (scheduled) return;
-      scheduled = true;
-      return schedule(() => {
+      const late = () => {
         scheduled = false;
         flush();
-      }, left);
+      };
+      if (!scheduled) schedule(late, left);
+      scheduled = true;
+      return;
     }
-    const progress = held;
-    held = null;
     lastPostAt = now();
-    post(progress);
+    post(held);
+    held = null;
   };
   return (done, total, note) => {
     if (!isNumber(done)) return;
-    held = { done };
-    if (isNumber(total)) held.total = total;
-    if (num(total)! > 0) {
-      held.percent = Math.max(0, Math.min(100, Math.floor((done / held.total!) * 100)));
-    }
-    if (typeof note === "string") held.note = note.slice(0, 200);
+    const all = num(total);
+    const percent =
+      all && all > 0 ? Math.max(0, Math.min(100, Math.floor((done / all) * 100))) : undefined;
+    held = compact({ done, total: all, percent, note: str(note)?.slice(0, 200) });
     flush();
   };
 }

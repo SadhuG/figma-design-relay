@@ -64,31 +64,20 @@ export function decodeCursor(value: unknown): ReadCursor {
     return fail(CURSOR_MALFORMED);
   }
   const { rootId, path, version, depth } = isRecord(raw) ? raw : {};
-  const valid =
-    typeof rootId === "string" &&
-    rootId.length > 0 &&
-    rootId.length <= 512 &&
-    Array.isArray(path) &&
-    path.length <= MAX_CURSOR_PATH &&
-    path.every(isIndex) &&
-    isNumber(version) &&
-    (depth === undefined || isIndex(depth));
-  return valid ? compact({ rootId, path, version, depth }) : fail(CURSOR_MALFORMED);
+  const named = typeof rootId === "string" && rootId.length > 0 && rootId.length <= 512;
+  const placed = Array.isArray(path) && path.length <= MAX_CURSOR_PATH && path.every(isIndex);
+  return named && placed && isNumber(version) && (depth === undefined || isIndex(depth))
+    ? compact({ rootId, path, version, depth })
+    : fail(CURSOR_MALFORMED);
 }
 
-interface Watch {
-  version: number;
-  stop: () => void;
-  /** First reads walking the page now, and whether one ever handed out a cursor. */
-  readers: number;
-  kept: boolean;
-}
+/** `readers`: first reads walking the page now. `kept`: one of them handed out a cursor. */
+type Watch = { version: number; stop: () => void; readers: number; kept: boolean };
 
 /**
- * A version per page, for cursors. It goes up on the page's nodechange (edits by people and other
- * plugins) and around every editing request (Figma sends no nodechange for this plugin's own
- * edits). A page that stops being watched loses its version, so its cursors are refused. One
- * counter seeded with the clock keeps a cursor from before a plugin restart from matching.
+ * A version per page, for cursors. It goes up on the page's nodechange and around every editing
+ * request (Figma sends no nodechange for this plugin's own edits). A page no longer watched loses
+ * it, so its cursors are refused. Counting from the clock, no cursor outlives a plugin restart.
  */
 export class ReadVersions {
   private readonly watched = new Map<string, Watch>();
@@ -190,10 +179,8 @@ const SPLIT_CHARS = 13;
 
 /**
  * Walks from `from` (a cursor's path; empty for the start) in document order, adding whole
- * subtrees until the next one would pass the limit. Each is serialized under a whole part's
- * budget, not the room left, and abandoned once it passes it. One that fits a part but not the
- * room left starts the next part; one larger than a part is split: its shell goes out and the
- * walk descends. A leaf larger than a part goes out alone.
+ * subtrees until the next one would pass the limit; that one starts the next part. One larger than
+ * a whole part is split: its shell goes out and the walk descends. A leaf that large goes out alone.
  */
 async function walkPages(
   root: ReadNode,
@@ -212,12 +199,8 @@ async function walkPages(
       : undefined;
 
   // Each step answers false once the part is full.
-  const emit = async (
-    node: ReadNode,
-    path: number[],
-    parentId: string | null,
-    index: number
-  ): Promise<boolean> => {
+  type Step<Rest extends unknown[]> = (n: ReadNode, path: number[], ...r: Rest) => Promise<boolean>;
+  const emit: Step<[string | null, number]> = async (node, path, parentId, index) => {
     const depth = path.length;
     // The root alone, if it fits, is today's reply with no item around it.
     const overhead = parentId === null ? 0 : JSON.stringify({ parentId, index, node: 0 }).length;
@@ -251,20 +234,14 @@ async function walkPages(
   };
 
   /** Resumes at `at` when given; the nodes on a cursor's path went out in earlier parts. */
-  const emitChildren = async (
-    node: ReadNode,
-    path: number[],
-    [at, ...rest]: readonly number[] = []
-  ): Promise<boolean> => {
+  const emitChildren: Step<[(readonly number[])?]> = async (node, path, [at, ...rest] = []) => {
     const children = childrenOf(node, path.length) ?? [];
     if (at >= children.length) fail(CURSOR_STALE);
     for (let i = at ?? 0; i < children.length; i++) {
-      const childPath = [...path, i];
-      const more =
-        i === at && rest.length > 0
-          ? await emitChildren(children[i], childPath, rest)
-          : await emit(children[i], childPath, node.id, i);
-      if (!more) return false;
+      const into = i === at && rest.length > 0;
+      const [child, childPath] = [children[i], [...path, i]];
+      const more = into ? emitChildren(child, childPath, rest) : emit(child, childPath, node.id, i);
+      if (!(await more)) return false;
     }
     return true;
   };
@@ -328,10 +305,7 @@ export function readFromStart(
   });
 }
 
-/**
- * The part a cursor asks for. The cursor is checked before any reading (well-formed, for this
- * tool, the document unchanged), and a change during the walk refuses it too.
- */
+/** The part a cursor asks for. A change in the document, before or during the walk, refuses it. */
 export async function continueRead(
   tool: PagedTool,
   value: unknown,
@@ -341,11 +315,8 @@ export async function continueRead(
 ): Promise<PagedRead> {
   const cursor = decodeCursor(value);
   const owner: PagedTool = cursor.depth === undefined ? "get_document" : "get_design_context";
-  if (owner !== tool) {
-    fail(
-      `Cursor refused: it belongs to ${owner}. Pass it to ${owner}, or omit it to read from the start.`
-    );
-  }
+  const wrong = `Cursor refused: it belongs to ${owner}. Pass it to ${owner}, or omit it to read from the start.`;
+  if (owner !== tool) fail(wrong);
   const root = (await figma.getNodeByIdAsync(cursor.rootId).catch(() => null)) as ReadNode | null;
   const page = root && !root.removed ? pageOf(root) : null;
   const unchanged = () => page && versions.current(page.id) === cursor.version;

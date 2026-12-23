@@ -1,11 +1,8 @@
 /**
- * The key the relay files this document under. It lasts across restarts by living in the document
- * itself. Figma copies plugin data into a duplicate, so the file's name is stored beside the id: an
- * id found under another name may belong to the original, and is replaced. A file the user renames
- * therefore gets a new key once.
- *
- * The limit no plugin can close: Figma gives public plugins no file id that survives a copy, so a
- * copy renamed to exactly the original's name, opened while the original is closed, takes its key.
+ * The key the relay files this document under, kept in the document itself. Figma copies plugin data
+ * into a duplicate, so the file's name is stored beside the id: an id found under another name may be
+ * the original's, and is replaced (so a renamed file gets a new key once). No plugin can tell apart a
+ * copy renamed to exactly the original's name and opened while the original is closed.
  */
 export interface FileKey {
   fileKey: string;
@@ -15,11 +12,8 @@ export interface FileKey {
   keyReason?: "duplicate" | "readonly";
 }
 
-const randomBase36 = (length: number): string => {
-  let out = "";
-  while (out.length < length) out += Math.random().toString(36).slice(2);
-  return out.slice(0, length);
-};
+const randomBase36 = (length: number): string =>
+  Array.from({ length }, () => Math.floor(Math.random() * 36).toString(36)).join("");
 
 const newRelayId = (): string => `relay-${Date.now().toString(36)}-${randomBase36(8)}`;
 
@@ -50,12 +44,8 @@ export class FileIdentity {
     // Built on the document's key, so a second rekey replaces the suffix rather than adding one:
     // the relay recognises the key plus one suffix.
     const { fileKey } = (this.own ??= this.resolve());
-    this.windowKey = {
-      fileKey: `${fileKey}-w${randomBase36(4)}`,
-      durable: false,
-      keyReason: "duplicate",
-    };
-    return this.windowKey;
+    const windowKey = `${fileKey}-w${randomBase36(4)}`;
+    return (this.windowKey = { fileKey: windowKey, durable: false, keyReason: "duplicate" });
   }
 
   /** `figma.fileKey`, then the id stored under this file's name, then a new id written with it. */

@@ -4,11 +4,6 @@ export interface CancelToken {
   reason?: string;
 }
 
-export interface GuardHooks {
-  /** Called with the real page before a page switch runs. A rejection never stops the script. */
-  onSetCurrentPage?: (page: unknown) => Promise<void> | void;
-}
-
 /** What a script sees as `relay`. */
 export interface RelayScriptApi {
   progress(done: number, total?: number, note?: string): void;
@@ -17,11 +12,7 @@ export interface RelayScriptApi {
 
 /** What a cancelled script throws; the relay recognises a cancelled job by these words. */
 export const CANCEL_MESSAGE = "Cancelled by request";
-
-/**
- * What the guard throws when a cancel lands mid-run. Its answer carries the code "cancelled",
- * which the relay trusts over the words: a script can throw the same text on its own.
- */
+/** Answered with the code "cancelled": a script can throw the same words on its own. */
 export class CancelledError extends Error {}
 
 /**
@@ -40,18 +31,21 @@ const isNamespace = (value: unknown): value is object => {
 };
 
 /**
- * Wraps the `figma` global so that once `token` is cancelled, the next access through it (or
- * through a namespace of it) throws, and so does the next call of a method read from it earlier.
- * Nodes are the real objects: property writes on them continue until the next `figma` call.
+ * Wraps the `figma` global so that once `token` is cancelled, the next access through it or one of
+ * its namespaces throws, as does the next call of a method read earlier. Nodes are the real objects:
+ * property writes on them go on until the next `figma` call.
  *
  * The Proxy's own target is an empty object, because `figma` has non-configurable properties and
  * Proxy invariants forbid returning a wrapped value for those. Each method and namespace reads
  * back as the same wrapper every time, and wrapped namespaces handed back to Figma are unwrapped.
+ *
+ * @param onSetCurrentPage - Called with the real page before a page switch runs. A rejection never
+ *   stops the script.
  */
 export const guardFigma = <T extends object>(
   figma: T,
   token: CancelToken,
-  { onSetCurrentPage }: GuardHooks = {}
+  onSetCurrentPage?: (page: unknown) => Promise<void> | void
 ): T => {
   const proxies = new WeakMap<object, object>();
   const reals = new WeakMap<object, object>();

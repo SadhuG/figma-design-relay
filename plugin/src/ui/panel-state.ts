@@ -1,6 +1,5 @@
-// The panel's connection, state, text and timing, free of React and the DOM: main.tsx feeds it the
-// plugin's messages, App.tsx draws its `view`. The design source is the Figma frame "Board 10:
-// Plugin UI, final states".
+// The panel's connection, state, text and timing: main.tsx feeds it the plugin's messages, App.tsx
+// draws its `view`. The design source is the Figma frame "Board 10: Plugin UI, final states".
 import { nextOverride, parseThemeOverride, type Theme, type ThemeOverride } from "../theme";
 
 /** How long to wait before each reconnect attempt; the last value repeats. */
@@ -73,11 +72,7 @@ type ChipTone =
   "connecting" | "live" | "working" | "lost" | "syncing" | "diagram" | "sent" | "leader";
 
 /** `text` is for the open panel, `short` for the collapsed bar. */
-export interface Chip {
-  tone: ChipTone;
-  text: string;
-  short: string;
-}
+export type Chip = { tone: ChipTone; text: string; short: string };
 
 interface Request {
   agent: string | null;
@@ -86,11 +81,7 @@ interface Request {
   percent?: number;
 }
 
-interface Notice {
-  requestId: string;
-  nodeIds: string[];
-  expiresAt: number;
-}
+type Notice = { requestId: string; nodeIds: string[]; expiresAt: number };
 
 const JOB_COUNTERS = ["percent", "done", "total"] as const;
 interface Job {
@@ -181,7 +172,7 @@ export class PanelState {
       ...[...this.requests.values()].map((r) => (r.finishedAt ?? Infinity) + WORKING_WINDOW_MS),
       ...Object.values(this.notices).map((notice) => notice.expiresAt),
       // The countdown's next whole second.
-      ...(this.retryAt === undefined ? [] : [now + ((this.retryAt - now - 1) % 1000) + 1]),
+      now + (((this.retryAt ?? NaN) - now - 1) % 1000) + 1,
     ].filter((at) => at > now && at < Infinity);
     clearTimeout(this.redrawTimer);
     if (due.length > 0) {
@@ -191,30 +182,29 @@ export class PanelState {
 
   /** Everything the panel shows, as of `now`. */
   view(now = Date.now()) {
-    const agents = new Set(
-      [...this.requests.values()]
-        .filter(({ finishedAt = now }) => now - finishedAt < WORKING_WINDOW_MS)
-        .map(({ agent }) => agent)
+    const requests = [...this.requests.values()].filter(
+      ({ finishedAt = now }) => now - finishedAt < WORKING_WINDOW_MS
     );
-    const { sent, diagram } = this.notices;
-    const chip = this.chip(now, [...agents].map(agentName));
-    const working = chip.tone === "working" && agents.size > 1;
-    const names = [...agents].map((agent) => agentName(agent) ?? "Unnamed agent");
-    const sentNodes = chip.tone === "sent" ? sent?.nodeIds : undefined;
+    const names = [...new Set(requests.map(({ agent }) => agent))].map(agentName);
+    const chip = this.chip(now, names);
+    const working = chip.tone === "working" && names.length > 1;
+    const sentNodes = chip.tone === "sent" ? this.notices.sent?.nodeIds : undefined;
     const { selectionCount: count, selectionIds, fileName } = this.status;
     const selected = count === 0 ? "Nothing selected" : count === 1 ? "1 node" : `${count} nodes`;
     const justSent = sentNodes && sameNodes(sentNodes, selectionIds) ? " · sent just now" : "";
     const lost = !this.live && this.failed;
     return {
       chip,
-      chipTitle: working ? names.join(", ") : this.config.wsUrl,
+      chipTitle: working
+        ? names.map((name) => name ?? "Unnamed agent").join(", ")
+        : this.config.wsUrl,
       live: this.live,
       lost,
       fileName,
       selection: selected + justSent,
       relay: lost ? `${this.address} (no answer)` : this.address,
       sentNodes,
-      diagramNodes: chip.tone === "diagram" ? diagram?.nodeIds : undefined,
+      diagramNodes: chip.tone === "diagram" ? this.notices.diagram?.nodeIds : undefined,
     };
   }
 
@@ -233,22 +223,17 @@ export class PanelState {
     const running = jobs.find((job) => !queued(job) && now - job.startedAt >= SYNC_DELAY_MS);
     if (running) {
       const { tool, progress } = running;
-      const short =
-        (JOB_NAMES.get(tool) ?? tool.charAt(0).toUpperCase() + tool.slice(1)) + jobAmount(progress);
+      const name = JOB_NAMES.get(tool) ?? tool.charAt(0).toUpperCase() + tool.slice(1);
+      const short = name + jobAmount(progress);
       const agent = agentName(running.agent) ?? "";
+      const cut = agent.length > JOB_AGENT_MAX ? `${agent.slice(0, JOB_AGENT_MAX - 1)}…` : agent;
       const waiting = jobs.filter(queued).length;
-      const parts = [
-        short,
-        agent.length > JOB_AGENT_MAX ? `${agent.slice(0, JOB_AGENT_MAX - 1)}…` : agent,
-        waiting > 0 ? `+${waiting}` : "",
-      ];
+      const parts = [short, cut, waiting > 0 && `+${waiting}`];
       return chip("syncing", parts.filter(Boolean).join(" · "), short);
     }
-    const reads = [...this.requests.values()].flatMap(({ startedAt, finishedAt, percent }) =>
-      percent === undefined || finishedAt !== undefined || now - startedAt < SYNC_DELAY_MS
-        ? []
-        : [percent]
-    );
+    const reads = [...this.requests.values()]
+      .filter(({ startedAt, finishedAt }) => !finishedAt && now - startedAt >= SYNC_DELAY_MS)
+      .flatMap(({ percent }) => percent ?? []);
     if (reads.length > 0) {
       const percent = `${Math.min(...reads)}%`;
       return chip("syncing", `Reading the layer tree… ${percent}`, `Syncing ${percent}`);
@@ -266,9 +251,8 @@ export class PanelState {
       const followers = `${this.followers} ${this.followers === 1 ? "follower" : "followers"}`;
       return chip("leader", `Leader · ${followers}`, `Leader +${this.followers}`);
     }
-    return this.port
-      ? chip("live", `Live on port ${this.port}`, `Live · ${this.port}`)
-      : chip("live", "Live");
+    const { port } = this;
+    return port ? chip("live", `Live on port ${port}`, `Live · ${port}`) : chip("live", "Live");
   }
 
   toggleCollapsed(): void {
@@ -292,6 +276,10 @@ export class PanelState {
 
   retryNow(): void {
     this.retries = 0;
+    this.dial();
+  }
+
+  private dial(): void {
     this.connect();
     this.changed();
   }
@@ -310,7 +298,7 @@ export class PanelState {
         if (this.config.slot) this.override = parseThemeOverride(msg.payload?.override);
         break;
       case "job-released":
-        // The plugin moved on from a hung job: no longer shown, but still in the relay's hellos.
+        // A hung job: no longer shown, but still in the relay's hellos.
         if (typeof msg.requestId !== "string") return;
         this.finish(msg.requestId, now);
         this.sendProgress(msg.requestId, { released: true });
@@ -331,13 +319,11 @@ export class PanelState {
         const { requestId, nodeIds = [] } = msg;
         const request = this.requests.get(requestId);
         if (!request) return;
-        const { finishedAt = Infinity } = request;
-        if (msg.type === "diagram-drawn") {
-          this.notices.diagram = { requestId, nodeIds, expiresAt: now + DIAGRAM_WINDOW_MS };
-        } else {
-          const expiresAt = finishedAt + WORKING_WINDOW_MS + SENT_WINDOW_MS;
-          this.notices.sent = { requestId, nodeIds, expiresAt };
-        }
+        const drawn = msg.type === "diagram-drawn";
+        const expiresAt = drawn
+          ? now + DIAGRAM_WINDOW_MS
+          : (request.finishedAt ?? Infinity) + WORKING_WINDOW_MS + SENT_WINDOW_MS;
+        this.notices[drawn ? "diagram" : "sent"] = { requestId, nodeIds, expiresAt };
         break;
       }
       default:
@@ -349,15 +335,13 @@ export class PanelState {
 
   private onStatus(status: PluginStatus): void {
     const running = Array.isArray(status.runningJobs) ? status.runningJobs : [];
-    for (const { requestId, type, startedAt, queuePosition, released } of running) {
+    for (const { requestId, type: tool, startedAt, queuePosition, released } of running) {
       if (released) continue;
-      const job = this.jobs.get(requestId);
-      if (job) job.tracked = true;
-      else {
-        // Forgotten when the socket dropped: its agent is no longer known.
-        const progress = typeof queuePosition === "number" ? { queuePosition } : {};
-        this.jobs.set(requestId, { tool: type, agent: null, startedAt, tracked: true, progress });
-      }
+      // One forgotten when the socket dropped has lost its agent.
+      const known = this.jobs.get(requestId);
+      const progress = typeof queuePosition === "number" ? { queuePosition } : {};
+      const job = known ?? { tool, agent: null, startedAt, progress };
+      this.jobs.set(requestId, Object.assign(job, { tracked: true }));
     }
     const file = ({ fileKey, fileName, editorType }: PluginStatus) =>
       JSON.stringify([fileKey, fileName, editorType]);
@@ -393,9 +377,8 @@ export class PanelState {
   }
 
   /**
-   * An untracked answer goes back only on the socket that brought its request, since a restarted
-   * older leader can reuse the id for a new call. A tracked one goes on whatever socket is open,
-   * where the relay may have re-attached its job, and is kept until the relay settles it.
+   * An untracked answer goes back only on the socket that brought its request: a restarted older
+   * leader can reuse the id. A tracked one goes on any open socket, and is kept until it is settled.
    */
   private onAnswer(msg: Record<string, any>, now: number): void {
     const { panelSeq, panelTracked, ...answer } = msg;
@@ -412,9 +395,8 @@ export class PanelState {
 
   private noteProgress(job: Job | undefined, update: unknown): void {
     if (!job || typeof update !== "object" || update === null) return;
-    const numbers = Object.fromEntries(
-      Object.entries(update).filter(([, value]) => Number.isFinite(value))
-    ) as Job["progress"];
+    const entries = Object.entries(update).filter(([, value]) => Number.isFinite(value));
+    const numbers: Job["progress"] = Object.fromEntries(entries);
     // One report's counters replace the last one's as a group; a queue update leaves them.
     if (JOB_COUNTERS.some((key) => key in numbers)) {
       for (const key of JOB_COUNTERS) delete job.progress[key];
@@ -448,9 +430,9 @@ export class PanelState {
   }
 
   /**
-   * The WebSocket URL: the file's identity plus the plugin's version and build. A stored `relay-…`
-   * key goes in `relayKey`, for leaders from 0.13.0 with duplicate-key checks. A 0.12 leader sees
-   * only a steady session key (`unsaved-…`), so two copies of a file never displace each other.
+   * The WebSocket URL: the file's identity, the plugin's version and build. A stored `relay-…` key
+   * goes in `relayKey`, for leaders that check for duplicates (0.13.0 on). An older one sees only a
+   * steady session key (`unsaved-…`), so two copies of a file never displace each other.
    */
   private url(): string {
     const { fileKey, fileName, editorType = "", session, durable, keyReason } = this.status;
@@ -519,20 +501,18 @@ export class PanelState {
       this.failed = true;
       const delay = RETRY_DELAYS_MS[Math.min(this.retries++, RETRY_DELAYS_MS.length - 1)];
       this.retryAt = Date.now() + delay;
-      this.retryTimer = setTimeout(() => {
-        this.connect();
-        this.changed();
-      }, delay);
+      this.retryTimer = setTimeout(() => this.dial(), delay);
     });
   }
 
   private onOpen(ws: WebSocket): void {
     this.retries = 0;
     clearTimeout(this.connectTimer);
-    this.connectTimer = setTimeout(() => {
+    const goLive = () => {
       this.live = ws.readyState === WebSocket.OPEN;
       this.changed();
-    }, LIVE_FALLBACK_MS);
+    };
+    this.connectTimer = setTimeout(goLive, LIVE_FALLBACK_MS);
     // The hello first, so the relay re-attaches the jobs whose answers follow.
     this.announced.clear();
     this.sendHello(this.status.runningJobs ?? []);

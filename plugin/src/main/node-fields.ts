@@ -45,9 +45,7 @@ const shown = <T extends { visible?: boolean }>(
 
 /** Text styles that go out as they are, or as "mixed". */
 const TEXT_STYLES =
-  "fontSize fontWeight textDecoration textAlignHorizontal textAlignVertical textAutoResize".split(
-    " "
-  );
+  "fontSize fontWeight textDecoration textAlignHorizontal textAlignVertical textAutoResize";
 
 export const textStyles = (node: Raw): Raw => {
   const measure = (value: Raw | symbol) =>
@@ -55,7 +53,7 @@ export const textStyles = (node: Raw): Raw => {
   const { family, style } =
     typeof node.fontName === "symbol" ? { family: "mixed", style: "mixed" } : (node.fontName ?? {});
   return {
-    ...Object.fromEntries(TEXT_STYLES.map((key) => [key, unmix(node[key])])),
+    ...Object.fromEntries(TEXT_STYLES.split(" ").map((key) => [key, unmix(node[key])])),
     fontFamily: family,
     fontStyle: style,
     lineHeight: measure(node.lineHeight),
@@ -131,10 +129,8 @@ export const serializeLayoutIntent = (node: Raw): Raw | undefined => {
 const listOf = (value: unknown): any[] => (Array.isArray(value) ? value : []);
 
 /** One summary per entry, without its empty fields; undefined for no entries. */
-const summarise = (value: unknown, describe: (entry: Raw) => Raw): Raw[] | undefined => {
-  const list = listOf(value).map((entry) => compact(describe(entry)));
-  return list.length > 0 ? list : undefined;
-};
+const summarise = (value: unknown, describe: (entry: Raw) => Raw): Raw[] | undefined =>
+  orNothing(listOf(value).map((entry) => compact(describe(entry))));
 
 /** Prototyping reactions, down to trigger and destination. */
 export const serializeReactions = (node: Raw): Raw[] | undefined =>
@@ -153,7 +149,7 @@ export const serializeReactions = (node: Raw): Raw[] | undefined =>
 export const serializeAnnotations = (node: Raw): Raw[] | undefined =>
   summarise(node.annotations, ({ label, properties }) => {
     const types = listOf(properties).flatMap(({ type }) => str(type) ?? []);
-    return { label: label || undefined, properties: types.length > 0 ? types : undefined };
+    return { label: label || undefined, properties: orNothing(types) };
   });
 
 /** How the designer intends this node to be exported. */
@@ -165,14 +161,11 @@ export const serializeExportSettings = (node: Raw): Raw[] | undefined =>
   }));
 
 /** The render bounds, only when effects or overflow push them past the bounding box. */
-export const serializeRenderBounds = ({
-  absoluteRenderBounds: render,
-  absoluteBoundingBox: box,
-}: Raw): Raw | undefined => {
+export const serializeRenderBounds = (node: Raw): Raw | undefined => {
+  const { absoluteRenderBounds: render, absoluteBoundingBox: box } = node;
   const keys = ["x", "y", "width", "height"];
-  return render && keys.some((key) => render[key] !== box?.[key])
-    ? pick(render, ...keys)
-    : undefined;
+  const wider = render && keys.some((key) => render[key] !== box?.[key]);
+  return wider ? pick(render, ...keys) : undefined;
 };
 
 /**
@@ -247,8 +240,7 @@ export const describeForCodeConnect = (node: Raw, mainComponentId?: string): Raw
 const textOf = (node: Raw): string | undefined => str(node.text?.characters);
 
 /** The attached node's id, or null when the endpoint floats free. */
-const endpointId = (endpoint: Raw | undefined): string | null =>
-  str(endpoint?.endpointNodeId) ?? null;
+const endpointId = (end?: Raw): string | null => str(end?.endpointNodeId) ?? null;
 
 /** A FigJam node's own fields, or undefined when it is no FigJam type. */
 export const serializeFigJamNode = (node: Raw): Raw | undefined => {
@@ -272,12 +264,11 @@ export const serializeFigJamNode = (node: Raw): Raw | undefined => {
     case "CODE_BLOCK":
       return compact({ text: str(node.code), codeLanguage: str(node.codeLanguage) });
     case "TABLE": {
-      const rows = num(node.numRows) ?? 0;
-      const columns = num(node.numColumns) ?? 0;
-      if (!node.cellAt || rows === 0 || columns === 0) return {};
+      const { numRows, numColumns } = node;
+      if (!node.cellAt || !num(numRows) || !num(numColumns)) return {};
       const range = (length: number) => Array.from({ length }, (_, i) => i);
       const cell = (row: number, column: number) => textOf(node.cellAt(row, column)) ?? "";
-      return { table: range(rows).map((row) => range(columns).map((col) => cell(row, col))) };
+      return { table: range(numRows).map((row) => range(numColumns).map((col) => cell(row, col))) };
     }
     default:
       return undefined;

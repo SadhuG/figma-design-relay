@@ -1,7 +1,6 @@
 /**
- * set_node_properties' patch, split into a check and an apply so a batch checks every node before
- * it writes to any. The Plugin API has no rollback, so a setter Figma itself rejects mid-batch can
- * still leave earlier nodes written.
+ * set_node_properties' patch: a check, so a batch checks every node first, and an apply. There is no
+ * rollback: a setter Figma itself rejects mid-batch still leaves earlier nodes written.
  */
 import { assign, compact, fail, pick, type Layer } from "./util";
 

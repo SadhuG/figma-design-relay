@@ -24,13 +24,7 @@ export type SerializedNode = {
   [field: string]: unknown;
 };
 
-const STYLE_FIELDS = {
-  fill: "fillStyleId",
-  stroke: "strokeStyleId",
-  effect: "effectStyleId",
-  grid: "gridStyleId",
-  text: "textStyleId",
-};
+const STYLE_KINDS = ["fill", "stroke", "effect", "grid", "text"];
 
 /**
  * A lookup that treats a failure as unresolved. Library assets are fetched from Figma's servers on
@@ -143,27 +137,16 @@ const serializeDesign = async (
   await pass(checkpoint);
   // Concurrently: a slow library style then costs one round trip per node, not one per field.
   const refs = await Promise.all(
-    Object.entries(STYLE_FIELDS).map(
-      async ([name, field]) => [name, await resolveStyle(node[field])] as const
-    )
+    STYLE_KINDS.map(async (kind) => [kind, await resolveStyle(node[`${kind}StyleId`])] as const)
   );
   const styles = orNothing(compact(Object.fromEntries(refs)));
-  return orNothing(
-    compact({
-      ...identity,
-      boundVariables: variables.length > 0 ? variables : undefined,
-      styles,
-    })
-  );
+  return orNothing(compact({ ...identity, boundVariables: orNothing(variables), styles }));
 };
 
 export interface SerializeOptions {
   /** How many levels of children to descend; omit to walk the whole tree. */
   maxDepth?: number;
-  /**
-   * Called at each of a node's CHECKPOINTS_PER_NODE checkpoints, for the panel's read progress. A
-   * returned promise is awaited, which lets the walk yield to Figma.
-   */
+  /** Called CHECKPOINTS_PER_NODE times a node, for progress; a returned promise is awaited. */
   onNode?: () => Promise<void> | undefined | void;
   /**
    * A paged read's character budget. Each finished node adds its own length, so `spent` ends as
@@ -173,9 +156,8 @@ export interface SerializeOptions {
 }
 
 /**
- * Where a walk can yield: on entry and after each design lookup. A parent starts all its children
- * at once and their lookups resolve together, so the work after each await is one burst across the
- * whole tree unless it can pause there.
+ * Where a walk can yield: on entry and after each design lookup. Sibling lookups resolve together,
+ * so the work after each await is one burst across the whole tree unless it can pause there.
  */
 export const CHECKPOINTS_PER_NODE = 4;
 
@@ -245,7 +227,6 @@ export const serializeNode = async (
 /** A node without its children, for a paged read that sends them as items of their own. */
 export const serializeShell = async (
   node: SceneNode | PageNode,
-  options: SerializeOptions = {},
+  { budget: _, ...options }: SerializeOptions = {},
   depth = 0
-): Promise<SerializedNode> =>
-  (await openNode(node, { ...options, budget: undefined }, depth)).shell;
+): Promise<SerializedNode> => (await openNode(node, options, depth)).shell;

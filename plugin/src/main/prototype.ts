@@ -90,7 +90,6 @@ function createReader(host: PrototypeHost) {
   const getNode = memoize((id) => host.getNodeByIdAsync(id));
   const getVariable = memoize((id) => host.variables.getVariableByIdAsync(id));
   const getCollection = memoize((id) => host.variables.getVariableCollectionByIdAsync(id));
-  const pageLoads = new Map<string, Promise<void>>();
 
   const resolveDestination = async ({ destinationId: id, navigation }: Raw) => {
     if (!id) return null;
@@ -166,36 +165,22 @@ function createReader(host: PrototypeHost) {
     { maxNodes = DEFAULT_MAX_NODES, includeEmpty = false }: ScanOptions
   ) => {
     // Under dynamic-page access a page's children are unreadable until it is loaded.
-    const page = pageOf(root);
-    if (page) {
-      const loading = pageLoads.get(page.id) ?? page.loadAsync();
-      pageLoads.set(page.id, loading);
-      await loading;
-    }
-    const connections: Array<ReturnType<typeof describeNode>> = [];
-    // `children` copies the array on every read, so each container is read once, as a cursor.
-    const stack: Array<{ nodes: readonly BaseNode[]; next: number }> = [{ nodes: [root], next: 0 }];
+    await pageOf(root)?.loadAsync();
+    const found: Array<ReturnType<typeof describeNode>> = [];
     let nodesScanned = 0;
-    while (stack.length > 0 && nodesScanned < maxNodes) {
-      const cursor = stack[stack.length - 1];
-      if (cursor.next >= cursor.nodes.length) {
-        stack.pop();
-        continue;
-      }
-      const node = cursor.nodes[cursor.next++];
+    /** `maxNodes` was reached before the whole subtree was inspected. */
+    let truncated = false;
+    const visit = (node: BaseNode) => {
+      truncated ||= nodesScanned >= maxNodes;
+      if (truncated) return;
       nodesScanned++;
       if ("reactions" in node && (includeEmpty || node.reactions.length > 0)) {
-        connections.push(describeNode(node));
+        found.push(describeNode(node));
       }
-      if ("children" in node) stack.push({ nodes: node.children, next: 0 });
-    }
-    return {
-      root: toRef(root),
-      nodesScanned,
-      /** True when `maxNodes` was reached before the whole subtree was inspected. */
-      truncated: stack.some(({ nodes, next }) => next < nodes.length),
-      connections: await Promise.all(connections),
+      if ("children" in node) for (const child of node.children) visit(child);
     };
+    visit(root);
+    return { root: toRef(root), nodesScanned, truncated, connections: await Promise.all(found) };
   };
 
   /** Expands screens breadth-first within both budgets; every conditional branch is followed. */
@@ -263,13 +248,9 @@ function createReader(host: PrototypeHost) {
 /** The file and page details every prototype result starts with. */
 function describeFile(node: BaseNode, { fileKey, root }: PrototypeHost) {
   const page = pageOf(node);
-  return {
-    schemaVersion: 1,
-    fileKey: fileKey ?? null,
-    fileName: root.name,
-    page: refOrNull(page),
-    flowStartingPoints: page?.flowStartingPoints ?? [],
-  };
+  const flowStartingPoints = page?.flowStartingPoints ?? [];
+  const file = { schemaVersion: 1, fileKey: fileKey ?? null, fileName: root.name };
+  return { ...file, page: refOrNull(page), flowStartingPoints };
 }
 
 /** Reactions on `root` and all its descendants, including instance sublayers. */

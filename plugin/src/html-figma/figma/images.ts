@@ -2,32 +2,21 @@ import { newRetrySpend, retryTransient, type RetryLimits } from "../../main/retr
 import { NotStartedError } from "../../main/edit-queue";
 import { isRecord, messageOf, str } from "../../main/util";
 
-/**
- * The most an import may wait, in total, retrying image uploads on Figma's connection blips:
- * twenty failing images would otherwise outlast the relay's 3-minute timeout.
- */
+/** The most an import waits, in all, to retry image uploads: twenty failing ones take minutes. */
 const RETRY_BUDGET_MS = 20_000;
 
 /**
- * An import's cutoff, by the wall clock from the request's arrival, for STARTING another Figma
- * step. The relay stops waiting at 180 s (`REQUEST_TIMEOUT_MS` in `server/src/bridge.ts`, kept in
- * step by `import-deadline.test.ts`); the 30 s between covers a typical Figma call already in
- * flight (about 10 s) and the reply. A synchronous step in flight finishes, so nothing is orphaned.
+ * How long after its arrival an import may still START a Figma step. The relay stops waiting at
+ * 180 s (`REQUEST_TIMEOUT_MS` in `server/src/bridge.ts`, kept in step by `import-deadline.test.ts`);
+ * the 30 s between covers a call already in flight (about 10 s) and the reply.
  */
 export const HTML_IMPORT_DEADLINE_MS = 150_000;
 const LIMIT = `${HTML_IMPORT_DEADLINE_MS / 1000} s`;
 
-/** Longest upload error kept for the notes. */
-const MAX_UPLOAD_ERROR = 160;
-
 /** What an import throws for work it does not start because its deadline has passed. */
 class ImportDeadlineError extends Error {
-  constructor() {
-    super(
-      `Not started: the ${LIMIT} import deadline has passed (the relay would stop waiting soon after).`
-    );
-    this.name = "ImportDeadlineError";
-  }
+  name = "ImportDeadlineError";
+  message = `Not started: the ${LIMIT} import deadline has passed (the relay would stop waiting soon after).`;
 }
 
 type Paint = Record<string, unknown>;
@@ -52,9 +41,8 @@ export class HtmlImport implements RetryLimits {
   imagesDropped = 0;
   /** Figma's reason for the first failed upload, cut short, for the result's notes. */
   firstUploadError?: string;
-  /** Uploads that failed on Figma's connection error after every attempt allowed. */
+  /** Uploads that failed on every attempt to connect, and the most attempts one of them made. */
   failedImages = 0;
-  /** The most attempts one of those uploads made. */
   attempts = 0;
   /** Some retry was skipped: its wait did not fit the budget, or would have passed the deadline. */
   budgetSpent = false;
@@ -91,22 +79,20 @@ export class HtmlImport implements RetryLimits {
   }
 
   /**
-   * Starts a Figma wait if the deadline allows it and races it against the deadline. When the
-   * deadline comes first, this rejects at once and a late result is never used.
+   * Starts a Figma wait if the deadline allows it. When the deadline comes before its result, this
+   * rejects at once and the late result is never used.
    */
   async step<T>(start: () => Promise<T>): Promise<T> {
     this.checkDeadline();
     const wait = start();
-    // A rejection that arrives after the race is decided is expected, not an unhandled error.
-    wait.catch(() => {});
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const expiry = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => {
+    return new Promise<T>((resolve, reject) => {
+      const expire = () => {
         this.stoppedAtDeadline = true;
         reject(new ImportDeadlineError());
-      }, this.deadline.at - this.deadline.now());
+      };
+      const timer = setTimeout(expire, this.deadline.at - this.deadline.now());
+      wait.then(resolve, reject).finally(() => clearTimeout(timer));
     });
-    return Promise.race([wait, expiry]).finally(() => clearTimeout(timer));
   }
 
   /** Finds the import's parent through `find`; past the deadline the import never started. */
@@ -144,13 +130,11 @@ export class HtmlImport implements RetryLimits {
         this.failedImages++;
         this.attempts = Math.max(this.attempts, spend.attempts);
       }
-      this.budgetSpent ||= spend.budgetSpent === true;
-      this.retrySkippedForTime ||= spend.deadlineHit === true;
+      this.budgetSpent ||= spend.budgetSpent;
+      this.retrySkippedForTime ||= spend.deadlineHit;
       if (err instanceof ImportDeadlineError) throw err;
       console.warn("Image upload failed:", err);
-      const message = messageOf(err);
-      this.firstUploadError ??=
-        message.length > MAX_UPLOAD_ERROR ? `${message.slice(0, MAX_UPLOAD_ERROR - 1)}…` : message;
+      this.firstUploadError ??= messageOf(err).replace(/^(.{159}).{2,}$/s, "$1…");
       return undefined;
     } finally {
       this.imageRetries += spend.retries;
@@ -160,18 +144,16 @@ export class HtmlImport implements RetryLimits {
   /** A table entry's hash, uploaded the first time any fill asks for it. */
   private tableHash(ref: string): Promise<string | undefined> | undefined {
     if (!this.uploads.has(ref) && Object.prototype.hasOwnProperty.call(this.images, ref)) {
-      const upload = this.upload(inlineBytes({ bytesBase64: this.images[ref] }));
-      this.uploads.set(ref, upload);
+      this.uploads.set(ref, this.upload(inlineBytes({ bytesBase64: this.images[ref] })));
       delete this.images[ref];
     }
     return this.uploads.get(ref);
   }
 
   /**
-   * Uploads a layer's IMAGE fills and swaps their bytes for Figma image hashes. A fill still
-   * without a hash (no bytes, a missing ref, a failed upload) is dropped and counted: Figma
-   * refuses the whole list over one bad image paint. Every fill finishes before this settles, so
-   * the counts are final when the caller reports the layer.
+   * Swaps the bytes of a layer's IMAGE fills for Figma image hashes. A fill left without one (no
+   * bytes, a missing ref, a failed upload) is dropped and counted: Figma refuses the whole list
+   * over one bad paint. Every fill finishes before this settles, so the counts are final.
    * @throws When the deadline passed.
    */
   async processImages(layer: { fills?: unknown }): Promise<void> {

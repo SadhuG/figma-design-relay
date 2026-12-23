@@ -67,8 +67,8 @@ const Y: Axis = { at: "y", size: "height" };
 const distribute =
   (axis: string, { at, size }: Axis) =>
   async (call: LayoutCall) => {
-    if (call.ids.length < 3)
-      fail(`${call.type} needs at least 3 nodes; the first and last stay put.`);
+    const { type, ids } = call;
+    if (ids.length < 3) fail(`${type} needs at least 3 nodes; the first and last stay put.`);
     const sorted = (await resolveSiblings(call)).sort((a, b) => a[at] - b[at]);
     const last = sorted[sorted.length - 1];
     const filled = sorted.reduce((sum, node) => sum + node[size], 0);
@@ -142,9 +142,7 @@ const fitToContent = async ({ type, ids: [nodeId], params, find }: LayoutCall) =
 
 /** Refuses a node Figma cannot clone, or one in an instance, which accepts no new children. */
 export const assertDuplicable = (type: string, node: BaseNode): void => {
-  if (!("clone" in node)) {
-    fail(`${type}: ${node.id} (${node.type}) does not support duplication.`);
-  }
+  if (!("clone" in node)) fail(`${type}: ${node.id} (${node.type}) does not support duplication.`);
   for (let parent = node.parent; parent; parent = parent.parent) {
     if (parent.type === "INSTANCE") {
       fail(

@@ -4,18 +4,19 @@ import { messageOf } from "./util";
 const TRANSIENT = /Unable to establish connection to Figma/;
 const DELAYS_MS = [2000, 5000];
 
-/** What one `retryTransient` call spent, kept by its caller so any rejection still reports it. */
-export interface RetrySpend {
-  retries: number;
-  attempts: number;
-  /** Every attempt hit the transient error; false when the last failed some other way. */
-  exhausted: boolean;
-  /** Retrying stopped early: the shared budget or the deadline could not fit the next wait. */
-  budgetSpent?: boolean;
-  deadlineHit?: boolean;
-}
-
-export const newRetrySpend = (): RetrySpend => ({ retries: 0, attempts: 0, exhausted: false });
+/**
+ * What one `retryTransient` call spent, kept by its caller so any rejection still reports it.
+ * `exhausted`: every attempt hit the transient error. `budgetSpent` and `deadlineHit`: retrying
+ * stopped early, for want of shared waiting time or time before the deadline.
+ */
+export const newRetrySpend = () => ({
+  retries: 0,
+  attempts: 0,
+  exhausted: false,
+  budgetSpent: false,
+  deadlineHit: false,
+});
+type RetrySpend = ReturnType<typeof newRetrySpend>;
 
 /** What limits a batch of calls: waiting time they share, a wall-clock end, and how to wait. */
 export interface RetryLimits {
@@ -47,33 +48,32 @@ export async function retryTransient<T>(
       return await run();
     } catch (error) {
       if (!TRANSIENT.test(messageOf(error))) throw error;
-      const stop = (why: string, reason: Partial<RetrySpend> = {}): never => {
+      const stopIf = (stop: boolean, why = "", reason: Partial<RetrySpend> = {}) => {
+        if (!stop) return;
         Object.assign(spend, { exhausted: true, ...reason });
         throw withWhy(error, `after ${retries + 1} attempt${retries === 0 ? "" : "s"}${why}`);
       };
-      if (retries >= DELAYS_MS.length) stop("");
+      const deadlineHit = true;
+      const left = () => (deadline ? deadline.at - deadline.now() : Infinity);
+      stopIf(retries >= DELAYS_MS.length);
       const wait = DELAYS_MS[retries];
-      if (deadline && deadline.now() + wait > deadline.at) {
-        stop("; a retry would end past the deadline", { deadlineHit: true });
+      stopIf(left() < wait, "; a retry would end past the deadline", { deadlineHit });
+      if (budget) {
+        stopIf(budget.remainingMs < wait, "; the shared retry budget is spent", {
+          budgetSpent: true,
+        });
+        budget.remainingMs -= wait;
       }
-      if (budget && budget.remainingMs < wait) {
-        stop("; the shared retry budget is spent", { budgetSpent: true });
-      }
-      if (budget) budget.remainingMs -= wait;
       await (sleep?.(wait) ?? new Promise((resolve) => setTimeout(resolve, wait)));
       // A timer can wake late.
-      if (deadline && deadline.now() >= deadline.at) {
-        stop("; the deadline passed during the retry wait", { deadlineHit: true });
-      }
+      stopIf(left() <= 0, "; the deadline passed during the retry wait", { deadlineHit });
     }
   }
 }
 
 /** A failed upload's error, saying how many retries it spent before failing some other way. */
-export const withSpentRetries = (error: unknown, { retries, exhausted }: RetrySpend): unknown =>
-  retries === 0 || exhausted
-    ? error
-    : withWhy(
-        error,
-        `after ${retries} ${retries === 1 ? "retry" : "retries"} on Figma's connection error`
-      );
+export const withSpentRetries = (error: unknown, { retries, exhausted }: RetrySpend): unknown => {
+  if (retries === 0 || exhausted) return error;
+  const count = retries === 1 ? "1 retry" : `${retries} retries`;
+  return withWhy(error, `after ${count} on Figma's connection error`);
+};

@@ -4,10 +4,10 @@
  */
 import { fail } from "./util";
 
-export interface TextTarget {
+type TextTarget = {
   node: TextNode | StickyNode | ShapeWithTextNode;
   text: TextNode | TextSublayerNode;
-}
+};
 
 export async function getTextTarget(
   id: string,

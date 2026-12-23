@@ -2,6 +2,7 @@
 import { fail, isNumber, pageOf, type Layer } from "./util";
 
 type Size = Pick<Rect, "width" | "height">;
+const bottomOf = (o: Rect) => o.y + o.height;
 
 export interface FreeSpaceOptions {
   /** Clear space kept around the new box (default 200). */
@@ -59,7 +60,7 @@ export function findFreeSpace(
   const left = extreme(Math.min, (o) => o.x);
   const top = extreme(Math.min, (o) => o.y);
   const right = extreme(Math.max, (o) => o.x + o.width);
-  const bottom = extreme(Math.max, (o) => o.y + o.height);
+  const bottom = extreme(Math.max, bottomOf);
   const widest = extreme(Math.max, (o) => o.width);
 
   /** Where the box would sit centred on `near`, or the cluster's own corner. */
@@ -118,8 +119,6 @@ export function findFreeSpace(
     return true;
   };
 
-  const bottomOf = (o: Rect) => o.y + o.height;
-
   /**
    * The topmost fit in the bounds, if any: a spot that fits can slide up to a layer's bottom edge or
    * the bounds' top, so each such y is tried, moving down, with the layers crossing that row.
@@ -177,30 +176,23 @@ const layersIn = ({ children = [] }: PageNode | SectionNode): Rect[] =>
     (child) => child.absoluteRenderBounds ?? child.absoluteBoundingBox ?? []
   );
 
-/** Reads the occupied boxes and runs the search. Throws errors that say what to do next. */
+/** Reads the occupied boxes and runs the search. */
 export async function findFreeSpaceInFile(
   { pageId, sectionId, nearNodeId, width, height, prefer, gap }: FreeSpaceParams,
   host: Pick<PluginAPI, "currentPage" | "getNodeByIdAsync">
 ) {
-  if (!isNumber(width) || !isNumber(height)) {
-    return fail("find_free_space needs width and height.");
-  }
+  if (!isNumber(width) || !isNumber(height)) return fail("find_free_space needs width and height.");
   const section = sectionId ? await host.getNodeByIdAsync(sectionId) : undefined;
-  if (section === null) {
+  if (section === null || (section && section.type !== "SECTION")) {
     return fail(
-      `Section ${sectionId} not found in this file. Check the id with get_metadata or get_selection.`
-    );
-  }
-  if (section && section.type !== "SECTION") {
-    return fail(
-      `${sectionId} is a ${section.type}, not a section. Pass a section's id, or omit sectionId to search the page.`
+      section
+        ? `${sectionId} is a ${section.type}, not a section. Pass a section's id, or omit sectionId to search the page.`
+        : `Section ${sectionId} not found in this file. Check the id with get_metadata or get_selection.`
     );
   }
   const sectionPage = section && pageOf(section);
   const page = pageId ? await host.getNodeByIdAsync(pageId) : (sectionPage ?? host.currentPage);
-  if (!page) {
-    return fail(`Page ${pageId} not found in this file. Check the id with get_document.`);
-  }
+  if (!page) return fail(`Page ${pageId} not found in this file. Check the id with get_document.`);
   if (page.type !== "PAGE") {
     return fail(
       `${pageId} is a ${page.type}, not a page. Pass a page's id from get_document, or use sectionId for a section.`
@@ -227,11 +219,8 @@ export async function findFreeSpaceInFile(
         `nearNodeId ${nearNodeId} is on another page than the one searched (${page.id}). Pass a node on the same page, or pass that node's pageId.`
       );
     }
-    near =
-      boxOf(target) ??
-      fail(
-        `nearNodeId ${nearNodeId} has no position on the canvas. Pass a layer that is drawn on the page.`
-      );
+    const unplaced = `nearNodeId ${nearNodeId} has no position on the canvas. Pass a layer that is drawn on the page.`;
+    near = boxOf(target) ?? fail(unplaced);
   }
 
   const size = { width, height };

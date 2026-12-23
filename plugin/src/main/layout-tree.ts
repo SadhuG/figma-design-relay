@@ -7,11 +7,9 @@ export async function getLayoutTree(
   host: Pick<PluginAPI, "getNodeByIdAsync" | "fileKey" | "root">
 ) {
   const root = await host.getNodeByIdAsync(rootId);
-  if (!root || root.type === "DOCUMENT" || root.type === "PAGE") {
-    return fail(
-      "Scene root required. Pass a scene node id from get_selection or get_node and retry."
-    );
-  }
+  const refusal =
+    "Scene root required. Pass a scene node id from get_selection or get_node and retry.";
+  if (!root || root.type === "DOCUMENT" || root.type === "PAGE") return fail(refusal);
   const nodes: unknown[] = [];
   /** False once a limit cut the tree short. */
   const visit = (node: SceneNode, depth: number): boolean => {
@@ -47,9 +45,7 @@ export async function getLayoutTree(
       coordinateSpace: "document-absolute",
       window: root.absoluteBoundingBox,
       exportSettings: {
-        format: "PNG",
-        contentsOnly: true,
-        useAbsoluteBounds: true,
+        ...{ format: "PNG", contentsOnly: true, useAbsoluteBounds: true },
         constraint: { type: "SCALE", value: 1 },
       },
       dimensionsAreMeasuredFromImage: false,

@@ -5,9 +5,8 @@ import { CancelledError, type RelayScriptApi } from "./script-guard";
 import { toJsonSafe } from "./script-result";
 import { fail, isRecord, nameAndMessage } from "./util";
 
-/** Largest script accepted, in characters. Mirrored by the server's Zod schema. */
+/** The longest script accepted (as in the server's Zod schema), and result returned in full. */
 export const MAX_SCRIPT_CHARS = 100_000;
-/** Largest serialised result returned in full, in characters. */
 export const MAX_RESULT_CHARS = 200_000;
 
 /** The note a script gets when it declared its own `figma` and so ran without the guard. */
@@ -56,9 +55,8 @@ const reworded = (error: unknown, message: string): Error =>
   error instanceof CancelledError ? new CancelledError(message) : new Error(message);
 
 /**
- * Compiles the script wrapped in an async function (for top-level `await` and `return`), with its
- * helpers' exports as parameters. Engines word a redeclaration differently, so any SyntaxError
- * tries the next form; a real one fails every form. Compiling runs nothing.
+ * Compiles, without running, the script in an async function with its helpers' exports as parameters.
+ * Engines word a redeclaration differently, so any SyntaxError tries the next form.
  */
 const compile = (
   code: string,
@@ -90,9 +88,7 @@ const IDENTIFIER = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
 
 /** Words that cannot be a parameter name: reserved and strict-mode words, plus the runner's own. */
 const RESERVED_WORDS =
-  "break case catch class const continue debugger default delete do else enum export extends false finally for function if import in instanceof new null return super switch this throw true try typeof var void while with yield let static implements interface package private protected public await arguments eval figma relay __relayFigma __relayApi".split(
-    " "
-  );
+  /^(break|case|catch|class|const|continue|debugger|default|delete|do|else|enum|export|extends|false|finally|for|function|if|import|in|instanceof|new|null|return|super|switch|this|throw|true|try|typeof|var|void|while|with|yield|let|static|implements|interface|package|private|protected|public|await|arguments|eval|figma|relay|__relayFigma|__relayApi)$/;
 
 /** The sourceURL prefix that marks a helper's compiled source in stack frames. */
 const SOURCE_TAG = "relay-helper-";
@@ -104,17 +100,12 @@ export const helperAt = (
 ): { name: string; line: number } | undefined => {
   const stack = isRecord(error) && error.stack;
   if (typeof stack !== "string") return undefined;
-  for (const frame of stack.split("\n").filter((line) => /^\s*at /.test(line))) {
-    for (const name of names) {
-      // The tag is followed by the line, so "guard" never matches a "guard-two" frame.
-      const match = new RegExp(String.raw`${SOURCE_TAG}${name}:(\d+)(?::\d+)?\)?\s*$`).exec(frame);
-      if (!match) continue;
-      // The wrapper puts the helper's first line on line 2.
-      const line = Number(match[1]) - 1;
-      return line >= 1 ? { name, line } : undefined;
-    }
-  }
-  return undefined;
+  // The tag is followed by the line, so "guard" never matches a "guard-two" frame.
+  const tagged = String.raw`^\s*at .*${SOURCE_TAG}(${names.join("|")}):(\d+)(?::\d+)?\)?\s*$`;
+  const [, name, at] = (names.length > 0 && new RegExp(tagged, "m").exec(stack)) || [];
+  // The wrapper puts the helper's first line on line 2.
+  const line = Number(at) - 1;
+  return line >= 1 ? { name, line } : undefined;
 };
 
 /**
@@ -127,13 +118,12 @@ const evaluateHelpers = async (
   { figma, relay }: ScriptScope
 ): Promise<Map<string, unknown>> => {
   const results: Array<{ name: string; exports: Record<string, unknown> }> = [];
+  const head = `(async (${PARAMETERS.figma}, ${PARAMETERS.relay}) => { ${BINDINGS.figma} ${BINDINGS.relay}`;
   for (const { name, code } of helpers) {
     let exports: Record<string, unknown> | undefined;
     try {
-      const factory = evaluate(
-        `(async (${PARAMETERS.figma}, ${PARAMETERS.relay}) => { ${BINDINGS.figma} ${BINDINGS.relay}\n${code}\n})\n//# sourceURL=${SOURCE_TAG}${name}`
-      ) as Factory;
-      const exported = await factory(figma, relay);
+      const source = `${head}\n${code}\n})\n//# sourceURL=${SOURCE_TAG}${name}`;
+      const exported = await (evaluate(source) as Factory)(figma, relay);
       // Copied here, so a getter that throws is blamed on this helper.
       if (isRecord(exported) && !Array.isArray(exported)) exports = { ...exported };
     } catch (error) {
@@ -141,21 +131,15 @@ const evaluateHelpers = async (
       const where = `helper "${name}"${at ? ` line ${at.line}` : ""}`;
       throw reworded(error, `${where}: ${nameAndMessage(error)}`);
     }
-    results.push({
-      name,
-      exports:
-        exports ??
-        fail(
-          `helper "${name}" must return an object whose keys are the names a script receives, e.g. return { slugify }.`
-        ),
-    });
+    const missing = `helper "${name}" must return an object whose keys are the names a script receives, e.g. return { slugify }.`;
+    results.push({ name, exports: exports ?? fail(missing) });
     if (relay.cancelled()) throw new CancelledError(CANCELLED_AFTER_HELPERS);
   }
   const values = new Map<string, unknown>();
   const owners = new Map<string, string>();
   for (const { name, exports } of results) {
     for (const [key, value] of Object.entries(exports)) {
-      if (!IDENTIFIER.test(key) || RESERVED_WORDS.includes(key)) {
+      if (!IDENTIFIER.test(key) || RESERVED_WORDS.test(key)) {
         fail(
           `helper "${name}" exports "${key}", which cannot be a script parameter. Export plain identifiers that are not JavaScript reserved words, figma or relay.`
         );

@@ -49,11 +49,8 @@ export const toHex = ({ r, g, b }: RGB): string =>
     .join("")}`;
 
 /** The page a node is on (itself, when it is one), or null when it is on none. */
-export const pageOf = (node: BaseNode): PageNode | null => {
-  let current: BaseNode | null = node;
-  while (current && current.type !== "PAGE") current = current.parent;
-  return current ?? null;
-};
+export const pageOf = (node: BaseNode | null): PageNode | null =>
+  !node || node.type === "PAGE" ? node : pageOf(node.parent);
 
 /** Throws; usable where an expression is needed. */
 export const fail = (message: string): never => {

@@ -1,27 +1,21 @@
-import { compact, isRecord, orNothing, str } from "./util";
+import { compact, isRecord, num, orNothing, str } from "./util";
 
 /** The most features a JSON's `relaySkipped` may name (the relay names 8), and their longest name. */
 const MAX_SKIPPED_FEATURES = 32;
 const MAX_FEATURE_NAME = 64;
-
-/**
- * Deepest layer tree the plugin renders: the renderer's walk is recursive, and the HTML parser
- * stops nesting at 512 levels. Keep in step with the server's MAX_HTML_LAYER_DEPTH.
- */
-const MAX_HTML_LAYER_DEPTH = 500;
-
-/** Most notes an import's result carries. */
+/** The most notes an import's result carries. */
 const MAX_IMPORT_NOTES = 5;
+/** The deepest layer tree the recursive renderer takes; the server's MAX_HTML_LAYER_DEPTH. */
+const MAX_HTML_LAYER_DEPTH = 500;
 
 const table = (value: unknown): Record<string, unknown> =>
   isRecord(value) && !Array.isArray(value) ? value : {};
 
 /** Adds up counts by feature, taking real counts only. */
 const addCounts = (counts: Map<string, number>, more: Array<[string, unknown]>) => {
-  for (const [feature, count] of more) {
-    if (Number.isFinite(count) && (count as number) > 0) {
-      counts.set(feature, (counts.get(feature) ?? 0) + (count as number));
-    }
+  for (const [feature, value] of more) {
+    const count = num(value) ?? 0;
+    if (count > 0) counts.set(feature, (counts.get(feature) ?? 0) + count);
   }
   return counts;
 };

@@ -11,9 +11,9 @@ export function isEditingRequest(type: string, params?: Record<string, unknown>)
 }
 
 /**
- * Runs one request so Figma records its edits as a single undo step: commit before (closing
- * anything earlier) and again after. A read, or a request the editor refuses, never commits: that
- * would split the undo step of another call still running. A commit that throws is only logged.
+ * Makes one request's edits a single undo step: a commit before, closing anything earlier, and one
+ * after. A read, or a request the editor refuses, commits nothing: that would split the undo step of
+ * another call still running. A commit that throws is only logged.
  */
 export async function withUndoStep<T>(
   type: string,

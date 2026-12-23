@@ -7,16 +7,7 @@ import {
   type SerializeOptions,
   type SerializedNode,
 } from "./serializer";
-import {
-  READ_PAGE_CHARS,
-  ReadVersions,
-  continueRead,
-  readFromStart,
-  wholeAsPaged,
-  type PagedRead,
-  type PagedTool,
-  type ReadNode,
-} from "./paged-read";
+import * as paged from "./paged-read";
 import { countNodes, progressReporter, scriptProgress, type Countable } from "./read-progress";
 import { addLayerToFrame, type HtmlLayer } from "../html-figma/figma";
 import { HTML_IMPORT_DEADLINE_MS, HtmlImport } from "../html-figma/figma/images";
@@ -30,55 +21,20 @@ import { hasNotes, readNotes, writeNote } from "./file-notes";
 import { deleteHelper, listHelpers, loadHelpers, saveHelper } from "./helpers-store";
 import { loadColourSources, loadOwningPage, runLayoutCheck } from "./layout-check";
 import { CAPABILITIES, assertEditorSupports, type EditorType } from "./capabilities";
-import {
-  EditQueue,
-  NOT_STARTED_CODE,
-  NotStartedError,
-  LEGACY_WAIT_MS,
-  dispatchDeadline,
-  startDeadline,
-} from "./edit-queue";
+import * as queue from "./edit-queue";
 import { isEditingRequest, withUndoStep } from "./undo";
-import {
-  ChangeTracker,
-  attachChanges,
-  attachUnreliable,
-  followPageSwitches,
-  type ChangeRecord,
-  type UnreliableChanges,
-} from "./change-record";
+import * as changes from "./change-record";
 import { newRetrySpend, retryTransient, withSpentRetries } from "./retry";
-import {
-  capFor,
-  fontLoader,
-  joinEnds,
-  labelFont,
-  placementOrigin,
-  readDiagramPayload,
-  removeOnFailure,
-  shapeFor,
-  strokeFor,
-  type ConnectorEnd,
-  type RenderLine,
-} from "./diagram";
+import * as diagram from "./diagram";
 import { describeForCodeConnect } from "./node-fields";
 import { getLibraries, importLibraryAsset, searchDesignSystem, whoami } from "./library";
 import { getPrototypeConnections, scanPrototype, tracePrototypeFlow } from "./prototype";
-import {
-  applyNodeProperties,
-  preflightNodeProperties,
-  readNodePropertyPatch,
-} from "./node-properties";
+import * as properties from "./node-properties";
 import { assertDuplicable, duplicateInPlace, layoutActions } from "./layout-actions";
 import { assertTextPropertiesSupported, getTextTarget } from "./text-target";
 import { withHint } from "./error-hints";
 import { PlanLimits, withLimits } from "./plan-limits";
-import {
-  MAX_FULL_EXPORT_BYTES,
-  createTotalGuard,
-  entrySize,
-  exportFitted,
-} from "./screenshot-budget";
+import * as budget from "./screenshot-budget";
 import { FileIdentity } from "./file-identity";
 import { parseThemeOverride, type ThemeOverride } from "../theme";
 import {
@@ -104,11 +60,9 @@ type ServerRequest = {
   params?: Params;
   /** The calling MCP client's name, when the relay knows it; file_notes stamps it on an entry. */
   agent?: string;
-  /** How long the relay waits for the answer; an untracked edit gives up in the queue before. */
+  /** What `dispatchDeadline` reads: how long, or until when, the relay waits for the answer. */
   waitBudgetMs?: number;
-  /** When the relay stops waiting (epoch ms, stamped at send); wins over waitBudgetMs. */
   deadlineAt?: number;
-  /** When the panel received it (epoch ms); an older relay's wait counts from here. */
   panelReceivedAt?: number;
   /** A tracked job's latest start (epoch ms, the relay's 60-minute cap). */
   startBy?: number;
@@ -117,7 +71,6 @@ type ServerRequest = {
   panelTracked?: boolean;
 };
 
-/** A request as a handler receives it: params and nodeIds are always there. */
 type Req = ServerRequest & { params: Params; nodeIds: string[] };
 type Handler = (req: Req, job?: Job) => unknown;
 
@@ -126,15 +79,10 @@ type PluginResponse = {
   requestId: string;
   data?: unknown;
   error?: string;
-  /** A failed tracked job's change record (see attachChanges and attachUnreliable). */
-  changes?: ChangeRecord | UnreliableChanges;
+  /** A failed tracked job's change record (attachChanges, attachUnreliable). */
+  changes?: changes.ChangeRecord | changes.UnreliableChanges;
   /** On an error: why. The relay trusts this code, never the words of the message. */
-  code?:
-    | "unknown-request-type"
-    | "tool-error"
-    | "cancelled"
-    | typeof IMAGE_MISSING
-    | typeof NOT_STARTED_CODE;
+  code?: "unknown-request-type" | "tool-error" | "cancelled" | "image-missing" | "not-started";
 };
 
 type ParentNode = BaseNode & ChildrenMixin;
@@ -154,6 +102,8 @@ const safeHasNotes = (): boolean => {
 
 const post = (message: object): void => figma.ui.postMessage(message);
 
+const idsOf = (nodes: readonly { id: string }[]): string[] => nodes.map((node) => node.id);
+
 const sendStatus = () => {
   const { fileKey, durable, keyReason } = fileIdentity.current();
   const { selection } = figma.currentPage;
@@ -169,19 +119,16 @@ const sendStatus = () => {
       editorType: figma.editorType,
       selectionCount: selection.length,
       /** Lets the panel tell whether the selection is still the one an agent just read. */
-      selectionIds: selection.map((node) => node.id),
+      selectionIds: idsOf(selection),
       runningJobs: pluginJobs.running(),
     },
   });
 };
 
-/**
- * Serializer options for a read the panel may show as "Syncing": counts the nodes the walk will
- * visit, then posts the percent done as it goes and lets the walk yield so the posts arrive.
- */
+/** Serializer options for a read whose progress the panel may show as "Syncing". */
 const readOptions = (
   request: Req,
-  roots: readonly ReadNode[],
+  roots: readonly paged.ReadNode[],
   maxDepth?: number,
   ceiling?: number
 ): SerializeOptions => ({
@@ -201,20 +148,15 @@ const postReadDone = (request: Req) =>
   readProgressMessages(request.type, request.requestId, 100).forEach(post);
 
 /** Page versions for read cursors (paged-read.ts); edits move them through `whileEditing`. */
-const readVersions = new ReadVersions();
+const readVersions = new paged.ReadVersions();
 
 /** Editing tools that write only `figma.root` plugin data, so they retire no read cursor (R13). */
 const ROOT_DATA_ONLY: ReadonlySet<string> = new Set(["file_notes", "script_helpers"]);
 
-/**
- * Tells the read versions when an editing request starts and ends: Figma sends no nodechange for
- * this plugin's own edits, and while one runs a paged read hands out no cursor (R12). A job the
- * queue released while it still runs keeps counting until it ends.
- */
+/** Tells the read versions when an editing request starts and ends, a released job's included. */
 const whileEditing = async <T>(request: ServerRequest, run: () => Promise<T>): Promise<T> => {
-  if (!isEditingRequest(request.type, request.params) || ROOT_DATA_ONLY.has(request.type)) {
-    return run();
-  }
+  const { type, params } = request;
+  if (!isEditingRequest(type, params) || ROOT_DATA_ONLY.has(type)) return run();
   readVersions.edited(1);
   try {
     return await run();
@@ -230,10 +172,10 @@ const loadIfPage = async <N extends BaseNode>(node: N): Promise<N> => {
 };
 
 /** The part a cursor asks for. The cursor names its own root and depth. */
-const readNextPart = async (req: Req, tool: PagedTool): Promise<PagedRead> => {
-  const options = (root: ReadNode, depth?: number) =>
+const readNextPart = async (req: Req, tool: paged.PagedTool): Promise<paged.PagedRead> => {
+  const options = (root: paged.ReadNode, depth?: number) =>
     readOptions(req, [root], depth, PART_PROGRESS_NODES);
-  const part = await continueRead(tool, req.params.cursor, options, readVersions);
+  const part = await paged.continueRead(tool, req.params.cursor, options, readVersions);
   postReadDone(req);
   return part;
 };
@@ -253,19 +195,24 @@ const postPanelEvent = (
   requestId: string,
   nodes: readonly { id: string }[]
 ) => {
-  if (nodes.length > 0) post({ type, requestId, nodeIds: nodes.map((node) => node.id) });
+  if (nodes.length > 0) post({ type, requestId, nodeIds: idsOf(nodes) });
 };
 
 const serializeVariableValue = (value: VariableValue): unknown => {
   if (typeof value !== "object" || value === null) return value;
-  if ("type" in value && value.type === "VARIABLE_ALIAS") {
-    return { type: "VARIABLE_ALIAS", id: value.id };
-  }
-  if ("r" in value && "g" in value && "b" in value) {
-    const { r, g, b, a = 1 } = value as RGBA;
-    return { type: "COLOR", r, g, b, a };
-  }
-  return value;
+  const { type, id, r, g, b, a = 1 } = value as Partial<VariableAlias & RGBA>;
+  if (type === "VARIABLE_ALIAS") return { type, id };
+  return [r, g, b].includes(undefined) ? value : { type: "COLOR", r, g, b, a };
+};
+
+const describeVariable = (variable: Variable | null) => {
+  if (!variable) return [];
+  const values = Object.entries(variable.valuesByMode);
+  const valuesByMode = values.map(([mode, value]) => [mode, serializeVariableValue(value)]);
+  return {
+    ...pick(variable, "id", "name", "resolvedType"),
+    valuesByMode: Object.fromEntries(valuesByMode),
+  };
 };
 
 const isSceneNode = (node: BaseNode | null): node is SceneNode =>
@@ -281,7 +228,6 @@ const oneId = (req: Req): string => req.nodeIds[0] || fail(`nodeIds is required 
 
 const oneNode = (req: Req): Promise<SceneNode> => getSceneNodeById(oneId(req));
 
-/** Every node the request names, found before anything is changed. */
 const allNodes = async (req: Req): Promise<SceneNode[]> => {
   oneId(req);
   return Promise.all(req.nodeIds.map(getSceneNodeById));
@@ -344,7 +290,6 @@ const setPaint = (node: SceneNode, target: PaintTarget, paint: Paint): void => {
   (node as unknown as Record<string, Paint[]>)[key] = [paint];
 };
 
-/** Sets a creator's optional fill and stroke colours. */
 const paintFromParams = (node: SceneNode, p: Params): void => {
   if (typeof p.fillHex === "string") setPaint(node, "fill", solid(p.fillHex, p.fillOpacity));
   if (typeof p.strokeHex === "string") {
@@ -386,18 +331,17 @@ const resizeNode = (node: SceneNode, { width, height }: Params): void => {
   target.resize(num(width) ?? node.width, num(height) ?? node.height);
 };
 
-/** What every creator answers about its new layer. */
+/** How answers name a layer, with its parent, and (for a new one) its place. */
+const named = (node: BaseNode) => ({ nodeId: node.id, nodeName: node.name });
+const placed = (node: BaseNode) => ({ ...named(node), parentId: node.parent?.id });
 const describeCreated = (node: SceneNode) => ({
-  nodeId: node.id,
-  nodeName: node.name,
-  parentId: node.parent?.id,
+  ...placed(node),
   ...pick(node, "x", "y", "width", "height"),
 });
 
 /**
- * Creates one layer from the usual params (name, parentId, x, y) and describes it, with the
- * fields `style` returns. The parent is found first and a failure removes the layer, so a refused
- * call leaves nothing on the canvas. The position is relative to the parent: set after the append.
+ * Creates one layer from the usual params and describes it, with the fields `style` returns. A
+ * refused call leaves nothing on the canvas. The position, relative to the parent, is set last.
  */
 const create = async <N extends SceneNode>(
   p: Params,
@@ -406,7 +350,7 @@ const create = async <N extends SceneNode>(
 ) => {
   const parent = await optionalParent(p.parentId);
   const created: SceneNode[] = [];
-  return removeOnFailure(created, async () => {
+  return diagram.removeOnFailure(created, async () => {
     const node = make();
     created.push(node);
     if (typeof p.name === "string") node.name = p.name;
@@ -417,14 +361,8 @@ const create = async <N extends SceneNode>(
   });
 };
 
-/** figma's creators that take no arguments, and what each makes. */
-interface Made {
-  createFrame: FrameNode;
-  createText: TextNode;
-  createSticky: StickyNode;
-  createShapeWithText: ShapeWithTextNode;
-  createSection: SectionNode;
-}
+type Maker = `create${"Frame" | "Text" | "Sticky" | "ShapeWithText" | "Section"}`;
+type Made = { [K in Maker]: ReturnType<PluginAPI[K]> };
 
 /** A tool that creates one such layer. */
 const creator =
@@ -443,14 +381,16 @@ const nodeEditor =
   async (req) => {
     const node = await oneNode(req);
     const applied = edit(node as Layer & SceneNode, req.params);
-    return { nodeId: node.id, nodeName: node.name, applied };
+    return { ...named(node), applied };
   };
+
+const TRACKS = "manualKeyframeTracks";
 
 /** A motion tool: `prepare` checks the params and gives the edit; the changed field is answered. */
 const motionTool =
   (
     method: string,
-    field: "animationStyles" | "manualKeyframeTracks" | "timelines",
+    field: "animationStyles" | typeof TRACKS | "timelines",
     prepare: (p: Params) => (node: SceneNode & MotionNodeMixin) => void
   ): Handler =>
   async (req) => {
@@ -463,10 +403,7 @@ const motionTool =
 const isFigJam = (): boolean => figma.editorType === "figjam";
 const editor = (): EditorType => figma.editorType as EditorType;
 
-/**
- * A node, or an error that says how to find a real id: Figma reports an unknown id in an unsaved
- * file as a network error.
- */
+/** A node, or how to find a real id. Figma reports an unknown id in an unsaved file as offline. */
 const findNode = async (nodeId: string, advice: string): Promise<BaseNode> =>
   (await figma.getNodeByIdAsync(nodeId).catch(() => null)) ??
   fail(`Node ${nodeId} not found in this file. Check the id with ${advice}`);
@@ -477,18 +414,15 @@ const findPrototypeNode = (nodeId: string): Promise<BaseNode> =>
 const pluginJobs = new PluginJobs();
 
 /** This window's editing calls run one at a time; a tracked one tells the relay its place in line. */
-const editQueue = new EditQueue(
+const editQueue = new queue.EditQueue(
   (requestId, queuePosition, behind) => {
     const job = pluginJobs.get(requestId);
     if (!job) return;
     job.queuePosition = queuePosition;
-    // Names the job it waits behind. An untracked call is no job, so the relay then says "behind
-    // other editing calls".
-    const waitingBehind =
-      queuePosition > 0 && behind?.relayJob
-        ? { waitingBehind: { jobId: behind.requestId, tool: behind.type } }
-        : {};
-    postJobProgress(requestId, { queuePosition, ...waitingBehind });
+    // Without a job to name, the relay says "behind other editing calls".
+    const known = queuePosition > 0 && behind?.relayJob;
+    const waitingBehind = known ? { jobId: behind.requestId, tool: behind.type } : undefined;
+    postJobProgress(requestId, compact({ queuePosition, waitingBehind }));
     // The panel's running list feeds its hello after a reconnect: keep each job's place current.
     sendStatus();
   },
@@ -500,12 +434,8 @@ const editQueue = new EditQueue(
   }
 );
 
-/** Said in the change record when Figma refused the page-switch listener. */
-const NO_PAGE_FOLLOWING_NOTE =
-  "Page switches made outside the script couldn't be followed, so those pages are not compared.";
-
 /** The change tracker of the editing job now running; the edit queue keeps it to one at a time. */
-let activeTracker: ChangeTracker | undefined;
+let activeTracker: changes.ChangeTracker | undefined;
 
 /** True once the job may no longer start its work. */
 const pastStart = (job: Job): boolean => Date.now() >= job.startBefore;
@@ -514,9 +444,9 @@ const pastStart = (job: Job): boolean => Date.now() >= job.startBefore;
 const relayKeepsJob = (request: ServerRequest): boolean => request.startBy !== undefined;
 
 /**
- * Runs a tracked job between a before and an after snapshot of the pages it touches, and puts the
- * created and removed layers on its response. Quick editing calls skip it: two page walks would
- * break their 10 ms overhead budget (R-X-06). A failure to snapshot never fails the job.
+ * Runs a tracked job between two snapshots of the pages it touches, and puts the created and removed
+ * layers on its response. Quick editing calls skip it: the walks would break their 10 ms overhead
+ * budget (R-X-06). A failure to snapshot never fails the job.
  */
 const withChangeRecord = async (
   request: ServerRequest,
@@ -527,17 +457,18 @@ const withChangeRecord = async (
   // A tool this editor refuses (a write in Dev Mode) fails in `run` at once: never walk the page.
   const refused = !CAPABILITIES[type]?.editors.includes(editor());
   if (!job || refused || !isEditingRequest(type, request.params)) return run();
-  const tracker = new ChangeTracker(figma);
+  const tracker = new changes.ChangeTracker(figma);
   // A released script still running can edit the file beside this job until it ends.
   const beside = pluginJobs.releasedBeside(job);
   tracker.markOverlapped(beside);
-  // Pages made current outside the script's guard are compared too, from before the opening
-  // snapshot. A listener Figma refuses costs only that, never the job.
+  // Pages made current outside the script's guard are compared too, if Figma allows a listener.
   let stopFollowing: (() => void) | undefined;
   try {
-    stopFollowing = followPageSwitches(figma, tracker);
+    stopFollowing = changes.followPageSwitches(figma, tracker);
   } catch {
-    tracker.addNote(NO_PAGE_FOLLOWING_NOTE);
+    tracker.addNote(
+      "Page switches made outside the script couldn't be followed, so those pages are not compared."
+    );
   }
   const letGo = (): void => {
     // A hung job the queue moved on from may end while the next job's tracker is active.
@@ -548,24 +479,21 @@ const withChangeRecord = async (
   // Released at any point from here, the next job owns the file: stop following at once.
   job.onRelease = letGo;
   try {
-    const opened = await tracker.begin(figma.currentPage).then(
-      () => true,
-      () => false
-    );
+    const opened = !(await tracker.begin(figma.currentPage).catch(() => true));
     // The snapshot of a big page can take seconds: past the deadline now, the job never starts.
-    if (pastStart(job)) throw new NotStartedError();
+    if (pastStart(job)) throw new queue.NotStartedError();
     if (opened && !job.released) activeTracker = tracker;
     else letGo();
     const response = await run();
     letGo();
     // Its work never began: whatever the snapshots differ by is someone else's.
-    if (response.code === NOT_STARTED_CODE) return response;
+    if (response.code === queue.NOT_STARTED_CODE) return response;
     const record = opened && !job.released && (await tracker.finish().catch(() => null));
     // Released meanwhile, the snapshots hold the next job's edits too: say so, and list no ids.
-    if (opened && job.released) return attachUnreliable(response);
-    if (record) return attachChanges(response, record, relayKeepsJob(request));
+    if (opened && job.released) return changes.attachUnreliable(response);
+    if (record) return changes.attachChanges(response, record, relayKeepsJob(request));
     // No record to give: the overlap must be said all the same.
-    return beside.length > 0 ? attachUnreliable(response, beside) : response;
+    return beside.length > 0 ? changes.attachUnreliable(response, beside) : response;
   } finally {
     job.onRelease = undefined;
     letGo();
@@ -596,7 +524,7 @@ const buildEffect = (raw: Params, i: number): Effect => {
   const { type, radius, offset } = raw;
   const needNumber = () =>
     typeof radius === "number" ? radius : fail(`effects[${i}].radius must be a number`);
-  const visible = raw.visible === undefined ? true : Boolean(raw.visible);
+  const visible = raw.visible === undefined || Boolean(raw.visible);
   if (type === "LAYER_BLUR" || type === "BACKGROUND_BLUR") {
     return { type, radius: needNumber(), visible } as Effect;
   }
@@ -619,7 +547,7 @@ const buildEffect = (raw: Params, i: number): Effect => {
 };
 
 /** The answer code the relay looks for: a cached image hash that Figma no longer knows. */
-const IMAGE_MISSING = "image-missing" as const;
+const IMAGE_MISSING = "image-missing";
 class ImageMissingError extends Error {}
 
 /** The fills an image joins on a layer: none with `replaceFills`, else the layer's own. */
@@ -660,8 +588,8 @@ const STROKE_PROPERTIES = {
 const exportNode = async (
   node: SceneNode,
   p: Params,
-  countFitted: ReturnType<typeof createTotalGuard>,
-  countFull: ReturnType<typeof createTotalGuard>
+  countFitted: ReturnType<typeof budget.createTotalGuard>,
+  countFull: ReturnType<typeof budget.createTotalGuard>
 ): Promise<Record<string, unknown>> => {
   const format = screenshotFormat(p);
   const requested = num(p.scale) ?? 2;
@@ -681,7 +609,7 @@ const exportNode = async (
   const answer = (bytes: Uint8Array, count: typeof countFull, size: object) => {
     const entry = { ...subject, ...size };
     // The reply carries the base64 and these fields, so both count toward its size.
-    count(bytes.length, entrySize(entry), node.id, hasChildren);
+    count(bytes.length, budget.entrySize(entry), node.id, hasChildren);
     return { ...entry, base64: figma.base64Encode(bytes) };
   };
   if (!fit || !raster) {
@@ -690,7 +618,7 @@ const exportNode = async (
   }
   const { absoluteBoundingBox, absoluteRenderBounds } = node as Partial<FrameNode>;
   const box = clip ? absoluteBoundingBox : (absoluteRenderBounds ?? absoluteBoundingBox);
-  const { bytes, scaleUsed, width, height, tiles } = await exportFitted({
+  const { bytes, scaleUsed, width, height, tiles } = await budget.exportFitted({
     size: { width: box?.width ?? node.width, height: box?.height ?? node.height },
     requested,
     format,
@@ -707,34 +635,31 @@ const screenshotFormat = (p: Params): "PNG" | "SVG" | "JPG" | "PDF" =>
   ["SVG", "PDF", "JPG"].includes(p.format) ? p.format : "PNG";
 
 /** What get_design_context reads when no node is named: the selection, else the page. */
-const selectionOrPage = (): ReadNode[] => {
+const selectionOrPage = (): paged.ReadNode[] => {
   const { selection } = figma.currentPage;
   return selection.length > 0 ? [...selection] : [figma.currentPage];
 };
 
-/**
- * The roots of a get_design_context, whole, or the first in parts when they pass the budget. Parts
- * only when the relay asks for them (R11): an older leader drops `pageable`.
- */
+/** get_design_context's roots, whole or, for a relay that asks (R11), the first in parts. */
 const readContext = async (
-  roots: readonly ReadNode[],
+  roots: readonly paged.ReadNode[],
   options: SerializeOptions,
   pageable: boolean
-): Promise<{ context: SerializedNode[] } | PagedRead> => {
+): Promise<{ context: SerializedNode[] } | paged.PagedRead> => {
   const tool = "get_design_context";
   const all = (extra?: Partial<SerializeOptions>) =>
     Promise.all(roots.map((node) => serializeNode(node, { ...options, ...extra })));
   if (!pageable) return { context: await all() };
   if (roots.length > 1) {
     try {
-      return { context: await all({ budget: new ReadBudget(READ_PAGE_CHARS) }) };
+      return { context: await all({ budget: new ReadBudget(paged.READ_PAGE_CHARS) }) };
     } catch (err) {
       if (!(err instanceof OverBudget)) throw err;
     }
   }
-  const read = await readFromStart(tool, roots[0], options, readVersions);
+  const read = await paged.readFromStart(tool, roots[0], options, readVersions);
   if (!("whole" in read)) return read;
-  return roots.length > 1 ? wholeAsPaged(tool, read.whole) : { context: [read.whole] };
+  return roots.length > 1 ? paged.wholeAsPaged(tool, read.whole) : { context: [read.whole] };
 };
 
 /** In FigJam, which may lack an API, a failed read becomes a note; elsewhere it is an error. */
@@ -761,23 +686,18 @@ const layoutHandlers = Object.fromEntries(
 const runScriptRequest: Handler = async ({ params, requestId }, job) => {
   const { code, fonts, use } = params;
   if (typeof code !== "string") fail("run_script requires a `code` string parameter.");
-  const wantsHelpers = Array.isArray(use) && use.length > 0;
-  if (wantsHelpers && !job) {
+  const names = Array.isArray(use) ? use : [];
+  if (names.length > 0 && !job)
     fail("run_script's use needs a tracked job, and this call has none.");
-  }
   // An unknown helper fails before any font loads or the script runs.
-  const helpers = wantsHelpers
-    ? loadHelpers(
-        figma.root,
-        use.filter((name) => typeof name === "string")
-      )
-    : undefined;
+  const helpers = loadHelpers(
+    figma.root,
+    names.filter((name) => typeof name === "string")
+  );
   const run = (source: string) =>
     job
       ? runScript(source, undefined, {
-          figma: guardFigma(figma, job, {
-            onSetCurrentPage: (page) => activeTracker?.visit(page as PageNode),
-          }),
+          figma: guardFigma(figma, job, (page) => activeTracker?.visit(page as PageNode)),
           relay: {
             progress: scriptProgress((progress) => postJobProgress(requestId, progress)),
             cancelled: () => job.cancelled,
@@ -789,12 +709,10 @@ const runScriptRequest: Handler = async ({ params, requestId }, job) => {
           mayStart: () => !pastStart(job),
         })
       : runScript(source);
-  return runScriptWithFonts(
-    code,
-    Array.isArray(fonts) ? fonts : [],
-    params.fontsOptional === true,
-    { load: (font) => figma.loadFontAsync(font), catalogue: fontCatalogue, run }
-  );
+  const load = (font: FontName) => figma.loadFontAsync(font);
+  const deps = { load, catalogue: fontCatalogue, run };
+  const wanted = Array.isArray(fonts) ? fonts : [];
+  return runScriptWithFonts(code, wanted, params.fontsOptional === true, deps);
 };
 
 /** Every request type, and what answers it. A handler returns the reply's data or throws. */
@@ -804,7 +722,7 @@ const handlers = {
     const page = figma.currentPage;
     const options = readOptions(req, [page]);
     if (req.params.pageable !== true) return serializeNode(page, options);
-    const read = await readFromStart("get_document", page, options, readVersions);
+    const read = await paged.readFromStart("get_document", page, options, readVersions);
     if ("whole" in read) return read.whole;
     postReadDone(req);
     return read;
@@ -830,24 +748,20 @@ const handlers = {
     if (!includePrototype) return data;
     return { ...data, prototype: await scanPrototype(node, {}, figma) };
   },
-  get_prototype_connections: async ({ nodeIds, params }) =>
-    getPrototypeConnections(
-      (nodeIds[0] ? await findPrototypeNode(nodeIds[0]) : figma.currentPage) as PageNode,
-      { maxNodes: num(params.maxNodes), includeEmpty: params.includeEmpty === true },
-      figma
-    ),
-  trace_prototype_flow: async ({ nodeIds, params }) =>
-    tracePrototypeFlow(
-      (await findPrototypeNode(
-        nodeIds[0] ||
-          fail("trace_prototype_flow requires a node id: pass the screen to start from.")
-      )) as SceneNode,
-      {
-        maxScreens: num(params.maxScreens),
-        maxNodesPerScreen: num(params.maxNodesPerScreen),
-      },
-      figma
-    ),
+  get_prototype_connections: async ({ nodeIds: [nodeId], params }) => {
+    const node = nodeId ? await findPrototypeNode(nodeId) : figma.currentPage;
+    const options = { maxNodes: num(params.maxNodes), includeEmpty: params.includeEmpty === true };
+    return getPrototypeConnections(node as PageNode, options, figma);
+  },
+  trace_prototype_flow: async ({ nodeIds: [nodeId], params }) => {
+    const missing = "trace_prototype_flow requires a node id: pass the screen to start from.";
+    const start = (await findPrototypeNode(nodeId || fail(missing))) as SceneNode;
+    const options = {
+      maxScreens: num(params.maxScreens),
+      maxNodesPerScreen: num(params.maxNodesPerScreen),
+    };
+    return tracePrototypeFlow(start, options, figma);
+  },
   get_styles: async () => {
     const notes: string[] = [];
     const read = async (label: string, load: () => Promise<BaseStyle[]>, ...keys: string[]) => {
@@ -857,17 +771,10 @@ const handlers = {
       });
       return styles.map((style) => pick(style, "id", "name", ...keys));
     };
+    const textKeys = ["fontSize", "fontName", "textDecoration", "lineHeight", "letterSpacing"];
     const [paints, text, effects, grids] = await Promise.all([
       read("Paint", () => figma.getLocalPaintStylesAsync(), "paints"),
-      read(
-        "Text",
-        () => figma.getLocalTextStylesAsync(),
-        "fontSize",
-        "fontName",
-        "textDecoration",
-        "lineHeight",
-        "letterSpacing"
-      ),
+      read("Text", () => figma.getLocalTextStylesAsync(), ...textKeys),
       read("Effect", () => figma.getLocalEffectStylesAsync(), "effects"),
       // FigJam has no layout grids, so their styles are not asked for.
       isFigJam() ? [] : read("Grid", () => figma.getLocalGridStylesAsync(), "layoutGrids"),
@@ -898,15 +805,10 @@ const handlers = {
     const [requestedId] = req.nodeIds;
     let roots = selectionOrPage();
     if (typeof requestedId === "string") {
-      const requested = await findNode(
-        requestedId,
-        "get_document or get_selection, or omit nodeId to describe the selection."
-      );
-      if (requested.type === "DOCUMENT") {
-        fail(
-          `${requestedId} is the document root. Pass a page id (see get_metadata) or a node id instead.`
-        );
-      }
+      const advice = "get_document or get_selection, or omit nodeId to describe the selection.";
+      const requested = await findNode(requestedId, advice);
+      const isRoot = `${requestedId} is the document root. Pass a page id (see get_metadata) or a node id instead.`;
+      if (requested.type === "DOCUMENT") fail(isRoot);
       roots = [(await loadIfPage(requested)) as SceneNode | PageNode];
     }
     const options = readOptions(req, roots, depth);
@@ -922,31 +824,13 @@ const handlers = {
   get_variable_defs: () =>
     readUnlessFigJam<object>(
       async () => {
-        const collections = await figma.variables.getLocalVariableCollectionsAsync();
-        const describeVariable = (variable: Variable) => ({
-          ...pick(variable, "id", "name", "resolvedType"),
-          valuesByMode: Object.fromEntries(
-            Object.entries(variable.valuesByMode).map(([modeId, value]) => [
-              modeId,
-              serializeVariableValue(value),
-            ])
-          ),
+        const local = await figma.variables.getLocalVariableCollectionsAsync();
+        const collections = local.map(async ({ id, name, modes, variableIds }) => {
+          const get = (variableId: string) => figma.variables.getVariableByIdAsync(variableId);
+          const variables = (await Promise.all(variableIds.map(get))).flatMap(describeVariable);
+          return { id, name, modes: modes.map((mode) => pick(mode, "modeId", "name")), variables };
         });
-        return {
-          collections: await Promise.all(
-            collections.map(async ({ id, name, modes, variableIds }) => {
-              const variables = await Promise.all(
-                variableIds.map((variableId) => figma.variables.getVariableByIdAsync(variableId))
-              );
-              return {
-                id,
-                name,
-                modes: modes.map((mode) => pick(mode, "modeId", "name")),
-                variables: variables.flatMap((v) => (v ? [describeVariable(v)] : [])),
-              };
-            })
-          ),
-        };
+        return { collections: await Promise.all(collections) };
       },
       (reason) => ({
         collections: [],
@@ -959,11 +843,14 @@ const handlers = {
       ? (await Promise.all(nodeIds.map((id) => figma.getNodeByIdAsync(id)))).filter(isSceneNode)
       : [...figma.currentPage.selection];
     if (targets.length === 0) fail("No nodes to export. Select nodes or provide nodeIds.");
-    // One at a time: every export travels in one socket message, so each is checked on its own,
-    // then a running total decides when to refuse.
+    // One at a time: they all travel in one socket message, so a running total decides.
     const isRaster = !["SVG", "PDF"].includes(screenshotFormat(params));
-    const countFitted = createTotalGuard(targets.length);
-    const countFull = createTotalGuard(targets.length, MAX_FULL_EXPORT_BYTES, isRaster);
+    const countFitted = budget.createTotalGuard(targets.length);
+    const countFull = budget.createTotalGuard(
+      targets.length,
+      budget.MAX_FULL_EXPORT_BYTES,
+      isRaster
+    );
     const exports: Array<Record<string, unknown>> = [];
     for (const node of targets) {
       exports.push(await exportNode(node, params, countFitted, countFull));
@@ -978,13 +865,10 @@ const handlers = {
     const results: object[] = [];
     for (const { nodeId, visible } of items) {
       const node = await figma.getNodeByIdAsync(nodeId);
-      if (!isSceneNode(node)) {
-        results.push({ nodeId, error: `Node not found: ${nodeId}` });
-        continue;
-      }
-      const previousVisible = node.visible;
-      node.visible = visible;
-      results.push({ nodeId, previousVisible, visible });
+      if (isSceneNode(node)) {
+        results.push({ nodeId, previousVisible: node.visible, visible });
+        node.visible = visible;
+      } else results.push({ nodeId, error: `Node not found: ${nodeId}` });
     }
     return { results };
   },
@@ -995,12 +879,7 @@ const handlers = {
     await loadFontsForTextNode(target.text);
     const previousCharacters = target.text.characters;
     target.text.characters = text;
-    return {
-      nodeId: target.node.id,
-      nodeName: target.node.name,
-      previousCharacters,
-      characters: target.text.characters,
-    };
+    return { ...named(target.node), previousCharacters, characters: target.text.characters };
   },
   set_text_properties: async (req) => {
     const { params } = req;
@@ -1016,61 +895,56 @@ const handlers = {
       const current = typeof text.fontName === "symbol" ? null : text.fontName;
       const family = str(fontFamily) ?? current?.family;
       const style = str(fontStyle) ?? current?.style;
-      text.fontName =
-        family && style
-          ? await ensureFont(family, style)
-          : fail(
-              "fontFamily and fontStyle must resolve to a concrete font for set_text_properties"
-            );
+      if (!family || !style) {
+        return fail(
+          "fontFamily and fontStyle must resolve to a concrete font for set_text_properties"
+        );
+      }
+      text.fontName = await ensureFont(family, style);
       applied.fontName = text.fontName;
     }
     const px = (value: unknown) =>
       typeof value === "number" ? { unit: "PIXELS", value } : undefined;
-    const write = (to: object, values: Params, rules: Parameters<typeof assign>[2]) => {
-      // Read back: Figma may round what it was given.
+    /** Answers with what Figma then reports: it may round what it was given. */
+    const write = (to: object, values: Params, rules: Parameters<typeof assign>[2]) =>
       Object.assign(applied, pick(to, ...Object.keys(assign(to, values, rules))));
-    };
     write(text, params, { fontSize: "number" });
     write(node, params, {
       textAlignHorizontal: TEXT_ALIGN,
       textAlignVertical: ["TOP", "CENTER", "BOTTOM"],
       textAutoResize: TEXT_AUTO_RESIZE,
     });
-    write(
-      text,
-      { lineHeight: px(lineHeightPx), letterSpacing: px(letterSpacingPx) },
-      { lineHeight: "object", letterSpacing: "object" }
-    );
+    const spacing = { lineHeight: px(lineHeightPx), letterSpacing: px(letterSpacingPx) };
+    write(text, spacing, { lineHeight: "object", letterSpacing: "object" });
     if (typeof params.fillHex === "string") {
       text.fills = [solid(params.fillHex, params.fillOpacity)];
       applied.fillHex = params.fillHex;
       applied.fillOpacity = num(params.fillOpacity) ?? 1;
     }
-    if (typeof params.x === "number" || typeof params.y === "number") {
-      positionNode(node, params);
-      Object.assign(applied, pick(node, "x", "y"));
+    for (const [edit, ...pair] of [
+      [positionNode, "x", "y"],
+      [resizeNode, "width", "height"],
+    ] as const) {
+      if (!pair.some((key) => typeof params[key] === "number")) continue;
+      edit(node, params);
+      Object.assign(applied, pick(node, ...pair));
     }
-    if (typeof params.width === "number" || typeof params.height === "number") {
-      resizeNode(node, params);
-      Object.assign(applied, pick(node, "width", "height"));
-    }
-    return { nodeId: node.id, nodeName: node.name, applied };
+    return { ...named(node), applied };
   },
   set_node_properties: async ({ nodeIds, params }) => {
     // Each id once, in the order first given.
     const ids = [...new Set(nodeIds)];
     if (ids.length === 0) fail("set_node_properties requires nodeId or nodeIds.");
-    const patch = readNodePropertyPatch(params);
+    const patch = properties.readNodePropertyPatch(params);
     if (Object.keys(patch).length === 0) {
       fail("At least one property is required for set_node_properties");
     }
-    // Find and check every node before writing to any, so a missing id or an unsupported
-    // property cannot leave part of the batch applied.
+    // Every node is found and checked before any is written, so no part of a batch is applied.
     const nodes = await Promise.all(ids.map(getSceneNodeById));
-    for (const node of nodes) preflightNodeProperties(node, patch);
+    for (const node of nodes) properties.preflightNodeProperties(node, patch);
     const results = nodes.map((node) => {
-      const applied = applyNodeProperties(node, patch);
-      return { nodeId: node.id, nodeName: node.name, applied };
+      const applied = properties.applyNodeProperties(node, patch);
+      return { ...named(node), applied };
     });
     return results.length === 1 ? results[0] : { updatedCount: results.length, results };
   },
@@ -1153,11 +1027,9 @@ const handlers = {
     if (shapeType === "LINE" && typeof params.fillHex === "string") {
       fail("LINE shapes do not support fillHex — use strokeHex instead");
     }
-    if (shapeType === "LINE" && typeof params.strokeHex !== "string") {
-      fail(
-        "LINE shapes require strokeHex (lines have no fill, so without a stroke they are invisible)"
-      );
-    }
+    const invisible =
+      "LINE shapes require strokeHex (lines have no fill, so without a stroke they are invisible)";
+    if (shapeType === "LINE" && typeof params.strokeHex !== "string") fail(invisible);
     const make = createShape[shapeType as keyof typeof createShape] ?? createShape.RECTANGLE;
     return create<SceneNode>(params, make, (node) => {
       resizeNode(node, params);
@@ -1200,17 +1072,10 @@ const handlers = {
         throw withSpentRetries(error, spend);
       });
     };
-    const paintWith = ({ hash }: Image): ImagePaint => {
-      return {
-        type: "IMAGE",
-        imageHash: hash,
-        scaleMode: params.scaleMode === "FIT" ? "FIT" : "FILL",
-      };
-    };
-    const answer = ({ hash }: Image) => ({
-      imageHash: hash,
-      ...(spend.retries > 0 ? { retries: spend.retries } : {}),
-    });
+    const scaleMode = params.scaleMode === "FIT" ? "FIT" : "FILL";
+    const paintWith = ({ hash }: Image): Paint => ({ type: "IMAGE", imageHash: hash, scaleMode });
+    const answer = ({ hash }: Image) =>
+      compact({ imageHash: hash, retries: spend.retries || undefined });
 
     if (typeof targetNodeId === "string") {
       const target =
@@ -1223,8 +1088,7 @@ const handlers = {
       below();
       const image = await getImage();
       target.fills = [...below(), paintWith(image)];
-      const { id: nodeId, type: nodeType, name: nodeName } = target;
-      return { nodeId, nodeType, nodeName, ...answer(image) };
+      return { ...named(target), nodeType: target.type, ...answer(image) };
     }
 
     const image = await getImage();
@@ -1233,13 +1097,12 @@ const handlers = {
     const ratio = natural.width / natural.height;
     const w = num(width) ?? (isNumber(height) ? height * ratio : natural.width);
     const h = num(height) ?? (isNumber(width) ? width / ratio : natural.height);
-    const style = (rectangle: RectangleNode) => {
+    return create(params, createShape.RECTANGLE, (rectangle) => {
       rectangle.resize(w, h);
       rectangle.fills = [paintWith(image)];
       assign(rectangle, params, { cornerRadius: "number" });
       return answer(image);
-    };
-    return create(params, () => figma.createRectangle(), style);
+    });
   },
   create_svg: async ({ params }) => {
     if (!str(params.svgText)?.trim()) {
@@ -1259,11 +1122,10 @@ const handlers = {
     }
     const { images, skipped } = takeRelayFields(root);
     const expectedLayerCount = countLayers(root);
-    // The deadline starts before any await: a slow parent lookup counts too. A relay from before
-    // jobs stops waiting 180 s after it sent the call, queue included.
+    // Before any await: a slow parent lookup counts too. A relay from before jobs waits 180 s in all.
     const latest = relayKeepsJob(req)
       ? undefined
-      : dispatchDeadline(req, Date.now()) - (LEGACY_WAIT_MS - HTML_IMPORT_DEADLINE_MS);
+      : queue.dispatchDeadline(req, Date.now()) - (queue.LEGACY_WAIT_MS - HTML_IMPORT_DEADLINE_MS);
     const run = new HtmlImport(latest, images);
     const parent = await run.prepare(async (step) => {
       if (typeof params.parentId !== "string") return undefined;
@@ -1274,7 +1136,7 @@ const handlers = {
       return found;
     });
     // The lookup may have outlasted the job's own start deadline, which is the relay's.
-    if (job && pastStart(job)) throw new NotStartedError();
+    if (job && pastStart(job)) throw new queue.NotStartedError();
     const wrapper = figma.createFrame();
     parent?.appendChild(wrapper);
     wrapper.name = str(params.name) || "imported layers";
@@ -1315,30 +1177,21 @@ const handlers = {
     for (const nodeId of req.nodeIds) {
       const node = await getSceneNodeById(nodeId);
       parent.appendChild(node);
-      moved.push({ nodeId: node.id, nodeName: node.name, parentId: node.parent?.id });
+      moved.push(placed(node));
     }
     return { movedCount: moved.length, moved };
   },
   group_nodes: async (req) => {
     const nodes = await allNodes(req);
-    let parent: BaseNode | null | undefined = await optionalParent(req.params.parentId);
-    if (!parent) {
-      parent = nodes[0].parent;
-      if (!parent || nodes.some((node) => node.parent?.id !== parent?.id)) {
-        fail("group_nodes requires all nodes to share a parent, or pass parentId explicitly");
-      }
+    const given = await optionalParent(req.params.parentId);
+    const parent = given ?? nodes[0].parent;
+    if (!parent || (!given && nodes.some((node) => node.parent?.id !== parent.id))) {
+      return fail("group_nodes requires all nodes to share a parent, or pass parentId explicitly");
     }
-    if (!parent || !supportsChildren(parent)) {
-      return fail("Shared parent does not support children");
-    }
+    if (!supportsChildren(parent)) return fail("Shared parent does not support children");
     const group = figma.group(nodes, parent);
     if (typeof req.params.name === "string") group.name = req.params.name;
-    return {
-      nodeId: group.id,
-      nodeName: group.name,
-      parentId: group.parent?.id,
-      childIds: group.children.map((child) => child.id),
-    };
+    return { ...placed(group), childIds: idsOf(group.children) };
   },
   ungroup_node: async (req) => {
     const node = await oneNode(req);
@@ -1346,26 +1199,22 @@ const handlers = {
       return fail(`ungroup_node only works on GROUP or FRAME nodes, got ${node.type}`);
     }
     const parentId = node.parent?.id;
-    return { parentId, orphanIds: figma.ungroup(node).map((orphan) => orphan.id) };
+    return { parentId, orphanIds: idsOf(figma.ungroup(node)) };
   },
   set_selection: async ({ nodeIds }) => {
     const nodes = await Promise.all(nodeIds.map(getSceneNodeById));
     figma.currentPage.selection = nodes;
-    return { selectedCount: nodes.length, selectedIds: nodes.map((node) => node.id) };
+    return { selectedCount: nodes.length, selectedIds: idsOf(nodes) };
   },
   scroll_and_zoom_into_view: async (req) => {
     const nodes = await allNodes(req);
     figma.viewport.scrollAndZoomIntoView(nodes);
-    return { framedCount: nodes.length, framedIds: nodes.map((node) => node.id) };
+    return { framedCount: nodes.length, framedIds: idsOf(nodes) };
   },
   delete_nodes: async (req) => {
     if (req.params.confirm !== true) fail("delete_nodes requires confirm: true");
     const nodes = await allNodes(req);
-    const deletions = nodes.map((node) => ({
-      nodeId: node.id,
-      nodeName: node.name,
-      parentId: node.parent?.id,
-    }));
+    const deletions = nodes.map(placed);
     for (const node of nodes) node.remove();
     return { deletedCount: deletions.length, deletions };
   },
@@ -1376,13 +1225,7 @@ const handlers = {
         : fail("figma.motion.figmaAnimationStyles is not available in this Figma version"),
   }),
   get_node_motion: async (req) =>
-    pick(
-      await motionNode(req, "animations"),
-      "animationStyles",
-      "animations",
-      "manualKeyframeTracks",
-      "timelines"
-    ),
+    pick(await motionNode(req, "animations"), "animationStyles", "animations", TRACKS, "timelines"),
   apply_animation_style: motionTool("applyAnimationStyle", "animationStyles", (p) => {
     const styleId = str(p.styleId) ?? fail("styleId is required for apply_animation_style");
     return (node) => node.applyAnimationStyle(styleId, p.animationStyleData);
@@ -1392,22 +1235,15 @@ const handlers = {
     const ids = one !== undefined ? [one] : (node.animationStyles ?? []).map(({ id }) => id);
     for (const id of ids) node.removeAnimationStyle(id);
   }),
-  apply_manual_keyframe_track: motionTool(
-    "applyManualKeyframeTrack",
-    "manualKeyframeTracks",
-    ({ field, track }) => {
-      if (!field || !track) fail("field and track are required for apply_manual_keyframe_track");
-      return (node) => node.applyManualKeyframeTrack(field, track);
-    }
-  ),
-  remove_manual_keyframe_track: motionTool(
-    "removeManualKeyframeTrack",
-    "manualKeyframeTracks",
-    ({ field }) => {
-      if (!field) fail("field is required for remove_manual_keyframe_track");
-      return (node) => node.removeManualKeyframeTrack(field);
-    }
-  ),
+  apply_manual_keyframe_track: motionTool("applyManualKeyframeTrack", TRACKS, (p) => {
+    const { field, track } = p;
+    if (!field || !track) fail("field and track are required for apply_manual_keyframe_track");
+    return (node) => node.applyManualKeyframeTrack(field, track);
+  }),
+  remove_manual_keyframe_track: motionTool("removeManualKeyframeTrack", TRACKS, ({ field }) => {
+    if (!field) fail("field is required for remove_manual_keyframe_track");
+    return (node) => node.removeManualKeyframeTrack(field);
+  }),
   set_timeline_duration: motionTool("setTimelineDuration", "timelines", (p) => {
     const { timelineId, duration } = p;
     if (typeof timelineId !== "string" || typeof duration !== "number") {
@@ -1427,10 +1263,9 @@ const handlers = {
   },
   file_notes: ({ params: { action, text }, agent }) => {
     if (action === "read") return readNotes(figma.root);
-    if (action === "append" || action === "replace") {
-      return writeNote(figma.root, action, text, agent);
-    }
-    return fail("file_notes action must be read, append or replace.");
+    return action === "append" || action === "replace"
+      ? writeNote(figma.root, action, text, agent)
+      : fail("file_notes action must be read, append or replace.");
   },
   get_context_for_code_connect: async ({ nodeIds: [nodeId] }) => {
     if (!nodeId) fail("get_context_for_code_connect requires a node id.");
@@ -1466,7 +1301,7 @@ const handlers = {
     return pick(shape, "type");
   }),
   create_connector: async ({ params }) => {
-    const [start, end] = (["start", "end"] as const).map((side): ConnectorEnd => {
+    const [start, end] = (["start", "end"] as const).map((side): diagram.ConnectorEnd => {
       const nodeId = params[`${side}NodeId`];
       const x = params[`${side}X`];
       const y = params[`${side}Y`];
@@ -1495,37 +1330,33 @@ const handlers = {
       }
     }
     const created: SceneNode[] = [];
-    const connector = await removeOnFailure(created, async () => {
+    const connector = await diagram.removeOnFailure(created, async () => {
       const connector = figma.createConnector();
       created.push(connector);
       assign(connector, params, { name: "string" });
       // Join the parent first, so node ends attach in their final parent.
       parent?.appendChild(connector);
-      joinEnds(connector, start, end, parent);
+      diagram.joinEnds(connector, start, end, parent);
       paintFromParams(connector, { strokeHex: params.strokeHex });
       assign(connector, params, { strokeWeight: "number" });
       if (typeof params.text === "string" && params.text !== "") {
-        await figma.loadFontAsync(labelFont(connector.text.fontName as FontName));
+        await figma.loadFontAsync(diagram.labelFont(connector.text.fontName as FontName));
         connector.text.characters = params.text;
       }
       // Figma moves a connector with a node end into the closest container its ends share; one
       // that ended up elsewhere is removed, not returned under a parent nobody asked for.
-      const placed = connector.parent;
-      if (parent && placed?.id !== parent.id) {
+      const holder = connector.parent;
+      if (parent && holder?.id !== parent.id) {
         fail(
-          `Figma put the connector in ${placed?.name} (${placed?.id}), not in ${parent.name} (${parent.id}): a connector stays in the closest container its node ends share. Pass parentId ${placed?.id}, or move the endpoint nodes so ${parent.id} is the closest container they share.`
+          `Figma put the connector in ${holder?.name} (${holder?.id}), not in ${parent.name} (${parent.id}): a connector stays in the closest container its node ends share. Pass parentId ${holder?.id}, or move the endpoint nodes so ${parent.id} is the closest container they share.`
         );
       }
       return connector;
     });
-    return {
-      nodeId: connector.id,
-      nodeName: connector.name,
-      type: connector.type,
-      parentId: connector.parent?.id,
-      startNodeId: "nodeId" in start ? start.nodeId : undefined,
-      endNodeId: "nodeId" in end ? end.nodeId : undefined,
-    };
+    const [startNodeId, endNodeId] = [start, end].map((e) =>
+      "nodeId" in e ? e.nodeId : undefined
+    );
+    return { ...placed(connector), type: connector.type, startNodeId, endNodeId };
   },
   create_section: creator("createSection", (section, p) => {
     if (isNumber(p.width) && isNumber(p.height)) {
@@ -1536,41 +1367,39 @@ const handlers = {
     return pick(section, "type");
   }),
   render_diagram: async (req) => {
-    // Parsed and laid out server-side; readDiagramPayload refuses anything this could not draw
-    // exactly, before anything is created.
-    const { kind, nodes, edges, segments } = readDiagramPayload(req.params.diagram);
-    const origin = placementOrigin(
-      figma.currentPage.children
-        .map((child) => child.absoluteBoundingBox)
-        .filter((box): box is Rect => box !== null)
-    );
+    const { kind, nodes, edges, segments } = diagram.readDiagramPayload(req.params.diagram);
+    const boxes = figma.currentPage.children.flatMap((child) => child.absoluteBoundingBox ?? []);
+    const origin = diagram.placementOrigin(boxes);
     const at = ({ x, y }: Vector): Vector => ({ x: origin.x + x, y: origin.y + y });
     const created: SceneNode[] = [];
     const shapeIds = new Map<string, string>();
     // Every new shape and connector starts in the same default font.
-    const loadFont = fontLoader((font) => figma.loadFontAsync(font));
+    const loadFont = diagram.fontLoader((font) => figma.loadFontAsync(font));
     const progress = toolProgress(req);
     const steps = nodes.length + edges.length + segments.length;
     const drawn = (): void => progress(created.length, steps, "shapes and connectors drawn");
-    const drawLine = async (line: RenderLine, place: (connector: ConnectorNode) => void) => {
+    const drawLine = async (
+      line: diagram.RenderLine,
+      place: (connector: ConnectorNode) => void
+    ) => {
       const connector = figma.createConnector();
       created.push(connector);
       place(connector);
-      connector.connectorStartStrokeCap = capFor(line.startCap, "start");
-      connector.connectorEndStrokeCap = capFor(line.endCap, "end");
-      Object.assign(connector, strokeFor(line.style));
+      connector.connectorStartStrokeCap = diagram.capFor(line.startCap, "start");
+      connector.connectorEndStrokeCap = diagram.capFor(line.endCap, "end");
+      Object.assign(connector, diagram.strokeFor(line.style));
       if (line.label) {
-        await loadFont(labelFont(connector.text.fontName as FontName));
+        await loadFont(diagram.labelFont(connector.text.fontName as FontName));
         connector.text.characters = line.label;
       }
       drawn();
     };
     try {
-      await removeOnFailure(created, async () => {
+      await diagram.removeOnFailure(created, async () => {
         for (const item of nodes) {
           const shape = figma.createShapeWithText();
           created.push(shape);
-          shape.shapeType = shapeFor(item.shape);
+          shape.shapeType = diagram.shapeFor(item.shape);
           await loadFont(shape.text.fontName as FontName);
           shape.text.characters = item.label;
           shape.resize(item.width, item.height);
@@ -1583,7 +1412,7 @@ const handlers = {
         }
         for (const edge of edges) {
           const [from, to] = [edge.from, edge.to].map((id) => ({ nodeId: shapeIds.get(id)! }));
-          await drawLine(edge, (connector) => joinEnds(connector, from, to));
+          await drawLine(edge, (connector) => diagram.joinEnds(connector, from, to));
         }
         for (const segment of segments) {
           await drawLine(segment, (connector) => {
@@ -1601,7 +1430,7 @@ const handlers = {
     postPanelEvent("diagram-drawn", req.requestId, created);
     return {
       kind,
-      createdNodeIds: created.map((node) => node.id),
+      createdNodeIds: idsOf(created),
       nodeCount: nodes.length,
       connectorCount: edges.length + segments.length,
       origin,
@@ -1625,28 +1454,17 @@ const handlers = {
     }
     for (const root of roots) await loadOwningPage(root);
     const deep = params.deep === true;
-    // No progress tick: the walk is bounded and short, and in a background tab every pause waits
-    // on a throttled timer.
-    return runLayoutCheck(roots as unknown as Layer[], {
-      deep,
-      maxFindings: num(params.maxFindings),
-      fonts: fontCatalogue,
-      ...(deep ? await loadColourSources(figma) : {}),
-    });
+    const options = { deep, maxFindings: num(params.maxFindings), fonts: fontCatalogue };
+    const colours = deep ? await loadColourSources(figma) : {};
+    return runLayoutCheck(roots as unknown as Layer[], { ...options, ...colours });
   },
   cancel_job: ({ params: { jobId } }) => {
-    // Not an editing request, so it never waits behind the job it stops. A job still waiting in
-    // the edit queue is simply removed.
     if (typeof jobId === "string" && editQueue.remove(jobId)) {
-      return {
-        jobId,
-        outcome: "cancelled",
-        message: "Removed from the queue before it started. Nothing was changed.",
-      };
+      const message = "Removed from the queue before it started. Nothing was changed.";
+      return { jobId, outcome: "cancelled", message };
     }
     const answer = cancelJob(pluginJobs, jobId);
-    // A script that ignores the cancel must not hold the queue: 10 s on, the next call starts,
-    // unless the script turns out by then to run without the guard.
+    // A guarded script that ignores the cancel holds the queue for 10 s at most.
     if (answer.outcome === "cancelled") {
       editQueue.cancelRequested(answer.jobId, () => !pluginJobs.get(answer.jobId)?.unguarded);
     }
@@ -1673,22 +1491,17 @@ const handlers = {
 
 type RequestType = keyof typeof handlers;
 
-/** An error's answer code. The relay trusts it, not the message. */
-const codeOf = (error: unknown): PluginResponse["code"] =>
-  error instanceof NotStartedError
-    ? NOT_STARTED_CODE
-    : error instanceof CancelledError
-      ? "cancelled"
-      : error instanceof ImageMissingError
-        ? IMAGE_MISSING
-        : "tool-error";
+const codeOf = (error: unknown): PluginResponse["code"] => {
+  if (error instanceof queue.NotStartedError) return queue.NOT_STARTED_CODE;
+  if (error instanceof CancelledError) return "cancelled";
+  return error instanceof ImageMissingError ? IMAGE_MISSING : "tool-error";
+};
 
 const handleRequest = async (request: ServerRequest, job?: Job): Promise<PluginResponse> => {
   const { type, requestId, params = {} } = request;
   let known = true;
   try {
-    // Refuses a tool this editor cannot run before it fails deep inside the Plugin API. Listing
-    // helpers and reading notes only read, so they skip the gate their other actions have.
+    // Listing helpers and reading notes only read, so they skip the gate their other actions have.
     const readsOnly = ROOT_DATA_ONLY.has(type) && !isEditingRequest(type, params);
     if (!readsOnly) assertEditorSupports(type, editor());
     known = Object.prototype.hasOwnProperty.call(handlers, type);
@@ -1712,10 +1525,7 @@ const handleRequest = async (request: ServerRequest, job?: Job): Promise<PluginR
 
 /** Set only in a dev slot's build (dev-slot.ts): its panel has an extra Theme row. */
 const DEV_BUILD = Boolean(import.meta.env.VITE_FIGMA_DESIGN_RELAY_SLOT);
-/**
- * The panel's window, from its layout in src/ui/index.css: keep the two in step. Collapsed it is
- * the status bar alone; open, rows 81 + spacer 4 + footer 36, and a dev build's Theme row 24.
- */
+/** The panel's window, in step with its layout in src/ui/index.css. A dev build's row takes 24. */
 const UI_WIDTH = 320;
 const UI_COLLAPSED_HEIGHT = 36;
 const UI_EXPANDED_HEIGHT = DEV_BUILD ? 145 : 121;
@@ -1736,14 +1546,9 @@ const postUiState = () => {
   if (DEV_BUILD) post({ type: "ui-theme-override", payload: { override: themeOverride } });
 };
 
-// Start hidden so the window never flashes at full height before the stored collapsed state is
-// restored. themeColors puts figma-light or figma-dark on the iframe's <html>.
-figma.showUI(__html__, {
-  width: UI_WIDTH,
-  height: UI_EXPANDED_HEIGHT,
-  visible: false,
-  themeColors: true,
-});
+// Hidden until the stored collapsed state is known. themeColors puts figma-dark on <html>.
+const opening = { width: UI_WIDTH, height: UI_EXPANDED_HEIGHT, visible: false };
+figma.showUI(__html__, { ...opening, themeColors: true });
 
 // Each read falls back on its own, so a failed one never keeps the window hidden.
 Promise.all([
@@ -1760,18 +1565,12 @@ sendStatus();
 
 figma.on("selectionchange", sendStatus);
 
-/**
- * The panel's Show in canvas (zoom only) and Select it (select, then zoom). Goes to the nodes'
- * page first; nodes deleted since are skipped.
- */
+/** The panel's Show in canvas (zoom only) and Select it, on the nodes' page; gone ones are skipped. */
 const showNodes = async (nodeIds: unknown, select: boolean) => {
   const ids = Array.isArray(nodeIds) ? nodeIds.filter((id) => typeof id === "string") : [];
   const found = await Promise.all(ids.map((id) => figma.getNodeByIdAsync(id).catch(() => null)));
   const nodes = found.filter(isSceneNode);
-  if (nodes.length === 0) {
-    figma.notify("Those layers are gone.");
-    return;
-  }
+  if (nodes.length === 0) return void figma.notify("Those layers are gone.");
   const page = pageOf(nodes[0]);
   if (page && page.id !== figma.currentPage.id) await figma.setCurrentPageAsync(page);
   const onPage = nodes.filter((node) => pageOf(node)?.id === figma.currentPage.id);
@@ -1782,12 +1581,13 @@ const showNodes = async (nodeIds: unknown, select: boolean) => {
 const answerServerRequest = async (request: ServerRequest) => {
   const { type, requestId, params } = request;
   // Read first: the relay's deadline can already be near if Figma was busy when it arrived.
-  const relayDeadline = dispatchDeadline(request, Date.now());
+  const relayDeadline = queue.dispatchDeadline(request, Date.now());
   const tracked = TRACKED_TOOLS.has(type);
-  // A tracked job outlives the relay's wait on a relay with jobs: its own limit is that relay's
-  // 60-minute cap (startBy). An older relay sends none and times it out like any other call.
+  // A relay with jobs lets a tracked one outlive its wait, up to the job's own limit.
   const deadlineAt = (tracked ? num(request.startBy) : undefined) ?? relayDeadline;
-  const job = tracked ? pluginJobs.start(requestId, type, startDeadline(deadlineAt)) : undefined;
+  const job = tracked
+    ? pluginJobs.start(requestId, type, queue.startDeadline(deadlineAt))
+    : undefined;
   if (job) sendStatus();
   const run = () => withChangeRecord(request, job, () => handleRequest(request, job));
   // A released job's late end must not close the next job's undo step.
@@ -1804,19 +1604,15 @@ const answerServerRequest = async (request: ServerRequest) => {
     // A task removed from the queue, or an error handleRequest did not answer itself.
     const error = messageOf(err);
     void planLimits.learn(error);
-    const code = err instanceof NotStartedError ? { code: NOT_STARTED_CODE } : {};
-    response = { type, requestId, error, ...(code as Pick<PluginResponse, "code">) };
+    const code = err instanceof queue.NotStartedError ? queue.NOT_STARTED_CODE : undefined;
+    response = compact({ type, requestId, error, code });
   } finally {
     if (job) pluginJobs.finish(job);
   }
   // Before the response, so the panel's list never names a job whose answer it already holds.
   if (job || type === "file_notes") sendStatus();
-  // The panel sends the answer only on the socket that brought the request, unless the relay
-  // marked it tracked.
-  const tags = {
-    ...(request.panelSeq === undefined ? {} : { panelSeq: request.panelSeq }),
-    ...(request.panelTracked === true ? { panelTracked: true } : {}),
-  };
+  const { panelSeq, panelTracked } = request;
+  const tags = compact({ panelSeq, panelTracked: panelTracked === true || undefined });
   try {
     post({ ...response, ...tags });
   } catch (err) {
@@ -1833,8 +1629,7 @@ figma.ui.onmessage = async (message) => {
       fileIdentity.rekey();
       return sendStatus();
     case "relay-socket-gone":
-      // The relay has told the callers of every call that came on that socket "Plugin
-      // disconnected", so an edit still in line would double a retry.
+      // The relay has told those calls' callers, so an edit still in line would double a retry.
       return editQueue.dropOrphans();
     case "request-ui-state":
       postUiState();

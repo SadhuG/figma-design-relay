@@ -3,10 +3,9 @@ import { fail, reasonOf } from "./util";
 /** Plugin-data key prefix on `figma.root`, one entry per saved helper. */
 export const HELPER_KEY_PREFIX = "relayHelper:";
 
-/** Longest helper source, in characters. Mirrored by the server's Zod schema. */
+// Longest helper source, in characters, and most helpers one run_script call may use. The
+// server's Zod schema mirrors both.
 export const MAX_HELPER_CHARS = 50_000;
-
-/** Most helpers one run_script call may use. Mirrored by the server's Zod schema. */
 export const MAX_USE = 5;
 
 /** A helper's name: lower-case words joined by hyphens, 40 characters at most. */
@@ -14,10 +13,7 @@ export const HELPER_NAME = /^[a-z][a-z0-9-]{0,39}$/;
 
 type HelperRoot = Pick<PluginDataMixin, "getPluginData" | "setPluginData" | "getPluginDataKeys">;
 
-export interface HelperSource {
-  name: string;
-  code: string;
-}
+export type HelperSource = { name: string; code: string };
 
 const checkName = (name: unknown): string =>
   typeof name === "string" && HELPER_NAME.test(name)
@@ -69,7 +65,7 @@ export const listHelpers = (root: HelperRoot) =>
     });
 
 /** The sources of the named helpers, each once; refuses an unknown name or more than MAX_USE. */
-export const loadHelpers = (root: HelperRoot, names: readonly string[]): HelperSource[] => {
+export const loadHelpers = (root: HelperRoot, names: readonly string[]) => {
   const unique = [...new Set(names)];
   if (unique.length > MAX_USE) {
     fail(`run_script's use takes at most ${MAX_USE} helpers; got ${unique.length}.`);

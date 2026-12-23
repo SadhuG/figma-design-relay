@@ -1,7 +1,6 @@
 /**
- * The pure half of render_diagram: checks the laid-out graph the server sends, before a single
- * node is created, and maps its vocabulary onto FigJam's. The follower → leader hop passes this
- * payload through unvalidated, and one that failed half-way would leave half a diagram behind.
+ * render_diagram's helpers: they check the laid-out graph before a node is created (the follower →
+ * leader hop passes it through unvalidated) and map its vocabulary onto FigJam's.
  */
 import { fail, isNumber, isRecord } from "./util";
 
@@ -19,29 +18,20 @@ export interface RenderDiagram {
 }
 
 // Maps, because a lookup on an object would accept "constructor" as a shape or cap.
-const SHAPES = new Map<string, ShapeType>(
-  Object.entries({
-    rect: "SQUARE",
-    round: "ROUNDED_RECTANGLE",
-    stadium: "ROUNDED_RECTANGLE",
-    subroutine: "PREDEFINED_PROCESS",
-    cylinder: "ENG_DATABASE",
-    circle: "ELLIPSE",
-    hexagon: "HEXAGON",
-    diamond: "DIAMOND",
-    parallelogram: "PARALLELOGRAM_RIGHT",
-    "parallelogram-alt": "PARALLELOGRAM_LEFT",
-    trapezoid: "TRAPEZOID",
-    actor: "ROUNDED_RECTANGLE",
-    entity: "SQUARE",
-    state: "ROUNDED_RECTANGLE",
-    start: "ELLIPSE",
-    end: "ELLIPSE",
+const SHAPES = new Map(
+  Object.entries<ShapeType>({
+    ...{ rect: "SQUARE", entity: "SQUARE" },
+    ...{ round: "ROUNDED_RECTANGLE", stadium: "ROUNDED_RECTANGLE" },
+    ...{ actor: "ROUNDED_RECTANGLE", state: "ROUNDED_RECTANGLE" },
+    ...{ circle: "ELLIPSE", start: "ELLIPSE", end: "ELLIPSE" },
+    ...{ parallelogram: "PARALLELOGRAM_RIGHT", "parallelogram-alt": "PARALLELOGRAM_LEFT" },
+    ...{ hexagon: "HEXAGON", diamond: "DIAMOND", trapezoid: "TRAPEZOID" },
+    ...{ subroutine: "PREDEFINED_PROCESS", cylinder: "ENG_DATABASE" },
   })
 );
 
-const CAPS = new Map<string, StrokeCap>(
-  Object.entries({
+const CAPS = new Map(
+  Object.entries<StrokeCap>({
     none: "NONE",
     arrow: "ARROW_EQUILATERAL",
     "open-arrow": "ARROW_LINES",
@@ -83,15 +73,11 @@ export const readDiagramPayload = (value: unknown): RenderDiagram => {
   if (!Array.isArray(nodes) || !Array.isArray(edges) || !Array.isArray(segments)) {
     return malformed("nodes, edges and segments must all be arrays");
   }
-  const each = (
-    list: unknown[],
-    noun: string,
-    check: (item: Record<string, unknown>, where: string) => void
-  ) =>
+  type Check = (item: Record<string, unknown>, where: string) => void;
+  const each = (list: unknown[], noun: string, check: Check) =>
     list.forEach((item, i) => {
       const where = `${noun} ${i}`;
-      if (isRecord(item)) check(item, where);
-      else malformed(`${where} is not an object`);
+      check(isRecord(item) ? item : malformed(`${where} is not an object`), where);
     });
 
   each(nodes, "node", ({ id, label, shape, x, y, width, height }, where) => {
@@ -105,10 +91,9 @@ export const readDiagramPayload = (value: unknown): RenderDiagram => {
   });
   const ids = new Set<unknown>(nodes.map(({ id }) => id as unknown));
   each(edges, "edge", (edge, where) => {
-    for (const end of [edge.from, edge.to]) {
-      if (!ids.has(end)) {
-        malformed(`${where} names ${String(end)}, which is not a node in the diagram`);
-      }
+    const lost = [edge.from, edge.to].filter((end) => !ids.has(end));
+    if (lost.length > 0) {
+      malformed(`${where} names ${String(lost[0])}, which is not a node in the diagram`);
     }
     checkLine(edge, where);
   });
@@ -182,19 +167,13 @@ export const removeOnFailure = async <T>(
 };
 
 /** `figma.loadFontAsync`, once per font: awaiting it per node adds up. A failure can be retried. */
-export const fontLoader = (
-  load: (font: FontName) => Promise<void>
-): ((font: FontName) => Promise<void>) => {
+export const fontLoader = (load: (font: FontName) => Promise<void>) => {
   const pending = new Map<string, Promise<void>>();
-  return (font) => {
+  return (font: FontName): Promise<void> => {
     const key = `${font.family}::${font.style}`;
-    const loading =
-      pending.get(key) ??
-      load(font).catch((error: unknown) => {
-        pending.delete(key);
-        throw error;
-      });
-    pending.set(key, loading);
+    if (!pending.has(key)) pending.set(key, load(font));
+    const loading = pending.get(key)!;
+    loading.catch(() => pending.delete(key));
     return loading;
   };
 };
@@ -208,13 +187,9 @@ export const strokeFor = (style: string): { dashPattern: number[]; strokeWeight:
   strokeWeight: style === "thick" ? 5 : 2,
 });
 
-const PLACEMENT_GAP = 200;
-
-/** Where to put a new diagram: to the right of everything on the page, top-aligned with it. */
-export const placementOrigin = (existing: Rect[]): Vector =>
-  existing.length === 0
-    ? { x: 0, y: 0 }
-    : {
-        x: Math.max(...existing.map((box) => box.x + box.width)) + PLACEMENT_GAP,
-        y: Math.min(...existing.map((box) => box.y)),
-      };
+/** Where to put a new diagram: 200 px right of everything on the page, top-aligned with it. */
+export const placementOrigin = (existing: Rect[]): Vector => {
+  if (existing.length === 0) return { x: 0, y: 0 };
+  const right = Math.max(...existing.map((box) => box.x + box.width));
+  return { x: right + 200, y: Math.min(...existing.map((box) => box.y)) };
+};

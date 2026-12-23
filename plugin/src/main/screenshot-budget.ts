@@ -13,11 +13,8 @@ export type TileRect = Size & { x: number; y: number };
 /** The most export pixels, and the longest side, the server (and Figma) will decode to cut. */
 const MAX_TILED_PIXELS = 40_000_000;
 const MAX_TILED_SIDE_PX = 32_767;
-
-/** Below this scale a tiled export is refused rather than made blurry. */
+/** A tiled export is refused below this scale, as blurry; agents read the upper one fine. */
 const MIN_TILED_SCALE = 0.5;
-
-/** Tiled exports never go above this scale: agents read 1x fine, and 2x only multiplies the tiles. */
 const MAX_TILED_SCALE = 1;
 
 const scaled = ({ width, height }: Size, scale: number): Size => ({
@@ -62,11 +59,8 @@ const tilesOf = ({ width, height }: Size, columnWidth: number): TileRect[] => {
   for (let y = 0; y < height; y += MAX_SIDE_PX) {
     let x = 0;
     do {
-      const size = {
-        width: Math.min(columnWidth, width - x),
-        height: Math.min(MAX_SIDE_PX, height - y),
-      };
-      tiles.push({ x, y, ...size });
+      const tileHeight = Math.min(MAX_SIDE_PX, height - y);
+      tiles.push({ x, y, width: Math.min(columnWidth, width - x), height: tileHeight });
       x += columnWidth;
     } while (x < width);
   }
@@ -75,10 +69,8 @@ const tilesOf = ({ width, height }: Size, columnWidth: number): TileRect[] => {
 
 /** A tall export plus its base64 must stay under the relay socket's 100 MB message limit. */
 const MAX_TILED_EXPORT_BYTES = 60_000_000;
-
 /** The most full-size exports (save_screenshots, raw, SVG, PDF) one message may carry. */
 export const MAX_FULL_EXPORT_BYTES = 75_000_000;
-
 /** The relay's socket closes on a message over 100 MiB; 1 MB is left for the reply's wrapping. */
 const MAX_EXPORT_MESSAGE_BYTES = 100 * 1024 * 1024 - 1_000_000;
 
@@ -86,11 +78,10 @@ const MAX_EXPORT_MESSAGE_BYTES = 100 * 1024 * 1024 - 1_000_000;
 const encodedSize = (bytes: number): number => 4 * Math.ceil(bytes / 3);
 
 /** The bytes `text` takes in UTF-8; an unpaired surrogate is sent as U+FFFD, 3 bytes. */
-const utf8Length = (text: string): number =>
-  Array.from(text, (ch) => ch.codePointAt(0)!).reduce(
-    (sum, code) => sum + (code < 0x80 ? 1 : code < 0x800 ? 2 : code < 0x10000 ? 3 : 4),
-    0
-  );
+const utf8Length = (text: string): number => {
+  const codes = Array.from(text, (character) => character.codePointAt(0)!);
+  return codes.reduce((sum, c) => sum + (c < 0x80 ? 1 : c < 0x800 ? 2 : c < 0x10000 ? 3 : 4), 0);
+};
 
 /** What an export's entry adds to the reply besides its base64: ids, name, size, tiles. */
 export const entrySize = (entry: Record<string, unknown>): number =>
@@ -107,12 +98,10 @@ function readPngSize(bytes: Uint8Array): Size | null {
 const mb = (bytes: number): string => `${Math.round(bytes / 1_000_000)} MB`;
 
 /**
- * Tracks the bytes of every export in one call: all nodes travel in one socket message, so their
- * total must stay under the cap, and the reply they make under MAX_EXPORT_MESSAGE_BYTES.
- * @param count - How many layers the call exports, for the message.
- * @param scalable - Whether a smaller scale would help: not for SVG or PDF, which ignore it.
- * @returns A function to call with each export's byte length, the size of its entry's other
- * fields (`entrySize`), its node id and whether it has child layers. It throws past a limit.
+ * Tracks the bytes of the `count` exports in one call: all travel in one socket message, so their
+ * total must stay under the cap, and the reply under MAX_EXPORT_MESSAGE_BYTES. The function it gives
+ * takes each export's byte length, its `entrySize`, node id and whether it has child layers, and
+ * throws past a limit. `scalable`: a smaller scale would help (SVG and PDF ignore it).
  */
 export function createTotalGuard(
   count: number,
@@ -151,15 +140,13 @@ export function createTotalGuard(
 }
 
 interface ExportRequest {
-  /** The node's own size, before scaling. */
+  /** The node's own size, before scaling, and the scale asked for. */
   size: Size;
-  /** The scale asked for. */
   requested: number;
   format: "PNG" | "JPG";
   fit: "tiles" | "single";
-  /** Names the node in refusals, as `"name" (id)`. */
+  /** For refusals: the node as `"name" (id)`, and whether it has child layers to pass instead. */
   subject: string;
-  /** Whether the node has child layers to screenshot instead. */
   hasChildren: boolean;
   exportAt: (scale: number) => Promise<Uint8Array>;
 }
@@ -169,15 +156,10 @@ interface ExportRequest {
  * cut into full-width bands, and one that would drop under half size as a single image into a
  * grid: one large export plus its tiles. Any other is one fitted image.
  */
-export async function exportFitted({
-  size,
-  requested,
-  format,
-  fit,
-  subject,
-  hasChildren,
-  exportAt,
-}: ExportRequest): Promise<Size & { bytes: Uint8Array; scaleUsed: number; tiles?: TileRect[] }> {
+export async function exportFitted(
+  request: ExportRequest
+): Promise<Size & { bytes: Uint8Array; scaleUsed: number; tiles?: TileRect[] }> {
+  const { size, requested, format, fit, subject, hasChildren, exportAt } = request;
   const { width, height } = size;
   const sizeOf = (bytes: Uint8Array, scale: number): Size =>
     (format === "PNG" ? readPngSize(bytes) : null) ?? scaled(size, scale);

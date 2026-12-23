@@ -2,18 +2,13 @@ import { compact, fail, isRecord, reasonOf } from "./util";
 
 /** Plugin-data key on `figma.root` holding the notes, as a JSON array. */
 const NOTES_KEY = "relayNotes";
-/** Most characters the stored JSON may hold. Mirrored in the tool description. */
+// Most characters of stored JSON, and of one entry's text; the server's tool states both.
 const MAX_NOTES_CHARS = 20_000;
-/** Longest text of one entry. Mirrored by the server's Zod schema. */
 const MAX_NOTE_TEXT = 4_000;
 
 export type NotesRoot = Pick<PluginDataMixin, "getPluginData" | "setPluginData">;
 
-interface NoteEntry {
-  at: string;
-  agent: string;
-  text: string;
-}
+type NoteEntry = Record<"at" | "agent" | "text", string>;
 
 const isEntry = (value: unknown): value is NoteEntry =>
   isRecord(value) && [value.at, value.agent, value.text].every((v) => typeof v === "string");
@@ -22,9 +17,9 @@ const isEntry = (value: unknown): value is NoteEntry =>
 const parse = (raw: string): NoteEntry[] | undefined => {
   try {
     const entries: unknown = JSON.parse(raw || "[]");
-    return Array.isArray(entries) && entries.every(isEntry) ? entries : undefined;
+    if (Array.isArray(entries) && entries.every(isEntry)) return entries;
   } catch {
-    return undefined;
+    // Not JSON.
   }
 };
 

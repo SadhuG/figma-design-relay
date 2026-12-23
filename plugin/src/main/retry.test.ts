@@ -46,7 +46,7 @@ test("retries Figma's blip after 2 s and 5 s, and says how many attempts failed"
     name: "TypeError",
     cause: frozen,
   });
-  expect(spend).toEqual({ retries: 2, attempts: 3, exhausted: true });
+  expect(spend).toMatchObject({ retries: 2, attempts: 3, exhausted: true });
 });
 
 test("any other failure rethrows as it is, still counting the retries before it", async () => {
@@ -55,7 +55,7 @@ test("any other failure rethrows as it is, still counting the retries before it"
   for (const failure of [large, "plugin gave up"]) {
     const { result, spend } = await attempt([blip, failure]);
     expect(result).toBe(failure);
-    expect(spend).toEqual({ retries: 1, attempts: 2, exhausted: false });
+    expect(spend).toMatchObject({ retries: 1, attempts: 2, exhausted: false });
   }
 });
 
@@ -82,7 +82,7 @@ test("no wait may end past the deadline, and one that wakes late starts no retry
 });
 
 test("a failed upload names the retries it spent before failing some other way", () => {
-  const spend = { retries: 1, attempts: 2, exhausted: false };
+  const spend = { ...newRetrySpend(), retries: 1, attempts: 2 };
   const large = new Error("Image is too large");
   expect(String(withSpentRetries(large, spend))).toBe(
     "Error: Image is too large (after 1 retry on Figma's connection error)"

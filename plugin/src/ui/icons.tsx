@@ -7,16 +7,13 @@ import type { ReactNode } from "react";
 import type { Chip } from "./panel-state";
 
 const C = "currentColor";
+const DRAWING = { fill: "none", strokeLinecap: "round", strokeLinejoin: "round" } as const;
 
 function Svg({ size, box = size, children }: { size: number; box?: number; children: ReactNode }) {
   return (
     <svg
-      width={size}
-      height={size}
-      viewBox={`0 0 ${box} ${box}`}
-      fill="none"
-      strokeLinecap="round"
-      strokeLinejoin="round"
+      {...{ width: size, height: size, viewBox: `0 0 ${box} ${box}` }}
+      {...DRAWING}
       aria-hidden="true"
     >
       {children}
@@ -27,15 +24,11 @@ function Svg({ size, box = size, children }: { size: number; box?: number; child
 /** A stroked path. */
 const line = (d: string, width: number) => <path d={d} stroke={C} strokeWidth={width} />;
 
-/** One mark on a 14 px grid, all in the text colour. */
-interface Art {
-  stroke?: string;
-  fill?: string;
-  /** Rounds the filled shape's corners with a thin stroke. */
-  soft?: true;
-  /** x, y, side and corner radius of each filled square. */
-  squares?: [number, number, number, number][];
-}
+/**
+ * One mark on a 14 px grid, all in the text colour. `soft` rounds the filled shape's corners with a
+ * thin stroke; `squares` are filled ones, each its x, y, side and corner radius.
+ */
+type Art = { stroke?: string; fill?: string; soft?: true; squares?: number[][] };
 
 /** The chips' marks. Live and Connecting are text alone. */
 export const CHIP_GLYPHS: Partial<Record<Chip["tone"], Art>> = {
@@ -52,9 +45,7 @@ export const CHIP_GLYPHS: Partial<Record<Chip["tone"], Art>> = {
   // The selection, handed on.
   sent: {
     stroke: "M3 3H11V11H3V3ZM5.75 8.25L8.25 5.75M8.25 8V5.75H6",
-    squares: [1.5, 9.5].flatMap((x) =>
-      [1.5, 9.5].map((y): [number, number, number, number] => [x, y, 3, 0.75])
-    ),
+    squares: [1.5, 9.5].flatMap((x) => [1.5, 9.5].map((y) => [x, y, 3, 0.75])),
   },
   // Layers, read one by one.
   syncing: {
