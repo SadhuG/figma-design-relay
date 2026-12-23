@@ -4,41 +4,45 @@
 
 ## Setup
 
-- **Candidate:** branch `chore/sync-upstream-2026-12-23` at `cd68c96`, the last commit that
-  changes code. `plugin/dist/code.js` SHA-256 `dc8d9361b70bab3f…`, `index.html` `1f33591ffb34ef72…`.
+- **Candidate:** branch `chore/sync-upstream-2026-12-23` at `f6aea97`, the last commit that
+  changes code. `plugin/dist/code.js` SHA-256 `859fabc9937fe976…`, `index.html` `1f33591ffb34ef72…`.
 - **Relay:** the candidate's own leader on 127.0.0.1:1996 (`server/.smoke/hold-leader.mjs`). The Dev
   plugin (**Dev: sync-upstream-2026-12-23, port 1996**) was started again in each file after the build.
 - **Calls:** all through a follower, each result read back with a separate `run_script`.
 - **Figma:** the desktop app on a Starter plan, scratch files only: **DS** (design), an untitled
   FigJam board and an untitled Slides deck. The runs removed what they made.
 
-## Results on `cd68c96`
+## Results on `f6aea97`
 
 | What ran                                                                                                              | Result                |
 | --------------------------------------------------------------------------------------------------------------------- | --------------------- |
-| `upstream-live.mjs` in all three editors: the 29 new tools, fills, effects, strokes, refusals, one undo step per call | 36 of 36, three times |
-| The same in the design file and FigJam only                                                                           | 35 of 35, three times |
+| `upstream-live.mjs` in all three editors: the 29 new tools, fills, effects, strokes, refusals, one undo step per call | 38 of 38, three times |
 | `jobs-live.mjs`: repeated key, change record, guard, two scripts in a queue, cancelling a running and a queued one    | 6 of 6                |
 
-`jobs-live.mjs` needs its file in the front tab. A first run with the design file in a background tab
-was stopped at 110 s inside the queue scenario: Figma stretches a background tab's timers, and the
-scenario waits 30 times. With the tab in front, all six took 26 s.
+`jobs-live.mjs` needs its file in the front tab: Figma stretches a background tab's timers, and an
+earlier run with the design file in a background tab had to be stopped.
 
-Three cases in `upstream-live.mjs` cover the last fixes:
+These cases in `upstream-live.mjs` cover the fixes made during review:
 
+- **Whole corner radius and stroke weight:** `bind_variables` bound and unbound both on a frame, a
+  rectangle, a section, an ellipse and a star. Before the fix, unbinding a frame's `cornerRadius`
+  failed, binding its `strokeWeight` was reported as a failure, and unbinding that did nothing.
+- **One corner with the whole radius:** the corner named by itself won, and each corner came back
+  with its binding from before the call.
 - **Refused binding:** `add_component_property` was given a text layer that already followed another
   property, then a layer inside a nested instance. Figma refused the second, and the first kept its
   old binding.
 - **Cleared paints:** `clear_paints` on a layer with a two-paint style (a blend mode, an opacity and
   a hidden paint), then on text with two fills. A script wrote the reply back and Figma held exactly
   what it held before.
+- **`nodeId` with `nodeIds`:** `clear_paints` cleared the layers named either way.
 - **Overwritten screenshot:** `save_screenshots` replaced its own file with `overwrite: true` and
-  refused without it. The swapped-folder case is a unit test.
+  refused without it. The swapped-folder cases are unit tests.
 
-## Results on the build before it (`e3e4365`)
+## Results on an earlier build (`e3e4365`)
 
-`cd68c96` changed `clear_paints`, `set_image_fill`, `add_component_property`'s failure path and
-`save_screenshots`' overwrite, and nothing else. These were not repeated:
+Later commits did not touch the panel or these tools' own code, except that `create_image` now reads
+a local file through a stricter check. `set_image_fill` uses the same check and ran on `f6aea97`.
 
 | What ran                                                                                                                    | Result                                     |
 | --------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------ |

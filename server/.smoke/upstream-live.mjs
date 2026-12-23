@@ -231,6 +231,33 @@ try {
       }
     }
   });
+  await test("a corner named by itself wins over the whole radius", async () => {
+    const id = await read(`return figma.createFrame().id`);
+    try {
+      await call("bind_variables", { nodeId: id, bindings: { topLeftRadius: "live/space" } });
+      const { bindings } = await call("bind_variables", {
+        nodeId: id,
+        bindings: { topLeftRadius: null, cornerRadius: "live/space" },
+      });
+      eq(
+        bindings.map((b) => [b.field, b.previous?.name ?? null]).sort(),
+        [
+          ["bottomLeftRadius", null],
+          ["bottomRightRadius", null],
+          ["topLeftRadius", "live/space"],
+          ["topRightRadius", null],
+        ],
+        "earlier bindings"
+      );
+      eq(
+        await read(`${node(id)} return Object.keys(n.boundVariables).sort()`),
+        ["bottomLeftRadius", "bottomRightRadius", "topRightRadius"],
+        "corners bound"
+      );
+    } finally {
+      await read(`${node(id)} n.remove(); return 1`);
+    }
+  });
   await test("set_variable_mode, and the reads show it", async () => {
     await call("set_variable_mode", { nodeId: ids.a, collection: "Live Theme", mode: "Light" });
     const doc = await raw("get_node", { nodeId: ids.a });
@@ -661,8 +688,10 @@ try {
       { nodeId: ids.rect, source: "../../package.json" },
       /outside|inside|working directory/i
     );
-    await call("clear_paints", { nodeIds: [ids.rect, ids.a] });
-    eq(await read(`${node(ids.a)} return n.fills.length`), 0, "cleared");
+    // Both ways of naming layers in one call: each named layer is cleared.
+    await call("clear_paints", { nodeId: ids.rect, nodeIds: [ids.a] });
+    for (const id of [ids.rect, ids.a])
+      eq(await read(`${node(id)} return n.fills.length`), 0, "cleared");
   });
   await test("clear_paints returns paints a script can restore", async () => {
     const rect = await read(`const r = figma.createRectangle(); r.name = "Live paints";
