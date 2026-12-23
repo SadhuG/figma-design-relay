@@ -83,8 +83,8 @@ let startPage;
 /** Whether this plan let the suite add a second mode. */
 let secondMode = false;
 
-// Styles and variables belong to the whole file and are looked up by name, so a file that already
-// has one of the suite's names is left alone rather than changed.
+// Styles and variables belong to the whole file, and some calls name them. The suite changes and
+// deletes its own by id, and a file that already has one of its names is left alone.
 const taken = await read(
   `const s = [...await figma.getLocalPaintStylesAsync(), ...await figma.getLocalTextStylesAsync(), ...await figma.getLocalEffectStylesAsync()]; const c = await figma.variables.getLocalVariableCollectionsAsync(); const v = await figma.variables.getLocalVariablesAsync(); return [...s.filter(s => s.name.startsWith("Live/")), ...c.filter(c => /^Live (Theme|Tokens|Flags)$/.test(c.name)), ...v.filter(v => v.name.startsWith("live/") || v.name === "live-flag")].map(x => x.name)`
 );
@@ -140,6 +140,7 @@ try {
     });
     eq(made.createdCount, 4, "createdCount");
     ids.bg = made.variables.find((v) => v.name === "live/bg").id;
+    ids.labelVariable = made.variables.find((v) => v.name === "live/label").id;
     eq(
       await read(
         `const all = await figma.variables.getLocalVariablesAsync(); const v = all.find(v => v.name === "live/accent"); return Object.values(v.valuesByMode)[0].id`
@@ -242,12 +243,12 @@ try {
   });
   await test("update_variable_collection: rename, and the plan's mode limit", async () => {
     await call("update_variable_collection", {
-      collection: "Live Theme",
+      collection: ids.collection,
       name: "Live Tokens",
       renameModes: [{ from: "Light", to: "Day" }],
     });
     const reply = await raw("update_variable_collection", {
-      collection: "Live Tokens",
+      collection: ids.collection,
       addModes: ["Night"],
     });
     eq(
@@ -336,7 +337,11 @@ try {
     );
   });
   await test("update_style changes what uses it", async () => {
-    await call("update_style", { style: "Live/H1", fontSize: 30, bindings: { fontSize: null } });
+    await call("update_style", {
+      style: ids.textStyle,
+      fontSize: 30,
+      bindings: { fontSize: null },
+    });
     eq(await read(`${node(ids.text)} return n.fontSize`), 30, "font size");
   });
   await test("get_styles and get_variable_defs list them", async () => {
@@ -580,11 +585,26 @@ try {
       /solid paints/
     );
     eq(await read(`${node(line)} return Object.keys(n.boundVariables)`), [], "bindings");
-    if (secondMode) return "the plan allows more modes, so there is no mode refusal to check";
+    if (secondMode) {
+      await call("update_variable_collection", {
+        collection: ids.collection,
+        addModes: ["New"],
+        removeModes: ["Day"],
+        confirm: true,
+      });
+      eq(
+        await read(
+          `return (await figma.variables.getVariableCollectionByIdAsync(${JSON.stringify(ids.collection)})).modes.map(m => m.name).sort()`
+        ),
+        ["New", "Night"],
+        "replaced mode"
+      );
+      return "the plan allows more modes: one was replaced instead";
+    }
     return refused(
       "update_variable_collection",
       {
-        collection: "Live Tokens",
+        collection: ids.collection,
         name: "Nope",
         addModes: ["New"],
         removeModes: ["Day"],
@@ -712,13 +732,14 @@ try {
 
   // Deleting
   await test("delete_styles and delete_variables need confirm, then remove", async () => {
-    await refused("delete_styles", { styles: ["Live/Brand"], confirm: false }, /confirm/);
+    await refused("delete_styles", { styles: [ids.paint], confirm: false }, /confirm/);
     await call("delete_styles", {
-      styles: ["Live/Brand", "Live/Fade", "Live/H1", "Live/Card"],
+      // By id, so only this run's styles; an id missing after a failed creation is refused.
+      styles: [ids.paint, ids.fade, ids.textStyle, ids.effect],
       confirm: true,
     });
-    await call("delete_variables", { variables: ["live/label"], confirm: true });
-    await call("delete_variables", { collection: "Live Tokens", confirm: true });
+    await call("delete_variables", { variables: [ids.labelVariable], confirm: true });
+    await call("delete_variables", { collection: ids.collection, confirm: true });
     eq(
       await read(
         `const v = await figma.variables.getLocalVariablesAsync(); const s = [...await figma.getLocalPaintStylesAsync(), ...await figma.getLocalTextStylesAsync(), ...await figma.getLocalEffectStylesAsync()]; return [v.filter(v => v.name.startsWith("live/")).length, s.filter(s => s.name.startsWith("Live/")).length]`

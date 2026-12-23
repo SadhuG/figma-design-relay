@@ -49,6 +49,20 @@ test("a folder swapped for an outside link before the read is refused", async ()
   await expect(image.load()).rejects.toThrow("outside the MCP server working directory");
 });
 
+test.skipIf(process.platform === "win32")(
+  "a file swapped for a link to an outside file before the read is refused",
+  async () => {
+    const workspace = path.join(dir, "workspace");
+    await mkdir(workspace);
+    await writeFile(path.join(workspace, "a.png"), "mine");
+    await writeFile(path.join(dir, "private.png"), "private");
+    const image = await resolveImageSource("a.png", workspace, new ImageCache());
+    await rm(path.join(workspace, "a.png"));
+    await symlink(path.join(dir, "private.png"), path.join(workspace, "a.png"));
+    await expect(image.load()).rejects.toThrow("outside the MCP server working directory");
+  }
+);
+
 test("url keys", () => {
   const cache = new ImageCache();
   expect(cache.key({ url: "https://x.test/a.png" })).toBe(
