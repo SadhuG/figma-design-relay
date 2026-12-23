@@ -1165,6 +1165,20 @@ describe("the design system tools from upstream v0.0.31", () => {
     expect(sent).toEqual([]);
   });
 
+  test("a batch tool given both nodeId and nodeIds changes every node, once each", async () => {
+    for (const [tool, args] of [
+      ["set_layout_sizing", { horizontal: "FILL" }],
+      ["clear_paints", {}],
+      ["set_node_constraints", { horizontal: "MIN" }],
+      ["bind_variables", { bindings: { width: "size" } }],
+      ["get_screenshot", {}],
+    ] as const) {
+      sent.length = 0;
+      await call(tool, { ...args, nodeId: "1:1", nodeIds: ["1:2", "1:1"] });
+      expect([tool, sent[0]?.nodeIds]).toEqual([tool, ["1:1", "1:2"]]);
+    }
+  });
+
   test("set_image_fill loads the image once and sends its bytes to every node", async () => {
     const png = Buffer.from(await encodePixels(new Uint8Array(16).fill(255), 2, 2, "png")).toString(
       "base64"

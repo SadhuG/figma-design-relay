@@ -1137,8 +1137,8 @@ export function registerTools(
     "Returns images of the selected nodes or specific nodes by nodeId or nodeIds, sized to fit (about 2,000 px and 1.5 MB each), instead of the base64 JSON text it returned before 0.13.0: a client that parses that JSON must pass raw: true to keep getting it. A PNG of a very tall or large node can come back as tiles; a JPG is one fitted image per node. When the images are too many or too large for one reply, or one is still over the limit, they are saved as files and one preview comes inline: the first image, shrunk to fit if needed; else a later image that fits as it is, at its own size; and no preview when none fits. When multiple files are connected, specify fileKey.",
     toolInputSchemas.get_screenshot.shape,
     async ({ nodeId, nodeIds, format, scale, clip, raw, fileKey }): Promise<ToolResult> => {
-      // Both given: every named node is exported, so neither is silently ignored.
-      const ids = nodeId !== undefined ? [...new Set([nodeId, ...(nodeIds ?? [])])] : nodeIds;
+      // With neither, the plugin exports the selection.
+      const ids = nodeId || nodeIds ? targetIds(nodeId, nodeIds) : undefined;
       const params: Record<string, unknown> = {};
       if (format) params.format = format;
       if (scale !== undefined && scale > 0) params.scale = scale;
@@ -1245,7 +1245,7 @@ export function registerTools(
       const parsed = parseToolInput(setNodeConstraintsInput, args);
       if (!parsed.success) return parsed.error;
       const { nodeId, nodeIds, fileKey, ...properties } = parsed.data;
-      const ids = nodeIds ?? (nodeId !== undefined ? [nodeId] : []);
+      const ids = targetIds(nodeId, nodeIds);
       return renderResponse(() =>
         node.sendWithParams("set_node_constraints", ids, properties, fileKey)
       );
@@ -1260,7 +1260,7 @@ export function registerTools(
       const parsed = parseToolInput(applyPaintStyleInput, args);
       if (!parsed.success) return parsed.error;
       const { nodeId, nodeIds, fileKey, ...params } = parsed.data;
-      const ids = nodeIds ?? (nodeId !== undefined ? [nodeId] : []);
+      const ids = targetIds(nodeId, nodeIds);
       return renderResponse(() => node.sendWithParams("apply_paint_style", ids, params, fileKey));
     }
   );
@@ -1371,7 +1371,7 @@ export function registerTools(
       const parsed = parseToolInput(toolInputSchemas.set_instance_properties, args);
       if (!parsed.success) return parsed.error;
       const { nodeId, nodeIds, fileKey, ...params } = parsed.data;
-      const ids = nodeIds ?? (nodeId !== undefined ? [nodeId] : []);
+      const ids = targetIds(nodeId, nodeIds);
       return renderResponse(() =>
         node.sendWithParams("set_instance_properties", ids, params, fileKey)
       );
@@ -1456,7 +1456,7 @@ export function registerTools(
       const parsed = parseToolInput(toolInputSchemas.bind_variables, args);
       if (!parsed.success) return parsed.error;
       const { nodeId, nodeIds, fileKey, ...params } = parsed.data;
-      const ids = nodeIds ?? (nodeId !== undefined ? [nodeId] : []);
+      const ids = targetIds(nodeId, nodeIds);
       return renderResponse(() => node.sendWithParams("bind_variables", ids, params, fileKey));
     }
   );
@@ -1469,7 +1469,7 @@ export function registerTools(
       const parsed = parseToolInput(toolInputSchemas.set_variable_mode, args);
       if (!parsed.success) return parsed.error;
       const { nodeId, nodeIds, fileKey, ...params } = parsed.data;
-      const ids = nodeIds ?? (nodeId !== undefined ? [nodeId] : []);
+      const ids = targetIds(nodeId, nodeIds);
       return renderResponse(() => node.sendWithParams("set_variable_mode", ids, params, fileKey));
     }
   );
@@ -1548,7 +1548,7 @@ export function registerTools(
       const parsed = parseToolInput(toolInputSchemas.apply_text_style, args);
       if (!parsed.success) return parsed.error;
       const { nodeId, nodeIds, fileKey, ...params } = parsed.data;
-      const ids = nodeIds ?? (nodeId !== undefined ? [nodeId] : []);
+      const ids = targetIds(nodeId, nodeIds);
       return renderResponse(() => node.sendWithParams("apply_text_style", ids, params, fileKey));
     }
   );
@@ -1561,7 +1561,7 @@ export function registerTools(
       const parsed = parseToolInput(toolInputSchemas.apply_effect_style, args);
       if (!parsed.success) return parsed.error;
       const { nodeId, nodeIds, fileKey, ...params } = parsed.data;
-      const ids = nodeIds ?? (nodeId !== undefined ? [nodeId] : []);
+      const ids = targetIds(nodeId, nodeIds);
       return renderResponse(() => node.sendWithParams("apply_effect_style", ids, params, fileKey));
     }
   );
@@ -1651,7 +1651,7 @@ export function registerTools(
       const parsed = parseToolInput(toolInputSchemas.set_layout_sizing, args);
       if (!parsed.success) return parsed.error;
       const { nodeId, nodeIds, fileKey, ...params } = parsed.data;
-      const ids = nodeIds ?? (nodeId !== undefined ? [nodeId] : []);
+      const ids = targetIds(nodeId, nodeIds);
       return renderResponse(() => node.sendWithParams("set_layout_sizing", ids, params, fileKey));
     }
   );
@@ -1664,7 +1664,7 @@ export function registerTools(
       const parsed = parseToolInput(toolInputSchemas.clear_paints, args);
       if (!parsed.success) return parsed.error;
       const { nodeId, nodeIds, fileKey, ...params } = parsed.data;
-      const ids = nodeIds ?? (nodeId !== undefined ? [nodeId] : []);
+      const ids = targetIds(nodeId, nodeIds);
       return renderResponse(() => node.sendWithParams("clear_paints", ids, params, fileKey));
     }
   );
@@ -1780,7 +1780,7 @@ export function registerTools(
       const parsed = parseToolInput(toolInputSchemas.set_image_fill, args);
       if (!parsed.success) return parsed.error;
       const { nodeId, nodeIds, source, fileKey, ...params } = parsed.data;
-      const ids = nodeIds ?? (nodeId !== undefined ? [nodeId] : []);
+      const ids = targetIds(nodeId, nodeIds);
       let slot: { release(): void } | undefined;
       try {
         // The image sits in relay memory while it loads and shrinks, so it takes its place first.
@@ -3388,6 +3388,11 @@ async function saveScreenshotItemToFile(
       error: err instanceof Error ? err.message : String(err),
     };
   }
+}
+
+/** The nodes a call names. With both nodeId and nodeIds given, neither is silently ignored. */
+function targetIds(nodeId: string | undefined, nodeIds: string[] | undefined): string[] {
+  return [...new Set([...(nodeId === undefined ? [] : [nodeId]), ...(nodeIds ?? [])])];
 }
 
 /**

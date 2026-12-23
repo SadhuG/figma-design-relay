@@ -116,7 +116,8 @@ const specOf = (field: Field): FieldSpec => {
   }
 };
 
-type Binding = { field: Field; variable: Variable | null };
+/** `spread` is how many fields the name the caller gave covers: 4 for padding, 1 for paddingTop. */
+type Binding = { field: Field; variable: Variable | null; spread: number };
 type VariableRef = { id: string; name?: string };
 
 const refOf = async (alias: VariableAlias | undefined): Promise<VariableRef | null> => {
@@ -141,7 +142,18 @@ const readPaints = (node: SceneNode, field: PaintField): readonly Paint[] => {
 const onEachPart = (node: SceneNode, binding: Binding): Binding[] => {
   const parts = PARTS[binding.field.name];
   if (!parts?.every((name) => name in node)) return [binding];
-  return parts.map((name) => ({ ...binding, field: { kind: "node", name } }));
+  return parts.map((name) => ({ ...binding, field: { kind: "node", name }, spread: parts.length }));
+};
+
+/**
+ * One binding per field of this node, so each is written once and reports what it was bound to
+ * before the call. Where names overlap, the narrower one wins, in whatever order they came.
+ */
+const perField = (node: SceneNode, bindings: Binding[]): Binding[] => {
+  const widestFirst = bindings
+    .flatMap((binding) => onEachPart(node, binding))
+    .sort((a, b) => b.spread - a.spread);
+  return [...new Map(widestFirst.map((binding) => [binding.field.name, binding])).values()];
 };
 
 /** The alias currently bound to `field`. */
@@ -329,7 +341,7 @@ const bindOnNode = async (nodeId: string, bindings: Binding[], paintIndex: numbe
   }
 
   const results = [];
-  for (const { field, variable } of bindings.flatMap((binding) => onEachPart(node, binding))) {
+  for (const { field, variable } of perField(node, bindings)) {
     const previous = await refOf(readBinding(node, field, paintIndex));
     if (field.kind === "paint") {
       bindPaint(node, field.name, paintIndex, variable);
@@ -408,9 +420,10 @@ export const bindVariables = async ({ nodeIds, params }: OperationInput<"bind_va
   const resolved: Binding[] = [];
   for (const [name, ref] of Object.entries(params.bindings)) {
     const variable = await resolveBindingRef(ref, resolver);
-    for (const field of parseFields(name)) {
+    const fields = parseFields(name);
+    for (const field of fields) {
       requireVariableType(toolName, variable, field.name, specOf(field).type, nodeIds.join(", "));
-      resolved.push({ field, variable });
+      resolved.push({ field, variable, spread: fields.length });
     }
   }
 

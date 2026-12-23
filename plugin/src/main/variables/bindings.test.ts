@@ -205,6 +205,38 @@ describe("bind_variables", () => {
     });
   });
 
+  test.each([
+    { cornerRadius: "radius/md", topLeftRadius: "space/md" },
+    { topLeftRadius: "space/md", cornerRadius: "radius/md" },
+  ])("a corner named by itself wins over the whole radius: %o", async (bindings) => {
+    const node = addNode("1:1");
+    node.boundVariables.topLeftRadius = aliasOf(variables[3]);
+    const result = (await bindVariables({ nodeIds: ["1:1"], params: { bindings } })) as {
+      bindings: { field: string; previous: { name: string } | null }[];
+    };
+    expect(node.boundVariables.topLeftRadius).toEqual(aliasOf(variables[1]));
+    expect(node.boundVariables.topRightRadius).toEqual(aliasOf(variables[2]));
+    // One entry per corner, with what it was bound to before the call.
+    expect(result.bindings.map(({ field }) => field).sort()).toEqual([...CORNERS].sort());
+    expect(result.bindings.find(({ field }) => field === "topLeftRadius")?.previous?.name).toBe(
+      "font/size/body"
+    );
+  });
+
+  test("the narrower padding shorthand wins", async () => {
+    const node = addNode("1:1");
+    const result = (await bindVariables({
+      nodeIds: ["1:1"],
+      params: { bindings: { paddingTop: null, paddingY: "space/md", padding: "radius/md" } },
+    })) as { bindings: unknown[] };
+    expect(result.bindings).toHaveLength(4);
+    expect(node.boundVariables).toEqual({
+      paddingLeft: aliasOf(variables[2]),
+      paddingRight: aliasOf(variables[2]),
+      paddingBottom: aliasOf(variables[1]),
+    });
+  });
+
   test("binds strokeWeight itself on a shape without sides", async () => {
     const node = addNode("1:1", "ELLIPSE");
     await bindVariables({ nodeIds: ["1:1"], params: { bindings: { strokeWeight: "radius/md" } } });

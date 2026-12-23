@@ -1364,7 +1364,9 @@ export const duplicateWithOffsetInput = z.object({
 export const MAX_VARIABLE_BATCH = 200;
 
 const nodeTargetShape = {
-  nodeId: createFigmaNodeIdSchema().optional().describe("Single node. Provide nodeId or nodeIds."),
+  nodeId: createFigmaNodeIdSchema()
+    .optional()
+    .describe("Single node. Provide nodeId, nodeIds or both."),
   nodeIds: z
     .array(createFigmaNodeIdSchema())
     .min(1)
