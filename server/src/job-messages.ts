@@ -204,7 +204,9 @@ export function duplicateAnswer(job: JobRecord, now: number): BridgeResponse {
     const kept = response?.data;
     const data = job.resultDropped
       ? {
-          ...{ state, jobId, resultDropped: true },
+          state,
+          jobId,
+          resultDropped: true,
           message: `${RESULT_DROPPED_MESSAGE} Nothing was sent to Figma: ${matched}.`,
         }
       : kept && typeof kept === "object" && !Array.isArray(kept)

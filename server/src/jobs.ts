@@ -241,7 +241,14 @@ export class JobStore {
       const otherRun = holder && job.session !== undefined && holder.session !== job.session;
       const { jobId, tool, state, createdAt, finishedAt, preview, fileName } = job;
       return compact({
-        ...{ jobId, tool, state, createdAt, finishedAt, preview, fileKey: key, fileName },
+        jobId,
+        tool,
+        state,
+        createdAt,
+        finishedAt,
+        preview,
+        fileKey: key,
+        fileName,
         otherRun: otherRun ? (true as const) : undefined,
       });
     });

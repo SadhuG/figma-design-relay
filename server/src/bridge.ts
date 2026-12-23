@@ -789,7 +789,10 @@ export class Bridge {
       throw new Error("cancel_job requires a jobId. Call get_job to list jobs.");
     }
     const answer = (state: string, message: string, extra = {}) => ({
-      ...{ jobId, state, ...extra, message },
+      jobId,
+      state,
+      ...extra,
+      message,
     });
     const visible = (job: JobRecord | undefined): string =>
       job?.state === "stalled" ? "running" : (job?.state ?? "lost");
@@ -995,7 +998,12 @@ export class Bridge {
     const capAt = sentAt + ABSOLUTE_CEILING_MS;
     if (tracked) {
       this.jobs.create({
-        ...{ createdAt: sentAt, jobId: id, tool, fileKey: entry.fileKey, fileName, session },
+        createdAt: sentAt,
+        jobId: id,
+        tool,
+        fileKey: entry.fileKey,
+        fileName,
+        session,
         ...compact({ agent, requestKey }),
         paramsHash,
         preview: jobPreview(tool, sent),
@@ -1020,7 +1028,14 @@ export class Bridge {
       // A caller already answered `running` keeps the job record; the history gets the job's end.
       let answered = false;
       const call: Call = {
-        ...{ id, type, tracked, fileKey: entry.fileKey, session, ws, capAt, phase: "live" },
+        id,
+        type,
+        tracked,
+        fileKey: entry.fileKey,
+        session,
+        ws,
+        capAt,
+        phase: "live",
         resolve: (resp) => {
           const cancelling = call.cancelSent || this.jobs.get(id)?.cancelRequested === true;
           const ended = tracked ? cancelOutcome(resp, cancelling) : { resp };
@@ -1063,7 +1078,9 @@ export class Bridge {
       if (tracked) this.armCeiling(call);
 
       const request: BridgeRequest = {
-        ...{ type, requestId: id, waitBudgetMs: waitMs },
+        type,
+        requestId: id,
+        waitBudgetMs: waitMs,
         ...(tracked ? { startBy: capAt } : { deadlineAt: Date.now() + waitMs }),
         ...(nodeIds?.length ? { nodeIds } : {}),
         ...(agent ? { agent } : {}),

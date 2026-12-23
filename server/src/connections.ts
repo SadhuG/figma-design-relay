@@ -174,7 +174,13 @@ export class Connections extends Map<string, Connection> {
     return [...this.values()].map((entry) => {
       const { fileKey, fileName, editorType, pluginVersion, build, durable, keyReason } = entry;
       return compact({
-        ...{ fileKey, fileName, editorType, pluginVersion, build, durable, keyReason },
+        fileKey,
+        fileName,
+        editorType,
+        pluginVersion,
+        build,
+        durable,
+        keyReason,
         hasNotes: entry.hasNotes,
         session: withSessions ? entry.session : undefined,
       });
