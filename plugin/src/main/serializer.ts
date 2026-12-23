@@ -8,7 +8,7 @@ import {
   serializeRenderBounds,
 } from "./intent";
 import { serializeFigJamNode } from "./figjam-serializer";
-import { acquire, charge, checkBudget, release, type ReadBudget } from "./paged-read";
+import { acquire, charge, release, type ReadBudget } from "./paged-read";
 import { compact, orNothing, pick, toHex } from "./util";
 
 type Raw = Record<string, any>;
@@ -242,13 +242,13 @@ const serializeOwn = async (
   { onNode, budget }: SerializeOptions
 ): Promise<SerializedNode> => {
   await pass(onNode);
-  checkBudget(budget);
+  charge(budget);
   const raw = node as unknown as Raw;
   const bounds = ["x", "y", "width", "height"];
   const styles = serializeStyles(raw);
   const design = await serializeDesign(raw, onNode);
   await pass(onNode);
-  checkBudget(budget);
+  charge(budget);
   return compact({
     id: node.id,
     name: node.name,
@@ -291,7 +291,7 @@ export const serializeNode = async (
     opened = await openNode(node, options, depth);
     // The children's lengths, plus a comma between each, complete the parent's.
     const commas = Math.max(0, opened.children.length - 1);
-    if (budget) charge(budget, JSON.stringify(opened.shell).length + commas);
+    charge(budget, JSON.stringify(opened.shell).length + commas);
   } finally {
     if (budget) release(budget);
   }

@@ -15,7 +15,6 @@ import {
   readFromStart,
   wholeAsPaged,
   type CursorDeps,
-  type PageableNode,
   type PagedRead,
   type PagedTool,
   type ReadDeps,
@@ -258,7 +257,7 @@ const postReadDone = (request: Req) =>
   readProgressMessages(request.type, request.requestId, 100).forEach(post);
 
 /** What a paged read walks: scene nodes and pages. */
-type ReadNode = (SceneNode | PageNode) & PageableNode;
+type ReadNode = SceneNode | PageNode;
 
 /** Page versions for read cursors (paged-read.ts); edits move them through `whileEditing`. */
 const readVersions = new ReadVersions();
@@ -289,7 +288,7 @@ const loadIfPage = async <N extends BaseNode>(node: N): Promise<N> => {
   return node;
 };
 
-const readCursors: CursorDeps<ReadNode> = {
+const readCursors: CursorDeps = {
   versions: readVersions,
   pageOf: (node) => pageOf(node),
   resolve: async (id) => {
@@ -299,7 +298,7 @@ const readCursors: CursorDeps<ReadNode> = {
 };
 
 /** The serializer for a paged read, with the request's progress reporting. */
-const pagedReadDeps = (options: SerializeOptions): ReadDeps<ReadNode> => ({
+const pagedReadDeps = (options: SerializeOptions): ReadDeps => ({
   serialize: (node, { depth, maxDepth, budget }) =>
     serializeNode(node, { ...options, maxDepth, budget }, depth),
   shell: (node, { depth, maxDepth }) => serializeShell(node, { ...options, maxDepth }, depth),

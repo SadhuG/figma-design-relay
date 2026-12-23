@@ -7,13 +7,10 @@ import { compact, fail, isNumber, isRecord } from "./util";
 
 /** A reply's budget, in characters of serialized JSON. */
 export const READ_PAGE_CHARS = 150_000;
-
 /** How many pages a session watches for changes at once; the least recently read stops first. */
 export const MAX_WATCHED_PAGES = 16;
-
-/** The deepest a cursor reaches: far deeper than design files nest. */
+/** The deepest a cursor reaches, far deeper than design files nest, and its text at that depth. */
 export const MAX_CURSOR_PATH = 1024;
-/** The longest cursor text: room for a path of MAX_CURSOR_PATH six-digit indices, in base64. */
 export const MAX_CURSOR_CHARS = 16_384;
 
 export const CURSOR_STALE =
@@ -25,8 +22,6 @@ export const CURSOR_MALFORMED =
   "Cursor refused: it is not a cursor this relay handed out. Pass the cursor from the last reply unchanged, or omit it to read from the start.";
 
 export type PagedTool = "get_document" | "get_design_context";
-
-// --- Budget ---
 
 /** Characters a walk may still spend; `spent` is the serialized length of what it has finished. */
 export interface ReadBudget {
@@ -54,7 +49,6 @@ export function readWindow({ limit, spent }: ReadBudget): number {
   return Math.min(MAX_READ_WINDOW, Math.max(MIN_READ_WINDOW, room));
 }
 
-/** Waits for a place in the budget's window. */
 export async function acquire(budget: ReadBudget): Promise<void> {
   const { active = 0 } = budget;
   if (active < readWindow(budget)) budget.active = active + 1;
@@ -74,20 +68,12 @@ export function release(budget: ReadBudget): void {
 /** Thrown by the serializer once a budgeted walk passes its limit. */
 export class OverBudget extends Error {}
 
-/** Throws once a budget is spent: a walk that runs concurrently stops at its next node. */
-export function checkBudget(budget: ReadBudget | undefined): void {
-  if (budget && budget.spent > budget.limit) {
+/** Adds a node's own characters; throws once the budget is spent, so a concurrent walk stops. */
+export function charge(budget: ReadBudget | undefined, chars = 0): void {
+  if (budget && (budget.spent += chars) > budget.limit) {
     throw new OverBudget("The read passed its character budget.");
   }
 }
-
-/** Adds a node's own characters to the budget, then checks it. */
-export function charge(budget: ReadBudget, chars: number): void {
-  budget.spent += chars;
-  checkBudget(budget);
-}
-
-// --- Cursor ---
 
 /** What a cursor carries: the read's root, where the next part starts, and the page's version. */
 export interface ReadCursor {
@@ -158,13 +144,15 @@ export function decodeCursor(value: unknown): ReadCursor {
   return valid ? compact({ rootId, path, version, depth }) : fail(CURSOR_MALFORMED);
 }
 
-// --- Versions ---
+type ReadNode = SceneNode | PageNode;
 
-/** A page whose edits by people and other plugins the relay can hear. */
-export interface WatchablePage {
-  id: string;
-  on(type: "nodechange", handler: () => void): void;
-  off(type: "nodechange", handler: () => void): void;
+interface Watch {
+  pageId: string;
+  version: number;
+  stop: () => void;
+  /** First reads walking the page now, and whether one ever handed out a cursor. */
+  readers: number;
+  kept: boolean;
 }
 
 /**
@@ -174,16 +162,10 @@ export interface WatchablePage {
  * counter seeded with the clock keeps a cursor from before a plugin restart from matching.
  */
 export class ReadVersions {
-  private readonly watched = new Map<string, { version: number; stop: () => void }>();
-  /** First reads walking each page now, and pages watched only for them (no cursor yet). */
-  private readonly readers = new Map<string, number>();
-  private readonly provisional = new Set<string>();
+  private readonly watched = new Map<string, Watch>();
   /** Finished editing requests: an edit to a page nobody watched yet makes a cursor stale too. */
   edits = 0;
-  /**
-   * Editing requests running now, including jobs the edit queue released while they still run
-   * (R12). A paged read that ends while this is above 0 hands out no cursor.
-   */
+  /** Editing requests running now, jobs the edit queue released included: no cursor meanwhile. */
   running = 0;
 
   constructor(
@@ -196,80 +178,64 @@ export class ReadVersions {
     return this.watched.get(pageId)?.version;
   }
 
-  /** Starts (or keeps) watching a page; returns its version. */
-  watch(page: WatchablePage): number {
-    let entry = this.watched.get(page.id);
+  /** Starts (or keeps) watching a page. */
+  watch(page: PageNode): Watch {
+    const { id: pageId } = page;
+    let entry = this.watched.get(pageId);
     if (!entry) {
-      const onChange = () => this.bump(page.id);
-      entry = { version: ++this.seq, stop: () => page.off("nodechange", onChange) };
+      const added = { pageId, version: ++this.seq, stop: () => {}, readers: 0, kept: false };
+      const onChange = () => void (added.version = ++this.seq);
       try {
         page.on("nodechange", onChange);
+        added.stop = () => page.off("nodechange", onChange);
       } catch {
         // Unwatchable: edits through the relay still move the version.
-        entry.stop = () => {};
       }
+      entry = added;
     }
     // Most recently read goes last, so eviction takes the least recently read.
-    this.watched.delete(page.id);
-    this.watched.set(page.id, entry);
-    if (this.watched.size > this.max) this.unwatch([...this.watched.keys()][0]);
-    return entry.version;
+    this.watched.delete(pageId);
+    this.watched.set(pageId, entry);
+    if (this.watched.size > this.max) this.unwatch([...this.watched.values()][0]);
+    return entry;
   }
 
-  private unwatch(pageId: string): void {
+  private unwatch(entry: Watch): void {
+    if (this.watched.get(entry.pageId) !== entry) return;
+    this.watched.delete(entry.pageId);
     try {
-      this.watched.get(pageId)?.stop();
+      entry.stop();
     } catch {
       // Already gone with its page.
     }
-    this.watched.delete(pageId);
   }
 
   /** Watches a page before a first read walks it, so a change during the walk is heard. */
-  beginRead(page: WatchablePage): number {
-    if (!this.watched.has(page.id)) this.provisional.add(page.id);
-    this.readers.set(page.id, (this.readers.get(page.id) ?? 0) + 1);
-    return this.watch(page);
+  beginRead(page: PageNode): Watch {
+    const entry = this.watch(page);
+    entry.readers++;
+    return entry;
   }
 
-  /** A first read ends; `cursor` says whether it handed one out (the page then stays watched). */
-  endRead(pageId: string, cursor: boolean): void {
-    const left = (this.readers.get(pageId) ?? 1) - 1;
-    this.readers.set(pageId, left);
-    if (cursor) this.provisional.delete(pageId);
-    if (left > 0) return;
-    this.readers.delete(pageId);
-    if (this.provisional.delete(pageId)) this.unwatch(pageId);
+  /** A first read ends; the page stays watched once any read handed out a cursor for it. */
+  endRead(entry: Watch, cursor: boolean): void {
+    entry.readers--;
+    entry.kept ||= cursor;
+    if (entry.readers === 0 && !entry.kept) this.unwatch(entry);
   }
 
-  /** A change on one page. */
-  bump(pageId: string): void {
-    const entry = this.watched.get(pageId);
-    if (entry) entry.version = ++this.seq;
-  }
-
-  /** An editing request starts: it may change any page from now on. */
+  /** An editing request starts, and may change any page from now on, or finishes. */
   editStarted(): void {
-    this.running++;
-    for (const id of this.watched.keys()) this.bump(id);
+    this.edited(1);
   }
-
-  /** A finished editing request: it may have changed any page. */
   editFinished(): void {
-    this.running = Math.max(0, this.running - 1);
+    this.edited(-1);
     this.edits++;
-    for (const id of this.watched.keys()) this.bump(id);
   }
-}
-
-// --- The walk ---
-
-/** The part of a scene node the walk reads. */
-export interface PageableNode {
-  id: string;
-  type: string;
-  visible?: boolean;
-  removed?: boolean;
+  private edited(by: number): void {
+    this.running = Math.max(0, this.running + by);
+    for (const entry of this.watched.values()) entry.version = ++this.seq;
+  }
 }
 
 /** One entry of a part: a whole serialized subtree, or a split node whose children follow. */
@@ -300,19 +266,18 @@ export interface WalkAt {
   budget?: ReadBudget;
 }
 
-export interface ReadDeps<N extends PageableNode> {
+export interface ReadDeps {
   /** The whole subtree, charging `at.budget` as it goes (it throws OverBudget past the limit). */
-  serialize(node: N, at: WalkAt): Promise<SerializedNode>;
+  serialize(node: ReadNode, at: WalkAt): Promise<SerializedNode>;
   /** The node's own fields with `children: []`, for a node split across items. */
-  shell(node: N, at: WalkAt): Promise<SerializedNode>;
+  shell(node: ReadNode, at: WalkAt): Promise<SerializedNode>;
 }
 
-export interface CursorDeps<N extends PageableNode> {
+export interface CursorDeps {
   versions: ReadVersions;
-  /** The page a node is on, or null when it is on none. */
-  pageOf(node: N): WatchablePage | null;
+  pageOf(node: BaseNode): PageNode | null;
   /** The node for an id, ready to read (a page loaded), or null when it is gone. */
-  resolve(id: string): Promise<N | null>;
+  resolve(id: string): Promise<ReadNode | null>;
 }
 
 /** `,"split":true` on a split item. */
@@ -325,25 +290,25 @@ const SPLIT_CHARS = 13;
  * room left starts the next part; one larger than a part is split: its shell goes out and the
  * walk descends. A leaf larger than a part goes out alone.
  */
-export async function walkPages<N extends PageableNode>(
-  root: N,
+async function walkPages(
+  root: ReadNode,
   from: readonly number[] = [],
   { budget, maxDepth }: { budget: number; maxDepth?: number },
-  deps: ReadDeps<N>
+  deps: ReadDeps
 ): Promise<{ items: PagedItem[]; next?: number[] }> {
   const items: PagedItem[] = [];
   let used = 0;
   let next: number[] | undefined;
 
   /** The children the serializer would visit: none below the depth limit. */
-  const childrenOf = (node: N, depth: number): N[] | undefined => {
-    if (node.type === "TEXT" || !("children" in node) || depth >= (maxDepth ?? Infinity)) return;
-    return ((node.children as N[] | undefined) ?? []).filter((child) => child.visible !== false);
-  };
+  const childrenOf = (node: ReadNode, depth: number): readonly SceneNode[] | undefined =>
+    "children" in node && depth < (maxDepth ?? Infinity)
+      ? (node.children ?? []).filter((child) => child.visible !== false)
+      : undefined;
 
   // Each step answers false once the part is full.
   const emit = async (
-    node: N,
+    node: ReadNode,
     path: number[],
     parentId: string | null,
     index: number
@@ -382,7 +347,7 @@ export async function walkPages<N extends PageableNode>(
 
   /** Resumes at `at` when given; the nodes on a cursor's path went out in earlier parts. */
   const emitChildren = async (
-    node: N,
+    node: ReadNode,
     path: number[],
     [at, ...rest]: readonly number[] = []
   ): Promise<boolean> => {
@@ -407,87 +372,71 @@ export async function walkPages<N extends PageableNode>(
 const REBUILD =
   "at children[index] of the node whose id is parentId; a node marked split has its children in later items.";
 
+/** A part. One whose walk ended while an edit ran has no cursor: the next could show another moment. */
 const paged = (
   tool: PagedTool,
   rootId: string,
   nodes: PagedItem[],
-  cursor?: string
+  cursor?: string,
+  editRunning?: true
 ): PagedRead => ({
   paged: true,
   rootId,
   nodes,
-  note: cursor
-    ? `Part of a read too large for one reply, cut on whole layers. Rebuild the tree: put each node ${REBUILD} For the next part, call ${tool} again with this reply's cursor.`
-    : `Last part of a paged read; no cursor follows. Put each node ${REBUILD}`,
-  ...(cursor ? { cursor } : {}),
-});
-
-/** A part whose walk ended while an edit ran (R12): the next could show another moment of it. */
-const editRunningPart = (tool: PagedTool, rootId: string, nodes: PagedItem[]): PagedRead => ({
-  paged: true,
-  rootId,
-  nodes,
-  note: `An edit was running in this file while this part was read, so no cursor follows and these layers may not match the rest of the page. Wait for the edit to finish (get_job shows a running job), then call ${tool} again without a cursor to read from the start.`,
-  editRunning: true,
+  note: editRunning
+    ? `An edit was running in this file while this part was read, so no cursor follows and these layers may not match the rest of the page. Wait for the edit to finish (get_job shows a running job), then call ${tool} again without a cursor to read from the start.`
+    : cursor
+      ? `Part of a read too large for one reply, cut on whole layers. Rebuild the tree: put each node ${REBUILD} For the next part, call ${tool} again with this reply's cursor.`
+      : `Last part of a paged read; no cursor follows. Put each node ${REBUILD}`,
+  ...compact({ cursor, editRunning }),
 });
 
 /** A whole read put in the paged shape, for a caller that has already gone over the budget. */
 export const wholeAsPaged = (tool: PagedTool, whole: SerializedNode): PagedRead =>
   paged(tool, whole.id, [{ parentId: null, index: 0, node: whole }]);
 
-/**
- * The first read of `root`: `{ whole }` (an ordinary reply) when it fits the budget, else the
- * first part and a cursor.
- */
-export async function readFromStart<N extends PageableNode>(
+/** The first read of `root`: `{ whole }` when it fits the budget, else a first part and a cursor. */
+export async function readFromStart(
   tool: PagedTool,
-  root: N,
+  root: ReadNode,
   maxDepth: number | undefined,
-  read: ReadDeps<N>,
-  { versions, pageOf }: Pick<CursorDeps<N>, "versions" | "pageOf">,
+  read: ReadDeps,
+  { versions, pageOf }: Pick<CursorDeps, "versions" | "pageOf">,
   budget: number = READ_PAGE_CHARS
 ): Promise<{ whole: SerializedNode } | PagedRead> {
   const page = pageOf(root);
-  const before = page ? versions.beginRead(page) : undefined;
+  const watch = page ? versions.beginRead(page) : undefined;
+  const { edits } = versions;
+  const version = watch?.version;
   let cursor: string | undefined;
   try {
-    const editsBefore = versions.edits;
     const { items, next } = await walkPages(root, undefined, { budget, maxDepth }, read);
     if (!next && items.length === 1 && !items[0].split) return { whole: items[0].node };
-    if (next && versions.running > 0) return editRunningPart(tool, root.id, items);
+    if (next && versions.running > 0) return paged(tool, root.id, items, undefined, true);
     if (next) {
       // A change during the walk would join this part to the next with a layer twice or missing.
-      const version = page ? versions.current(page.id) : undefined;
-      if (version !== before || versions.edits !== editsBefore) {
-        fail(PAGE_CHANGED_DURING_READ(tool));
-      }
-      // Held to what the decoder accepts.
-      const depth =
-        maxDepth === undefined
-          ? undefined
-          : Math.min(Math.max(0, Math.floor(maxDepth)), Number.MAX_SAFE_INTEGER);
-      cursor = encodeCursor({ rootId: root.id, path: next, version: version ?? 0, depth });
+      const now = page ? versions.current(page.id) : undefined;
+      if (now !== version || versions.edits !== edits) fail(PAGE_CHANGED_DURING_READ(tool));
+      cursor = encodeCursor({
+        rootId: root.id,
+        path: next,
+        version: version ?? 0,
+        // Held to what the decoder accepts.
+        depth: maxDepth && Math.min(Math.max(0, Math.floor(maxDepth)), Number.MAX_SAFE_INTEGER),
+      });
     }
     return paged(tool, root.id, items, cursor);
   } finally {
-    if (page) versions.endRead(page.id, cursor !== undefined);
+    if (watch) versions.endRead(watch, cursor !== undefined);
   }
 }
 
-/** A cursor checked against the document, ready to continue. */
-export interface OpenedCursor<N extends PageableNode> {
-  tool: PagedTool;
-  cursor: ReadCursor;
-  root: N;
-  page: WatchablePage;
-}
-
 /** Checks a cursor before any reading: well-formed, for this tool, and the document unchanged. */
-export async function openCursor<N extends PageableNode>(
+export async function openCursor(
   tool: PagedTool,
   value: unknown,
-  deps: CursorDeps<N>
-): Promise<OpenedCursor<N>> {
+  { versions, pageOf, resolve }: CursorDeps
+) {
   const cursor = decodeCursor(value);
   const owner: PagedTool = cursor.depth === undefined ? "get_document" : "get_design_context";
   if (owner !== tool) {
@@ -495,27 +444,22 @@ export async function openCursor<N extends PageableNode>(
       `Cursor refused: it belongs to ${owner}. Pass it to ${owner}, or omit it to read from the start.`
     );
   }
-  const root = await deps.resolve(cursor.rootId).catch(() => null);
-  const page = root && !root.removed ? deps.pageOf(root) : null;
-  if (!root || !page || deps.versions.current(page.id) !== cursor.version) {
-    return fail(CURSOR_STALE);
-  }
+  const root = await resolve(cursor.rootId).catch(() => null);
+  const page = root && !root.removed ? pageOf(root) : null;
+  if (!root || !page || versions.current(page.id) !== cursor.version) return fail(CURSOR_STALE);
   return { tool, cursor, root, page };
 }
 
-/**
- * The next part after an opened cursor. A change during the walk refuses the part; an edit still
- * running as it ends returns the part with no cursor and says to read again from the start.
- */
-export async function continueRead<N extends PageableNode>(
-  { tool, cursor, root, page }: OpenedCursor<N>,
-  read: ReadDeps<N>,
-  { versions }: Pick<CursorDeps<N>, "versions">,
+/** The next part after an opened cursor; a change during the walk refuses it. */
+export async function continueRead(
+  { tool, cursor, root, page }: Awaited<ReturnType<typeof openCursor>>,
+  read: ReadDeps,
+  { versions }: Pick<CursorDeps, "versions">,
   budget: number = READ_PAGE_CHARS
 ): Promise<PagedRead> {
   const at = { budget, maxDepth: cursor.depth };
   const { items, next } = await walkPages(root, cursor.path, at, read);
-  if (versions.running > 0) return editRunningPart(tool, root.id, items);
+  if (versions.running > 0) return paged(tool, root.id, items, undefined, true);
   if (versions.current(page.id) !== cursor.version) fail(CURSOR_STALE);
   versions.watch(page);
   return paged(tool, root.id, items, next && encodeCursor({ ...cursor, path: next }));
