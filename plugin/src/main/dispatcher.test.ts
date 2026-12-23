@@ -1507,6 +1507,119 @@ test("check_layout never pauses for progress, so a throttled tab cannot slow it"
 
 /* ---- import_html_layers ---- */
 
+/* ---- The plain editing tools: what they write, and what they refuse ---- */
+
+const RED = { r: 1, g: 0, b: 0 };
+const designFile = () => {
+  const page = usePage();
+  const made: any[] = [];
+  const maker = (type: string, extra?: () => object) => () => {
+    made.push(layer(`9:${made.length}`, type, extra?.()));
+    page.appendChild(made.at(-1));
+    return made.at(-1);
+  };
+  Object.assign(api, {
+    listAvailableFontsAsync: async () => [{ fontName: { family: "Inter", style: "Regular" } }],
+    createFrame: maker("FRAME", () => ({ children: [], layoutMode: "NONE" })),
+    createRectangle: maker("RECTANGLE"),
+    createLine: maker("LINE", () => ({ strokes: [] })),
+    createText: maker("TEXT", () => ({ characters: "", fontSize: 12 })),
+  });
+  return { page, made };
+};
+
+test("create_frame, create_text and create_shape write what they were given", async () => {
+  const { made } = designFile();
+  await ok("create_frame", {});
+  await ok("create_frame", { width: 30, height: 40, fillHex: "#ff0000" });
+  const words = { characters: "Hi", fontSize: 20, fillHex: "#ff0000" };
+  expect(await ok("create_text", words)).toMatchObject({ characters: "Hi" });
+  await ok("create_shape", { shapeType: "RECTANGLE", width: 7, height: 8, cornerRadius: 3 });
+  expect(made.map((node) => [node.type, node.width, node.height])).toEqual([
+    ["FRAME", 100, 100],
+    ["FRAME", 30, 40],
+    ["TEXT", 10, 10],
+    ["RECTANGLE", 7, 8],
+  ]);
+  expect(made[1].fills).toMatchObject([{ type: "SOLID", color: RED }]);
+  expect(made[2]).toMatchObject({ characters: "Hi", fontSize: 20, fills: [{ color: RED }] });
+  expect(made[2].fontName).toEqual({ family: "Inter", style: "Regular" });
+  expect(made[3].cornerRadius).toBe(3);
+  const line = { shapeType: "LINE", strokeHex: "#ff0000" };
+  expect(await refusal("create_shape", { ...line, fillHex: "#ff0000" })).toContain("fillHex");
+  expect(await refusal("create_shape", { shapeType: "LINE" })).toContain("require strokeHex");
+  expect(made).toHaveLength(4);
+});
+
+test("fills, effects, strokes and text spacing are written as Figma takes them", async () => {
+  const box = layer("3:1", "RECTANGLE", { effects: [], strokes: [], dashPattern: [] });
+  const blur = { type: "LAYER_BLUR", radius: 4 };
+  const shadow = { type: "DROP_SHADOW", radius: 2, color: "#ff0000", offset: { x: 1, y: 2 } };
+  const set = await ok("set_effects", { effects: [blur, shadow] }, ["3:1"]);
+  expect(set.applied).toEqual({ count: 2 });
+  expect(box.effects).toEqual([
+    { ...blur, visible: true },
+    { ...shadow, color: { ...RED, a: 1 }, spread: 0, visible: true, blendMode: "NORMAL" },
+  ]);
+  const gradientStops = [0, 1].map((position) => ({ position, hex: "#ff0000" }));
+  await ok("set_gradient_fill", { gradientStops, gradientType: "RADIAL" }, ["3:1"]);
+  const [paint] = box.fills;
+  expect(paint).toMatchObject({ type: "GRADIENT_RADIAL", opacity: 1 });
+  expect(paint.gradientTransform).toEqual([
+    [1, 0, 0],
+    [0, 1, 0],
+  ]);
+  await ok("set_stroke_properties", { dashPattern: [4, 0] }, ["3:1"]);
+  expect(box.dashPattern).toEqual([4, 0]);
+  const text = { characters: "Hi", fontName: { family: "Inter", style: "Regular" }, fontSize: 12 };
+  const label = layer("3:2", "TEXT", { ...text, getRangeAllFontNames: () => [text.fontName] });
+  Object.assign(label, { lineHeight: null, letterSpacing: null });
+  const change = { lineHeightPx: 18, letterSpacingPx: 1, x: 5, width: 60 };
+  const { applied } = await ok("set_text_properties", change, ["3:2"]);
+  const spacing = {
+    lineHeight: { unit: "PIXELS", value: 18 },
+    letterSpacing: { unit: "PIXELS", value: 1 },
+  };
+  expect(applied).toMatchObject({ ...spacing, x: 5, width: 60 });
+  expect(label).toMatchObject({ ...spacing, x: 5, width: 60 });
+});
+
+test("hide, group and delete layers; create_page says whether it is the current one", async () => {
+  const { page } = designFile();
+  const [a, b] = [layer("3:1"), layer("3:2")];
+  for (const node of [a, b]) page.appendChild(node);
+  const items = [{ nodeId: "3:1", visible: false }];
+  const hidden = await ok("set_node_visibility", { items });
+  expect([hidden.results[0].previousVisible, a.visible]).toEqual([true, false]);
+  api.group = (children: any[], parent: any) => {
+    const group = layer("3:3", "GROUP", { children: [] });
+    parent.appendChild(group);
+    for (const child of children) group.appendChild(child);
+    return group;
+  };
+  const group = await ok("group_nodes", { name: "Pair" }, ["3:1", "3:2"]);
+  expect(group).toMatchObject({ nodeName: "Pair", childIds: ["3:1", "3:2"] });
+  api.createPage = () => layer("5:0", "PAGE");
+  expect(await ok("create_page", { name: "New" })).toMatchObject({ isCurrentPage: false });
+  expect(await refusal("delete_nodes", {}, ["3:1"])).toContain("confirm: true");
+  expect(a.removed).toBe(false);
+  expect(await ok("delete_nodes", { confirm: true }, ["3:1"])).toMatchObject({ deletedCount: 1 });
+  expect(a.removed).toBe(true);
+});
+
+test.each([
+  ["set_effects", { effects: "none" }, "effects must be an array"],
+  ["set_effects", { effects: [{ type: "GLOW" }] }, "Unsupported effect type"],
+  ["set_gradient_fill", { gradientType: "SPIRAL" }, "Unsupported gradient type"],
+  ["set_stroke_properties", { dashPattern: [2, -1] }, "dashPattern[1]"],
+  ["set_auto_layout", { layoutMode: "HORIZONTAL" }, "does not support auto-layout"],
+  ["set_node_visibility", { items: [] }, "items is required"],
+  ["apply_animation_style", {}, "styleId is required"],
+])("%s refuses %j", async (type, params, message) => {
+  layer("3:1", "RECTANGLE", { effects: [], dashPattern: [], applyAnimationStyle() {} });
+  expect(await refusal(type, params, ["3:1"])).toContain(message);
+});
+
 describe("import_html_layers", () => {
   /** The frames made, the wrapper first, and the names of the properties written to them. */
   const importing = () => {
