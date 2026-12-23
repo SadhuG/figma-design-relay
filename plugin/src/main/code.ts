@@ -47,7 +47,6 @@ import {
   attachChanges,
   attachUnreliable,
   followPageSwitches,
-  snapshotPage,
   type ChangeRecord,
   type UnreliableChanges,
 } from "./change-record";
@@ -78,7 +77,6 @@ import { assertTextPropertiesSupported, getTextTarget } from "./text-target";
 import { withHint } from "./error-hints";
 import { PlanLimits, withLimits } from "./plan-limits";
 import {
-  DEFAULT_BUDGET,
   MAX_FULL_EXPORT_BYTES,
   createTotalGuard,
   entrySize,
@@ -474,7 +472,6 @@ const editQueue = new EditQueue(
     // The panel's running list feeds its hello after a reconnect: keep each job's place current.
     sendStatus();
   },
-  undefined,
   (requestId) => {
     pluginJobs.release(requestId);
     // The panel stops showing it; the relay still hears of it; a late answer still goes through.
@@ -510,10 +507,7 @@ const withChangeRecord = async (
   // A tool this editor refuses (a write in Dev Mode) fails in `run` at once: never walk the page.
   const refused = !CAPABILITIES[type]?.editors.includes(editor());
   if (!job || refused || !isEditingRequest(type, request.params)) return run();
-  const tracker = new ChangeTracker({
-    snapshot: (page) => snapshotPage(page, figma),
-    pageIds: () => figma.root.children.map((page) => page.id),
-  });
+  const tracker = new ChangeTracker(figma);
   // A released script still running can edit the file beside this job until it ends.
   const beside = pluginJobs.releasedBeside(job);
   tracker.markOverlapped(beside);
@@ -667,12 +661,10 @@ const exportNode = async (
   const { absoluteBoundingBox, absoluteRenderBounds } = node as Partial<FrameNode>;
   const box = clip ? absoluteBoundingBox : (absoluteRenderBounds ?? absoluteBoundingBox);
   const { bytes, scaleUsed, width, height, tiles } = await exportFitted({
-    width: box?.width ?? node.width,
-    height: box?.height ?? node.height,
+    size: { width: box?.width ?? node.width, height: box?.height ?? node.height },
     requested,
     format,
     fit,
-    budget: DEFAULT_BUDGET,
     subject: `"${node.name}" (${node.id})`,
     hasChildren,
     exportAt,

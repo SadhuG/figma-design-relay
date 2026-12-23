@@ -4,9 +4,9 @@
  */
 import { isRecord } from "./util";
 
-export const CHANGE_ID_LIMIT = 2000;
+const CHANGE_ID_LIMIT = 2000;
 /** A page with more nodes than this is skipped: its snapshot would cost too much. */
-export const PAGE_NODE_LIMIT = 50_000;
+const PAGE_NODE_LIMIT = 50_000;
 /** Together, the two snapshots take longer than this and the note says how long. */
 const SLOW_SNAPSHOT_MS = 2000;
 /** Ids shown in a failure's error text. */
@@ -33,10 +33,10 @@ export interface ChangeRecord {
 export type UnreliableChanges = { unreliable: true; overlapped?: true; note: string };
 
 /** Said of a job that ran while `released`, earlier jobs the queue moved on from, still ran. */
-export const overlapNote = (released: readonly string[]): string =>
+const overlapNote = (released: readonly string[]): string =>
   `An earlier job the queue had released was still running beside this one (${released.join(", ")}): some of these layers may be its, and its edits may share this job's undo step, so inspect the file before undoing. Relaunch the plugin to end a script that never finishes.`;
 
-export const RELEASED_NOTE =
+const RELEASED_NOTE =
   "This job was released from the queue while still running; its changes can't be told apart from the next job's.";
 
 /** The same on a failure's one line of changes; the full note is in its record. */
@@ -51,59 +51,6 @@ const INCOMPLETE_NOTE =
 
 const BASE_NOTE =
   "Figma doesn't report which existing layers a plugin changed; only created and removed layers are listed. Edits by other people during the job may be included. Only the start page, the pages made current during the job and the page of an import's parent are compared; layers made on any other page are not listed.";
-
-interface SkippedPage {
-  pageId: string;
-  reason: "too-large" | "unreadable";
-}
-
-interface DiffOptions {
-  limit?: number;
-  skipped?: SkippedPage[];
-  elapsedMs?: number;
-  /** Extra sentences for the note. */
-  notes?: string[];
-  /** Some page was not compared from the start: ids may be missing, or be moved layers. */
-  uncompared?: boolean;
-}
-
-/** Compares the node ids of every page present in both maps. */
-export const diffSnapshots = (
-  before: Map<string, Set<string>>,
-  after: Map<string, Set<string>>,
-  { limit = CHANGE_ID_LIMIT, skipped = [], elapsedMs = 0, notes = [], uncompared }: DiffOptions = {}
-): ChangeRecord => {
-  // The pages count as one scope, so a layer moved between two of them is neither made nor removed.
-  const pages = [...before.keys()].filter((pageId) => after.has(pageId));
-  const idsOf = (ids: Map<string, Set<string>>) =>
-    new Set(pages.flatMap((pageId) => [...ids.get(pageId)!]));
-  const [was, now] = [idsOf(before), idsOf(after)];
-  const created = [...now].filter((id) => !was.has(id));
-  const removed = [...was].filter((id) => !now.has(id));
-  const changed = created.length + removed.length > 0;
-  const extra = [
-    ...(uncompared ? [...(changed ? [MOVED_NOTE] : []), INCOMPLETE_NOTE] : []),
-    ...notes,
-    ...skipped.map(({ pageId, reason }) =>
-      reason === "too-large"
-        ? `Page ${pageId} has more than ${PAGE_NODE_LIMIT.toLocaleString("en-US")} nodes and was skipped.`
-        : `Page ${pageId} could not be read and was skipped.`
-    ),
-    ...(elapsedMs > SLOW_SNAPSHOT_MS
-      ? [`Taking the two snapshots took ${(elapsedMs / 1000).toFixed(1)} s.`]
-      : []),
-  ];
-  return {
-    created: created.slice(0, limit),
-    changed: [],
-    removed: removed.slice(0, limit),
-    counts: { created: created.length, changed: null, removed: removed.length },
-    truncated: created.length > limit || removed.length > limit,
-    ...(uncompared && changed ? { mayIncludeMoved: true } : {}),
-    ...(uncompared ? { mayBeIncomplete: true } : {}),
-    ...(changed || extra.length > 0 ? { note: [BASE_NOTE, ...extra].join(" ") } : {}),
-  };
-};
 
 /** Depth first, stopping at the first node over the limit: no full walk of an oversized page. */
 const walkIds = (page: PageNode): Set<string> | null => {
@@ -120,16 +67,16 @@ const walkIds = (page: PageNode): Set<string> | null => {
 };
 
 /**
- * The node ids of a page, or null past the node limit. `host` is `figma`: a script that turned on
- * its `skipInvisibleInstanceChildren` would seem to have removed the hidden layers inside
- * instances, so the walk turns it off meanwhile.
+ * The node ids of a page, or null past the node limit. A script that turned on Figma's
+ * `skipInvisibleInstanceChildren` would seem to have removed the hidden layers inside instances,
+ * so the walk turns it off meanwhile.
  */
-export const snapshotPage = async (
+const snapshotPage = async (
   page: PageNode,
-  host?: { skipInvisibleInstanceChildren?: boolean }
+  host: Pick<PluginAPI, "skipInvisibleInstanceChildren">
 ): Promise<Set<string> | null> => {
   await page.loadAsync();
-  if (!host?.skipInvisibleInstanceChildren) return walkIds(page);
+  if (!host.skipInvisibleInstanceChildren) return walkIds(page);
   host.skipInvisibleInstanceChildren = false;
   try {
     return walkIds(page);
@@ -138,14 +85,6 @@ export const snapshotPage = async (
   }
 };
 
-export interface TrackerDeps {
-  /** The node ids of a page, or null when it is too large to snapshot. May throw. */
-  snapshot: (page: PageNode) => Promise<Set<string> | null>;
-  now?: () => number;
-  /** The ids of all the file's pages now. May throw: then some page counts as not compared. */
-  pageIds?: () => readonly string[];
-}
-
 /** A page the job reached, with its first snapshot once `ready`: null when it was not taken. */
 interface Reached {
   page: PageNode;
@@ -153,10 +92,10 @@ interface Reached {
   ready?: Promise<void>;
 }
 
-/** Takes the before and after snapshots of every page a job touches. */
+/** Takes the before and after snapshots of every page a job touches. `host` is `figma`. */
 export class ChangeTracker {
   private readonly pages = new Map<string, Reached>();
-  private readonly skipped: SkippedPage[] = [];
+  private readonly skipped: string[] = [];
   private readonly notes: string[] = [];
   /** Every page the file had when the job began or ended; undefined once they can't be read. */
   private allPages: Set<string> | undefined = new Set();
@@ -167,7 +106,7 @@ export class ChangeTracker {
   private overlapped = false;
   private elapsedMs = 0;
 
-  constructor(private readonly deps: TrackerDeps) {}
+  constructor(private readonly host: Pick<PluginAPI, "root" | "skipInvisibleInstanceChildren">) {}
 
   /**
    * Snapshots the start page; call before the job runs. Resolves once every page reached so far
@@ -192,7 +131,7 @@ export class ChangeTracker {
   /** Remembers the file's pages: a layer can have come from, or gone to, any of them. */
   private notePages(): void {
     try {
-      for (const id of this.deps.pageIds?.() ?? []) this.allPages?.add(id);
+      for (const { id } of this.host.root.children) this.allPages?.add(id);
     } catch {
       this.allPages = undefined;
     }
@@ -227,19 +166,18 @@ export class ChangeTracker {
 
   /** A page's ids now, or null once it is noted as skipped. */
   private async take(page: PageNode, isLast = false): Promise<Set<string> | null> {
-    const now = this.deps.now ?? Date.now;
-    const started = now();
-    let reason: SkippedPage["reason"] = "too-large";
+    const started = Date.now();
+    let why = `has more than ${PAGE_NODE_LIMIT.toLocaleString("en-US")} nodes`;
     let ids: Set<string> | null = null;
     try {
-      ids = await this.deps.snapshot(page);
+      ids = await snapshotPage(page, this.host);
     } catch {
-      reason = "unreadable";
+      why = "could not be read";
       // The layers of a page deleted during the job count as removed.
       if (isLast && page.removed) ids = new Set();
     }
-    this.elapsedMs += now() - started;
-    if (!ids) this.skipped.push({ pageId: page.id, reason });
+    this.elapsedMs += Date.now() - started;
+    if (!ids) this.skipped.push(`Page ${page.id} ${why} and was skipped.`);
     return ids;
   }
 
@@ -253,24 +191,45 @@ export class ChangeTracker {
     return entry.ready;
   }
 
-  /** Snapshots every touched page again and diffs against the first snapshots. */
+  /** Snapshots every touched page again and compares it with the first snapshots. */
   async finish(): Promise<ChangeRecord> {
     await this.settled();
-    const before = new Map<string, Set<string>>();
-    const after = new Map<string, Set<string>>();
-    for (const [id, { page, ids: first }] of this.pages) {
+    // The pages count as one scope, so a layer moved between two of them is neither made nor
+    // removed. A page that lacks either snapshot is left out.
+    const [compared, was, now] = [new Set<string>(), new Set<string>(), new Set<string>()];
+    for (const { page, ids: first } of this.pages.values()) {
       const last = first && (await this.take(page, true));
-      if (first && last) {
-        before.set(id, first);
-        after.set(id, last);
-      }
+      if (!first || !last) continue;
+      compared.add(page.id);
+      for (const id of first) was.add(id);
+      for (const id of last) now.add(id);
     }
     this.notePages();
-    const { skipped, elapsedMs, notes } = this;
-    const missed = !this.allPages || [...this.allPages].some((id) => !after.has(id));
-    const uncompared = this.lateBaseline || skipped.length > 0 || missed;
-    const record = diffSnapshots(before, after, { uncompared, skipped, elapsedMs, notes });
-    return this.overlapped ? { ...record, unreliable: true, overlapped: true } : record;
+    const missed = !this.allPages || [...this.allPages].some((id) => !compared.has(id));
+    const uncompared = this.lateBaseline || this.skipped.length > 0 || missed;
+    const created = [...now].filter((id) => !was.has(id));
+    const removed = [...was].filter((id) => !now.has(id));
+    const changed = created.length + removed.length > 0;
+    const extra = [
+      ...(uncompared && changed ? [MOVED_NOTE] : []),
+      ...(uncompared ? [INCOMPLETE_NOTE] : []),
+      ...this.notes,
+      ...this.skipped,
+      ...(this.elapsedMs > SLOW_SNAPSHOT_MS
+        ? [`Taking the two snapshots took ${(this.elapsedMs / 1000).toFixed(1)} s.`]
+        : []),
+    ];
+    return {
+      created: created.slice(0, CHANGE_ID_LIMIT),
+      changed: [],
+      removed: removed.slice(0, CHANGE_ID_LIMIT),
+      counts: { created: created.length, changed: null, removed: removed.length },
+      truncated: Math.max(created.length, removed.length) > CHANGE_ID_LIMIT,
+      ...(uncompared && changed ? { mayIncludeMoved: true } : {}),
+      ...(uncompared ? { mayBeIncomplete: true } : {}),
+      ...(changed || extra.length > 0 ? { note: [BASE_NOTE, ...extra].join(" ") } : {}),
+      ...(this.overlapped ? { unreliable: true, overlapped: true } : {}),
+    };
   }
 }
 

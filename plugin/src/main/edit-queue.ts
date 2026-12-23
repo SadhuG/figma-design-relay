@@ -1,6 +1,6 @@
 import { publicToolName } from "./jobs";
 import { isEditingRequest } from "./undo";
-import { isNumber, num } from "./util";
+import { num } from "./util";
 
 /** The answer code that marks a call the plugin refused before its work began. */
 export const NOT_STARTED_CODE = "not-started";
@@ -18,7 +18,7 @@ export const CANCELLED_BEFORE_START = "Cancelled before it started. Nothing was 
  * How long before the relay stops waiting a call may no longer start. The relay would time out,
  * and the call would run later as a duplicate of a retry.
  */
-export const QUEUE_GIVE_UP_MARGIN_MS = 10_000;
+const QUEUE_GIVE_UP_MARGIN_MS = 10_000;
 
 /** The task a waiting one is stuck behind. */
 export interface Blocker {
@@ -29,7 +29,7 @@ export interface Blocker {
 }
 
 /** What an untracked call that gave up in the queue rejects with. */
-export const notRunMessage = (blocker: Blocker, waitedMs: number): string => {
+const notRunMessage = (blocker: Blocker, waitedMs: number): string => {
   const waited = `for ${Math.round(waitedMs / 1000)} s and never started. Nothing was changed.`;
   const tool = publicToolName(blocker.type);
   return blocker.relayJob
@@ -38,7 +38,7 @@ export const notRunMessage = (blocker: Blocker, waitedMs: number): string => {
 };
 
 /** What an untracked call that reached the queue with its deadline (nearly) spent rejects with. */
-export const ARRIVED_LATE_MESSAGE =
+const ARRIVED_LATE_MESSAGE =
   "Not run: it reached Figma after the relay had stopped waiting for it (the plugin was busy). Nothing was changed. Check the file, then retry.";
 
 /** What a call answers when its preparation (the opening snapshot, fonts) used up its time. */
@@ -46,7 +46,7 @@ export const PREPARED_TOO_LATE_MESSAGE =
   "Not run: the relay's deadline passed while Figma prepared the call (its snapshot or fonts), so its work never started. Nothing was changed. Check the file, then retry.";
 
 /** What a call dropped from the queue with its relay socket rejects with (nobody hears it). */
-export const ORPHANED_MESSAGE =
+const ORPHANED_MESSAGE =
   "Not run: the relay connection that sent it closed while it waited. Nothing was changed.";
 
 /** The time from which a call with this deadline may no longer start its work. */
@@ -69,25 +69,10 @@ export const dispatchDeadline = (
     (num(request.waitBudgetMs) ?? LEGACY_WAIT_MS);
 
 /** How long a running task whose cancel was requested may keep the queue. */
-export const HUNG_RELEASE_MS = 10_000;
-
-/** The clock and timers the queue uses; tests pass fakes. */
-export interface QueueTimers {
-  set(fn: () => void, ms: number): unknown;
-  clear(handle: unknown): void;
-  now(): number;
-}
-
-const REAL_TIMERS: QueueTimers = {
-  set: (fn, ms) => setTimeout(fn, ms),
-  clear: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
-  now: () => Date.now(),
-};
+const HUNG_RELEASE_MS = 10_000;
 
 export interface RunOptions {
-  /** How long the relay waits for this call. */
-  waitBudgetMs?: number;
-  /** When the relay stops waiting (see dispatchDeadline). Replaces `waitBudgetMs`. */
+  /** When the relay stops waiting (see dispatchDeadline). */
   deadlineAt?: number;
   /** The plugin runs the call as a job: a read then keeps its start deadline too. */
   tracked?: boolean;
@@ -104,7 +89,7 @@ interface Call extends Blocker {
   start: () => void;
   reject: (error: Error) => void;
   /** Gives up while waiting; once running and cancelled, releases the queue if the task hangs. */
-  timer?: unknown;
+  timer?: ReturnType<typeof setTimeout>;
 }
 
 /**
@@ -118,26 +103,19 @@ export class EditQueue {
 
   constructor(
     private readonly onQueued: (requestId: string, position: number, behind?: Blocker) => void,
-    private readonly timers: QueueTimers = REAL_TIMERS,
     /** Hears a hung task's release, before the next task starts. */
     private readonly onRelease: (requestId: string) => void = () => {}
   ) {}
-
-  get length(): number {
-    return this.waiting.length;
-  }
 
   run<T>(
     requestId: string,
     type: string,
     task: () => Promise<T>,
-    { waitBudgetMs, deadlineAt, tracked, params, relayJob }: RunOptions = {}
+    { deadlineAt = Infinity, tracked, params, relayJob }: RunOptions = {}
   ): Promise<T> {
     const editing = isEditingRequest(type, params);
-    const joinedAt = this.timers.now();
-    const deadline =
-      num(deadlineAt) ?? (isNumber(waitBudgetMs) && editing ? joinedAt + waitBudgetMs : Infinity);
-    const giveUpAt = startDeadline(deadline);
+    const joinedAt = Date.now();
+    const giveUpAt = startDeadline(deadlineAt);
     if ((editing || tracked) && joinedAt >= giveUpAt) {
       return Promise.reject(new NotStartedError(ARRIVED_LATE_MESSAGE));
     }
@@ -162,7 +140,7 @@ export class EditQueue {
       };
       if (!this.current && this.waiting.length === 0) return start();
       if (giveUpAt < Infinity) {
-        call.timer = this.timers.set(() => this.giveUp(call), giveUpAt - joinedAt);
+        call.timer = setTimeout(() => this.giveUp(call), giveUpAt - joinedAt);
       }
       this.waiting.push(call);
       this.report(this.waiting.length - 1);
@@ -187,7 +165,7 @@ export class EditQueue {
   cancelRequested(requestId: string, canRelease: () => boolean = () => true): void {
     const running = this.current;
     if (running?.requestId !== requestId || running.timer !== undefined) return;
-    running.timer = this.timers.set(() => {
+    running.timer = setTimeout(() => {
       if (this.current !== running || !canRelease()) return;
       this.onRelease(requestId);
       this.leave(running);
@@ -195,13 +173,13 @@ export class EditQueue {
   }
 
   private clear(call: Call): void {
-    if (call.timer !== undefined) this.timers.clear(call.timer);
+    if (call.timer !== undefined) clearTimeout(call.timer);
     call.timer = undefined;
   }
 
   /** Never starts a call that waited too long: the relay has given up on it, or is about to. */
   private giveUp(call: Call, behind = this.current ?? call): void {
-    const message = notRunMessage(behind, this.timers.now() - call.joinedAt);
+    const message = notRunMessage(behind, Date.now() - call.joinedAt);
     this.drop((other) => other === call, message);
   }
 
@@ -220,7 +198,7 @@ export class EditQueue {
     this.clear(finished);
     if (this.current !== finished) return;
     this.current = undefined;
-    while (this.waiting.length > 0 && this.timers.now() >= this.waiting[0].giveUpAt) {
+    while (this.waiting.length > 0 && Date.now() >= this.waiting[0].giveUpAt) {
       this.giveUp(this.waiting[0], finished);
     }
     const next = this.waiting.shift();
