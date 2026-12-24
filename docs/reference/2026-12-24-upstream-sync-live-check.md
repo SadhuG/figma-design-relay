@@ -87,6 +87,7 @@ the name. Unit tests cover that wait; it has not been seen working live.
 ## Not run
 
 - **Dev Mode:** it needs a paid seat. Unit tests cover its refusals.
-- **Extended collections:** they need the Enterprise plan. Unit tests cover the refusals.
+- **Extended collections:** not available on the Starter plan used here. Unit tests cover the
+  refusals.
 - **A second variable mode:** the Starter plan allows one mode per collection. The refusal was
   checked, and that it changes nothing.
