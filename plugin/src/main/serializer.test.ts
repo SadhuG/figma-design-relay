@@ -17,7 +17,8 @@ beforeAll(() => {
           ? { name: "color/brand/primary", variableCollectionId: "VariableCollectionId:1:1" }
           : null;
       },
-      getVariableCollectionByIdAsync: async () => ({ name: "Brand" }),
+      getVariableCollectionByIdAsync: async (id: string) =>
+        id === "offline" ? null : { name: "Brand", modes: [{ modeId: "9:1", name: "Dark" }] },
     },
   };
 });
@@ -92,6 +93,24 @@ describe("serializeNode", () => {
       effect: "mixed",
       grid: { id: "S:gone" },
     });
+  });
+
+  test("a pinned variable mode and the property driving a layer are reported", async () => {
+    const { design } = await serializeNode({
+      ...rectangle,
+      explicitVariableModes: { "VariableCollectionId:1:1": "9:1", offline: "9:2" },
+      componentPropertyReferences: { visible: "Show icon#1:2", characters: undefined },
+    } as unknown as SceneNode);
+    expect(design?.variableModes).toEqual([
+      {
+        collectionId: "VariableCollectionId:1:1",
+        collectionName: "Brand",
+        modeId: "9:1",
+        modeName: "Dark",
+      },
+      { collectionId: "offline", modeId: "9:2" },
+    ]);
+    expect(design?.propertyReferences).toEqual({ visible: "Show icon#1:2" });
   });
 
   test("a main component lookup that throws leaves the instance without identity", async () => {

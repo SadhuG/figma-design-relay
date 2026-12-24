@@ -1,9 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { readFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { sameFileSender } from "./same-file.js";
 import { callTool, errorOf, fakeNode, jsonOf, tempDir, textOf } from "./testing/harness.js";
+import { replaceWorkspaceFile } from "./workspace-path.js";
 
 const BRAND = { fileKey: "k-brand", fileName: "Brand Kit", session: "s1" };
 type Answer = object | Error;
@@ -125,7 +126,9 @@ describe("save_screenshots", () => {
     const errors = saved.results.map(({ error }: { error?: string }) => error ?? "");
     expect(errors[0]).toContain("inside");
     expect(errors[1]).toBe("format JPG conflicts with outputPath extension (PNG)");
-    expect(errors[3]).toBe(`File already exists at outputPath: ${dir.file("once.png")}`);
+    expect(errors[3]).toBe(
+      `File already exists at outputPath: ${dir.file("once.png")}. Pass overwrite: true to replace it.`
+    );
     expect(sent).toHaveLength(2);
     for (const [answer, error] of [
       [{ error: "Export refused" }, "Export refused"],
@@ -148,5 +151,53 @@ describe("save_screenshots", () => {
     ]);
     const omitted = await save(items);
     expect(omitted.sent.map(({ options }) => options?.exact)).toEqual([undefined, true]);
+  });
+});
+
+describe("replacing a file", () => {
+  const dir = tempDir({ chdir: true });
+  const outside = tempDir();
+  const replace = (file: string) =>
+    replaceWorkspaceFile(dir.path, dir.file(file), Buffer.from("new"));
+
+  test("needs overwrite: true, never takes a folder, and leaves nothing beside it", async () => {
+    await writeFile(dir.file("icon.png"), "old");
+    await mkdir(dir.file("folder.png"));
+    const node = fakeNode(() => ({
+      data: { exports: [{ nodeId: "1:1", nodeName: "I", base64: "bmV3", width: 1, height: 1 }] },
+      ...BRAND,
+    }));
+    const save = async (outputPath: string, overwrite?: boolean) => {
+      const items = [{ nodeId: "1:1", outputPath, overwrite }];
+      return jsonOf(await callTool(node, "save_screenshots", { items })).results[0];
+    };
+    expect((await save("icon.png")).error).toContain("Pass overwrite: true");
+    expect(await readFile(dir.file("icon.png"), "utf8")).toBe("old");
+    expect((await save("icon.png", true)).success).toBe(true);
+    expect(await readFile(dir.file("icon.png"), "utf8")).toBe("new");
+    expect((await save("folder.png", true)).error).toContain("is a folder");
+    expect((await readdir(dir.path)).sort()).toEqual(["folder.png", "icon.png"]);
+  });
+
+  // What a folder swap leaves behind when it lands after the caller's last path check.
+  test("is refused in a folder swapped for an outside link, keeping the file there", async () => {
+    await writeFile(outside.file("icon.png"), "private");
+    await symlink(outside.path, dir.file("out"), "junction");
+    expect(await errorOf(replace("out/icon.png"))).toContain("outside");
+    expect(await readFile(outside.file("icon.png"), "utf8")).toBe("private");
+    expect(await readdir(outside.path)).toEqual(["icon.png"]);
+  });
+
+  test("works for a name near the length limit", async () => {
+    const name = `${"a".repeat(220)}.png`;
+    await writeFile(dir.file(name), "old");
+    await replace(name);
+    expect(await readFile(dir.file(name), "utf8")).toBe("new");
+  });
+
+  test.skipIf(process.platform === "win32")("keeps the file's permissions", async () => {
+    await writeFile(dir.file("mine.png"), "old", { mode: 0o600 });
+    await replace("mine.png");
+    expect((await stat(dir.file("mine.png"))).mode & 0o777).toBe(0o600);
   });
 });

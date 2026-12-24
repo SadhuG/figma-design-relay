@@ -178,14 +178,22 @@ const componentPropertyOwner = (node: Raw): Raw | null => {
   return node.parent?.type === "COMPONENT_SET" ? node.parent : node;
 };
 
-/** A component's key and property definitions, or undefined when it has neither. */
+/** A component's key, description, own variant values and property definitions, those it has. */
 export const serializeComponentIdentity = (node: Raw): Raw | undefined => {
   const owner = componentPropertyOwner(node);
   if (!owner) return undefined;
   const propertyDefinitions = orNothing(owner.componentPropertyDefinitions ?? {});
   // Named only when the definitions came from a parent set rather than the node.
   const propertyOwnerId = propertyDefinitions && owner.id !== node.id ? owner.id : undefined;
-  return orNothing(compact({ key: node.key || undefined, propertyDefinitions, propertyOwnerId }));
+  return orNothing(
+    compact({
+      key: node.key || undefined,
+      description: node.description?.trim() ? node.description : undefined,
+      variantProperties: owner.id !== node.id ? (node.variantProperties ?? undefined) : undefined,
+      propertyDefinitions,
+      propertyOwnerId,
+    })
+  );
 };
 
 /**

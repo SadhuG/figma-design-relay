@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { ListedFile } from "./types.js";
-import { versionSummary } from "./versions.js";
+import { requiredFeature, versionSummary } from "./versions.js";
 
 const file = (more: Partial<ListedFile> = {}): ListedFile =>
   ({ fileKey: "k1", fileName: "Brand", pluginVersion: "0.12.0", ...more }) as ListedFile;
@@ -45,4 +45,10 @@ test("keys that last only a session are named, with why", () => {
     "Sess (k2): key lasts only this session (the file is read-only or its id could not be saved).",
     "Brand (relay-a-wxy12): a second window or a duplicate of an open file; its key lasts this session.",
   ]);
+});
+
+test("only a stroke weight for one side needs a plugin that knows the sides", () => {
+  expect(requiredFeature("set_stroke_properties", { strokeTopWeight: 0 })).toBe("sideStrokes");
+  expect(requiredFeature("set_stroke_properties", { strokeWeight: 2 })).toBeUndefined();
+  expect(requiredFeature("set_solid_fill", { strokeTopWeight: 1 })).toBeUndefined();
 });

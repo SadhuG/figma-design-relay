@@ -13,15 +13,22 @@ export const READ_REQUESTS: ReadonlySet<string> = new Set(
 
 /** Never sent on a guess. A tool with one reading mode (file_notes, script_helpers) is here too. */
 export const CHANGING_REQUESTS: ReadonlySet<string> = new Set(
-  `align_to_grid apply_animation_style apply_manual_keyframe_track cancel_job create_connector
-  create_frame create_image create_page create_section create_shape create_shape_with_text
-  create_sticky create_svg create_text delete_nodes distribute_horizontally distribute_vertically
-  duplicate_nodes duplicate_with_offset file_notes fit_to_content group_nodes import_html_layers
-  import_library_asset place_below place_right_of remove_animation_style
-  remove_manual_keyframe_track render_diagram reparent_nodes run_script run_script_fonts
-  script_helpers scroll_and_zoom_into_view set_auto_layout set_effects set_gradient_fill
-  set_node_properties set_node_visibility set_selection set_solid_fill set_stroke_properties
-  set_text_content set_text_properties set_timeline_duration ungroup_node`.split(/\s+/)
+  `add_component_property align_to_grid apply_animation_style apply_effect_style
+  apply_manual_keyframe_track apply_paint_style apply_text_style bind_variables cancel_job
+  clear_paints combine_as_variants create_component_from_node create_connector
+  create_effect_style create_frame create_image create_instance create_page create_paint_style
+  create_section create_shape create_shape_with_text create_sticky create_svg create_text
+  create_text_style create_variable_collection create_variables create_variant_matrix
+  delete_component_property delete_nodes delete_styles delete_variables distribute_horizontally
+  distribute_vertically duplicate_nodes duplicate_with_offset edit_component_property file_notes
+  fit_to_content group_nodes import_html_layers import_library_asset place_below place_right_of
+  remove_animation_style remove_manual_keyframe_track render_diagram reparent_nodes run_script
+  run_script_fonts script_helpers scroll_and_zoom_into_view set_auto_layout set_effects
+  set_flow_starting_points set_gradient_fill set_image_fill set_instance_properties
+  set_layout_sizing set_node_constraints set_node_properties set_node_visibility set_reactions
+  set_selection set_solid_fill set_stroke_properties set_text_content set_text_properties
+  set_timeline_duration set_variable_mode ungroup_node update_style update_variable_collection
+  update_variables`.split(/\s+/)
 );
 
 export const isReadRequest = (requestType: string): boolean => READ_REQUESTS.has(requestType);

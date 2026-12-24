@@ -145,11 +145,20 @@ const frame = { id: "3:1", type: "FRAME" };
 
 test("a component's identity is its key and the definitions of whatever owns them", () => {
   expect([set, variant, standalone, frame].map(serializeComponentIdentity)).toEqual([
-    { key: "setkey", propertyDefinitions: definitions },
+    { key: "setkey", description: "Set docs", propertyDefinitions: definitions },
     { key: "variantkey", propertyDefinitions: definitions, propertyOwnerId: "1:1" },
     { key: "dividerkey" },
     undefined,
   ]);
+  const values = { Size: "M" };
+  const written = { ...variant, description: "Main action", variantProperties: values };
+  expect(serializeComponentIdentity(written)).toMatchObject({
+    description: "Main action",
+    variantProperties: values,
+  });
+  expect(serializeComponentIdentity({ ...standalone, description: "  " })).toEqual({
+    key: "dividerkey",
+  });
 });
 
 describe("an instance's main component", () => {

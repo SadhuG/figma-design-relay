@@ -117,6 +117,20 @@ const resolveVariable = async ({ property, id }: { property: string; id: string 
   });
 };
 
+/** The modes pinned on the node itself (`explicitVariableModes`): "Theme is Dark here". */
+const resolvePinnedModes = (modes: Record<string, string>) =>
+  Promise.all(
+    Object.entries(modes).map(async ([collectionId, modeId]) => {
+      const collection = await lookupCollection(collectionId);
+      return compact({
+        collectionId,
+        collectionName: collection?.name,
+        modeId,
+        modeName: collection?.modes?.find((mode) => mode.modeId === modeId)?.name,
+      });
+    })
+  );
+
 /** A `*StyleId` as a named reference; "mixed" for figma.mixed, undefined when unset. */
 const resolveStyle = async (id: unknown) => {
   if (typeof id === "symbol") return "mixed";
@@ -133,14 +147,26 @@ const serializeDesign = async (
     node.type === "INSTANCE" ? await instanceIdentity(node) : serializeComponentIdentity(node);
   await pass(checkpoint);
   const aliases = flattenAliases(node.boundVariables ?? {});
-  const variables = await Promise.all(aliases.map(resolveVariable));
+  const [variables, modes] = await Promise.all([
+    Promise.all(aliases.map(resolveVariable)),
+    resolvePinnedModes(node.explicitVariableModes ?? {}),
+  ]);
   await pass(checkpoint);
   // Concurrently: a slow library style then costs one round trip per node, not one per field.
   const refs = await Promise.all(
     STYLE_KINDS.map(async (kind) => [kind, await resolveStyle(node[`${kind}StyleId`])] as const)
   );
   const styles = orNothing(compact(Object.fromEntries(refs)));
-  return orNothing(compact({ ...identity, boundVariables: orNothing(variables), styles }));
+  return orNothing(
+    compact({
+      ...identity,
+      boundVariables: orNothing(variables),
+      variableModes: orNothing(modes),
+      // Which component property drives this layer's text, visibility or swapped component.
+      propertyReferences: orNothing(compact({ ...node.componentPropertyReferences })),
+      styles,
+    })
+  );
 };
 
 export interface SerializeOptions {

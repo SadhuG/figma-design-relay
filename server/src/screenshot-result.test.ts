@@ -249,6 +249,12 @@ describe("the get_screenshot tool", () => {
     expect(await readdir(options.dir)).toHaveLength(12);
   });
 
+  test("an empty answer is an error, never a malformed reply", async () => {
+    const { result } = await take({}, null as any);
+    expect(result.isError).toBe(true);
+    expect(textOf(result)).toContain("without a screenshot");
+  });
+
   // The export waits in relay memory for the image helper. SVG and PDF never go there.
   test("takes an image place before the plugin is asked, and gives it back", async () => {
     let held = 0;

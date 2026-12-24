@@ -24,6 +24,7 @@ import {
   errorText,
   fileOfError,
   GUARDED_RPC_PATH,
+  GUARDED_RPC_PATH_0_15_2,
   isBlankFileKey,
   isReservedRelayKey,
   LOOPBACK_HOST,
@@ -36,7 +37,13 @@ import { VERSION } from "./version.js";
 /** Followers age out without a request, so the plugin panel's count is rechecked this often. */
 const FOLLOWER_RECHECK_MS = 5_000;
 
-const RPC_PATHS = ["/rpc", GUARDED_RPC_PATH, PINNED_RPC_PATH, RPC_JOBS_PATH];
+const RPC_PATHS = [
+  "/rpc",
+  GUARDED_RPC_PATH,
+  GUARDED_RPC_PATH_0_15_2,
+  PINNED_RPC_PATH,
+  RPC_JOBS_PATH,
+];
 
 /** A pinned plugin session is untrusted: only a plain token is one. */
 const isSession = (value: unknown): value is string =>

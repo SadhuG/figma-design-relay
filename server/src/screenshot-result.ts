@@ -109,7 +109,8 @@ export async function screenshotResult(
   data: unknown,
   options: ScreenshotOptions
 ): Promise<ToolResult> {
-  const exports = (data as { exports?: ScreenshotExport[] } | undefined)?.exports;
+  if (data == null) throw new Error("The plugin answered without a screenshot. Retry.");
+  const { exports } = data as { exports?: ScreenshotExport[] };
   const isImage = (item?: ScreenshotExport) => item?.format === "PNG" || item?.format === "JPG";
   if (!Array.isArray(exports) || !exports.every(isImage)) return textResult(JSON.stringify(data));
 

@@ -136,6 +136,59 @@ const FORWARDED: Array<[string, object, string[]?, object?, string?]> = [
   ],
 ];
 
+// The design system tools: [tool, its ids, its params]. The plugin gets both as they are.
+const DESIGN_SYSTEM: Array<
+  [string, { nodeId?: string; nodeIds?: string[]; componentId?: string }, object]
+> = [
+  ["set_node_constraints", { nodeIds: ["1:2", "1:3"] }, { horizontal: "STRETCH" }],
+  ["apply_paint_style", { nodeId: "1:2" }, { styleId: "S:1," }],
+  ["apply_text_style", { nodeId: "1:2" }, { styleId: "Body" }],
+  ["apply_effect_style", { nodeId: "1:2" }, { styleId: "Card" }],
+  ["create_component_from_node", { nodeId: "1:2" }, { name: "Button" }],
+  ["combine_as_variants", { nodeIds: ["1:2", "1:3"] }, { layout: "GRID", columns: 2 }],
+  ["create_variant_matrix", { componentId: "1:2" }, { axes: { Type: ["A", "B"] }, gap: 24 }],
+  [
+    "add_component_property",
+    { componentId: "1:2" },
+    { name: "Label", type: "TEXT", defaultValue: "Go", bindTo: ["1:3"] },
+  ],
+  ["edit_component_property", { componentId: "1:2" }, { property: "Label", defaultValue: "Save" }],
+  ["delete_component_property", { componentId: "1:2" }, { property: "Label", confirm: true }],
+  ["create_instance", { componentId: "1:2" }, { variant: { State: "Hover" }, parentId: "1:9" }],
+  ["set_instance_properties", { nodeId: "1:2" }, { properties: { Label: "Save" } }],
+  ["create_variable_collection", {}, { name: "Theme", modes: ["Light", "Dark"] }],
+  ["update_variable_collection", {}, { collection: "Theme", addModes: ["Dim"] }],
+  [
+    "create_variables",
+    {},
+    {
+      collection: "Theme",
+      items: [{ name: "bg", type: "COLOR", valuesByMode: { Light: "#fff" } }],
+    },
+  ],
+  ["update_variables", {}, { items: [{ variable: "bg", value: { alias: "surface" } }] }],
+  ["delete_variables", {}, { variables: ["bg"], confirm: true }],
+  ["bind_variables", { nodeIds: ["1:2"] }, { bindings: { fills: "bg", padding: null } }],
+  ["set_variable_mode", { nodeId: "1:2" }, { collection: "Theme", mode: null }],
+  ["create_paint_style", {}, { name: "Brand", solid: { hex: "#ff0000" } }],
+  [
+    "create_text_style",
+    {},
+    { name: "H1", fontFamily: "Inter", fontStyle: "Bold", fontSize: 28, lineHeightPx: 36 },
+  ],
+  ["create_effect_style", {}, { name: "Blur", effects: [{ type: "LAYER_BLUR", radius: 4 }] }],
+  ["update_style", {}, { style: "H1", fontSize: 30 }],
+  ["delete_styles", {}, { styles: ["H1"], confirm: true }],
+  ["set_flow_starting_points", {}, { flows: [{ nodeId: "1:2", name: "Main" }] }],
+  ["set_layout_sizing", { nodeId: "1:2" }, { horizontal: "FILL" }],
+  ["clear_paints", { nodeIds: ["1:2"] }, { target: "stroke" }],
+  ["set_stroke_properties", { nodeId: "1:2" }, { strokeRightWeight: 1 }],
+];
+for (const [tool, ids, params] of DESIGN_SYSTEM) {
+  const { nodeId, componentId = nodeId, nodeIds = componentId ? [componentId] : undefined } = ids;
+  FORWARDED.push([tool, { ...ids, ...params }, nodeIds, params]);
+}
+
 describe("what a tool call sends the plugin", () => {
   beforeAll(() => writeFile(dir.file("logo.svg"), svg));
 
@@ -154,6 +207,19 @@ describe("what a tool call sends the plugin", () => {
     ["set_node_properties", { visible: true }, "nodeId"],
     ["set_node_properties", { nodeIds: [], visible: true }, ""],
     ["set_node_properties", { nodeId: "1:2" }, ""],
+    ["set_layout_sizing", { horizontal: "FILL" }, "nodeId or nodeIds is required"],
+    ["clear_paints", {}, "nodeId or nodeIds is required"],
+    ["set_node_constraints", { horizontal: "MIN" }, "nodeId or nodeIds is required"],
+    [
+      "apply_animation_style",
+      { nodeId: "1:2", styleId: "fade", animationStyleData: { direction: "up" } },
+      "under props",
+    ],
+    [
+      "create_effect_style",
+      { name: "Card", effects: [{ type: "DROP_SHADOW", radius: 4 }] },
+      "effects.0.color is required",
+    ],
     ["create_connector", { startX: 0, endNodeId: "1:2" }, "startY"],
     ["create_svg", { source: "<html/>" }, "svg"],
     ["generate_diagram", { mermaid: "nonsense" }, "Nothing was drawn. Fix the source"],
@@ -165,6 +231,47 @@ describe("what a tool call sends the plugin", () => {
     expect(result.isError).toBe(true);
     expect(textOf(result)).toContain(says);
     expect(plugin.received).toEqual([]);
+  });
+
+  test.each<[string, object]>([
+    ["set_layout_sizing", { horizontal: "FILL" }],
+    ["clear_paints", {}],
+    ["set_node_constraints", { horizontal: "MIN" }],
+    ["bind_variables", { bindings: { width: "size" } }],
+    ["get_screenshot", { raw: true }],
+  ])("%s given both nodeId and nodeIds takes every node, once each", async (name, args) => {
+    await call(name, { ...args, nodeId: "1:1", nodeIds: ["1:2", "1:1"] });
+    expect(plugin.received.map(({ nodeIds }) => nodeIds)).toEqual([["1:1", "1:2"]]);
+  });
+
+  test("get_screenshot takes one nodeId, beside an empty list too", async () => {
+    for (const more of [{}, { nodeIds: [] }]) {
+      await call("get_screenshot", { nodeId: "1:2", raw: true, ...more });
+      expect(plugin.received.pop()!.nodeIds).toEqual(["1:2"]);
+    }
+  });
+
+  test("set_reactions fills in what Figma requires of a navigation", async () => {
+    const action = { type: "NODE", destinationId: "1:3" };
+    const push = { type: "PUSH", direction: "LEFT" };
+    const reaction = { trigger: { type: "ON_CLICK" }, actions: [{ ...action, transition: push }] };
+    await call("set_reactions", { nodeId: "1:2", reactions: [reaction] });
+    const [{ nodeIds, params }] = plugin.received;
+    expect(nodeIds).toEqual(["1:2"]);
+    const eased = { ...push, matchLayers: false, easing: { type: "EASE_OUT" }, duration: 0.3 };
+    expect((params as any).reactions[0].actions).toEqual([
+      { ...action, navigation: "NAVIGATE", transition: eased },
+    ]);
+  });
+
+  test("set_image_fill loads the image once and sends its bytes to every node", async () => {
+    const nodeIds = ["1:2", "1:3"];
+    const source = "data:image/png;base64,AAEC";
+    const result = await call("set_image_fill", { nodeIds, source, scaleMode: "TILE" });
+    expect(result.isError).toBeUndefined();
+    expect(plugin.received).toHaveLength(1);
+    expect(plugin.received[0]).toMatchObject({ type: "set_image_fill", nodeIds });
+    expect(plugin.received[0].params).toEqual({ scaleMode: "TILE", imageBase64: "AAEC" });
   });
 
   test("a repeated generate_diagram key is answered from the first run", async () => {
@@ -398,9 +505,9 @@ describe("list_files", () => {
 describe("what an agent is told", () => {
   const sentences = (text: string) => text.split(/(?<=\.)\s+(?=[A-Z`])/);
 
-  test("all 72 tools are registered, each with its description", () => {
+  test("all 101 tools are registered, each with its description", () => {
     expect([...tools.keys()].sort()).toEqual(Object.keys(TOOL_DESCRIPTIONS).sort());
-    expect(tools.size).toBe(72);
+    expect(tools.size).toBe(101);
     for (const { description } of tools.values()) expect(description.length).toBeGreaterThan(20);
   });
 

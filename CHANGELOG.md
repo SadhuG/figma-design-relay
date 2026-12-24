@@ -21,13 +21,14 @@ Versions `0.9.0`–`0.11.0` have no tag of their own, so their headings have no 
 
 ## [Unreleased]
 
-## [0.15.2] - 2026-12-24
+## [0.15.3] - 2026-12-24
 
-The relay server has the same 72 tools and answers in half the lines. The plugin is unchanged.
+The relay server does the same work in half the lines, with the same 101 tools. The plugin is
+unchanged.
 
 ### Changed
 
-- The server's source went from 22,406 lines to 13,281 and its tests from 28,783 to 12,151: half
+- The server's source went from 24,163 lines to 14,211 and its tests from 29,180 to 12,394: half
   in all (41% of the source, 58% of the tests). In a sample of 318 planted bugs in the code that
   connects to Figma, the shorter test suite catches 81%, the same as the longer one.
 - The browser serializer at `/html-to-figma.js` is a third smaller (48 kB to 30 kB).
@@ -36,11 +37,45 @@ The relay server has the same 72 tools and answers in half the lines. The plugin
 - A few error messages read differently: an image, SVG or layers file outside the project folder, a
   file that is a broken link, a Code Connect file that is a link. When a plugin answers one node of
   `get_code_connect_suggestions` badly, the other nodes still get their suggestions.
+- Some rare cases behave differently, such as a cancel sent twice for a job the relay lost. The pull
+  request lists them all.
 
 ### Fixed
 
 - An SVG or layers file that changes while the relay reads it is refused, as images already were.
 - Web images: more unusual spellings of private network addresses are refused.
+
+## [0.15.2] - 2026-12-24
+
+Brings the relay level with upstream v0.0.31 (`gethopp/figma-mcp-bridge`, 17 commits since
+v0.0.24). Its design system tools now run through this relay's edit queue, undo steps, editor
+checks and follower checks.
+
+### Added
+
+- 29 tools, taking the total from 72 to 101. All but the last two work in design files only.
+  - Components: `create_component_from_node`, `combine_as_variants`, `create_variant_matrix`,
+    `add_component_property`, `edit_component_property`, `delete_component_property`,
+    `create_instance`, `set_instance_properties`.
+  - Variables: `create_variable_collection`, `update_variable_collection`, `create_variables`,
+    `update_variables`, `delete_variables`, `bind_variables`, `set_variable_mode`.
+  - Styles: `create_paint_style`, `create_text_style`, `create_effect_style`, `update_style`,
+    `delete_styles`, `apply_paint_style`, `apply_text_style`, `apply_effect_style`.
+  - Prototypes: `set_reactions`, `set_flow_starting_points`.
+  - Layout: `set_node_constraints`, `set_layout_sizing`.
+  - Fills: `set_image_fill`, `clear_paints`.
+- The plugin window has a **Go to layer** row: paste a node ID and Figma selects that layer and
+  scrolls to it, on any page of the file. The window is 24 px taller for it.
+- `set_stroke_properties` takes a weight per side (`strokeTopWeight` and the others).
+- `get_screenshot` takes a single `nodeId`; `save_screenshots` takes `overwrite` per item.
+- `get_design_context` and the node reads show which variable modes a layer pins, which component
+  properties drive it, a component's description and its variant properties.
+
+### Changed
+
+- `get_styles` and `get_variable_defs` return more of each style and variable, such as scopes, code
+  syntax and the variables a style is bound to.
+- Errors from the relay's own checks on a tool's input name the field, not just "Required".
 
 ## [0.15.1] - 2026-12-23
 
@@ -835,7 +870,8 @@ Phase 1: `run_script`, the Plugin API escape hatch (R1–R10). The first version
 
 The upstream `@gethopp/figma-mcp-bridge` code this fork started from.
 
-[Unreleased]: https://github.com/SadhuG/figma-design-relay/compare/v0.15.2...HEAD
+[Unreleased]: https://github.com/SadhuG/figma-design-relay/compare/v0.15.3...HEAD
+[0.15.3]: https://github.com/SadhuG/figma-design-relay/compare/v0.15.2...v0.15.3
 [0.15.2]: https://github.com/SadhuG/figma-design-relay/compare/v0.15.1...v0.15.2
 [0.15.1]: https://github.com/SadhuG/figma-design-relay/compare/v0.15.0...v0.15.1
 [0.15.0]: https://github.com/SadhuG/figma-design-relay/compare/v0.14.0...v0.15.0

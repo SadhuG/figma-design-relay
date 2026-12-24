@@ -1,4 +1,18 @@
 import { getLayoutTree } from "./layout-tree";
+import { applyPaint } from "./appearance/fills";
+import { solidPaint } from "./appearance/paints";
+import { isFigJam } from "./figma/editor";
+import { getSceneNodeById, isSceneNode, supportsChildren } from "./figma/lookup";
+import { registry, type Operation } from "./registry";
+import { jumpToNode } from "./session/jumpToNode";
+import {
+  describeEffectStyle,
+  describeGridStyle,
+  describePaintStyle,
+  describeTextStyle,
+} from "./styles/localStyles";
+import { ensureFont, loadFontsForText } from "./text/fonts";
+import { readVariableCollections } from "./variables/collections";
 import {
   CHECKPOINTS_PER_NODE,
   OverBudget,
@@ -198,31 +212,6 @@ const postPanelEvent = (
   if (nodes.length > 0) post({ type, requestId, nodeIds: idsOf(nodes) });
 };
 
-const serializeVariableValue = (value: VariableValue): unknown => {
-  if (typeof value !== "object" || value === null) return value;
-  const { type, id, r, g, b, a = 1 } = value as Partial<VariableAlias & RGBA>;
-  if (type === "VARIABLE_ALIAS") return { type, id };
-  return [r, g, b].includes(undefined) ? value : { type: "COLOR", r, g, b, a };
-};
-
-const describeVariable = (variable: Variable | null) => {
-  if (!variable) return [];
-  const values = Object.entries(variable.valuesByMode);
-  const valuesByMode = values.map(([mode, value]) => [mode, serializeVariableValue(value)]);
-  return {
-    ...pick(variable, "id", "name", "resolvedType"),
-    valuesByMode: Object.fromEntries(valuesByMode),
-  };
-};
-
-const isSceneNode = (node: BaseNode | null): node is SceneNode =>
-  node !== null && node.type !== "DOCUMENT" && node.type !== "PAGE";
-
-const getSceneNodeById = async (nodeId: string): Promise<SceneNode> => {
-  const node = await figma.getNodeByIdAsync(nodeId);
-  return isSceneNode(node) ? node : fail(`Node not found: ${nodeId}`);
-};
-
 /** The request's node id, for a tool that takes one. */
 const oneId = (req: Req): string => req.nodeIds[0] || fail(`nodeIds is required for ${req.type}`);
 
@@ -237,8 +226,6 @@ const allNodes = async (req: Req): Promise<SceneNode[]> => {
 const assertHas = (node: BaseNode, key: string, what = key): void => {
   if (!(key in node)) fail(`Node does not support ${what}: ${node.id}`);
 };
-
-const supportsChildren = (node: BaseNode): node is ParentNode => "appendChild" in node;
 
 /** Whether a layer holds other layers, so an export too large could be split into them. */
 const hasChildLayers = (node: BaseNode): boolean =>
@@ -267,57 +254,17 @@ const getParentNodeById = async (
 const optionalParent = async (parentId: unknown): Promise<ParentNode | undefined> =>
   typeof parentId === "string" ? getParentNodeById(parentId) : undefined;
 
-const parseHexColor = (hex: string): RGB => {
-  let digits = hex.trim().replace(/^#/, "");
-  if (digits.length === 3) digits = digits.replace(/./g, "$&$&");
-  if (!/^[0-9a-fA-F]{6}$/.test(digits)) fail(`Invalid hex color: ${hex}`);
-  const channel = (at: number) => parseInt(digits.slice(at, at + 2), 16) / 255;
-  return { r: channel(0), g: channel(2), b: channel(4) };
-};
-
-const solid = (hex: string, opacity: unknown): SolidPaint => ({
-  type: "SOLID",
-  color: parseHexColor(hex),
-  opacity: num(opacity) ?? 1,
-});
-
-type PaintTarget = "fill" | "stroke";
-const paintTarget = (value: unknown): PaintTarget => (value === "stroke" ? "stroke" : "fill");
-
-const setPaint = (node: SceneNode, target: PaintTarget, paint: Paint): void => {
-  const key = `${target}s`;
-  assertHas(node, key);
-  (node as unknown as Record<string, Paint[]>)[key] = [paint];
-};
+const solid = (hex: string, opacity: unknown): SolidPaint => solidPaint(hex, num(opacity));
 
 const paintFromParams = (node: SceneNode, p: Params): void => {
-  if (typeof p.fillHex === "string") setPaint(node, "fill", solid(p.fillHex, p.fillOpacity));
+  if (typeof p.fillHex === "string") applyPaint(node, solid(p.fillHex, p.fillOpacity), "fill");
   if (typeof p.strokeHex === "string") {
-    setPaint(node, "stroke", solid(p.strokeHex, p.strokeOpacity));
+    applyPaint(node, solid(p.strokeHex, p.strokeOpacity), "stroke");
   }
-};
-
-const loadFontsForTextNode = async (node: TextNode | TextSublayerNode): Promise<void> => {
-  const fonts =
-    node.characters.length > 0
-      ? node.getRangeAllFontNames(0, node.characters.length)
-      : typeof node.fontName !== "symbol"
-        ? [node.fontName]
-        : fail(
-            `Cannot determine font for empty mixed-font text node: ${"id" in node ? node.id : "text sublayer"}`
-          );
-  const unique = new Map(fonts.map((font) => [`${font.family}::${font.style}`, font]));
-  await Promise.all([...unique.values()].map((font) => figma.loadFontAsync(font)));
 };
 
 /** One catalogue per plugin run: filled on first use, cleared by list_fonts with refresh. */
 const fontCatalogue = new FontCatalogue(() => figma.listAvailableFontsAsync());
-
-const ensureFont = async (family: string, style: string): Promise<FontName> => {
-  const font: FontName = { family, style };
-  await figma.loadFontAsync(font);
-  return font;
-};
 
 const positionNode = (node: SceneNode, p: Params): void => {
   if (typeof p.x === "number") node.x = p.x;
@@ -400,7 +347,6 @@ const motionTool =
     return { nodeId: node.id, [field]: node[field] };
   };
 
-const isFigJam = (): boolean => figma.editorType === "figjam";
 const editor = (): EditorType => figma.editorType as EditorType;
 
 /** A node, or how to find a real id. Figma reports an unknown id in an unsaved file as offline. */
@@ -519,33 +465,6 @@ const AUTO_LAYOUT_PROPERTIES = {
   layoutWrap: ["NO_WRAP", "WRAP"],
 } as const;
 
-/** One set_effects entry, checked and in Figma's shape. */
-const buildEffect = (raw: Params, i: number): Effect => {
-  const { type, radius, offset } = raw;
-  const needNumber = () =>
-    typeof radius === "number" ? radius : fail(`effects[${i}].radius must be a number`);
-  const visible = raw.visible === undefined || Boolean(raw.visible);
-  if (type === "LAYER_BLUR" || type === "BACKGROUND_BLUR") {
-    return { type, radius: needNumber(), visible } as Effect;
-  }
-  if (type !== "DROP_SHADOW" && type !== "INNER_SHADOW") {
-    return fail(`Unsupported effect type at effects[${i}]: ${String(type)}`);
-  }
-  if (typeof raw.color !== "string") fail(`effects[${i}].color must be a hex string`);
-  if (typeof offset?.x !== "number" || typeof offset.y !== "number") {
-    fail(`effects[${i}].offset must be {x,y} numbers`);
-  }
-  return {
-    type,
-    radius: needNumber(),
-    color: { ...parseHexColor(raw.color), a: num(raw.opacity) ?? 1 },
-    offset: { x: offset.x, y: offset.y },
-    spread: num(raw.spread) ?? 0,
-    visible,
-    blendMode: (str(raw.blendMode) ?? "NORMAL") as BlendMode,
-  };
-};
-
 /** The answer code the relay looks for: a cached image hash that Figma no longer knows. */
 const IMAGE_MISSING = "image-missing";
 class ImageMissingError extends Error {}
@@ -569,20 +488,6 @@ const createShape = {
   LINE: () => figma.createLine(),
   RECTANGLE: () => figma.createRectangle(),
 };
-
-const GRADIENTS = ["LINEAR", "RADIAL", "ANGULAR", "DIAMOND"];
-const LEFT_TO_RIGHT: Transform = [
-  [1, 0, 0],
-  [0, 1, 0],
-];
-
-const STROKE_PROPERTIES = {
-  strokeWeight: "number",
-  strokeAlign: ["INSIDE", "OUTSIDE", "CENTER"],
-  dashPattern: "object",
-  strokeCap: "string",
-  strokeJoin: "string",
-} as const;
 
 /** Exports one node for get_screenshot; the guards refuse a reply too large for one message. */
 const exportNode = async (
@@ -682,6 +587,14 @@ const layoutHandlers = Object.fromEntries(
   ])
 ) as Record<keyof typeof layoutActions, Handler>;
 
+/** Upstream's modules (registry.ts). The relay sends only params its schema for the tool accepted. */
+const upstreamHandlers = Object.fromEntries(
+  Object.entries(registry).map(([type, run]) => [
+    type,
+    ({ nodeIds, params }: Req) => (run as Operation)({ nodeIds, params }),
+  ])
+) as Record<keyof typeof registry, Handler>;
+
 /** run_script, with its helpers and fonts loaded first. */
 const runScriptRequest: Handler = async ({ params, requestId }, job) => {
   const { code, fonts, use } = params;
@@ -764,20 +677,23 @@ const handlers = {
   },
   get_styles: async () => {
     const notes: string[] = [];
-    const read = async (label: string, load: () => Promise<BaseStyle[]>, ...keys: string[]) => {
+    const read = async <S extends BaseStyle>(
+      label: string,
+      load: () => Promise<S[]>,
+      describe: (style: S) => object | Promise<object>
+    ) => {
       const styles = await readUnlessFigJam(load, (reason) => {
         notes.push(`${label} styles could not be read in this FigJam board: ${reason}`);
         return [];
       });
-      return styles.map((style) => pick(style, "id", "name", ...keys));
+      return Promise.all(styles.map(describe));
     };
-    const textKeys = ["fontSize", "fontName", "textDecoration", "lineHeight", "letterSpacing"];
     const [paints, text, effects, grids] = await Promise.all([
-      read("Paint", () => figma.getLocalPaintStylesAsync(), "paints"),
-      read("Text", () => figma.getLocalTextStylesAsync(), ...textKeys),
-      read("Effect", () => figma.getLocalEffectStylesAsync(), "effects"),
+      read("Paint", () => figma.getLocalPaintStylesAsync(), describePaintStyle),
+      read("Text", () => figma.getLocalTextStylesAsync(), describeTextStyle),
+      read("Effect", () => figma.getLocalEffectStylesAsync(), describeEffectStyle),
       // FigJam has no layout grids, so their styles are not asked for.
-      isFigJam() ? [] : read("Grid", () => figma.getLocalGridStylesAsync(), "layoutGrids"),
+      isFigJam() ? [] : read("Grid", () => figma.getLocalGridStylesAsync(), describeGridStyle),
     ]);
     return { paints, text, effects, grids, ...(notes.length > 0 ? { notes } : {}) };
   },
@@ -823,15 +739,7 @@ const handlers = {
   },
   get_variable_defs: () =>
     readUnlessFigJam<object>(
-      async () => {
-        const local = await figma.variables.getLocalVariableCollectionsAsync();
-        const collections = local.map(async ({ id, name, modes, variableIds }) => {
-          const get = (variableId: string) => figma.variables.getVariableByIdAsync(variableId);
-          const variables = (await Promise.all(variableIds.map(get))).flatMap(describeVariable);
-          return { id, name, modes: modes.map((mode) => pick(mode, "modeId", "name")), variables };
-        });
-        return { collections: await Promise.all(collections) };
-      },
+      async () => ({ collections: await readVariableCollections(figma.variables) }),
       (reason) => ({
         collections: [],
         note: `Variables could not be read in this FigJam board (${reason}). get_styles and get_document still work here.`,
@@ -876,7 +784,7 @@ const handlers = {
     const nodeId = oneId(req);
     const text = str(req.params.text) ?? fail("text is required for set_text_content");
     const target = await getTextTarget(nodeId, req.type, figma);
-    await loadFontsForTextNode(target.text);
+    await loadFontsForText(target.text);
     const previousCharacters = target.text.characters;
     target.text.characters = text;
     return { ...named(target.node), previousCharacters, characters: target.text.characters };
@@ -887,7 +795,7 @@ const handlers = {
     // Refuse what the target cannot take before the first write.
     assertTextPropertiesSupported(target, params);
     const { node, text } = target;
-    await loadFontsForTextNode(text);
+    await loadFontsForText(text);
 
     const applied: Record<string, unknown> = {};
     const { fontFamily, fontStyle, lineHeightPx, letterSpacingPx } = params;
@@ -948,49 +856,6 @@ const handlers = {
     });
     return results.length === 1 ? results[0] : { updatedCount: results.length, results };
   },
-  set_solid_fill: nodeEditor((node, p) => {
-    const hex = str(p.hex) ?? fail("hex is required");
-    const target = paintTarget(p.target);
-    const paint = solid(hex, p.opacity);
-    setPaint(node, target, paint);
-    return { target, hex, opacity: paint.opacity };
-  }),
-  set_gradient_fill: nodeEditor(
-    (node, { gradientStops: stops, gradientTransform: matrix, ...p }) => {
-      const target = paintTarget(p.target);
-      const kind = str(p.gradientType) ?? "LINEAR";
-      if (!GRADIENTS.includes(kind)) fail(`Unsupported gradient type: ${kind}`);
-      if (!Array.isArray(stops) || stops.length < 2) {
-        return fail("gradientStops must have at least 2 entries");
-      }
-      const type = `GRADIENT_${kind}` as GradientPaint["type"];
-      setPaint(node, target, {
-        type,
-        gradientStops: stops.map(({ position, hex, opacity = 1 }) => ({
-          position,
-          color: { ...parseHexColor(hex), a: opacity ?? 1 },
-        })),
-        gradientTransform:
-          Array.isArray(matrix) && matrix.length === 2 ? (matrix as Transform) : LEFT_TO_RIGHT,
-        opacity: num(p.opacity) ?? 1,
-      });
-      return { target, gradientType: type, stops: stops.length };
-    }
-  ),
-  set_effects: nodeEditor((node, { effects }) => {
-    assertHas(node, "effects");
-    if (!Array.isArray(effects)) return fail("effects must be an array (pass [] to clear)");
-    node.effects = effects.map(buildEffect);
-    return { count: effects.length };
-  }),
-  set_stroke_properties: nodeEditor((node, p) => {
-    const dashPattern = Array.isArray(p.dashPattern) ? p.dashPattern : undefined;
-    const bad = dashPattern?.findIndex((n) => typeof n !== "number" || n < 0) ?? -1;
-    if (bad >= 0) fail(`dashPattern[${bad}] must be a non-negative number`);
-    return assign(node, { ...p, dashPattern }, STROKE_PROPERTIES, (key) =>
-      fail(`Node does not support ${key}: ${node.id}`)
-    );
-  }),
   set_auto_layout: nodeEditor((node, p) => {
     if (node.type === "SECTION") {
       fail(`Auto-layout is not supported on sections in Figma's API: ${node.id}`);
@@ -1169,6 +1034,7 @@ const handlers = {
     return duplicateInPlace(originals);
   },
   ...layoutHandlers,
+  ...upstreamHandlers,
   reparent_nodes: async (req) => {
     oneId(req);
     const parentId = str(req.params.parentId) ?? fail("parentId is required for reparent_nodes");
@@ -1228,7 +1094,15 @@ const handlers = {
     pick(await motionNode(req, "animations"), "animationStyles", "animations", TRACKS, "timelines"),
   apply_animation_style: motionTool("applyAnimationStyle", "animationStyles", (p) => {
     const styleId = str(p.styleId) ?? fail("styleId is required for apply_animation_style");
-    return (node) => node.applyAnimationStyle(styleId, p.animationStyleData);
+    return (node) => {
+      try {
+        node.applyAnimationStyle(styleId, p.animationStyleData);
+      } catch (error) {
+        fail(
+          `apply_animation_style failed on ${node.id}: ${messageOf(error)}. animationStyleData is { type?, duration?, timelineOffset?, props? }; preset options such as direction or distance go under props (get_motion_styles lists them)`
+        );
+      }
+    };
   }),
   remove_animation_style: motionTool("removeAnimationStyle", "animationStyles", (p) => (node) => {
     const one = str(p.animationStyleId);
@@ -1523,7 +1397,7 @@ const DEV_BUILD = Boolean(import.meta.env.VITE_FIGMA_DESIGN_RELAY_SLOT);
 /** The panel's window, in step with its layout in src/ui/index.css. A dev build's row takes 24. */
 const UI_WIDTH = 320;
 const UI_COLLAPSED_HEIGHT = 36;
-const UI_EXPANDED_HEIGHT = DEV_BUILD ? 145 : 121;
+const UI_EXPANDED_HEIGHT = DEV_BUILD ? 169 : 145;
 const UI_COLLAPSED_KEY = "ui-collapsed";
 const THEME_OVERRIDE_KEY = "theme-override";
 
@@ -1644,6 +1518,10 @@ figma.ui.onmessage = async (message) => {
       return;
     case "show-nodes":
       return showNodes(message.nodeIds, message.select === true);
+    case "jump-to-node":
+      return jumpToNode(String(message.nodeId ?? "")).catch(
+        (err) => void figma.notify(messageOf(err), { error: true })
+      );
     case "server-request":
       return answerServerRequest(message.payload as ServerRequest);
   }

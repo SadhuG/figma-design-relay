@@ -44,6 +44,15 @@ export const RELAY_FEATURES = {
     since: "0.15.0",
     what: "continue a paged read from its cursor (it would read from the start instead)",
   },
+  sideStrokes: {
+    since: "0.15.2",
+    what: "set stroke weights per side (set_stroke_properties strokeTopWeight and the others)",
+  },
+  // Dropped only by a leader sent the whole batch: it would write the new files and refuse the rest.
+  screenshotOverwrite: {
+    since: "0.15.2",
+    what: "replace existing files (save_screenshots overwrite)",
+  },
 } as const;
 
 export type RelayFeature = keyof typeof RELAY_FEATURES;
@@ -83,6 +92,16 @@ export function requiredFeature(
     case "get_document":
     case "get_design_context":
       return typeof params.cursor === "string" ? "cursor" : undefined;
+    case "set_stroke_properties":
+      return ["Top", "Right", "Bottom", "Left"].some(
+        (side) => params[`stroke${side}Weight`] !== undefined
+      )
+        ? "sideStrokes"
+        : undefined;
+    case "save_screenshots":
+      return Array.isArray(params.items) && params.items.some((item) => item?.overwrite === true)
+        ? "screenshotOverwrite"
+        : undefined;
   }
 }
 
