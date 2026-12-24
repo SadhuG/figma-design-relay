@@ -67,6 +67,7 @@ Adding a tool? Use the `add-mcp-tool` skill — it is a checklist across both pa
   with `overwrite: true`): it opens a new temporary file beside the target, checks that the open
   file is the one inside the workspace, writes it, then renames it. Accepted residual: another
   user who can swap that folder several times during the save, or hard-link the temporary file.
+  Any local program can ask for it over `/rpc`, as it can ask for `run_script`.
   The new file keeps the old mode bits, not its group or ACL. Every other write stays exclusive
   (`wx`).
 - **The relay's `fileKey` is usually not a Figma file key.** `figma.fileKey` is exposed only to

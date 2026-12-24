@@ -122,7 +122,7 @@ test("a screenshot batch that overwrites goes on /rpc/v15.2 too, pinned or not",
     ];
     for (const options of [{}, { exact: true, session: "s1" }]) {
       const err = await follower
-        .sendWithParams("save_screenshots", undefined, { items }, "relay-a", options)
+        .sendWithParams("save_screenshots", undefined, { items }, "relay-a", undefined, options)
         .catch((e) => e);
       expect(err).toBeInstanceOf(Error);
       expect(err.message).toContain("older than 0.15.2");

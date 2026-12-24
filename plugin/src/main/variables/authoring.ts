@@ -35,23 +35,27 @@ const addModeWithHint = (
 };
 
 /**
- * Checks that the plan allows `count` more modes, before anything is changed: removing modes
- * deletes their values, so finding out halfway would lose them. Figma has no way to ask, so the
- * modes are added and taken away again (in the same undo step).
+ * Checks that the plan allows `peak` modes, before anything is changed: removing modes deletes
+ * their values, so finding out halfway would lose them. Figma has no way to ask, so modes are
+ * added and taken away again (in the same undo step). One is tried even when the count will not
+ * grow: a file can hold more modes than its plan allows, and then a removed one can't be replaced.
  */
 const requireRoomForModes = (
   collection: VariableCollection,
-  count: number,
+  peak: number,
   names: string[],
   toolName: string
 ) => {
   const probes: string[] = [];
+  const extra = Math.max(peak - collection.modes.length, 1);
   try {
-    for (let index = 0; index < count; index++) {
+    for (let index = 0; index < extra; index++) {
       probes.push(collection.addMode(`relay check ${index + 1}`));
     }
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
+    const message = messageOf(error);
+    const limit = Number(/Limited to (\d+) modes? only/.exec(message)?.[1]);
+    if (peak <= limit) return;
     const listed = names.map((name) => `"${name}"`).join(", ");
     throw new Error(
       `${toolName}: Figma refused to add ${listed} to "${collection.name}": ${message}. The number of modes per collection is limited by the file's Figma plan. Nothing was changed.`
@@ -61,18 +65,56 @@ const requireRoomForModes = (
   }
 };
 
+const isExtended = (
+  collection: VariableCollection | ExtendedVariableCollection
+): collection is ExtendedVariableCollection => collection.isExtension === true;
+
+/**
+ * An extended collection (Enterprise plan) takes its modes from its parent: none can be added, and
+ * one can be removed only once the parent has lost it. Checked before anything is renamed.
+ */
+const requireOwnModes = async (
+  collection: VariableCollection | ExtendedVariableCollection,
+  addModes: string[],
+  removeIds: ReadonlySet<string>,
+  toolName: string
+) => {
+  if (!isExtended(collection)) return;
+  const parent = await figma.variables.getVariableCollectionByIdAsync(
+    collection.parentVariableCollectionId
+  );
+  const inherited = collection.modes.find(
+    ({ modeId, parentModeId }) =>
+      removeIds.has(modeId) && parent?.modes.some((mode) => mode.modeId === parentModeId)
+  );
+  const refused = inherited
+    ? `mode "${inherited.name}" can only be removed there`
+    : addModes.length > 0 && "modes can only be added there";
+  if (!refused) return;
+  throw new Error(
+    `${toolName}: "${collection.name}" extends "${parent?.name ?? collection.parentVariableCollectionId}", so ${refused}. Nothing was changed.`
+  );
+};
+
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /**
  * Runs a batch of edits and, if Figma refuses one, takes back the ones already made, newest
  * first. Figma has refusals no check here can foresee (taken names, clashing scopes). `write`
- * hands over how to take back each edit before making it.
+ * hands over how to take back each edit before making it. Once `lost` has something to say, an
+ * edit is gone for good: the rest stays, and the error says what was lost.
  */
-const allOrNothing = (write: (takeBack: (step: () => void) => void) => void) => {
+const allOrNothing = (
+  write: (takeBack: (step: () => void) => void) => void,
+  lost: () => string | undefined = () => undefined
+) => {
   const steps: (() => void)[] = [];
   try {
     write((step) => steps.push(step));
   } catch (error) {
+    const message = messageOf(error).replace(/\.$/, "");
+    const loss = lost();
+    if (loss !== undefined) throw new Error(`${message}. ${loss}`);
     let putBack = true;
     for (const step of steps.reverse()) {
       try {
@@ -82,7 +124,7 @@ const allOrNothing = (write: (takeBack: (step: () => void) => void) => void) => 
       }
     }
     throw new Error(
-      `${messageOf(error).replace(/\.$/, "")}. ${
+      `${message}. ${
         putBack
           ? "Nothing was changed."
           : "Some earlier changes could not be put back; re-read them with get_variable_defs before retrying."
@@ -181,13 +223,28 @@ export const updateVariableCollection = async ({
     throw new Error(`${toolName}: a collection must keep at least one mode`);
   }
 
+  await requireOwnModes(collection, addModes, removeIds, toolName);
+
   const count = collection.modes.length;
   const finalCount = count + addModes.length - removeModes.length;
   // When every existing mode goes, the first new one is added while one old mode still stands.
   const peak = removeModes.length === count ? Math.max(finalCount, 2) : finalCount;
-  if (peak > count) requireRoomForModes(collection, peak - count, addModes, toolName);
+  if (addModes.length > 0) requireRoomForModes(collection, peak, addModes, toolName);
 
   const previous = describeCollection(collection);
+  const removedModes: Mode[] = [];
+  const removeMode = (mode: Mode) => {
+    collection.removeMode(mode.modeId);
+    removedModes.push(mode);
+  };
+  const addedModes: Mode[] = [];
+  const lostModes = () =>
+    removedModes.length === 0
+      ? undefined
+      : `The collection was partly updated; removed modes and their values: ${removedModes
+          .map((mode) => `"${mode.name}"`)
+          .join(", ")}. Re-read it with get_variable_defs before retrying.`;
+
   allOrNothing((takeBack) => {
     if (name !== undefined) {
       const before = collection.name;
@@ -199,42 +256,25 @@ export const updateVariableCollection = async ({
       if (before !== undefined) takeBack(() => collection.renameMode(mode.modeId, before));
       collection.renameMode(mode.modeId, to);
     }
-  });
 
-  const removedModes: Mode[] = [];
-  const removeMode = (mode: Mode) => {
-    collection.removeMode(mode.modeId);
-    removedModes.push(mode);
-  };
-  const addedModes: Mode[] = [];
-  const addMode = (modeName: string) => {
-    try {
-      addedModes.push({ modeId: addModeWithHint(collection, modeName, toolName), name: modeName });
-    } catch (error) {
-      if (removedModes.length === 0) throw error;
-      const message = error instanceof Error ? error.message : String(error);
-      const removed = removedModes.map((mode) => `"${mode.name}"`).join(", ");
-      throw new Error(
-        `${message} The collection was partly updated; removed modes and their values: ${removed}. Re-read it with get_variable_defs before retrying.`
-      );
+    const addMode = (modeName: string) => {
+      const modeId = addModeWithHint(collection, modeName, toolName);
+      takeBack(() => collection.removeMode(modeId));
+      addedModes.push({ modeId, name: modeName });
+    };
+    // Removing first lets a caller replace a mode at the plan's mode limit. A collection
+    // cannot drop to zero modes, so when every existing mode goes, the last one is removed
+    // only after the first new mode exists (the keep-one check above guarantees there is one).
+    const lastExisting = removeModes.length === count ? removeModes[count - 1] : undefined;
+    removeModes.filter((mode) => mode !== lastExisting).forEach(removeMode);
+    if (lastExisting) {
+      addMode(addModes[0]);
+      removeMode(lastExisting);
+      addModes.slice(1).forEach(addMode);
+    } else {
+      addModes.forEach(addMode);
     }
-  };
-
-  // Removing first lets a caller replace a mode at the plan's mode limit. A collection
-  // cannot drop to zero modes, so when every existing mode goes, the last one is removed
-  // only after the first new mode exists (the keep-one check above guarantees there is one).
-  const lastExisting =
-    removeModes.length === collection.modes.length
-      ? removeModes[removeModes.length - 1]
-      : undefined;
-  removeModes.filter((mode) => mode !== lastExisting).forEach(removeMode);
-  if (lastExisting) {
-    addMode(addModes[0]);
-    removeMode(lastExisting);
-    addModes.slice(1).forEach(addMode);
-  } else {
-    addModes.forEach(addMode);
-  }
+  }, lostModes);
   return {
     collectionId: collection.id,
     previous,
@@ -496,7 +536,7 @@ export const updateVariables = async ({ params }: OperationInput<"update_variabl
     applyMetadata(variable, item);
     for (const [modeId, value] of item.values) {
       const before = variable.valuesByMode[modeId];
-      if (before !== undefined) takeBack(() => variable.setValueForMode(modeId, before));
+      takeBack(() => variable.setValueForMode(modeId, before));
       if (value.kind === "literal") {
         variable.setValueForMode(modeId, value.value);
         continue;
