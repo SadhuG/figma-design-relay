@@ -1,6 +1,7 @@
 # Upstream v0.0.31 sync (0.15.2) live check: 2026-12-24
 
-**Status: passed**, in a design file, a FigJam board and a Slides deck.
+**Status: passed.** `28168cb` ran in a design file, a FigJam board and a Slides deck; `58faee5`, the
+final code, ran again in the design file, the only editor it affects.
 
 ## Setup
 
@@ -27,8 +28,8 @@ design file was enough. In the same commit the server changed one tool descripti
   its only mode. Both were refused, and the next call read both names as they were.
 - **Hug and Fill in a grid:** an auto-layout frame inside a grid frame took all four mixes of `HUG` and
   `FILL`. This was run on `28168cb`, by script.
-- **A value for every mode:** new colour, number, text and boolean variables each had one from the
-  start, so an edit can always be taken back.
+- **A value from the start:** a new colour, number, text and boolean variable each had a value in the
+  collection's only mode, which gives `update_variables` something to put back.
 
 ## Results on `28168cb`
 
