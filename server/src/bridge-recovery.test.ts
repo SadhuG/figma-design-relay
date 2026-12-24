@@ -324,6 +324,20 @@ describe("limits across a drop", () => {
     expect(asked(again)).toEqual([id]);
   });
 
+  test("after an answer past the cap, the lost script is over and its key is free again", async () => {
+    const id = await relay.lost(RUN_1, KEYED);
+    const back = await relay.plugin(RUN_1);
+    relay.age(id);
+    await back.reply(id, { data: 1 });
+    const repeat = await relay.run(KEYED);
+    expect(repeat.error).toContain("60-minute limit");
+    expect(repeat.error).not.toContain("may still be running");
+    relay.clock.skip(RETENTION_MS + 1);
+    relay.bridge.heartbeat();
+    void relay.run(KEYED);
+    expect(await back.id()).not.toBe(id);
+  });
+
   test("an answer past the cap ends a live job too, and says the script ended", async () => {
     const { target, id, call } = await relay.script(RUN_1, KEYED);
     relay.clock.skip(ABSOLUTE_CEILING_MS);
