@@ -1,6 +1,6 @@
 import { lstat, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { isInsideWorkspace, resolveWorkspacePath } from "../workspace-path.js";
+import { resolveWorkspacePath } from "../workspace-path.js";
 import { buildCodeConnectIndex } from "./index.js";
 import { identifier, parseCodeConnect, parseFigmaUrl } from "./parse.js";
 
@@ -50,17 +50,18 @@ export async function writeMapping(
     );
   }
   const base = await realpath(root);
-  const contain = () =>
+  const contain = (candidate = input.file) =>
     resolveWorkspacePath(
       base,
-      input.file,
+      candidate,
       label,
       "Code Connect mappings must live in the workspace so they can be committed."
     );
   const target = path.resolve(base, input.file);
   // A plain write would follow a link, even one to a file that does not exist yet.
-  const inside = isInsideWorkspace(base, target);
-  if (inside && (await lstat(target).catch(() => undefined))?.isSymbolicLink()) {
+  // Its folder is checked first, so that a path outside is never looked at.
+  await contain(path.dirname(target));
+  if ((await lstat(target).catch(() => undefined))?.isSymbolicLink()) {
     throw new Error(`${label} is a link. Write mappings to a regular file inside the workspace.`);
   }
   await contain();

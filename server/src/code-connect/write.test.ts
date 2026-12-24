@@ -105,5 +105,8 @@ describe("writeMapping", () => {
     await symlink(dir.file("target"), outside.file("Link.figma.tsx"), "junction");
     const beyond = write(outside.file("Link.figma.tsx"), "A", "40-1");
     await expect(beyond).rejects.toThrow(/outside the MCP server/);
+    await symlink(outside.path, dir.file("way-out"), "junction");
+    const through = write("way-out/Link.figma.tsx", "A", "40-1");
+    await expect(through).rejects.toThrow(/outside the MCP server/);
   });
 });
