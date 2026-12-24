@@ -88,10 +88,13 @@ describe("a tracked call", () => {
     expect(relay.job(id).response).toBeUndefined();
   });
 
-  test("is lost when the relay closes, with no timer left", async () => {
-    const { id } = await relay.running();
+  test.each([
+    ["script", "failed"],
+    ["running", "lost"],
+  ] as const)("(a %s) reads %s when the relay closes, with no timer left", async (stage, state) => {
+    const { id } = await relay[stage]();
     relay.bridge.close();
-    expect(relay.job(id)).toMatchObject({ state: "lost" });
+    expect(relay.job(id)).toMatchObject({ state });
     expect(relay.job(id).reason).toContain("Bridge closed");
     expect(relay.phase(id)).toBeUndefined();
     expect(relay.clock.waits().filter((ms) => ms > MINUTE)).toEqual([]);

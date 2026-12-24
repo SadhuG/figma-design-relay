@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { connectPlugin, startRelay, until } from "../testing/harness.js";
+import { errorOf, startRelay } from "../testing/harness.js";
 import { NO_STORED_JOB_CODE, type BridgeResponse, type ListedFile } from "../types.js";
 import { searchAcrossFiles, type SearchIo } from "./index.js";
 import { mergeSearchResults, type FileHit, type FileOutcome } from "./merge.js";
@@ -340,7 +340,7 @@ describe("searchAcrossFiles over the open files", () => {
   test("a key that passed to another session since the listing is refused and reported", async () => {
     const relay = await startRelay();
     const open = (session: string) =>
-      connectPlugin(relay.port, { fileKey: "k-sys", fileName: "Acme", session, durable: "1" });
+      relay.plugin({ fileKey: "k-sys", fileName: "Acme", session, durable: "1" });
     const first = await open("s1");
     let replacement: Awaited<ReturnType<typeof open>> | undefined;
     try {
@@ -348,8 +348,7 @@ describe("searchAcrossFiles over the open files", () => {
         listFiles: async () => {
           const listed = relay.bridge.listConnectedFiles(true);
           // Between the listing and the send, the file closes and another session takes its key.
-          first.terminate();
-          await until(() => relay.bridge.listConnectedFiles().length === 0);
+          await first.close();
           replacement = await open("s2");
           return listed;
         },
@@ -358,12 +357,12 @@ describe("searchAcrossFiles over the open files", () => {
             ...["search_design_system", undefined, params, fileKey, undefined, undefined, options]
           ),
       };
-      await expect(searchAcrossFiles(io, { query: "button" })).rejects.toThrow(
+      expect(await errorOf(searchAcrossFiles(io, { query: "button" }))).toContain(
         "another plugin session"
       );
       expect(replacement?.received).toEqual([]);
     } finally {
-      replacement?.terminate();
+      await replacement?.close();
       relay.stop();
     }
   });

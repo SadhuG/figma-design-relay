@@ -7,7 +7,15 @@ import { hookSchemaRefusals } from "./call-record.js";
 import { CallHistory } from "./history.js";
 import { Leader } from "./leader.js";
 import { Node } from "./node.js";
-import { connectPlugin, jsonOf, tempDir, textOf, toolsOver, until } from "./testing/harness.js";
+import {
+  connectPlugin,
+  errorOf,
+  jsonOf,
+  tempDir,
+  textOf,
+  toolsOver,
+  until,
+} from "./testing/harness.js";
 import type { FakePlugin } from "./testing/harness.js";
 import { png, toBase64 } from "./testing/images.js";
 import { registerTools } from "./tools.js";
@@ -171,7 +179,9 @@ test("a call that fails before dispatch is the leader's one failure, and no foll
   const args = { source: "a.png", targetNodeId: "1:2", x: 4 };
   const result = await toolsOver(leaderNode, undefined, port).get("create_image")!.call(args);
   expect(result.isError).toBe(true);
-  await expect(leaderNode.sendWithParams("get_node", ["1:1"], {}, "relay-gone")).rejects.toThrow();
+  expect(await errorOf(leaderNode.sendWithParams("get_node", ["1:1"], {}, "relay-gone"))).not.toBe(
+    ""
+  );
   expect(outcomes()).toEqual(["create_image validation", "get_node not-connected"]);
   expect(new Node(port).startCall("create_image")).toBeUndefined();
 });

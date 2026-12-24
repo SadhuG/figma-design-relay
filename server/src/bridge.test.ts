@@ -14,7 +14,7 @@ import {
 import { timeoutMessage } from "./job-messages.js";
 import { ABSOLUTE_CEILING_MS, WAIT_LIMIT_MS } from "./jobs.js";
 import { Node } from "./node.js";
-import { connectPlugin, until } from "./testing/harness.js";
+import { connectPlugin, errorOf, until } from "./testing/harness.js";
 import { RUN_1, RUN_2, useRelay } from "./testing/live.js";
 import { isWindowKey } from "./types.js";
 import { VERSION } from "./version.js";
@@ -672,7 +672,7 @@ describe("what a plugin says of itself on connecting", () => {
     await relay.plugin("fileKey=x&relayKey=%20relay-abc-12345678%20&session=s2");
     expect(relay.files()).toEqual(["k1", "relay-abc-12345678"]);
     expect((await relay.read("k1")).data).toBe("ok");
-    await expect(relay.plugin("fileKey=%20%20&session=s3")).rejects.toBeDefined();
+    expect(await errorOf(relay.plugin("fileKey=%20%20&session=s3"))).not.toBe("");
   });
 
   // Only the search's fan-out needs sessions, to pin each file to the run it was listed under.

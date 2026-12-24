@@ -17,6 +17,8 @@ paths:
   an MCP error result.
 - `server/src/testing/harness.ts` — the tests' fake node, fake plugin and real relay on a free port.
   Use it rather than writing sockets by hand.
+  `testing/live.ts` adds a relay per test on a clock the test moves. For a call that waits on a live
+  socket use the harness's `errorOf`, not `expect().rejects`, which crashes Bun 1.4.
 
 Adding a tool? Use the `add-mcp-tool` skill — it is a checklist across both packages.
 

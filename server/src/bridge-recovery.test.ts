@@ -245,6 +245,7 @@ describe("whose job it is", () => {
     const { target, id } = await relay.script();
     closing(target);
     const older = await relay.plugin("fileKey=target&durable=1");
+    expect(relay.phase(id)).toBe("live");
     await relay.cancel(id, "target");
     await older.settle();
     expect(older.of("cancel_job")).toEqual([]);

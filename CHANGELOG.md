@@ -21,6 +21,27 @@ Versions `0.9.0`–`0.11.0` have no tag of their own, so their headings have no 
 
 ## [Unreleased]
 
+## [0.15.2] - 2026-12-24
+
+The relay server has the same 72 tools and answers in half the lines. The plugin is unchanged.
+
+### Changed
+
+- The server's source went from 22,406 lines to 13,281 and its tests from 28,783 to 12,151: half
+  in all (41% of the source, 58% of the tests). In a sample of 318 planted bugs in the code that
+  connects to Figma, the shorter test suite catches 81%, the same as the longer one.
+- The browser serializer at `/html-to-figma.js` is a third smaller (48 kB to 30 kB).
+- `process_image` and `create_connector` describe every parameter in full, for clients that can't
+  follow references inside a schema.
+- A few error messages read differently: an image, SVG or layers file outside the project folder, a
+  file that is a broken link, a Code Connect file that is a link. When a plugin answers one node of
+  `get_code_connect_suggestions` badly, the other nodes still get their suggestions.
+
+### Fixed
+
+- An SVG or layers file that changes while the relay reads it is refused, as images already were.
+- Web images: more unusual spellings of private network addresses are refused.
+
 ## [0.15.1] - 2026-12-23
 
 The Figma plugin has the same tools, panel and answers in half the source.
@@ -814,7 +835,8 @@ Phase 1: `run_script`, the Plugin API escape hatch (R1–R10). The first version
 
 The upstream `@gethopp/figma-mcp-bridge` code this fork started from.
 
-[Unreleased]: https://github.com/SadhuG/figma-design-relay/compare/v0.15.1...HEAD
+[Unreleased]: https://github.com/SadhuG/figma-design-relay/compare/v0.15.2...HEAD
+[0.15.2]: https://github.com/SadhuG/figma-design-relay/compare/v0.15.1...v0.15.2
 [0.15.1]: https://github.com/SadhuG/figma-design-relay/compare/v0.15.0...v0.15.1
 [0.15.0]: https://github.com/SadhuG/figma-design-relay/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/SadhuG/figma-design-relay/compare/v0.13.0...v0.14.0

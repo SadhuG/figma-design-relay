@@ -105,7 +105,10 @@ export const jsonOf = (result: ToolResult): any =>
 type ConnectArgs = Parameters<typeof connectPlugin> extends [number, ...infer Rest] ? Rest : never;
 export type FakePlugin = Awaited<ReturnType<typeof connectPlugin>>;
 
-/** The message a promise rejects with; empty when it doesn't. */
+/**
+ * The message a promise rejects with; empty when it doesn't. Use it, not `expect().rejects`, for
+ * anything that waits on a socket: Bun 1.4 crashes when `rejects` waits for live connections.
+ */
 export const errorOf = (promise: Promise<unknown>): Promise<string> =>
   promise.then(
     () => "",

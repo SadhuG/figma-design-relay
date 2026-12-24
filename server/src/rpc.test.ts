@@ -572,7 +572,8 @@ test("failed attempts to lead leave no timer running", async () => {
     stop(timer);
   });
   const node = new Node(port);
-  for (let i = 0; i < 3; i++) await expect(node.becomeLeader()).rejects.toThrow("already in use");
+  for (let i = 0; i < 3; i++)
+    expect(await errorOf(node.becomeLeader())).toContain("already in use");
   node.stop();
   expect(active.size).toBe(0);
   set.mockRestore();
