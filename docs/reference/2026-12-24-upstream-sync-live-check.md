@@ -4,13 +4,31 @@
 
 ## Setup
 
-- **Candidate:** branch `chore/sync-upstream-2026-12-23` at `28168cb`, the last commit that
-  changes code. `plugin/dist/code.js` SHA-256 `7137748d142c0a11…`, `index.html` `1f33591ffb34ef72…`.
+- **Candidate:** branch `chore/sync-upstream-2026-12-23` at `58faee5`, the last commit that
+  changes code. `plugin/dist/code.js` SHA-256 `9830519f4ca76a18…`, `index.html` `1f33591ffb34ef72…`.
 - **Relay:** the candidate's own leader on 127.0.0.1:1996 (`server/.smoke/hold-leader.mjs`). The Dev
   plugin (**Dev: sync-upstream-2026-12-23, port 1996**) was started again in each file after the build.
 - **Calls:** all through a follower, each result read back with a separate `run_script`.
 - **Figma:** the desktop app on a Starter plan, scratch files only: **DS** (design), an untitled
   FigJam board and an untitled Slides deck. The runs removed what they made.
+
+## Results on `58faee5` (2026-12-25)
+
+This commit changes only `authoring.ts` in the plugin, whose tools run in design files, so the
+design file was enough. In the same commit the server changed one tool description.
+
+| What ran                                         | Result   |
+| ------------------------------------------------ | -------- |
+| `upstream-live.mjs` in the design file           | 37 of 37 |
+| `jobs-live.mjs`, the same six scenarios as below | 6 of 6   |
+
+- **Refused mode changes (by hand):** on this one-mode plan, `update_variable_collection` was asked to
+  rename a collection and its mode and add a second mode, then to rename the collection and replace
+  its only mode. Both were refused, and the next call read both names as they were.
+- **Hug and Fill in a grid:** an auto-layout frame inside a grid frame took all four mixes of `HUG` and
+  `FILL`. This was run on `28168cb`, by script.
+- **A value for every mode:** new colour, number, text and boolean variables each had one from the
+  start, so an edit can always be taken back.
 
 ## Results on `28168cb`
 
@@ -68,5 +86,6 @@ the name. Unit tests cover that wait; it has not been seen working live.
 ## Not run
 
 - **Dev Mode:** it needs a paid seat. Unit tests cover its refusals.
+- **Extended collections:** they need the Enterprise plan. Unit tests cover the refusals.
 - **A second variable mode:** the Starter plan allows one mode per collection. The refusal was
   checked, and that it changes nothing.
