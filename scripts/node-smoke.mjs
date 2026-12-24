@@ -306,7 +306,7 @@ export async function runSmoke(serverDir) {
 
   try {
     // The test image is made with the server's own codecs, so no fixture file is needed.
-    const codecs = await import(
+    const { encodePixels, loadCodecs } = await import(
       pathToFileURL(path.join(serverDir, "dist", "image-codecs.js")).href
     );
     const width = 1200;
@@ -321,7 +321,7 @@ export async function runSmoke(serverDir) {
         rgba[i + 3] = x < 100 ? 80 : 255; // a see-through strip down the left edge
       }
     }
-    const png = await codecs.encodePixels(rgba, width, height, "png");
+    const png = await encodePixels(await loadCodecs("smoke"), { rgba, width, height }, "png");
     await writeFile(path.join(work, "source.png"), png);
     console.log(`made ${width}x${height} source.png (${png.length} bytes) in ${work}`);
 
