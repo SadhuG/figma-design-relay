@@ -482,6 +482,15 @@ describe("a job in the chip", () => {
 });
 
 describe("what the agent just read or drew", () => {
+  test("Go to layer sends the id as typed, and nothing for an empty field", () => {
+    const p = connected();
+    const sent = p.posts.length;
+    p.panel.jumpTo("  ");
+    expect(p.posts).toHaveLength(sent);
+    p.panel.jumpTo("12-345");
+    expect(p.posts.at(-1)).toEqual({ type: "jump-to-node", nodeId: "12-345" });
+  });
+
   test("Selection sent shows for 10 s after the working state, and Show in canvas zooms to it", () => {
     const p = connected({}, { selectionCount: 2, selectionIds: ["1:2", "1:1"] });
     const asked = p.request("r1");

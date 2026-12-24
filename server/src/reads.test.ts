@@ -4,6 +4,7 @@ import path from "node:path";
 import ts from "typescript";
 import { CAPABILITIES } from "../../plugin/src/main/capabilities";
 import { layoutActions } from "../../plugin/src/main/layout-actions";
+import { registry } from "../../plugin/src/main/registry";
 import { isEditingRequest } from "../../plugin/src/main/undo";
 import { CHANGING_REQUESTS, READ_REQUESTS, isReadRequest } from "./reads.js";
 
@@ -33,12 +34,17 @@ const requestTypesIn = (source: string): string[] => {
   return [...new Set(keys)].sort();
 };
 
-/** Every request type the plugin's dispatcher handles: its table and the layout actions. */
+/** What each spread in the table holds. Another one would fail the test below. */
+const SPREADS: Record<string, object> = {
+  "...layoutHandlers": layoutActions,
+  "...upstreamHandlers": registry,
+};
+
+/** Every request type the plugin's dispatcher handles: its table and those two. */
 const pluginRequestTypes = (): string[] => {
   const code = path.join(import.meta.dir, "..", "..", "plugin", "src", "main", "code.ts");
-  // The one spread, built from `layoutActions`. Another one would fail the test below.
   return requestTypesIn(readFileSync(code, "utf8"))
-    .flatMap((key) => (key === "...layoutHandlers" ? Object.keys(layoutActions) : key))
+    .flatMap((key) => (key in SPREADS ? Object.keys(SPREADS[key]) : key))
     .sort();
 };
 

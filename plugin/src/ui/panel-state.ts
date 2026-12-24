@@ -277,6 +277,11 @@ export class PanelState {
     this.changed();
   }
 
+  /** Go to layer. The main thread checks the id and answers a wrong one with a notification. */
+  jumpTo(nodeId: string): void {
+    if (nodeId.trim() !== "") this.post({ type: "jump-to-node", nodeId });
+  }
+
   retryNow(): void {
     this.retries = 0;
     this.dial();

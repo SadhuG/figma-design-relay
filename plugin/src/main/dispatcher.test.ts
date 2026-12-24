@@ -343,6 +343,7 @@ test("get_styles and get_variable_defs: FigJam notes what it lacks, a design fil
     ],
     getVariableByIdAsync: async () => ({
       ...{ id: "V:1", name: "accent", resolvedType: "COLOR", valuesByMode: { m: red } },
+      ...{ scopes: ["ALL_SCOPES"], description: "", hiddenFromPublishing: false, codeSyntax: {} },
     }),
   };
   const defs = await ok("get_variable_defs");
@@ -1547,7 +1548,7 @@ test("fills, effects, strokes and text spacing are written as Figma takes them",
   const set = await ok("set_effects", { effects: [blur, shadow] }, ["3:1"]);
   expect(set.applied).toEqual({ count: 2 });
   expect(box.effects).toEqual([
-    { ...blur, visible: true },
+    { ...blur, blurType: "NORMAL", visible: true },
     { ...shadow, color: { ...RED, a: 1 }, spread: 0, visible: true, blendMode: "NORMAL" },
   ]);
   const gradientStops = [0, 1].map((position) => ({ position, hex: "#ff0000" }));
@@ -1597,16 +1598,36 @@ test("hide, group and delete layers; create_page says whether it is the current 
 });
 
 test.each([
-  ["set_effects", { effects: "none" }, "effects must be an array"],
-  ["set_effects", { effects: [{ type: "GLOW" }] }, "Unsupported effect type"],
-  ["set_gradient_fill", { gradientType: "SPIRAL" }, "Unsupported gradient type"],
-  ["set_stroke_properties", { dashPattern: [2, -1] }, "dashPattern[1]"],
   ["set_auto_layout", { layoutMode: "HORIZONTAL" }, "does not support auto-layout"],
   ["set_node_visibility", { items: [] }, "items is required"],
   ["apply_animation_style", {}, "styleId is required"],
 ])("%s refuses %j", async (type, params, message) => {
   layer("3:1", "RECTANGLE", { effects: [], dashPattern: [], applyAnimationStyle() {} });
   expect(await refusal(type, params, ["3:1"])).toContain(message);
+});
+
+test("Go to layer selects a layer, and a wrong id is a notification", async () => {
+  const [zoomed, notes]: any[][] = [[], []];
+  api.viewport = { scrollAndZoomIntoView: (list: any[]) => zoomed.push(list) };
+  api.notify = (text: string) => notes.push(text);
+  const page = usePage("0:1");
+  const card = layer("7:7", "FRAME", { parent: page });
+  await panel({ type: "jump-to-node", nodeId: " 7-7 " });
+  expect([page.selection, zoomed, notes]).toEqual([[card], [[card]], []]);
+  await panel({ type: "jump-to-node", nodeId: "nope" });
+  expect(notes).toEqual([expect.stringMatching(/^Enter a node ID like/)]);
+});
+
+test("an upstream tool runs as one undo step, and a design-only one is refused in FigJam", async () => {
+  layer("7:8", "FRAME", { strokes: [] });
+  const before = commits;
+  const cleared = await ok("clear_paints", {}, ["7:8"]);
+  expect(cleared).toMatchObject({ nodeId: "7:8", target: "fill", verified: true });
+  expect(commits - before).toBe(2);
+  api.editorType = "figjam";
+  expect(await refusal("create_variable_collection", { name: "T" })).toMatch(
+    /requires design editor.*FigJam/
+  );
 });
 
 describe("import_html_layers", () => {

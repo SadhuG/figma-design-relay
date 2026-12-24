@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdtemp, rm, utimes, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rename, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { ImageCache, MAX_ENTRIES_PER_FILE, resolveImageSource } from "./image-cache.js";
@@ -33,6 +33,35 @@ test("changed mtime misses", async () => {
   const changed = await resolveImageSource("a.png", dir, cache);
   expect(cache.get("f", changed.key)).toBeUndefined();
 });
+
+// Between the containment check and the read, create_image and set_image_fill look files up.
+test("a folder swapped for an outside link before the read is refused", async () => {
+  const workspace = path.join(dir, "workspace");
+  const outside = path.join(dir, "outside");
+  await mkdir(path.join(workspace, "pics"), { recursive: true });
+  await mkdir(outside);
+  await writeFile(path.join(workspace, "pics", "a.png"), "mine");
+  await writeFile(path.join(outside, "a.png"), "private");
+  const image = await resolveImageSource("pics/a.png", workspace, new ImageCache());
+  expect(Buffer.from(await image.load(), "base64").toString()).toBe("mine");
+  await rename(path.join(workspace, "pics"), path.join(workspace, "moved"));
+  await symlink(outside, path.join(workspace, "pics"), "junction");
+  await expect(image.load()).rejects.toThrow("outside the MCP server working directory");
+});
+
+test.skipIf(process.platform === "win32")(
+  "a file swapped for a link to an outside file before the read is refused",
+  async () => {
+    const workspace = path.join(dir, "workspace");
+    await mkdir(workspace);
+    await writeFile(path.join(workspace, "a.png"), "mine");
+    await writeFile(path.join(dir, "private.png"), "private");
+    const image = await resolveImageSource("a.png", workspace, new ImageCache());
+    await rm(path.join(workspace, "a.png"));
+    await symlink(path.join(dir, "private.png"), path.join(workspace, "a.png"));
+    await expect(image.load()).rejects.toThrow("outside the MCP server working directory");
+  }
+);
 
 test("url keys", () => {
   const cache = new ImageCache();

@@ -43,10 +43,10 @@ This file holds only what applies to every task. The rest loads when it is relev
 | root      | `bun scripts/package-release.mjs <dir>`   | stage the release archive's folder from both builds; refuses a dev-slot build                                                                                                                                                                                                                                                                                                                           |
 | root      | `bun scripts/dev-slot.mjs [name]`         | in a feature worktree: claim its dev plugin name and port (1995–2019)                                                                                                                                                                                                                                                                                                                                   |
 | `server/` | `bun run build`                           | `tsc` → `dist/`; this is the server's type-check                                                                                                                                                                                                                                                                                                                                                        |
-| `server/` | `bun test`                                | 1814 tests (2 Windows skips): schemas, call history and per-call records, HTML images and report, image cache, the html-to-figma serializer, paged reads, jobs, get_job and cancel_job, instructions, versions, screenshot results, transport, file safety, SVG loader, follower round trips, codegen, assets, Code Connect, Mermaid, dashboard, relay-status, image runner, codecs and fetch, `fields` |
+| `server/` | `bun test`                                | 1860 tests (4 Windows skips): schemas, call history and per-call records, HTML images and report, image cache, the html-to-figma serializer, paged reads, jobs, get_job and cancel_job, instructions, versions, screenshot results, transport, file safety, SVG loader, follower round trips, codegen, assets, Code Connect, Mermaid, dashboard, relay-status, image runner, codecs and fetch, `fields` |
 | `plugin/` | `bun run typecheck`                       | `tsc --noEmit`; must stay at zero errors                                                                                                                                                                                                                                                                                                                                                                |
 | `plugin/` | `bun run build`                           | typecheck, then two Vite passes: UI, then `main`                                                                                                                                                                                                                                                                                                                                                        |
-| `plugin/` | `bun test`                                | 518 tests: scripts, saved helpers, image fills, HTML import, paged reads, free space, notes, plan limits, script guard, plugin jobs, edit queue, change records, error hints, retries, undo steps, file identity, fonts, layout check, screenshot budget, serializer, read progress, capability table, library tools, diagrams, prototypes, layout, batches, dispatch, HTML images, panel and theme     |
+| `plugin/` | `bun test`                                | 705 tests: scripts, saved helpers, image fills, HTML import, paged reads, free space, notes, plan limits, script guard, plugin jobs, edit queue, change records, error hints, retries, undo steps, file identity, fonts, layout check, screenshot budget, serializer, read progress, capability table, library tools, diagrams, prototypes, layout, batches, dispatch, HTML images, panel and theme     |
 
 Tests live beside the code as `*.test.ts` (excluded from both tsconfigs). CI (`.github/workflows/ci.yml`)
 runs all of the above on every push to every branch.
@@ -71,7 +71,7 @@ server/src/
   dashboard-http.ts guard, headers and file table for the status page
   election.ts   leader election
   schema.ts     Zod input schemas + the RPC validation layer
-  tools.ts      all 72 MCP tool registrations
+  tools.ts      all 101 MCP tool registrations
   fields.ts     the opt-in `fields` filter the JSON read tools apply to their replies
   content.ts    typed MCP content blocks (text + image) for tool results
   screenshot-result.ts get_screenshot's image blocks, tile labels and the per-call budget
@@ -149,6 +149,11 @@ plugin/src/
                             matcher and ranker, and permission refusals → actionable errors
   main/undo.ts              isEditingRequest; one undo step per editing call
   main/retry.ts             retries image uploads on Figma's connection blips
+  main/registry.ts          the 29 tools ported from upstream v0.0.31, plus the fill, effect and stroke
+                            setters: request type → operation, spread into code.ts's `handlers`
+  main/{appearance,components,figma,imports,layout,prototype,session,styles,text,variables}/
+                            those operations, in upstream's folders so a later sync merges into
+                            the same files; batch.ts and params.ts are their shared helpers
   theme.ts                  the panel's theme rules and a dev build's override, shared by main and ui
   html-figma/               vendored html-to-figma importer (Figma half); fixtures/ holds the
                             fidelity page, its PNG and its exported JSON

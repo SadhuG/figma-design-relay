@@ -3,8 +3,8 @@ import { ImageAddressRefusal } from "./image-fetch.js";
 import type { ImageOp } from "./image-runner.js";
 import { checkInlineSide, isOverSourceLimit, MAX_SOURCE_PIXELS } from "./image-math.js";
 import { readImageSize } from "./image-size.js";
-import { isSameFile, nodeFs, readAtMost, type SvgFileHandle, type SvgFs } from "./svg.js";
-import { isInsideWorkspace, resolveWorkspacePath } from "./workspace-path.js";
+import { nodeFs, readAtMost, type SvgFileHandle, type SvgFs } from "./svg.js";
+import { isInsideWorkspace, isSameFile, resolveWorkspacePath } from "./workspace-path.js";
 
 /**
  * Largest source file process_image reads, from any source kind.
@@ -235,28 +235,29 @@ function checkSourceLimit(width: number, height: number): void {
  * and checked before the open, the opened file's identity is checked against the path after it,
  * and the read is bounded by the size the descriptor reported (itself under the 64 MiB cap), so
  * a file swapped or grown in between is refused rather than read. With `headerBytes`, only that
- * many bytes from the start are read.
+ * many bytes from the start are read. `label` names the parameter in errors.
  */
-async function readImageFile(
+export async function readImageFile(
   input: string,
   cwd: string,
   fs: SvgFs,
-  headerBytes?: number
+  headerBytes?: number,
+  label = "source.path"
 ): Promise<{ bytes: Uint8Array; size: number }> {
   const notFound = () =>
     new Error(`Image file not found: ${input}. Check the path, relative to ${cwd}.`);
   const notFile = () =>
-    new Error(`source.path is not a regular file: ${input}. Pass an image file, not a folder.`);
+    new Error(`${label} is not a regular file: ${input}. Pass an image file, not a folder.`);
   const changed = (when: "opened" | "read") =>
     new Error(
       `The image file changed while it was being ${when}: ${input}. Wait until nothing is writing it, then retry.`
     );
 
-  const lexical = await resolveWorkspacePath(cwd, input, "source.path");
+  const lexical = await resolveWorkspacePath(cwd, input, label);
   const root = await fs.realpath(path.resolve(cwd));
   const outside = () =>
     new Error(
-      `source.path resolves outside the MCP server working directory (${root}). Choose a path inside the workspace.`
+      `${label} resolves outside the MCP server working directory (${root}). Choose a path inside the workspace.`
     );
   let real: string;
   try {

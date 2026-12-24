@@ -115,6 +115,29 @@ Every tip carries a mark:
   description) A script you want to be able to cancel is the exception: pause 20 ms between
   batches of work, not per node (see _Timeouts, jobs and duplicates_).
 
+## Components, variables and styles
+
+These tools run in design files only, except `set_image_fill` (also FigJam) and `clear_paints`
+(every editor except Dev Mode). _fixed in v0.15.2_ (before that, all of this needed `run_script`)
+
+- **Build in this order:** variables, then styles, then components, then instances. Each step can
+  refer to the one before it.
+- **Name or id both work** for local variables, collections, modes and styles. A name that matches
+  several is refused with the candidate ids. Library variables and styles are not covered: bring
+  those in with `import_library_asset`.
+- **`create_variables` and `update_variables` check the whole list first.** A wrong type, mode,
+  alias or library variable is refused before anything is written. If Figma itself refuses an item,
+  such as a taken name or a scope that doesn't fit, the items already done are put back.
+- **Anything that deletes needs `confirm: true`:** `delete_variables`, `delete_styles`,
+  `delete_component_property`, and removing modes with `update_variable_collection`.
+- **`set_reactions` replaces every reaction on the layer.** Send back the ones to keep, read
+  with `get_prototype_connections`. Leave out one whose destination reads `missing`: Figma has no
+  layer to link it to, so the call is refused. The reply returns what was there before.
+- **An extended collection takes its modes from its parent.** Add or remove a mode in the parent;
+  the call is refused, naming it, before anything changes.
+- **A plan can cap the modes in a collection.** Figma's refusal says so, and `whoami` then
+  remembers the limit.
+
 ## Text and fonts
 
 - **Load each font once, up front.** Collect every family and style the script uses, dedupe, and
