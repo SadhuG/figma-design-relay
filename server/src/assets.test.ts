@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
-import { readFile, symlink } from "node:fs/promises";
+import { mkdir, readFile, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { exportAssets, findExportableNodes } from "./assets.js";
 import type { SerializedNode } from "./codegen/tokens.js";
@@ -66,5 +66,20 @@ describe("exportAssets", () => {
     }
     expect(existsSync(beside)).toBe(false);
     expect(existsSync(outside.file("assets"))).toBe(false);
+  });
+
+  test("never writes through a link at the asset's own name, dangling or not", async () => {
+    await writeFile(outside.file("kept.svg"), "private");
+    await mkdir(dir.file("links"));
+    for (const [nodeId, target] of [
+      ["1:1", "kept.svg"],
+      ["1:2", "gone.svg"],
+    ]) {
+      const name = `links/icon-search-${nodeId.replace(":", "-")}.svg`;
+      await symlink(outside.file(target), dir.file(name), "junction");
+      await expect(exportAssets(node, [nodeId], "links")).rejects.toThrow(/outside|link/);
+    }
+    expect(await readFile(outside.file("kept.svg"), "utf8")).toBe("private");
+    expect(existsSync(outside.file("gone.svg"))).toBe(false);
   });
 });

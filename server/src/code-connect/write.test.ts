@@ -42,6 +42,7 @@ figma.connect(Icons.Search, "${url("1-2")}", {
 
 describe("writeMapping", () => {
   const dir = tempDir();
+  const outside = tempDir();
   const write = (file: string, ...args: Parameters<typeof mapping>) =>
     writeMapping(dir.path, { ...mapping(...args), file });
   const read = (file: string) => readFile(dir.file(file), "utf8");
@@ -100,5 +101,9 @@ describe("writeMapping", () => {
     await mkdir(dir.file("target"));
     await symlink(dir.file("target"), dir.file("Link.figma.tsx"), "junction");
     await expect(write("Link.figma.tsx", "A", "40-1")).rejects.toThrow(/is a link/);
+    // Outside, it doesn't say whether the path is one.
+    await symlink(dir.file("target"), outside.file("Link.figma.tsx"), "junction");
+    const beyond = write(outside.file("Link.figma.tsx"), "A", "40-1");
+    await expect(beyond).rejects.toThrow(/outside the MCP server/);
   });
 });

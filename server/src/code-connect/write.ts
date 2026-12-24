@@ -1,6 +1,6 @@
 import { lstat, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { resolveWorkspacePath } from "../workspace-path.js";
+import { isInsideWorkspace, resolveWorkspacePath } from "../workspace-path.js";
 import { buildCodeConnectIndex } from "./index.js";
 import { identifier, parseCodeConnect, parseFigmaUrl } from "./parse.js";
 
@@ -59,8 +59,8 @@ export async function writeMapping(
     );
   const target = path.resolve(base, input.file);
   // A plain write would follow a link, even one to a file that does not exist yet.
-  const info = await lstat(target).catch(() => undefined);
-  if (info?.isSymbolicLink()) {
+  const inside = isInsideWorkspace(base, target);
+  if (inside && (await lstat(target).catch(() => undefined))?.isSymbolicLink()) {
     throw new Error(`${label} is a link. Write mappings to a regular file inside the workspace.`);
   }
   await contain();

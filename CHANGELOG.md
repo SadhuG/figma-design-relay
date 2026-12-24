@@ -28,7 +28,7 @@ unchanged.
 
 ### Changed
 
-- The server's source went from 24,163 lines to 14,211 and its tests from 29,180 to 12,394: half
+- The server's source went from 24,163 lines to 14,211 and its tests from 29,180 to 12,422: half
   in all (41% of the source, 58% of the tests). In a sample of 318 planted bugs in the code that
   connects to Figma, the shorter test suite catches 81%, the same as the longer one.
 - The browser serializer at `/html-to-figma.js` is a third smaller (48 kB to 30 kB).

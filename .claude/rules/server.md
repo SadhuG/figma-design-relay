@@ -266,8 +266,8 @@ lost?, version }`, never params, results or error text — to `~/.figma-design-r
   schema drops it and an older plugin ignores it, so the "next part" would quietly be the first
   part; the bridge refuses it on an older socket (read again without a cursor, or relaunch).
   A follower sends every call with such a parameter (`requiredFeature`)
-  on `/rpc/v15` (`GUARDED_RPC_PATH`), which a current leader serves exactly like `/rpc` and a
-  0.14 or older leader answers 404 before dispatch, so a leader swap between the lookup and the
+  on `/rpc/v15` (`GUARDED_RPC_PATH`), or `/rpc/v15.2` for one added in 0.15.2, which a current leader serves exactly like `/rpc` and a
+  leader older than that answers 404 before dispatch, so a leader swap between the lookup and the
   send can't strip the parameter; the follower turns the 404 into a `validation` refusal.
   (Release 3's `/rpc/jobs` stays for 0.14 keyed calls when its branch merges.) A checked call goes to the checked file's own key, and
   the bridge refuses it again on the socket itself when that plugin is too old
@@ -290,7 +290,7 @@ lost?, version }`, never params, results or error text — to `~/.figma-design-r
   so the route keeps the dashboard's Host and Origin checks but skips the `Sec-Fetch-Site` one.
   Accepted cost: any web page can tell that a relay is running by probing 127.0.0.1:1994–2019
   for the script. The file is static and reads nothing from the relay; every other route stays
-  same-origin. A refusal says to use a script tag, not fetch (`serializerRefusal`).
+  same-origin. A refusal says to use a script tag, not fetch (`dashboard-http.ts`).
 - **Follower telemetry is bounded to 256 labels.** Every heartbeat or RPC observation expires
   labels silent for over 60 seconds, then refreshes the current label. At capacity, the least
   recently observed label is evicted (observation order breaks clock ties). The registry prunes on

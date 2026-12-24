@@ -90,7 +90,6 @@ export async function getCodeConnectSuggestions(
       const response = await sender.sendWithParams("get_context_for_code_connect", [nodeId]);
       scope ??= answeringScope(response, fileKey, index);
       if (response.error) throw new Error(response.error);
-      answered += 1;
       const { id: target, name = "" } = response.data as Component;
       const mappedTo = scope.isName ? undefined : index.lookup(target, scope.key);
       suggestions.push({
@@ -99,6 +98,7 @@ export async function getCodeConnectSuggestions(
         name,
         ...(mappedTo ? { mappedTo } : { candidates: scoreCandidates(name, exported) }),
       });
+      answered += 1;
     } catch (err) {
       scope ??= answeringScope(fileOfError(err), fileKey, index);
       suggestions.push({ nodeId, error: errorText(err) });

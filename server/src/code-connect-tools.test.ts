@@ -159,6 +159,8 @@ describe("reads scope mappings by the file that answered", () => {
       { nodeId: "1:1", error: "Component not found" },
       { nodeId: "1:2", error: "Component not found" },
     ]);
+    const empty = fakeNode(() => ({ data: null, fileKey: KEY_A, session: "s1" }));
+    expect((await callTool(empty, "get_code_connect_suggestions", args)).isError).toBe(true);
   });
 });
 

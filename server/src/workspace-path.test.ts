@@ -10,6 +10,8 @@ beforeAll(async () => {
   await real.mkdir(root.file("..icons"));
   await real.writeFile(root.file("..icons/a.txt"), "0123456789");
   await real.writeFile(root.file("b.txt"), "0123456789");
+  // Windows file ids are too long for a number, so two files can share one: the time tells them apart.
+  await real.utimes(root.file("b.txt"), 1, 1);
   await real.writeFile(outside.file("secret.txt"), "secret");
   // A junction is the directory link Windows allows without a privilege.
   await real.symlink(outside.path, root.file("linked"), "junction");

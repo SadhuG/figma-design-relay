@@ -137,11 +137,15 @@ describe("the leader's /rpc", () => {
     await post("/rpc", { tool: "get_node", nodeIds: ["1:1"], fileKey: "relay-gone-1" }, as("4242"));
     await fetch(`${url}/ping`);
     expect(await follower.pingLeader()).toBe(true);
-    const [self, other] = leader.getFollowers().active();
-    expect([self.instance, other]).toEqual([
-      INSTANCE_ID,
-      expect.objectContaining({ instance: "4242", calls: 1 }),
-    ]);
+    // Both may be seen in the same millisecond, so in either order.
+    const seen = new Map(
+      leader
+        .getFollowers()
+        .active()
+        .map((entry) => [entry.instance, entry])
+    );
+    expect([...seen.keys()].sort()).toEqual(["4242", INSTANCE_ID].sort());
+    expect(seen.get("4242")).toMatchObject({ calls: 1 });
     expect(bridge.getActivity().recent()[0]).toMatchObject({
       ...{ tool: "get_node", ok: false, origin: { kind: "follower", instance: "4242" } },
     });

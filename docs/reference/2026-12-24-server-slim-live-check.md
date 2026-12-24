@@ -8,6 +8,9 @@ rather than one new feature.
 
 - **Candidate:** branch `chore/server-slim` at `4fe1ce0`, which holds PR #50 (0.15.2, 29 design
   system tools) and the slim-down. The plugin's code is PR #50's; only its version differs.
+- **After that commit:** two review fixes in Code Connect. Its tools were run again on the final
+  build: suggestions for a component beside a missing layer, for a missing layer alone (an error), a
+  mapping outside the folder (refused) and one inside it (written).
 - **Relay:** the candidate's own leader on 127.0.0.1:1997 (`server/.smoke/hold-leader.mjs`),
   restarted once with `FIGMA_DESIGN_RELAY_WAIT_MS=20000` for the job scenarios. The Dev plugin
   (**Dev: server-slim, port 1997**) was started in each file.
