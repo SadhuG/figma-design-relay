@@ -70,7 +70,7 @@ describe("the leader's /rpc", () => {
   test("listens on this machine only, and refuses what a web page could send", async () => {
     const { leader, post, url } = await relayWith();
     expect(leader.address()!.address).toBe("127.0.0.1");
-    for (const route of ["/rpc", "/rpc/v15", "/rpc/pinned", "/rpc/jobs"]) {
+    for (const route of ["/rpc", "/rpc/v15", "/rpc/v15.2", "/rpc/pinned", "/rpc/jobs"]) {
       const call = { tool: "list_files" };
       expect((await post(route, call, { Origin: "https://evil.example" })).status).toBe(403);
       expect((await post(route, call, { "Content-Type": "text/plain" })).status).toBe(415);
@@ -338,14 +338,21 @@ describe("what a follower asks of the leader", () => {
     expect(await ask("get_node", {}, "k")).toEqual({
       ...{ path: "/rpc", tool: "get_node", jobs: true, fileKey: "k" },
     });
+    const kept = { nodeId: "1:1", outputPath: "a.png" };
+    const pinned = { exact: true, session: "s1" };
     for (const [path, type, params, options] of [
       ["/rpc", "run_script", { code: "1", use: [] }],
       ["/rpc/v15", "run_script", { code: "1", use: ["slug"], requestKey: "k" }],
       ["/rpc/v15", "get_document", { cursor: "c" }],
+      ["/rpc", "set_stroke_properties", { strokeWeight: 2 }],
+      ["/rpc/v15.2", "set_stroke_properties", { strokeRightWeight: 6 }],
+      ["/rpc", "save_screenshots", { items: [kept] }],
+      ["/rpc/v15.2", "save_screenshots", { items: [kept, { ...kept, overwrite: true }] }],
+      ["/rpc/v15.2", "save_screenshots", { items: [{ ...kept, overwrite: true }] }, pinned],
       ["/rpc/jobs", "run_script", { code: "1", requestKey: "k" }],
       ["/rpc/jobs", "get_job", { jobId: "j" }],
       ["/rpc/pinned", "get_node", undefined, { session: "s1" }],
-    ] as const) {
+    ] as Array<[string, string, object?, object?]>) {
       expect(await ask(type, params, "k", options)).toMatchObject({ path, tool: type });
     }
     const params = { query: "b", requestKey: "k" };
@@ -408,6 +415,9 @@ describe("a leader older than the call", () => {
       const message = await refused(type, params);
       expect(message).toMatch(/older than 0\.15\.0.*Nothing was sent.*Restart the other relay/);
     }
+    expect(await refused("set_stroke_properties", { strokeRightWeight: 6 })).toContain(
+      "older than 0.15.2"
+    );
     expect(await refused("get_node", undefined, { exact: true, session: "s1" })).toContain(
       "cannot hold this request to the plugin session"
     );

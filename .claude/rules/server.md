@@ -7,12 +7,12 @@ paths:
 
 ## Landmarks
 
-- `server/src/schema.ts:261` — `toolInputSchemas`, the advertised MCP input shapes. Its keys are
+- `server/src/schema.ts:672` — `toolInputSchemas`, the advertised MCP input shapes. Its keys are
   `ToolName`: a tool without a line in `TOOL_DESCRIPTIONS` (`tool-descriptions.ts`) is a compile
   error.
-- `server/src/schema.ts:1065` — `wireSchemas`, for the tools whose handlers rewrite the agent's input;
-  `:1130` — `validateRpc`, the follower → leader guard.
-- `server/src/tools.ts:81` — `registerTools`. A tool with no entry in its `handlers` table is
+- `server/src/schema.ts:1763` — `wireSchemas`, for the tools whose handlers rewrite the agent's input;
+  `:1849` — `validateRpc`, the follower → leader guard.
+- `server/src/tools.ts:89` — `registerTools`. A tool with no entry in its `handlers` table is
   forwarded to the plugin as it is (`forward`); `renderResponse` turns a `BridgeResponse.error` into
   an MCP error result.
 - `server/src/testing/harness.ts` — the tests' fake node, fake plugin and real relay on a free port.
@@ -68,6 +68,12 @@ Adding a tool? Use the `add-mcp-tool` skill — it is a checklist across both pa
   identity check after it, a read bounded by the descriptor's size under the 64 MiB cap, and a
   re-check of the path after the read (dev/ino, size, mtime). Node has no openat/O_BENEATH, so a
   directory swapped and swapped back around the read is the residual, accepted race.
+- **Replace files only through `replaceWorkspaceFile`** (`src/workspace-path.ts`; `save_screenshots`
+  with `overwrite: true`): it opens a new temporary file beside the target, checks that the open
+  file is the one inside the workspace, writes it, then renames it. Accepted residual: another
+  user who can swap that folder several times during the save, or hard-link the temporary file.
+  The new file keeps the old mode bits, not its group or ACL. Every other write stays exclusive
+  (`wx`).
 - **The relay's `fileKey` is usually not a Figma file key.** `figma.fileKey` is exposed only to
   private plugins, so this plugin connects under a document key starting `relay-` (a second
   window adds a session-only `-w…` suffix). The id is stored with the file's name and replaced

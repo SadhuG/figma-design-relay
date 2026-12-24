@@ -1,5 +1,16 @@
 import { z } from "zod";
-import type { ShapeWithTextNode } from "@figma/plugin-typings/plugin-api-standalone.js";
+import type {
+  Action,
+  DirectionalTransition,
+  Easing,
+  Navigation,
+  ShapeWithTextNode,
+  SimpleTransition,
+  Trigger,
+  VariableBindableNodeField,
+  VariableBindableTextField,
+  VariableScope,
+} from "@figma/plugin-typings/plugin-api-standalone.js";
 import { BLANK_FILE_KEY, publicToolName } from "./types.js";
 
 export const MAX_SVG_BYTES = 2 * 1024 * 1024;
@@ -105,7 +116,10 @@ const tool = <S extends z.ZodRawShape>(shape: S) =>
 
 // Rules over several fields, spread into `.refine(...)`.
 type Fields = Record<string, unknown>;
-type Rule = [check: (value: Fields) => boolean, message: string];
+type Rule = [
+  check: (value: Fields) => boolean,
+  message: string | { message: string; path?: string[] },
+];
 
 const ROUTING = ["nodeId", "nodeIds", "fileKey"];
 const someProperty = (kind: string): Rule => [
@@ -113,18 +127,21 @@ const someProperty = (kind: string): Rule => [
     Object.entries(value).some(([key, set]) => set !== undefined && !ROUTING.includes(key)),
   `At least one ${kind} must be provided`,
 ];
-/** An opacity needs the colour it belongs to. */
-const colorFor = (prefix: string): Rule => [
+/** An opacity needs the colour it belongs to. The FigJam tools' refusals name the field too. */
+const colorFor = (prefix: string, path?: "path"): Rule => [
   (value) => value[`${prefix}Opacity`] === undefined || value[`${prefix}Hex`] !== undefined,
-  `${prefix}Hex is required when ${prefix}Opacity is provided`,
+  {
+    message: `${prefix}Hex is required when ${prefix}Opacity is provided`,
+    path: path && [`${prefix}Opacity`],
+  },
 ];
 const wholeSize: Rule = [
   (value) => (value.width === undefined) === (value.height === undefined),
   "width and height must be given together",
 ];
 
-const refuse = (ctx: z.RefinementCtx, message: string): void =>
-  ctx.addIssue({ code: "custom", message });
+const refuse = (ctx: z.RefinementCtx, message: string, path?: string[]): void =>
+  ctx.addIssue({ code: "custom", message, path });
 
 const FIGJAM_SHAPES =
   "SQUARE ELLIPSE ROUNDED_RECTANGLE DIAMOND TRIANGLE_UP TRIANGLE_DOWN PARALLELOGRAM_RIGHT PARALLELOGRAM_LEFT ENG_DATABASE ENG_QUEUE ENG_FILE ENG_FOLDER TRAPEZOID PREDEFINED_PROCESS SHIELD DOCUMENT_SINGLE DOCUMENT_MULTIPLE MANUAL_INPUT HEXAGON CHEVRON PENTAGON OCTAGON STAR PLUS ARROW_LEFT ARROW_RIGHT SUMMING_JUNCTION OR SPEECH_BUBBLE INTERNAL_STORAGE";
@@ -257,6 +274,400 @@ const importHtmlLayers = tool({
   requestKey: requestKey(),
 });
 
+// --- Design system tools ---
+
+/** An enum of values Figma knows: a word its typings lack fails the type check. */
+const wordsOf =
+  <Known extends string>() =>
+  <S extends string>(list: [Words<S>] extends [Known] ? S : never) =>
+    words(list as S);
+
+const filled = () => z.string().min(1);
+const label = () => z.string().trim().min(1);
+
+/** The layers of a batch tool, by nodeId, nodeIds or both. */
+const targets = (
+  single = "Single node. Provide nodeId, nodeIds or both.",
+  batch = "Batch: apply the same change to every node; failures are reported per node."
+) => ({ nodeId: optionalId(single), nodeIds: nodeIds(batch).optional() });
+const hasTarget: Rule = [
+  (value) => value.nodeId !== undefined || value.nodeIds !== undefined,
+  "Either nodeId or nodeIds is required",
+];
+/** At least one of these fields, space-separated. */
+const anyOf = (keys: string, message: string): Rule => [
+  (value) => keys.split(" ").some((key) => value[key] !== undefined),
+  message,
+];
+
+/** Figma's constraint values (in its UI, Left/Top is MIN and Left & Right is STRETCH). */
+const CONSTRAINTS = "MIN MAX CENTER STRETCH SCALE";
+/** The plugin's caps for one call. */
+export const MAX_VARIABLE_BATCH = 200;
+const MAX_VARIANT_COMBINATIONS = 100;
+
+const variableRef = () =>
+  filled().describe(
+    "Local variable id (VariableID:…) or exact name such as 'color/accent/primary'. A name used in several collections must be passed as an id."
+  );
+const collectionRef = () =>
+  filled().describe(
+    "Variable collection id (VariableCollectionId:…) or exact name such as 'Theme'."
+  );
+const styleRef = () =>
+  filled().describe(
+    "Local style id as returned by get_styles, or the style's exact name. Local ids end with a comma; the comma may be omitted."
+  );
+const componentId = () =>
+  nodeId(
+    "COMPONENT or COMPONENT_SET node id. Component properties live on the set, not on its variants."
+  );
+const propertyRef = () =>
+  filled().describe("Property display name ('Label') or full key ('Label#12:3')");
+const confirmDeletion = () => z.boolean().describe("Must be true to confirm the deletion");
+
+const propertyValue = () => z.union([z.string(), z.boolean()]);
+const propertyValues = () =>
+  z
+    .record(z.string(), propertyValue())
+    .describe(
+      "Property display name or key to value: string for TEXT and VARIANT, boolean for BOOLEAN, component id for INSTANCE_SWAP"
+    );
+
+const variableValue = () =>
+  z
+    .union([
+      z.string(),
+      z.number(),
+      z.boolean(),
+      z.object({ hex: color(), opacity: z.number().min(0).max(1).optional() }),
+      z.object({ alias: variableRef() }),
+    ])
+    .describe(
+      "COLOR: '#RRGGBB' or { hex, opacity }. FLOAT: number. STRING: string. BOOLEAN: boolean. Any type: { alias: 'other/variable' } to reference another variable of the same type."
+    );
+const variableValues = () => ({
+  valuesByMode: z
+    .record(z.string(), variableValue())
+    .optional()
+    .describe("Values keyed by mode name or mode id, e.g. { Light: '#FFFFFF', Dark: '#0E1116' }"),
+  value: variableValue()
+    .optional()
+    .describe(
+      "Value for every mode not listed in valuesByMode (handy for single-mode collections)"
+    ),
+  scopes: z
+    .array(
+      wordsOf<VariableScope>()(
+        "ALL_SCOPES TEXT_CONTENT CORNER_RADIUS WIDTH_HEIGHT GAP ALL_FILLS FRAME_FILL SHAPE_FILL TEXT_FILL STROKE_COLOR STROKE_FLOAT EFFECT_FLOAT EFFECT_COLOR OPACITY COLOR_OPACITY FONT_FAMILY FONT_STYLE FONT_WEIGHT FONT_SIZE LINE_HEIGHT LETTER_SPACING PARAGRAPH_SPACING PARAGRAPH_INDENT"
+      )
+    )
+    .optional()
+    .describe(
+      "Where Figma's pickers offer the variable, e.g. ['CORNER_RADIUS'] or ['GAP']. GAP covers both auto-layout gap and padding; Figma has no separate padding scope. Default ALL_SCOPES."
+    ),
+  description: text("Variable description"),
+  hiddenFromPublishing: flag("Hide the variable from library publishing"),
+});
+
+const TEXT_BINDINGS = wordsOf<VariableBindableTextField>()(
+  "fontFamily fontStyle fontWeight fontSize lineHeight letterSpacing paragraphSpacing paragraphIndent"
+).options;
+const BINDABLE_FIELDS = [
+  ...wordsOf<VariableBindableNodeField | "padding" | "paddingX" | "paddingY">()(
+    "width height minWidth maxWidth minHeight maxHeight itemSpacing counterAxisSpacing gridRowGap gridColumnGap paddingTop paddingRight paddingBottom paddingLeft padding paddingX paddingY cornerRadius topLeftRadius topRightRadius bottomLeftRadius bottomRightRadius strokeWeight strokeTopWeight strokeRightWeight strokeBottomWeight strokeLeftWeight opacity visible characters"
+  ).options,
+  ...TEXT_BINDINGS,
+  ...["fills", "strokes"],
+];
+/** `{ field: variable | null }`, limited to `fields`; null removes the binding. */
+const bindings = (fields: readonly string[]) =>
+  z
+    .record(z.string(), variableRef().nullable())
+    .refine((value) => Object.keys(value).length > 0, "bindings needs at least one field")
+    .refine(
+      (value) => Object.keys(value).every((field) => fields.includes(field)),
+      `Supported binding fields: ${fields.join(", ")}`
+    );
+
+const styleName = () => label().describe("Style name; slashes create groups, e.g. 'Heading/H1'");
+const newStyle = () => ({ name: styleName(), description: z.string().optional() });
+const hexOrVariable = (message: string): Rule => [
+  (value) => value.hex !== undefined || value.variable !== undefined,
+  message,
+];
+const stylePaints = () => ({
+  solid: z
+    .object({
+      hex: hex("Solid color"),
+      opacity: zeroToOne("Paint opacity (default 1)"),
+      variable: variableRef().optional().describe("COLOR variable to bind instead of a fixed hex"),
+    })
+    .refine(...hexOrVariable("Pass hex or variable"))
+    .optional()
+    .describe("A solid paint, fixed or bound to a COLOR variable"),
+  gradient: z
+    .object({
+      type: choice(
+        "GRADIENT_LINEAR GRADIENT_RADIAL GRADIENT_ANGULAR GRADIENT_DIAMOND",
+        "Gradient type (default GRADIENT_LINEAR)"
+      ),
+      stops: z
+        .array(
+          z
+            .object({
+              position: z.number().min(0).max(1).describe("Stop position from 0 to 1"),
+              hex: hex("Stop color"),
+              opacity: zeroToOne("Stop alpha"),
+              variable: variableRef().optional().describe("COLOR variable bound to this stop"),
+            })
+            .refine(...hexOrVariable("Each stop needs hex or variable"))
+        )
+        .min(2)
+        .describe("Ordered color stops"),
+      angle: number(
+        "CSS-style angle in degrees: 0 points up, 90 runs left to right, 135 runs top-left to bottom-right"
+      ),
+      gradientTransform: gradientTransform().optional(),
+      opacity: zeroToOne("Paint opacity (default 1)"),
+    })
+    .refine(
+      (value) => value.angle === undefined || value.gradientTransform === undefined,
+      "Pass angle or gradientTransform, not both"
+    )
+    .optional()
+    .describe("A gradient paint"),
+});
+const styleFont = () => ({
+  fontFamily: filled().describe("Font family, e.g. 'Inter'"),
+  fontStyle: filled().describe(
+    "Font style, e.g. 'Semi Bold'. Spacing and case are matched leniently, and any substitute is reported as fontFallback."
+  ),
+  fontSize: z.number().positive().describe("Font size in pixels"),
+});
+const styleTypography = () => ({
+  lineHeightPx: positive("Line height in pixels"),
+  lineHeightPercent: positive("Line height in percent"),
+  letterSpacingPx: number("Letter spacing in pixels"),
+  letterSpacingPercent: number("Letter spacing in percent"),
+  textCase: words("ORIGINAL UPPER LOWER TITLE SMALL_CAPS SMALL_CAPS_FORCED").optional(),
+  textDecoration: words("NONE UNDERLINE STRIKETHROUGH").optional(),
+  paragraphSpacing: atLeast0("Space after paragraphs in pixels"),
+  bindings: bindings(TEXT_BINDINGS)
+    .optional()
+    .describe("Typography field to variable (id or name), or null to unbind"),
+});
+/** Pixels or percent for a measure, not both. */
+const oneUnitEach = (value: Fields, ctx: z.RefinementCtx): void => {
+  for (const measure of ["lineHeight", "letterSpacing"]) {
+    if (value[`${measure}Px`] !== undefined && value[`${measure}Percent`] !== undefined) {
+      refuse(ctx, `Pass ${measure}Px or ${measure}Percent, not both`);
+    }
+  }
+};
+
+const effects = () =>
+  z.array(
+    z.object({
+      type: words("DROP_SHADOW INNER_SHADOW LAYER_BLUR BACKGROUND_BLUR").describe("Effect type"),
+      color: hex("Required for shadow effects"),
+      opacity: zeroToOne("Shadow alpha 0..1 (default 1)"),
+      offset: z
+        .object({ x: z.number(), y: z.number() })
+        .optional()
+        .describe("Required for shadow effects"),
+      radius: atLeast0("Required blur radius"),
+      spread: number(
+        "Expand/contract distance (default 0). Only honored on rects/ellipses, or on frames/components/instances with visible fills and clipsContent."
+      ),
+      blendMode: choice(
+        "PASS_THROUGH NORMAL DARKEN MULTIPLY LINEAR_BURN COLOR_BURN LIGHTEN SCREEN LINEAR_DODGE COLOR_DODGE OVERLAY SOFT_LIGHT HARD_LIGHT DIFFERENCE EXCLUSION HUE SATURATION COLOR LUMINOSITY",
+        "Default NORMAL"
+      ),
+      visible: flag("Default true"),
+    })
+  );
+/** What an effect's type requires, named by its path. */
+const checkEffects = (value: { effects?: Fields[] }, ctx: z.RefinementCtx): void =>
+  value.effects?.forEach((effect, index) => {
+    const needed = String(effect.type).endsWith("SHADOW")
+      ? ["color", "offset", "radius"]
+      : ["radius"];
+    for (const field of needed.filter((key) => effect[key] === undefined)) {
+      ctx.addIssue({ code: "custom", message: "Required", path: ["effects", index, field] });
+    }
+  });
+
+const gradientTransform = () =>
+  z
+    .array(z.array(z.number()).length(3))
+    .length(2)
+    .describe(
+      "2x3 affine matrix [[a,b,tx],[c,d,ty]] mapping the unit gradient onto the shape (Figma's gradientTransform). Defaults to identity (horizontal left→right)."
+    );
+
+/** Easings a bare name describes in full. */
+const PRESET_EASINGS =
+  "EASE_IN EASE_OUT EASE_IN_AND_OUT LINEAR EASE_IN_BACK EASE_OUT_BACK EASE_IN_AND_OUT_BACK GENTLE QUICK BOUNCY SLOW";
+const timing = () => ({
+  easing: z
+    .union([
+      words(PRESET_EASINGS).transform((type) => ({ type })),
+      z
+        .object({
+          type: wordsOf<Easing["type"]>()(
+            `${PRESET_EASINGS} CUSTOM_CUBIC_BEZIER CUSTOM_SPRING` as const
+          ),
+          easingFunctionCubicBezier: z
+            .object({ x1: z.number(), y1: z.number(), x2: z.number(), y2: z.number() })
+            .optional(),
+          easingFunctionSpring: z
+            .object({
+              mass: z.number(),
+              stiffness: z.number(),
+              damping: z.number(),
+              initialVelocity: z.number(),
+            })
+            .optional(),
+        })
+        .refine(
+          (easing) =>
+            easing.type !== "CUSTOM_CUBIC_BEZIER" || easing.easingFunctionCubicBezier !== undefined,
+          "CUSTOM_CUBIC_BEZIER needs easingFunctionCubicBezier { x1, y1, x2, y2 }"
+        )
+        .refine(
+          (easing) => easing.type !== "CUSTOM_SPRING" || easing.easingFunctionSpring !== undefined,
+          "CUSTOM_SPRING needs easingFunctionSpring { mass, stiffness, damping, initialVelocity }"
+        ),
+    ])
+    .default("EASE_OUT")
+    .describe(
+      "Preset easing name such as 'EASE_OUT', or { type, ... } for custom curves: CUSTOM_CUBIC_BEZIER and CUSTOM_SPRING need the object form with their settings (default EASE_OUT)"
+    ),
+  duration: z
+    .number()
+    .positive()
+    .default(0.3)
+    .describe("Duration in SECONDS, e.g. 0.15 for 150ms (default 0.3)"),
+});
+
+/**
+ * NODE actions are checked in full and filled with the defaults Figma requires: setReactionsAsync
+ * rejects an incomplete one with a generic "failed validation". Figma validates the others.
+ */
+const reaction = () =>
+  z.object({
+    trigger: z
+      .object({
+        type: wordsOf<Trigger["type"]>()(
+          "ON_CLICK ON_HOVER ON_PRESS ON_DRAG AFTER_TIMEOUT MOUSE_UP MOUSE_DOWN MOUSE_ENTER MOUSE_LEAVE ON_KEY_DOWN ON_MEDIA_HIT ON_MEDIA_END"
+        ),
+      })
+      .passthrough()
+      .nullable()
+      .describe(
+        "What starts the interaction, e.g. { type: 'ON_CLICK' }, { type: 'ON_HOVER' } or { type: 'AFTER_TIMEOUT', timeout: 0.8 } (seconds)."
+      ),
+    actions: z
+      .array(
+        z.discriminatedUnion("type", [
+          z
+            .object({
+              type: z.literal("NODE"),
+              destinationId: id()
+                .nullable()
+                .describe("Frame to open, or for CHANGE_TO the variant to change to"),
+              navigation: wordsOf<Navigation>()("NAVIGATE CHANGE_TO OVERLAY SWAP SCROLL_TO")
+                .default("NAVIGATE")
+                .describe(
+                  "NAVIGATE (default) opens another top-level frame. CHANGE_TO swaps a variant (or a layer inside one) to another variant of the same component set, e.g. ON_HOVER Default -> Hover. OVERLAY, SWAP and SCROLL_TO as in Figma."
+                ),
+              transition: z
+                .discriminatedUnion("type", [
+                  z.object({
+                    type: wordsOf<SimpleTransition["type"]>()(
+                      "DISSOLVE SMART_ANIMATE SCROLL_ANIMATE"
+                    ),
+                    ...timing(),
+                  }),
+                  z.object({
+                    type: wordsOf<DirectionalTransition["type"]>()(
+                      "MOVE_IN MOVE_OUT PUSH SLIDE_IN SLIDE_OUT"
+                    ),
+                    direction: words("LEFT RIGHT TOP BOTTOM"),
+                    matchLayers: z
+                      .boolean()
+                      .default(false)
+                      .describe("Smart-animate layers with matching names (default false)"),
+                    ...timing(),
+                  }),
+                ])
+                .nullable()
+                .default(null)
+                .describe(
+                  "null for instant (default), or e.g. { type: 'SMART_ANIMATE', easing: 'EASE_OUT', duration: 0.3 } or { type: 'SLIDE_IN', direction: 'LEFT' }"
+                ),
+            })
+            .passthrough(),
+          z
+            .object({
+              type: wordsOf<Action["type"]>()(
+                "BACK CLOSE URL UPDATE_MEDIA_RUNTIME SET_VARIABLE SET_VARIABLE_MODE CONDITIONAL"
+              ),
+            })
+            .passthrough(),
+        ])
+      )
+      .min(1)
+      .describe(
+        "Actions to run, e.g. [{ type: 'NODE', destinationId: '12:34', navigation: 'NAVIGATE', transition: { type: 'SMART_ANIMATE', easing: 'EASE_OUT', duration: 0.3 } }] or [{ type: 'BACK' }]."
+      ),
+  });
+
+/** Figma's AnimationStyleConfiguration: a FIGMA preset or a CUSTOM style. */
+const animationStyleData = () => {
+  const seconds = (about: string) => z.number().finite().min(0).optional().describe(about);
+  return z
+    .object({
+      type: z
+        .enum(["FIGMA", "CUSTOM"], {
+          errorMap: () => ({
+            message:
+              'animationStyleData.type is "FIGMA" (default, for presets) or "CUSTOM"; choose the preset itself with styleId',
+          }),
+        })
+        .optional()
+        .describe(
+          'Omit (or "FIGMA") for a Figma preset; "CUSTOM" for a custom animation style. The preset is chosen by styleId, not here.'
+        ),
+      duration: seconds("Duration in seconds (Figma presets only)"),
+      timelineOffset: seconds(
+        "Start delay in seconds; give each node a larger offset to stagger them"
+      ),
+      props: z
+        .record(z.union([z.string(), z.number(), z.boolean(), record()]))
+        .optional()
+        .describe(
+          "Preset options keyed by the names get_motion_styles lists in the style's props, e.g. { direction: 'up', distance: 24 } (Figma presets only)"
+        ),
+    })
+    .strict(
+      "animationStyleData accepts only type, duration, timelineOffset and props; put preset options such as direction or distance under props"
+    )
+    .refine(
+      (data) => data.type !== "CUSTOM" || (data.duration === undefined && data.props === undefined),
+      'animationStyleData with type "CUSTOM" accepts only timelineOffset'
+    );
+};
+
+const setImageFill = tool({
+  ...targets(),
+  source: filled().describe(
+    "Image source: a local file path inside the MCP server working directory, an http/https URL, or a data URI."
+  ),
+  scaleMode: choice("FILL FIT CROP TILE", "How the image fits the node (default FILL)"),
+});
+
 /** Every tool's input but list_files' (it takes none), in the order tools/list shows them. */
 export const toolInputSchemas = {
   get_job: tool({
@@ -362,6 +773,9 @@ export const toolInputSchemas = {
     ),
   }),
   get_screenshot: tool({
+    nodeId: optionalId(
+      "Single node ID to export. Provide nodeId or nodeIds. If both are omitted, exports the current selection."
+    ),
     nodeIds: z
       .array(id())
       .optional()
@@ -428,11 +842,291 @@ export const toolInputSchemas = {
     visible: flag("Optional visibility"),
     cornerRadius: atLeast0("Optional corner radius"),
   })
-    .refine(
-      (value) => value.nodeId !== undefined || value.nodeIds !== undefined,
-      "Either nodeId or nodeIds is required"
-    )
+    .refine(...hasTarget)
     .refine(...someProperty("property")),
+  set_node_constraints: tool({
+    ...targets(
+      "Single node to update. Required unless nodeIds is provided.",
+      "Optional batch of nodes to apply the same constraints."
+    ),
+    horizontal: choice(
+      CONSTRAINTS,
+      "Horizontal: MIN (Left), MAX (Right), CENTER, STRETCH (Left & Right), SCALE."
+    ),
+    vertical: choice(
+      CONSTRAINTS,
+      "Vertical: MIN (Top), MAX (Bottom), CENTER, STRETCH (Top & Bottom), SCALE."
+    ),
+  })
+    .refine(...hasTarget)
+    .refine(
+      ...anyOf("horizontal vertical", "At least one of horizontal or vertical must be provided")
+    ),
+  apply_paint_style: tool({
+    ...targets(
+      "Single node ID. Provide nodeId or nodeIds.",
+      "Batch of nodes to link to the same local Paint Style."
+    ),
+    styleId: filled().describe(
+      "Local Paint Style ID returned by get_styles, or the style's exact name."
+    ),
+    target: choice("fill stroke", "Apply style to fill or stroke (default fill)."),
+  }).refine(...hasTarget),
+  create_component_from_node: tool({
+    nodeId: nodeId(
+      "Frame (or other eligible node) to convert into a Component in place. It must not already be a component or component set, nor sit inside a component, component set, or instance."
+    ),
+    name: filled()
+      .optional()
+      .describe(
+        "Optional new name for the component. Use 'Property=Value' (e.g. 'State=Hover') to prepare it for combine_as_variants."
+      ),
+  }),
+  combine_as_variants: tool({
+    nodeIds: nodeIds(
+      "Component node IDs to combine into one Component Set. Each must be a COMPONENT that is not already in a set (convert frames with create_component_from_node first). Names such as 'State=Default' / 'State=Hover' become the variant properties.",
+      2
+    ),
+    parentId: optionalId(
+      "Optional parent for the new Component Set. Defaults to the parent of the first component."
+    ),
+    name: filled().optional().describe("Optional name for the Component Set, e.g. 'Button'."),
+    layout: choice("ROW COLUMN GRID", "How to lay out the variants inside the set (default ROW)."),
+    columns: z
+      .number()
+      .int()
+      .positive()
+      .optional()
+      .describe(
+        "GRID only: variants per row. Defaults to the number of values of the first variant property."
+      ),
+    gap: atLeast0("Gap in pixels between variants (default 100)."),
+  }),
+  create_variant_matrix: tool({
+    componentId: nodeId(
+      "Standalone COMPONENT to use as the first variant; the other combinations start as copies of it"
+    ),
+    axes: z
+      .record(filled(), z.array(filled()).min(1))
+      .refine((axes) => Object.keys(axes).length > 0, "axes needs at least one property")
+      .refine(
+        // Stops multiplying past the cap, so huge axes never reach Infinity.
+        (axes) => {
+          let combinations = 1;
+          return !Object.values(axes).some(
+            ({ length }) => (combinations *= length) > MAX_VARIANT_COMBINATIONS
+          );
+        },
+        `axes make more than ${MAX_VARIANT_COMBINATIONS} combinations; split them across several sets`
+      )
+      .describe(
+        "Variant properties and their values, e.g. { Type: ['Primary', 'Secondary'], State: ['Default', 'Hover'] }. The first property becomes the grid's columns."
+      ),
+    name: filled().optional().describe("Component set name (default: the component's name)"),
+    gap: atLeast0("Gap in pixels between variants (default 100)"),
+  }),
+  add_component_property: tool({
+    componentId: componentId(),
+    name: label().describe("Property name shown in Figma, e.g. 'Label'"),
+    type: words("TEXT BOOLEAN INSTANCE_SWAP VARIANT").describe("VARIANT needs a component set"),
+    defaultValue: propertyValue().describe(
+      "TEXT/VARIANT: string. BOOLEAN: boolean. INSTANCE_SWAP: the id of the COMPONENT shown by default."
+    ),
+    preferredValues: z
+      .array(id())
+      .optional()
+      .describe("INSTANCE_SWAP only: component or component set ids offered in the swap menu"),
+    bindTo: nodeIds(
+      "Layers inside the component (or any variant of the set) the property drives: TEXT sets a text layer's characters, BOOLEAN its visibility, INSTANCE_SWAP which component an INSTANCE shows."
+    ).optional(),
+  }),
+  edit_component_property: tool({
+    componentId: componentId(),
+    property: propertyRef(),
+    name: label().optional().describe("New display name (changes the key)"),
+    defaultValue: propertyValue()
+      .optional()
+      .describe("New default; TEXT, BOOLEAN and INSTANCE_SWAP only"),
+    preferredValues: z
+      .array(id())
+      .optional()
+      .describe("INSTANCE_SWAP only: component or component set ids"),
+  }).refine(
+    ...anyOf("name defaultValue preferredValues", "Pass name, defaultValue or preferredValues")
+  ),
+  delete_component_property: tool({
+    componentId: componentId(),
+    property: propertyRef(),
+    confirm: confirmDeletion(),
+  }),
+  create_instance: tool({
+    componentId: nodeId(
+      "COMPONENT to instantiate, or a COMPONENT_SET (its default variant, or the one matching variant)"
+    ),
+    variant: z
+      .record(z.string(), z.string())
+      .optional()
+      .describe("Component sets only: variant to place, e.g. { Type: 'Primary', State: 'Hover' }"),
+    properties: propertyValues().optional(),
+    parentId: optionalId("Optional parent to append into"),
+    ...position(),
+    name: text("Optional instance name"),
+  }),
+  set_instance_properties: tool({
+    ...targets(),
+    properties: propertyValues().refine(
+      (value) => Object.keys(value).length > 0,
+      "properties needs at least one entry"
+    ),
+  }).refine(...hasTarget),
+  create_variable_collection: tool({
+    name: label().describe("Collection name, e.g. 'Theme'"),
+    modes: z
+      .array(label())
+      .min(1)
+      .describe("Mode names, e.g. ['Light', 'Dark']. The first becomes the default mode."),
+  }),
+  update_variable_collection: tool({
+    collection: collectionRef(),
+    name: label().optional().describe("New collection name"),
+    renameModes: z
+      .array(
+        z.object({
+          from: filled().describe("Current mode name or id"),
+          to: label().describe("New mode name"),
+        })
+      )
+      .optional()
+      .describe("Modes to rename"),
+    addModes: z.array(label()).optional().describe("Mode names to add"),
+    removeModes: z
+      .array(filled())
+      .optional()
+      .describe(
+        "Mode names or ids to remove, with their values. At least one mode must remain. Requires confirm: true."
+      ),
+    confirm: confirmDeletion()
+      .optional()
+      .describe("Must be true when removeModes is set, to confirm deleting those modes' values"),
+  }).refine(
+    ...anyOf(
+      "name renameModes addModes removeModes",
+      "Pass name, renameModes, addModes or removeModes"
+    )
+  ),
+  create_variables: tool({
+    collection: collectionRef(),
+    items: z
+      .array(
+        z.object({
+          name: label().describe("Variable name; slashes create groups, e.g. 'color/bg/canvas'"),
+          type: words("COLOR FLOAT STRING BOOLEAN").describe("Variable type"),
+          ...variableValues(),
+        })
+      )
+      .min(1)
+      .max(MAX_VARIABLE_BATCH)
+      .describe(
+        `Variables to create (up to ${MAX_VARIABLE_BATCH}). Aliases may point at variables created earlier in the same list.`
+      ),
+  }),
+  update_variables: tool({
+    items: z
+      .array(
+        z.object({
+          variable: variableRef(),
+          name: label().optional().describe("New variable name"),
+          ...variableValues(),
+        })
+      )
+      .min(1)
+      .max(MAX_VARIABLE_BATCH)
+      .describe(`Variables to update (up to ${MAX_VARIABLE_BATCH})`),
+  }),
+  delete_variables: tool({
+    variables: z.array(variableRef()).min(1).optional().describe("Variables to delete"),
+    collection: collectionRef()
+      .optional()
+      .describe("Delete this whole collection and every variable in it instead"),
+    confirm: confirmDeletion(),
+  }).refine(
+    (value) => (value.variables === undefined) !== (value.collection === undefined),
+    "Pass either variables or collection, not both"
+  ),
+  bind_variables: tool({
+    ...targets(),
+    bindings: bindings(BINDABLE_FIELDS).describe(
+      "Field to variable (id or name), or null to unbind. padding / paddingX / paddingY bind several sides at once. fills / strokes bind the color of a solid paint."
+    ),
+    paintIndex: z
+      .number()
+      .int()
+      .min(0)
+      .optional()
+      .describe(
+        "Which paint in fills/strokes to bind (default 0). An empty slot gets a new solid paint."
+      ),
+  }).refine(...hasTarget),
+  set_variable_mode: tool({
+    ...targets(),
+    collection: collectionRef(),
+    mode: filled()
+      .nullable()
+      .describe("Mode name or id to pin on the nodes, or null to inherit from the parent again"),
+  }).refine(...hasTarget),
+  create_paint_style: tool({ ...newStyle(), ...stylePaints() }).refine(
+    (value) => (value.solid === undefined) !== (value.gradient === undefined),
+    "Pass exactly one of solid or gradient"
+  ),
+  create_text_style: tool({
+    ...newStyle(),
+    ...styleFont(),
+    ...styleTypography(),
+  }).superRefine(oneUnitEach),
+  create_effect_style: tool({
+    ...newStyle(),
+    effects: effects().min(1).describe("Shadows and blurs, as accepted by set_effects"),
+  }).superRefine(checkEffects),
+  update_style: tool({
+    style: styleRef(),
+    name: styleName().optional(),
+    description: z.string().optional(),
+    ...stylePaints(),
+    fontFamily: styleFont().fontFamily.optional(),
+    fontStyle: styleFont().fontStyle.optional(),
+    fontSize: styleFont().fontSize.optional(),
+    ...styleTypography(),
+    effects: effects().optional().describe("Effect styles only: the new effects list"),
+  }).superRefine((value, ctx) => {
+    const { style: _style, fileKey: _fileKey, ...changes } = value;
+    if (Object.values(changes).every((change) => change === undefined)) {
+      refuse(ctx, "Pass at least one field to change");
+    }
+    if (value.solid !== undefined && value.gradient !== undefined) {
+      refuse(ctx, "Pass solid or gradient, not both");
+    }
+    oneUnitEach(value, ctx);
+    checkEffects(value, ctx);
+  }),
+  delete_styles: tool({
+    styles: z.array(styleRef()).min(1).describe("Styles to delete"),
+    confirm: confirmDeletion(),
+  }),
+  apply_text_style: tool({ ...targets(), styleId: styleRef() }).refine(...hasTarget),
+  apply_effect_style: tool({ ...targets(), styleId: styleRef() }).refine(...hasTarget),
+  set_flow_starting_points: tool({
+    pageId: optionalId("Page to update (default: current page)"),
+    flows: z
+      .array(
+        z.object({
+          nodeId: nodeId(
+            "Frame where the flow starts; top level on the page, or inside sections only"
+          ),
+          name: label().describe("Flow name shown in presentation mode"),
+        })
+      )
+      .describe("Complete list of flows for the page; pass [] to remove them all"),
+  }),
   set_solid_fill: tool({
     nodeId: nodeId("The node ID to update"),
     hex: hex("Solid color as hex (e.g. '#FFAA00'). Required unless fillHex is given."),
@@ -442,7 +1136,10 @@ export const toolInputSchemas = {
     target: choice("fill stroke", "Apply to fills or strokes (default fill)"),
   }).transform(({ fillHex, fillOpacity, ...rest }, ctx) => {
     const solid = rest.hex ?? fillHex;
-    if (solid === undefined) refuse(ctx, "hex is required (fillHex is accepted as an alias)");
+    if (solid === undefined) {
+      refuse(ctx, "hex is required (fillHex is accepted as an alias)");
+      return z.NEVER;
+    }
     return { ...rest, hex: solid, opacity: rest.opacity ?? fillOpacity };
   }),
   set_gradient_fill: tool({
@@ -462,52 +1159,16 @@ export const toolInputSchemas = {
       )
       .min(2)
       .describe("Ordered list of gradient color stops (at least 2)"),
-    gradientTransform: z
-      .array(z.array(z.number()).length(3))
-      .length(2)
-      .optional()
-      .describe(
-        "2x3 affine matrix [[a,b,tx],[c,d,ty]] mapping the unit gradient onto the shape (Figma's gradientTransform). Defaults to identity (horizontal left→right)."
-      ),
+    gradientTransform: gradientTransform().optional(),
     opacity: zeroToOne("Overall paint opacity (default 1)"),
     target: choice("fill stroke", "Apply to fills or strokes (default fill)"),
   }),
   set_effects: tool({
     nodeId: nodeId("The node ID to update"),
-    effects: z
-      .array(
-        z.object({
-          type: words("DROP_SHADOW INNER_SHADOW LAYER_BLUR BACKGROUND_BLUR").describe(
-            "Effect type"
-          ),
-          color: hex("Required for shadow effects"),
-          opacity: zeroToOne("Shadow alpha 0..1 (default 1)"),
-          offset: z
-            .object({ x: z.number(), y: z.number() })
-            .optional()
-            .describe("Required for shadow effects"),
-          radius: atLeast0("Required blur radius"),
-          spread: number(
-            "Expand/contract distance (default 0). Only honored on rects/ellipses, or on frames/components/instances with visible fills and clipsContent."
-          ),
-          blendMode: choice(
-            "PASS_THROUGH NORMAL DARKEN MULTIPLY LINEAR_BURN COLOR_BURN LIGHTEN SCREEN LINEAR_DODGE COLOR_DODGE OVERLAY SOFT_LIGHT HARD_LIGHT DIFFERENCE EXCLUSION HUE SATURATION COLOR LUMINOSITY",
-            "Default NORMAL"
-          ),
-          visible: flag("Default true"),
-        })
-      )
-      .describe(
-        "Full replacement list of effects. Pass [] to clear all effects. Each entry is a drop/inner shadow or a layer/background blur."
-      ),
-  }).refine(
-    ({ effects }) =>
-      effects.every(({ type, color, offset, radius }) => {
-        const shadow = type.endsWith("SHADOW");
-        return radius !== undefined && (!shadow || (color !== undefined && offset !== undefined));
-      }),
-    "Required"
-  ),
+    effects: effects().describe(
+      "Full replacement list of effects. Pass [] to clear all effects. Each entry is a drop/inner shadow or a layer/background blur."
+    ),
+  }).superRefine(checkEffects),
   set_stroke_properties: tool({
     nodeId: nodeId("The node ID to update"),
     strokeWeight: atLeast0("Stroke thickness in pixels"),
@@ -526,6 +1187,12 @@ export const toolInputSchemas = {
       "End-cap style (only meaningful on open paths/lines)"
     ),
     strokeJoin: choice("MITER BEVEL ROUND", "Corner join style"),
+    strokeTopWeight: atLeast0(
+      "Top stroke weight only (frames, components, instances and rectangles)"
+    ),
+    strokeRightWeight: atLeast0("Right stroke weight only"),
+    strokeBottomWeight: atLeast0("Bottom stroke weight only"),
+    strokeLeftWeight: atLeast0("Left stroke weight only"),
   }).refine(...someProperty("stroke property")),
   set_auto_layout: tool({
     nodeId: nodeId("The node ID to update (must be a frame)"),
@@ -548,6 +1215,20 @@ export const toolInputSchemas = {
     counterAxisSizingMode: choice("FIXED AUTO", "AUTO = hug contents along counter axis"),
     layoutWrap: choice("NO_WRAP WRAP", "Allow children to wrap onto multiple rows/columns"),
   }).refine(...someProperty("auto-layout property")),
+  set_layout_sizing: tool({
+    ...targets(),
+    horizontal: choice(
+      "FIXED HUG FILL",
+      "FIXED, HUG (auto-layout frames and text) or FILL (children of auto-layout frames)"
+    ),
+    vertical: choice("FIXED HUG FILL", "FIXED, HUG or FILL, with the same rules"),
+  })
+    .refine(...hasTarget)
+    .refine(...anyOf("horizontal vertical", "Pass horizontal, vertical or both")),
+  clear_paints: tool({
+    ...targets(),
+    target: choice("fill stroke", "Clear fills or strokes (default fill)"),
+  }).refine(...hasTarget),
   create_page: tool({
     name: z
       .string()
@@ -603,6 +1284,7 @@ export const toolInputSchemas = {
       "LINE shapes require strokeHex (lines have no fill and would be invisible otherwise)"
     ),
   create_image: createImage.superRefine(checkImageTarget),
+  set_image_fill: setImageFill.refine(...hasTarget),
   create_svg: createSvg,
   process_image: z.object({
     source: z
@@ -697,6 +1379,14 @@ export const toolInputSchemas = {
       "Group or frame to ungroup. Children move up to its parent and the wrapper is removed."
     ),
   }),
+  set_reactions: tool({
+    nodeId: nodeId("Node to attach the prototype reactions to (e.g. a button, link, or card)."),
+    reactions: z
+      .array(reaction())
+      .describe(
+        "Complete list of reactions for the node. Replaces every existing reaction (pass [] to clear them); the response includes previousReactions so they can be restored."
+      ),
+  }),
   set_selection: tool({
     nodeIds: z.array(id()).describe("Node IDs to select. Pass [] to clear the selection."),
   }),
@@ -709,11 +1399,15 @@ export const toolInputSchemas = {
   get_node_motion: tool({ nodeId: nodeId("The node ID to fetch motion properties for") }),
   apply_animation_style: tool({
     nodeId: nodeId("The node ID to apply the style to"),
-    styleId: z.string().describe("The ID of the animation style to apply"),
-    animationStyleData: record()
+    styleId: z
+      .string()
+      .describe(
+        "The animation style to apply: a Figma preset's styleId from get_motion_styles, or a custom animation style's id"
+      ),
+    animationStyleData: animationStyleData()
       .optional()
       .describe(
-        "Optional values used to configure the applied animation style (e.g. duration, timelineOffset, axis, direction)"
+        "Optional configuration, shaped like Figma's AnimationStyleConfiguration: { type?, duration?, timelineOffset?, props? }. Preset options such as direction or distance go under props, not at the top level."
       ),
   }),
   remove_animation_style: tool({
@@ -756,6 +1450,9 @@ export const toolInputSchemas = {
             .describe(
               "Output file path (relative paths resolve from the MCP server current working directory)"
             ),
+          overwrite: flag(
+            "Replace the file if outputPath already exists (default false: fail instead)"
+          ),
           format: choice(EXPORT_FORMATS, "Per-item export format override: PNG, SVG, JPG, or PDF"),
           scale: number("Per-item export scale override for raster formats"),
           clip: flag(
@@ -958,9 +1655,9 @@ export const toolInputSchemas = {
     ...paint("textFill", "label text"),
   })
     .refine(...wholeSize)
-    .refine(...colorFor("fill"))
-    .refine(...colorFor("stroke"))
-    .refine(...colorFor("textFill"))
+    .refine(...colorFor("fill", "path"))
+    .refine(...colorFor("stroke", "path"))
+    .refine(...colorFor("textFill", "path"))
     .transform(foldLabel),
   create_connector: tool({
     ...connectorEnd("start"),
@@ -975,10 +1672,11 @@ export const toolInputSchemas = {
       const [node, x, y, anchor] = ["NodeId", "X", "Y", "Anchor"].map(
         (part) => value[`${end}${part}`] !== undefined
       );
+      const field = [`${end}NodeId`];
       if (node && (x || y)) {
-        refuse(ctx, `Give the ${end} as ${end}NodeId or as ${end}X and ${end}Y, not both`);
+        refuse(ctx, `Give the ${end} as ${end}NodeId or as ${end}X and ${end}Y, not both`, field);
       } else if (!node && !(x && y)) {
-        refuse(ctx, `The ${end} needs ${end}NodeId, or both ${end}X and ${end}Y`);
+        refuse(ctx, `The ${end} needs ${end}NodeId, or both ${end}X and ${end}Y`, field);
       }
       if (anchor && !node) {
         refuse(ctx, `${end}Anchor requires ${end}NodeId: a free end has no side to attach to`);
@@ -996,7 +1694,7 @@ export const toolInputSchemas = {
     ),
   })
     .refine(...wholeSize)
-    .refine(...colorFor("fill")),
+    .refine(...colorFor("fill", "path")),
   generate_diagram: tool({
     mermaid: z
       .string()
@@ -1062,7 +1760,7 @@ const pageable = z.literal(true).optional();
 const mostText = z.string().min(1);
 
 /** What a follower sends for the tools whose handlers rewrite the agent's input first. */
-const wireSchemas: Partial<Record<ToolName, z.ZodTypeAny>> = {
+const wireSchemas = {
   get_document: toolInputSchemas.get_document.extend({ pageable }),
   get_design_context: toolInputSchemas.get_design_context.extend({ pageable }),
   get_screenshot: toolInputSchemas.get_screenshot.extend({
@@ -1078,7 +1776,7 @@ const wireSchemas: Partial<Record<ToolName, z.ZodTypeAny>> = {
     .superRefine(checkImageTarget),
   create_svg: createSvg.omit({ source: true, fileKey: true }).extend({
     svgText: mostText.refine(
-      (value) => Buffer.byteLength(value, "utf8") <= MAX_SVG_BYTES,
+      (value) => new TextEncoder().encode(value).byteLength <= MAX_SVG_BYTES,
       `SVG source exceeds the ${MAX_SVG_BYTES} byte bridge limit`
     ),
   }),
@@ -1099,10 +1797,24 @@ const wireSchemas: Partial<Record<ToolName, z.ZodTypeAny>> = {
       .regex(/^[0-9a-f]{64}$/, "relayParamsHash must be a SHA-256 hex digest")
       .optional(),
   }),
+  set_image_fill: setImageFill
+    .omit({ source: true, fileKey: true })
+    .extend({ imageBase64: mostText })
+    .refine(...hasTarget),
+} satisfies Partial<Record<ToolName, z.ZodTypeAny>>;
+
+type WireInput<T extends ToolName> = z.output<
+  T extends keyof typeof wireSchemas ? (typeof wireSchemas)[T] : (typeof toolInputSchemas)[T]
+>;
+/** The params each tool's request reaches the plugin with; the plugin's code imports the type. */
+export type PluginParamsMap = {
+  [T in ToolName]: Omit<WireInput<T>, "nodeId" | "nodeIds" | "componentId" | "fileKey">;
 };
 
+// Not `in`, which knows "toString"; Object.hasOwn is newer than the plugin's type check.
+const has = (table: object, key: string): boolean => Object.keys(table).includes(key);
 const isToolName = (name: unknown): name is ToolName =>
-  typeof name === "string" && Object.hasOwn(toolInputSchemas, name);
+  typeof name === "string" && has(toolInputSchemas, name);
 
 /** A follower's `tool` as it may be logged: the field is untrusted, so only a known name is. */
 export function rpcToolLabel(tool: unknown): string {
@@ -1126,24 +1838,39 @@ export interface RpcValidation {
   params?: Record<string, unknown>;
 }
 
+/** An issue with its field named, which zod's own messages ("Required") don't do. */
+export function describeIssue({ path, message }: z.ZodIssue): string {
+  const field = path.join(".");
+  if (field && message === "Required") return `${field} is required`;
+  return field && !message.startsWith(field) ? `${field}: ${message}` : message;
+}
+
 /** Validate a follower's call. A type no tool has is passed through. */
 export function validateRpc(
   tool: string,
   ids?: string[],
   params?: Record<string, unknown>
 ): RpcValidation {
-  if (Object.hasOwn(SERVER_ONLY_RPC_REFUSALS, tool)) {
+  if (has(SERVER_ONLY_RPC_REFUSALS, tool)) {
     return { error: SERVER_ONLY_RPC_REFUSALS[tool] };
   }
   const name = publicToolName(tool);
   if (!isToolName(name)) return { error: null };
   // Node ids travel beside the params; the schema sees them under the tool's own field.
-  const schema = wireSchemas[name] ?? toolInputSchemas[name];
+  const wire: Partial<Record<ToolName, z.ZodTypeAny>> = wireSchemas;
+  const schema = wire[name] ?? toolInputSchemas[name];
   const shape = shapeOf(schema);
   const args: Record<string, unknown> = { nodeIds: ids, ...params };
-  if (!("nodeIds" in shape)) args["rootId" in shape ? "rootId" : "nodeId"] = ids?.[0];
+  const single = ["rootId", "componentId"].find((field) => field in shape) ?? "nodeId";
+  if (!("nodeIds" in shape)) args[single] = ids?.[0];
   const result = schema.safeParse(args);
-  if (!result.success) return { error: result.error.issues[0].message };
-  const { nodeId: _id, nodeIds: _ids, fileKey: _key, ...rest } = result.data;
+  if (!result.success) return { error: `${name}: ${describeIssue(result.error.issues[0])}` };
+  const {
+    nodeId: _id,
+    nodeIds: _ids,
+    componentId: _component,
+    fileKey: _key,
+    ...rest
+  } = result.data;
   return { error: null, params: rest };
 }

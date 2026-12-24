@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
-import { readFile, stat } from "node:fs/promises";
+import { stat } from "node:fs/promises";
 import { fetchImageBytes, MAX_IMAGE_BYTES } from "./image-fetch.js";
-import { resolveWorkspacePath } from "./workspace-path.js";
+import { imageRefusals, readWorkspaceFile, resolveWorkspacePath } from "./workspace-path.js";
 
 /** Most image hashes remembered per file; the oldest go first. */
 export const MAX_ENTRIES_PER_FILE = 500;
@@ -86,16 +86,16 @@ export async function resolveImageSource(
   const file = await resolveWorkspacePath(workspaceRoot, source, "image source");
   const info = await stat(file);
   if (!info.isFile()) throw new Error(`Image source is not a regular file: ${source}`);
-  const checkSize = (size: number) => {
-    if (size > MAX_IMAGE_BYTES) throw new Error(`Image exceeds ${MAX_IMAGE_BYTES} bytes`);
-  };
-  checkSize(info.size);
+  const tooBig = () => `Image exceeds ${MAX_IMAGE_BYTES} bytes`;
+  if (info.size > MAX_IMAGE_BYTES) throw new Error(tooBig());
   return {
     key: `path:${file}|${info.mtimeMs}|${info.size}`,
     load: async () => {
-      const bytes = await readFile(file);
-      checkSize(bytes.length);
-      return bytes.toString("base64");
+      const { bytes } = await readWorkspaceFile(workspaceRoot, source, {
+        maxBytes: MAX_IMAGE_BYTES,
+        refusals: imageRefusals(source, workspaceRoot, "image source", tooBig),
+      });
+      return Buffer.from(bytes).toString("base64");
     },
   };
 }

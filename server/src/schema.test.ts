@@ -263,6 +263,19 @@ const RPC: Array<{
       { base64: "AAAA", op: {} },
     ],
   },
+  // A refusal names its field.
+  {
+    tool: "create_section",
+    refuses: [[{ fillOpacity: 1 }, "create_section: fillOpacity: fillHex is required"]],
+  },
+  {
+    tool: "create_connector",
+    refuses: [[{ startX: 0 }, "create_connector: startNodeId: The start needs startNodeId"]],
+  },
+  {
+    tool: "create_variable_collection",
+    refuses: [[{}, "create_variable_collection: name is required"]],
+  },
   { tool: "not_a_real_tool", keeps: [{ anything: 1 }] },
 ];
 

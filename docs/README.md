@@ -30,6 +30,7 @@
 - [`2026-10-18-upstream-relay-review.md`](reference/2026-10-18-upstream-relay-review.md) — the independent review of that integration, and how each finding was resolved.
 - [`2026-10-02-image-fetch-dns-pinning-live-check.md`](reference/2026-10-02-image-fetch-dns-pinning-live-check.md) — live Figma evidence that remote image fetches pin their validated DNS answer.
 - [`2026-10-18-image-fetch-dns-pinning-check.md`](reference/2026-10-18-image-fetch-dns-pinning-check.md) — integrated 0.8.1 candidate checks and fresh live Figma evidence.
+- [`2026-12-24-upstream-sync-live-check.md`](reference/2026-12-24-upstream-sync-live-check.md) — the 0.15.2 upstream sync (v0.0.31): tested build and live results in the design editor, FigJam and Slides.
 
 Contributor workflow — building, testing, releasing, verifying against a live file — is in
 [`.claude/CLAUDE.md`](../.claude/CLAUDE.md) and the rules and skills beside it.

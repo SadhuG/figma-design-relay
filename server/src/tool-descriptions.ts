@@ -32,7 +32,7 @@ export const TOOL_DESCRIPTIONS: Readonly<Record<ToolName | "list_files", string>
   get_variable_defs:
     "Get all local variable definitions including variable collections, modes, and variable values. Variables are Figma's system for design tokens (colors, numbers, strings, booleans). When multiple files are connected, specify fileKey.",
   get_screenshot:
-    "Returns images of the selected nodes or specific nodes by ID, sized to fit (about 2,000 px and 1.5 MB each), instead of the base64 JSON text it returned before 0.13.0: a client that parses that JSON must pass raw: true to keep getting it. A PNG of a very tall or large node can come back as tiles; a JPG is one fitted image per node. When the images are too many or too large for one reply, or one is still over the limit, they are saved as files and one preview comes inline: the first image, shrunk to fit if needed; else a later image that fits as it is, at its own size; and no preview when none fits. When multiple files are connected, specify fileKey.",
+    "Returns images of the selected nodes or specific nodes by nodeId or nodeIds, sized to fit (about 2,000 px and 1.5 MB each), instead of the base64 JSON text it returned before 0.13.0: a client that parses that JSON must pass raw: true to keep getting it. A PNG of a very tall or large node can come back as tiles; a JPG is one fitted image per node. When the images are too many or too large for one reply, or one is still over the limit, they are saved as files and one preview comes inline: the first image, shrunk to fit if needed; else a later image that fits as it is, at its own size; and no preview when none fits. When multiple files are connected, specify fileKey.",
   set_node_visibility:
     "Show or hide specific Figma nodes. Returns previous visibility for each node so you can restore them after. Useful for isolating a single layer before exporting: hide all siblings, export the frame, then restore visibility.",
   set_text_content:
@@ -41,6 +41,56 @@ export const TOOL_DESCRIPTIONS: Readonly<Record<ToolName | "list_files", string>
     "Patch text styling — font family/style, size, line height, letter spacing and fill color, plus alignment, auto-resize and bounds on TEXT nodes — in design files and FigJam; refused in Slides and Dev Mode. On a FigJam sticky or shape-with-text it styles the label: alignment and auto-resize do not exist there and are refused before anything changes, and a sticky cannot be resized. When multiple files are connected, specify fileKey.",
   set_node_properties:
     "Patch common node properties such as name, position, size, visibility, opacity, and corner radius, on one node (nodeId) or the same patch on several (nodeIds, which wins if both are given; repeats are applied once). Works in design files, FigJam and Slides; refused in Dev Mode. Every node is found and every property checked before anything is written, so a missing id or an unsupported property changes nothing — but the Plugin API has no rollback, so if Figma itself rejects a value part-way, earlier nodes keep their change. One node returns { nodeId, nodeName, applied }; several return { updatedCount, results }. Use set_solid_fill or set_gradient_fill to change paints. When multiple files are connected, specify fileKey.",
+  set_node_constraints:
+    "Set native Figma horizontal and/or vertical constraints on layers inside frames, components, or instances — design files only (refused in FigJam, Slides and Dev Mode). Values: MIN, MAX, CENTER, STRETCH, SCALE. Rejects Auto Layout children unless they are absolutely positioned. Accepts nodeId or nodeIds, preserves the unspecified axis, and returns previous and applied constraints.",
+  apply_paint_style:
+    "Link an existing local Figma Paint Style to fills or strokes, preserving native style association — design files only (refused in FigJam, Slides and Dev Mode). Supports nodeId or nodeIds; validates compatible nodes and returns verified style IDs with per-node errors for batches.",
+  create_component_from_node:
+    "Convert an existing frame (or other eligible node) into a Figma Component in place, keeping its children, position, and size — design files only (refused in FigJam, Slides and Dev Mode). The node ID changes, so use the returned nodeId afterwards. Rejects nodes that are already components or component sets, or that sit inside a component, component set, or instance. Use before combine_as_variants.",
+  combine_as_variants:
+    "Combine two or more Components into one Component Set (native Figma Variants) — design files only (refused in FigJam, Slides and Dev Mode). Each input must be a COMPONENT not already in a set; convert frames first with create_component_from_node. Component names like 'State=Hover' become variant properties. Figma stacks the variants at (0,0), so this tool lays them out in a row, a column, or a GRID (columns per row, default the number of values of the first property) with the given gap and resizes the set to fit. Returns the set ID and each variant's ID and position.",
+  create_variant_matrix:
+    "Build a full variant matrix from one standalone Component: pass axes such as { Type: ['Primary','Secondary'], State: ['Default','Hover','Disabled'] } — design files only (refused in FigJam, Slides and Dev Mode). The component becomes the first variant, every other combination starts as a copy of it, and the set is laid out as a grid (first property across, the rest down). Up to 100 combinations. Returns the set and each variant's ID, properties and position so you can restyle them.",
+  add_component_property:
+    "Add a TEXT, BOOLEAN, INSTANCE_SWAP or VARIANT property to a Component or Component Set, and optionally bind it to layers inside (bindTo): TEXT drives a text layer's characters, BOOLEAN its visibility, INSTANCE_SWAP which component a nested instance shows — design files only (refused in FigJam, Slides and Dev Mode). For an INSTANCE_SWAP icon, the icon must be an INSTANCE, not loose vectors: before converting the parent, turn the icon into its own component (create_svg, then create_component_from_node outside any component) and place it with create_instance using parentId. Variants of a set are rejected; pass the set. Returns the property key (e.g. 'Label#12:3') and the bound layers.",
+  edit_component_property:
+    "Rename a component property or change its default value or INSTANCE_SWAP preferred values — design files only (refused in FigJam, Slides and Dev Mode). Reference the property by display name or full key. Figma does not allow changing a VARIANT property's default this way (it is the top-left variant). Returns the previous and new definition.",
+  delete_component_property:
+    "Delete a TEXT, BOOLEAN or INSTANCE_SWAP property from a Component or Component Set; layers bound to it keep their current values — design files only (refused in FigJam, Slides and Dev Mode). VARIANT properties cannot be deleted this way. Requires confirm: true.",
+  create_instance:
+    "Place an instance of a local Component — design files only (refused in FigJam, Slides and Dev Mode). For a Component Set, pass variant (e.g. { State: 'Hover' }) or get its default variant. Optionally set component property values, parent, position and name. Returns the instance ID, its main component, size and resolved properties.",
+  set_instance_properties:
+    "Set component property values on one or more instances: variant values, text, booleans, or instance swaps (component id) — design files only (refused in FigJam, Slides and Dev Mode). Properties are matched by display name or full key. Returns previous and applied properties per instance, with per-node errors for batches.",
+  create_variable_collection:
+    "Create a local variable collection with named modes, e.g. 'Theme' with ['Light', 'Dark'] — design files only (refused in FigJam, Slides and Dev Mode). The first mode is the default. Returns the collection and mode IDs.",
+  update_variable_collection:
+    "Rename a local variable collection, rename its modes, add modes, or remove modes (with their values; one mode must remain) — design files only (refused in FigJam, Slides and Dev Mode). Removing modes requires confirm: true. Removals run before additions, so a mode can be replaced at the plan's mode limit. Collections and modes are referenced by name or ID. Returns the previous and updated collection.",
+  create_variables:
+    "Create up to 200 COLOR, FLOAT, STRING or BOOLEAN variables in one local collection — design files only (refused in FigJam, Slides and Dev Mode). Give values per mode (valuesByMode, keyed by mode name) and/or one value for all modes; { alias: 'name' } references another variable, including ones created earlier in the same call. Optional scopes, description and hiddenFromPublishing. Everything is validated before anything is created.",
+  update_variables:
+    "Update up to 200 local variables, referenced by ID or name: rename, change values per mode or as aliases, scopes, description or hiddenFromPublishing — design files only (refused in FigJam, Slides and Dev Mode). Returns the previous and updated variable.",
+  delete_variables:
+    "Delete local variables by ID or name, or a whole collection with every variable in it — design files only (refused in FigJam, Slides and Dev Mode). Nodes bound to deleted variables keep their last resolved values. Requires confirm: true.",
+  bind_variables:
+    "Bind local variables to node fields: sizes, gaps, padding (padding / paddingX / paddingY shorthands), corner radii, stroke weights, opacity, visibility, text content and typography, and the color of a solid fill or stroke — design files only (refused in FigJam, Slides and Dev Mode). Pass null to unbind. Padding needs auto layout on the node; itemSpacing needs horizontal or vertical auto layout, counterAxisSpacing also needs layoutWrap WRAP, and grid gaps (gridRowGap, gridColumnGap) need a grid. fontFamily and fontStyle bindings fail if the font the variable resolves to is not available. Rejects type mismatches and warns when the variable's scopes exclude the field. Supports nodeId or nodeIds with per-node errors; returns previous bindings and verifies each one.",
+  set_variable_mode:
+    "Pin a variable collection's mode (such as Theme = Dark) on frames, sections or pages, so they and their children resolve that mode's values — design files only (refused in FigJam, Slides and Dev Mode). Pass mode: null to inherit from the parent again. Supports nodeId or nodeIds with per-node errors.",
+  create_paint_style:
+    "Create a local Paint Style with one solid or gradient paint — design files only (refused in FigJam, Slides and Dev Mode). Colors can be fixed hex values or bound to COLOR variables; linear gradients accept a CSS-style angle. Style names must be unique.",
+  create_text_style:
+    "Create a local Text Style: font family, style and size, plus optional line height, letter spacing, case, decoration, paragraph spacing, and typography fields bound to variables — design files only (refused in FigJam, Slides and Dev Mode). If the exact font style is missing, a close match of the same family is used and reported as fontFallback.",
+  create_effect_style:
+    "Create a local Effect Style from shadows and blurs, using the same effect shape as set_effects — design files only (refused in FigJam, Slides and Dev Mode).",
+  update_style:
+    "Update a local paint, text or effect style by ID or name: rename, change the description, or change the values that style type supports (solid/gradient, typography fields and bindings, effects) — design files only (refused in FigJam, Slides and Dev Mode). Nodes linked to the style update with it. Returns the previous and updated style.",
+  delete_styles:
+    "Delete local styles by ID or name — design files only (refused in FigJam, Slides and Dev Mode). Linked nodes keep the style's values but lose the link. Requires confirm: true.",
+  apply_text_style:
+    "Link a local Text Style (ID or name) to TEXT nodes, preserving the native style association — design files only (refused in FigJam, Slides and Dev Mode). Supports nodeId or nodeIds; non-text nodes are reported as per-node errors.",
+  apply_effect_style:
+    "Link a local Effect Style (ID or name) to nodes that support effects, preserving the native style association — design files only (refused in FigJam, Slides and Dev Mode). Supports nodeId or nodeIds with per-node errors.",
+  set_flow_starting_points:
+    "Replace a page's prototype flow starting points with the given list of { nodeId, name }; pass [] to remove them all — design files only (refused in FigJam, Slides and Dev Mode). Each frame must sit at the top level of the page or inside sections only. Returns the previous and new flows.",
   set_solid_fill:
     "Replace a node's fill (or stroke) with a single solid paint. Provide a hex color and optional paint opacity — fillHex/fillOpacity are accepted as aliases. Use set_gradient_fill for gradient paints.",
   set_gradient_fill:
@@ -48,9 +98,13 @@ export const TOOL_DESCRIPTIONS: Readonly<Record<ToolName | "list_files", string>
   set_effects:
     "Replace a node's effects list (drop/inner shadows, layer/background blurs). Pass an empty array to clear all effects. Each entry mirrors the shape returned by get_node's `effects` field.",
   set_stroke_properties:
-    "Patch stroke geometry properties: weight, align, dash pattern, cap, join. Use set_solid_fill/set_gradient_fill with target='stroke' to set the paint itself.",
+    "Patch stroke geometry properties: weight, per-side weights (frames, components, instances, rectangles), align, dash pattern, cap, join. Use set_solid_fill/set_gradient_fill with target='stroke' to set the paint itself.",
   set_auto_layout:
     "Configure auto-layout on a frame: direction, gap, padding, alignment, sizing modes, wrap. Set layoutMode='NONE' to disable auto-layout on the frame. Not supported on SECTION nodes (Figma's API has no section auto-layout).",
+  set_layout_sizing:
+    "Set horizontal and/or vertical sizing to FIXED, HUG or FILL — design files only (refused in FigJam, Slides and Dev Mode). HUG works on auto-layout frames and text; FILL works on children of auto-layout frames that are not absolutely positioned. Supports nodeId or nodeIds; returns previous and applied sizing plus the resulting size, with per-node errors.",
+  clear_paints:
+    "Remove every fill (target='fill', default) or stroke (target='stroke') from one or more nodes, also unlinking any paint style. Returns what was there per node, so run_script can restore it: previousPaints in Figma's own paint format (previousStyleId is the unlinked style; text with mixed fills returns previousRanges). A shape whose regions have different fills is refused. Works in design files, FigJam and Slides; refused in Dev Mode.",
   create_page:
     "Create a new page in the Figma document, optionally naming it and switching the editor to it. Returns the new page's ID, which can be passed as parentId to create_frame / create_text / create_shape / create_image to author content on that page. When multiple files are connected, specify fileKey.",
   create_frame:
@@ -61,6 +115,8 @@ export const TOOL_DESCRIPTIONS: Readonly<Record<ToolName | "list_files", string>
     "Create a rectangle, ellipse, or line, optionally inside a specified parent. You can set its size, position, rotation, fill, and stroke. When multiple files are connected, specify fileKey.",
   create_image:
     "Create an image-backed rectangle from a local file path, remote URL, or data URI, or fill an existing node with the image via targetNodeId — design files only (refused in FigJam, Slides and Dev Mode). The same file, URL or data is uploaded once per file per relay session; repeats (simultaneous ones included) reuse the upload and return reused: true. Each MCP server process keeps its own list of uploads, so another agent's relay uploads the image once more. A file rewritten with the same timestamp and size, or a changed image at the same URL, reuses the earlier upload; restart the relay or rename the file to force a fresh one. Images over 4096 px are shrunk to fit unless downscale: false. You can set its parent, position, size, corner radius, and fit mode. With targetNodeId the image is appended to that node's fills (replaceFills: true replaces them) and parentId, x, y, width, height, name and cornerRadius are refused. When multiple files are connected, specify fileKey.",
+  set_image_fill:
+    "Replace the fills of existing nodes with an image from a local file path (inside the MCP server working directory), remote URL, or data URI, using FILL, FIT, CROP or TILE scaling. Supports nodeId or nodeIds; the image is uploaded once and per-node errors are reported. Returns the image hash and previousFills in Figma's own paint format (previousStyleId is the unlinked style; text with mixed fills returns previousRanges). A shape whose regions have different fills is refused. Images over 4096 px are shrunk to fit. Works in design files and FigJam; refused in Slides and Dev Mode. To add an image above a layer's existing fills, use create_image with targetNodeId.",
   create_svg:
     "Insert SVG as editable vector layers — design files only (refused in FigJam, Slides and Dev Mode), from raw <svg> markup or a .svg file inside the MCP server working directory; URLs and data URIs are not fetched, and the SVG is limited to 2 MiB (2097152 UTF-8 bytes). Figma's own SVG importer does the parsing, so anything it cannot import fails without leaving a node behind. You can set the parent, position (relative to that parent), width and/or height (one alone keeps the other), and name. Returns the new frame's id, type, size and child count. When multiple files are connected, specify fileKey.",
   process_image:
@@ -89,6 +145,8 @@ export const TOOL_DESCRIPTIONS: Readonly<Record<ToolName | "list_files", string>
     "Wrap a list of nodes in a new group. Nodes must share a common parent (or supply parentId explicitly). Returns the new group's node ID.",
   ungroup_node:
     "Ungroup a group or frame — its children move up to its parent and the wrapper is removed. Returns the IDs of the orphaned children in their new parent.",
+  set_reactions:
+    "Set prototype reactions (interactions) on a node, e.g. on-click navigation to another frame, an on-hover overlay, or a hover state on a component variant — design files only (refused in FigJam, Slides and Dev Mode). Replaces ALL existing reactions on the node with the given list (pass [] to clear) and returns previousReactions so they can be restored. Each reaction needs a trigger (ON_CLICK, ON_HOVER, AFTER_TIMEOUT, ...) and at least one action (NODE, BACK, CLOSE, URL, ...). A NODE action needs destinationId; navigation defaults to NAVIGATE and transition to null (instant). Transition durations are in seconds, and easing defaults to EASE_OUT. For a variant interaction, set the reaction on a variant (e.g. Default) with navigation CHANGE_TO and the destination variant of the same set (e.g. Hover). Reactions read from get_prototype_connections can be passed back unchanged, except one whose destination no longer exists: the call is refused until it is left out.",
   set_selection:
     "Set the current page selection to a list of node IDs. Pass an empty array to clear the selection. Works in every editor the plugin runs in.",
   scroll_and_zoom_into_view:
@@ -100,7 +158,7 @@ export const TOOL_DESCRIPTIONS: Readonly<Record<ToolName | "list_files", string>
   get_node_motion:
     "Read a node's current animationStyles, animations, manualKeyframeTracks, and timelines (Motion API beta). When multiple files are connected, specify fileKey.",
   apply_animation_style:
-    "Apply a preset animation style to a node (Motion API beta). When multiple files are connected, specify fileKey.",
+    "Apply a preset animation style to a node (Motion API beta) — design files only (refused in FigJam, Slides and Dev Mode). styleId picks the preset (from get_motion_styles). Optional animationStyleData is { duration?, timelineOffset?, props? } in seconds; preset options such as direction or distance go under props, and a growing timelineOffset per node staggers them. Returns the node's applied animation styles. When multiple files are connected, specify fileKey.",
   remove_animation_style:
     "Remove an applied animation style from a node (Motion API beta). If no animationStyleId is provided, removes all styles. When multiple files are connected, specify fileKey.",
   apply_manual_keyframe_track:
@@ -110,7 +168,7 @@ export const TOOL_DESCRIPTIONS: Readonly<Record<ToolName | "list_files", string>
   set_timeline_duration:
     "Sets the duration (in seconds) for a timeline. When multiple files are connected, specify fileKey.",
   save_screenshots:
-    "Export screenshots for multiple nodes and save them directly to the local filesystem. Returns metadata only (no base64). When multiple files are connected, specify fileKey; because the exports are written to disk, a fileKey that is not connected right now is refused rather than matched to another file.",
+    "Export screenshots for multiple nodes and save them directly to the local filesystem, inside the MCP server working directory. An existing file is replaced only with overwrite: true. Returns metadata only (no base64); width and height are the layer's size, not the image's. When multiple files are connected, specify fileKey; because the exports are written to disk, a fileKey that is not connected right now is refused rather than matched to another file.",
   run_script: `Execute JavaScript in the connected file within this plugin's restricted Plugin API scope: dynamic-page document access (synchronous lookups throw), no network (fetch and figma.createImageAsync are blocked), team libraries only on an Organization or Enterprise plan, no rollback, and a cooperative cancel. Prefer a dedicated tool when one exists.
 
 RULES — violating these is the usual cause of confusing failures:

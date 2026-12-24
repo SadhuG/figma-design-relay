@@ -105,6 +105,18 @@ port `<port>`)** per live worktree, imported from that worktree's `plugin/dist/m
 imports under one name means an old worktree was not torn down. A probe with a bogus `nodeId` tells
 an old build from a current one — old builds ignore it and describe the selection instead.
 
+## The upstream tools suite
+
+`upstream-live.mjs` runs the 29 tools ported from upstream v0.0.31, and the fill, effect and stroke
+tools that share their code, on a page of its own. Each result is read back with a separate
+`run_script`. It ends by removing the page, variables and styles it made. Start `hold-leader.mjs`
+first, so every call goes through a follower.
+
+```bash
+cd server && bun run build
+node .smoke/upstream-live.mjs <design fileKey> [figjam fileKey] [slides fileKey]
+```
+
 ## The script-jobs suite
 
 `jobs-live.mjs` is release 3's live suite: timeouts and `running`, `get_job`, `cancel_job`,

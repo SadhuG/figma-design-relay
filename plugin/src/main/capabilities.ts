@@ -34,21 +34,30 @@ const prototypeRead: Capability = {
   guidanceEditors: ["figma"],
 };
 
+const prototypeWrite: Capability = { editors: ["figma"], reason: prototypeRead.reason };
+
 const figjamOnly = (reason: string): Capability => ({ editors: ["figjam"], reason });
 
 export const CAPABILITIES: Record<string, Capability> = {
   // script_helpers' `list` and file_notes' `read` only read, and skip the gate in the dispatcher.
   ...all(
     EDITABLE,
-    "set_node_visibility set_text_content set_node_properties set_solid_fill create_text duplicate_nodes duplicate_with_offset distribute_horizontally distribute_vertically align_to_grid place_below place_right_of reparent_nodes group_nodes ungroup_node delete_nodes run_script script_helpers file_notes"
+    "set_node_visibility set_text_content set_node_properties set_solid_fill create_text duplicate_nodes duplicate_with_offset distribute_horizontally distribute_vertically align_to_grid place_below place_right_of reparent_nodes group_nodes ungroup_node delete_nodes run_script script_helpers file_notes clear_paints"
   ),
   // run_script with fonts to preload: its own type, so an older plugin refuses it unrun.
   run_script_fonts: { editors: EDITABLE, tool: "run_script" },
-  ...all(["figma", "figjam"], "set_text_properties fit_to_content create_section"),
+  ...all(["figma", "figjam"], "set_text_properties fit_to_content create_section set_image_fill"),
   ...all(
     ["figma"],
     "set_gradient_fill set_effects set_stroke_properties set_auto_layout create_frame create_shape create_image create_svg import_html_layers import_library_asset apply_animation_style remove_animation_style apply_manual_keyframe_track remove_manual_keyframe_track set_timeline_duration"
   ),
+  // Components, styles, variables and sizing, from upstream.
+  ...all(
+    ["figma"],
+    "add_component_property apply_effect_style apply_paint_style apply_text_style bind_variables combine_as_variants create_component_from_node create_effect_style create_instance create_paint_style create_text_style create_variable_collection create_variables create_variant_matrix delete_component_property delete_styles delete_variables edit_component_property set_instance_properties set_layout_sizing set_node_constraints set_variable_mode update_style update_variable_collection update_variables"
+  ),
+  set_flow_starting_points: prototypeWrite,
+  set_reactions: prototypeWrite,
   create_page: {
     editors: ["figma"],
     reason: "figma.createPage() does not exist outside design files",

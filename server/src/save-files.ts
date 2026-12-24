@@ -3,7 +3,7 @@ import path from "node:path";
 import type { ExportFormat } from "./content.js";
 import type { FileSender } from "./same-file.js";
 import { compact, errorText } from "./types.js";
-import { resolveWorkspacePath } from "./workspace-path.js";
+import { replaceWorkspaceFile, resolveWorkspacePath } from "./workspace-path.js";
 
 const FORMATS: Partial<Record<string, ExportFormat>> = {
   ".png": "PNG",
@@ -45,6 +45,8 @@ interface ScreenshotSettings {
 export interface ScreenshotItem extends ScreenshotSettings {
   nodeId: string;
   outputPath: string;
+  /** Replace a file already there instead of failing. */
+  overwrite?: boolean;
 }
 
 interface SavedScreenshot {
@@ -115,8 +117,12 @@ export async function executeSaveScreenshots(
       const bytes = Buffer.from(base64, "base64");
       // The export can take minutes: check the path again before creating anything.
       await resolveWorkspacePath(process.cwd(), outputPath, "outputPath");
-      if (!(await writeNewFile(outputPath, bytes))) {
-        throw new Error(`File already exists at outputPath: ${outputPath}`);
+      if (item.overwrite) {
+        await replaceWorkspaceFile(process.cwd(), outputPath, bytes);
+      } else if (!(await writeNewFile(outputPath, bytes))) {
+        throw new Error(
+          `File already exists at outputPath: ${outputPath}. Pass overwrite: true to replace it.`
+        );
       }
       return {
         index,

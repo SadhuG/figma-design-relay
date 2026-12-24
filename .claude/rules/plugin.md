@@ -7,12 +7,12 @@ paths:
 
 ## Landmarks
 
-- `plugin/src/main/code.ts:719` — `handlers`, one entry per request type; `handleRequest` (`:1495`)
+- `plugin/src/main/code.ts:632` — `handlers`, one entry per request type; `handleRequest` (`:1369`)
   calls `assertEditorSupports` before any of them runs. Two tests read the
   table's keys from the source, so keep its first and last lines: `server/src/reads.test.ts` parses
   `const handlers`, and `capabilities.test.ts` takes what lies between `const handlers = {` and
   `} satisfies`.
-- `plugin/src/main/capabilities.ts:39` — `CAPABILITIES`; `:70` — `assertEditorSupports`, which
+- `plugin/src/main/capabilities.ts:41` — `CAPABILITIES`; `:79` — `assertEditorSupports`, which
   takes the editor as a parameter rather than reading `figma.editorType`, so the gate is
   unit-testable. **The table is keyed by the request type the plugin receives, not the MCP tool
   name** — `generate_diagram` arrives as `render_diagram`, and an entry under the tool name never
@@ -27,12 +27,12 @@ paths:
   `layout-actions.ts` and `text-target.ts`. Batches and layout helpers check every input before
   the first write. The simple creators in `code.ts` go through `create`/`creator`: it resolves
   `parentId` before creating and removes the new layer if a later step fails.
-- `plugin/src/main/serializer.ts:205` — `serializeNode`, `async` and awaited at four call sites in
+- `plugin/src/main/serializer.ts:231` — `serializeNode`, `async` and awaited at four call sites in
   `code.ts`. A `Handler` may return anything, so a forgotten `await` type-checks and ships an
   unresolved promise. Its `figma` lookups live at `:43`; `node-fields.ts`, which reads what needs
   no waiting, never names the global.
   `docs/reference/serialized-nodes.md` documents the emitted shape — update it with the serializer.
-- `plugin/src/main/code.ts:1521` — the UI block: window sizing, the `ui-collapsed` and `theme-override` `figma.clientStorage` keys, and the
+- `plugin/src/main/code.ts:1396` — the UI block: window sizing, the `ui-collapsed` and `theme-override` `figma.clientStorage` keys, and the
   `request-ui-state` / `set-ui-collapsed` / `set-theme-override` messages. `figma.showUI` runs
   with `visible: false` and the panel is shown only once both stored values resolve, so anything
   that returns early before `figma.ui.show()` leaves the window invisible. Came from upstream
@@ -64,8 +64,8 @@ paths:
   helpers and its message handler: `DEV_BUILD` is `Boolean(import.meta.env.…)`, a value Rollup's
   tree-shaking doesn't fold, and the unminified main bundle keeps those guarded paths. The guards
   keep it from reading, storing or posting an override. Test that behaviour
-  (`dispatcher.test.ts`'s and `panel-state.test.ts`'s stable cases), not the bundle text. A dev build opens at 145 px
-  instead of 121 for its Theme row (`UI_EXPANDED_HEIGHT` in `code.ts`); change both if the panel's rows
+  (`dispatcher.test.ts`'s and `panel-state.test.ts`'s stable cases), not the bundle text. A dev build opens at 169 px
+  instead of 145 for its Theme row (`UI_EXPANDED_HEIGHT` in `code.ts`); change both if the panel's rows
   change.
 - **The main thread delivers messages to the panel only when it yields.** A walk of resolved
   promises (the serializer) never does, so its `figma.ui.postMessage` calls all arrive with the
@@ -81,7 +81,9 @@ paths:
   `figma.getNodeByIdAsync`, `instance.getMainComponentAsync()`, `figma.getStyleByIdAsync`,
   `figma.variables.getVariableByIdAsync`.
 - **New modules must not reference the `figma` global.** Take lookups as parameters; that is the
-  only reason they can be unit-tested under Bun.
+  only reason they can be unit-tested under Bun. The exception is the folders ported from upstream
+  (`appearance/`, `components/`, `variables/`, … behind `registry.ts`): they name `figma` and their
+  tests install a fake `globalThis.figma`, so a later sync still merges into the same files.
 - **Reading a permission-gated global is what throws.** Without `teamlibrary` in the manifest, the
   property read `figma.teamLibrary` throws before any method runs, so passing it as an argument
   escapes every try/catch in the callee. Pass a getter (`() => figma.teamLibrary`) and read it

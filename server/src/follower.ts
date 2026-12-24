@@ -6,6 +6,7 @@ import {
   compact,
   errorText,
   GUARDED_RPC_PATH,
+  GUARDED_RPC_PATH_0_15_2,
   isReservedRelayKey,
   PINNED_RPC_PATH,
   pinMismatch,
@@ -20,7 +21,7 @@ import type {
   RPCResponse,
   SendOptions,
 } from "./types.js";
-import { olderLeaderRefusal, requiredFeature } from "./versions.js";
+import { olderLeaderRefusal, RELAY_FEATURES, requiredFeature } from "./versions.js";
 
 /** Longer than a leader holds any call: 170 s for a tracked tool, 60 s for a get_job wait. */
 export const FOLLOWER_RPC_TIMEOUT_MS = 210_000;
@@ -71,7 +72,8 @@ function routeFor(
   const feature = requiredFeature(requestType, params);
   if (feature) {
     const refusal = `${olderLeaderRefusal(feature)}${keyed ? ` ${EARLIER_ATTEMPT}` : ""}`;
-    return { path: GUARDED_RPC_PATH, refusal };
+    const newer = RELAY_FEATURES[feature].since === "0.15.2";
+    return { path: newer ? GUARDED_RPC_PATH_0_15_2 : GUARDED_RPC_PATH, refusal };
   }
   if (keyed) return { path: RPC_JOBS_PATH, refusal: noJobsRefusal(requestType) };
   if (requestType === "get_job" || requestType === "cancel_job") {

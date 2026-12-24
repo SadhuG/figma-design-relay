@@ -369,7 +369,8 @@ export class Bridge {
     const found = jobKeys(job).includes(conn.fileKey);
     const ownRun = job.session === conn.session && (found || this.isRunOf(conn, job));
     const own = ownRun && job.tool === publicToolName(resp.type);
-    if (own && isFinished(job) && call?.phase !== "lost") this.jobs.runEnded(id);
+    const awaited = this.calls.get(id)?.phase === "lost"; // Its own answer is still to come.
+    if (own && isFinished(job) && !awaited) this.jobs.runEnded(id);
     // Settled, now or before: the panel can drop the copy it keeps for resending.
     if (conn.settledAcks && isFinished(job) && (found || ownRun)) {
       if (conn.ws.readyState === WebSocket.OPEN) {

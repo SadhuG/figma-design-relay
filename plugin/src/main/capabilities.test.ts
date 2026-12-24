@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { assertEditorSupports, CAPABILITIES, type EditorType } from "./capabilities";
 import { layoutActions } from "./layout-actions";
+import { registry } from "./registry";
 
 const words = (text: string) => text.trim().split(/\s+/);
 
@@ -17,10 +18,17 @@ const PROTOTYPE_READS = words("get_node_prototype get_prototype_connections trac
 const DESIGN_ONLY = words(`set_gradient_fill set_effects set_stroke_properties set_auto_layout
   create_page create_frame create_shape create_image create_svg import_html_layers
   import_library_asset apply_animation_style remove_animation_style apply_manual_keyframe_track
-  remove_manual_keyframe_track set_timeline_duration`);
+  remove_manual_keyframe_track set_timeline_duration
+  add_component_property apply_effect_style apply_paint_style apply_text_style bind_variables
+  combine_as_variants create_component_from_node create_effect_style create_instance
+  create_paint_style create_text_style create_variable_collection create_variables
+  create_variant_matrix delete_component_property delete_styles delete_variables
+  edit_component_property set_flow_starting_points set_instance_properties set_layout_sizing
+  set_node_constraints set_reactions set_variable_mode update_style update_variable_collection
+  update_variables`);
 const FIGJAM_ONLY = words("create_sticky create_connector create_shape_with_text render_diagram");
-/** Slides has no sections, and no text styling through the API. */
-const NOT_IN_SLIDES = words("set_text_properties fit_to_content create_section");
+/** Slides has no sections, image fills or text styling through the API. */
+const NOT_IN_SLIDES = words("set_text_properties fit_to_content create_section set_image_fill");
 
 const source = readFileSync(new URL("./code.ts", import.meta.url), "utf8");
 const table = source.slice(
@@ -30,6 +38,7 @@ const table = source.slice(
 const requestTypes = [
   ...[...table.matchAll(/^ {2}([a-z_]+): /gm)].map((m) => m[1]),
   ...Object.keys(layoutActions),
+  ...Object.keys(registry),
 ];
 
 const editorsOf = (tool: string) =>
@@ -43,7 +52,7 @@ const editorsOf = (tool: string) =>
   });
 
 test("each request type runs exactly where it should", () => {
-  expect(requestTypes).toHaveLength(66);
+  expect(requestTypes).toHaveLength(95);
   const expected = (tool: string) => {
     if (PROTOTYPE_READS.includes(tool)) return ["figma", "dev"];
     if (READS.includes(tool)) return ["figma", "figjam", "slides", "dev"];

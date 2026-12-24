@@ -16,6 +16,7 @@ import { loadHtmlImport } from "./html-images.js";
 import { buildRelayReport } from "./html-report.js";
 import { resolveImageSource } from "./image-cache.js";
 import { fetchImageBytes } from "./image-fetch.js";
+import { prepareImage } from "./image-prepare.js";
 import { imageRunner, type ImageRunner } from "./image-runner.js";
 import { canonicalParamsHash, RELAY_PARAMS_HASH } from "./jobs.js";
 import { layoutDiagram } from "./mermaid/layout.js";
@@ -24,7 +25,7 @@ import type { Node } from "./node.js";
 import { processImage } from "./process-image.js";
 import { sameFileSender } from "./same-file.js";
 import { executeSaveScreenshots, writeScreenshotFile } from "./save-files.js";
-import { shapeOf, toolInputSchemas, type ToolName } from "./schema.js";
+import { describeIssue, shapeOf, toolInputSchemas, type ToolName } from "./schema.js";
 import {
   IMAGE_BYTES_BUDGET,
   screenshotResult,
@@ -75,6 +76,13 @@ function renderResponse(resp: BridgeResponse, fields?: readonly string[]): ToolR
   const blocks = [textBlock(JSON.stringify(value))];
   if (!matched) blocks.push(textBlock(noMatchHint(paged ? paged.nodes[0]?.node : data)));
   return { content: appendNotice(blocks, notice) };
+}
+
+/** One list of a call's layers. With both nodeId and nodeIds given, neither is ignored. */
+function allTargets({ nodeId, nodeIds, ...rest }: Params): Params {
+  if (nodeId === undefined && nodeIds === undefined) return rest;
+  const all = [nodeId, ...((nodeIds as string[] | undefined) ?? [])];
+  return { ...rest, nodeIds: [...new Set(all.filter((id) => id !== undefined))] };
 }
 
 /** Register every tool. One without a handler here is forwarded to the plugin as it is. */
@@ -149,14 +157,15 @@ export function registerTools(
 
   /** The common case: ids beside the params, and `fields` applied to the answer here. */
   const forward = async (requestType: string, input: Params): Promise<ToolResult> => {
-    const { nodeId, rootId, nodeIds, fileKey, fields, ...params } = input as Params & {
+    const { nodeId, rootId, componentId, nodeIds, fileKey, fields, ...params } = input as Params & {
       nodeId?: string;
       rootId?: string;
+      componentId?: string;
       nodeIds?: string[];
       fileKey?: string;
       fields?: string[];
     };
-    const id = nodeId ?? rootId;
+    const id = nodeId ?? rootId ?? componentId;
     const ids = nodeIds ?? (id === undefined ? undefined : [id]);
     return renderResponse(await node.sendWithParams(requestType, ids, params, fileKey), fields);
   };
@@ -205,6 +214,23 @@ export function registerTools(
       return renderResponse(
         await images.send({ image, scope, fileKey: key ?? fileKey, params, downscale })
       );
+    },
+
+    // The image sits in relay memory while it loads and shrinks, so it takes its place first.
+    async set_image_fill({ source, nodeIds, fileKey, ...params }) {
+      const slot = runner.reserve();
+      try {
+        const image = await resolveImageSource(source, process.cwd());
+        const retry = "call set_image_fill again";
+        const { base64, resize } = await prepareImage(image, { downscale: true, runner, retry });
+        const sent = { ...params, imageBase64: base64 };
+        const resp = await node.sendWithParams("set_image_fill", nodeIds, sent, fileKey);
+        const { data } = resp;
+        if (!resize || !data || typeof data !== "object") return renderResponse(resp);
+        return renderResponse({ ...resp, data: { ...data, ...resize } });
+      } finally {
+        slot.release();
+      }
     },
 
     create_svg: async ({ source, ...input }) =>
@@ -317,15 +343,19 @@ export function registerTools(
   for (const name of Object.keys(toolInputSchemas) as ToolName[]) {
     const schema: z.ZodTypeAny = toolInputSchemas[name];
     const handle = handlers[name] as ((input: Params) => Promise<ToolResult>) | undefined;
+    const shape = shapeOf(schema);
+    // set_node_properties predates the rest: its nodeIds replace nodeId.
+    const isBatch = "nodeId" in shape && "nodeIds" in shape && name !== "set_node_properties";
     server.tool(
       name,
       TOOL_DESCRIPTIONS[name],
-      shapeOf(schema),
+      shape,
       orError(async (args: Params) => {
         // The SDK checked the fields; the rules across them are checked here.
         const parsed = schema.safeParse(args);
-        if (!parsed.success) return errorResult(parsed.error.issues[0].message);
-        return handle ? handle(parsed.data) : forward(name, parsed.data);
+        if (!parsed.success) return errorResult(describeIssue(parsed.error.issues[0]));
+        const input = isBatch ? allTargets(parsed.data) : parsed.data;
+        return handle ? handle(input) : forward(name, input);
       })
     );
   }

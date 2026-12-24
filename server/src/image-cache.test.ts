@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { utimes, writeFile } from "node:fs/promises";
+import { mkdir, rename, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import { ImageCache, MAX_ENTRIES_PER_FILE, resolveImageSource } from "./image-cache.js";
 import { MAX_IMAGE_BYTES } from "./image-fetch.js";
 import { tempDir } from "./testing/harness.js";
@@ -21,6 +21,23 @@ test("a path's key changes with the file, and one outside is refused", async () 
   await expect(keyOf(".")).rejects.toThrow("Image source is not a regular file: .");
   await writeFile(dir.file("big.png"), new Uint8Array(MAX_IMAGE_BYTES + 1));
   await expect(keyOf("big.png")).rejects.toThrow(`Image exceeds ${MAX_IMAGE_BYTES} bytes`);
+});
+
+// Between the check that made its key and the read, the relay looks the file up in Figma.
+test("a folder or file swapped for an outside link before the read is refused", async () => {
+  await mkdir(dir.file("pics"));
+  await writeFile(dir.file("pics/a.png"), "mine");
+  await writeFile(outside.file("a.png"), "private");
+  const inFolder = await resolveImageSource("pics/a.png", dir.path);
+  expect(await inFolder.load()).toBe(btoa("mine"));
+  await rename(dir.file("pics"), dir.file("moved"));
+  await symlink(outside.path, dir.file("pics"), "junction");
+  await expect(inFolder.load()).rejects.toThrow("outside the MCP server working directory");
+  if (process.platform === "win32") return; // A file link needs a privilege there.
+  const file = await resolveImageSource("moved/a.png", dir.path);
+  await rm(dir.file("moved/a.png"));
+  await symlink(outside.file("a.png"), dir.file("moved/a.png"));
+  await expect(file.load()).rejects.toThrow("outside the MCP server working directory");
 });
 
 test("a data URI is keyed by its bytes, whatever its type", async () => {

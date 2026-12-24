@@ -78,7 +78,7 @@ describe("node-smoke against a misbehaving server", () => {
     // A stand-in codec so the script can make its test image without the real server.
     writeFileSync(
       join(dir, "dist", "image-codecs.js"),
-      "export async function encodePixels() { return new Uint8Array([1, 2, 3]); }"
+      "export async function loadCodecs() {}\nexport async function encodePixels() { return new Uint8Array([1, 2, 3]); }"
     );
   });
   afterEach(() => rmSync(dir, { recursive: true, force: true }));

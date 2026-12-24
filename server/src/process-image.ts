@@ -9,7 +9,12 @@ import { readImageSize } from "./image-size.js";
 import { writeNewFile } from "./save-files.js";
 import type { toolInputSchemas } from "./schema.js";
 import { errorText } from "./types.js";
-import { readWorkspaceFile, resolveWorkspacePath, type WorkspaceFs } from "./workspace-path.js";
+import {
+  imageRefusals,
+  readWorkspaceFile,
+  resolveWorkspacePath,
+  type WorkspaceFs,
+} from "./workspace-path.js";
 
 type ProcessImageInput = z.output<typeof toolInputSchemas.process_image>;
 
@@ -71,15 +76,7 @@ async function readSource(
       maxBytes: MAX_IMAGE_INPUT_BYTES,
       headBytes,
       fs,
-      refusals: {
-        outside: (root) =>
-          `source.path resolves outside the MCP server working directory (${root}). Choose a path inside the workspace.`,
-        notFound: `Image file not found: ${file}. Check the path, relative to ${cwd}.`,
-        notFile: `source.path is not a regular file: ${file}. Pass an image file, not a folder.`,
-        tooBig,
-        changed: (when) =>
-          `The image file changed while it was being ${when}: ${file}. Wait until nothing is writing it, then retry.`,
-      },
+      refusals: imageRefusals(file, cwd, "source.path", tooBig),
     });
   }
   if (url === undefined) {
