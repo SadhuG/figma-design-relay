@@ -111,7 +111,7 @@ const NOT_CONNECTED =
   /\bNo plugin connected\b|\bPlugin not connected\b|\bPlugin disconnected\b|\bPlugin connection error\b|\bThat file is not open in Figma\b|^Bridge closed\b|\bThe plugin restarted\b/i;
 // /rpc schema refusals (Zod) and refusals that name a missing or invalid input.
 const VALIDATION =
-  /\b(?:is|are) required\b|^Required$|\brequires\b|\bmust (?:be|not|have|contain)\b|\bInvalid\b|^Expected .+, received\b|\bUnrecognized key|\bwas already used for job\b|\bSpecify a fileKey\b|\btakes at most\b/i;
+  /\b(?:is|are) required\b|^Required$|\brequires\b|\bmust (?:be|not|have|contain)\b|\bInvalid\b|(?:^|: )Expected .+, received\b|\bUnrecognized key|\bwas already used for job\b|\bSpecify a fileKey\b|\btakes at most\b/i;
 
 /**
  * Sort relay-made error text into one of four kinds; anything unrecognised is the plugin's.

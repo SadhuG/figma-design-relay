@@ -29,93 +29,61 @@ describe("readProgressMessages", () => {
 });
 
 describe("PluginJobs", () => {
-  test("start, cancel, finish lifecycle", () => {
-    const jobs = new PluginJobs(() => 42);
-    const token = jobs.start("req-1", "run_script");
-    expect(token.cancelled).toBe(false);
+  test("lists a job from its start to its finish, and spares a newer one under its id", () => {
+    const jobs = new PluginJobs();
+    const job = jobs.start("req-1", "run_script", Infinity, 42);
     expect(jobs.running()).toEqual([
       { requestId: "req-1", type: "run_script", startedAt: 42, queuePosition: 0 },
     ]);
-    expect(jobs.cancel("req-1")).toBe("cancelled");
-    expect(token.cancelled).toBe(true);
-    jobs.finish("req-1", token);
+    // A 0.13 relay restarted while a script runs can send a new call under the same request id.
+    const newer = jobs.start("req-1", "run_script");
+    jobs.finish(job);
+    expect(jobs.get("req-1")).toBe(newer);
+    jobs.finish(newer);
     expect(jobs.running()).toEqual([]);
-    expect(jobs.cancel("req-1")).toBe("not-running");
   });
 
-  test("running() carries each job's current place in the queue", () => {
-    const jobs = new PluginJobs(() => 7);
-    jobs.start("a", "run_script");
-    jobs.start("b", "run_script");
-    expect(jobs.setQueuePosition("b", 1)).toBe(true);
-    expect(jobs.setQueuePosition("untracked", 1)).toBe(false);
-    expect(jobs.running().map((j) => [j.requestId, j.queuePosition])).toEqual([
-      ["a", 0],
-      ["b", 1],
-    ]);
-    jobs.setQueuePosition("b", 0);
-    expect(jobs.running()[1].queuePosition).toBe(0);
-  });
-
-  test("cancel of an unknown id is not-running", () => {
-    expect(new PluginJobs().cancel("nope")).toBe("not-running");
-  });
-
-  test("finish of an unknown id is harmless, and jobs are independent", () => {
+  test("a released job lets go, stays listed as released, and is named to the ones beside it", () => {
     const jobs = new PluginJobs();
-    jobs.finish("nope", { cancelled: false });
-    const a = jobs.start("a", "run_script");
-    const b = jobs.start("b", "render_diagram");
-    jobs.cancel("a");
-    expect(a.cancelled).toBe(true);
-    expect(b.cancelled).toBe(false);
+    const [a, b] = ["a", "b"].map((id) => jobs.start(id, "run_script"));
+    let lets = 0;
+    a.onRelease = () => {
+      lets++;
+      throw new Error("cleanup is best effort");
+    };
+    expect(jobs.releasedBeside(b)).toEqual([]);
+    jobs.release("a");
+    jobs.release("gone");
+    expect(lets).toBe(1);
+    expect(jobs.running().map((job) => "released" in job)).toEqual([true, false]);
+    expect(jobs.releasedBeside(b)).toEqual(["a"]);
+    expect(jobs.releasedBeside(a)).toEqual([]);
+    jobs.finish(a);
+    expect(jobs.releasedBeside(b)).toEqual([]);
   });
 });
 
-describe("cancelJob", () => {
-  test("cancels a running script", () => {
-    const jobs = new PluginJobs();
-    const token = jobs.start("r", "run_script");
-    expect(cancelJob(jobs, "r")).toMatchObject({ jobId: "r", outcome: "cancelled" });
-    expect(token.cancelled).toBe(true);
-  });
-
-  test("a tool that cannot stop says it will finish, and is left running", () => {
-    const jobs = new PluginJobs();
-    const token = jobs.start("d", "render_diagram");
-    const answer = cancelJob(jobs, "d");
-    expect(answer.outcome).toBe("cannot-stop");
-    expect(answer.message).toBe("This tool can't stop mid-way; it will finish.");
-    expect(token.cancelled).toBe(false);
-  });
-
-  test("a script that declares its own figma can't be cancelled, and its token is left alone", () => {
-    const jobs = new PluginJobs();
-    const token = jobs.start("u", "run_script");
-    jobs.markUnguarded("u");
-    expect(jobs.unguarded("u")).toBe(true);
-    expect(jobs.unguarded("other")).toBe(false);
-    expect(cancelJob(jobs, "u")).toEqual({
-      jobId: "u",
-      outcome: "cannot-stop",
-      message: "This script declares its own figma, so it can't be cancelled; it will finish.",
-    });
-    expect(token.cancelled).toBe(false);
-  });
-
-  test("an unknown job is not-running; a missing id is refused", () => {
-    expect(cancelJob(new PluginJobs(), "x").outcome).toBe("not-running");
-    expect(() => cancelJob(new PluginJobs(), undefined)).toThrow("jobId");
-  });
-});
-
-// A 0.13 relay restarted while a script runs can send a new call under the same request id.
-test("a finished call leaves a newer job under the same id alone", () => {
+test("cancelJob flips a script's token, and says why it can't for the rest", () => {
   const jobs = new PluginJobs();
-  const first = jobs.start("req-1", "run_script");
-  const second = jobs.start("req-1", "run_script");
-  jobs.finish("req-1", first);
-  expect(jobs.running().map((job) => job.requestId)).toEqual(["req-1"]);
-  jobs.finish("req-1", second);
-  expect(jobs.running()).toEqual([]);
+  const cancel = (type: string, unguarded?: true) => {
+    const job = Object.assign(jobs.start("r", type), { unguarded });
+    const { jobId, outcome, message } = cancelJob(jobs, "r");
+    return [jobId, outcome, job.cancelled, message];
+  };
+  expect(cancel("run_script").slice(0, 3)).toEqual(["r", "cancelled", true]);
+  expect(cancel("run_script_fonts").slice(0, 3)).toEqual(["r", "cancelled", true]);
+  expect(cancel("render_diagram")).toEqual([
+    "r",
+    "cannot-stop",
+    false,
+    "This tool can't stop mid-way; it will finish.",
+  ]);
+  expect(cancel("run_script", true)).toEqual([
+    "r",
+    "cannot-stop",
+    false,
+    "This script declares its own figma, so it can't be cancelled; it will finish.",
+  ]);
+  expect(cancelJob(jobs, "x").outcome).toBe("not-running");
+  expect(() => cancelJob(jobs, undefined)).toThrow("jobId");
 });

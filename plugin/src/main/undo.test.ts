@@ -1,166 +1,62 @@
 import { describe, expect, test } from "bun:test";
-import { isEditingRequest, safeCommit, withUndoStep } from "./undo";
+import type { EditorType } from "./capabilities";
+import { isEditingRequest, withUndoStep } from "./undo";
 
-describe("isEditingRequest", () => {
-  test("run_script and create_frame are editing", () => {
-    expect(isEditingRequest("run_script")).toBe(true);
-    expect(isEditingRequest("create_frame")).toBe(true);
-  });
-
-  test("get_node and get_prototype_connections are not", () => {
-    expect(isEditingRequest("get_node")).toBe(false);
-    expect(isEditingRequest("get_prototype_connections")).toBe(false);
-  });
+test("writes are editing requests; reads, and the read actions of two tools, are not", () => {
+  const editing: Array<[type: string, action: string | undefined, expected: boolean]> = [
+    ["run_script", undefined, true],
+    ["create_frame", undefined, true],
+    ["get_node", undefined, false],
+    ["get_prototype_connections", undefined, false],
+    ["script_helpers", "list", false],
+    ["script_helpers", "save", true],
+    ["script_helpers", undefined, true],
+    ["file_notes", "read", false],
+    ["file_notes", "append", true],
+  ];
+  for (const [type, action, expected] of editing) {
+    expect([type, action, isEditingRequest(type, action ? { action } : undefined)]).toEqual([
+      type,
+      action,
+      expected,
+    ]);
+  }
 });
 
 describe("withUndoStep", () => {
-  test("editing call commits before and after", async () => {
-    const log: string[] = [];
-    const result = await withUndoStep(
-      "run_script",
-      "figma",
-      async () => {
-        log.push("run");
-        return 42;
-      },
-      () => log.push("commit")
+  /** What happened, in order, for one request. */
+  const log = async (
+    type: string,
+    editor: EditorType,
+    action?: string,
+    broken?: "run" | "commit"
+  ) => {
+    const seen: string[] = [];
+    const step = (name: string, breaks: string) => {
+      seen.push(name);
+      if (broken === breaks) throw new Error(name);
+      return 42;
+    };
+    const run = async () => step("run", "run");
+    const commit = () => void step("commit", "commit");
+    const result = await withUndoStep(type, action ? { action } : {}, editor, run, commit).catch(
+      (error: Error) => error.message
     );
-    expect(result).toBe(42);
-    expect(log).toEqual(["commit", "run", "commit"]);
-  });
-
-  test("failed call still commits after", async () => {
-    const log: string[] = [];
-    await expect(
-      withUndoStep(
-        "create_frame",
-        "figma",
-        async () => {
-          log.push("run");
-          throw new Error("boom");
-        },
-        () => log.push("commit")
-      )
-    ).rejects.toThrow("boom");
-    expect(log).toEqual(["commit", "run", "commit"]);
-  });
-
-  test("read call never commits", async () => {
-    let commits = 0;
-    const result = await withUndoStep(
-      "get_node",
-      "figma",
-      async () => "ok",
-      () => commits++
-    );
-    expect(result).toBe("ok");
-    expect(commits).toBe(0);
-  });
-
-  // A refused call has nothing to record, and a commit from it would split
-  // another call's undo step if one were running.
-  test("a call the editor refuses never commits", async () => {
-    let commits = 0;
-    const result = await withUndoStep(
-      "create_sticky",
-      "figma",
-      async () => "refused",
-      () => commits++
-    );
-    expect(result).toBe("refused");
-    expect(commits).toBe(0);
-  });
-
-  test("an editing call in Dev Mode never commits", async () => {
-    let commits = 0;
-    await withUndoStep(
-      "create_frame",
-      "dev",
-      async () => "refused",
-      () => commits++
-    );
-    expect(commits).toBe(0);
-  });
-
-  test("the same call commits in the editor that runs it", async () => {
-    let commits = 0;
-    await withUndoStep(
-      "create_sticky",
-      "figjam",
-      async () => "ok",
-      () => commits++
-    );
-    expect(commits).toBe(2);
-  });
-});
-
-describe("withUndoStep when commit throws", () => {
-  const boom = () => {
-    throw new Error("commit failed");
+    return [...seen, result];
   };
-  const quiet = () => {};
 
-  test("commits that throw do not replace the result", async () => {
-    const result = await withUndoStep("run_script", "figma", async () => 42, boom, quiet);
-    expect(result).toBe(42);
+  test("an edit commits before and after, also when it fails or a commit throws", async () => {
+    expect(await log("run_script", "figma")).toEqual(["commit", "run", "commit", 42]);
+    expect(await log("create_sticky", "figjam")).toEqual(["commit", "run", "commit", 42]);
+    expect(await log("run_script", "figma", "", "run")).toEqual(["commit", "run", "commit", "run"]);
+    expect(await log("run_script", "figma", "", "commit")).toEqual(["commit", "run", "commit", 42]);
   });
 
-  test("commits that throw do not replace run's own error", async () => {
-    await expect(
-      withUndoStep(
-        "run_script",
-        "figma",
-        async () => {
-          throw new Error("own");
-        },
-        boom,
-        quiet
-      )
-    ).rejects.toThrow("own");
-  });
-});
-
-describe("safeCommit", () => {
-  test("Dev Mode makes no commit", () => {
-    let commits = 0;
-    safeCommit("dev", () => commits++)();
-    expect(commits).toBe(0);
-  });
-
-  test("other editors commit", () => {
-    let commits = 0;
-    safeCommit("figma", () => commits++)();
-    expect(commits).toBe(1);
-  });
-});
-
-describe("isEditingRequest with params", () => {
-  test("script_helpers list is a read; save and delete edit", () => {
-    expect(isEditingRequest("script_helpers", { action: "list" })).toBe(false);
-    expect(isEditingRequest("script_helpers", { action: "save" })).toBe(true);
-    expect(isEditingRequest("script_helpers", { action: "delete" })).toBe(true);
-    expect(isEditingRequest("script_helpers")).toBe(true);
-  });
-
-  test("file_notes read is not an edit; append and replace are", () => {
-    expect(isEditingRequest("file_notes", { action: "read" })).toBe(false);
-    expect(isEditingRequest("file_notes", { action: "append" })).toBe(true);
-    expect(isEditingRequest("file_notes", { action: "replace" })).toBe(true);
-    expect(isEditingRequest("file_notes")).toBe(true);
-  });
-
-  test("a list takes no undo step", async () => {
-    const commits: string[] = [];
-    await withUndoStep(
-      "script_helpers",
-      "figma",
-      async () => 1,
-      () => commits.push("c"),
-      undefined,
-      {
-        action: "list",
-      }
-    );
-    expect(commits).toEqual([]);
+  // A commit from a read or a refused call would split another call's undo step.
+  test("a read and a call the editor refuses never commit", async () => {
+    expect(await log("get_node", "figma")).toEqual(["run", 42]);
+    expect(await log("script_helpers", "figma", "list")).toEqual(["run", 42]);
+    expect(await log("create_sticky", "figma")).toEqual(["run", 42]);
+    expect(await log("create_frame", "dev")).toEqual(["run", 42]);
   });
 });

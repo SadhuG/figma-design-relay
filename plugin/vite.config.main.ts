@@ -8,7 +8,6 @@ const slot = readDevSlot(fileURLToPath(new URL("..", import.meta.url)));
 
 export default defineConfig({
   plugins: [devManifestPlugin(manifest, slot)],
-  // The slot name, so the main thread sizes the window for the dev panel (panel-size.ts).
   define: mainDefine(slot),
   build: {
     // Figma's sandbox runs es2020 code and beyond:

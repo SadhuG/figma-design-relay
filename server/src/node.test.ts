@@ -97,6 +97,42 @@ test("a follower's cursor continuation goes on /rpc/v15: an older leader refuses
   }
 });
 
+test("side stroke weights go on /rpc/v15.2, which an older leader refuses before dispatch", async () => {
+  const old = await oldLeaderAfterSwap();
+  try {
+    const follower = new Follower(`http://127.0.0.1:${old.port}`);
+    const err = await follower
+      .sendWithParams("set_stroke_properties", ["1:2"], { strokeRightWeight: 6 }, "relay-a")
+      .catch((e) => e);
+    expect(err).toBeInstanceOf(Error);
+    expect(err.message).toContain("older than 0.15.2");
+    expect(old.seen.map((s) => s.url)).toEqual(["/rpc/v15.2"]);
+  } finally {
+    old.close();
+  }
+});
+
+test("a screenshot batch that overwrites goes on /rpc/v15.2 too, pinned or not", async () => {
+  const old = await oldLeaderAfterSwap();
+  try {
+    const follower = new Follower(`http://127.0.0.1:${old.port}`);
+    const items = [
+      { nodeId: "1:1", outputPath: "new.png" },
+      { nodeId: "1:2", outputPath: "old.png", overwrite: true },
+    ];
+    for (const options of [{}, { exact: true, session: "s1" }]) {
+      const err = await follower
+        .sendWithParams("save_screenshots", undefined, { items }, "relay-a", undefined, options)
+        .catch((e) => e);
+      expect(err).toBeInstanceOf(Error);
+      expect(err.message).toContain("older than 0.15.2");
+    }
+    expect(old.seen.map((s) => s.url)).toEqual(["/rpc/v15.2", "/rpc/v15.2"]);
+  } finally {
+    old.close();
+  }
+});
+
 test("an unguarded follower call still uses /rpc, which every leader serves", async () => {
   const old = await oldLeaderAfterSwap();
   try {
@@ -109,7 +145,7 @@ test("an unguarded follower call still uses /rpc, which every leader serves", as
   }
 });
 
-test("a current leader serves /rpc/v15 like /rpc", async () => {
+test("a current leader serves /rpc/v15 and /rpc/v15.2 like /rpc", async () => {
   const leader = new Leader(0);
   await leader.start();
   const port = leader.address()!.port;
@@ -134,6 +170,13 @@ test("a current leader serves /rpc/v15 like /rpc", async () => {
     );
     expect(resp.data).toEqual({ ok: true });
     expect(seen[0].params.use).toEqual(["slug"]);
+    await follower.sendWithParams(
+      "set_stroke_properties",
+      ["1:2"],
+      { strokeRightWeight: 6 },
+      "v15"
+    );
+    expect(seen[1]).toMatchObject({ nodeIds: ["1:2"], params: { strokeRightWeight: 6 } });
   } finally {
     plugin.terminate();
     leader.stop();

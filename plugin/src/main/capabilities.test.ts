@@ -1,227 +1,107 @@
-import { describe, expect, test } from "bun:test";
-import { assertEditorSupports, CAPABILITIES } from "./capabilities";
+import { expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { assertEditorSupports, CAPABILITIES, type EditorType } from "./capabilities";
+import { layoutActions } from "./layout-actions";
+import { registry } from "./registry";
 
-const DESIGN_WRITES = [
-  "set_node_visibility",
-  "set_text_content",
-  "set_text_properties",
-  "set_node_properties",
-  "set_solid_fill",
-  "set_gradient_fill",
-  "set_effects",
-  "set_stroke_properties",
-  "set_auto_layout",
-  "create_page",
-  "create_frame",
-  "create_text",
-  "create_shape",
-  "create_image",
-  "import_html_layers",
-  "duplicate_nodes",
-  "reparent_nodes",
-  "group_nodes",
-  "ungroup_node",
-  "delete_nodes",
+const words = (text: string) => text.trim().split(/\s+/);
+
+/** Tools that never write to the document. Every other one must be gated. */
+const READS = words(`get_document get_selection get_layout_tree get_node get_prototype_connections
+  trace_prototype_flow get_styles get_metadata get_design_context get_variable_defs get_screenshot
+  set_selection scroll_and_zoom_into_view get_motion_styles get_node_motion
+  get_context_for_code_connect whoami cancel_job get_libraries search_design_system list_fonts
+  check_layout find_free_space`);
+/** Reads a design file and Dev Mode have, and boards and decks do not. */
+const PROTOTYPE_READS = words("get_node_prototype get_prototype_connections trace_prototype_flow");
+/** Adding to one of these lists is a decision: nothing narrows by accident. */
+const DESIGN_ONLY = words(`set_gradient_fill set_effects set_stroke_properties set_auto_layout
+  create_page create_frame create_shape create_image create_svg import_html_layers
+  import_library_asset apply_animation_style remove_animation_style apply_manual_keyframe_track
+  remove_manual_keyframe_track set_timeline_duration
+  add_component_property apply_effect_style apply_paint_style apply_text_style bind_variables
+  combine_as_variants create_component_from_node create_effect_style create_instance
+  create_paint_style create_text_style create_variable_collection create_variables
+  create_variant_matrix delete_component_property delete_styles delete_variables
+  edit_component_property set_flow_starting_points set_instance_properties set_layout_sizing
+  set_node_constraints set_reactions set_variable_mode update_style update_variable_collection
+  update_variables`);
+const FIGJAM_ONLY = words("create_sticky create_connector create_shape_with_text render_diagram");
+/** Slides has no sections, image fills or text styling through the API. */
+const NOT_IN_SLIDES = words("set_text_properties fit_to_content create_section set_image_fill");
+
+const source = readFileSync(new URL("./code.ts", import.meta.url), "utf8");
+const table = source.slice(
+  source.indexOf("\nconst handlers = {"),
+  source.indexOf("\n} satisfies ")
+);
+const requestTypes = [
+  ...[...table.matchAll(/^ {2}([a-z_]+): /gm)].map((m) => m[1]),
+  ...Object.keys(layoutActions),
+  ...Object.keys(registry),
 ];
 
-describe("design files keep working", () => {
-  test("every existing write tool is allowed in the design editor", () => {
-    for (const tool of DESIGN_WRITES) {
-      expect(() => assertEditorSupports(tool, "figma")).not.toThrow();
+const editorsOf = (tool: string) =>
+  (["figma", "figjam", "slides", "dev"] as EditorType[]).filter((editor) => {
+    try {
+      assertEditorSupports(tool, editor);
+      return true;
+    } catch {
+      return false;
     }
   });
 
-  test("every existing write tool is still refused in Dev Mode", () => {
-    for (const tool of DESIGN_WRITES) {
-      expect(() => assertEditorSupports(tool, "dev")).toThrow();
-    }
-  });
-
-  test("reads are allowed in every editor", () => {
-    for (const editor of ["figma", "figjam", "slides", "dev"] as const) {
-      expect(() => assertEditorSupports("get_document", editor)).not.toThrow();
-      expect(() => assertEditorSupports("get_selection", editor)).not.toThrow();
-    }
-  });
+test("each request type runs exactly where it should", () => {
+  expect(requestTypes).toHaveLength(95);
+  const expected = (tool: string) => {
+    if (PROTOTYPE_READS.includes(tool)) return ["figma", "dev"];
+    if (READS.includes(tool)) return ["figma", "figjam", "slides", "dev"];
+    if (DESIGN_ONLY.includes(tool)) return ["figma"];
+    if (FIGJAM_ONLY.includes(tool)) return ["figjam"];
+    return NOT_IN_SLIDES.includes(tool) ? ["figma", "figjam"] : ["figma", "figjam", "slides"];
+  };
+  const all = [...new Set([...requestTypes, ...Object.keys(CAPABILITIES)])];
+  expect(Object.fromEntries(all.map((tool) => [tool, editorsOf(tool)]))).toEqual(
+    Object.fromEntries(all.map((tool) => [tool, expected(tool)]))
+  );
+  expect(editorsOf("some_future_tool")).toHaveLength(4);
 });
 
-describe("assertEditorSupports", () => {
-  test("create_page is design-only, because the API does not exist elsewhere", () => {
-    expect(() => assertEditorSupports("create_page", "figjam")).toThrow(/design/i);
-    expect(() => assertEditorSupports("create_page", "slides")).toThrow(/design/i);
-  });
-
-  test("FigJam writes are refused in design files", () => {
-    expect(() => assertEditorSupports("create_sticky", "figma")).toThrow(/figjam/i);
-  });
-
-  test("the message names the editor the caller is in and the one the tool needs", () => {
-    expect(() => assertEditorSupports("create_sticky", "figma")).toThrow(
-      /currently in the design editor/i
-    );
-  });
-
-  test("the full refusal reads as one instruction", () => {
-    expect(() => assertEditorSupports("create_page", "figjam")).toThrow(
-      "create_page requires design editor (figma.createPage() does not exist outside design files), but the plugin is currently in FigJam. Run the plugin in a design file and retry, passing that file's fileKey."
-    );
-  });
-
-  test("the message says what to do next", () => {
-    expect(() => assertEditorSupports("create_sticky", "figma")).toThrow(
-      /run the plugin in a FigJam board and retry/i
-    );
-  });
-
-  test("Dev Mode points back at the design editor for a design write", () => {
-    expect(() => assertEditorSupports("run_script", "dev")).toThrow(
-      /Dev Mode is read-only; switch to the design editor and re-run/
-    );
-  });
-
-  test("Dev Mode does not send a FigJam tool to the design editor", () => {
-    expect(() => assertEditorSupports("create_sticky", "dev")).not.toThrow(/design editor/);
-    expect(() => assertEditorSupports("create_sticky", "dev")).toThrow(/FigJam board/);
-  });
-
-  test("the phase 5 writes and reads keep their Dev Mode behaviour", () => {
-    expect(() => assertEditorSupports("import_library_asset", "dev")).toThrow();
-    expect(() => assertEditorSupports("whoami", "dev")).not.toThrow();
-    expect(() => assertEditorSupports("get_libraries", "dev")).not.toThrow();
-  });
-
-  // The table is keyed by the request type the plugin receives. generate_diagram
-  // is the MCP tool; what reaches the dispatcher is render_diagram.
-  test("the diagram renderer is gated under the request type the plugin receives", () => {
-    expect(() => assertEditorSupports("render_diagram", "figma")).toThrow(/FigJam board/);
-    expect(() => assertEditorSupports("render_diagram", "figjam")).not.toThrow();
-  });
-
-  test("the refusal names the tool the agent called, not the internal request", () => {
-    expect(() => assertEditorSupports("render_diagram", "figma")).toThrow(
-      /^generate_diagram requires/
-    );
-  });
-
-  // run_script_fonts is internal: the agent called run_script with fonts.
-  test("a font-bearing script's refusal names run_script", () => {
-    expect(() => assertEditorSupports("run_script_fonts", "dev")).toThrow(/^run_script requires/);
-  });
-
-  test("an unknown tool is allowed rather than blocked", () => {
-    expect(() => assertEditorSupports("some_future_tool", "figjam")).not.toThrow();
-  });
-
-  test("every capability lists at least one editor", () => {
-    for (const [tool, capability] of Object.entries(CAPABILITIES)) {
-      expect(capability.editors.length, `${tool} allows no editors`).toBeGreaterThan(0);
-    }
-  });
+test.each<[string, EditorType, string]>([
+  [
+    "create_page",
+    "figjam",
+    "create_page requires design editor (figma.createPage() does not exist outside design files), but the plugin is currently in FigJam. Run the plugin in a design file and retry, passing that file's fileKey.",
+  ],
+  [
+    "create_sticky",
+    "figma",
+    "create_sticky requires FigJam (sticky notes exist only in FigJam), but the plugin is currently in the design editor. Run the plugin in a FigJam board and retry, passing that file's fileKey.",
+  ],
+  // Dev Mode sits on a design file, so a design write only needs a mode switch; FigJam's do not.
+  [
+    "fit_to_content",
+    "dev",
+    "fit_to_content requires design editor or FigJam, but the plugin is currently in Dev Mode. Dev Mode is read-only; switch to the design editor and re-run.",
+  ],
+  [
+    "create_connector",
+    "dev",
+    "create_connector requires FigJam (connectors exist only in FigJam), but the plugin is currently in Dev Mode. Run the plugin in a FigJam board and retry, passing that file's fileKey.",
+  ],
+  // Named as the agent called it, and sent to the design editor rather than Dev Mode.
+  [
+    "get_node_prototype",
+    "slides",
+    "get_node includePrototype requires design editor (FigJam boards and Slides decks have no prototypes), but the plugin is currently in Slides. Run the plugin in a design file and retry, passing that file's fileKey.",
+  ],
+])("%s in %s is refused in one instruction", (tool, editor, message) => {
+  expect(() => assertEditorSupports(tool, editor)).toThrow(message);
 });
 
-describe("slides scope", () => {
-  test("reads and screenshots work", () => {
-    expect(() => assertEditorSupports("get_document", "slides")).not.toThrow();
-    expect(() => assertEditorSupports("get_screenshot", "slides")).not.toThrow();
-  });
-
-  test("text edits inside existing slides work", () => {
-    expect(() => assertEditorSupports("set_text_content", "slides")).not.toThrow();
-    expect(() => assertEditorSupports("set_node_properties", "slides")).not.toThrow();
-  });
-
-  test("creating design structure is out of scope", () => {
-    expect(() => assertEditorSupports("create_frame", "slides")).toThrow(/design editor/i);
-    expect(() => assertEditorSupports("create_page", "slides")).toThrow();
-  });
-
-  test("FigJam-only tools are refused", () => {
-    expect(() => assertEditorSupports("create_sticky", "slides")).toThrow(/figjam/i);
-  });
-
-  test("sections are refused, since Slides has no canvas to section", () => {
-    expect(() => assertEditorSupports("create_section", "slides")).toThrow(/Slides/);
-  });
-});
-
-describe("prototype reads", () => {
-  const READS = ["get_prototype_connections", "trace_prototype_flow", "get_node_prototype"];
-
-  test("run in the design editor and read-only Dev Mode", () => {
-    for (const tool of READS) {
-      expect(() => assertEditorSupports(tool, "figma")).not.toThrow();
-      expect(() => assertEditorSupports(tool, "dev")).not.toThrow();
-    }
-  });
-
-  test("are refused in FigJam and Slides, which have no prototypes", () => {
-    for (const tool of READS) {
-      expect(() => assertEditorSupports(tool, "figjam")).toThrow(/design editor/);
-      expect(() => assertEditorSupports(tool, "slides")).toThrow(/design editor/);
-    }
-  });
-
-  test("prototype refusals direct users only to the shipped design editor", () => {
-    for (const tool of READS) {
-      for (const editor of ["figjam", "slides"] as const) {
-        let message = "";
-        try {
-          assertEditorSupports(tool, editor);
-        } catch (error) {
-          message = String(error);
-        }
-        expect(message).toContain("requires design editor (");
-        expect(message).toContain("Run the plugin in a design file and retry");
-        expect(message).not.toContain("Dev Mode");
-      }
-    }
-  });
-
-  test("the get_node flag is named as the agent wrote it", () => {
-    expect(() => assertEditorSupports("get_node_prototype", "figjam")).toThrow(
-      /^get_node includePrototype requires/
-    );
-  });
-
-  test("ordinary get_node still works everywhere", () => {
-    for (const editor of ["figma", "figjam", "slides", "dev"] as const) {
-      expect(() => assertEditorSupports("get_node", editor)).not.toThrow();
-    }
-  });
-});
-
-describe("create_svg", () => {
-  test("is a design-file write like create_image", () => {
-    expect(() => assertEditorSupports("create_svg", "figma")).not.toThrow();
-    for (const editor of ["figjam", "slides", "dev"] as const) {
-      expect(() => assertEditorSupports("create_svg", editor)).toThrow(/design editor/);
-    }
-  });
-});
-
-describe("layout helpers", () => {
-  const GENERIC = [
-    "distribute_horizontally",
-    "distribute_vertically",
-    "align_to_grid",
-    "place_below",
-    "place_right_of",
-    "duplicate_with_offset",
-  ];
-
-  test("move existing nodes in design files, FigJam and Slides, never Dev Mode", () => {
-    for (const tool of GENERIC) {
-      for (const editor of ["figma", "figjam", "slides"] as const) {
-        expect(() => assertEditorSupports(tool, editor)).not.toThrow();
-      }
-      expect(() => assertEditorSupports(tool, "dev")).toThrow(/Dev Mode is read-only/);
-    }
-  });
-
-  test("fit_to_content works where sections exist", () => {
-    expect(() => assertEditorSupports("fit_to_content", "figma")).not.toThrow();
-    expect(() => assertEditorSupports("fit_to_content", "figjam")).not.toThrow();
-    expect(() => assertEditorSupports("fit_to_content", "slides")).toThrow(/Slides/);
-    expect(() => assertEditorSupports("fit_to_content", "dev")).toThrow();
-  });
+test("an internal request type is refused under the tool the agent called", () => {
+  expect(() => assertEditorSupports("render_diagram", "figma")).toThrow(
+    /^generate_diagram requires/
+  );
+  expect(() => assertEditorSupports("run_script_fonts", "dev")).toThrow(/^run_script requires/);
 });

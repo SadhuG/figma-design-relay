@@ -7,12 +7,12 @@ paths:
 
 ## Landmarks
 
-- `server/src/schema.ts:930` — `toolInputSchemas`, the advertised MCP input shapes.
-- `server/src/schema.ts:1480` — `rpcToArgs`, typed `Record<ToolName, …>`. **Adding a key to
+- `server/src/schema.ts:2027` — `toolInputSchemas`, the advertised MCP input shapes.
+- `server/src/schema.ts:2986` — `rpcToArgs`, typed `Record<ToolName, …>`. **Adding a key to
   `toolInputSchemas` without its mapper here is a compile error.** That is deliberate; do not work
   around it.
-- `server/src/schema.ts:1581` — `validateRpc`, the follower → leader guard.
-- `server/src/tools.ts:379` — `registerTools`; `:1669` — `renderResponse`, the shared handler
+- `server/src/schema.ts:3165` — `validateRpc`, the follower → leader guard.
+- `server/src/tools.ts:669` — `registerTools`; `:2897` — `renderResponse`, the shared handler
   wrapper that turns a `BridgeResponse.error` into an MCP error result.
 
 Adding a tool? Use the `add-mcp-tool` skill — it is a checklist across both packages.
@@ -63,6 +63,13 @@ Adding a tool? Use the `add-mcp-tool` skill — it is a checklist across both pa
   identity check after it, a read bounded by the descriptor's size under the 64 MiB cap, and a
   re-check of the path after the read (dev/ino, size, mtime). Node has no openat/O_BENEATH, so a
   directory swapped and swapped back around the read is the residual, accepted race.
+- **Replace files only through `replaceWorkspaceFile`** (`src/workspace-path.ts`; `save_screenshots`
+  with `overwrite: true`): it opens a new temporary file beside the target, checks that the open
+  file is the one inside the workspace, writes it, then renames it. Accepted residual: another
+  user who can swap that folder several times during the save, or hard-link the temporary file.
+  Any local program can ask for it over `/rpc`, as it can ask for `run_script`.
+  The new file keeps the old mode bits, not its group or ACL. Every other write stays exclusive
+  (`wx`).
 - **The relay's `fileKey` is usually not a Figma file key.** `figma.fileKey` is exposed only to
   private plugins, so this plugin connects under a document key starting `relay-` (a second
   window adds a session-only `-w…` suffix). The id is stored with the file's name and replaced

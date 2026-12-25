@@ -46,7 +46,34 @@ import {
   placeBelowInput,
   placeRightOfInput,
   duplicateWithOffsetInput,
+  setNodeConstraintsShape,
+  setNodeConstraintsInput,
+  applyPaintStyleShape,
+  applyPaintStyleInput,
+  MAX_VARIABLE_BATCH,
+  updateVariableCollectionShape,
+  createVariablesInput,
+  updateVariablesInput,
+  deleteVariablesShape,
+  bindVariablesShape,
+  setVariableModeShape,
+  createPaintStyleShape,
+  createTextStyleShape,
+  createEffectStyleShape,
+  updateStyleShape,
+  applyStyleShape,
+  addComponentPropertyInput,
+  editComponentPropertyShape,
+  deleteComponentPropertyInput,
+  createInstanceInput,
+  setInstancePropertiesShape,
+  createVariantMatrixInput,
+  setFlowStartingPointsInput,
+  setLayoutSizingShape,
+  clearPaintsShape,
+  setImageFillShape,
   toolInputSchemas,
+  describeIssue,
 } from "./schema.js";
 import {
   fileOfError,
@@ -103,7 +130,7 @@ import {
   type ImageResize,
   type ResolvedImageSource,
 } from "./image-cache.js";
-import { isInsideWorkspace, resolveWorkspacePath } from "./workspace-path.js";
+import { isInsideWorkspace, replaceWorkspaceFile, resolveWorkspacePath } from "./workspace-path.js";
 import { loadSvgSource } from "./svg.js";
 import {
   buildProcessOp,
@@ -355,6 +382,7 @@ interface ScreenshotExport {
 interface SaveScreenshotItemInput {
   nodeId: string;
   outputPath: string;
+  overwrite?: boolean;
   format?: ExportFormat;
   scale?: number;
   clip?: boolean;
@@ -1106,17 +1134,17 @@ export function registerTools(
 
   server.tool(
     "get_screenshot",
-    "Returns images of the selected nodes or specific nodes by ID, sized to fit (about 2,000 px and 1.5 MB each), instead of the base64 JSON text it returned before 0.13.0: a client that parses that JSON must pass raw: true to keep getting it. A PNG of a very tall or large node can come back as tiles; a JPG is one fitted image per node. When the images are too many or too large for one reply, or one is still over the limit, they are saved as files and one preview comes inline: the first image, shrunk to fit if needed; else a later image that fits as it is, at its own size; and no preview when none fits. When multiple files are connected, specify fileKey.",
+    "Returns images of the selected nodes or specific nodes by nodeId or nodeIds, sized to fit (about 2,000 px and 1.5 MB each), instead of the base64 JSON text it returned before 0.13.0: a client that parses that JSON must pass raw: true to keep getting it. A PNG of a very tall or large node can come back as tiles; a JPG is one fitted image per node. When the images are too many or too large for one reply, or one is still over the limit, they are saved as files and one preview comes inline: the first image, shrunk to fit if needed; else a later image that fits as it is, at its own size; and no preview when none fits. When multiple files are connected, specify fileKey.",
     toolInputSchemas.get_screenshot.shape,
-    async ({ nodeIds, format, scale, clip, raw, fileKey }): Promise<ToolResult> => {
+    async ({ nodeId, nodeIds, format, scale, clip, raw, fileKey }): Promise<ToolResult> => {
+      // With neither, the plugin exports the selection.
+      const ids = nodeId || nodeIds ? targetIds(nodeId, nodeIds) : undefined;
       const params: Record<string, unknown> = {};
       if (format) params.format = format;
       if (scale !== undefined && scale > 0) params.scale = scale;
       if (clip !== undefined) params.clip = clip;
       if (raw) {
-        return renderResponse(() =>
-          node.sendWithParams("get_screenshot", nodeIds, params, fileKey)
-        );
+        return renderResponse(() => node.sendWithParams("get_screenshot", ids, params, fileKey));
       }
       params.fit = "tiles";
       let slot: { release(): void } | undefined;
@@ -1125,7 +1153,7 @@ export function registerTools(
         // shrink), so it takes a place before the plugin is asked, like process_image does. An
         // SVG or PDF never goes to the helper, so it needs none.
         if (format !== "SVG" && format !== "PDF") slot = runner.reserve();
-        const resp = await node.sendWithParams("get_screenshot", nodeIds, params, fileKey);
+        const resp = await node.sendWithParams("get_screenshot", ids, params, fileKey);
         if (resp.error) return { content: [textBlock(resp.error)], isError: true };
         const result = await screenshotResult(resp.data as ScreenshotData, {
           raw: false,
@@ -1210,6 +1238,349 @@ export function registerTools(
   );
 
   server.tool(
+    "set_node_constraints",
+    "Set native Figma horizontal and/or vertical constraints on layers inside frames, components, or instances — design files only (refused in FigJam, Slides and Dev Mode). Values: MIN, MAX, CENTER, STRETCH, SCALE. Rejects Auto Layout children unless they are absolutely positioned. Accepts nodeId or nodeIds, preserves the unspecified axis, and returns previous and applied constraints.",
+    setNodeConstraintsShape.shape,
+    async (args): Promise<ToolResult> => {
+      const parsed = parseToolInput(setNodeConstraintsInput, args);
+      if (!parsed.success) return parsed.error;
+      const { nodeId, nodeIds, fileKey, ...properties } = parsed.data;
+      const ids = targetIds(nodeId, nodeIds);
+      return renderResponse(() =>
+        node.sendWithParams("set_node_constraints", ids, properties, fileKey)
+      );
+    }
+  );
+
+  server.tool(
+    "apply_paint_style",
+    "Link an existing local Figma Paint Style to fills or strokes, preserving native style association — design files only (refused in FigJam, Slides and Dev Mode). Supports nodeId or nodeIds; validates compatible nodes and returns verified style IDs with per-node errors for batches.",
+    applyPaintStyleShape.shape,
+    async (args): Promise<ToolResult> => {
+      const parsed = parseToolInput(applyPaintStyleInput, args);
+      if (!parsed.success) return parsed.error;
+      const { nodeId, nodeIds, fileKey, ...params } = parsed.data;
+      const ids = targetIds(nodeId, nodeIds);
+      return renderResponse(() => node.sendWithParams("apply_paint_style", ids, params, fileKey));
+    }
+  );
+
+  server.tool(
+    "create_component_from_node",
+    "Convert an existing frame (or other eligible node) into a Figma Component in place, keeping its children, position, and size — design files only (refused in FigJam, Slides and Dev Mode). The node ID changes, so use the returned nodeId afterwards. Rejects nodes that are already components or component sets, or that sit inside a component, component set, or instance. Use before combine_as_variants.",
+    toolInputSchemas.create_component_from_node.shape,
+    async (args): Promise<ToolResult> => {
+      const parsed = parseToolInput(toolInputSchemas.create_component_from_node, args);
+      if (!parsed.success) return parsed.error;
+      const { nodeId, fileKey, ...params } = parsed.data;
+      return renderResponse(() =>
+        node.sendWithParams("create_component_from_node", [nodeId], params, fileKey)
+      );
+    }
+  );
+
+  server.tool(
+    "combine_as_variants",
+    "Combine two or more Components into one Component Set (native Figma Variants) — design files only (refused in FigJam, Slides and Dev Mode). Each input must be a COMPONENT not already in a set; convert frames first with create_component_from_node. Component names like 'State=Hover' become variant properties. Figma stacks the variants at (0,0), so this tool lays them out in a row, a column, or a GRID (columns per row, default the number of values of the first property) with the given gap and resizes the set to fit. Returns the set ID and each variant's ID and position.",
+    toolInputSchemas.combine_as_variants.shape,
+    async (args): Promise<ToolResult> => {
+      const parsed = parseToolInput(toolInputSchemas.combine_as_variants, args);
+      if (!parsed.success) return parsed.error;
+      const { nodeIds, fileKey, ...params } = parsed.data;
+      return renderResponse(() =>
+        node.sendWithParams("combine_as_variants", nodeIds, params, fileKey)
+      );
+    }
+  );
+
+  server.tool(
+    "create_variant_matrix",
+    "Build a full variant matrix from one standalone Component: pass axes such as { Type: ['Primary','Secondary'], State: ['Default','Hover','Disabled'] } — design files only (refused in FigJam, Slides and Dev Mode). The component becomes the first variant, every other combination starts as a copy of it, and the set is laid out as a grid (first property across, the rest down). Up to 100 combinations. Returns the set and each variant's ID, properties and position so you can restyle them.",
+    createVariantMatrixInput.shape,
+    async (args): Promise<ToolResult> => {
+      const parsed = parseToolInput(createVariantMatrixInput, args);
+      if (!parsed.success) return parsed.error;
+      const { componentId, fileKey, ...params } = parsed.data;
+      return renderResponse(() =>
+        node.sendWithParams("create_variant_matrix", [componentId], params, fileKey)
+      );
+    }
+  );
+
+  server.tool(
+    "add_component_property",
+    "Add a TEXT, BOOLEAN, INSTANCE_SWAP or VARIANT property to a Component or Component Set, and optionally bind it to layers inside (bindTo): TEXT drives a text layer's characters, BOOLEAN its visibility, INSTANCE_SWAP which component a nested instance shows — design files only (refused in FigJam, Slides and Dev Mode). For an INSTANCE_SWAP icon, the icon must be an INSTANCE, not loose vectors: before converting the parent, turn the icon into its own component (create_svg, then create_component_from_node outside any component) and place it with create_instance using parentId. Variants of a set are rejected; pass the set. Returns the property key (e.g. 'Label#12:3') and the bound layers.",
+    addComponentPropertyInput.shape,
+    async (args): Promise<ToolResult> => {
+      const parsed = parseToolInput(addComponentPropertyInput, args);
+      if (!parsed.success) return parsed.error;
+      const { componentId, fileKey, ...params } = parsed.data;
+      return renderResponse(() =>
+        node.sendWithParams("add_component_property", [componentId], params, fileKey)
+      );
+    }
+  );
+
+  server.tool(
+    "edit_component_property",
+    "Rename a component property or change its default value or INSTANCE_SWAP preferred values — design files only (refused in FigJam, Slides and Dev Mode). Reference the property by display name or full key. Figma does not allow changing a VARIANT property's default this way (it is the top-left variant). Returns the previous and new definition.",
+    editComponentPropertyShape.shape,
+    async (args): Promise<ToolResult> => {
+      const parsed = parseToolInput(toolInputSchemas.edit_component_property, args);
+      if (!parsed.success) return parsed.error;
+      const { componentId, fileKey, ...params } = parsed.data;
+      return renderResponse(() =>
+        node.sendWithParams("edit_component_property", [componentId], params, fileKey)
+      );
+    }
+  );
+
+  server.tool(
+    "delete_component_property",
+    "Delete a TEXT, BOOLEAN or INSTANCE_SWAP property from a Component or Component Set; layers bound to it keep their current values — design files only (refused in FigJam, Slides and Dev Mode). VARIANT properties cannot be deleted this way. Requires confirm: true.",
+    deleteComponentPropertyInput.shape,
+    async (args): Promise<ToolResult> => {
+      const parsed = parseToolInput(deleteComponentPropertyInput, args);
+      if (!parsed.success) return parsed.error;
+      const { componentId, fileKey, ...params } = parsed.data;
+      return renderResponse(() =>
+        node.sendWithParams("delete_component_property", [componentId], params, fileKey)
+      );
+    }
+  );
+
+  server.tool(
+    "create_instance",
+    "Place an instance of a local Component — design files only (refused in FigJam, Slides and Dev Mode). For a Component Set, pass variant (e.g. { State: 'Hover' }) or get its default variant. Optionally set component property values, parent, position and name. Returns the instance ID, its main component, size and resolved properties.",
+    createInstanceInput.shape,
+    async (args): Promise<ToolResult> => {
+      const parsed = parseToolInput(createInstanceInput, args);
+      if (!parsed.success) return parsed.error;
+      const { componentId, fileKey, ...params } = parsed.data;
+      return renderResponse(() =>
+        node.sendWithParams("create_instance", [componentId], params, fileKey)
+      );
+    }
+  );
+
+  server.tool(
+    "set_instance_properties",
+    "Set component property values on one or more instances: variant values, text, booleans, or instance swaps (component id) — design files only (refused in FigJam, Slides and Dev Mode). Properties are matched by display name or full key. Returns previous and applied properties per instance, with per-node errors for batches.",
+    setInstancePropertiesShape.shape,
+    async (args): Promise<ToolResult> => {
+      const parsed = parseToolInput(toolInputSchemas.set_instance_properties, args);
+      if (!parsed.success) return parsed.error;
+      const { nodeId, nodeIds, fileKey, ...params } = parsed.data;
+      const ids = targetIds(nodeId, nodeIds);
+      return renderResponse(() =>
+        node.sendWithParams("set_instance_properties", ids, params, fileKey)
+      );
+    }
+  );
+
+  server.tool(
+    "create_variable_collection",
+    "Create a local variable collection with named modes, e.g. 'Theme' with ['Light', 'Dark'] — design files only (refused in FigJam, Slides and Dev Mode). The first mode is the default. Returns the collection and mode IDs.",
+    toolInputSchemas.create_variable_collection.shape,
+    async (args): Promise<ToolResult> => {
+      const parsed = parseToolInput(toolInputSchemas.create_variable_collection, args);
+      if (!parsed.success) return parsed.error;
+      const { fileKey, ...params } = parsed.data;
+      return renderResponse(() =>
+        node.sendWithParams("create_variable_collection", undefined, params, fileKey)
+      );
+    }
+  );
+
+  server.tool(
+    "update_variable_collection",
+    "Rename a local variable collection, rename its modes, add modes, or remove modes (with their values; one mode must remain) — design files only (refused in FigJam, Slides and Dev Mode). Removing modes requires confirm: true. Removals run before additions, so a mode can be replaced at the plan's mode limit. Collections and modes are referenced by name or ID. Returns the previous and updated collection.",
+    updateVariableCollectionShape.shape,
+    async (args): Promise<ToolResult> => {
+      const parsed = parseToolInput(toolInputSchemas.update_variable_collection, args);
+      if (!parsed.success) return parsed.error;
+      const { fileKey, ...params } = parsed.data;
+      return renderResponse(() =>
+        node.sendWithParams("update_variable_collection", undefined, params, fileKey)
+      );
+    }
+  );
+
+  server.tool(
+    "create_variables",
+    `Create up to ${MAX_VARIABLE_BATCH} COLOR, FLOAT, STRING or BOOLEAN variables in one local collection — design files only (refused in FigJam, Slides and Dev Mode). Give values per mode (valuesByMode, keyed by mode name) and/or one value for all modes; { alias: 'name' } references another variable, including ones created earlier in the same call. Optional scopes, description and hiddenFromPublishing. Everything is validated before anything is created.`,
+    createVariablesInput.shape,
+    async (args): Promise<ToolResult> => {
+      const parsed = parseToolInput(createVariablesInput, args);
+      if (!parsed.success) return parsed.error;
+      const { fileKey, ...params } = parsed.data;
+      return renderResponse(() =>
+        node.sendWithParams("create_variables", undefined, params, fileKey)
+      );
+    }
+  );
+
+  server.tool(
+    "update_variables",
+    `Update up to ${MAX_VARIABLE_BATCH} local variables, referenced by ID or name: rename, change values per mode or as aliases, scopes, description or hiddenFromPublishing — design files only (refused in FigJam, Slides and Dev Mode). Returns the previous and updated variable.`,
+    updateVariablesInput.shape,
+    async (args): Promise<ToolResult> => {
+      const parsed = parseToolInput(updateVariablesInput, args);
+      if (!parsed.success) return parsed.error;
+      const { fileKey, ...params } = parsed.data;
+      return renderResponse(() =>
+        node.sendWithParams("update_variables", undefined, params, fileKey)
+      );
+    }
+  );
+
+  server.tool(
+    "delete_variables",
+    "Delete local variables by ID or name, or a whole collection with every variable in it — design files only (refused in FigJam, Slides and Dev Mode). Nodes bound to deleted variables keep their last resolved values. Requires confirm: true.",
+    deleteVariablesShape.shape,
+    async (args): Promise<ToolResult> => {
+      const parsed = parseToolInput(toolInputSchemas.delete_variables, args);
+      if (!parsed.success) return parsed.error;
+      const { fileKey, ...params } = parsed.data;
+      return renderResponse(() =>
+        node.sendWithParams("delete_variables", undefined, params, fileKey)
+      );
+    }
+  );
+
+  server.tool(
+    "bind_variables",
+    "Bind local variables to node fields: sizes, gaps, padding (padding / paddingX / paddingY shorthands), corner radii, stroke weights, opacity, visibility, text content and typography, and the color of a solid fill or stroke — design files only (refused in FigJam, Slides and Dev Mode). Pass null to unbind. Padding needs auto layout on the node; itemSpacing needs horizontal or vertical auto layout, counterAxisSpacing also needs layoutWrap WRAP, and grid gaps (gridRowGap, gridColumnGap) need a grid. fontFamily and fontStyle bindings fail if the font the variable resolves to is not available. Rejects type mismatches and warns when the variable's scopes exclude the field. Supports nodeId or nodeIds with per-node errors; returns previous bindings and verifies each one.",
+    bindVariablesShape.shape,
+    async (args): Promise<ToolResult> => {
+      const parsed = parseToolInput(toolInputSchemas.bind_variables, args);
+      if (!parsed.success) return parsed.error;
+      const { nodeId, nodeIds, fileKey, ...params } = parsed.data;
+      const ids = targetIds(nodeId, nodeIds);
+      return renderResponse(() => node.sendWithParams("bind_variables", ids, params, fileKey));
+    }
+  );
+
+  server.tool(
+    "set_variable_mode",
+    "Pin a variable collection's mode (such as Theme = Dark) on frames, sections or pages, so they and their children resolve that mode's values — design files only (refused in FigJam, Slides and Dev Mode). Pass mode: null to inherit from the parent again. Supports nodeId or nodeIds with per-node errors.",
+    setVariableModeShape.shape,
+    async (args): Promise<ToolResult> => {
+      const parsed = parseToolInput(toolInputSchemas.set_variable_mode, args);
+      if (!parsed.success) return parsed.error;
+      const { nodeId, nodeIds, fileKey, ...params } = parsed.data;
+      const ids = targetIds(nodeId, nodeIds);
+      return renderResponse(() => node.sendWithParams("set_variable_mode", ids, params, fileKey));
+    }
+  );
+
+  server.tool(
+    "create_paint_style",
+    "Create a local Paint Style with one solid or gradient paint — design files only (refused in FigJam, Slides and Dev Mode). Colors can be fixed hex values or bound to COLOR variables; linear gradients accept a CSS-style angle. Style names must be unique.",
+    createPaintStyleShape.shape,
+    async (args): Promise<ToolResult> => {
+      const parsed = parseToolInput(toolInputSchemas.create_paint_style, args);
+      if (!parsed.success) return parsed.error;
+      const { fileKey, ...params } = parsed.data;
+      return renderResponse(() =>
+        node.sendWithParams("create_paint_style", undefined, params, fileKey)
+      );
+    }
+  );
+
+  server.tool(
+    "create_text_style",
+    "Create a local Text Style: font family, style and size, plus optional line height, letter spacing, case, decoration, paragraph spacing, and typography fields bound to variables — design files only (refused in FigJam, Slides and Dev Mode). If the exact font style is missing, a close match of the same family is used and reported as fontFallback.",
+    createTextStyleShape.shape,
+    async (args): Promise<ToolResult> => {
+      const parsed = parseToolInput(toolInputSchemas.create_text_style, args);
+      if (!parsed.success) return parsed.error;
+      const { fileKey, ...params } = parsed.data;
+      return renderResponse(() =>
+        node.sendWithParams("create_text_style", undefined, params, fileKey)
+      );
+    }
+  );
+
+  server.tool(
+    "create_effect_style",
+    "Create a local Effect Style from shadows and blurs, using the same effect shape as set_effects — design files only (refused in FigJam, Slides and Dev Mode).",
+    createEffectStyleShape.shape,
+    async (args): Promise<ToolResult> => {
+      const parsed = parseToolInput(toolInputSchemas.create_effect_style, args);
+      if (!parsed.success) return parsed.error;
+      const { fileKey, ...params } = parsed.data;
+      return renderResponse(() =>
+        node.sendWithParams("create_effect_style", undefined, params, fileKey)
+      );
+    }
+  );
+
+  server.tool(
+    "update_style",
+    "Update a local paint, text or effect style by ID or name: rename, change the description, or change the values that style type supports (solid/gradient, typography fields and bindings, effects) — design files only (refused in FigJam, Slides and Dev Mode). Nodes linked to the style update with it. Returns the previous and updated style.",
+    updateStyleShape.shape,
+    async (args): Promise<ToolResult> => {
+      const parsed = parseToolInput(toolInputSchemas.update_style, args);
+      if (!parsed.success) return parsed.error;
+      const { fileKey, ...params } = parsed.data;
+      return renderResponse(() => node.sendWithParams("update_style", undefined, params, fileKey));
+    }
+  );
+
+  server.tool(
+    "delete_styles",
+    "Delete local styles by ID or name — design files only (refused in FigJam, Slides and Dev Mode). Linked nodes keep the style's values but lose the link. Requires confirm: true.",
+    toolInputSchemas.delete_styles.shape,
+    async (args): Promise<ToolResult> => {
+      const parsed = parseToolInput(toolInputSchemas.delete_styles, args);
+      if (!parsed.success) return parsed.error;
+      const { fileKey, ...params } = parsed.data;
+      return renderResponse(() => node.sendWithParams("delete_styles", undefined, params, fileKey));
+    }
+  );
+
+  server.tool(
+    "apply_text_style",
+    "Link a local Text Style (ID or name) to TEXT nodes, preserving the native style association — design files only (refused in FigJam, Slides and Dev Mode). Supports nodeId or nodeIds; non-text nodes are reported as per-node errors.",
+    applyStyleShape.shape,
+    async (args): Promise<ToolResult> => {
+      const parsed = parseToolInput(toolInputSchemas.apply_text_style, args);
+      if (!parsed.success) return parsed.error;
+      const { nodeId, nodeIds, fileKey, ...params } = parsed.data;
+      const ids = targetIds(nodeId, nodeIds);
+      return renderResponse(() => node.sendWithParams("apply_text_style", ids, params, fileKey));
+    }
+  );
+
+  server.tool(
+    "apply_effect_style",
+    "Link a local Effect Style (ID or name) to nodes that support effects, preserving the native style association — design files only (refused in FigJam, Slides and Dev Mode). Supports nodeId or nodeIds with per-node errors.",
+    applyStyleShape.shape,
+    async (args): Promise<ToolResult> => {
+      const parsed = parseToolInput(toolInputSchemas.apply_effect_style, args);
+      if (!parsed.success) return parsed.error;
+      const { nodeId, nodeIds, fileKey, ...params } = parsed.data;
+      const ids = targetIds(nodeId, nodeIds);
+      return renderResponse(() => node.sendWithParams("apply_effect_style", ids, params, fileKey));
+    }
+  );
+
+  server.tool(
+    "set_flow_starting_points",
+    "Replace a page's prototype flow starting points with the given list of { nodeId, name }; pass [] to remove them all — design files only (refused in FigJam, Slides and Dev Mode). Each frame must sit at the top level of the page or inside sections only. Returns the previous and new flows.",
+    setFlowStartingPointsInput.shape,
+    async (args): Promise<ToolResult> => {
+      const parsed = parseToolInput(setFlowStartingPointsInput, args);
+      if (!parsed.success) return parsed.error;
+      const { fileKey, ...params } = parsed.data;
+      return renderResponse(() =>
+        node.sendWithParams("set_flow_starting_points", undefined, params, fileKey)
+      );
+    }
+  );
+
+  server.tool(
     "set_solid_fill",
     "Replace a node's fill (or stroke) with a single solid paint. Provide a hex color and optional paint opacity — fillHex/fillOpacity are accepted as aliases. Use set_gradient_fill for gradient paints.",
     setSolidFillShape.shape,
@@ -1246,7 +1617,7 @@ export function registerTools(
 
   server.tool(
     "set_stroke_properties",
-    "Patch stroke geometry properties: weight, align, dash pattern, cap, join. Use set_solid_fill/set_gradient_fill with target='stroke' to set the paint itself.",
+    "Patch stroke geometry properties: weight, per-side weights (frames, components, instances, rectangles), align, dash pattern, cap, join. Use set_solid_fill/set_gradient_fill with target='stroke' to set the paint itself.",
     setStrokePropertiesInput.shape,
     async (args): Promise<ToolResult> => {
       const parsed = parseToolInput(toolInputSchemas.set_stroke_properties, args);
@@ -1269,6 +1640,32 @@ export function registerTools(
       return renderResponse(() =>
         node.sendWithParams("set_auto_layout", [nodeId], params, fileKey)
       );
+    }
+  );
+
+  server.tool(
+    "set_layout_sizing",
+    "Set horizontal and/or vertical sizing to FIXED, HUG or FILL — design files only (refused in FigJam, Slides and Dev Mode). HUG works on auto-layout frames and text; FILL works on children of auto-layout frames that are not absolutely positioned. Supports nodeId or nodeIds; returns previous and applied sizing plus the resulting size, with per-node errors.",
+    setLayoutSizingShape.shape,
+    async (args): Promise<ToolResult> => {
+      const parsed = parseToolInput(toolInputSchemas.set_layout_sizing, args);
+      if (!parsed.success) return parsed.error;
+      const { nodeId, nodeIds, fileKey, ...params } = parsed.data;
+      const ids = targetIds(nodeId, nodeIds);
+      return renderResponse(() => node.sendWithParams("set_layout_sizing", ids, params, fileKey));
+    }
+  );
+
+  server.tool(
+    "clear_paints",
+    "Remove every fill (target='fill', default) or stroke (target='stroke') from one or more nodes, also unlinking any paint style. Returns what was there per node, so run_script can restore it: previousPaints in Figma's own paint format (previousStyleId is the unlinked style; text with mixed fills returns previousRanges). A shape whose regions have different fills is refused. Works in design files, FigJam and Slides; refused in Dev Mode.",
+    clearPaintsShape.shape,
+    async (args): Promise<ToolResult> => {
+      const parsed = parseToolInput(toolInputSchemas.clear_paints, args);
+      if (!parsed.success) return parsed.error;
+      const { nodeId, nodeIds, fileKey, ...params } = parsed.data;
+      const ids = targetIds(nodeId, nodeIds);
+      return renderResponse(() => node.sendWithParams("clear_paints", ids, params, fileKey));
     }
   );
 
@@ -1371,6 +1768,43 @@ export function registerTools(
           ],
           isError: true,
         };
+      }
+    }
+  );
+
+  server.tool(
+    "set_image_fill",
+    "Replace the fills of existing nodes with an image from a local file path (inside the MCP server working directory), remote URL, or data URI, using FILL, FIT, CROP or TILE scaling. Supports nodeId or nodeIds; the image is uploaded once and per-node errors are reported. Returns the image hash and previousFills in Figma's own paint format (previousStyleId is the unlinked style; text with mixed fills returns previousRanges). A shape whose regions have different fills is refused. Images over 4096 px are shrunk to fit. Works in design files and FigJam; refused in Slides and Dev Mode. To add an image above a layer's existing fills, use create_image with targetNodeId.",
+    setImageFillShape.shape,
+    async (args): Promise<ToolResult> => {
+      const parsed = parseToolInput(toolInputSchemas.set_image_fill, args);
+      if (!parsed.success) return parsed.error;
+      const { nodeId, nodeIds, source, fileKey, ...params } = parsed.data;
+      const ids = targetIds(nodeId, nodeIds);
+      let slot: { release(): void } | undefined;
+      try {
+        // The image sits in relay memory while it loads and shrinks, so it takes its place first.
+        slot = runner.reserve();
+        const image = await resolveImageSource(source, process.cwd(), imageCache);
+        const { base64, resize } = await prepareImage(image, {
+          downscale: true,
+          runner,
+          retry: "call set_image_fill again",
+        });
+        return await renderResponse(async () => {
+          const resp = await node.sendWithParams(
+            "set_image_fill",
+            ids,
+            { ...params, imageBase64: base64 },
+            fileKey
+          );
+          if (!resize || !resp.data || typeof resp.data !== "object") return resp;
+          return { ...resp, data: { ...resp.data, ...resize } };
+        });
+      } catch (err) {
+        return refusal(err instanceof Error ? err.message : String(err));
+      } finally {
+        slot?.release();
       }
     }
   );
@@ -1693,6 +2127,18 @@ export function registerTools(
   );
 
   server.tool(
+    "set_reactions",
+    "Set prototype reactions (interactions) on a node, e.g. on-click navigation to another frame, an on-hover overlay, or a hover state on a component variant — design files only (refused in FigJam, Slides and Dev Mode). Replaces ALL existing reactions on the node with the given list (pass [] to clear) and returns previousReactions so they can be restored. Each reaction needs a trigger (ON_CLICK, ON_HOVER, AFTER_TIMEOUT, ...) and at least one action (NODE, BACK, CLOSE, URL, ...). A NODE action needs destinationId; navigation defaults to NAVIGATE and transition to null (instant). Transition durations are in seconds, and easing defaults to EASE_OUT. For a variant interaction, set the reaction on a variant (e.g. Default) with navigation CHANGE_TO and the destination variant of the same set (e.g. Hover). Reactions read from get_prototype_connections, or returned as previousReactions, can be passed back unchanged, except one whose destination no longer exists: the call is refused until it is left out.",
+    toolInputSchemas.set_reactions.shape,
+    async (args): Promise<ToolResult> => {
+      const parsed = parseToolInput(toolInputSchemas.set_reactions, args);
+      if (!parsed.success) return parsed.error;
+      const { nodeId, fileKey, ...params } = parsed.data;
+      return renderResponse(() => node.sendWithParams("set_reactions", [nodeId], params, fileKey));
+    }
+  );
+
+  server.tool(
     "set_selection",
     "Set the current page selection to a list of node IDs. Pass an empty array to clear the selection. Works in every editor the plugin runs in.",
     setSelectionInput.shape,
@@ -1745,7 +2191,7 @@ export function registerTools(
 
   server.tool(
     "apply_animation_style",
-    "Apply a preset animation style to a node (Motion API beta). When multiple files are connected, specify fileKey.",
+    "Apply a preset animation style to a node (Motion API beta) — design files only (refused in FigJam, Slides and Dev Mode). styleId picks the preset (from get_motion_styles). Optional animationStyleData is { duration?, timelineOffset?, props? } in seconds; preset options such as direction or distance go under props, and a growing timelineOffset per node staggers them. Returns the node's applied animation styles. When multiple files are connected, specify fileKey.",
     toolInputSchemas.apply_animation_style.shape,
     async (args): Promise<ToolResult> => {
       const parsed = parseToolInput(toolInputSchemas.apply_animation_style, args);
@@ -1815,7 +2261,7 @@ export function registerTools(
 
   server.tool(
     "save_screenshots",
-    "Export screenshots for multiple nodes and save them directly to the local filesystem. Returns metadata only (no base64). When multiple files are connected, specify fileKey; because the exports are written to disk, a fileKey that is not connected right now is refused rather than matched to another file.",
+    "Export screenshots for multiple nodes and save them directly to the local filesystem, inside the MCP server working directory. An existing file is replaced only with overwrite: true. Returns metadata only (no base64); width and height are the layer's size, not the image's. When multiple files are connected, specify fileKey; because the exports are written to disk, a fileKey that is not connected right now is refused rather than matched to another file.",
     toolInputSchemas.save_screenshots.shape,
     async ({ items, format, scale, clip, fileKey }): Promise<ToolResult> => {
       try {
@@ -2503,7 +2949,7 @@ function parseToolInput<T>(
   return {
     success: false,
     error: {
-      content: [{ type: "text", text: result.error.issues[0].message }],
+      content: [{ type: "text", text: describeIssue(result.error.issues[0]) }],
       isError: true,
     },
   };
@@ -2916,7 +3362,11 @@ async function saveScreenshotItemToFile(
     const screenshotExport = getSingleScreenshotExport(resp.data);
     // The plugin call can take minutes; revalidate before creating directories.
     await resolveAndValidateOutputPath(resolvedOutputPath, workspaceRoot);
-    const bytesWritten = await writeBase64ToFile(screenshotExport.base64, resolvedOutputPath);
+    const bytesWritten = await writeBase64ToFile(
+      screenshotExport.base64,
+      resolvedOutputPath,
+      item.overwrite ? workspaceRoot : undefined
+    );
 
     return {
       index,
@@ -2940,18 +3390,27 @@ async function saveScreenshotItemToFile(
   }
 }
 
+/** The nodes a call names. With both nodeId and nodeIds given, neither is silently ignored. */
+function targetIds(nodeId: string | undefined, nodeIds: string[] | undefined): string[] {
+  return [...new Set([...(nodeId === undefined ? [] : [nodeId]), ...(nodeIds ?? [])])];
+}
+
 /**
  * Writes base64-encoded bytes to a file, creating parent directories as needed.
  * @param base64 - Base64-encoded file contents.
- * @param outputPath - Destination file path.
+ * @param outputPath - Destination file path, already checked to be inside the workspace.
+ * @param replaceInside - Replace an existing file, inside this folder, instead of failing.
  * @returns Number of bytes written.
  */
 async function writeBase64ToFile(
   base64: string,
   outputPath: string,
-  label?: string
+  replaceInside: string | undefined
 ): Promise<number> {
-  return writeBytesToFile(Buffer.from(base64, "base64"), outputPath, label);
+  const bytes = Buffer.from(base64, "base64");
+  if (replaceInside === undefined) return writeBytesToFile(bytes, outputPath);
+  await replaceWorkspaceFile(replaceInside, outputPath, bytes);
+  return bytes.length;
 }
 
 /**
@@ -2975,7 +3434,7 @@ async function writeBytesToFile(
       throw new Error(
         label
           ? `File already exists at ${label}: ${outputPath}. Choose a new file name or delete the old file first.`
-          : `File already exists at outputPath: ${outputPath}`
+          : `File already exists at outputPath: ${outputPath}. Pass overwrite: true to replace it.`
       );
     }
     throw err;

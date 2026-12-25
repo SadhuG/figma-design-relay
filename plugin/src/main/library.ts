@@ -1,352 +1,222 @@
-/**
- * Handlers for phase 5's identity and team-library tools.
- *
- * Every Figma surface is passed in rather than read off the `figma` global, so
- * the suite can drive these with stubbed `currentUser` and `teamLibrary`
- * objects and never needs a Figma session.
- */
+/** The identity and team-library tools. A gated API comes as a getter: reading it can itself throw. */
+import { compact, fail, messageOf, nameAndMessage, pick } from "./util";
 
-import { describeApiError, withPermissionContext } from "./permissions";
-import { rankResults, type SearchCandidate, type SearchHit } from "./search";
+const MANIFEST_PERMISSION = { teamLibrary: "teamlibrary", currentUser: "currentuser" };
 
-/** The fields of Figma's `User` this module reads. */
-export interface CurrentUserLike {
-  id: string | null;
-  name: string;
-  photoUrl: string | null;
-}
+type GatedApi = keyof typeof MANIFEST_PERMISSION;
 
-export interface WhoamiResult {
-  user: { id: string | null; name: string; photoUrl: string | null } | null;
-  note?: string;
-  /** Plan limits learned from Figma's refusals in this file; absent until one is learned. */
-  limits?: { variableModesPerCollection?: number; learnedFrom: string; learnedAt?: string };
-}
-
-/**
- * Reports the signed-in user.
- * @param readUser - Reads `figma.currentUser`. A getter, because reading the
- *   property is itself what throws when the permission is missing.
- */
-export const whoami = async (readUser: () => CurrentUserLike | null): Promise<WhoamiResult> => {
-  const user = await withPermissionContext("currentUser", async () => readUser());
-  if (!user) {
-    return {
-      user: null,
-      note:
-        "No current user is available. This happens when the plugin runs without the " +
-        '"currentuser" permission, or in a context where Figma does not expose one. ' +
-        "Relaunch the plugin from this checkout's manifest and retry.",
-    };
+/** Whether Figma refused a call for a manifest permission, for the account's plan, or for neither. */
+export const classifyApiError = (error: unknown): "permission" | "plan" | null => {
+  const text = messageOf(error);
+  // Figma's refusal names the manifest and the permission. Requiring that keeps out "you do not
+  // have permission to access this library", a sharing problem the manifest cannot fix.
+  if (/permission/i.test(text) && /manifest|currentuser|teamlibrary/i.test(text)) {
+    return "permission";
   }
-  return { user: { id: user.id, name: user.name, photoUrl: user.photoUrl } };
+  return /\b(organization|enterprise|plans?)\b/i.test(text) ? "plan" : null;
 };
 
-/** The fields of Figma's `figma.teamLibrary` this module calls. */
-export interface TeamLibraryLike {
-  getAvailableLibraryVariableCollectionsAsync(): Promise<
-    Array<{ key: string; name: string; libraryName: string }>
-  >;
-  getVariablesInLibraryCollectionAsync(
-    collectionKey: string
-  ): Promise<Array<{ key: string; name: string; resolvedType: string }>>;
-}
-
-export interface LibrariesResult {
-  libraries?: Array<{ name: string; collections: Array<{ key: string; name: string }> }>;
-  collectionKey?: string;
-  variables?: Array<{ key: string; name: string; resolvedType: string }>;
-  note: string;
-}
-
 /**
- * Lists published libraries by their variable collections, or — given a
- * collection key — that collection's variables with the keys
- * `import_library_asset` takes.
- * @param readTeamLibrary - Reads `figma.teamLibrary`. A getter, because without the
- *   permission the property read itself throws.
- * @param collectionKey - A collection key from a previous call.
+ * A thrown value as a message an agent can act on: it names the permission or plan that is missing.
+ * An unrelated error keeps its own words, with `nextStep` appended.
  */
+export const describeApiError = (error: unknown, api: GatedApi, nextStep?: string): string => {
+  const permission = MANIFEST_PERMISSION[api];
+  switch (classifyApiError(error)) {
+    case "permission":
+      return `Figma refused the ${api} call because the plugin does not have the "${permission}" permission. Add it to the "permissions" array in plugin/manifest.json, rebuild the plugin, and relaunch it from Figma's Development menu.`;
+    case "plan":
+      return `Figma refused the ${api} call because it is not available on this account's plan (Figma said: "${messageOf(error)}"). Team library APIs need the "${permission}" permission and a Figma plan that includes team libraries. Every other relay tool still works; open the library file itself with the plugin to read its contents.`;
+  }
+  const text =
+    error instanceof Error && error.name !== "Error" ? nameAndMessage(error) : messageOf(error);
+  return nextStep ? `${text.replace(/[.\s]+$/, "")}. ${nextStep}` : text;
+};
+
+/** Runs a permission-gated call and rethrows with an actionable message. */
+const gated = <T>(api: GatedApi, call: () => T | Promise<T>, nextStep?: string): Promise<T> =>
+  Promise.resolve()
+    .then(call)
+    .catch((error) => fail(describeApiError(error, api, nextStep)));
+
+export const whoami = async (readUser: () => User | null) => {
+  const user = await gated("currentUser", readUser);
+  if (user) return { user: pick(user, "id", "name", "photoUrl") };
+  return {
+    user: null,
+    note: `No current user is available. This happens when the plugin runs without the "currentuser" permission, or in a context where Figma does not expose one. Relaunch the plugin from this checkout's manifest and retry.`,
+  };
+};
+
+/** Published libraries by their variable collections or, given a collection key, its variables. */
 export const getLibraries = async (
-  readTeamLibrary: () => TeamLibraryLike,
+  readTeamLibrary: () => TeamLibraryAPI,
   collectionKey?: string
-): Promise<LibrariesResult> => {
+): Promise<object> => {
   if (collectionKey) {
-    const variables = await withPermissionContext(
+    const variables = await gated(
       "teamLibrary",
       () => readTeamLibrary().getVariablesInLibraryCollectionAsync(collectionKey),
-      "Pass a collection key returned by get_libraries without a collectionKey, for this file — " +
-        "collection keys are not node ids or variable keys."
+      "Pass a collection key returned by get_libraries without a collectionKey, for this file — collection keys are not node ids or variable keys."
     );
     return {
       collectionKey,
-      variables: variables.map(({ key, name, resolvedType }) => ({ key, name, resolvedType })),
+      variables: variables.map((variable) => pick(variable, "key", "name", "resolvedType")),
       note: 'Pass a variable key to import_library_asset with kind "variable" to use it in this file.',
     };
   }
 
-  const collections = await withPermissionContext("teamLibrary", () =>
-    readTeamLibrary().getAvailableLibraryVariableCollectionsAsync()
-  );
-
-  // The API returns a flat list tagged with its library; group it so the
-  // caller sees libraries rather than a wall of collections.
-  const byLibrary = new Map<string, Array<{ key: string; name: string }>>();
-  for (const collection of collections) {
-    const bucket = byLibrary.get(collection.libraryName) ?? [];
-    bucket.push({ key: collection.key, name: collection.name });
-    byLibrary.set(collection.libraryName, bucket);
+  const readAll = () => readTeamLibrary().getAvailableLibraryVariableCollectionsAsync();
+  const libraries = new Map<string, object[]>();
+  for (const { libraryName, key, name } of await gated("teamLibrary", readAll)) {
+    libraries.set(libraryName, [...(libraries.get(libraryName) ?? []), { key, name }]);
   }
-
   return {
-    libraries: [...byLibrary.entries()].map(([name, list]) => ({ name, collections: list })),
-    note:
-      "The Plugin API exposes published variable collections per library, not a full component " +
-      "catalogue. Libraries that publish no variables do not appear here. Pass a collection key " +
-      "back as collectionKey to list its variables; use search_design_system for components.",
+    libraries: Array.from(libraries, ([name, collections]) => ({ name, collections })),
+    note: "The Plugin API exposes published variable collections per library, not a full component catalogue. Libraries that publish no variables do not appear here. Pass a collection key back as collectionKey to list its variables; use search_design_system for components.",
   };
 };
 
-export const IMPORTABLE_KINDS = ["component", "componentSet", "style", "variable"] as const;
-export type ImportableKind = (typeof IMPORTABLE_KINDS)[number];
-
-interface Imported {
-  id: string;
-  name: string;
-  type?: string;
-}
-
-/**
- * Figma's four import-by-key calls, one per kind: `importComponentByKeyAsync`,
- * `importComponentSetByKeyAsync`, `importStyleByKeyAsync` and
- * `variables.importVariableByKeyAsync`.
- */
-export type LibraryImporters = Record<ImportableKind, (key: string) => Promise<Imported>>;
-
-export interface ImportResult {
-  kind: ImportableKind;
-  id: string;
-  name: string;
-  /** The node or style type; absent for a variable, which has none. */
-  type?: string;
-}
-
-const isImportableKind = (kind: unknown): kind is ImportableKind =>
-  (IMPORTABLE_KINDS as readonly unknown[]).includes(kind);
-
-/**
- * Imports a published asset by key and returns the id a later call can place
- * or bind.
- * @param importers - The Plugin API's import-by-key calls.
- * @param kind - Which importer the key belongs to.
- * @param key - The published key.
- */
-export const importLibraryAsset = async (
-  importers: LibraryImporters,
-  kind: unknown,
-  key: unknown
-): Promise<ImportResult> => {
-  if (!isImportableKind(kind)) {
-    throw new Error(`Unknown kind "${String(kind)}". Use one of: ${IMPORTABLE_KINDS.join(", ")}.`);
-  }
+/** Imports a published asset by key; its id is what a later call can place or bind. */
+export const importLibraryAsset = async (host: PluginAPI, kind: unknown, key: unknown) => {
+  const importers: Record<string, (key: string) => Promise<BaseNode | BaseStyle | Variable>> = {
+    component: (k) => host.importComponentByKeyAsync(k),
+    componentSet: (k) => host.importComponentSetByKeyAsync(k),
+    style: (k) => host.importStyleByKeyAsync(k),
+    variable: (k) => host.variables.importVariableByKeyAsync(k),
+  };
+  const kinds = Object.keys(importers);
+  const known = kinds.find((candidate) => candidate === kind);
+  if (!known) return fail(`Unknown kind "${String(kind)}". Use one of: ${kinds.join(", ")}.`);
   if (typeof key !== "string" || key === "") {
-    throw new Error("import_library_asset requires a non-empty `key` string parameter.");
+    return fail("import_library_asset requires a non-empty `key` string parameter.");
   }
-
-  // A permission or plan refusal already names its fix; anything else is
-  // almost always a key Figma cannot resolve, and its message stops there.
-  const imported = await withPermissionContext(
+  const asset = await gated(
     "teamLibrary",
-    () => importers[kind](key),
-    `The key must belong to a ${kind} published in a library that is enabled for this file ` +
-      `(Assets → Libraries). A component that only exists locally in this file is not ` +
-      `importable — use its node id directly instead.`
+    () => importers[known](key),
+    `The key must belong to a ${known} published in a library that is enabled for this file (Assets → Libraries). A component that only exists locally in this file is not importable — use its node id directly instead.`
   );
-  const result: ImportResult = { kind, id: imported.id, name: imported.name };
-  if (imported.type !== undefined) result.type = imported.type;
-  return result;
+  // A variable has no type.
+  return compact({ kind: known, ...pick(asset, "id", "name", "type") });
 };
 
-/** The fields of a COMPONENT, COMPONENT_SET or INSTANCE node the search reads. */
-export interface SearchableNode {
+/** A search hit: `key` is for `import_library_asset`; `remote` means it comes from a library. */
+interface Candidate extends Partial<Record<"key" | "libraryName", string>> {
   id: string;
   name: string;
-  type: string;
-  key?: string;
+  kind: "component" | "componentSet" | "variableCollection";
   remote?: boolean;
-  parent?: SearchableNode | null;
-  getMainComponentAsync?: () => Promise<SearchableNode | null>;
 }
 
-export interface SearchSources {
-  /** COMPONENT, COMPONENT_SET and INSTANCE nodes from {@link findSearchableNodes}. */
-  nodes: readonly SearchableNode[];
-  /** True when `nodes` came from every page rather than the current one. */
-  allPages?: boolean;
-  /** Reads `figma.teamLibrary`; the read itself throws without the permission. */
-  readTeamLibrary: () => TeamLibraryLike;
-  /** Hears how many instances have been resolved, after each batch: a long search's progress. */
-  onProgress?: (done: number, total: number) => void;
-}
+// Whitespace and ASCII punctuation, so a query in any script still has something to match.
+const SEPARATORS = /[\s!-/:-@[-`{-~]+/g;
 
-export interface SearchResult {
-  results: SearchHit[];
-  searched: string[];
-  /** How many hits matched, present only when `results` was cut to the limit. */
-  total?: number;
-  /** Why published variable collections were not searched, when they were not. */
-  libraryError?: string;
-  /** Why instances were skipped, when their main components could not be read. */
-  instanceError?: string;
-  note: string;
-}
+const normalise = (value: string): string =>
+  value.normalize("NFC").toLowerCase().replace(SEPARATORS, "");
 
-const PAGE_SCOPE = "components and component instances on the current page";
-const DOCUMENT_SCOPE = "components and component instances on every page";
-const LIBRARY_SCOPE = "published variable collections";
-const SEARCHABLE_TYPES = ["COMPONENT", "COMPONENT_SET", "INSTANCE"];
+const parts = (name: string, separator: string | RegExp): string[] =>
+  name.split(separator).map(normalise).filter(Boolean);
 
-/** The parts of the `figma` global {@link findSearchableNodes} reads. */
-export interface SearchRoots {
-  currentPage: { findAllWithCriteria: (criteria: { types: string[] }) => readonly unknown[] };
-  root: { findAllWithCriteria: (criteria: { types: string[] }) => readonly unknown[] };
-  loadAllPagesAsync: () => Promise<void>;
-}
-
-/**
- * Collects the nodes `search_design_system` ranks. Under dynamic page loading
- * only the current page is loaded, and loading the rest is slow on a large
- * file — so every page is searched only when the caller asks for it.
- * @param roots - `figma`, or a stub of it.
- * @param allPages - Load and search every page instead of the current one.
- */
-export const findSearchableNodes = async (
-  roots: SearchRoots,
-  allPages: boolean
-): Promise<SearchableNode[]> => {
-  if (!allPages) {
-    return roots.currentPage.findAllWithCriteria({
-      types: SEARCHABLE_TYPES,
-    }) as SearchableNode[];
-  }
-  await roots.loadAllPagesAsync();
-  return roots.root.findAllWithCriteria({ types: SEARCHABLE_TYPES }) as SearchableNode[];
+/** 1 for the whole name or one `/` segment, then a whole word, a prefix, a word's prefix, the rest. */
+const scoreName = (needle: string, name: string): number => {
+  const whole = normalise(name);
+  if (whole === needle || parts(name, "/").includes(needle)) return 1;
+  const words = parts(name, SEPARATORS);
+  if (words.includes(needle)) return 0.9;
+  if (whole.startsWith(needle)) return 0.8;
+  return words.some((word) => word.startsWith(needle)) ? 0.7 : 0.5;
 };
 
-export const DEFAULT_SEARCH_LIMIT = 50;
+/** The candidates whose name contains the query, ignoring case and separators, strongest first. */
+export const rankResults = <C extends { name: string }>(query: string, candidates: C[]) => {
+  const needle = normalise(query);
+  return candidates
+    .filter(({ name }) => needle !== "" && normalise(name).includes(needle))
+    .map((candidate) => ({ ...candidate, score: scoreName(needle, candidate.name) }))
+    .sort((a, b) => b.score - a.score || a.name.localeCompare(b.name));
+};
+
+const DEFAULT_SEARCH_LIMIT = 50;
 const MAIN_COMPONENT_BATCH = 64;
 
-const toCandidate = (node: SearchableNode): SearchCandidate | null => {
-  // A variant's own name is its property string; the set is what gets searched
-  // for and imported.
-  const target =
-    node.type === "COMPONENT" && node.parent?.type === "COMPONENT_SET" ? node.parent : node;
-  if (target.type !== "COMPONENT" && target.type !== "COMPONENT_SET") return null;
-  const candidate: SearchCandidate = {
-    id: target.id,
-    name: target.name,
-    kind: target.type === "COMPONENT_SET" ? "componentSet" : "component",
-  };
-  if (target.key) candidate.key = target.key;
-  if (target.remote) candidate.remote = true;
-  return candidate;
+/** A variant's own name is its property string; its set is what gets searched for and imported. */
+const toCandidate = (node: ComponentNode | ComponentSetNode): Candidate => {
+  const { id, name, type, key, remote } = (
+    node.type === "COMPONENT" && node.parent?.type === "COMPONENT_SET" ? node.parent : node
+  ) as ComponentNode | ComponentSetNode;
+  const kind = type === "COMPONENT_SET" ? "componentSet" : "component";
+  return compact({ id, name, kind, key: key || undefined, remote: remote || undefined });
 };
 
 /**
- * Searches what the plugin can actually reach: components on the current page,
- * the main components of instances there (which is how library components are
- * found), and published variable collections when the plan allows it.
- * @param query - The caller's search text.
- * @param sources - The page's component-ish nodes and `figma.teamLibrary`.
- * @param limit - Most hits to return; {@link DEFAULT_SEARCH_LIMIT} when absent.
+ * Searches what the plugin can reach: components, the main components of instances (which is how
+ * library components are found), and published variable collections. `onProgress` hears how many
+ * instances have been resolved, after each batch.
  */
 export const searchDesignSystem = async (
-  query: unknown,
-  sources: SearchSources,
-  limit?: unknown
-): Promise<SearchResult> => {
+  { query, limit, allPages }: { query?: unknown; limit?: unknown; allPages: boolean },
+  host: Pick<PluginAPI, "currentPage" | "root" | "loadAllPagesAsync" | "teamLibrary">,
+  onProgress?: (done: number, total: number) => void
+) => {
+  if (allPages) await host.loadAllPagesAsync();
+  const nodes = (allPages ? host.root : host.currentPage).findAllWithCriteria({
+    types: ["COMPONENT", "COMPONENT_SET", "INSTANCE"],
+  });
   if (typeof query !== "string" || query.trim() === "") {
-    throw new Error("search_design_system requires a non-empty `query` string parameter.");
+    return fail("search_design_system requires a non-empty `query` string parameter.");
   }
+  const byId = new Map<string, Candidate>();
+  const add = (found: Candidate) => void (byId.has(found.id) || byId.set(found.id, found));
+  const instances = nodes.filter((node) => node.type === "INSTANCE");
+  for (const node of nodes) if (node.type !== "INSTANCE") add(toCandidate(node));
 
-  const byId = new Map<string, SearchCandidate>();
-  const add = (candidate: SearchCandidate | null) => {
-    if (candidate && !byId.has(candidate.id)) byId.set(candidate.id, candidate);
-  };
-
-  const instances: SearchableNode[] = [];
-  for (const node of sources.nodes) {
-    if (node.type === "INSTANCE" && node.getMainComponentAsync) instances.push(node);
-    else add(toCandidate(node));
-  }
-
-  // Resolve instances a batch at a time: a large page holds thousands, and
-  // Figma is not asked to load every main component at once.
+  // A batch at a time: a large page holds thousands, too many main components to load at once.
   let instanceError: string | undefined;
   for (let start = 0; start < instances.length; start += MAIN_COMPONENT_BATCH) {
     const batch = instances.slice(start, start + MAIN_COMPONENT_BATCH);
-    const mains = await Promise.all(
-      // One unreadable main component must not sink the whole search.
-      batch.map((node) => node.getMainComponentAsync!().catch(() => null))
-    );
+    const main = (node: InstanceNode) => node.getMainComponentAsync().catch(() => null);
+    const mains = await Promise.all(batch.map(main));
     for (const main of mains) if (main) add(toCandidate(main));
-    sources.onProgress?.(start + batch.length, instances.length);
-
-    // A whole batch failing is not one broken instance but a sandbox that cannot
-    // load main components — after a hot reload each lookup takes seconds and
-    // throws — so the rest would only fail the same way, slowly.
+    onProgress?.(start + batch.length, instances.length);
+    // A whole batch failing is a sandbox that cannot load main components: the rest would fail too,
+    // seconds apiece.
     if (batch.length === MAIN_COMPONENT_BATCH && mains.every((main) => main === null)) {
-      instanceError =
-        `The main components of ${MAIN_COMPONENT_BATCH} instances in a row could not be read, ` +
-        `so the remaining ${instances.length - start - batch.length} instances were skipped. ` +
-        `If the plugin was hot-reloaded after a rebuild, close it and run it again from ` +
-        `Figma's Development menu, then retry.`;
+      instanceError = `The main components of ${MAIN_COMPONENT_BATCH} instances in a row could not be read, so the remaining ${instances.length - start - batch.length} instances were skipped. If the plugin was hot-reloaded after a rebuild, close it and run it again from Figma's Development menu, then retry.`;
       break;
     }
   }
 
-  const searched = [sources.allPages ? DOCUMENT_SCOPE : PAGE_SCOPE];
+  const where = allPages ? "every page" : "the current page";
+  const searched = [`components and component instances on ${where}`];
   let libraryError: string | undefined;
   try {
-    const collections = await sources
-      .readTeamLibrary()
-      .getAvailableLibraryVariableCollectionsAsync();
-    for (const collection of collections) {
-      add({
-        id: collection.key,
-        key: collection.key,
-        name: collection.name,
-        kind: "variableCollection",
-        libraryName: collection.libraryName,
-      });
+    const collections = await host.teamLibrary.getAvailableLibraryVariableCollectionsAsync();
+    for (const { key, name, libraryName } of collections) {
+      add({ id: key, key, name, kind: "variableCollection", libraryName });
     }
-    searched.push(LIBRARY_SCOPE);
+    searched.push("published variable collections");
   } catch (error) {
     // Library reach is optional: local results are still worth returning.
-    libraryError = describeApiError(error, "teamLibrary");
+    libraryError = describeApiError(error, "teamLibrary") || undefined;
   }
 
   const hits = rankResults(query, [...byId.values()]);
   const cap = typeof limit === "number" && limit >= 1 ? Math.floor(limit) : DEFAULT_SEARCH_LIMIT;
-  let note =
-    "This search covers only what is listed under `searched`. The Figma Plugin API cannot " +
-    "full-text search an organisation's published component libraries, so an empty result " +
-    "does not mean the component does not exist — ask the user to open the library file " +
-    "with the plugin and search again there.";
-  if (!sources.allPages) {
-    note +=
-      " Only the current page was searched; pass allPages: true to search every page of " +
-      "this file (slower on a large file).";
-  }
-  if (hits.length > cap) {
-    note +=
-      ` Only the ${cap} strongest of ${hits.length} hits are returned; narrow the query or ` +
-      `raise limit to see more.`;
-  }
-
-  const result: SearchResult = { results: hits.slice(0, cap), searched, note };
-  if (hits.length > cap) result.total = hits.length;
-  if (libraryError) result.libraryError = libraryError;
-  if (instanceError) result.instanceError = instanceError;
-  return result;
+  const cut = hits.length > cap;
+  const notes = [
+    "This search covers only what is listed under `searched`. The Figma Plugin API cannot full-text search an organisation's published component libraries, so an empty result does not mean the component does not exist — ask the user to open the library file with the plugin and search again there.",
+    !allPages &&
+      "Only the current page was searched; pass allPages: true to search every page of this file (slower on a large file).",
+    cut &&
+      `Only the ${cap} strongest of ${hits.length} hits are returned; narrow the query or raise limit to see more.`,
+  ];
+  return compact({
+    results: hits.slice(0, cap),
+    searched,
+    note: notes.filter(Boolean).join(" "),
+    // How many matched, only when the results were cut to the limit.
+    total: cut ? hits.length : undefined,
+    libraryError,
+    instanceError,
+  });
 };

@@ -61,7 +61,26 @@ export const RELAY_FEATURES = {
     since: "0.15.0",
     what: "continue a paged read from its cursor (it would read from the start instead)",
   },
+  // An older plugin ignores the four side weights: it would answer success with nothing changed.
+  sideStrokes: {
+    since: "0.15.2",
+    what: "set stroke weights per side (set_stroke_properties strokeTopWeight and the others)",
+  },
+  // Only a leader older than 0.15.2 drops it, from a batch sent to it whole: it would write the
+  // new files and refuse the ones to replace. The plugin never sees it.
+  screenshotOverwrite: {
+    since: "0.15.2",
+    what: "replace existing files (save_screenshots overwrite)",
+  },
 } as const;
+
+/** The per-side weights set_stroke_properties takes from 0.15.2 on. */
+const SIDE_WEIGHTS = [
+  "strokeTopWeight",
+  "strokeRightWeight",
+  "strokeBottomWeight",
+  "strokeLeftWeight",
+] as const;
 
 /** What an older plugin's refusal adds for a feature with a way round besides relaunching. */
 const PLUGIN_ADVICE: Partial<Record<keyof typeof RELAY_FEATURES, string>> = {
@@ -113,6 +132,19 @@ export function requiredFeature(
     typeof params?.cursor === "string"
   ) {
     return "cursor";
+  }
+  if (
+    requestType === "set_stroke_properties" &&
+    SIDE_WEIGHTS.some((side) => params?.[side] !== undefined)
+  ) {
+    return "sideStrokes";
+  }
+  if (
+    requestType === "save_screenshots" &&
+    Array.isArray(params?.items) &&
+    params.items.some((item: { overwrite?: unknown } | null) => item?.overwrite === true)
+  ) {
+    return "screenshotOverwrite";
   }
   return undefined;
 }

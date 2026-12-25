@@ -23,12 +23,16 @@ absent.
 | `mainComponent`       | The node is an `INSTANCE` whose main component resolves              | Not an instance, or the instance is detached     |
 | `componentProperties` | An `INSTANCE` has at least one property set                          | Not an instance, or the property map is empty    |
 | `key`                 | The node is a `COMPONENT` or `COMPONENT_SET` with a published key    | The node is neither, or has never been published |
+| `description`         | A `COMPONENT` or `COMPONENT_SET` has a written description           | The description is blank                         |
+| `variantProperties`   | The node is a variant in a component set                             | Not a variant                                    |
 | `propertyDefinitions` | The owning component node declares at least one property             | There are no definitions                         |
 | `propertyOwnerId`     | The definitions were read from a **parent set**, not the node itself | The node owns its own definitions                |
 | `boundVariables`      | At least one property is bound to a variable                         | Nothing is bound                                 |
+| `variableModes`       | The node pins at least one collection's mode itself                  | Every mode is inherited                          |
+| `propertyReferences`  | A component property drives the layer                                | No property drives it                            |
 | `styles`              | At least one of the five `*StyleId` properties is set                | The node uses no named styles                    |
 
-`mainComponent` is `{ id, key, name, setId?, setName?, remote?, description? }` — `setId` and `setName` are the component set's id and name when the main component is a variant, since a variant's own `name` is its property string. `setId` is what a Code Connect mapping to the set is matched by. `remote` is `true` when the component comes from a library rather than this file. `description` is the designer's documentation — the variant's own, else its set's — and is omitted when both are blank; `get_design_context` surfaces it as a `component description:` hint. `componentProperties` maps a property name to
+`mainComponent` is `{ id, key, name, setId?, setName?, remote?, description? }` — `setId` and `setName` are the component set's id and name when the main component is a variant, since a variant's own `name` is its property string. `setId` is what a Code Connect mapping to the set is matched by. `remote` is `true` when the component comes from a library rather than this file. `description` is the designer's documentation — the variant's own, else its set's — and is omitted when both are blank; `get_design_context` surfaces it as a `component description:` hint. `variantProperties` maps each variant property to this variant's value, such as `{ Type: "Primary", State: "Hover" }`. `componentProperties` maps a property name to
 `{ type, value }`, so an instance of `Button/Primary` is recognisable as one.
 
 ### `propertyOwnerId` and the variant trap
@@ -48,6 +52,13 @@ so a fill bound to a colour token reports `property: "fills[0]"`. `variableName`
 path — `color/brand/primary`, never a hex string — and `collectionName` is the collection it lives
 in. When the variable cannot be resolved (it belongs to a library the file cannot reach, say), the
 entry keeps `variableId` alone and both names are omitted, so the binding is still visible.
+
+### `variableModes` and `propertyReferences`
+
+`variableModes` lists the modes set on the node itself, as `set_variable_mode` does:
+`{ collectionId, collectionName?, modeId, modeName? }`. A layer inside such a frame inherits the
+mode and doesn't list it. `propertyReferences` maps what a component property drives on the layer
+(`characters`, `visible` or `mainComponent`) to the property's full key, such as `Label#12:3`.
 
 ### `styles`
 
@@ -103,7 +114,7 @@ layout box. When the two boxes are identical the render bounds are pure noise, s
 ## FigJam fields
 
 Nodes that exist only in FigJam carry their meaning outside the geometry, so
-[`figjam-serializer.ts`](../../plugin/src/main/figjam-serializer.ts) lifts it onto the top level of the
+[`node-fields.ts`](../../plugin/src/main/node-fields.ts) lifts it onto the top level of the
 node. Every field is omitted on every other node type.
 
 | Field          | Node types                                           | Omitted when                                                 |
@@ -185,6 +196,5 @@ accessors this shape needs do not exist. Component identity comes from
 `Promise.all` so a wide frame does not serialize one child at a time.
 
 The resolvers short-circuit before touching any lookup when a node carries no reference, so a plain
-rectangle never reaches the `figma` global at all. That is what makes the modules behind this shape
-— `references.ts`, `component-identity.ts` and `intent.ts` — unit-testable under Bun: they take
-their lookups as parameters and never name the `figma` global themselves.
+rectangle never reaches the `figma` global at all. The lookups live in `serializer.ts`;
+`node-fields.ts`, which reads everything that needs no waiting, never names the `figma` global.
