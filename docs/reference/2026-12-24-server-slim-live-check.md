@@ -72,7 +72,6 @@ the plugin started again in each file and every call through a follower.
 
 **The FigJam read.** With the board's tab hidden, `get_document` was refused once more about a minute
 later, then passed twice, slowly. With the tab in front it took about 2 seconds and passed three times
-out of three, once right after an edit. That points to Figma holding back a hidden tab's change
-notices. The plugin's code is the same as `dev`'s, so the slim-down did not cause it.
+out of three, once right after an edit. That points to Figma holding back a hidden tab's change notices. The plugin makes this check, and its code is the same as `dev`'s, but `dev`'s server was not run with the tab hidden to compare.
 
 **Not run again:** killing the relay during a script.
