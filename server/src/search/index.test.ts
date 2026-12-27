@@ -42,6 +42,13 @@ describe("selectSearchFiles", () => {
     ["connection order", [system, checkout], ["Checkout Screens", "k-sys"], ["k-sys", "k-co"], []],
     ["a missing name once", [system], ["Foo", " foo "], [], ["Foo"]],
     ["a named FigJam board", [board], ["Q3 Brainstorm"], [], ["Q3 Brainstorm"]],
+    [
+      "what is left out, in the order it was named",
+      [board, system, deck],
+      ["Pitch", "Missing", "Q3 Brainstorm", "Acme Design System"],
+      ["k-sys"],
+      ["Pitch", "Missing", "Q3 Brainstorm"],
+    ],
     // A reserved relay key names one document, never a file displayed under that text.
     [
       "a closed relay- key",
