@@ -45,7 +45,7 @@ From the [spec](../../specs/2026-12-27-agent-daily-loop-requirements.md):
   `lookupRetry(limits?: { now?: () => number; sleep?: (ms: number) => Promise<void> }): <T>(run: () => T | Promise<T>) => Promise<T>`,
   one per script. `guardFigma(figma, token, onSetCurrentPage?, retryLookup?)`.
 
-- [ ] **Step 1: Write the failing tests** in `lookup-retry.test.ts`: `isLookup` is true for exactly
+- [x] **Step 1: Write the failing tests** in `lookup-retry.test.ts`: `isLookup` is true for exactly
       `getNodeByIdAsync`, `getStyleByIdAsync`, `getLocalPaintStylesAsync`, `getLocalTextStylesAsync`,
       `getLocalEffectStylesAsync`, `getLocalGridStylesAsync`, `loadAllPagesAsync`, `loadFontAsync`,
       `listAvailableFontsAsync`, `getVariableByIdAsync`, `getVariableCollectionByIdAsync`,
@@ -53,18 +53,18 @@ From the [spec](../../specs/2026-12-27-agent-daily-loop-requirements.md):
       `setCurrentPageAsync`, `createNodeFromJSXAsync`, `importComponentByKeyAsync` and `createFrame`.
       With a fake clock: 100 lookups that each fail once together all succeed after one 2 s wait; a
       lookup that first fails 59 s after the script's first failure is not tried again.
-- [ ] **Step 2: Run them.** Run: `cd plugin && bun test src/main/lookup-retry.test.ts`. Expected:
+- [x] **Step 2: Run them.** Run: `cd plugin && bun test src/main/lookup-retry.test.ts`. Expected:
       FAIL, no such module.
-- [ ] **Step 3: Implement `lookup-retry.ts`.** The deadline starts at the first failure: give
+- [x] **Step 3: Implement `lookup-retry.ts`.** The deadline starts at the first failure: give
       `retryTransient` a `deadline` whose `at` is a getter, since it reads `at` only after a failure.
-- [ ] **Step 4: Write the failing guard tests**: a guarded `getNodeByIdAsync` and
+- [x] **Step 4: Write the failing guard tests**: a guarded `getNodeByIdAsync` and
       `variables.getVariableByIdAsync` that fail once succeed; `createFrame` that throws the same text
       throws at once and runs once; with the token cancelled during the wait the lookup rejects with
       `CancelledError` and Figma isn't called again; without `retryLookup` nothing is retried.
-- [ ] **Step 5: Implement in `wrapMethod`.** For a lookup, run `checked(call)` inside `retryLookup`,
+- [x] **Step 5: Implement in `wrapMethod`.** For a lookup, run `checked(call)` inside `retryLookup`,
       so each attempt checks the token. Pass `lookupRetry()` from `runScriptRequest`.
-- [ ] **Step 6: Run** `cd plugin && bun test && bun run typecheck`. Expected: 0 fail, 0 errors.
-- [ ] **Step 7: Commit** `feat(plugin): retry a script's lookups when Figma loses its connection`.
+- [x] **Step 6: Run** `cd plugin && bun test && bun run typecheck`. Expected: 0 fail, 0 errors.
+- [x] **Step 7: Commit** `feat(plugin): retry a script's lookups when Figma loses its connection`.
 
 ### Task 2: Say what the error means [R-LOOP-02]
 
@@ -74,17 +74,16 @@ From the [spec](../../specs/2026-12-27-agent-daily-loop-requirements.md):
   `docs/guides/agent-guide.md`
 - Test: `plugin/src/main/error-hints.test.ts`
 
-- [ ] **Step 1: Write the failing test**, a row for
+- [x] **Step 1: Write the failing test**, a row for
       `Unable to establish connection to Figma after 10 seconds. Please check your internet connection.`
       with the hint in Step 2.
-- [ ] **Step 2: Add the hint**, exactly: "Figma could not reach its own servers for a moment; the
-      code is not the cause. Ask the user to bring the Figma window to the front (Figma slows down when
-      it is hidden or minimised) and to check their connection. If this was a script, inspect what it
+- [x] **Step 2: Add the hint**, exactly: "Figma could not reach its own servers for a moment; the
+      code is not the cause. Ask the user to bring the Figma window to the front, or to minimise and restore it if it already is (Figma slows down when it is hidden), and to check their connection. If this was a script, inspect what it
       already changed, then run it again."
-- [ ] **Step 3: Document** in both guides: which lookups retry, that methods on nodes don't, and that
+- [x] **Step 3: Document** in both guides: which lookups retry, that methods on nodes don't, and that
       a script can take up to about a minute longer.
-- [ ] **Step 4: Run** `cd plugin && bun test`. Expected: 0 fail.
-- [ ] **Step 5: Commit** `feat(plugin): explain Figma's connection error`.
+- [x] **Step 4: Run** `cd plugin && bun test`. Expected: 0 fail.
+- [x] **Step 5: Commit** `feat(plugin): explain Figma's connection error`.
 
 ### Task 3: Live check and ship
 

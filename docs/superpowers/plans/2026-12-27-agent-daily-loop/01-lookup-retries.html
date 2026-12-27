@@ -596,7 +596,7 @@
       <nav>
         <b>This plan</b><a class="" href="00-overview.html"><span>Overview</span></a
         ><a class="cur" href="01-lookup-retries.html"
-          ><span>1 · Lookup retries</span><small>0/15</small></a
+          ><span>1 · Lookup retries</span><small>12/15</small></a
         ><a class="" href="02-edit-and-see.html"><span>2 · Edit and see</span><small>0/14</small></a
         ><a class="" href="03-find-layers.html"><span>3 · Find layers</span><small>0/16</small></a
         ><b>Spec</b
@@ -611,8 +611,8 @@
             docs.
           </p>
           <div class="meta">
-            <span class="chip s-todo">not started</span><span class="chip">3 tasks</span
-            ><span class="chip">0 of 15 steps done</span
+            <span class="chip s-prog">in progress</span><span class="chip">3 tasks</span
+            ><span class="chip">12 of 15 steps done</span
             ><a
               class="rq p-"
               href="../../specs/2026-12-27-agent-daily-loop-requirements.html#R-LOOP-01"
@@ -626,7 +626,7 @@
               >R-LOOP-02</a
             >
           </div>
-          <div class="sun todo" aria-hidden="true"></div>
+          <div class="sun half" aria-hidden="true"></div>
         </div>
         <section class="viz">
           <h4>Where this phase works</h4>
@@ -679,14 +679,14 @@ docs/guides/agent-guide.md"
               class="seg"
               href="#task-1"
               style="flex: 7"
-              title="Task 1: Retry the lookups · 0/7 steps"
-              ><i style="width: 0%"></i><span>T1</span></a
+              title="Task 1: Retry the lookups · 7/7 steps"
+              ><i style="width: 100%"></i><span>T1</span></a
             ><a
               class="seg"
               href="#task-2"
               style="flex: 5"
-              title="Task 2: Say what the error means · 0/5 steps"
-              ><i style="width: 0%"></i><span>T2</span></a
+              title="Task 2: Say what the error means · 5/5 steps"
+              ><i style="width: 100%"></i><span>T2</span></a
             ><a
               class="seg"
               href="#task-3"
@@ -773,7 +773,7 @@ docs/guides/agent-guide.md"
         </section>
         <section>
           <h2 id="tasks">Tasks</h2>
-          <article class="task" id="task-1">
+          <article class="task complete" id="task-1">
             <header>
               <span class="tn">TASK 1</span>
               <h3>Retry the lookups</h3>
@@ -782,7 +782,7 @@ docs/guides/agent-guide.md"
                 href="../../specs/2026-12-27-agent-daily-loop-requirements.html#R-LOOP-01"
                 title="A script's lookups survive a short connection loss ()"
                 >R-LOOP-01</a
-              ><span class="count">0/7 steps</span>
+              ><span class="count">7/7 steps</span>
             </header>
             <h4 class="lab">Files</h4>
             <ul>
@@ -813,7 +813,7 @@ docs/guides/agent-guide.md"
               </li>
             </ul>
             <ul>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 1: Write the failing tests</strong> in
@@ -832,7 +832,7 @@ docs/guides/agent-guide.md"
                   lookup that first fails 59 s after the script's first failure is not tried again.
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 2: Run them.</strong> Run:
@@ -840,7 +840,7 @@ docs/guides/agent-guide.md"
                   Expected: FAIL, no such module.
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 3: Implement <code>lookup-retry.ts</code>.</strong> The deadline
@@ -849,7 +849,7 @@ docs/guides/agent-guide.md"
                   <code>at</code> only after a failure.
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 4: Write the failing guard tests</strong>: a guarded
@@ -860,7 +860,7 @@ docs/guides/agent-guide.md"
                   <code>retryLookup</code> nothing is retried.
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 5: Implement in <code>wrapMethod</code>.</strong> For a lookup, run
@@ -868,7 +868,7 @@ docs/guides/agent-guide.md"
                   the token. Pass <code>lookupRetry()</code> from <code>runScriptRequest</code>.
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 6: Run</strong>
@@ -876,7 +876,7 @@ docs/guides/agent-guide.md"
                   0 fail, 0 errors.
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 7: Commit</strong>
@@ -886,7 +886,7 @@ docs/guides/agent-guide.md"
               </li>
             </ul>
           </article>
-          <article class="task" id="task-2">
+          <article class="task complete" id="task-2">
             <header>
               <span class="tn">TASK 2</span>
               <h3>Say what the error means</h3>
@@ -895,7 +895,7 @@ docs/guides/agent-guide.md"
                 href="../../specs/2026-12-27-agent-daily-loop-requirements.html#R-LOOP-02"
                 title="A connection failure says what to do ()"
                 >R-LOOP-02</a
-              ><span class="count">0/5 steps</span>
+              ><span class="count">5/5 steps</span>
             </header>
             <h4 class="lab">Files</h4>
             <ul>
@@ -906,7 +906,7 @@ docs/guides/agent-guide.md"
               <li>Test: <code>plugin/src/main/error-hints.test.ts</code></li>
             </ul>
             <ul>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 1: Write the failing test</strong>, a row for
@@ -917,31 +917,31 @@ docs/guides/agent-guide.md"
                   with the hint in Step 2.
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 2: Add the hint</strong>, exactly: &quot;Figma could not reach its
                   own servers for a moment; the code is not the cause. Ask the user to bring the
-                  Figma window to the front (Figma slows down when it is hidden or minimised) and to
-                  check their connection. If this was a script, inspect what it already changed,
-                  then run it again.&quot;
+                  Figma window to the front, or to minimise and restore it if it already is (Figma
+                  slows down when it is hidden), and to check their connection. If this was a
+                  script, inspect what it already changed, then run it again.&quot;
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 3: Document</strong> in both guides: which lookups retry, that
                   methods on nodes don't, and that a script can take up to about a minute longer.
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 4: Run</strong> <code>cd plugin &amp;&amp; bun test</code>. Expected:
                   0 fail.
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 5: Commit</strong>
