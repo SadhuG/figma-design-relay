@@ -91,11 +91,14 @@ From the [spec](../../specs/2026-12-27-agent-daily-loop-requirements.md):
 
 - [x] **Step 1: Normal use, in design, FigJam and Slides:** a script with 200 lookups in one
       `Promise.all` takes no longer than on 0.15.3 (median of 5, within 10%).
-- [x] **Step 2: Real connection loss:** in a design file, start a script that waits 5 s and then looks
-      up a style. Ask the user to switch the network off for about 12 s as it starts. Expected: the
-      script answers normally after the network returns. If the lookup is served from memory and never
-      fails, record that and force the error with a stubbed method in a Dev build instead.
-- [ ] **Step 3: `finish-task`** for 0.16.0.
+- [x] **Step 2: Simulated connection loss,** in a design file: a temporary build throws Figma's error
+      from chosen methods, below the code that retries. Expected: a script answers normally after one
+      and after two failures, 100 lookups wait together, a call that writes runs once, and a cancel or
+      the script's end stops the retry. Figma's methods can't be replaced from a script.
+- [ ] **Step 3: Real connection loss,** when the network can be switched off without interrupting
+      other work: start a script that waits 5 s and then looks up a style, and switch the network off
+      for about 12 s as it starts. Expected: the script answers normally after the network returns.
+- [ ] **Step 4: `finish-task`** for 0.16.0.
 
 ## Acceptance
 
