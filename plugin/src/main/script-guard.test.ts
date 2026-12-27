@@ -353,6 +353,20 @@ describe("guardFigma with retried lookups", () => {
     }
   });
 
+  test("a cancel during a try that loses the connection again starts no further wait", async () => {
+    const token: CancelToken = { cancelled: false };
+    let calls = 0;
+    let waits = 0;
+    const getNodeByIdAsync = (): Promise<string> => {
+      if (++calls === 2) token.cancelled = true;
+      return Promise.reject(new Error(BLIP));
+    };
+    const counted = retry(() => void waits++);
+    const lookup = guardFigma({ getNodeByIdAsync }, token, undefined, counted).getNodeByIdAsync();
+    expect(await lookup.catch((error: unknown) => error)).toBeInstanceOf(CancelledError);
+    expect([calls, waits]).toEqual([2, 1]);
+  });
+
   test("a cancel during a wait that outlasts the minute still ends the lookup as cancelled", async () => {
     const { figma, calls } = blippyFigma();
     const token: CancelToken = { cancelled: false };

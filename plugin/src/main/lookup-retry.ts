@@ -70,6 +70,7 @@ export const lookupRetry = ({ now = Date.now, sleep = timer, ended }: Limits = {
       let waited = false;
       const wait = (ms: number) => {
         waited = true;
+        check?.();
         return sleep(ms);
       };
       const outcome = retryTransient(attempt, undefined, { deadline, sleep: wait });
