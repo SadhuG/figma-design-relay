@@ -157,6 +157,24 @@ describe("run_script with screenshot", () => {
     );
   });
 
+  test("a layer the plugin left out, such as a deleted one, gets a line of its own", async () => {
+    picture = () => ({ data: { exports: [shot("3:4")] } });
+    const { result, text } = await run({ screenshot: ["1:2", "card"] });
+    expect(result.isError).toBeUndefined();
+    expect(result.content.map(({ type }) => type).join()).toBe("text,text,image,text");
+    expect(text).toContain(
+      "The script ran. No picture of 1:2: Figma found no such layer to export; it may have been deleted."
+    );
+  });
+
+  test("with every layer gone, each gets that line, not advice for get_screenshot", async () => {
+    picture = () => ({ error: "No nodes to export. Select nodes or provide nodeIds." });
+    const { result, text } = await run({ screenshot: ["1:2"] });
+    expect(result.isError).toBeUndefined();
+    expect(text).toContain("No picture of 1:2: Figma found no such layer");
+    expect(text).not.toContain("Select nodes");
+  });
+
   test("a script that failed, or still runs, sends no picture request", async () => {
     script = { error: "Error: no" };
     const failed = await run({ screenshot: ["1:2"] });

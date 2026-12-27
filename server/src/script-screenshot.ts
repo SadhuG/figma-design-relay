@@ -43,6 +43,9 @@ export function screenshotTargets(
   return { ids: [...ids], notes };
 }
 
+/** The pictures, and the layers in them: the plugin leaves out one it can't find. */
+export type Pictures = ToolResult & { shown?: string[] };
+
 /**
  * What follows a script's result when it asked for pictures. The edit is done by now, so nothing
  * here is an error: a picture that fails, or isn't ready in `timeLeftMs`, is one line of text.
@@ -50,7 +53,7 @@ export function screenshotTargets(
 export async function scriptPictures(
   wanted: readonly string[],
   data: unknown,
-  take: (ids: string[]) => Promise<ToolResult>,
+  take: (ids: string[]) => Promise<Pictures>,
   timeLeftMs: number
 ): Promise<ContentBlock[]> {
   if ((data as ScriptData | null)?.ok !== true) {
@@ -62,16 +65,25 @@ export async function scriptPictures(
   const missing = notes.map(textBlock);
   if (ids.length === 0) return missing;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const late = new Promise<ToolResult>((resolve) => {
+  const late = new Promise<Pictures>((resolve) => {
     const answer = errorResult("it was not ready within this call's time.");
     timer = setTimeout(() => resolve(answer), Math.max(0, timeLeftMs));
   });
-  const failed = (err: unknown) => errorResult(errorText(err));
-  const { content, isError } = await Promise.race([take(ids).catch(failed), late]);
+  const failed = (err: unknown): Pictures => errorResult(errorText(err));
+  const { content, isError, shown = ids } = await Promise.race([take(ids).catch(failed), late]);
   clearTimeout(timer);
-  if (!isError) return [...content, ...missing];
   const said = content.map((block) => ("text" in block ? block.text : "")).join(" ");
-  const reason = /[.!?]$/.test(said) ? said : `${said}.`;
-  const line = `The script ran. Its picture could not be taken: ${reason} Call get_screenshot with nodeIds ${JSON.stringify(ids).replaceAll(",", ", ")}.`;
-  return [textBlock(line), ...missing];
+  // The plugin's words when it found none of the layers.
+  const noneFound = isError && said.startsWith("No nodes to export.");
+  if (isError && !noneFound) {
+    const reason = /[.!?]$/.test(said) ? said : `${said}.`;
+    const line = `The script ran. Its picture could not be taken: ${reason} Call get_screenshot with nodeIds ${JSON.stringify(ids).replaceAll(",", ", ")}.`;
+    return [textBlock(line), ...missing];
+  }
+  const gone = noneFound ? ids : ids.filter((id) => !shown.includes(id));
+  const lines = gone.map(
+    (id) =>
+      `The script ran. No picture of ${id}: Figma found no such layer to export; it may have been deleted. Check it with get_node.`
+  );
+  return [...(noneFound ? [] : content), ...lines.map(textBlock), ...missing];
 }

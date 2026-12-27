@@ -29,6 +29,7 @@ import { describeIssue, shapeOf, toolInputSchemas, type ToolName } from "./schem
 import {
   IMAGE_BYTES_BUDGET,
   screenshotResult,
+  type ScreenshotExport,
   type ShrinkImage,
   type SizedImage,
 } from "./screenshot-result.js";
@@ -317,7 +318,18 @@ export function registerTools(
         if (blocked) return errorResult(blocked);
         const send = node.sendWithParams.bind(node);
         const sender = sameFileSender(send, resp.fileKey, true, resp.session);
-        return takeScreenshot(sender.sendWithParams, ids, {});
+        let shown: string[] | undefined;
+        const result = await takeScreenshot(
+          async (...request) => {
+            const exported = await sender.sendWithParams(...request);
+            const { exports } = (exported.data ?? {}) as { exports?: ScreenshotExport[] };
+            shown = exports?.map(({ nodeId }) => nodeId);
+            return exported;
+          },
+          ids,
+          {}
+        );
+        return { ...result, shown };
       };
       const pictures = await scriptPictures(screenshot, resp.data, take, answerBy - Date.now());
       return { content: [...result.content, ...pictures] };
