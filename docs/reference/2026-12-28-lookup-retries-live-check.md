@@ -5,10 +5,11 @@ simulated rather than real.
 
 ## Setup
 
-- **Candidate:** branch `feat/script-lookup-retries` at `2c33a41`, after two review rounds' fixes.
-  Every case below ran on that code; earlier runs on `b495f16` and `e38352f` passed the cases they
-  had. `plugin/dist/code.js` has SHA-256
-  `2cdbe91e9e331659c61a8a15f797d57c2bc71bbd813309e7c544194850a5661f`.
+- **Candidate:** branch `feat/script-lookup-retries` at `ebc921d`, after three review rounds' fixes.
+  Every case below ran on that code, except the two timings, which are from `2c33a41`: a lookup that
+  succeeds at once takes the same path in both. Earlier runs on `b495f16`, `e38352f` and `2c33a41`
+  passed the cases they had. `plugin/dist/code.js` has SHA-256
+  `af060249c8a09f83556d278f523173d4650e6a6cb841d80193bf7e4a15a108a7`.
 - **Relay:** the candidate's own leader on 127.0.0.1:1999, every call through a follower. The Dev
   plugin (**Dev: script-lookup-retries, port 1999**) was started in each file.
 - **Figma:** the desktop app on a Starter plan, with scratch files only: **DS** (design), an untitled
@@ -31,16 +32,17 @@ work on the machine. So a temporary build threw Figma's own error text from chos
 code that retries. It ran in the design file only. The candidate was then built again from the
 committed source, with the same SHA-256 as above.
 
-| Case                                    | Result | What was seen                                                                        |
-| --------------------------------------- | ------ | ------------------------------------------------------------------------------------ |
-| A lookup fails once                     | PASS   | Tried twice; the script answered normally after 2.0 s                                |
-| A `figma.variables` lookup fails twice  | PASS   | Tried three times; answered after 7.0 s                                              |
-| 100 lookups fail together               | PASS   | All 100 found after one 2.0 s wait                                                   |
-| The connection stays down               | PASS   | Tried at 0, 2.0 and 7.0 s, then Figma's error, "after 3 attempts", and the next step |
-| `createFrame` fails                     | PASS   | Tried once, no wait; the error has the next step                                     |
-| The script ends while a lookup waits    | PASS   | 3 s later the lookup had been tried once, and nothing after it had run               |
-| The script ends during the second try   | PASS   | The try, slowed to 1.5 s, ended after the script did, and nothing after it had run   |
-| The script is cancelled during the wait | PASS   | Ended as cancelled when the 2 s wait ended, with no second try                       |
+| Case                                                  | Result | What was seen                                                                                                                                 |
+| ----------------------------------------------------- | ------ | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| A lookup fails once                                   | PASS   | Tried twice; the script answered normally after 2.0 s                                                                                         |
+| A `figma.variables` lookup fails twice                | PASS   | Tried three times; answered after 7.0 s                                                                                                       |
+| 100 lookups fail together                             | PASS   | All 100 found after one 2.0 s wait                                                                                                            |
+| The connection stays down                             | PASS   | Tried at 0, 2.0 and 7.0 s, then Figma's error, "after 3 attempts", and the next step                                                          |
+| `createFrame` fails                                   | PASS   | Tried once, no wait; the error has the next step                                                                                              |
+| The script ends while a lookup waits                  | PASS   | 3 s later the lookup had been tried once, and nothing after it had run                                                                        |
+| The script ends during the second try                 | PASS   | The try, slowed to 1.5 s, ended after the script did, and nothing after it had run                                                            |
+| The script is cancelled during the wait               | PASS   | Ended as cancelled when the 2 s wait ended, with no second try                                                                                |
+| Cancelled in the second try, which outlasts the queue | PASS   | The try took 15 s. The next edit started 10 s after the cancel; when the late answer came, the old script got no layer and ended as cancelled |
 
 ## Not run
 
