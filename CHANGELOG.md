@@ -22,6 +22,22 @@ with `0.15.2`, whose link compares with `0.15.0`.
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-28
+
+Scripts ride out a short connection loss.
+
+### Added
+
+- When Figma can't reach its servers for a moment, a script's lookups on `figma` and
+  `figma.variables` (layers, styles, variables, fonts) are tried again after 2 and 5 seconds, for up
+  to a minute from the first failure. Until now one such moment ended the script. Calls that change
+  something, and methods on a layer or page, are not repeated.
+
+### Changed
+
+- "Unable to establish connection to Figma" now comes with a next step: the code is not the cause,
+  what to check in Figma, and to inspect the file before running a script again.
+
 ## [0.15.3] - 2026-12-27
 
 The relay server does the same work in half the lines, with the same 101 tools. The plugin is
@@ -871,7 +887,8 @@ Phase 1: `run_script`, the Plugin API escape hatch (R1–R10). The first version
 
 The upstream `@gethopp/figma-mcp-bridge` code this fork started from.
 
-[Unreleased]: https://github.com/SadhuG/figma-design-relay/compare/v0.15.3...HEAD
+[Unreleased]: https://github.com/SadhuG/figma-design-relay/compare/v0.16.0...HEAD
+[0.16.0]: https://github.com/SadhuG/figma-design-relay/compare/v0.15.3...v0.16.0
 [0.15.3]: https://github.com/SadhuG/figma-design-relay/compare/v0.15.2...v0.15.3
 [0.15.2]: https://github.com/SadhuG/figma-design-relay/compare/v0.15.0...v0.15.2
 [0.15.0]: https://github.com/SadhuG/figma-design-relay/compare/v0.14.0...v0.15.0

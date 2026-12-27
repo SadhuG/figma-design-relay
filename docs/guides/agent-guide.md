@@ -193,6 +193,9 @@ These tools run in design files only, except `set_image_fill` (also FigJam) and 
   session runs its own helpers, so avoid several huge resizes at once.
 - **"Unable to establish connection to Figma"** during an upload is transient. The relay now
   retries it. If it still fails, call once more rather than changing the input. _fixed in v0.12.0_
+  In a script, `figma.*` and `figma.variables.*` lookups such as `getNodeByIdAsync` are retried too;
+  a script that still fails with it had nothing wrong with its code: inspect what it changed, then
+  run it again. _fixed in v0.16.0_ ([details](run-script.md#when-figma-loses-its-connection))
 - **Keep image fills on rectangles,** not on frames, so the artwork can be swapped without
   touching layout. _still needed_ (habit, not a relay rule)
 - **No gradient scrims over photos** unless the design asks for them: they wash the photo out.

@@ -989,6 +989,79 @@ test("a call that arrives past its deadline never runs; one in time does", async
   expect(imported).toContain("import_html_layers never started: its 150 s deadline passed");
 });
 
+test("a lookup being retried when its script ends never resumes the script", async () => {
+  const advance = lateClock();
+  const waits: Array<() => void> = [];
+  globalThis.setTimeout = ((run: () => void, ms?: number) =>
+    ms === 2000 ? waits.push(run) : realTimeout(run, ms)) as typeof setTimeout;
+  cleanups.push(() => void (globalThis.setTimeout = realTimeout));
+  usePage();
+  const answers: Array<(node: unknown) => void> = [];
+  let calls = 0;
+  api.getNodeByIdAsync = () => {
+    if (++calls % 2 === 0) return new Promise((resolve) => answers.push(resolve));
+    return Promise.reject(new Error("Unable to establish connection to Figma after 10 seconds"));
+  };
+  const look = `figma.getNodeByIdAsync("1:2").finally(() => { relayTest.after = true; })`;
+  const code = `const gaveUp = new Promise((r) => { relayTest.giveUp = () => r("gave up"); });
+    return Promise.race([${look}, gaveUp]);`;
+  /** Runs the script to its retry's wait, then ends it before or after the wait does. */
+  const raced = async (whileRunning: () => void, afterEnd: () => void) => {
+    calls = 0;
+    const running = ok("run_script", { code });
+    await until(() => waits.length > 0);
+    whileRunning();
+    await pause(5);
+    g.giveUp();
+    expect((await running).value).toBe("gave up");
+    afterEnd();
+    await pause(5);
+    waits.length = 0;
+    expect(g.after).toBeUndefined();
+    return calls;
+  };
+  const wake = () => waits[0]();
+  expect(await raced(() => {}, wake)).toBe(1);
+  // The timer wakes past the deadline.
+  const late = () => {
+    advance(120_000);
+    wake();
+  };
+  expect(await raced(() => {}, late)).toBe(1);
+  // The second try was under way when the script ended.
+  expect(await raced(wake, () => answers[0]({ id: "1:2" }))).toBe(2);
+});
+
+test("a retried lookup answered after a cancelled script lost the queue hands it no layer", async () => {
+  const releases: Array<() => void> = [];
+  globalThis.setTimeout = ((run: () => void, ms?: number) =>
+    ms === 10_000
+      ? releases.push(run)
+      : realTimeout(run, ms === 2000 ? 0 : ms)) as typeof setTimeout;
+  cleanups.push(() => void (globalThis.setTimeout = realTimeout));
+  usePage();
+  const node = { name: "before" };
+  let found: ((node: unknown) => void) | undefined;
+  let calls = 0;
+  api.getNodeByIdAsync = () =>
+    ++calls === 1
+      ? Promise.reject(new Error("Unable to establish connection to Figma after 10 seconds"))
+      : new Promise((resolve) => (found = resolve));
+  const code = `const node = await figma.getNodeByIdAsync("1:2"); node.name = "after";`;
+  const cancelled = script("retry-cancelled", code);
+  await until(() => found);
+  await send("cancel_job", "retry-cancel", { jobId: "retry-cancelled" });
+  const next = script("retry-next", HOLD("letNext"));
+  releases[0]();
+  await until(() => g.letNext);
+  found!(node);
+  await cancelled;
+  expect(node.name).toBe("before");
+  expect(answer("retry-cancelled").error).toContain("Cancelled by request");
+  g.letNext();
+  await next;
+});
+
 test("a script whose snapshot or fonts outlast the deadline never runs its body", async () => {
   const advance = lateClock();
   const bold = { family: "Inter", style: "Bold" };

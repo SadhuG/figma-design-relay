@@ -33,6 +33,11 @@ const HINTS: Array<[RegExp, Hint]> = [
       "Figma's limit is 4096 px per side. Resize the image to 4096 px or less on its longest side and call create_image again.",
   ],
   [
+    /Unable to establish connection to Figma after \d+ seconds/,
+    () =>
+      "Figma could not reach its own servers for a moment; the code is not the cause. Ask the user to bring the Figma window to the front, or to minimise and restore it if it already is (Figma slows down when it is hidden), and to check their connection. If this was a script, inspect what it already changed, then run it again.",
+  ],
+  [
     /unloaded font "([^"]+)"/,
     (font) =>
       `Load ${font} before editing: pass the fonts in run_script's \`fonts\` list so they load before the script runs, or call await figma.loadFontAsync({ family: "<family>", style: "<style>" }) and load every font the script uses once with Promise.all.`,

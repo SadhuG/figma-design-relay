@@ -160,3 +160,8 @@ Drive it with `superpowers:subagent-driven-development` or `superpowers:executin
   `docs/reference/2026-12-19-release-3-live-check.md`, and
   `docs/reference/2026-12-23-release-4-live-check.md`. R-ENV-01 (installing ImageMagick and jq)
   is deferred until the user approves installing software.
+- [`plans/2026-12-27-agent-daily-loop/`](plans/2026-12-27-agent-daily-loop/00-overview.md): script
+  lookups that survive a short connection loss, a picture of the result in `run_script`'s reply, and
+  `find_layers`, in three releases (0.16.0–0.18.0) after 0.15.3. It implements
+  [`specs/2026-12-27-agent-daily-loop-requirements.md`](specs/2026-12-27-agent-daily-loop-requirements.md),
+  drawn from 4,103 recorded relay calls. A folder plan with linked HTML pages; not started.
