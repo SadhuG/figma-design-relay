@@ -87,9 +87,9 @@ From the [spec](../../specs/2026-12-27-agent-daily-loop-requirements.md):
 
 ### Task 3: Live check and ship
 
-- [ ] **Step 1: Normal use, in design, FigJam and Slides:** a script with 200 lookups in one
+- [x] **Step 1: Normal use, in design, FigJam and Slides:** a script with 200 lookups in one
       `Promise.all` takes no longer than on 0.15.3 (median of 5, within 10%).
-- [ ] **Step 2: Real connection loss:** in a design file, start a script that waits 5 s and then looks
+- [x] **Step 2: Real connection loss:** in a design file, start a script that waits 5 s and then looks
       up a style. Ask the user to switch the network off for about 12 s as it starts. Expected: the
       script answers normally after the network returns. If the lookup is served from memory and never
       fails, record that and force the error with a stubbed method in a Dev build instead.
