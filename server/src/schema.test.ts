@@ -281,14 +281,17 @@ const RPC: Array<{
 
 describe("what a request keeps on its way to the plugin", () => {
   for (const { tool, ids, base, keeps = [], refuses = [] } of RPC) {
-    test.each(keeps)(`${tool} keeps %j`, (more) => {
-      const params = { ...base, ...more };
-      const { error, params: kept = params } = validateRpc(tool, ids, { ...params });
-      expect(error).toBeNull();
-      expect(kept).toEqual(params);
-      // No defaults are filled in, so a retry's parameters hash the same on either side.
-      expect(canonicalParamsHash(kept)).toBe(canonicalParamsHash(params));
-    });
+    // Titles are cut short: a 100,000-character one crashes Bun on Linux.
+    for (const more of keeps) {
+      test(`${tool} keeps ${JSON.stringify(more).slice(0, 80)}`, () => {
+        const params = { ...base, ...more };
+        const { error, params: kept = params } = validateRpc(tool, ids, { ...params });
+        expect(error).toBeNull();
+        expect(kept).toEqual(params);
+        // No defaults are filled in, so a retry's parameters hash the same on either side.
+        expect(canonicalParamsHash(kept)).toBe(canonicalParamsHash(params));
+      });
+    }
     for (const refused of refuses) {
       const [more, says] = Array.isArray(refused) ? refused : [refused, ""];
       test(`${tool} refuses ${JSON.stringify(more).slice(0, 80)}`, () => {
