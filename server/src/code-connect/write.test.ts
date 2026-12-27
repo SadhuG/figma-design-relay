@@ -1,247 +1,112 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import path from "node:path";
+import { describe, expect, test } from "bun:test";
+import { existsSync } from "node:fs";
+import { mkdir, readFile, symlink, writeFile } from "node:fs/promises";
+import { tempDir } from "../testing/harness.js";
 import { parseCodeConnect } from "./parse.js";
 import { renderMappingFile, writeMapping } from "./write.js";
 
-const rendered = renderMappingFile({
-  component: "Button",
-  importPath: "../ui/Button",
-  url: "https://www.figma.com/design/AbC/DS?node-id=1-2",
-  props: ["label", "variant"],
+const url = (id: string) => `https://www.figma.com/design/AbC/DS?node-id=${id}`;
+const mapping = (component: string, id: string, props: string[] = []) => ({
+  component,
+  importPath: `./${component.split(".")[0]}`,
+  url: url(id),
+  props,
 });
 
 describe("renderMappingFile", () => {
-  test("imports the Code Connect helper and the component", () => {
-    expect(rendered).toContain('import figma from "@figma/code-connect";');
-    expect(rendered).toContain('import { Button } from "../ui/Button";');
+  test("imports the component's root, stubs each prop and can be read back", () => {
+    const props = ["label", "aria-label", "Show icon"];
+    const file = renderMappingFile(mapping("Icons.Search", "1-2", props));
+    expect(file).toBe(`import figma from "@figma/code-connect";
+import { Icons } from "./Icons";
+
+figma.connect(Icons.Search, "${url("1-2")}", {
+  props: {
+    label: figma.string("label"),
+    "aria-label": figma.string("aria-label"),
+    "Show icon": figma.string("Show icon"),
+  },
+  example: (props) => <Icons.Search {...props} />,
+});
+`);
+    const read = parseCodeConnect(file, "Icons.figma.tsx").mappings[0];
+    expect(read).toMatchObject({ component: "Icons.Search", nodeId: "1:2", props });
   });
 
-  test("connects the component to the node URL", () => {
-    expect(rendered).toContain(
-      'figma.connect(Button, "https://www.figma.com/design/AbC/DS?node-id=1-2"'
-    );
-  });
-
-  test("stubs each declared prop so the author fills it in", () => {
-    expect(rendered).toContain('label: figma.string("label")');
-    expect(rendered).toContain('variant: figma.string("variant")');
-  });
-
-  test("omits the props block entirely when there are none", () => {
-    const bare = renderMappingFile({
-      component: "Divider",
-      importPath: "./Divider",
-      url: "https://www.figma.com/design/AbC/DS?node-id=3-4",
-      props: [],
-    });
-    expect(bare).not.toContain("props:");
-  });
-
-  test("imports a dotted component by its root identifier", () => {
-    const dotted = renderMappingFile({
-      component: "Icons.Search",
-      importPath: "./icons",
-      url: "https://www.figma.com/design/AbC/DS?node-id=3-4",
-      props: [],
-    });
-    expect(dotted).toContain('import { Icons } from "./icons";');
-    expect(dotted).toContain("figma.connect(Icons.Search,");
-  });
-
-  test("is valid to re-parse", () => {
-    expect(parseCodeConnect(rendered, "Button.figma.tsx").mappings[0]).toMatchObject({
-      component: "Button",
-      nodeId: "1:2",
-      props: ["label", "variant"],
-    });
+  test("leaves out an empty props block, and escapes the import path", () => {
+    const file = renderMappingFile({ ...mapping("Divider", "3-4"), importPath: './we"ird' });
+    expect(file).not.toContain("props:");
+    expect(file).toContain('from "./we\\"ird";');
   });
 });
 
 describe("writeMapping", () => {
-  let root: string;
-  const button = {
-    component: "Button",
-    importPath: "./Button",
-    url: "https://www.figma.com/design/AbC/DS?node-id=1-2",
-    props: [],
-    file: "ui/Button.figma.tsx",
-  };
+  const dir = tempDir();
+  const outside = tempDir();
+  const write = (file: string, ...args: Parameters<typeof mapping>) =>
+    writeMapping(dir.path, { ...mapping(...args), file });
+  const read = (file: string) => readFile(dir.file(file), "utf8");
 
-  beforeEach(async () => {
-    root = await mkdtemp(path.join(tmpdir(), "cc-write-"));
-  });
-
-  afterEach(async () => {
-    await rm(root, { recursive: true, force: true });
-  });
-
-  test("creates the file and its directory", async () => {
-    expect(await writeMapping(root, button)).toEqual({
-      file: "ui/Button.figma.tsx",
-      created: true,
-    });
-    const written = await readFile(path.join(root, "ui", "Button.figma.tsx"), "utf8");
-    expect(parseCodeConnect(written, "ui/Button.figma.tsx").mappings).toHaveLength(1);
-  });
-
-  test("extends an existing file and brings the new component's import with it", async () => {
-    await writeMapping(root, button);
-    const result = await writeMapping(root, {
-      ...button,
-      component: "IconButton",
-      importPath: "./IconButton",
-      url: "https://www.figma.com/design/AbC/DS?node-id=5-6",
-    });
-    expect(result.created).toBe(false);
-    const written = await readFile(path.join(root, "ui", "Button.figma.tsx"), "utf8");
-    expect(written).toContain('import { IconButton } from "./IconButton";');
-    expect(written.match(/@figma\/code-connect/g)).toHaveLength(1);
-    const parsed = parseCodeConnect(written, "ui/Button.figma.tsx");
-    expect(parsed.errors).toEqual([]);
-    expect(parsed.mappings.map((m) => [m.component, m.importPath])).toEqual([
+  test("creates a file, then extends it, importing each component once", async () => {
+    const file = "ui/Button.figma.tsx";
+    expect(await write(file, "Button", "1-2")).toEqual({ file, created: true });
+    expect(await write(file, "IconButton.Small", "5-6")).toEqual({ file, created: false });
+    await write(file, "IconButton.Large", "7-8");
+    const source = await read(file);
+    expect(source.match(/^import .*/gm)).toEqual([
+      'import figma from "@figma/code-connect";',
+      'import { Button } from "./Button";',
+      'import { IconButton } from "./IconButton";',
+    ]);
+    const { mappings, errors } = parseCodeConnect(source, file);
+    expect(errors).toEqual([]);
+    expect(mappings.map(({ component, importPath }) => [component, importPath])).toEqual([
       ["Button", "ui/Button"],
-      ["IconButton", "ui/IconButton"],
+      ["IconButton.Small", "ui/IconButton"],
+      ["IconButton.Large", "ui/IconButton"],
     ]);
   });
 
-  test("inserts the import after a multi-line import, not inside it", async () => {
-    await mkdir(path.join(root, "ui"), { recursive: true });
+  test("adds the import after a multi-line one, or at the top when there is none", async () => {
     await writeFile(
-      path.join(root, "ui", "Button.figma.tsx"),
-      'import figma from "@figma/code-connect";\nimport {\n  Button,\n  ButtonProps,\n} from "./Button";\n\n' +
-        'figma.connect(Button, "https://www.figma.com/design/AbC/DS?node-id=1-2");\n'
+      dir.file("Multi.figma.tsx"),
+      `import {\n  Card,\n  CardProps,\n} from "./Card";\n\nfigma.connect(Card, "${url("10-1")}");\n`
     );
-    await writeMapping(root, {
-      ...button,
-      component: "Card",
-      importPath: "./Card",
-      url: "https://www.figma.com/design/AbC/DS?node-id=5-6",
-    });
-    const written = await readFile(path.join(root, "ui", "Button.figma.tsx"), "utf8");
-    expect(written).toContain('} from "./Button";\nimport { Card } from "./Card";');
+    await write("Multi.figma.tsx", "Chip", "10-2");
+    const source = await read("Multi.figma.tsx");
+    expect(source).toContain('} from "./Card";\nimport { Chip } from "./Chip";\n\nfigma');
+    await writeFile(dir.file("Bare.figma.tsx"), `figma.connect(A, "${url("11-1")}");\n`);
+    await write("Bare.figma.tsx", "Chip", "11-2");
+    expect(await read("Bare.figma.tsx")).toStartWith('import { Chip } from "./Chip";\nfigma');
   });
 
-  test("refuses a node that is already mapped anywhere in the workspace", async () => {
-    await writeMapping(root, button);
-    await expect(
-      writeMapping(root, {
-        ...button,
-        url: "https://figma.com/design/AbC/Other-Name?node-id=1:2",
-        file: "elsewhere/Dup.figma.tsx",
-      })
-    ).rejects.toThrow(/already mapped.*ui\/Button\.figma\.tsx/);
-  });
-
-  test("refuses a path outside the workspace and writes nothing", async () => {
-    await expect(writeMapping(root, { ...button, file: "../escape.figma.tsx" })).rejects.toThrow(
-      /outside the MCP server working directory/
+  test("refuses a node mapped anywhere in the workspace", async () => {
+    await write("Once.figma.tsx", "Once", "20-1");
+    await expect(write("else/Dup.figma.tsx", "Dup", "20:1")).rejects.toThrow(
+      /already mapped to Once in Once\.figma\.tsx/
     );
+    expect(existsSync(dir.file("else"))).toBe(false);
   });
 
-  test("refuses a non-JSX extension, since the example is JSX", async () => {
-    await expect(writeMapping(root, { ...button, file: "ui/Button.figma.ts" })).rejects.toThrow(
-      /\.figma\.tsx/
-    );
+  test("refuses a path outside, a non-JSX file, or one with calls it can't read", async () => {
+    await expect(write("../x.figma.tsx", "A", "30-1")).rejects.toThrow(/outside the MCP server/);
+    await expect(write("A.figma.ts", "A", "30-1")).rejects.toThrow(/\.figma\.tsx/);
+    await writeFile(dir.file("Bad.figma.tsx"), "figma.connect(X, notAUrl);");
+    await expect(write("Bad.figma.tsx", "A", "30-1")).rejects.toThrow(/could not read/);
+    expect(await read("Bad.figma.tsx")).toBe("figma.connect(X, notAUrl);");
   });
 
-  test("refuses a file whose existing calls it cannot read", async () => {
-    await mkdir(path.join(root, "ui"), { recursive: true });
-    await writeFile(path.join(root, "ui", "Button.figma.tsx"), "figma.connect(X, notAUrl);");
-    await expect(
-      writeMapping(root, { ...button, url: "https://www.figma.com/design/AbC/DS?node-id=7-8" })
-    ).rejects.toThrow(/could not read/);
-  });
-});
-
-describe("writeMapping imports", () => {
-  let root: string;
-
-  beforeEach(async () => {
-    root = await mkdtemp(path.join(tmpdir(), "cc-imports-"));
-  });
-
-  afterEach(async () => {
-    await rm(root, { recursive: true, force: true });
-  });
-
-  test("does not import a component the file already imports", async () => {
-    const base = {
-      component: "Icons.Search",
-      importPath: "./icons",
-      url: "https://www.figma.com/design/AbC/DS?node-id=1-2",
-      props: [],
-      file: "Icons.figma.tsx",
-    };
-    await writeMapping(root, base);
-    await writeMapping(root, {
-      ...base,
-      component: "Icons.Close",
-      url: "https://www.figma.com/design/AbC/DS?node-id=3-4",
-    });
-    const written = await readFile(path.join(root, "Icons.figma.tsx"), "utf8");
-    expect(written.match(/import \{ Icons \}/g)).toHaveLength(1);
-  });
-});
-
-describe("writeMapping links", () => {
-  // A cloned repo can hold a link to a file that does not exist yet. Reading
-  // it fails, so it looks new — and a plain write would follow it out.
-  test("refuses a dangling link as the target and writes nothing outside", async () => {
-    const { symlink, stat } = await import("node:fs/promises");
-    const root = await mkdtemp(path.join(tmpdir(), "cc-link-"));
-    const outside = await mkdtemp(path.join(tmpdir(), "cc-link-out-"));
-    const escaped = path.join(outside, "Escaped.figma.tsx");
-    try {
-      try {
-        await symlink(escaped, path.join(root, "Button.figma.tsx"));
-      } catch {
-        return; // Symlink creation needs a privilege Windows does not grant by default.
-      }
-      await expect(
-        writeMapping(root, {
-          component: "Button",
-          importPath: "./Button",
-          url: "https://www.figma.com/design/AbC/DS?node-id=1-2",
-          props: [],
-          file: "Button.figma.tsx",
-        })
-      ).rejects.toThrow(/link/);
-      await expect(stat(escaped)).rejects.toThrow();
-    } finally {
-      await rm(root, { recursive: true, force: true });
-      await rm(outside, { recursive: true, force: true });
-    }
-  });
-});
-
-describe("renderMappingFile prop names", () => {
-  // Figma property names are free text; an unquoted `aria-label:` key is a
-  // syntax error in the written file.
-  test("quotes a prop name that is not an identifier, and re-parses it", () => {
-    const out = renderMappingFile({
-      component: "Input",
-      importPath: "./Input",
-      url: "https://www.figma.com/design/AbC/DS?node-id=1-2",
-      props: ["aria-label", "Show icon", "size"],
-    });
-    expect(out).toContain('"aria-label": figma.string("aria-label")');
-    expect(out).toContain("size: figma.string(");
-    expect(parseCodeConnect(out, "Input.figma.tsx").mappings[0].props).toEqual([
-      "aria-label",
-      "Show icon",
-      "size",
-    ]);
-  });
-
-  test("escapes quotes in the import path", () => {
-    const out = renderMappingFile({
-      component: "Input",
-      importPath: './we"ird',
-      url: "https://www.figma.com/design/AbC/DS?node-id=1-2",
-      props: [],
-    });
-    expect(out).toContain('from "./we\\"ird";');
+  // Reading a dangling link fails, so it looks new, and a plain write would follow it out.
+  test("refuses a link as the target", async () => {
+    await mkdir(dir.file("target"));
+    await symlink(dir.file("target"), dir.file("Link.figma.tsx"), "junction");
+    await expect(write("Link.figma.tsx", "A", "40-1")).rejects.toThrow(/is a link/);
+    // Outside, it doesn't say whether the path is one.
+    await symlink(dir.file("target"), outside.file("Link.figma.tsx"), "junction");
+    const beyond = write(outside.file("Link.figma.tsx"), "A", "40-1");
+    await expect(beyond).rejects.toThrow(/outside the MCP server/);
+    await symlink(outside.path, dir.file("way-out"), "junction");
+    const through = write("way-out/Link.figma.tsx", "A", "40-1");
+    await expect(through).rejects.toThrow(/outside the MCP server/);
   });
 });

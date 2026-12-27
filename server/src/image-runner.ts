@@ -5,6 +5,7 @@
  */
 import { fork, type ForkOptions } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import type { DecodedImage } from "./image-codecs.js";
 import {
   checkInlineSide,
   checkResultSize,
@@ -13,89 +14,86 @@ import {
   GIF_REFUSAL,
   isOverSourceLimit,
   millionPixels,
-  sniffFormat,
   targetSize,
   type CropRect,
   type OutFormat,
+  type Pixels,
 } from "./image-math.js";
-import { readImageSize } from "./image-size.js";
-import { readColourChunks, withColourChunks } from "./png-colour.js";
-import type { DecodedImage } from "./image-codecs.js";
+import { headerFormat, readImageSize } from "./image-size.js";
 import type { WorkerRequest } from "./image-worker.js";
+import { readColourChunks, withColourChunks } from "./png-colour.js";
+import { errorText } from "./types.js";
 
-export type ImageOp =
-  | { kind: "info" }
-  | {
-      kind: "transform";
-      crop?: CropRect;
-      maxSidePx?: number;
-      width?: number;
-      height?: number;
-      format?: OutFormat;
-      quality?: number;
-      /** True when the result is returned inline, so its longer side must fit 8,000 px. */
-      inline?: boolean;
-    }
-  | { kind: "tiles"; tiles: CropRect[]; maxBytes?: number };
-
-export const IMAGE_TASK_TIMEOUT_MS = 150_000;
-
-/**
- * How many process_image transforms may hold a place at once: the one running and the ones
- * waiting. Each holds its whole source (up to 64 MB) in the relay while it waits, so a burst past
- * this is refused before its source is loaded.
- */
-export const MAX_IMAGE_JOBS = 3;
-
-/** A held place in the runner's line; release it once the call is done, however it ended. */
-export interface ImageSlot {
-  release(): void;
+interface TransformOp {
+  kind: "transform";
+  crop?: CropRect;
+  maxSidePx?: number;
+  width?: number;
+  height?: number;
+  format?: OutFormat;
+  quality?: number;
+  /** True when the result is returned inline, so its longer side must fit 8,000 px. */
+  inline?: boolean;
 }
 
-export const imageBusy = (others: number) =>
-  `The relay is busy with ${others} other images. Try again in a moment, once they finish.`;
+interface TilesOp {
+  kind: "tiles";
+  tiles: CropRect[];
+  maxBytes?: number;
+}
+
+export type ImageOp = TransformOp | TilesOp;
+
+export interface TransformedImage {
+  bytes: Uint8Array;
+  width: number;
+  height: number;
+  format: OutFormat;
+}
+
+/** How long one call may take, its wait in line included. */
+const TASK_TIMEOUT_MS = 150_000;
+/** The transforms that may hold a place at once: each keeps its whole source in memory. */
+const MAX_IMAGE_JOBS = 3;
+/** The longest a step waits for the previous helper to exit. */
+const HELPER_EXIT_GRACE_MS = 5_000;
+
+const HELPER_STOPPED =
+  "The image helper stopped while working on this image (it may have run out of memory). Try a smaller size or a crop.";
+
+const startError = (error: unknown): Error =>
+  new Error(
+    `The image helper could not start (${errorText(error)}). Restart the relay and try again.`
+  );
+
+const seconds = (ms: number): number => Math.max(1, Math.round(ms / 1000));
 
 /** The parts of a child process the runner uses; tests pass a fake. */
 export interface HelperLike {
-  /** The process id; undefined when the process never started. */
+  /** Undefined when the process never started. */
   readonly pid?: number;
   send(message: unknown, callback?: (error: Error | null) => void): unknown;
   on(event: "message", listener: (message: any) => void): unknown;
-  on(event: "disconnect", listener: () => void): unknown;
-  on(event: "exit", listener: () => void): unknown;
+  on(event: "disconnect" | "exit", listener: () => void): unknown;
   on(event: "error", listener: (error: Error) => void): unknown;
   kill(): unknown;
 }
 
 /**
- * The longest a step waits for a finished or killed helper to exit; past it the step fails, and
- * no helper is forked until that process has exited.
- */
-export const HELPER_EXIT_GRACE_MS = 5_000;
-
-const HELPER_STOPPED =
-  "The image helper stopped while working on this image (it may have run out of memory). Try a smaller size or a crop.";
-
-/**
- * Forks a helper. Its stdout goes to the relay's stderr (fd 2): the relay's own stdout is the MCP
+ * Forks a helper with its stdout on the relay's stderr (fd 2): the relay's own stdout is the MCP
  * channel, and the codecs print to stdout.
  */
-export const HELPER_FORK_OPTIONS = {
-  serialization: "advanced",
-  stdio: ["ignore", 2, "inherit", "ipc"],
-  windowsHide: true,
-} as const;
-
 export function forkHelper(file: string) {
   // windowsHide reaches spawn at runtime, but this @types/node leaves it off ForkOptions.
   const options: ForkOptions & { windowsHide: boolean } = {
-    ...HELPER_FORK_OPTIONS,
-    stdio: [...HELPER_FORK_OPTIONS.stdio],
+    serialization: "advanced",
+    stdio: ["ignore", 2, "inherit", "ipc"],
+    windowsHide: true,
   };
   return fork(file, [], options);
 }
 
-function realSpawn(): HelperLike {
+function spawnWorker(): HelperLike {
   const here = import.meta.url;
   const file = here.endsWith(".ts") ? "./image-worker.ts" : "./image-worker.js";
   return forkHelper(fileURLToPath(new URL(file, here)));
@@ -104,309 +102,236 @@ function realSpawn(): HelperLike {
 export class ImageRunner {
   private readonly spawn: () => HelperLike;
   private readonly timeoutMs: number;
-  private tail: Promise<unknown> = Promise.resolve();
-  private abortCurrent: ((error: Error) => void) | undefined;
   private readonly maxJobs: number;
   private readonly exitGraceMs: number;
   private held = 0;
+  private tail: Promise<unknown> = Promise.resolve();
   /** Settles when the last forked helper's process has exited. */
   private lastExit: Promise<void> = Promise.resolve();
+  private abortCurrent?: (error: Error) => void;
 
   constructor(
     opts: {
       spawn?: () => HelperLike;
       timeoutMs?: number;
       maxJobs?: number;
-      /** How long a step waits for the previous helper to exit; short only in tests. */
       exitGraceMs?: number;
     } = {}
   ) {
-    this.spawn = opts.spawn ?? realSpawn;
-    this.timeoutMs = opts.timeoutMs ?? IMAGE_TASK_TIMEOUT_MS;
+    this.spawn = opts.spawn ?? spawnWorker;
+    this.timeoutMs = opts.timeoutMs ?? TASK_TIMEOUT_MS;
     this.maxJobs = opts.maxJobs ?? MAX_IMAGE_JOBS;
     this.exitGraceMs = opts.exitGraceMs ?? HELPER_EXIT_GRACE_MS;
   }
 
-  /**
-   * Takes one of the limited places for a transform, before its source is loaded; throws a
-   * retryable busy error when all are held. Releasing twice frees only one place.
-   */
-  reserve(): ImageSlot {
-    if (this.held >= this.maxJobs) throw new Error(imageBusy(this.held));
+  /** Takes a place before a source is loaded, so a burst is refused rather than held. */
+  reserve(): { release(): void } {
+    if (this.held >= this.maxJobs) {
+      throw new Error(
+        `The relay is busy with ${this.held} other images. Try again in a moment, once they finish.`
+      );
+    }
     this.held++;
     let released = false;
     return {
       release: () => {
-        if (released) return;
+        if (!released) this.held--;
         released = true;
-        this.held--;
       },
     };
   }
 
   /** One call at a time; the time limit counts from now, so a wait in line is part of it. */
   run<T>(bytes: Uint8Array, op: ImageOp): Promise<T> {
-    // Reading a header takes no helper, so it never waits behind a running transform.
-    if (op.kind === "info") return Promise.resolve().then(() => this.info(bytes) as T);
     const deadline = Date.now() + this.timeoutMs;
-    const next = this.tail.then(() => this.execute(bytes, op, deadline));
+    const next = this.tail.then((): Promise<unknown> => {
+      refuseEarly(bytes, op);
+      return op.kind === "tiles"
+        ? this.tiles(bytes, op, deadline)
+        : this.transform(bytes, op, deadline);
+    });
     this.tail = next.catch(() => undefined);
     return next as Promise<T>;
   }
 
-  /** Stops the helper that is running, if any. Nothing else keeps the process alive. */
+  /** Stops the helper that is running, if any. */
   close(): void {
     this.abortCurrent?.(new Error("The image helper was stopped because the relay is closing."));
   }
 
-  private info(bytes: Uint8Array) {
-    const size = readImageSize(bytes);
-    if (!size) {
-      throw new Error(
-        "This image format is not supported. process_image reads PNG, JPEG and WebP (and measures GIF). Convert the image first, then try again."
-      );
-    }
-    return size;
-  }
-
-  private async execute(bytes: Uint8Array, op: ImageOp, deadline: number): Promise<unknown> {
-    if (op.kind === "transform") return this.transform(bytes, op, deadline);
-    if (op.kind === "tiles") return this.tiles(bytes, op, deadline);
-    return this.info(bytes);
-  }
-
-  /**
-   * Refusals that need only the file's header, so no helper starts for them. A source over the
-   * decode limit is refused here for every caller (process_image, screenshot tiles and shrinks),
-   * since decoding it is what costs the memory.
-   */
-  private refuseEarly(bytes: Uint8Array, op: ImageOp): void {
-    if (sniffFormat(bytes) === "gif") throw new Error(GIF_REFUSAL);
-    const size = readImageSize(bytes);
-    if (size && isOverSourceLimit(size.width, size.height)) {
-      throw new Error(
-        `This image is ${size.width}×${size.height} px (${millionPixels(size.width * size.height)} million pixels), too large to decode: the relay handles up to 32,767 px on a side and 40 million pixels. Use a smaller scale or a smaller part of it.`
-      );
-    }
-    if (op.kind !== "transform" || !op.inline) return;
-    if (!size) return;
-    let { width, height } = size;
-    if (op.crop) {
-      const rect = clampCrop(op.crop, width, height);
-      width = rect.width;
-      height = rect.height;
-    }
-    const target = targetSize(width, height, op);
-    checkInlineSide(target.width, target.height);
-  }
-
   private async transform(
     bytes: Uint8Array,
-    op: Extract<ImageOp, { kind: "transform" }>,
+    op: TransformOp,
     deadline: number
-  ) {
-    this.refuseEarly(bytes, op);
-    const decoded = await this.step<DecodedImage>({ step: "decode", bytes }, deadline);
-    const { width: sourceWidth, height: sourceHeight, hasAlpha } = decoded;
-    const format = op.format ?? decoded.format;
-    let rgba = decoded.rgba;
-    let width = sourceWidth;
-    let height = sourceHeight;
-    (decoded as { rgba?: Uint8Array }).rgba = undefined;
-
-    if (op.crop) {
-      const rect = clampCrop(op.crop, width, height);
-      const cut = cropPixels(rgba, width, height, rect);
-      rgba = cut.rgba;
-      width = cut.width;
-      height = cut.height;
-    }
-    const target = targetSize(width, height, op);
+  ): Promise<TransformedImage> {
+    // `image` is replaced at each step, so only one step's pixels are held at a time.
+    let image = await this.step<DecodedImage | Pixels>({ step: "decode", bytes }, deadline);
+    const { hasAlpha, format: decodedFormat } = image as DecodedImage;
+    const format = op.format ?? decodedFormat;
+    if (op.crop) image = cropPixels(image, op.crop);
+    const target = targetSize(image.width, image.height, op);
     checkResultSize(target.width, target.height);
-    if (target.width !== width || target.height !== height) {
-      rgba = await this.step<Uint8Array>(
-        {
-          step: "resize",
-          rgba,
-          width,
-          height,
-          targetWidth: target.width,
-          targetHeight: target.height,
-          premultiply: hasAlpha,
-        },
-        deadline
-      );
-      width = target.width;
-      height = target.height;
+    if (target.width !== image.width || target.height !== image.height) {
+      image = await this.resize(image, target, hasAlpha, deadline);
     }
+    const { rgba, width, height } = image;
     const [encoded] = await this.step<Uint8Array[]>(
       { step: "encode", images: [{ rgba, width, height }], format, quality: op.quality },
       deadline
     );
     // Only PNG to PNG keeps the colour profile; the JPEG and WebP encoders write none.
     const out = format === "png" ? withColourChunks(encoded, readColourChunks(bytes)) : encoded;
-    return { bytes: out, width, height, format, sourceWidth, sourceHeight };
+    return { bytes: out, width, height, format };
   }
 
-  private async tiles(
-    bytes: Uint8Array,
-    op: Extract<ImageOp, { kind: "tiles" }>,
-    deadline: number
-  ) {
-    this.refuseEarly(bytes, op);
-    const decoded = await this.step<DecodedImage>({ step: "decode", bytes }, deadline);
-    const images = op.tiles.map((tile) => {
-      const rect = clampCrop(tile, decoded.width, decoded.height);
-      return cropPixels(decoded.rgba, decoded.width, decoded.height, rect);
-    });
-    (decoded as { rgba?: Uint8Array }).rgba = undefined;
-
+  private async tiles(bytes: Uint8Array, op: TilesOp, deadline: number) {
+    const cut = async () => {
+      const decoded = await this.step<DecodedImage>({ step: "decode", bytes }, deadline);
+      const images = op.tiles.map((tile) => cropPixels(decoded, tile));
+      return { images, hasAlpha: decoded.hasAlpha };
+    };
+    const { images, hasAlpha } = await cut();
     // Tiles stay PNG so they keep the source's colour profile (a Display P3 export's, say).
     const colour = readColourChunks(bytes);
-    const encoded = await this.step<Uint8Array[]>(
-      { step: "encode", images, format: "png" },
-      deadline
-    );
-    const tiles = encoded.map((out, i) => ({
-      bytes: withColourChunks(out, colour),
-      width: images[i].width,
-      height: images[i].height,
-    }));
-    if (op.maxBytes === undefined) return { tiles };
-
-    for (let i = 0; i < tiles.length; i++) {
-      if (tiles[i].bytes.length <= op.maxBytes) continue;
-      const scale = Math.sqrt(op.maxBytes / tiles[i].bytes.length) * 0.9;
-      const { rgba, width, height } = images[i];
-      const targetWidth = Math.max(1, Math.round(width * scale));
-      const targetHeight = Math.max(1, Math.round(height * scale));
-      const small = await this.step<Uint8Array>(
-        {
-          step: "resize",
-          rgba,
-          width,
-          height,
-          targetWidth,
-          targetHeight,
-          premultiply: decoded.hasAlpha,
-        },
+    const encode = async (from: Pixels[]) => {
+      const encoded = await this.step<Uint8Array[]>(
+        { step: "encode", images: from, format: "png" },
         deadline
       );
-      const [again] = await this.step<Uint8Array[]>(
-        {
-          step: "encode",
-          images: [{ rgba: small, width: targetWidth, height: targetHeight }],
-          format: "png",
-        },
-        deadline
-      );
-      tiles[i] = {
-        bytes: withColourChunks(again, colour),
-        width: targetWidth,
-        height: targetHeight,
-      };
+      return encoded.map((out, i) => {
+        const { width, height } = from[i];
+        return { bytes: withColourChunks(out, colour), width, height };
+      });
+    };
+    const tiles = await encode(images);
+    const { maxBytes = Infinity } = op;
+    for (const [i, { bytes: tile }] of tiles.entries()) {
+      if (tile.length <= maxBytes) continue;
+      const scale = Math.sqrt(maxBytes / tile.length) * 0.9;
+      const scaled = (side: number) => Math.max(1, Math.round(side * scale));
+      const target = { width: scaled(images[i].width), height: scaled(images[i].height) };
+      [tiles[i]] = await encode([await this.resize(images[i], target, hasAlpha, deadline)]);
     }
     return { tiles };
   }
 
-  /**
-   * Waits for the last helper's process to exit, within the call's time limit and at most the
-   * exit grace (`HELPER_EXIT_GRACE_MS`). Past the grace this call fails rather than fork beside a
-   * process that may still live; the barrier stays, so each later call waits for it again.
-   */
-  private async previousExited(deadline: number, timeoutError: () => Error): Promise<void> {
-    const wait = Math.min(deadline - Date.now(), this.exitGraceMs);
-    if (wait <= 0) throw timeoutError();
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const late = new Promise<"late">((done) => (timer = setTimeout(() => done("late"), wait)));
-    const outcome = await Promise.race([this.lastExit.then(() => "exited" as const), late]);
-    clearTimeout(timer);
-    if (outcome === "exited") return;
-    if (deadline - Date.now() <= 0) throw timeoutError();
-    // Never fork while the old process may live: this call fails, and the barrier (lastExit)
-    // stays until that process really exits, so later calls wait for it too.
-    throw new Error(
-      `The previous image helper has not exited after ${Math.max(1, Math.round(this.exitGraceMs / 1000))} seconds, so this image was not started: two would hold their memory at once. Try again in a moment; if this keeps happening, restart the relay.`
+  private async resize(
+    { rgba, width, height }: Pixels,
+    target: { width: number; height: number },
+    premultiply: boolean,
+    deadline: number
+  ): Promise<Pixels> {
+    const { width: targetWidth, height: targetHeight } = target;
+    const message = { rgba, width, height, targetWidth, targetHeight, premultiply };
+    return {
+      rgba: await this.step<Uint8Array>({ step: "resize", ...message }, deadline),
+      ...target,
+    };
+  }
+
+  private timeLeft(deadline: number): number {
+    const left = deadline - Date.now();
+    if (left > 0) return left;
+    throw this.timeoutError();
+  }
+
+  private timeoutError(): Error {
+    return new Error(
+      `Image processing took longer than ${seconds(this.timeoutMs)} seconds and was stopped. Try a smaller size, a crop, or a smaller image.`
     );
   }
 
   /**
-   * Forks a fresh helper, sends one message and waits for its answer. It forks only once the
-   * previous helper's process has exited: a helper hands its codec memory back only when it ends,
-   * so two must never be alive at once.
+   * Waits for the last helper's process to exit: two alive at once would hold their memory
+   * together. Past the grace this call fails, and later ones wait for that process again.
    */
-  private async step<T>(message: WorkerRequest, deadline: number): Promise<T> {
-    const timeoutError = () =>
-      new Error(
-        `Image processing took longer than ${Math.max(1, Math.round(this.timeoutMs / 1000))} seconds and was stopped. Try a smaller size, a crop, or a smaller image.`
+  private async previousExited(deadline: number): Promise<void> {
+    const wait = Math.min(this.timeLeft(deadline), this.exitGraceMs);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<true>((done) => (timer = setTimeout(() => done(true), wait)));
+    const isLate = await Promise.race([this.lastExit, late]);
+    clearTimeout(timer);
+    this.timeLeft(deadline);
+    if (isLate) {
+      throw new Error(
+        `The previous image helper has not exited after ${seconds(this.exitGraceMs)} seconds, so this image was not started: two would hold their memory at once. Try again in a moment; if this keeps happening, restart the relay.`
       );
-    await this.previousExited(deadline, timeoutError);
-    const remaining = deadline - Date.now();
-    if (remaining <= 0) throw timeoutError();
+    }
+  }
 
-    return new Promise<T>((resolve, reject) => {
-      let helper: HelperLike;
-      try {
-        helper = this.spawn();
-      } catch (error) {
-        reject(startError(error));
-        return;
-      }
-      let markExited!: () => void;
-      this.lastExit = new Promise<void>((done) => (markExited = done));
-      helper.on("exit", () => markExited());
-      let settled = false;
-      const finish = (action: () => void, kill: boolean) => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        if (this.abortCurrent === abort) this.abortCurrent = undefined;
-        if (kill) {
+  /** Forks a fresh helper, sends it one message and waits for its answer. */
+  private async step<T>(message: WorkerRequest, deadline: number): Promise<T> {
+    await this.previousExited(deadline);
+    const left = this.timeLeft(deadline);
+    let helper: HelperLike;
+    try {
+      helper = this.spawn();
+    } catch (error) {
+      throw startError(error);
+    }
+    let markExited!: () => void;
+    this.lastExit = new Promise<void>((done) => (markExited = done));
+    helper.on("exit", markExited);
+
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await new Promise<T>((resolve, reject) => {
+        let settled = false;
+        const abort = (error: Error) => {
+          if (settled) return;
+          settled = true;
           try {
             helper.kill();
           } catch {
-            // already gone
+            // Already gone.
           }
-        }
-        action();
-      };
-      const abort = (error: Error) => finish(() => reject(error), true);
-      const timer = setTimeout(() => abort(timeoutError()), remaining);
-      this.abortCurrent = abort;
-
-      helper.on("message", (reply: { result?: T; error?: string }) => {
-        if (reply && typeof reply.error === "string") {
-          const text = reply.error;
-          finish(() => reject(new Error(text)), false);
-        } else {
-          finish(() => resolve(reply?.result as T), false);
-        }
-      });
-      // An exit can arrive before the last message is read; the closed channel is the end.
-      helper.on("disconnect", () => finish(() => reject(new Error(HELPER_STOPPED)), false));
-      helper.on("error", (error) => {
-        // Only a helper that never started (no pid) is known to have no process: it sends no
-        // "exit", so its error ends the wait. A started one is killed below, and the next helper
-        // waits for its real exit (within the grace).
-        if (helper.pid === undefined) markExited();
-        finish(() => reject(startError(error)), true);
-      });
-      try {
-        helper.send(message, (error) => {
-          if (error) finish(() => reject(startError(error)), true);
+          reject(error);
+        };
+        timer = setTimeout(() => abort(this.timeoutError()), left);
+        this.abortCurrent = abort;
+        helper.on("message", (reply?: { result?: T; error?: string }) => {
+          settled = true;
+          if (typeof reply?.error === "string") reject(new Error(reply.error));
+          else resolve(reply?.result as T);
         });
-      } catch (error) {
-        finish(() => reject(startError(error)), true);
-      }
-    });
+        // An exit can arrive before the last message is read; the closed channel is the end.
+        helper.on("disconnect", () => {
+          settled = true;
+          reject(new Error(HELPER_STOPPED));
+        });
+        helper.on("error", (error) => {
+          // One that never started has no process, and sends no "exit".
+          if (helper.pid === undefined) markExited();
+          abort(startError(error));
+        });
+        try {
+          helper.send(message, (error) => error && abort(startError(error)));
+        } catch (error) {
+          abort(startError(error));
+        }
+      });
+    } finally {
+      clearTimeout(timer);
+      this.abortCurrent = undefined;
+    }
   }
 }
 
-function startError(error: unknown): Error {
-  const reason = error instanceof Error ? error.message : String(error);
-  return new Error(
-    `The image helper could not start (${reason}). Restart the relay and try again.`
-  );
+/** Refusals that need only the file's header, so no helper starts for them. */
+function refuseEarly(bytes: Uint8Array, op: ImageOp): void {
+  if (headerFormat(bytes) === "gif") throw new Error(GIF_REFUSAL);
+  const size = readImageSize(bytes);
+  if (!size) return;
+  const { width, height } = size;
+  if (isOverSourceLimit(width, height)) {
+    throw new Error(
+      `This image is ${width}×${height} px (${millionPixels(width * height)} million pixels), too large to decode: the relay handles up to 32,767 px on a side and 40 million pixels. Use a smaller scale or a smaller part of it.`
+    );
+  }
+  if (op.kind !== "transform" || !op.inline) return;
+  const from = op.crop ? clampCrop(op.crop, width, height) : size;
+  const target = targetSize(from.width, from.height, op);
+  checkInlineSide(target.width, target.height);
 }
 
 export const imageRunner = new ImageRunner();

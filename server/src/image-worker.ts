@@ -3,67 +3,32 @@
  * message, answers `{ result }` or `{ error }`, and exits once the answer is flushed, so the
  * codecs' peak memory goes back to the system.
  */
-import {
-  decodeImage,
-  encodeFailure,
-  encodePixels,
-  prepareCodecs,
-  reasonText,
-  resizeFailure,
-  resizePixels,
-} from "./image-codecs.js";
-import type { OutFormat } from "./image-math.js";
+import { decodeImage, encodePixels, loadCodecs, reasonText, resizePixels } from "./image-codecs.js";
+import type { OutFormat, Pixels } from "./image-math.js";
 
 export type WorkerRequest =
   | { step: "decode"; bytes: Uint8Array }
-  | {
+  | ({
       step: "resize";
-      rgba: Uint8Array;
-      width: number;
-      height: number;
       targetWidth: number;
       targetHeight: number;
       premultiply: boolean;
-    }
-  | {
-      step: "encode";
-      images: Array<{ rgba: Uint8Array; width: number; height: number }>;
-      format: OutFormat;
-      quality?: number;
-    };
+    } & Pixels)
+  | { step: "encode"; images: Pixels[]; format: OutFormat; quality?: number };
 
 async function handle(message: WorkerRequest): Promise<unknown> {
-  await prepareCodecs(message.step);
+  const codecs = await loadCodecs(message.step);
   switch (message.step) {
     case "decode":
-      return decodeImage(message.bytes);
-    case "resize":
-      return resizePixels(
-        message.rgba,
-        message.width,
-        message.height,
-        message.targetWidth,
-        message.targetHeight,
-        message.premultiply
-      ).catch((error) => {
-        throw resizeFailure(error);
-      });
+      return decodeImage(codecs, message.bytes);
+    case "resize": {
+      const { targetWidth: width, targetHeight: height, premultiply } = message;
+      return resizePixels(codecs, message, { width, height }, premultiply);
+    }
     case "encode": {
       const out: Uint8Array[] = [];
       for (const image of message.images) {
-        try {
-          out.push(
-            await encodePixels(
-              image.rgba,
-              image.width,
-              image.height,
-              message.format,
-              message.quality
-            )
-          );
-        } catch (error) {
-          throw encodeFailure(message.format, error);
-        }
+        out.push(await encodePixels(codecs, image, message.format, message.quality));
       }
       return out;
     }
@@ -76,12 +41,10 @@ async function handle(message: WorkerRequest): Promise<unknown> {
 process.on("disconnect", () => process.exit(0));
 
 process.once("message", async (message: WorkerRequest) => {
-  let reply: { result: unknown } | { error: string };
-  try {
-    reply = { result: await handle(message) };
-  } catch (error) {
-    reply = { error: reasonText(error) || "The image helper failed." };
-  }
+  const reply = await handle(message).then(
+    (result) => ({ result }),
+    (error) => ({ error: reasonText(error) || "The image helper failed." })
+  );
   if (!process.send) process.exit(0);
   process.send(reply, () => process.exit(0));
 });

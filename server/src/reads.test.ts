@@ -66,28 +66,13 @@ test("every request the plugin handles is classified as a read or a change", () 
   expect(classified).toEqual(pluginRequestTypes());
 });
 
-test("no request type is both a read and a change", () => {
-  for (const type of READ_REQUESTS) expect(CHANGING_REQUESTS.has(type)).toBe(false);
-});
-
-test("nothing the plugin's capability table calls editing is a read", () => {
-  for (const type of Object.keys(CAPABILITIES).filter(isEditingRequest)) {
-    expect(isReadRequest(type)).toBe(false);
+test("no change is a read, by this table or the plugin's", () => {
+  const editing = Object.keys(CAPABILITIES).filter(isEditingRequest);
+  const moves = ["set_selection", "scroll_and_zoom_into_view", "some_future_tool", "process_image"];
+  for (const type of [...CHANGING_REQUESTS, ...editing, ...moves]) {
+    expect(isReadRequest(type), type).toBe(false);
   }
-});
-
-test("selection and viewport changes are not reads", () => {
-  expect(isReadRequest("set_selection")).toBe(false);
-  expect(isReadRequest("scroll_and_zoom_into_view")).toBe(false);
-  expect(isReadRequest("get_node")).toBe(true);
-  expect(isReadRequest("some_future_tool")).toBe(false);
-});
-
-// Release 2's plugin cases: two reads, and one tool that never reaches the plugin.
-test("check_layout and list_fonts are reads; process_image is server-only", () => {
-  expect(isReadRequest("check_layout")).toBe(true);
-  expect(isReadRequest("list_fonts")).toBe(true);
-  expect(pluginRequestTypes()).not.toContain("process_image");
-  expect(isReadRequest("process_image")).toBe(false);
-  expect(CHANGING_REQUESTS.has("process_image")).toBe(false);
+  for (const type of ["get_node", "check_layout", "list_fonts"]) {
+    expect(isReadRequest(type), type).toBe(true);
+  }
 });

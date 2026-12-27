@@ -1,99 +1,35 @@
+import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
-import { ImageCache, resolveImageSource } from "./image-cache.js";
-import { fetchImageBytes } from "./image-fetch.js";
+import { resolveImageSource } from "./image-cache.js";
 import { prepareImage } from "./image-prepare.js";
 import type { ImageRunner } from "./image-runner.js";
 import { sniffImageFormat } from "./image-size.js";
+import { errorText } from "./types.js";
+import { readWorkspaceFile } from "./workspace-path.js";
 
-/** Most distinct images one import loads (failed ones included); fills past it are left out. */
-export const MAX_HTML_IMAGES = 100;
-/** Most image bytes (after shrinking) one import sends; fills past it are left out. */
-export const MAX_HTML_IMAGE_BYTES = 48 * 1024 * 1024;
-/** Deepest layer whose images are loaded; deeper image fills are left out. */
-export const MAX_HTML_LAYER_DEPTH = 500;
-/** The deepest level of a layer tree (the root is 0). */
-export function htmlLayerDepth(root: unknown): number {
-  let deepest = 0;
-  for (const { depth } of walk(root)) if (depth > deepest) deepest = depth;
-  return deepest;
-}
-
-/** Largest layers file the relay reads: embedded images (data URLs) included. */
-export const MAX_LAYERS_FILE_BYTES = 80 * 1024 * 1024;
-/** Largest part of a layers file that is not image data URLs: the layers themselves. */
-export const MAX_LAYERS_DATA_BYTES = 16 * 1024 * 1024;
-
-/**
- * How many characters of a layer tree are embedded images: `data:` urls in IMAGE fills (older
- * exports) and in the root's `relayInlineImages` table (the relay's browser export).
- */
-export function imageDataUrlChars(root: unknown): number {
-  let total = 0;
-  const table = (root as Layer | null)?.relayInlineImages;
-  if (table && typeof table === "object" && !Array.isArray(table)) {
-    for (const value of Object.values(table)) {
-      if (typeof value === "string" && /^data:/i.test(value)) total += value.length;
-    }
-  }
-  for (const { layer } of walk(root)) {
-    if (!Array.isArray(layer.fills)) continue;
-    for (const fill of layer.fills) {
-      if (!fill || typeof fill !== "object") continue;
-      const { type, url } = fill as Fill;
-      if (type === "IMAGE" && typeof url === "string" && /^data:/i.test(url)) total += url.length;
-    }
-  }
-  return total;
-}
-
-/** Megabytes to one decimal, rounded up so a size just over a limit never reads as the limit. */
-const megabytes = (bytes: number) => `${Math.ceil((bytes / (1024 * 1024)) * 10) / 10} MB`;
-
-const NARROWER =
-  "Nothing was imported. Export a narrower part of the page, e.g. htmlFigma.htmlToFigmaAsync('#main')";
-
-/** The refusal for a layers file over 80 MB, made before it is read. */
-export const layersFileRefusal = (bytes: number) =>
-  `The layers file is ${megabytes(bytes)}; the relay accepts layers files up to ${megabytes(MAX_LAYERS_FILE_BYTES)}, embedded images included. ${NARROWER}, or export with htmlFigma.htmlToFigmaAsync('body', { inlineImages: false }), which keeps image web addresses for the relay to load itself instead of embedding them.`;
-
-/** The refusal for a layers file whose non-image part is over 16 MB; images don't help here. */
-export const layersDataRefusal = (bytes: number, dataBytes: number) =>
-  `The layers file is ${megabytes(bytes)} and ${megabytes(dataBytes)} of it is not image data; the relay accepts ${megabytes(MAX_LAYERS_DATA_BYTES)} of layers besides embedded images. ${NARROWER}.`;
-
-/** The refusal for a tree nested past the limit; the plugin words its own the same way. */
-export const htmlDepthRefusal = (depth: number) =>
-  `The layers are nested ${depth} levels deep; the relay imports at most ${MAX_HTML_LAYER_DEPTH}. Nothing was imported. Export a narrower part of the page, e.g. htmlFigma.htmlToFigmaAsync('#main'), and try again.`;
-
-/** The `skipped` feature name for an image fill the relay could not load. */
-export const IMAGE_NOT_LOADED = "image-not-loaded";
-/** Failure reasons kept in `notes`; the count says how many there were in all. */
+const MB = 1024 * 1024;
+/** What one import may bring; fills past the image limits are left out. */
+const LIMITS = {
+  /** Distinct images, failed ones included. */
+  maxImages: 100,
+  /** Image bytes, after shrinking. */
+  maxBytes: 48 * MB,
+  /** The deepest layer (the root is 0). */
+  maxDepth: 500,
+  /** Loading happens before the call is sent, so it must leave room within the relay's wait. */
+  deadlineMs: 60_000,
+};
+/** Largest layers file, embedded images included; and its largest part that is not images. */
+const MAX_FILE_BYTES = 80 * MB;
+const MAX_DATA_BYTES = 16 * MB;
+/** Failure reasons kept in `notes`, and notes kept from the export. */
 const MAX_REASONS = 3;
-/** Images loaded at the same time, by a pool of workers. Results are committed in document order. */
-export const HTML_IMAGE_CONCURRENCY = 4;
-/**
- * Images loaded but not yet committed (waiting on an earlier one, in document order), at most:
- * a worker starts no image this many places past the next one to commit.
- */
-export const HTML_IMAGE_PENDING = 2 * HTML_IMAGE_CONCURRENCY;
-/**
- * How long one import's images may take to load, all together. Loading happens before the call
- * is sent (and before its job exists), so it must leave room within the relay's wait for an answer.
- */
-export const HTML_IMAGE_DEADLINE_MS = 60_000;
+/** Images loading at once, and how far past the next one to place an image may start. */
+const CONCURRENCY = 4;
+const LOOKAHEAD = 2 * CONCURRENCY;
 
-export interface HtmlImageDeps {
-  /** The MCP server working directory: files must resolve inside it. */
-  workspaceRoot: string;
-  /** Shrinks images over 4096 px. */
-  runner: Pick<ImageRunner, "run">;
-  /** Downloads an http(s) image; defaults to the DNS-pinned fetch. */
-  fetchImage?: (url: string) => Promise<Uint8Array>;
-  /** Test seams for the limits. */
-  maxImages?: number;
-  maxBytes?: number;
-  maxDepth?: number;
-  deadlineMs?: number;
-}
+type Fill = Record<string, unknown>;
+type Layer = Record<string, unknown> & { fills?: unknown; children?: unknown };
 
 /** What the relay left out of an import: counts by feature, and a few short reasons. */
 export interface HtmlImageReport {
@@ -101,221 +37,191 @@ export interface HtmlImageReport {
   notes: string[];
 }
 
-type Fill = Record<string, unknown>;
-type Layer = Record<string, unknown> & { fills?: unknown; children?: unknown };
-
-/**
- * An IMAGE fill that names a url, or an image in the export's inline table, but carries no bytes
- * the plugin could upload.
- */
-function needsLoading(fill: unknown): fill is Fill {
-  if (!fill || typeof fill !== "object") return false;
-  const f = fill as Fill;
-  return (
-    f.type === "IMAGE" &&
-    (typeof f.url === "string" || typeof f.relayInlineRef === "string") &&
-    f.intArr === undefined &&
-    f.bytesBase64 === undefined &&
-    (typeof f.imageHash !== "string" || f.imageHash.length === 0)
-  );
+export interface HtmlImageDeps {
+  workspaceRoot: string;
+  runner: Pick<ImageRunner, "run">;
+  fetchImage?: (url: string) => Promise<Uint8Array>;
+  /** Test seam. */
+  limits?: Partial<typeof LIMITS>;
 }
 
-/**
- * The browser export's `relayInlineImages` table: ref → data URL. Anything but a data URL is
- * ignored, so those fills fall back to their own url.
- */
-/** The export's own notes, bounded: strings only, at most 3, each cut to 300 characters. */
-function exportNotesOf(value: unknown): string[] {
-  if (!Array.isArray(value)) return [];
-  return value
-    .filter((note): note is string => typeof note === "string" && note.length > 0)
-    .slice(0, MAX_REASONS)
-    .map((note) => (note.length > 300 ? `${note.slice(0, 299)}…` : note));
-}
-
-function inlineTable(value: unknown): Map<string, string> {
-  const table = new Map<string, string>();
-  if (!value || typeof value !== "object" || Array.isArray(value)) return table;
-  for (const [ref, dataUrl] of Object.entries(value)) {
-    if (typeof dataUrl === "string" && /^data:/i.test(dataUrl)) table.set(ref, dataUrl);
-  }
-  return table;
-}
-
-/** Every layer with its depth (the root is 0), parents first, without recursion. */
-function walk(root: unknown): Array<{ layer: Layer; depth: number }> {
-  const out: Array<{ layer: Layer; depth: number }> = [];
-  const stack: Array<{ layer: unknown; depth: number }> = [{ layer: root, depth: 0 }];
+/** Every layer with its depth, parents first, without recursion. */
+function* walk(root: unknown): Generator<{ layer: Layer; fills: unknown[]; depth: number }> {
+  const stack = [{ layer: root as Layer, depth: 0 }];
   while (stack.length > 0) {
     const { layer, depth } = stack.pop()!;
     if (!layer || typeof layer !== "object") continue;
-    out.push({ layer: layer as Layer, depth });
-    const children = (layer as Layer).children;
-    if (Array.isArray(children)) {
-      for (let i = children.length - 1; i >= 0; i--) {
-        stack.push({ layer: children[i], depth: depth + 1 });
-      }
+    yield { layer, fills: Array.isArray(layer.fills) ? layer.fills : [], depth };
+    if (!Array.isArray(layer.children)) continue;
+    for (const child of [...layer.children].reverse())
+      stack.push({ layer: child, depth: depth + 1 });
+  }
+}
+
+const isDataUrl = (value: unknown): value is string =>
+  typeof value === "string" && /^data:/i.test(value);
+
+/** The browser export's images, each once: ref → data URL. Anything else in it is ignored. */
+function inlineImages(root: Layer): Map<string, string> {
+  const table = root.relayInlineImages;
+  if (!table || typeof table !== "object" || Array.isArray(table)) return new Map();
+  return new Map(Object.entries(table).filter((entry) => isDataUrl(entry[1])));
+}
+
+/** How many characters of a layer tree are embedded images, in its fills and its table. */
+export function imageDataUrlChars(root: Layer): number {
+  let total = 0;
+  for (const image of inlineImages(root).values()) total += image.length;
+  for (const { fills } of walk(root)) {
+    for (const fill of fills as Array<Fill | null>) {
+      if (fill?.type === "IMAGE" && isDataUrl(fill.url)) total += fill.url.length;
     }
   }
-  return out;
+  return total;
 }
+
+/** An IMAGE fill that names an image but carries no bytes the plugin could upload. */
+function needsLoading(fill: unknown): fill is Fill {
+  if (!fill || typeof fill !== "object") return false;
+  const { type, url, relayInlineRef, intArr, bytesBase64, imageHash } = fill as Fill;
+  const named = typeof url === "string" || typeof relayInlineRef === "string";
+  const hasBytes = intArr !== undefined || bytesBase64 !== undefined;
+  return type === "IMAGE" && named && !hasBytes && (typeof imageHash !== "string" || !imageHash);
+}
+
+const cut = (text: string, max: number): string =>
+  text.length > max ? `${text.slice(0, max - 1)}…` : text;
 
 /** A url short enough for a note: data URLs lose their payload. */
-function shortUrl(url: string): string {
-  if (url.startsWith("data:")) return `${url.slice(0, url.indexOf(",") + 1 || 30)}…`;
-  return url.length > 120 ? `${url.slice(0, 119)}…` : url;
-}
+const shortUrl = (url: string): string =>
+  url.startsWith("data:") ? `${url.slice(0, url.indexOf(",") + 1 || 30)}…` : cut(url, 120);
 
-/** A `file:` url becomes a path; anything else goes to resolveImageSource as it is. */
-function toSource(url: string): string {
-  return /^file:/i.test(url) ? fileURLToPath(url) : url;
-}
-
-function formatSize(bytes: number): string {
-  const mb = bytes / (1024 * 1024);
-  return mb >= 1 ? `${Math.round(mb)} MB` : `${bytes}-byte`;
-}
-
-type Outcome = { base64: string; bytes: number } | { error: string };
-
-/** Figma's image fills take PNG, JPEG and GIF; an SVG would only fail in the plugin. */
-export const SVG_IMAGE_REFUSAL =
-  "Figma can't use an SVG file as an image fill: inline the <svg> in the page or use create_svg.";
-/** Figma's image fills don't take AVIF, and the relay can't decode it. */
-export const AVIF_IMAGE_REFUSAL =
-  "Figma can't use an AVIF image: convert it to PNG or JPEG and point the page at the converted file.";
-
-/**
- * Bytes Figma's createImage accepts. A WebP becomes a PNG (prepareImage already turned one over
- * 4096 px into a PNG); SVG and AVIF are refused with what to do instead. Anything unrecognised
- * goes through: the plugin reports a bad image.
- */
-async function figmaReady(base64: string, runner: Pick<ImageRunner, "run">): Promise<string> {
+/** An image's base64 bytes as Figma's createImage accepts them. */
+async function loadImage(url: string, deps: HtmlImageDeps): Promise<string> {
+  const { runner } = deps;
+  const source = await resolveImageSource(
+    /^file:/i.test(url) ? fileURLToPath(url) : url,
+    deps.workspaceRoot,
+    deps.fetchImage
+  );
+  const { base64 } = await prepareImage(source, {
+    downscale: true,
+    runner,
+    retry: "point the page at the converted file and export again",
+  });
   const bytes = Buffer.from(base64, "base64");
-  const format = sniffImageFormat(bytes);
-  if (format === "svg") throw new Error(SVG_IMAGE_REFUSAL);
-  if (format === "avif") throw new Error(AVIF_IMAGE_REFUSAL);
-  if (format !== "webp") return base64;
-  const out = await runner.run<{ bytes: Uint8Array }>(bytes, { kind: "transform", format: "png" });
-  return Buffer.from(out.bytes).toString("base64");
+  switch (sniffImageFormat(bytes)) {
+    case "svg":
+      throw new Error(
+        "Figma can't use an SVG file as an image fill: inline the <svg> in the page or use create_svg."
+      );
+    case "avif":
+      throw new Error(
+        "Figma can't use an AVIF image: convert it to PNG or JPEG and point the page at the converted file."
+      );
+    case "webp": {
+      const op = { kind: "transform", format: "png" } as const;
+      const out = await runner.run<{ bytes: Uint8Array }>(bytes, op);
+      return Buffer.from(out.bytes).toString("base64");
+    }
+    default:
+      return base64; // The plugin reports a bad image.
+  }
 }
 
-/**
- * Load every image an html-figma layer tree names, so the plugin receives bytes. A fill whose
- * `relayInlineRef` names a data URL in the root's `relayInlineImages` table (the relay's browser
- * export stores each image once there) loads from it; any other IMAGE fill with a `url` and no
- * bytes is resolved like create_image's source (data URL, http(s) through the DNS-pinned fetch,
- * or a path or `file:` url inside the working directory). Images are shrunk to 4096 px when
- * larger. Each distinct image loads once and is sent once: the root layer gains `relayImages`
- * (ref → base64) and each fill a `relayImageRef` in place of its `url`. A fill that can't load,
- * that is still loading after 60 s, or that falls past 100 images, 48 MB or 500 levels deep, is
- * removed from its layer and counted under `image-not-loaded`. Four load at a time, committed in
- * document order; loading stops at the first image the 48 MB can't fit. The tree is changed in
- * place.
- */
-export async function resolveHtmlImages(
-  root: unknown,
-  deps: HtmlImageDeps
-): Promise<HtmlImageReport> {
-  const maxImages = deps.maxImages ?? MAX_HTML_IMAGES;
-  const maxBytes = deps.maxBytes ?? MAX_HTML_IMAGE_BYTES;
-  const maxDepth = deps.maxDepth ?? MAX_HTML_LAYER_DEPTH;
-  const deadlineMs = deps.deadlineMs ?? HTML_IMAGE_DEADLINE_MS;
-  const fetchImage = deps.fetchImage ?? fetchImageBytes;
-  const cache = new ImageCache();
-  if (!root || typeof root !== "object") return { skipped: {}, notes: [] };
-  // Only the table built here is sent; one the JSON brought along is not trusted.
-  delete (root as Layer).relayImages;
-  // The browser export's images, each once (ref → data URL); read here, never sent on.
-  const inline = inlineTable((root as Layer).relayInlineImages);
-  delete (root as Layer).relayInlineImages;
-  // What the browser export left out (embedded images over its limits), said in its own words:
-  // kept for the report, at most a few short strings, and never sent on as a layer field.
-  const exportNotes = exportNotesOf((root as Layer).relayExportNotes);
-  delete (root as Layer).relayExportNotes;
-
-  // Distinct images in document order (by inline ref, else url), with the fills that use each.
-  const users = new Map<string, { source: string; label: string; fills: Fill[] }>();
-  const withFills: Layer[] = [];
-  const dropped = new Set<Fill>();
-  const notes: string[] = [];
-  const limitNotes: string[] = [];
-  for (const { layer, depth } of walk(root)) {
-    if (!Array.isArray(layer.fills)) continue;
-    withFills.push(layer);
-    for (const fill of layer.fills) {
-      if (!needsLoading(fill)) continue;
-      if (depth > maxDepth) {
-        if (dropped.size === 0) {
-          limitNotes.push(
-            `Images in layers nested more than ${maxDepth} levels deep were left out.`
-          );
-        }
-        dropped.add(fill);
-        continue;
-      }
-      const ref = typeof fill.relayInlineRef === "string" ? fill.relayInlineRef : undefined;
-      const embedded = ref === undefined ? undefined : inline.get(ref);
-      const url = typeof fill.url === "string" ? fill.url : undefined;
-      // A ref the table doesn't hold falls back to the fill's own url.
-      const source = embedded ?? url;
-      if (source === undefined) {
-        dropped.add(fill);
-        continue;
-      }
-      const key = embedded !== undefined ? `inline:${ref}` : `url:${url}`;
-      const entry = users.get(key);
-      if (entry) entry.fills.push(fill);
-      else users.set(key, { source, label: url ?? source, fills: [fill] });
-    }
-  }
-
-  const load = async (url: string): Promise<Outcome> => {
+/** Runs at most `free` tasks at a time, in the order they were given. */
+function limiter(free: number) {
+  const waiting: Array<() => void> = [];
+  return async <T>(task: () => Promise<T>): Promise<T> => {
+    if (free > 0) free--;
+    else await new Promise<void>((resolve) => waiting.push(resolve));
     try {
-      const source = await resolveImageSource(toSource(url), deps.workspaceRoot, cache, fetchImage);
-      const prepared = await prepareImage(source, {
-        downscale: true,
-        runner: deps.runner,
-        retry: "point the page at the converted file and export again",
-      });
-      const base64 = await figmaReady(prepared.base64, deps.runner);
-      return { base64, bytes: Buffer.byteLength(base64, "base64") };
-    } catch (err) {
-      return { error: err instanceof Error ? err.message : String(err) };
+      return await task();
+    } finally {
+      const next = waiting.shift();
+      if (next) next();
+      else free++;
     }
   };
+}
 
-  const table: Record<string, string> = {};
-  let nextRef = 0;
-  let totalBytes = 0;
-  const keys = [...users.keys()];
-  const loadable = keys.slice(0, maxImages);
-  if (keys.length > maxImages) {
-    limitNotes.push(
-      `Only the first ${maxImages} images were loaded; images after that were left out.`
-    );
+type Outcome = { base64: string } | { error: string };
+
+/**
+ * Load every image an html-figma layer tree names, so the plugin receives bytes. A fill's image
+ * comes from the root's `relayInlineImages` table, or from its own `url`, which is resolved like
+ * create_image's source. Each distinct image is sent once: the root gains `relayImages`
+ * (ref → base64) and each fill a `relayImageRef` in place of its `url`. A fill that can't load,
+ * or falls past a limit, is removed and counted. Images are placed in document order, and
+ * loading stops at the first one the byte limit can't fit. The tree is changed in place.
+ */
+export async function resolveHtmlImages(
+  root: Layer,
+  deps: HtmlImageDeps
+): Promise<HtmlImageReport> {
+  const { maxImages, maxBytes, maxDepth, deadlineMs } = { ...LIMITS, ...deps.limits };
+  const inline = inlineImages(root);
+  // What the browser export left out, in its own words.
+  const exported = Array.isArray(root.relayExportNotes) ? root.relayExportNotes : [];
+  const exportNotes = exported
+    .filter((note): note is string => typeof note === "string" && note !== "")
+    .slice(0, MAX_REASONS)
+    .map((note) => cut(note, 300));
+  // Never sent on; and a table of images the JSON brought along is not trusted.
+  for (const field of ["relayImages", "relayInlineImages", "relayExportNotes"]) delete root[field];
+
+  const failures: string[] = [];
+  const limits: string[] = [];
+  // Distinct images in document order, with the fills that use each.
+  const images = new Map<string, { source: string; label: string; fills: Fill[] }>();
+  let tooDeep = false;
+  for (const { fills, depth } of walk(root)) {
+    for (const fill of fills.filter(needsLoading)) {
+      if (depth > maxDepth) {
+        tooDeep = true;
+        continue;
+      }
+      const ref = fill.relayInlineRef as string;
+      const url = typeof fill.url === "string" ? fill.url : undefined;
+      const embedded = inline.get(ref);
+      // A ref the table doesn't hold falls back to the fill's own url.
+      const source = embedded ?? url;
+      if (source === undefined) continue;
+      const key = embedded === undefined ? `url:${url}` : `inline:${ref}`;
+      const image = images.get(key) ?? { source, label: url ?? source, fills: [] };
+      images.set(key, image);
+      image.fills.push(fill);
+    }
+  }
+  if (tooDeep) {
+    limits.push(`Images in layers nested more than ${maxDepth} levels deep were left out.`);
+  }
+  if (images.size > maxImages) {
+    limits.push(`Only the first ${maxImages} images were loaded; images after that were left out.`);
   }
 
-  // Commits one loaded image, in document order: into the table while the budget holds. The
-  // first that doesn't fit stops the import's images (loading included).
+  const wanted = [...images.values()].slice(0, maxImages);
+  const table: Record<string, string> = {};
+  let total = 0;
   let stopped = false;
-  const commit = (key: string, outcome: Outcome): void => {
-    const { label, fills } = users.get(key)!;
+  const place = (index: number, outcome: Outcome): void => {
+    const { label, fills } = wanted[index];
     if ("error" in outcome) {
-      if (notes.length < MAX_REASONS) {
-        notes.push(`Image not loaded (${shortUrl(label)}): ${outcome.error.slice(0, 200)}`);
+      if (failures.length < MAX_REASONS) {
+        failures.push(`Image not loaded (${shortUrl(label)}): ${outcome.error.slice(0, 200)}`);
       }
       return;
     }
-    if (totalBytes + outcome.bytes > maxBytes) {
+    total += Buffer.byteLength(outcome.base64, "base64");
+    if (total > maxBytes) {
       stopped = true;
-      limitNotes.push(
-        `Images reached the ${formatSize(maxBytes)} limit for one import; images after that were left out.`
+      const size = maxBytes >= MB ? `${Math.round(maxBytes / MB)} MB` : `${maxBytes}-byte`;
+      limits.push(
+        `Images reached the ${size} limit for one import; images after that were left out.`
       );
       return;
     }
-    totalBytes += outcome.bytes;
-    const ref = `i${nextRef++}`;
+    const ref = `i${Object.keys(table).length}`;
     table[ref] = outcome.base64;
     for (const fill of fills) {
       fill.relayImageRef = ref;
@@ -324,85 +230,114 @@ export async function resolveHtmlImages(
     }
   };
 
-  // A pool of workers, each taking the next image as soon as it is free, until the deadline or
-  // the budget runs out. Results are committed in document order as soon as the ones before
-  // them are, and no worker starts an image more than HTML_IMAGE_PENDING places past the next
-  // to commit, so at most that many loaded payloads are held at once. `null` marks committed.
-  const outcomes: Array<Outcome | null | undefined> = new Array(loadable.length);
-  let next = 0;
-  let committed = 0;
-  let timedOut = false;
-  let waiters: Array<() => void> = [];
-  const wake = () => {
-    const woken = waiters;
-    waiters = [];
-    for (const resolve of woken) resolve();
-  };
-  const commitReady = () => {
-    while (!stopped && committed < loadable.length && outcomes[committed]) {
-      commit(loadable[committed], outcomes[committed]!);
-      outcomes[committed++] = null;
-    }
-    wake();
-  };
-  const worker = async () => {
-    while (!timedOut && !stopped && next < loadable.length) {
-      if (next - committed >= HTML_IMAGE_PENDING) {
-        await new Promise<void>((resolve) => waiters.push(resolve));
-        continue;
-      }
-      const index = next++;
-      const outcome = await load(users.get(loadable[index])!.source);
-      if (timedOut || stopped) return;
-      outcomes[index] = outcome;
-      commitReady();
-    }
-  };
+  const limited = limiter(CONCURRENCY);
+  const loads: Array<Promise<unknown>> = [];
+  const loaded: Array<Outcome | undefined> = [];
+  const start = (index: number) =>
+    limited(async () => {
+      if (stopped) return;
+      loaded[index] = await loadImage(wanted[index].source, deps).then(
+        (base64) => ({ base64 }),
+        (err) => ({ error: errorText(err) })
+      );
+    });
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const deadline = new Promise<void>((resolve) => {
-    timer = setTimeout(() => {
-      timedOut = true;
-      wake();
-      resolve();
-    }, deadlineMs);
-  });
-  const workers = Math.min(HTML_IMAGE_CONCURRENCY, loadable.length);
-  try {
-    await Promise.race([Promise.all(Array.from({ length: workers }, worker)), deadline]);
-  } finally {
-    clearTimeout(timer);
+  const deadline = new Promise<void>((resolve) => (timer = setTimeout(resolve, deadlineMs)));
+  let next = 0;
+  for (; next < wanted.length && !stopped; next++) {
+    while (loads.length < Math.min(wanted.length, next + LOOKAHEAD)) {
+      loads.push(start(loads.length));
+    }
+    await Promise.race([loads[next], deadline]);
+    const outcome = loaded[next];
+    if (!outcome) break; // Out of time.
+    place(next, outcome);
+    loaded[next] = undefined;
   }
-  // Loads still running at the deadline carry on in the background, but their results are not
-  // used: those fills are removed and counted below with the rest. What loaded behind one of
-  // them is committed now, in order.
-  let unloaded = 0;
-  for (let j = committed; j < loadable.length && !stopped; j++) {
-    const outcome = outcomes[j];
-    if (outcome) commit(loadable[j], outcome);
-    else if (outcome === undefined) unloaded += 1;
-    outcomes[j] = null;
+  clearTimeout(timer);
+  // Past the deadline, what loaded behind a slow image is still placed; the rest is not waited for.
+  let late = 0;
+  for (; next < wanted.length && !stopped; next++) {
+    const outcome = loaded[next];
+    if (outcome) place(next, outcome);
+    else late++;
   }
-  if (unloaded > 0) {
-    limitNotes.push(
-      `${unloaded} image${unloaded === 1 ? "" : "s"} had not loaded after ${deadlineMs / 1000} s, the relay's limit for one import, and ${unloaded === 1 ? "was" : "were"} left out.`
+  stopped = true;
+  if (late > 0) {
+    const [images, was] = late === 1 ? ["image", "was"] : ["images", "were"];
+    limits.push(
+      `${late} ${images} had not loaded after ${deadlineMs / 1000} s, the relay's limit for one import, and ${was} left out.`
     );
-  }
-  // Failed, past a limit, or never tried: still waiting for bytes.
-  for (const { fills } of users.values()) {
-    for (const fill of fills) if (needsLoading(fill)) dropped.add(fill);
   }
 
   let removed = 0;
-  for (const layer of withFills) {
-    const fills = layer.fills as unknown[];
-    const kept = fills.filter((fill) => !dropped.has(fill as Fill));
+  for (const { layer, fills } of walk(root)) {
+    const kept = fills.filter((fill) => !needsLoading(fill));
+    if (kept.length === fills.length) continue;
     removed += fills.length - kept.length;
-    if (kept.length !== fills.length) layer.fills = kept;
+    layer.fills = kept;
   }
-  if (nextRef > 0) (root as Layer).relayImages = table;
-
+  if (Object.keys(table).length > 0) root.relayImages = table;
   return {
-    skipped: removed > 0 ? { [IMAGE_NOT_LOADED]: removed } : {},
-    notes: [...exportNotes, ...notes, ...limitNotes],
+    skipped: removed > 0 ? { "image-not-loaded": removed } : {},
+    notes: [...exportNotes, ...failures, ...limits],
   };
+}
+
+/** Rounded up, so a size just over a limit never reads as the limit. */
+const megabytes = (bytes: number): string => `${Math.ceil((bytes / MB) * 10) / 10} MB`;
+
+const NARROWER =
+  "Nothing was imported. Export a narrower part of the page, e.g. htmlFigma.htmlToFigmaAsync('#main')";
+
+/**
+ * Loads an import_html_layers source and its images: the layer tree as the plugin should get it,
+ * what the relay left out, and the SHA-256 of the file (the call's identity for a requestKey).
+ */
+export async function loadHtmlImport(
+  source: string,
+  workspaceRoot: string,
+  deps: Omit<HtmlImageDeps, "workspaceRoot">
+): Promise<{ layers: Layer; images: HtmlImageReport; sourceSha256: string }> {
+  const { bytes, size } = await readWorkspaceFile(workspaceRoot, source, {
+    maxBytes: MAX_FILE_BYTES,
+    refusals: {
+      outside: (root) => `layers source must be inside the MCP server working directory: ${root}`,
+      notFound: `Layers source not found: ${source}`,
+      notFile: `Layers source is not a regular file: ${source}`,
+      tooBig: (size) =>
+        `The layers file is ${megabytes(size)}; the relay accepts layers files up to ${megabytes(MAX_FILE_BYTES)}, embedded images included. ${NARROWER}, or export with htmlFigma.htmlToFigmaAsync('body', { inlineImages: false }), which keeps image web addresses for the relay to load itself instead of embedding them.`,
+      changed: (when) =>
+        `The layers file changed while it was being ${when}: ${source}. Wait until nothing is writing it, then retry.`,
+    },
+  });
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(Buffer.from(bytes.buffer, bytes.byteOffset, size).toString("utf8"));
+  } catch {
+    throw new Error(`Layers source is not valid JSON: ${source}`);
+  }
+  // htmlToFigma() returns a single root layer; tolerate a one-element array.
+  const layers = (Array.isArray(parsed) ? parsed[0] : parsed) as Layer | null | undefined;
+  if (typeof layers !== "object" || typeof layers?.type !== "string") {
+    throw new Error(
+      "Layers JSON must be an html-figma LayerNode tree (object with a `type` field)"
+    );
+  }
+  const dataBytes = size - imageDataUrlChars(layers);
+  if (dataBytes > MAX_DATA_BYTES) {
+    throw new Error(
+      `The layers file is ${megabytes(size)} and ${megabytes(dataBytes)} of it is not image data; the relay accepts ${megabytes(MAX_DATA_BYTES)} of layers besides embedded images. ${NARROWER}.`
+    );
+  }
+  let deepest = 0;
+  for (const { depth } of walk(layers)) deepest = Math.max(deepest, depth);
+  if (deepest > LIMITS.maxDepth) {
+    // The plugin words its own refusal the same way.
+    throw new Error(
+      `The layers are nested ${deepest} levels deep; the relay imports at most ${LIMITS.maxDepth}. ${NARROWER}, and try again.`
+    );
+  }
+  const images = await resolveHtmlImages(layers, { workspaceRoot, ...deps });
+  return { layers, images, sourceSha256: createHash("sha256").update(bytes).digest("hex") };
 }

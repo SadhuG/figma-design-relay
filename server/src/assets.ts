@@ -1,8 +1,8 @@
 import { mkdir, realpath, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { slugOf, walkNodes, type SerializedNode } from "./codegen/tokens.js";
+import type { FileSender } from "./same-file.js";
 import { resolveWorkspacePath } from "./workspace-path.js";
-import type { SerializedNode } from "./codegen/tokens.js";
-import type { ScreenshotSender } from "./tools.js";
 
 export interface AssetRecord {
   nodeId: string;
@@ -13,173 +13,74 @@ export interface AssetRecord {
   bytes: number;
 }
 
-const VECTOR_TYPES = new Set(["VECTOR", "BOOLEAN_OPERATION", "STAR", "POLYGON", "LINE"]);
+const VECTORS = new Set("VECTOR BOOLEAN_OPERATION STAR POLYGON LINE".split(" "));
+/** One icon when all inside is vector-ish; in a design system an icon is an INSTANCE. */
+const CONTAINERS = new Set("GROUP FRAME INSTANCE COMPONENT".split(" "));
+/** Shapes that may sit beside an icon's vectors, but never make one alone. */
+const SHAPES = new Set(["RECTANGLE", "ELLIPSE"]);
 
-/**
- * Containers that count as one icon when everything inside them is a vector.
- * INSTANCE and COMPONENT are here because that is how icons actually appear in
- * a design system: `google-logo-color` is an instance of an icon component.
- */
-const ICON_CONTAINER_TYPES = new Set(["GROUP", "FRAME", "INSTANCE", "COMPONENT"]);
+const isVectorish = ({ type, children = [] }: SerializedNode): boolean =>
+  VECTORS.has(type) ||
+  SHAPES.has(type) ||
+  (CONTAINERS.has(type) && children.length > 0 && children.every(isVectorish));
 
-/**
- * Primitive shapes that may sit inside an icon beside its vectors — a badge
- * dot, a background plate. They never make a container an icon on their own.
- */
-const ICON_SHAPE_TYPES = new Set(["RECTANGLE", "ELLIPSE"]);
+const holdsVector = ({ type, children = [] }: SerializedNode): boolean =>
+  VECTORS.has(type) || (CONTAINERS.has(type) && children.some(holdsVector));
 
-/**
- * True when every descendant is vector-ish — vectors, primitive shapes, or
- * nested containers of the same — and at least one is a real vector. Nested
- * groups are the norm inside icons, so the rule recurses rather than treating
- * a group beside a vector as a reason to shatter the icon.
- */
-const isIcon = (node: SerializedNode): boolean => {
-  if (!ICON_CONTAINER_TYPES.has(node.type)) return false;
-  const children = node.children ?? [];
-  if (children.length === 0) return false;
+const isIcon = (node: SerializedNode): boolean =>
+  CONTAINERS.has(node.type) && isVectorish(node) && holdsVector(node);
 
-  let sawVector = false;
-  const vectorOnly = (part: SerializedNode): boolean => {
-    if (VECTOR_TYPES.has(part.type)) {
-      sawVector = true;
-      return true;
-    }
-    if (ICON_SHAPE_TYPES.has(part.type)) return true;
-    if (ICON_CONTAINER_TYPES.has(part.type)) {
-      const inner = part.children ?? [];
-      return inner.length > 0 && inner.every(vectorOnly);
-    }
-    return false;
-  };
+/** Image fills count on a leaf only: a container's would bake its text into the export. */
+const isImageLeaf = ({ styles, children = [] }: SerializedNode): boolean =>
+  children.length === 0 &&
+  Array.isArray(styles?.fills) &&
+  styles.fills.some(({ type }) => type === "IMAGE");
 
-  return children.every(vectorOnly) && sawVector;
-};
+/** The nodes worth exporting as files, in document order; nothing inside one is listed too. */
+export const findExportableNodes = (node: SerializedNode): string[] =>
+  VECTORS.has(node.type) || isImageLeaf(node) || isIcon(node)
+    ? [node.id]
+    : (node.children ?? []).flatMap(findExportableNodes);
 
-const hasImageFill = (node: SerializedNode): boolean => {
-  const fills = (node.styles as { fills?: Array<{ type?: string }> } | undefined)?.fills;
-  return Array.isArray(fills) && fills.some((fill) => fill.type === "IMAGE");
-};
+/** How many containers the serializer cut at its depth limit, whose icons nobody saw. */
+export const countCollapsedContainers = (root: SerializedNode): number =>
+  [...walkNodes(root)].filter(({ children, childCount = 0 }) => !children && childCount > 0).length;
 
-/**
- * Finds the nodes worth exporting as files.
- *
- * A vector group is exported whole — descending into its paths would produce a
- * pile of fragments no agent can reassemble — so the walk stops at the first
- * exportable ancestor.
- * @param root - The serialized root.
- * @returns Node ids, in document order.
- */
-export const findExportableNodes = (root: SerializedNode): string[] => {
-  const ids: string[] = [];
-
-  // An image-filled container (a hero with a background photo) is a layout,
-  // not an asset: exporting it whole would bake its text into the SVG and hide
-  // the icons inside it. Only an image-filled leaf is exported as an image.
-  const isImageLeaf = (node: SerializedNode): boolean =>
-    hasImageFill(node) && (node.children ?? []).length === 0;
-
-  const walk = (node: SerializedNode): void => {
-    if (VECTOR_TYPES.has(node.type) || isImageLeaf(node) || isIcon(node)) {
-      ids.push(node.id);
-      return;
-    }
-    for (const child of node.children ?? []) walk(child);
-  };
-
-  walk(root);
-  return ids;
-};
-
-/**
- * Counts containers the serializer cut off at its depth limit. Nothing inside
- * them was walked, so an icon there is neither exported nor recognised.
- * @param root - The serialized root.
- * @returns How many nodes carry a `childCount` in place of children.
- */
-export const countCollapsedContainers = (root: SerializedNode): number => {
-  let count = 0;
-  const walk = (node: SerializedNode): void => {
-    if (node.children === undefined && typeof node.childCount === "number" && node.childCount > 0) {
-      count += 1;
-    }
-    for (const child of node.children ?? []) walk(child);
-  };
-  walk(root);
-  return count;
-};
-
-/**
- * Makes a filesystem-safe stem from a layer name and node id. The id's
- * separators are mapped, not stripped: `1:234` and `12:34` must not both
- * become `1234`, or the second export silently overwrites the first.
- */
-const fileStem = (name: string, nodeId: string): string => {
-  const base = name
-    .trim()
-    .toLowerCase()
-    .replace(/[\s/_]+/g, "-")
-    .replace(/[^a-z0-9-]/g, "")
-    .replace(/-+/g, "-");
+/** The id's separators are mapped, not dropped: 1:234 and 12:34 must not share a file. */
+function fileStem(name: string, nodeId: string): string {
+  const base = slugOf(name);
   const id = nodeId
     .replace(/:/g, "-")
     .replace(/;/g, "_")
     .replace(/[^a-z0-9_-]/gi, "");
   return base ? `${base}-${id}` : id;
-};
+}
 
-/**
- * Exports nodes to files under `outputDir` and returns their relative paths.
- *
- * `outputDir` must resolve inside the MCP server's working directory, matching
- * the containment `import_html_layers` and `save_screenshots` enforce.
- * @param sender - Bridge sender used to request the exports.
- * @param nodeIds - Nodes to export.
- * @param outputDir - Directory relative to the working directory.
- * @param fileKey - Optional target file when several are connected.
- * @returns One record per exported file.
- * @throws When `outputDir` escapes the working directory.
- */
-export const exportAssets = async (
-  sender: ScreenshotSender,
+/** Export nodes as SVG files into a folder that must resolve inside the working directory. */
+export async function exportAssets(
+  sender: FileSender,
   nodeIds: string[],
-  outputDir: string,
-  fileKey?: string
-): Promise<AssetRecord[]> => {
+  outputDir: string
+): Promise<AssetRecord[]> {
   if (nodeIds.length === 0) return [];
-
   const root = await realpath(process.cwd());
   const target = await resolveWorkspacePath(root, outputDir, "assetDir");
   await mkdir(target, { recursive: true });
-  const resolved = await realpath(target);
-  await resolveWorkspacePath(root, resolved, "assetDir");
+  const folder = await realpath(target);
+  await resolveWorkspacePath(root, folder, "assetDir");
 
-  const response = await sender.sendWithParams(
-    "get_screenshot",
-    nodeIds,
-    { format: "SVG", clip: true },
-    fileKey
-  );
-  if (response.error) throw new Error(response.error);
-
-  const exports = (
-    response.data as { exports?: Array<{ nodeId: string; nodeName: string; base64: string }> }
-  )?.exports;
+  const params = { format: "SVG", clip: true };
+  const { error, data } = await sender.sendWithParams("get_screenshot", nodeIds, params);
+  if (error) throw new Error(error);
+  const { exports } = (data ?? {}) as { exports?: Array<Record<string, string>> };
   if (!Array.isArray(exports)) return [];
-
   const records: AssetRecord[] = [];
-  for (const item of exports) {
-    const bytes = Buffer.from(item.base64, "base64");
-    const file = `${fileStem(item.nodeName, item.nodeId)}.svg`;
-    const output = await resolveWorkspacePath(root, path.join(resolved, file), "asset file");
-    await writeFile(output, bytes);
-    records.push({
-      nodeId: item.nodeId,
-      nodeName: item.nodeName,
-      file: path.relative(root, path.join(resolved, file)).split(path.sep).join("/"),
-      format: "SVG",
-      bytes: bytes.length,
-    });
+  for (const { nodeId, nodeName, base64 } of exports) {
+    const bytes = Buffer.from(base64, "base64");
+    const file = path.join(folder, `${fileStem(nodeName, nodeId)}.svg`);
+    await writeFile(await resolveWorkspacePath(root, file, "asset file"), bytes);
+    const relative = path.relative(root, file).split(path.sep).join("/");
+    records.push({ nodeId, nodeName, file: relative, format: "SVG", bytes: bytes.length });
   }
   return records;
-};
+}

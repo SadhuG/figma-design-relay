@@ -1,265 +1,151 @@
 import path from "node:path";
-import { parseFigmaUrl } from "./url.js";
 
 export interface Mapping {
-  /** The code component's identifier as written, e.g. `Button` or `Icons.Search`. */
+  /** As written in code, e.g. `Button` or `Icons.Search`. */
   component: string;
   fileKey: string;
   nodeId: string;
   /** Workspace-relative path of the file declaring the mapping. */
   source: string;
-  /**
-   * Where the component is imported from: a workspace-relative path for a
-   * relative import, the specifier as written for a package. Unset when the
-   * file does not import it.
-   */
+  /** Workspace-relative for a relative import, else as written; absent when not imported. */
   importPath?: string;
-  /** Prop names declared in the options object, in source order. */
+  /** Prop names in the options object, in source order. */
   props: string[];
 }
 
 export interface ParseResult {
   mappings: Mapping[];
-  /** One message per call this scanner could not read. Never silent. */
+  /** One message per call the scanner could not read: unsaid, its component reads as unmapped. */
   errors: string[];
 }
 
-const OPENERS = "([{";
-const CLOSERS = ")]}";
+/** The file key and colon-form node id in a Figma URL, or null when it names no node. */
+export function parseFigmaUrl(url: string): { fileKey: string; nodeId: string } | null {
+  if (!URL.canParse(url)) return null;
+  const { hostname, pathname, searchParams } = new URL(url);
+  const fileKey = /^\/(?:design|file|board|slides)\/([A-Za-z0-9]+)/.exec(pathname)?.[1];
+  const nodeId = searchParams.get("node-id")?.replace(/-/g, ":") ?? "";
+  if (!fileKey || !/(^|\.)figma\.com$/.test(hostname) || !/^\d+:\d+$/.test(nodeId)) return null;
+  return { fileKey, nodeId };
+}
 
-/**
- * Blanks out string and comment contents so a scan sees only code structure.
- * Positions are preserved, so indices into the mask are valid in the original.
- */
+export const escapeRegExp = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** Whether `text` holds `name` as a whole identifier. */
+export const identifier = (name: string): string =>
+  String.raw`(?:^|[^\w$])${escapeRegExp(name)}(?:[^\w$]|$)`;
+
+const LITERALS = /\/\/[^\n]*|\/\*[\s\S]*?(?:\*\/|$)|(["'`])((?:\\[\s\S]|(?!\1)[^\\])*)(\1?)/g;
+
+/** Blank out comments and string contents, so a scan sees only structure at the same indices. */
 const maskLiterals = (source: string): string => {
-  const out = source.split("");
-  let i = 0;
-  while (i < source.length) {
-    const ch = source[i];
-    const next = source[i + 1];
-
-    if (ch === "/" && next === "/") {
-      while (i < source.length && source[i] !== "\n") out[i++] = " ";
-      continue;
-    }
-    if (ch === "/" && next === "*") {
-      const end = source.indexOf("*/", i + 2);
-      const stop = end === -1 ? source.length : end + 2;
-      while (i < stop) ((out[i] = source[i] === "\n" ? "\n" : " "), i++);
-      continue;
-    }
-    if (ch === '"' || ch === "'" || ch === "`") {
-      const quote = ch;
-      i++;
-      while (i < source.length) {
-        if (source[i] === "\\") {
-          out[i] = " ";
-          out[i + 1] = " ";
-          i += 2;
-          continue;
-        }
-        if (source[i] === quote) break;
-        out[i] = source[i] === "\n" ? "\n" : " ";
-        i++;
-      }
-      i++;
-      continue;
-    }
-    i++;
-  }
-  return out.join("");
+  const blank = (text: string) => text.replace(/[^\n]/g, " ");
+  return source.replace(LITERALS, (all, quote?: string, body = "", close = "") =>
+    quote ? quote + blank(body) + close : blank(all)
+  );
 };
 
-/** Returns the index of the bracket matching the one at `open`, or -1. */
-const matchBracket = (mask: string, open: number): number => {
-  const stack: string[] = [];
-  for (let i = open; i < mask.length; i++) {
-    const ch = mask[i];
-    if (OPENERS.includes(ch)) stack.push(ch);
-    else if (CLOSERS.includes(ch)) {
-      stack.pop();
-      if (stack.length === 0) return i;
-    }
-  }
-  return -1;
-};
+type Span = [from: number, to: number];
 
-/** Splits an argument list on commas that sit at depth zero. */
-const splitArgs = (mask: string, from: number, to: number): Array<[number, number]> => {
-  const spans: Array<[number, number]> = [];
+/** From an opening bracket: the index of its match (or -1), and the spans between its commas. */
+function readBrackets(mask: string, open: number): { close: number; items: Span[] } {
+  const items: Span[] = [];
   let depth = 0;
-  let start = from;
-  for (let i = from; i < to; i++) {
-    const ch = mask[i];
-    if (OPENERS.includes(ch)) depth++;
-    else if (CLOSERS.includes(ch)) depth--;
-    else if (ch === "," && depth === 0) {
-      spans.push([start, i]);
+  let start = open + 1;
+  for (let i = open; i < mask.length; i++) {
+    if ("([{".includes(mask[i])) depth++;
+    else if (")]}".includes(mask[i])) {
+      if (--depth === 0) return { close: i, items: [...items, [start, i]] };
+    } else if (mask[i] === "," && depth === 1) {
+      items.push([start, i]);
       start = i + 1;
     }
   }
-  spans.push([start, to]);
-  return spans;
-};
+  return { close: -1, items };
+}
 
-/** Reads the prop names declared in `props: { ... }` inside the options object. */
-const readProps = (source: string, mask: string, from: number, to: number): string[] => {
+/** The names in `props: { ... }` inside the options object. */
+function readProps(source: string, mask: string, [from, to]: Span): string[] {
   const key = mask.slice(from, to).search(/\bprops\s*:/);
-  if (key === -1) return [];
-  const brace = mask.indexOf("{", from + key);
+  const brace = key === -1 ? -1 : mask.indexOf("{", from + key);
   if (brace === -1 || brace >= to) return [];
-  const close = matchBracket(mask, brace);
+  const { close, items } = readBrackets(mask, brace);
   if (close === -1) return [];
+  return items.flatMap(([start, end]) => {
+    const colon = mask.slice(start, end).indexOf(":");
+    const name = colon === -1 ? "" : source.slice(start, start + colon).trim();
+    const quoted = /^(["'])(.*)\1$/.exec(name);
+    if (quoted) return [quoted[2]];
+    return /^[A-Za-z_$][\w$]*$/.test(name) ? [name] : [];
+  });
+}
 
-  const names: string[] = [];
-  let depth = 0;
-  let atKey = true;
-  let buffer = "";
-  for (let i = brace + 1; i < close; i++) {
-    const ch = mask[i];
-    if (OPENERS.includes(ch)) depth++;
-    else if (CLOSERS.includes(ch)) depth--;
-    else if (depth === 0 && ch === ":") {
-      if (atKey) {
-        const name = buffer.trim();
-        const quoted = name.match(/^(["'])(.*)\1$/);
-        if (quoted) names.push(quoted[2]);
-        else if (/^[A-Za-z_$][\w$]*$/.test(name)) names.push(name);
-        atKey = false;
-      }
-      buffer = "";
-      continue;
-    } else if (depth === 0 && ch === ",") {
-      atKey = true;
-      buffer = "";
-      continue;
-    }
-    if (depth === 0 && atKey) buffer += source[i];
-  }
-  return names;
-};
-
-/** A \`figma.connect(\` or \`figma.connect<Props>(\` call site. */
-const callPattern = (): RegExp => /\bfigma\s*\.\s*connect\s*(?:<[^()]*?>\s*)?\(/g;
-
-/**
- * Removes comments without tracking strings \u2014 deliberately naive, so it
- * cannot be confused the way the mask can. \`https://\` survives because a line
- * comment must not follow a colon.
- */
-const stripComments = (source: string): string =>
-  source
-    .replace(/\/\*[\s\S]*?\*\//g, "")
-    .split("\n")
-    .map((line) => line.replace(/(^|[^:])\/\/.*$/, "$1"))
-    .join("\n");
-
-const IMPORT = /\bimport\s+([^;]*?)\s+from\s+["']([^"']+)["']/g;
-
-/** Escapes a string for literal use inside a `RegExp`. */
-export const escapeRegExp = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-
-/**
- * Finds where `component` is imported from. `Icons.Search` is matched by its
- * root identifier, `Icons`. Imports inside comments are skipped.
- */
-const readImportPath = (
-  source: string,
-  mask: string,
-  component: string,
-  sourcePath: string
-): string | undefined => {
-  const root = component.split(".")[0];
-  const named = new RegExp(String.raw`(^|[^\w$])${escapeRegExp(root)}([^\w$]|$)`);
-  for (const match of source.matchAll(IMPORT)) {
-    if (mask[match.index] !== "i" || !named.test(match[1])) continue;
-    const specifier = match[2];
+/** Where the component (`Icons` for `Icons.Search`) is imported from. */
+function readImportPath(source: string, mask: string, component: string, file: string) {
+  const named = new RegExp(identifier(component.split(".")[0]));
+  for (const match of source.matchAll(/\bimport\s+([^;]*?)\s+from\s+["']([^"']+)["']/g)) {
+    const [, names, specifier] = match;
+    if (mask[match.index] !== "i" || !named.test(names)) continue;
     if (!specifier.startsWith(".")) return specifier;
-    return path.posix.normalize(path.posix.join(path.posix.dirname(sourcePath), specifier));
+    return path.posix.join(path.posix.dirname(file), specifier);
   }
   return undefined;
-};
+}
 
-/**
- * Extracts every `figma.connect(...)` mapping from one Code Connect file.
- *
- * A call the scanner cannot read is reported in `errors` with its file and
- * line, never dropped — silence would make an agent believe a mapped component
- * is unmapped and generate a fresh one.
- * @param source - The file's contents.
- * @param sourcePath - Workspace-relative path, used in results and errors.
- */
-export const parseCodeConnect = (source: string, sourcePath: string): ParseResult => {
+/** `figma.connect(` or `figma.connect<Props>(`. */
+const CALL = /\bfigma\s*\.\s*connect\s*(?:<[^()]*?>\s*)?\(/g;
+
+/** Drop comments without tracking strings, so the count can't be fooled the way the mask can. */
+const stripComments = (source: string): string =>
+  source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/.*$/gm, "$1");
+
+/** Every `figma.connect(...)` mapping in one Code Connect file. */
+export function parseCodeConnect(source: string, file: string): ParseResult {
   const mask = maskLiterals(source);
   const mappings: Mapping[] = [];
   const errors: string[] = [];
-
-  const CALL = callPattern();
-  let match: RegExpExecArray | null;
   let seen = 0;
-  let stopped = false;
-
-  while ((match = CALL.exec(mask)) !== null) {
+  let resume = 0;
+  for (const match of mask.matchAll(CALL)) {
+    if (match.index < resume) continue;
     seen++;
-    const open = match.index + match[0].length - 1;
-    const line = source.slice(0, match.index).split("\n").length;
-    const close = matchBracket(mask, open);
+    const at = `${file}:${source.slice(0, match.index).split("\n").length}`;
+    const { close, items } = readBrackets(mask, match.index + match[0].length - 1);
     if (close === -1) {
-      // An unbalanced call usually means a stray quote — an apostrophe in JSX
-      // text — swallowed the source after it, so later calls are not visible.
       errors.push(
-        `${sourcePath}:${line} — unterminated figma.connect(...) call; the rest of the file ` +
-          `was not read. An apostrophe in JSX text (Don't) is the usual cause — write it as &apos;.`
+        `${at} — unterminated figma.connect(...) call; the rest of the file was not read. An apostrophe in JSX text (Don't) is the usual cause — write it as &apos;.`
       );
-      stopped = true;
-      break;
+      return { mappings, errors };
     }
-
-    const args = splitArgs(mask, open + 1, close);
-    const component = source.slice(args[0]?.[0] ?? 0, args[0]?.[1] ?? 0).trim();
-    const urlSpan = args[1];
-    const urlMatch = urlSpan
-      ? source.slice(urlSpan[0], urlSpan[1]).match(/["'`]([^"'`]+)["'`]/)
-      : null;
-
-    if (!component || !urlMatch) {
+    const [component = "", urlText = ""] = items.map(([from, to]) => source.slice(from, to).trim());
+    const url = /["'`]([^"'`]+)["'`]/.exec(urlText)?.[1];
+    if (!component || !url) {
       errors.push(
-        `${sourcePath}:${line} — could not read the component and URL arguments; ` +
-          `expected figma.connect(Component, "https://figma.com/design/...?node-id=1-2", { ... })`
+        `${at} — could not read the component and URL arguments; expected figma.connect(Component, "https://figma.com/design/...?node-id=1-2", { ... })`
       );
       continue;
     }
-
-    const target = parseFigmaUrl(urlMatch[1]);
+    const target = parseFigmaUrl(url);
     if (!target) {
-      errors.push(`${sourcePath}:${line} — "${urlMatch[1]}" is not a Figma node URL`);
+      errors.push(`${at} — "${url}" is not a Figma node URL`);
       continue;
     }
-
-    const mapping: Mapping = {
+    const importPath = readImportPath(source, mask, component, file);
+    mappings.push({
       component,
-      fileKey: target.fileKey,
-      nodeId: target.nodeId,
-      source: sourcePath,
-      props: args[2] ? readProps(source, mask, args[2][0], args[2][1]) : [],
-    };
-    const importPath = readImportPath(source, mask, component, sourcePath);
-    if (importPath) mapping.importPath = importPath;
-    mappings.push(mapping);
-
-    CALL.lastIndex = close;
+      ...target,
+      source: file,
+      props: items[2] ? readProps(source, mask, items[2]) : [],
+      ...(importPath && { importPath }),
+    });
+    resume = close;
   }
-
-  // The mask can be wrong — a quote inside a regex literal or JSX text opens a
-  // phantom string that hides whatever follows. Counting calls again with only
-  // comments removed catches what the mask hid, so no call vanishes silently.
-  const expected = stripComments(source).match(callPattern())?.length ?? 0;
-  if (!stopped && expected > seen) {
+  // A quote inside a regex literal or JSX text opens a phantom string that hides later calls.
+  const expected = stripComments(source).match(CALL)?.length ?? 0;
+  if (expected > seen) {
     errors.push(
-      `${sourcePath} — ${expected - seen} of ${expected} figma.connect calls could not be located and are missing from the mappings. ` +
-        `A quote inside a regex literal or JSX text (Don't) usually causes this — write it as &apos; or move the regex out of the file.`
+      `${file} — ${expected - seen} of ${expected} figma.connect calls could not be located and are missing from the mappings. A quote inside a regex literal or JSX text (Don't) usually causes this — write it as &apos; or move the regex out of the file.`
     );
   }
-
   return { mappings, errors };
-};
+}
