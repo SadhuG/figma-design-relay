@@ -174,6 +174,28 @@ other symbol → `"mixed"`; circular references → `"[circular]"`; functions �
 - A script that uses helpers can't declare its own `figma` (it would lose the guard). It may still declare its own `relay`, and then runs without it.
 - A helper that throws fails the call with `helper "<name>" line <n>: ...` (the line is omitted when Figma's engine gives none). An unknown name fails with `No helper named "<name>" in this file. Call script_helpers with action list.`
 
+## When Figma loses its connection
+
+Figma sometimes can't reach its own servers for a moment and a lookup throws "Unable to establish
+connection to Figma after 10 seconds". The relay tries these again, after 2 s and then after 5 s, for
+up to a minute from the script's first such failure:
+
+- on `figma`: `getNodeByIdAsync`, `getStyleByIdAsync`, `getLocalPaintStylesAsync`,
+  `getLocalTextStylesAsync`, `getLocalEffectStylesAsync`, `getLocalGridStylesAsync`,
+  `loadAllPagesAsync`, `loadFontAsync` and `listAvailableFontsAsync`;
+- on `figma.variables`: `getVariableByIdAsync`, `getVariableCollectionByIdAsync`,
+  `getLocalVariablesAsync` and `getLocalVariableCollectionsAsync`.
+
+So a script that meets a connection loss can take up to a minute longer. If the script ends while
+a lookup is being tried again, that lookup is dropped: code waiting for it does not run. A cancel
+takes effect when the wait or the try under way ends: the lookup then ends as cancelled, whatever
+Figma answered. Methods on a layer or page
+(`page.loadAsync()`, `instance.getMainComponentAsync()`), calls that change something, the `fonts`
+option's own loading and a script that declares its own `figma` are not retried. If the error still
+reaches you, the script's code is not the cause: ask the user to bring Figma to the front (or to
+minimise and restore it) and to check their connection, look at what the script already changed,
+then run it again.
+
 ## Scripts are not atomic
 
 Unlike Figma's own `use_figma`, a failed `run_script` does **not** roll back.

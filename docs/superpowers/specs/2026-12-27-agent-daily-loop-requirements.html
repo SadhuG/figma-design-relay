@@ -1,0 +1,605 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>The agent's daily loop: requirements · Figma Design Relay</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link
+      href="https://fonts.googleapis.com/css2?family=M+PLUS+1+Code:wght@400;500&family=Zen+Kaku+Gothic+New:wght@400;500;700&display=swap"
+      rel="stylesheet"
+    />
+    <style>
+      :root {
+        --paper: #f7f4ee;
+        --well: #ede7db;
+        --raised: #fff;
+        --ink: #1a1a1a;
+        --muted: #635c4e;
+        --sun: #bc002d;
+        --set: #7a7364;
+        --line: #dcd4c4;
+        --ok: #446c33;
+        --ui: "Zen Kaku Gothic New", system-ui, sans-serif;
+        --mono: "M PLUS 1 Code", ui-monospace, Consolas, monospace;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html {
+        scroll-behavior: smooth;
+      }
+      body {
+        margin: 0;
+        background: var(--paper);
+        color: var(--ink);
+        font: 400 16px/1.65 var(--ui);
+      }
+      .wrap {
+        max-width: 1180px;
+        margin: 0 auto;
+        padding: 64px 32px 96px;
+        display: grid;
+        grid-template-columns: 220px 1fr;
+        gap: 56px;
+      }
+      nav {
+        position: sticky;
+        top: 32px;
+        align-self: start;
+        font-size: 13px;
+      }
+      nav b {
+        font: 500 11px var(--mono);
+        letter-spacing: 0.14em;
+        text-transform: uppercase;
+        color: var(--sun);
+      }
+      nav a {
+        display: block;
+        color: var(--muted);
+        text-decoration: none;
+        padding: 4px 0;
+        border-left: 2px solid var(--line);
+        padding-left: 12px;
+      }
+      nav a:hover {
+        color: var(--ink);
+        border-color: var(--sun);
+      }
+      .hero {
+        position: relative;
+        border-bottom: 2px solid var(--ink);
+        padding-bottom: 36px;
+        margin-bottom: 40px;
+      }
+      .sun {
+        position: absolute;
+        right: 0;
+        bottom: -2px;
+        width: 150px;
+        height: 75px;
+        border-radius: 150px 150px 0 0;
+        background: var(--sun);
+      }
+      .eyebrow {
+        font: 500 12px var(--mono);
+        letter-spacing: 0.14em;
+        text-transform: uppercase;
+        color: var(--sun);
+      }
+      h1 {
+        font-size: 42px;
+        line-height: 1.1;
+        margin: 12px 0;
+        max-width: 640px;
+      }
+      .hero p {
+        color: var(--muted);
+        max-width: 620px;
+        margin: 0;
+      }
+      .map {
+        background: var(--raised);
+        border: 1px solid var(--line);
+        padding: 24px 24px 0;
+        margin: 0 0 8px;
+      }
+      .map h4 {
+        margin: 0 0 4px;
+        font-size: 15px;
+      }
+      .map .k {
+        font: 400 12px var(--mono);
+        color: var(--set);
+        margin: 0 0 18px;
+      }
+      .cols {
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        border-top: 2px solid var(--ink);
+      }
+      .col {
+        padding: 16px 12px 16px 0;
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+      }
+      .dots {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        align-content: flex-start;
+        min-height: 120px;
+      }
+      .dot {
+        font: 500 10px/1 var(--mono);
+        padding: 7px 7px;
+        color: var(--paper);
+        background: var(--ink);
+        text-decoration: none;
+        border-radius: 999px;
+      }
+      .d-must {
+        background: var(--sun);
+      }
+      .d-should {
+        background: var(--ink);
+      }
+      .d-could {
+        background: transparent;
+        color: var(--set);
+        box-shadow: inset 0 0 0 1px var(--set);
+      }
+      .colfoot {
+        margin-top: 14px;
+        font-size: 13px;
+      }
+      .colfoot b {
+        display: block;
+      }
+      .colfoot span {
+        color: var(--muted);
+      }
+      .legend {
+        display: flex;
+        gap: 18px;
+        font: 400 12px var(--mono);
+        color: var(--set);
+        padding: 12px 0;
+        border-top: 1px solid var(--line);
+      }
+      .legend i {
+        display: inline-block;
+        width: 10px;
+        height: 10px;
+        border-radius: 50%;
+        margin-right: 6px;
+        vertical-align: -1px;
+      }
+      h2 {
+        font-size: 26px;
+        margin: 64px 0 16px;
+        padding-top: 12px;
+        border-top: 1px solid var(--line);
+      }
+      h3.plain {
+        font-size: 18px;
+        margin: 28px 0 8px;
+      }
+      p,
+      li {
+        max-width: 760px;
+      }
+      ul,
+      ol {
+        padding-left: 22px;
+      }
+      li {
+        margin: 4px 0;
+      }
+      code {
+        font: 500 0.86em var(--mono);
+        background: var(--well);
+        padding: 1px 5px;
+      }
+      a {
+        color: var(--sun);
+      }
+      table {
+        border-collapse: collapse;
+        width: 100%;
+        margin: 12px 0 20px;
+        font-size: 14px;
+        background: var(--raised);
+      }
+      th {
+        text-align: left;
+        font: 500 11px var(--mono);
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: var(--set);
+        border-bottom: 2px solid var(--ink);
+        padding: 10px 12px;
+      }
+      td {
+        border-bottom: 1px solid var(--line);
+        padding: 9px 12px;
+        vertical-align: top;
+      }
+      .n {
+        text-align: right;
+        font-family: var(--mono);
+      }
+      .req {
+        background: var(--raised);
+        border: 1px solid var(--line);
+        border-left: 5px solid var(--ink);
+        padding: 22px 26px 10px;
+        margin: 18px 0;
+      }
+      .req.p-must {
+        border-left-color: var(--sun);
+      }
+      .req.p-could {
+        border-left-color: var(--line);
+      }
+      .req header {
+        margin-bottom: 10px;
+      }
+      .rid {
+        font: 500 12px var(--mono);
+        color: var(--sun);
+        letter-spacing: 0.06em;
+      }
+      .req h3 {
+        margin: 2px 0 10px;
+        font-size: 19px;
+      }
+      .chips {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+      }
+      .chip {
+        font: 400 11px var(--mono);
+        border: 1px solid var(--line);
+        padding: 2px 8px;
+        color: var(--muted);
+      }
+      .chip.rel {
+        background: var(--ink);
+        color: var(--paper);
+        border-color: var(--ink);
+      }
+      .p-must .chip.prio {
+        background: var(--sun);
+        color: var(--paper);
+        border-color: var(--sun);
+      }
+      .lab span {
+        display: inline-block;
+        font: 500 10px var(--mono);
+        letter-spacing: 0.12em;
+        text-transform: uppercase;
+        margin-right: 10px;
+        color: var(--set);
+      }
+      .lab-acceptance {
+        background: var(--well);
+        padding: 10px 14px;
+        max-width: none;
+      }
+      .lab-acceptance span {
+        color: var(--ok);
+      }
+      footer {
+        margin-top: 64px;
+        border-top: 1px solid var(--line);
+        padding-top: 14px;
+        font: 400 12px var(--mono);
+        color: var(--set);
+      }
+      @media (max-width: 900px) {
+        .wrap {
+          grid-template-columns: 1fr;
+        }
+        nav {
+          position: static;
+        }
+        .cols {
+          grid-template-columns: 1fr 1fr;
+        }
+      }
+
+      .bars {
+        border-top: 2px solid var(--ink);
+        padding: 8px 0 16px;
+      }
+      .bar {
+        margin: 18px 0;
+      }
+      .bar p {
+        margin: 0 0 6px;
+        font-size: 14px;
+        max-width: none;
+      }
+      .track {
+        position: relative;
+        height: 26px;
+        background: var(--well);
+      }
+      .track i {
+        position: absolute;
+        inset: 0 auto 0 0;
+        background: var(--ink);
+      }
+      .track i.in {
+        background: var(--sun);
+      }
+      .key {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px 18px;
+        margin-top: 6px;
+        font: 400 12px var(--mono);
+        color: var(--muted);
+      }
+      .key b {
+        color: var(--ink);
+        font-weight: 500;
+      }
+      .key b.in {
+        color: var(--sun);
+      }
+      .req:target {
+        outline: 2px solid var(--sun);
+        outline-offset: 3px;
+      }
+      @media (max-width: 600px) {
+        .wrap {
+          padding: 40px 18px 64px;
+        }
+        h1 {
+          font-size: 32px;
+        }
+        .sun {
+          width: 90px;
+          height: 45px;
+        }
+        table {
+          display: block;
+          overflow-x: auto;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <nav>
+        <b>Contents</b><a href="#evidence">Purpose and evidence</a
+        ><a href="#R-LOOP-01">1. A script's lookups survive a short connection loss</a
+        ><a href="#R-LOOP-02">2. A connection failure says what to do</a
+        ><a href="#R-LOOP-03">3. See the result in the reply</a
+        ><a href="#R-LOOP-04">4. A picture never costs the edit</a
+        ><a href="#R-LOOP-05">5. Find layers without a script</a
+        ><a href="#R-LOOP-06">6. Details on request</a
+        ><a href="../plans/2026-12-27-agent-daily-loop/00-overview.html">The plan</a>
+      </nav>
+      <main>
+        <div class="hero">
+          <div class="eyebrow">Requirements · 2026-12-27</div>
+          <h1>The agent's daily loop</h1>
+          <p>Baseline: 0.15.3 (the slim server). Status: approved in outline by the user.</p>
+          <div class="sun"></div>
+        </div>
+        <h2 id="evidence">Purpose and evidence</h2>
+        <p>
+          Agents look at a file, change it, and look at the result. Three parts of that loop cost
+          the most. The numbers come from 4,103 relay calls in the user's own projects (2026-11-27
+          to 2026-12-27), counted from Claude Code session logs with work on this repository left
+          out.
+        </p>
+        <div class="map">
+          <h4>What each release answers</h4>
+          <p class="k">Each bar is drawn to scale against its own total</p>
+          <div class="bars">
+            <div class="bar">
+              <p><strong>Lost connections → 0.16.0</strong> · full width is 198 failed scripts</p>
+              <div class="track">
+                <i style="width: 44.9%"></i><i class="in" style="width: 28.8%"></i>
+              </div>
+              <div class="key">
+                <span><b>89 of 198</b> failed on Figma's connection error</span
+                ><span><b class="in">57</b> of those: the next script worked</span>
+              </div>
+            </div>
+            <div class="bar">
+              <p><strong>Edit, then look → 0.17.0</strong> · full width is 1,308 editing scripts</p>
+              <div class="track">
+                <i style="width: 39.9%"></i><i class="in" style="width: 28.5%"></i>
+              </div>
+              <div class="key">
+                <span><b>522 of 1,308</b> went straight to a screenshot call</span
+                ><span
+                  ><b class="in">373</b> of those: the script or its reply named the layer</span
+                >
+              </div>
+            </div>
+            <div class="bar">
+              <p><strong>Scripts that only look → 0.18.0</strong> · full width is 2,198 scripts</p>
+              <div class="track"><i style="width: 39.6%"></i></div>
+              <div class="key">
+                <span><b>871 of 2,198</b> changed nothing, at least</span>
+              </div>
+            </div>
+          </div>
+        </div>
+        <table>
+          <thead>
+            <tr>
+              <th>Evidence</th>
+              <th class="n">Count</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><code>run_script</code> calls</td>
+              <td class="n">2,198</td>
+            </tr>
+            <tr>
+              <td>Failed <code>run_script</code> calls</td>
+              <td class="n">198</td>
+            </tr>
+            <tr>
+              <td>… that failed with "Unable to establish connection to Figma"</td>
+              <td class="n">89</td>
+            </tr>
+            <tr>
+              <td>… of those 89, the next script the agent sent worked</td>
+              <td class="n">57</td>
+            </tr>
+            <tr>
+              <td>Editing scripts followed directly by a screenshot call</td>
+              <td class="n">522 of 1,308</td>
+            </tr>
+            <tr>
+              <td>… where the screenshot's layer was named in the script or its reply</td>
+              <td class="n">373 of 522</td>
+            </tr>
+            <tr>
+              <td>Scripts that changed nothing (a strict count, so at least this many)</td>
+              <td class="n">871</td>
+            </tr>
+            <tr>
+              <td>… that looked layers up by name / read text / read fills or fonts</td>
+              <td class="n">378 / 364 / 214 (overlapping)</td>
+            </tr>
+          </tbody>
+        </table>
+        <p>
+          <strong>Out of scope:</strong> curing Figma's connection error itself, wrapping Figma's
+          node objects, undoing a script that failed, and changing how <code>get_document</code> or
+          <code>get_screenshot</code> answer.
+        </p>
+        <h2 id="requirements">Requirements</h2>
+        <article class="req p-must" id="R-LOOP-01">
+          <header>
+            <span class="rid">R-LOOP-01</span>
+            <h3>A script's lookups survive a short connection loss</h3>
+            <div class="chips">
+              <span class="chip prio">Must</span
+              ><a
+                class="chip rel"
+                href="../plans/2026-12-27-agent-daily-loop/01-lookup-retries.html"
+                >Release 0.16.0</a
+              >
+            </div>
+          </header>
+          <p>
+            Inside <code>run_script</code>, a <code>figma.*</code> lookup that fails with "Unable to
+            establish connection to Figma" is tried again after 2 s and after 5 s, as image uploads
+            are. Only calls that read are tried again. All retries of one script end within 60 s of
+            its first such failure. A cancelled script stops at the next retry. Other errors pass
+            through unchanged and at once.
+          </p>
+        </article>
+        <article class="req p-must" id="R-LOOP-02">
+          <header>
+            <span class="rid">R-LOOP-02</span>
+            <h3>A connection failure says what to do</h3>
+            <div class="chips">
+              <span class="chip prio">Must</span
+              ><a
+                class="chip rel"
+                href="../plans/2026-12-27-agent-daily-loop/01-lookup-retries.html"
+                >Release 0.16.0</a
+              >
+            </div>
+          </header>
+          <p>
+            When the error still reaches the agent, from any tool, a next step says that the
+            script's code isn't the cause, that a hidden or minimised Figma window is a common one,
+            and to check what the script already changed before running it again.
+          </p>
+        </article>
+        <article class="req p-must" id="R-LOOP-03">
+          <header>
+            <span class="rid">R-LOOP-03</span>
+            <h3>See the result in the reply</h3>
+            <div class="chips">
+              <span class="chip prio">Must</span
+              ><a class="chip rel" href="../plans/2026-12-27-agent-daily-loop/02-edit-and-see.html"
+                >Release 0.17.0</a
+              >
+            </div>
+          </header>
+          <p>
+            <code>run_script</code> takes <code>screenshot</code>: one to three entries, each a node
+            id or the name of a key in the object the script returned. Its reply then carries those
+            layers' pictures after the script's result, sized as <code>get_screenshot</code> sizes
+            them.
+          </p>
+        </article>
+        <article class="req p-must" id="R-LOOP-04">
+          <header>
+            <span class="rid">R-LOOP-04</span>
+            <h3>A picture never costs the edit</h3>
+            <div class="chips">
+              <span class="chip prio">Must</span
+              ><a class="chip rel" href="../plans/2026-12-27-agent-daily-loop/02-edit-and-see.html"
+                >Release 0.17.0</a
+              >
+            </div>
+          </header>
+          <p>
+            When a picture can't be made, the script's reply still reads as a success and one line
+            says why and what to call. A call without <code>screenshot</code> answers exactly as
+            before. A failed, running or queued script gets no picture. The pictures come from the
+            file and plugin session that ran the script.
+          </p>
+        </article>
+        <article class="req p-must" id="R-LOOP-05">
+          <header>
+            <span class="rid">R-LOOP-05</span>
+            <h3>Find layers without a script</h3>
+            <div class="chips">
+              <span class="chip prio">Must</span
+              ><a class="chip rel" href="../plans/2026-12-27-agent-daily-loop/03-find-layers.html"
+                >Release 0.18.0</a
+              >
+            </div>
+          </header>
+          <p>
+            A read-only tool, <code>find_layers</code>, searches a layer, a page or every page by
+            name, text and type. It returns one short entry per match with its id, type, name, path,
+            position, size and text. Without a filter it outlines the layers under a root to a
+            chosen depth. It works in every editor.
+          </p>
+        </article>
+        <article class="req p-should" id="R-LOOP-06">
+          <header>
+            <span class="rid">R-LOOP-06</span>
+            <h3>Details on request</h3>
+            <div class="chips">
+              <span class="chip prio">Should</span
+              ><a class="chip rel" href="../plans/2026-12-27-agent-daily-loop/03-find-layers.html"
+                >Release 0.18.0</a
+              >
+            </div>
+          </header>
+          <p>
+            <code>find_layers</code> with <code>details: true</code> adds each layer's font, fill,
+            auto layout and main component in words short enough to scan.
+          </p>
+        </article>
+        <footer>
+          Source:
+          <a href="2026-12-27-agent-daily-loop-requirements.md"
+            >2026-12-27-agent-daily-loop-requirements.md</a
+          >
+        </footer>
+      </main>
+    </div>
+  </body>
+</html>
