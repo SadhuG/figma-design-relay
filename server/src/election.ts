@@ -1,93 +1,43 @@
 import type { Node } from "./node.js";
-import { INSTANCE_HEADER, INSTANCE_ID } from "./activity.js";
-import { LOOPBACK_HOST, Role } from "./types.js";
+import { Role } from "./types.js";
 
 /**
- * Election handles leader detection and role transitions.
- *
- * On start it attempts to become leader (by binding the port).
- * If the port is taken and a healthy leader is found, it becomes a follower.
- * A periodic ticker monitors the leader and triggers takeover if it dies.
+ * Leader election: the process that binds the port leads; the rest follow it, check it every few
+ * seconds, and take over when it stops answering.
  */
 export class Election {
-  private interval: ReturnType<typeof setInterval> | null = null;
-  private leaderUrl: string;
+  private interval: ReturnType<typeof setInterval> | undefined;
 
-  constructor(
-    private port: number,
-    private node: Node
-  ) {
-    this.leaderUrl = `http://${LOOPBACK_HOST}:${port}`;
-  }
+  constructor(private node: Node) {}
 
   async start(): Promise<void> {
-    // Determine initial role
     await this.determineRole();
-
-    // Continuous monitoring with random jitter (3-5 s)
-    const jitter = 3_000 + Math.random() * 2_000;
-    this.interval = setInterval(() => {
-      this.checkAndUpdateRole().catch((err) => {
-        console.error("Election check error:", err);
-      });
-    }, jitter);
+    // Jittered (3-5 s), so followers don't all try to take over at once.
+    const every = 3_000 + Math.random() * 2_000;
+    this.interval = setInterval(() => void this.check(), every);
   }
 
   stop(): void {
-    if (this.interval) {
-      clearInterval(this.interval);
-      this.interval = null;
-    }
+    clearInterval(this.interval);
   }
 
-  private async checkAndUpdateRole(): Promise<void> {
-    switch (this.node.role) {
-      case Role.Follower: {
-        const alive = await this.pingLeader();
-        if (!alive) {
-          console.error("Leader not responding, attempting takeover...");
-          try {
-            await this.node.becomeLeader();
-          } catch (err) {
-            console.error("Failed to become leader:", err);
-          }
-        }
-        break;
-      }
-      case Role.Leader:
-        // Nothing to do — we are the leader
-        break;
-      case Role.Unknown:
-        await this.determineRole();
-        break;
+  private async check(): Promise<void> {
+    if (this.node.role === Role.Unknown) return this.determineRole();
+    if (this.node.role === Role.Leader || (await this.node.pingLeader())) return;
+    console.error("Leader not responding, attempting takeover...");
+    try {
+      await this.node.becomeLeader();
+    } catch (err) {
+      console.error("Failed to become leader:", err);
     }
   }
 
   private async determineRole(): Promise<void> {
-    // Try to become leader first
     try {
       await this.node.becomeLeader();
-      return;
     } catch {
-      // Port likely in use — check if there's a valid leader
-    }
-
-    if (await this.pingLeader()) {
-      this.node.becomeFollower();
-    }
-    // If ping fails too, next tick will retry
-  }
-
-  /** Probe leader health within two seconds while refreshing this process's follower label. */
-  private async pingLeader(): Promise<boolean> {
-    try {
-      const response = await fetch(`${this.leaderUrl}/ping`, {
-        headers: { [INSTANCE_HEADER]: INSTANCE_ID },
-        signal: AbortSignal.timeout(2_000),
-      });
-      return response.ok;
-    } catch {
-      return false;
+      // The port is likely in use. With no healthy leader on it, the next check tries again.
+      if (await this.node.pingLeader()) this.node.becomeFollower();
     }
   }
 }

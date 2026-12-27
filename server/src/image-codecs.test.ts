@@ -1,185 +1,145 @@
 import { beforeAll, describe, expect, test } from "bun:test";
 import {
   decodeImage,
-  encodeFailure,
   encodePixels,
   loadCodecs,
-  prepareCodecs,
   reasonText,
-  resizeFailure,
   resizePixels,
+  type Codecs,
 } from "./image-codecs.js";
-import { jpegWithOrientation } from "./image-orientation-fixture.test.js";
+import type { Pixels } from "./image-math.js";
+import { ascii, exifBlock, gif } from "./testing/images.js";
 
-/** A colour gradient, opaque unless `alpha` says otherwise. */
-function gradient(width: number, height: number, alpha = 255): Uint8Array {
-  const rgba = new Uint8Array(width * height * 4);
-  for (let y = 0; y < height; y++) {
-    for (let x = 0; x < width; x++) {
-      const i = (y * width + x) * 4;
-      rgba[i] = (x * 255) / width;
-      rgba[i + 1] = (y * 255) / height;
-      rgba[i + 2] = 128;
-      rgba[i + 3] = alpha;
-    }
-  }
-  return rgba;
-}
-
+let codecs: Codecs;
 beforeAll(async () => {
-  await loadCodecs();
+  codecs = await loadCodecs("decode");
 });
 
-describe("image codecs", () => {
-  test("loadCodecs can be called twice", async () => {
-    await loadCodecs();
-    await loadCodecs();
-  });
+/** The left half red and the right half blue. */
+function image(width: number, height: number, alpha = 255): Pixels {
+  const rgba = new Uint8Array(width * height * 4);
+  for (let i = 0; i < width * height; i++) {
+    rgba.set(i % width < width / 2 ? [255, 0, 0, alpha] : [0, 0, 255, alpha], i * 4);
+  }
+  return { rgba, width, height };
+}
 
-  test("PNG round trip keeps its size", async () => {
-    const png = await encodePixels(gradient(40, 30), 40, 30, "png");
-    const back = await decodeImage(png);
-    expect(back.format).toBe("png");
-    expect(back.width).toBe(40);
-    expect(back.height).toBe(30);
-    expect(back.rgba.length).toBe(40 * 30 * 4);
-  });
+/** The same bytes in the middle of a bigger buffer, as an IPC message holds them. */
+function inside(bytes: Uint8Array): Uint8Array {
+  const backing = Buffer.alloc(bytes.length + 64, 7);
+  backing.set(bytes, 16);
+  return backing.subarray(16, 16 + bytes.length);
+}
 
-  test("resizePixels turns 600×400 into 200×133", async () => {
-    const out = await resizePixels(gradient(600, 400), 600, 400, 200, 133, false);
-    expect(out.length).toBe(200 * 133 * 4);
-  });
-
-  test("a JPEG with EXIF orientation 6 decodes upright", async () => {
-    // Left half red, right half blue, 16x8.
-    const rgba = new Uint8Array(16 * 8 * 4);
-    for (let y = 0; y < 8; y++) {
-      for (let x = 0; x < 16; x++) {
-        const i = (y * 16 + x) * 4;
-        rgba[i] = x < 8 ? 255 : 0;
-        rgba[i + 2] = x < 8 ? 0 : 255;
-        rgba[i + 3] = 255;
-      }
-    }
-    const plain = await encodePixels(rgba, 16, 8, "jpeg", 0.95);
-    const exif = jpegWithOrientation(6, { width: 16, height: 8 }).subarray(0, 38);
-    const tagged = new Uint8Array([
-      ...plain.subarray(0, 2),
-      ...exif.subarray(2),
-      ...plain.subarray(2),
-    ]);
-    const back = await decodeImage(tagged);
-    expect([back.width, back.height]).toEqual([8, 16]);
-    // A quarter turn clockwise puts the left (red) half on top.
+test("every format encodes and decodes, from views at an offset too", async () => {
+  for (const format of ["png", "jpeg", "webp"] as const) {
+    const { rgba, ...size } = image(24, 16);
+    const encoded = await encodePixels(codecs, { ...size, rgba: inside(rgba) }, format, 0.9);
+    const back = await decodeImage(codecs, inside(encoded));
+    expect(back).toMatchObject({ format, ...size, hasAlpha: false });
+    expect(back.rgba.length).toBe(24 * 16 * 4);
     expect(back.rgba[0]).toBeGreaterThan(200);
-    expect(back.rgba[15 * 8 * 4 + 2]).toBeGreaterThan(200);
-    // Without the tag the same pixels stay 16x8.
-    expect((await decodeImage(plain)).width).toBe(16);
-  });
+  }
+});
 
-  test("transparent pixels turn white in JPEG", async () => {
-    const jpeg = await encodePixels(new Uint8Array(16 * 16 * 4), 16, 16, "jpeg", 0.9);
-    const back = await decodeImage(jpeg);
-    expect(back.format).toBe("jpeg");
-    expect([...back.rgba.slice(0, 4)].map((v) => v > 250)).toEqual([true, true, true, true]);
-  });
+test("quality becomes jSquash's 10 to 100, and PNG takes none", async () => {
+  const given: unknown[] = [];
+  const encode = async (_data: unknown, opts?: object) => {
+    given.push(opts);
+    return new ArrayBuffer(1);
+  };
+  const fake: Codecs = { ...codecs, encode: { png: encode, jpeg: encode, webp: encode } };
+  for (const quality of [0.01, 0.7, 2, undefined]) {
+    await encodePixels(fake, image(2, 2), "webp", quality);
+  }
+  await encodePixels(fake, image(2, 2), "png", 0.5);
+  expect(given).toEqual([{ quality: 10 }, { quality: 70 }, { quality: 100 }, undefined, undefined]);
+});
 
-  test("encoding JPEG leaves the caller's pixels unchanged", async () => {
-    const input = gradient(16, 16, 100);
-    const before = input.slice();
-    await encodePixels(input, 16, 16, "jpeg", 0.9);
-    expect(input).toEqual(before);
-    // A view into a larger buffer is left alone too.
-    const backing = new Uint8Array(16 * 16 * 4 + 8).fill(50);
-    backing.set(gradient(16, 16, 100), 4);
-    const view = backing.subarray(4, 4 + 16 * 16 * 4);
-    const viewBefore = backing.slice();
-    await encodePixels(view, 16, 16, "jpeg", 0.9);
-    expect(backing).toEqual(viewBefore);
-  });
+test("resizePixels makes the size asked for", async () => {
+  const { rgba, ...size } = image(60, 40);
+  const from = { ...size, rgba: inside(rgba) };
+  const out = await resizePixels(codecs, from, { width: 20, height: 13 }, false);
+  expect(out.length).toBe(20 * 13 * 4);
+});
 
-  test("WebP encodes and decodes", async () => {
-    const webp = await encodePixels(gradient(32, 32), 32, 32, "webp", 0.8);
-    const back = await decodeImage(webp);
-    expect(back.format).toBe("webp");
-    expect([back.width, back.height]).toEqual([32, 32]);
-  });
+test("a JPEG with EXIF orientation 6 decodes upright", async () => {
+  const plain = await encodePixels(codecs, image(16, 8), "jpeg", 0.95);
+  const tagged = new Uint8Array([0xff, 0xd8, ...exifBlock(6), ...plain.subarray(2)]);
+  const { rgba, width, height } = await decodeImage(codecs, tagged);
+  expect([width, height]).toEqual([8, 16]);
+  // A quarter turn clockwise puts the left (red) half on top.
+  expect(rgba[0]).toBeGreaterThan(200);
+  expect(rgba[15 * 8 * 4 + 2]).toBeGreaterThan(200);
+});
 
-  test("hasAlpha is false for an opaque image and true when one pixel is see-through", async () => {
-    const opaque = gradient(8, 8);
-    expect((await decodeImage(await encodePixels(opaque, 8, 8, "png"))).hasAlpha).toBe(false);
-    const holey = gradient(8, 8);
-    holey[3 + 4 * 10] = 100;
-    expect((await decodeImage(await encodePixels(holey, 8, 8, "png"))).hasAlpha).toBe(true);
-  });
+test("one see-through pixel means alpha", async () => {
+  const holey = image(8, 8);
+  holey.rgba[63 * 4 + 3] = 100;
+  const back = await decodeImage(codecs, await encodePixels(codecs, holey, "png"));
+  expect(back.hasAlpha).toBe(true);
+});
 
-  test("decodes PNG, JPEG and WebP held in a Buffer view at an offset", async () => {
-    for (const format of ["png", "jpeg", "webp"] as const) {
-      const encoded = await encodePixels(gradient(24, 16), 24, 16, format, 0.9);
-      // Like a Buffer that arrived inside a larger IPC message.
-      const backing = Buffer.alloc(encoded.length + 64, 7);
-      Buffer.from(encoded).copy(backing, 16);
-      const view = backing.subarray(16, 16 + encoded.length);
-      const back = await decodeImage(view);
-      expect([back.format, back.width, back.height]).toEqual([format, 24, 16]);
+test("JPEG blends over white, leaving the caller's pixels alone", async () => {
+  const clear = image(16, 16, 0);
+  const before = clear.rgba.slice();
+  const back = await decodeImage(codecs, await encodePixels(codecs, clear, "jpeg", 0.9));
+  expect(back.rgba.slice(0, 4).every((value) => value > 250)).toBe(true);
+  expect(clear.rgba).toEqual(before);
+});
+
+describe("failures say what to do next", () => {
+  const failing = (reason: unknown) => () => Promise.reject(reason);
+  const broken = (reason: unknown): Codecs => {
+    const all = { png: failing(reason), jpeg: failing(reason), webp: failing(reason) };
+    return { decode: all, encode: all, resize: failing(reason) };
+  };
+
+  test("for each step, with the reason when it can be read", async () => {
+    const one = { width: 1, height: 1 };
+    const bad = broken(new Error("oom"));
+    const png = await encodePixels(codecs, image(2, 2), "png");
+    const cases: Array<[Promise<unknown>, string]> = [
+      [
+        loadCodecs("encode", failing(new Error("ENOENT: x.wasm"))),
+        "The image helper could not load its codecs for the encode step (ENOENT: x.wasm). The relay's install may be incomplete: reinstall or update it, then try again.",
+      ],
+      [
+        decodeImage(bad, png),
+        "The PNG image could not be decoded (oom). It may be damaged or cut short; re-export it and try again.",
+      ],
+      [
+        resizePixels(bad, image(2, 2), one, false),
+        "The image could not be resized (oom). Try a smaller size or a crop.",
+      ],
+      [
+        resizePixels(broken({}), image(2, 2), one, false),
+        "The image could not be resized. Try a smaller size or a crop.",
+      ],
+      [
+        encodePixels(bad, image(2, 2), "webp"),
+        "The image could not be encoded as webp (oom). Try a smaller size or another format.",
+      ],
+      [
+        decodeImage(codecs, gif(1, 1)),
+        "process_image can only measure GIFs. Convert it to PNG first, then resize or crop.",
+      ],
+      [
+        decodeImage(codecs, Uint8Array.from(ascii("not an image"))),
+        "This image format is not supported. process_image reads PNG, JPEG and WebP (and measures GIF). Convert the image to PNG, JPEG or WebP first, then try again.",
+      ],
+    ];
+    for (const [work, message] of cases) {
+      expect(await work.catch((error: Error) => error.message)).toBe(message);
     }
-  });
-
-  test("resize and encode accept views at an offset", async () => {
-    const rgba = gradient(20, 20);
-    const backing = new Uint8Array(rgba.length + 32);
-    backing.set(rgba, 8);
-    const view = backing.subarray(8, 8 + rgba.length);
-    const out = await resizePixels(view, 20, 20, 10, 10, false);
-    expect(out.length).toBe(10 * 10 * 4);
-    const png = await encodePixels(view, 20, 20, "png");
-    expect((await decodeImage(png)).width).toBe(20);
   });
 
   test("reasonText never prints [object Object]", () => {
-    expect(reasonText(new Error("bad"))).toBe("bad");
-    expect(reasonText("plain")).toBe("plain");
-    expect(reasonText({})).toBe("");
-    expect(reasonText(undefined)).toBe("undefined");
-  });
-
-  test("resize and encode failures say what to do next", () => {
-    expect(resizeFailure(new Error("oom")).message).toBe(
-      "The image could not be resized (oom). Try a smaller size or a crop."
-    );
-    expect(resizeFailure({}).message).toBe(
-      "The image could not be resized. Try a smaller size or a crop."
-    );
-    expect(encodeFailure("webp", new Error("bad")).message).toBe(
-      "The image could not be encoded as webp (bad). Try a smaller size or another format."
-    );
-    expect(encodeFailure("png", {}).message).toBe(
-      "The image could not be encoded as png. Try a smaller size or another format."
-    );
-  });
-
-  // The worker loads the codecs before every step; a failed load must still say what to do.
-  test("a codec load failure names the step and what to do next", async () => {
-    const failing = () => Promise.reject(new Error("ENOENT: squoosh_png_bg.wasm"));
-    await expect(prepareCodecs("decode", failing)).rejects.toThrow(
-      "The image helper could not load its codecs for the decode step (ENOENT: squoosh_png_bg.wasm). The relay's install may be incomplete: reinstall or update it, then try again."
-    );
-    await expect(prepareCodecs("encode", () => Promise.reject({}))).rejects.toThrow(
-      "The image helper could not load its codecs for the encode step. The relay's install may be incomplete: reinstall or update it, then try again."
-    );
-    await expect(prepareCodecs("resize")).resolves.toBeUndefined();
-  });
-
-  test("a GIF decode is refused with the convert step", async () => {
-    const gif = Uint8Array.from([...new TextEncoder().encode("GIF89a"), 1, 0, 1, 0, 0, 0, 0]);
-    await expect(decodeImage(gif)).rejects.toThrow(
-      "process_image can only measure GIFs. Convert it to PNG first, then resize or crop."
-    );
-  });
-
-  test("an unknown format names the formats it reads", async () => {
-    await expect(decodeImage(new TextEncoder().encode("not an image at all"))).rejects.toThrow(
-      /PNG, JPEG and WebP.*Convert/
-    );
+    expect([new Error("bad"), "plain", {}, undefined].map(reasonText)).toEqual([
+      "bad",
+      "plain",
+      "",
+      "undefined",
+    ]);
   });
 });

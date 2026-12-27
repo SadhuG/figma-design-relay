@@ -1,377 +1,215 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import {
-  editorLabel,
-  escapeHtml,
-  formatClock,
-  formatDuration,
-  relativeTime,
-  renderActivity,
-  renderFiles,
-  renderFollowers,
-  renderHeader,
-  renderReliability,
-} from "./render.js";
+import * as page from "./render.js";
 
 const NOW = new Date(2026, 9, 14, 9, 5, 3).getTime();
 const HOSTILE = `<img src=x onerror="alert(1)">`;
+const ESCAPED = "&lt;img src=x onerror=&quot;alert(1)&quot;&gt;";
 
-function status(overrides: Record<string, unknown> = {}) {
-  return {
-    version: "0.8.0",
-    port: 1994,
-    pid: 4100,
-    startedAt: NOW - 60_000,
-    now: NOW,
-    files: [],
-    followers: [],
-    activity: [],
-    ...overrides,
-  };
-}
-
-function call(overrides: Record<string, unknown> = {}) {
-  return {
-    id: 1,
-    tool: "get_node",
-    fileKey: "k1",
-    fileName: "Screen",
-    origin: { kind: "local" },
-    startedAt: NOW - 10_000,
-    durationMs: 42,
-    ok: true,
-    ...overrides,
-  };
-}
-
-describe("formatting", () => {
-  test("escapeHtml escapes the five HTML metacharacters", () => {
-    expect(escapeHtml(`<a href="x" title='y'>&</a>`)).toBe(
-      "&lt;a href=&quot;x&quot; title=&#39;y&#39;&gt;&amp;&lt;/a&gt;"
-    );
-  });
-
-  test("editorLabel names each editor and falls back safely", () => {
-    expect(editorLabel("figma")).toBe("Design");
-    expect(editorLabel("figjam")).toBe("FigJam");
-    expect(editorLabel("slides")).toBe("Slides");
-    expect(editorLabel("dev")).toBe("Dev Mode");
-    expect(editorLabel(undefined)).toBe("Unknown editor");
-    expect(editorLabel("constructor")).toBe("Unknown editor");
-  });
-
-  test("durations, clock times and relative times", () => {
-    expect(formatDuration(42)).toBe("42 ms");
-    // A median of an even count can land on a half millisecond.
-    expect(formatDuration(761.5)).toBe("762 ms");
-    expect(formatDuration(999.6)).toBe("1.0 s");
-    expect(formatDuration(1_260)).toBe("1.3 s");
-    expect(formatClock(NOW)).toBe("09:05:03");
-    expect(relativeTime(NOW - 2_000, NOW)).toBe("just now");
-    expect(relativeTime(NOW - 30_000, NOW)).toBe("30s ago");
-    expect(relativeTime(NOW - 5 * 60_000, NOW)).toBe("5m ago");
-    expect(relativeTime(NOW - 3 * 3_600_000, NOW)).toBe("3h ago");
-    expect(relativeTime(NOW + 5_000, NOW)).toBe("just now");
-  });
+const status = (more = {}): any => ({
+  ...{ version: "0.8.0", port: 1994, pid: 4100, startedAt: NOW - 60_000, now: NOW },
+  ...{ files: [], followers: [], activity: [], ...more },
 });
 
-describe("renderHeader", () => {
-  test("shows version, port, leader process and start time", () => {
-    const html = renderHeader(status());
-    expect(html).toContain("v0.8.0");
-    expect(html).toContain("port 1994");
-    expect(html).toContain("4100");
-    expect(html).toContain("09:04:03");
-  });
+test("values are written for people, and never as HTML", () => {
+  expect(page.escapeHtml(`<a href="x" title='y'>&</a>`)).toBe(
+    "&lt;a href=&quot;x&quot; title=&#39;y&#39;&gt;&amp;&lt;/a&gt;"
+  );
+  const editors = ["figma", "figjam", "slides", "dev", undefined, "constructor"];
+  expect(editors.map(page.editorLabel)).toEqual([
+    ...["Design", "FigJam", "Slides", "Dev Mode", "Unknown editor", "Unknown editor"],
+  ]);
+  // A median of an even count can land on a half millisecond.
+  const durations = [42, 761.5, 999.6, 1_260].map(page.formatDuration);
+  expect(durations).toEqual(["42 ms", "762 ms", "1.0 s", "1.3 s"]);
+  expect(page.formatClock(NOW)).toBe("09:05:03");
+  const ago = [-5, 2, 30, 5 * 60, 3 * 3600].map((s) => page.relativeTime(NOW - s * 1000, NOW));
+  expect(ago).toEqual(["just now", "just now", "30s ago", "5m ago", "3h ago"]);
 });
 
-describe("renderFiles", () => {
-  test("explains how to connect when no file is open, naming the port", () => {
-    const html = renderFiles(status());
-    expect(html).toContain("No Figma files connected");
-    expect(html).toContain("1994");
-  });
+test("the header shows the version, port, leader process and start time", () => {
+  const html = page.renderHeader(status());
+  for (const part of ["v0.8.0", "port 1994", "4100", "09:04:03"]) expect(html).toContain(part);
+});
 
-  test("shows each file's editor, connection time and newest call", () => {
-    const html = renderFiles(
+describe("the files", () => {
+  const card = (file: object) =>
+    page.renderFiles(
       status({
-        files: [
-          {
-            fileKey: "k1",
-            fileName: "Screen",
-            editorType: "figjam",
-            connectedAt: NOW - 120_000,
-            lastCallAt: NOW - 30_000,
-          },
-        ],
-        activity: [call({ startedAt: NOW - 90_000 })],
+        files: [{ fileKey: "k1", fileName: "Screen", connectedAt: NOW - 120_000, ...file }],
       })
     );
-    expect(html).toContain("FigJam");
-    expect(html).toContain("Connected 2m ago");
-    expect(html).toContain("last call 30s ago");
+
+  test("with none open, how to connect one, naming the port", () => {
+    expect(page.renderFiles(status())).toMatch(/No Figma files connected.*1994/s);
   });
 
-  test("file row shows the running job, its agent and the queue length", () => {
-    const file = (jobs: unknown) =>
-      renderFiles(
-        status({ files: [{ fileKey: "k1", fileName: "Screen", connectedAt: NOW, jobs }] })
-      );
-    const html = file({
-      running: { jobId: "j1", tool: "run_script", agent: "claude-code", progress: { percent: 45 } },
-      queued: 1,
-    });
-    expect(html).toContain("script 45% · Claude Code · 1 waiting");
-    expect(file({ queued: 0 })).toContain('class="jobs idle" title="Jobs">—');
-    expect(file(undefined)).toContain('class="jobs idle" title="Jobs">—');
-    expect(
-      file({ running: { jobId: "j", tool: "run_script", progress: { done: 12 } }, queued: 0 })
-    ).toContain("script 12 done<");
-    expect(file({ running: { jobId: "j", tool: "render_diagram" }, queued: 0 })).toContain(
-      ">diagram<"
-    );
-    expect(file({ queued: 2 })).toContain("2 waiting");
+  test("each with its editor, connection and newest call", () => {
+    const html = card({ editorType: "figjam", lastCallAt: NOW - 30_000 });
+    for (const part of ["FigJam", "Connected 2m ago", "last call 30s ago"]) {
+      expect(html).toContain(part);
+    }
+    expect(card({})).toContain("no calls yet");
   });
 
-  test("escapes a hostile agent and tool name in the jobs cell", () => {
-    const html = renderFiles(
-      status({
-        files: [
-          {
-            fileKey: "k1",
-            fileName: "Screen",
-            connectedAt: NOW,
-            jobs: { running: { jobId: "j", tool: HOSTILE, agent: HOSTILE }, queued: 0 },
-          },
-        ],
-      })
-    );
+  // [the file's jobs, what the jobs line says]
+  const running = (tool: string, progress?: object, agent?: string) => ({ tool, progress, agent });
+  test.each<[any, string]>([
+    [undefined, "—"],
+    [{ queued: 0 }, "—"],
+    [{ queued: 2 }, "2 waiting"],
+    [
+      { running: running("run_script", { percent: 45 }, "claude-code"), queued: 1 },
+      "script 45% · Claude Code · 1 waiting",
+    ],
+    [{ running: running("run_script", { done: 12 }), queued: 0 }, "script 12 done"],
+    [{ running: running("run_script", { done: 1, total: 3 }), queued: 0 }, "script 33%"],
+    [{ running: running("render_diagram"), queued: 0 }, "diagram"],
+    [{ running: running(HOSTILE, {}, HOSTILE), queued: 0 }, `${ESCAPED} · ${ESCAPED}`],
+  ])("jobs %j", (jobs, line) => {
+    const kind = line === "—" ? "idle" : "running";
+    expect(card({ jobs })).toContain(`<p class="jobs ${kind}" title="Jobs">${line}</p>`);
+  });
+
+  test("a hostile file name or key stays text", () => {
+    const html = card({ fileKey: HOSTILE, fileName: HOSTILE });
     expect(html).not.toContain("<img");
-    expect(html).toContain("&lt;img");
-  });
-
-  test("escapes a hostile file name and error", () => {
-    const html =
-      renderFiles(status({ files: [{ fileKey: HOSTILE, fileName: HOSTILE, connectedAt: NOW }] })) +
-      renderActivity(
-        status({ activity: [call({ fileName: HOSTILE, ok: false, error: HOSTILE })] })
-      );
-    expect(html).not.toContain("<img");
-    expect(html).toContain("&lt;img src=x onerror=&quot;alert(1)&quot;&gt;");
+    expect(html.split(ESCAPED)).toHaveLength(3);
   });
 });
 
-describe("renderActivity", () => {
-  test("lists calls with origin, duration and result", () => {
-    const html = renderActivity(
+describe("the recent calls", () => {
+  const list = (calls: object[], options?: object) =>
+    page.renderActivity(
       status({
-        activity: [
-          call({
-            ok: false,
-            error: "Node not found",
-            origin: { kind: "follower", instance: "5151" },
-          }),
-          call({ fileKey: null, fileName: null }),
-        ],
-      })
+        activity: calls.map((more) => ({
+          ...{ id: 1, tool: "get_node", fileKey: "k1", fileName: "Screen", ok: true },
+          ...{ origin: { kind: "local" }, startedAt: NOW - 10_000, durationMs: 42, ...more },
+        })),
+      }),
+      options
     );
-    expect(html).toContain("Follower 5151");
-    expect(html).toContain("This relay");
-    expect(html).toContain("42 ms");
-    expect(html).toContain("Node not found");
-    expect(html).toContain("—");
+
+  test("name their file, origin, duration and result", () => {
+    const origin = { kind: "follower", instance: "5151" };
+    const failed = list([{ ok: false, error: "Node not found", origin }]);
+    for (const part of ['class="failed"', "Follower 5151", "42 ms", "Node not found", "Screen"]) {
+      expect(failed).toContain(part);
+    }
+    expect(list([{ fileName: null }])).toMatch(/<td>—<\/td><td>This relay<\/td>.*<td>OK<\/td>/);
+    const html = list([{ fileName: HOSTILE, ok: false, error: HOSTILE }]);
+    expect(html).not.toContain("<img");
+    expect(html.split(ESCAPED)).toHaveLength(3);
   });
 
-  test("a call answered running is shown as neither OK nor failed", () => {
-    const running = status({ activity: [call({ running: true })] });
-    const html = renderActivity(running);
+  test("a call answered running is neither OK nor failed", () => {
+    const html = list([{ running: true }]);
     expect(html).toContain('<tr class="running">');
     expect(html).toContain("<td>Answered running</td>");
     expect(html).not.toContain("<td>OK</td>");
-    expect(renderActivity(running, { errorsOnly: true })).toContain("No failed calls");
   });
 
-  test("filters to failed calls, with its own empty message", () => {
-    const passing = status({ activity: [call()] });
-    expect(renderActivity(passing, { errorsOnly: true })).toContain("No failed calls");
-    expect(renderActivity(status())).toContain("No tool calls yet");
+  test("can show failed calls only; each empty list has its own words", () => {
+    expect(list([{ running: true }, {}], { errorsOnly: true })).toContain("No failed calls");
+    expect(list([{}, { ok: false, error: "x" }], { errorsOnly: true }).split("<tr")).toHaveLength(
+      3
+    );
+    expect(list([])).toContain("No tool calls yet");
   });
 });
 
-describe("renderFollowers", () => {
-  test("explains followers when there are none, and lists them when there are", () => {
-    expect(renderFollowers(status())).toContain("No other relay processes");
-    const html = renderFollowers(
-      status({ followers: [{ instance: "5151", lastSeen: NOW - 3_000, calls: 7 }] })
-    );
-    expect(html).toContain("5151");
-    expect(html).toContain("just now");
-    expect(html).toContain(">7<");
-  });
+test("the followers are listed, or explained when there are none", () => {
+  expect(page.renderFollowers(status())).toContain("No other relay processes");
+  const followers = [{ instance: "5151", lastSeen: NOW - 3_000, calls: 7 }];
+  const html = page.renderFollowers(status({ followers }));
+  expect(html).toContain("<td>5151</td><td>just now</td><td>7</td>");
 });
 
-describe("renderReliability", () => {
-  const stats = (overrides: Record<string, unknown> = {}) => ({
-    tool: "get_node",
-    calls: 10,
-    errors: { timeout: 0, "not-connected": 0, plugin: 0, validation: 0 },
-    medianMs: 42,
-    slowestMs: 1_260,
-    duplicates: 0,
-    answeredRunning: 0,
-    cancelled: 0,
-    ...overrides,
+describe("the reliability table", () => {
+  const none = { timeout: 0, "not-connected": 0, plugin: 0, validation: 0 };
+  const stats = (tool: string, calls: number, more = {}) => ({
+    ...{ tool, calls, errors: none, medianMs: 42, slowestMs: 1_260 },
+    ...{ duplicates: 0, answeredRunning: 0, cancelled: 0, lost: 0, ...more },
   });
-  const reliability = (overrides: Record<string, unknown> = {}) => ({
-    session: [] as unknown[],
-    week: [] as unknown[],
-    jobs: { running: 0, queued: 0, stalled: 0, lost: 0 },
-    ...overrides,
-  });
-
-  test("table lists calls, errors by kind, median and slowest per tool", () => {
-    const html = renderReliability(
-      status({
-        reliability: reliability({
-          session: [
-            stats({ tool: "get_node", calls: 5 }),
-            stats({
-              tool: "run_script",
-              calls: 20,
-              errors: { timeout: 2, "not-connected": 1, plugin: 0, validation: 0 },
-              medianMs: 900,
-              slowestMs: 12_000,
-              answeredRunning: 3,
-              cancelled: 1,
-            }),
-          ],
-        }),
-      }),
-      "session"
+  const render = (reliability: object | undefined, window?: "session" | "week") =>
+    page.renderReliability(
+      status({ reliability: reliability && { session: [], week: [], ...reliability } }),
+      window
     );
-    expect(html.indexOf("run_script")).toBeLessThan(html.indexOf("get_node"));
-    expect(html).toContain("900 ms");
-    expect(html).toContain("12.0 s");
-    expect(html).toContain("2 timeout");
-    expect(html).toContain("1 not connected");
-    expect(html).not.toContain("0 plugin");
-    // The summary is a plain paragraph, not a labelled group.
-    expect(html).toContain('<p class="summary">');
-    expect(html).not.toContain('role="group"');
-    // The heading and the switch live in the page's static HTML, not in what polling replaces.
-    expect(html).not.toContain("<h2");
-    expect(html).not.toContain("<button");
-  });
 
-  test("a Lost column shows the jobs each tool lost", () => {
-    const html = renderReliability(
-      status({
-        reliability: reliability({
-          session: [
-            stats({ tool: "run_script", calls: 4, lost: 3 }),
-            stats({ tool: "get_node", calls: 2 }),
-            // An older server's stats have no lost count at all.
-            { ...stats({ tool: "get_selection", calls: 1 }), lost: undefined },
-          ],
-        }),
-      }),
-      "session"
+  test("one row per tool, busiest first, with its errors by kind", () => {
+    const errors = { ...none, timeout: 2, "not-connected": 1 };
+    const more = { errors, medianMs: 900, slowestMs: 12_000, answeredRunning: 3 };
+    const script = stats("run_script", 20, { ...more, duplicates: 4, cancelled: 1, lost: 6 });
+    // An older server's stats have no lost count.
+    const html = render({ session: [stats("get_node", 5, { lost: undefined }), script] });
+    const cells = [...html.matchAll(/<td[^>]*>(.*?)<\/td>/g)].map(([, cell]) =>
+      cell.replace(/<[^>]+>/g, "")
     );
-    expect(html).toMatch(/<th class="num"[^>]*>Lost<\/th>/);
-    expect(html).toMatch(/run_script<\/code><\/td>.*?<td class="num">3<\/td><\/tr>/);
-    expect(html).toMatch(/get_selection<\/code><\/td>.*?<td class="num dim">0<\/td><\/tr>/);
-  });
-
-  test("the wide table scrolls inside its own wrapper", () => {
-    const html = renderReliability(
-      status({ reliability: reliability({ session: [stats()] }) }),
-      "session"
-    );
+    expect(cells).toEqual([
+      ...["run_script", "20", "3 (2 timeout · 1 not connected)", "900 ms", "12.0 s"],
+      ...["3", "4", "1", "6"],
+      ...["get_node", "5", "0", "42 ms", "1.3 s", "0", "0", "0", "0"],
+    ]);
+    const headers = [...html.matchAll(/<th(?: [^>]*)?>(.*?)<\/th>/g)].map(([, header]) => header);
+    expect(headers).toEqual([
+      ...["Tool", "Calls", "Errors", "Median", "Slowest"],
+      ...["Answered running", "Duplicates prevented", "Cancelled", "Lost"],
+    ]);
+    expect(html).toContain("25 calls · 12% errors · 4 duplicates prevented");
+    // It scrolls in its own wrapper, and the heading and switch are not in what polling replaces.
     expect(html).toContain('<div class="table-scroll"><table class="reliability">');
+    expect(html).not.toMatch(/<h2|<button|role="group"/);
   });
 
-  test("the week view says where a short history starts", () => {
-    const since = new Date(2026, 9, 12, 8, 0, 0).getTime();
-    const full = renderReliability(
-      status({ reliability: reliability({ week: [stats()], weekSince: since }) }),
-      "week"
+  test("a rare error is under 1%, not none", () => {
+    const rare = stats("get_node", 1_000, { errors: { ...none, plugin: 1 } });
+    expect(render({ session: [rare] })).toContain("<1% errors");
+    expect(render({ session: [stats("get_node", 1, { duplicates: 1 })] })).toContain(
+      "1 call · 0% errors · 1 duplicate prevented"
     );
-    expect(full).toContain("Since ");
-    expect(full).toContain("history is shorter than 7 days");
-    // The session view, and a full week, say nothing of the kind.
-    expect(
-      renderReliability(
-        status({ reliability: reliability({ session: [stats()], weekSince: since }) }),
-        "session"
-      )
-    ).not.toContain("Since ");
-    expect(
-      renderReliability(status({ reliability: reliability({ week: [stats()] }) }), "week")
-    ).not.toContain("Since ");
   });
 
-  test("the page's static HTML holds the heading and a radio switch", () => {
-    const page = readFileSync(new URL("./index.html", import.meta.url), "utf8");
-    expect(page).toContain('<h2 id="reliability-title">Reliability</h2>');
-    expect(page).toContain('<section aria-labelledby="reliability-title">');
-    expect(page).toContain("<fieldset");
-    expect(page.match(/<input type="radio" name="reliability-window"/g)).toHaveLength(2);
-    expect(page).toContain('value="session" checked');
-    expect(page).toContain('<div id="reliability"></div>');
-    expect(page).not.toMatch(/\sstyle=/);
+  test("the jobs now, whether or not there were calls", () => {
+    const jobs = { running: 1, queued: 2, stalled: 3, lost: 4 };
+    for (const session of [[], [stats("get_node", 1)]]) {
+      expect(render({ session, jobs })).toContain(
+        "Jobs now: 1 running · 2 queued · 3 stalled · 4 lost (last 30 min)"
+      );
+    }
   });
 
-  test("job states and duplicates prevented shown", () => {
-    const html = renderReliability(
-      status({
-        reliability: reliability({
-          session: [
-            stats({
-              calls: 8,
-              duplicates: 4,
-              errors: { timeout: 2, "not-connected": 0, plugin: 0, validation: 0 },
-            }),
-          ],
-          jobs: { running: 1, queued: 2, stalled: 3, lost: 4 },
-        }),
-      }),
-      "session"
-    );
-    expect(html).toContain("4 duplicates prevented");
-    expect(html).toContain("1 running");
-    expect(html).toContain("2 queued");
-    expect(html).toContain("3 stalled");
-    expect(html).toContain("4 lost (last 30 min)");
-    expect(html).toContain("25% errors");
+  test("the week says where a short history starts; the session doesn't", () => {
+    const both = { session: [stats("get_node", 1)], week: [stats("get_node", 1)] };
+    const short = { ...both, weekSince: new Date(2026, 9, 12, 8).getTime() };
+    expect(render(short, "week")).toMatch(/Since .*12.*history is shorter than 7 days/);
+    expect(render(short, "session")).not.toContain("Since ");
+    expect(render(both, "week")).not.toContain("Since ");
   });
 
-  test('empty history shows "no calls yet"', () => {
-    const html = renderReliability(status({ reliability: reliability() }), "session");
-    expect(html).toContain("No calls yet");
-    const week = renderReliability(
-      status({ reliability: reliability({ session: [stats()] }) }),
-      "week"
-    );
-    expect(week).toContain("No calls in the last 7 days");
+  test("each empty window has its own words, an older server's too", () => {
+    for (const reliability of [undefined, {}]) {
+      expect(render(reliability, "session")).toContain("No calls yet");
+      expect(render(reliability, "week")).toContain("No calls in the last 7 days");
+    }
   });
 
-  test("the history error shows once", () => {
-    const st = status({
-      reliability: reliability({ historyError: "Could not write the history file: EACCES" }),
-    });
-    const html = renderReliability(st, "week");
-    expect(html).toContain("aren't being saved");
-    expect(html.split("aren't being saved").length).toBe(2);
+  test("a history that can't be saved is said once; hostile text stays text", () => {
+    const html = render({ session: [stats(HOSTILE, 1)], historyError: HOSTILE }, "week");
+    expect(html.split("aren't being saved")).toHaveLength(2);
+    expect(html + render({ session: [stats(HOSTILE, 1)] })).not.toContain("<img");
   });
+});
 
-  test("escapes a hostile tool name and history error; tolerates a missing section", () => {
-    const html = renderReliability(
-      status({
-        reliability: reliability({ session: [stats({ tool: HOSTILE })], historyError: HOSTILE }),
-      }),
-      "session"
-    );
-    expect(html).not.toContain("<img");
-    expect(renderReliability(status(), "session")).toContain("No calls yet");
-  });
+test("the page's static HTML holds the reliability heading and its switch", () => {
+  const html = readFileSync(new URL("./index.html", import.meta.url), "utf8");
+  for (const part of [
+    '<h2 id="reliability-title">Reliability</h2>',
+    '<section aria-labelledby="reliability-title">',
+    ...["<fieldset", 'value="session" checked', '<div id="reliability"></div>'],
+  ]) {
+    expect(html).toContain(part);
+  }
+  expect(html.match(/<input type="radio" name="reliability-window"/g)).toHaveLength(2);
+  expect(html).not.toMatch(/\sstyle=/);
 });

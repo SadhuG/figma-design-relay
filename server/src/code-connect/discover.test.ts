@@ -1,88 +1,65 @@
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { beforeAll, expect, test } from "bun:test";
+import { mkdir, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { tempDir } from "../testing/harness.js";
 import { discoverCodeConnectFiles } from "./discover.js";
+import { findExportedComponents, scoreCandidates } from "./suggest.js";
 
-let root: string;
-let outside: string;
-let linked = false;
+const root = tempDir();
+const outside = tempDir();
 
 beforeAll(async () => {
-  root = await mkdtemp(path.join(tmpdir(), "cc-"));
-  outside = await mkdtemp(path.join(tmpdir(), "cc-outside-"));
-  await mkdir(path.join(root, "src", "ui"), { recursive: true });
-  await mkdir(path.join(root, "node_modules", "pkg"), { recursive: true });
-  await mkdir(path.join(root, ".git"), { recursive: true });
-  await writeFile(path.join(root, "src", "ui", "Button.figma.tsx"), "");
-  await writeFile(path.join(root, "src", "ui", "Card.figma.ts"), "");
-  await writeFile(path.join(root, "src", "ui", "Button.tsx"), "");
-  await writeFile(path.join(root, "node_modules", "pkg", "Thing.figma.ts"), "");
-  await writeFile(path.join(root, ".git", "Hook.figma.ts"), "");
-  await writeFile(path.join(outside, "Secret.figma.ts"), "");
-  // Creating a symlink needs a privilege Windows does not grant by default.
-  try {
-    await symlink(
-      path.join(outside, "Secret.figma.ts"),
-      path.join(root, "src", "ui", "Escape.figma.ts")
-    );
-    linked = true;
-  } catch {
-    linked = false;
+  const files = {
+    "src/ui/Card.figma.ts": "",
+    "src/ui/Button.figma.tsx": "export const Mapped = 1;",
+    "src/ui/Button.test.tsx": "export const Tested = 1;",
+    "src/ui/Button.tsx":
+      "export const Button = () => null;\nexport function useButton() {}\nexport default function Card() {}",
+    "node_modules/pkg/Thing.figma.ts": "",
+    "node_modules/pkg/x.ts": "export const Vendor = 1;",
+    ".git/Hook.figma.ts": "",
+  };
+  for (const [file, source] of Object.entries(files)) {
+    await mkdir(path.dirname(root.file(file)), { recursive: true });
+    await writeFile(root.file(file), source);
   }
+  await writeFile(outside.file("Secret.figma.ts"), "");
+  // A file link needs a privilege Windows does not grant by default.
+  await symlink(outside.file("Secret.figma.ts"), root.file("src/Escape.figma.ts")).catch(() => {});
 });
 
-afterAll(async () => {
-  await rm(root, { recursive: true, force: true });
-  await rm(outside, { recursive: true, force: true });
+test("finds the workspace's own Code Connect files, as sorted POSIX paths", async () => {
+  const found = ["src/ui/Button.figma.tsx", "src/ui/Card.figma.ts"];
+  expect(await discoverCodeConnectFiles(root.path)).toEqual(found);
+  expect(await discoverCodeConnectFiles(outside.path)).toEqual(["Secret.figma.ts"]);
 });
 
-describe("discoverCodeConnectFiles", () => {
-  test("finds every Code Connect file under the root", async () => {
-    const found = await discoverCodeConnectFiles(root);
-    expect(found).toContain("src/ui/Button.figma.tsx");
-    expect(found).toContain("src/ui/Card.figma.ts");
-  });
-
-  test("ignores ordinary sources", async () => {
-    expect(await discoverCodeConnectFiles(root)).not.toContain("src/ui/Button.tsx");
-  });
-
-  test("does not descend into node_modules or .git", async () => {
-    const found = await discoverCodeConnectFiles(root);
-    expect(found.some((file) => file.includes("node_modules"))).toBe(false);
-    expect(found.some((file) => file.includes(".git"))).toBe(false);
-  });
-
-  test("skips a link that resolves outside the root", async () => {
-    if (!linked) return;
-    expect(await discoverCodeConnectFiles(root)).not.toContain("src/ui/Escape.figma.ts");
-  });
-
-  test("returns POSIX paths on every platform", async () => {
-    const found = await discoverCodeConnectFiles(root);
-    expect(found.every((file) => !file.includes("\\"))).toBe(true);
-  });
-
-  test("returns an empty list for a directory with none", async () => {
-    const empty = await mkdtemp(path.join(tmpdir(), "cc-empty-"));
-    expect(await discoverCodeConnectFiles(empty)).toEqual([]);
-    await rm(empty, { recursive: true, force: true });
-  });
+// An MCP client may start the server in a home or system folder; walking that would hang.
+test("refuses a tree over the directory budget, naming the fix", async () => {
+  await expect(discoverCodeConnectFiles(root.path, 2)).rejects.toThrow(/project root/);
+  expect(await discoverCodeConnectFiles(root.path, 3)).toHaveLength(2);
 });
 
-describe("discoverCodeConnectFiles bounds", () => {
-  // An MCP client may start the server in / or a system directory; walking
-  // that on every design-context call would hang until the relay times out.
-  test("refuses a tree larger than the directory budget, naming the fix", async () => {
-    const deep = await mkdtemp(path.join(tmpdir(), "cc-deep-"));
-    await mkdir(path.join(deep, "a", "b", "c"), { recursive: true });
-    try {
-      await expect(discoverCodeConnectFiles(deep, { maxDirectories: 2 })).rejects.toThrow(
-        /project root/
-      );
-    } finally {
-      await rm(deep, { recursive: true, force: true });
-    }
-  });
+test("finds capitalised exports, skipping mappings, tests and dependencies", async () => {
+  const source = "src/ui/Button.tsx";
+  expect(await findExportedComponents(root.path)).toEqual([
+    { name: "Button", source },
+    { name: "Card", source },
+  ]);
+});
+
+test("ranks candidates by name, whatever its case, separators or variant path", () => {
+  const exported = ["Button", "ButtonGroup", "Card", "IconButton"].map((name) => ({
+    name,
+    source: `src/ui/${name}.tsx`,
+  }));
+  expect(scoreCandidates("Button", exported)[0].evidence).toMatch(/exact/i);
+  for (const [name, component] of [
+    ["Button", "Button"],
+    ["Button/Primary", "Button"],
+    ["icon button", "IconButton"],
+  ]) {
+    expect(scoreCandidates(name, exported)[0].component).toBe(component);
+  }
+  expect(scoreCandidates("Zzzz Widget", exported)).toEqual([]);
 });

@@ -1,208 +1,145 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import http from "node:http";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { SERIALIZER_FILE, SERIALIZER_PATH, refuseDashboardRequest } from "./dashboard-http.js";
-import { Leader } from "./leader.js";
+import { SERIALIZER_FILE } from "./dashboard-http.js";
+import { CallHistory } from "./history.js";
+import { startRelay, tempDir } from "./testing/harness.js";
 import { VERSION } from "./version.js";
 
-describe("refuseDashboardRequest", () => {
-  const PORT = 1994;
+const dir = tempDir();
+const SCRIPT = "globalThis.htmlFigma = { htmlToFigma() {} };\n";
+let relay: Awaited<ReturnType<typeof startRelay>>;
 
-  test("serves the relay's own host names", () => {
-    expect(refuseDashboardRequest({ host: "127.0.0.1:1994" }, PORT, true)).toBeNull();
-    expect(refuseDashboardRequest({ host: "localhost:1994" }, PORT, true)).toBeNull();
-  });
-
-  test("refuses other host names, a missing host and another port", () => {
-    expect(refuseDashboardRequest({ host: "evil.example:1994" }, PORT, false)).toContain(
-      "http://127.0.0.1:1994/"
-    );
-    expect(refuseDashboardRequest({}, PORT, false)).not.toBeNull();
-    expect(refuseDashboardRequest({ host: "127.0.0.1:1995" }, PORT, false)).not.toBeNull();
-  });
-
-  test("refuses another site's origin", () => {
-    const headers = { host: "127.0.0.1:1994", origin: "https://evil.example" };
-    expect(refuseDashboardRequest(headers, PORT, true)).not.toBeNull();
-    const own = { host: "127.0.0.1:1994", origin: "http://127.0.0.1:1994" };
-    expect(refuseDashboardRequest(own, PORT, true)).toBeNull();
-  });
-
-  test("the API refuses cross-site fetches; the page allows cross-site navigation", () => {
-    const headers = { host: "127.0.0.1:1994", "sec-fetch-site": "cross-site" };
-    expect(refuseDashboardRequest(headers, PORT, true)).not.toBeNull();
-    expect(refuseDashboardRequest(headers, PORT, false)).toBeNull();
-    const typed = { host: "127.0.0.1:1994", "sec-fetch-site": "none" };
-    expect(refuseDashboardRequest(typed, PORT, true)).toBeNull();
+beforeAll(async () => {
+  await writeFile(dir.file("html-to-figma.js"), SCRIPT);
+  await writeFile(dir.file("blocker"), "x");
+  relay = await startRelay({
+    serializerFile: pathToFileURL(dir.file("html-to-figma.js")),
+    // A file where the history's folder should be, so every write fails.
+    history: new CallHistory(dir.file("blocker/history.jsonl")),
   });
 });
+afterAll(() => relay.stop());
 
-interface RawReply {
-  status: number;
+interface Reply {
+  status?: number;
   headers: http.IncomingHttpHeaders;
   body: string;
 }
-
-// fetch will not forge a Host header; node:http will.
-function rawRequest(
-  port: number,
-  path: string,
-  headers: Record<string, string> = {},
-  method = "GET"
-): Promise<RawReply> {
-  return new Promise((resolve, reject) => {
-    const req = http.request(
-      { host: "127.0.0.1", port, path, method, headers: { Host: `127.0.0.1:${port}`, ...headers } },
-      (res) => {
-        let body = "";
-        res.setEncoding("utf8");
-        res.on("data", (chunk: string) => (body += chunk));
-        res.on("end", () => resolve({ status: res.statusCode ?? 0, headers: res.headers, body }));
-      }
+/** A raw request: fetch will not forge a Host header. `{port}` in a header is the relay's. */
+const request = (path: string, headers = {}, { method = "GET", port = relay.port } = {}) =>
+  new Promise<Reply>((resolve, reject) => {
+    const sent = JSON.parse(
+      JSON.stringify({ Host: "127.0.0.1:{port}", ...headers }).replaceAll("{port}", String(port))
     );
-    req.on("error", reject);
-    req.end();
-  });
-}
-
-describe("dashboard routes", () => {
-  let leader: Leader;
-  let port: number;
-
-  beforeAll(async () => {
-    leader = new Leader(0);
-    await leader.start();
-    port = leader.address()!.port;
-  });
-
-  afterAll(() => {
-    leader.stop();
-  });
-
-  test("serves the status snapshot to the dashboard's own origin", async () => {
-    const reply = await rawRequest(port, "/api/status");
-    expect(reply.status).toBe(200);
-    expect(reply.headers["content-security-policy"]).toContain("frame-ancestors 'none'");
-    expect(reply.headers["access-control-allow-origin"]).toBeUndefined();
-    expect(JSON.parse(reply.body)).toMatchObject({
-      version: VERSION,
-      port,
-      pid: process.pid,
-      files: [],
-      followers: [],
-      activity: [],
+    const req = http.request({ host: "127.0.0.1", port, path, method, headers: sent }, (res) => {
+      let body = "";
+      res.setEncoding("utf8").on("data", (chunk) => (body += chunk));
+      res.on("end", () => resolve({ status: res.statusCode, headers: res.headers, body }));
     });
+    req.on("error", reject).end();
   });
 
-  test("refuses a rebinding host name", async () => {
-    const reply = await rawRequest(port, "/api/status", { Host: `evil.example:${port}` });
-    expect(reply.status).toBe(403);
-    expect(reply.body).not.toContain("activity");
-  });
+const STATUS = "/api/status";
+const SERIALIZER = "/html-to-figma.js";
+const evil = { Origin: "https://evil.example" };
+const crossSite = { "Sec-Fetch-Site": "cross-site" };
 
-  test("refuses a cross-site read of the status", async () => {
-    const reply = await rawRequest(port, "/api/status", { "Sec-Fetch-Site": "cross-site" });
-    expect(reply.status).toBe(403);
-  });
-
-  test("serves the page", async () => {
-    const reply = await rawRequest(port, "/");
-    expect(reply.status).toBe(200);
-    expect(reply.headers["content-type"]).toContain("text/html");
-    expect(reply.body).toContain('<script type="module" src="/dashboard.js"></script>');
-  });
-
-  test("rejects malformed targets and keeps the leader and host guard working", async () => {
-    expect((await rawRequest(port, "//")).status).toBe(400);
-    expect((await rawRequest(port, "http://[invalid")).status).toBe(400);
-    expect((await rawRequest(port, "/ping")).status).toBe(200);
-    expect((await rawRequest(port, "/api/status")).status).toBe(200);
-    expect((await rawRequest(port, "/api/status", { Host: "evil.example" })).status).toBe(403);
-  });
-
-  test("answers 404 for anything outside the file table", async () => {
-    expect((await rawRequest(port, "/constructor")).status).toBe(404);
-    expect((await rawRequest(port, "/../package.json")).status).toBe(404);
-    expect((await rawRequest(port, "/", {}, "POST")).status).toBe(404);
-  });
+// [path, headers, status]
+test.each<[string, object, number]>([
+  [STATUS, {}, 200],
+  [STATUS, { Host: "localhost:{port}" }, 200],
+  [STATUS, { Origin: "http://127.0.0.1:{port}" }, 200],
+  [STATUS, { "Sec-Fetch-Site": "none" }, 200],
+  // Another site must not read the status, by name rebinding or by fetch; it may link to the page.
+  [STATUS, { Host: "evil.example:{port}" }, 403],
+  [STATUS, { Host: "127.0.0.1:1" }, 403],
+  [STATUS, evil, 403],
+  [STATUS, crossSite, 403],
+  ["/", crossSite, 200],
+  ["/", { Host: "evil.example:{port}" }, 403],
+  // A script tag on another site may load the serializer.
+  [SERIALIZER, { ...crossSite, "Sec-Fetch-Dest": "script" }, 200],
+  [SERIALIZER, { Host: "evil.example:{port}" }, 403],
+  [SERIALIZER, evil, 403],
+  // Nothing outside the file table, and a malformed target never stops the leader.
+  ["/constructor", {}, 404],
+  ["/../package.json", {}, 404],
+  ["//", {}, 400],
+  ["http://[invalid", {}, 400],
+  ["/ping", {}, 200],
+])("GET %s %j answers %i", async (path, headers, status) => {
+  const reply = await request(path, headers);
+  expect(reply.status).toBe(status);
+  expect(reply.headers["access-control-allow-origin"]).toBeUndefined();
+  if (status === 403 && "Host" in headers) expect(reply.body).toContain(`${relay.url}/`);
 });
 
-describe("serializer route", () => {
-  const SCRIPT = "globalThis.htmlFigma = { htmlToFigma() {} };\n";
-  let dir: string;
-  let leader: Leader;
-  let missing: Leader;
-  let port: number;
-  let missingPort: number;
+test("only GET is served", async () => {
+  for (const path of ["/", SERIALIZER]) {
+    expect((await request(path, {}, { method: "POST" })).status).toBe(404);
+  }
+});
 
-  beforeAll(async () => {
-    dir = await mkdtemp(join(tmpdir(), "relay-serializer-"));
-    await writeFile(join(dir, "html-to-figma.js"), SCRIPT);
-    leader = new Leader(0, { serializerFile: pathToFileURL(join(dir, "html-to-figma.js")) });
-    missing = new Leader(0, { serializerFile: pathToFileURL(join(dir, "absent.js")) });
-    await leader.start();
-    await missing.start();
-    port = leader.address()!.port;
-    missingPort = missing.address()!.port;
-  });
+test("the page loads its script, and can't be framed", async () => {
+  const { headers, body } = await request("/");
+  expect(headers["content-type"]).toContain("text/html");
+  expect(headers["content-security-policy"]).toContain("frame-ancestors 'none'");
+  expect(body).toContain('<script type="module" src="/dashboard.js"></script>');
+});
 
-  afterAll(async () => {
-    leader.stop();
-    missing.stop();
-    await rm(dir, { recursive: true, force: true });
-  });
+test("the status shows the relay, its files' jobs, both history windows and a write error", async () => {
+  const before = JSON.parse((await request(STATUS)).body);
+  const { port } = relay;
+  expect(before).toMatchObject({ version: VERSION, port, pid: process.pid });
+  expect(before).toMatchObject({ files: [], followers: [], activity: [] });
 
-  test("is served from html-to-figma.js beside the built leader", () => {
-    expect(SERIALIZER_PATH).toBe("/html-to-figma.js");
+  await relay.plugin({ fileKey: "f1" });
+  const { jobs } = relay.bridge;
+  for (const jobId of ["a", "b"]) {
+    const of = { fileKey: "f1", fileName: "F", tool: "run_script" };
+    jobs.create({ jobId, ...of, paramsHash: jobId, preview: jobId });
+  }
+  jobs.fail("b", "lost", "gone");
+  await relay.follower.sendWithParams("get_node", ["1:1"], {}, "relay-gone").catch(() => {});
+  const { reliability, followers } = JSON.parse((await request(STATUS)).body);
+  expect(followers).toHaveLength(1);
+  expect(reliability.jobs).toEqual({ running: 1, queued: 0, stalled: 0, lost: 1 });
+  for (const window of [reliability.session, reliability.week]) {
+    expect(window).toEqual([expect.objectContaining({ tool: "get_node", calls: 1 })]);
+  }
+  // The only call is minutes old, so the week says where it really starts.
+  expect(reliability.weekSince).toBeNumber();
+  expect(reliability.historyError).toBeString();
+});
+
+describe("the page serializer", () => {
+  test("is the file beside the built leader, as uncached JavaScript", async () => {
     expect(SERIALIZER_FILE.href).toBe(new URL("./html-to-figma.js", import.meta.url).href);
-  });
-
-  test("serves the built file as JavaScript, uncached", async () => {
-    const reply = await rawRequest(port, "/html-to-figma.js");
-    expect(reply.status).toBe(200);
-    expect(reply.headers["content-type"]).toBe("text/javascript; charset=utf-8");
-    expect(reply.headers["x-content-type-options"]).toBe("nosniff");
-    expect(reply.headers["cache-control"]).toBe("no-store");
-    expect(reply.headers["access-control-allow-origin"]).toBeUndefined();
-    expect(reply.body).toBe(SCRIPT);
-  });
-
-  test("a page on another site can load it with a script tag", async () => {
-    const reply = await rawRequest(port, "/html-to-figma.js", {
-      "Sec-Fetch-Site": "cross-site",
-      "Sec-Fetch-Dest": "script",
+    const { headers, body } = await request(SERIALIZER);
+    expect(body).toBe(SCRIPT);
+    expect(headers).toMatchObject({
+      "content-type": "text/javascript; charset=utf-8",
+      "x-content-type-options": "nosniff",
+      "cache-control": "no-store",
     });
-    expect(reply.status).toBe(200);
-  });
-
-  test("keeps the dashboard's host and origin guard", async () => {
-    expect(
-      (await rawRequest(port, "/html-to-figma.js", { Host: `evil.example:${port}` })).status
-    ).toBe(403);
-    expect(
-      (await rawRequest(port, "/html-to-figma.js", { Origin: "https://evil.example" })).status
-    ).toBe(403);
-    expect((await rawRequest(port, "/html-to-figma.js", {}, "POST")).status).toBe(404);
   });
 
   test("a refusal says to load it with a script tag, not fetch", async () => {
-    for (const headers of [{ Origin: "https://evil.example" }, { Host: `evil.example:${port}` }]) {
-      const reply = await rawRequest(port, "/html-to-figma.js", headers);
-      expect(reply.status).toBe(403);
-      expect(reply.body).toContain("<script src>");
-      expect(reply.body).toContain("addScriptTag");
-      expect(reply.body).toContain(`http://127.0.0.1:${port}/html-to-figma.js`);
-      expect(reply.body).not.toContain("dashboard");
+    const { body } = await request(SERIALIZER, evil);
+    for (const says of ["<script src>", "addScriptTag", relay.url + SERIALIZER]) {
+      expect(body).toContain(says);
     }
+    expect(body).not.toContain("dashboard");
   });
 
   test("a missing build answers 404 naming the fix", async () => {
-    const reply = await rawRequest(missingPort, "/html-to-figma.js");
-    expect(reply.status).toBe(404);
-    expect(reply.body).toContain("Rebuild the server");
-    expect(reply.body).toContain("re-download the release");
+    const bare = await startRelay({ serializerFile: pathToFileURL(dir.file("absent.js")) });
+    const { status, body } = await request(SERIALIZER, {}, { port: bare.port });
+    bare.stop();
+    expect(status).toBe(404);
+    expect(body).toContain("Rebuild the server");
+    expect(body).toContain("re-download the release");
   });
 });

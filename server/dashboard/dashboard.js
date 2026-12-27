@@ -1,55 +1,33 @@
-import {
-  renderActivity,
-  renderFiles,
-  renderFollowers,
-  renderHeader,
-  renderReliability,
-} from "./render.js";
+import * as page from "./render.js";
 
 const POLL_MS = 2_000;
-/** Find a control or output region defined by the dashboard's static HTML shell. */
 const byId = (id) => document.getElementById(id);
 let latest = null;
 /** Which reliability window is shown: "session" or "week". */
 let reliabilityWindow = "session";
-/** The HTML each region last got, so an unchanged poll touches nothing. */
+/** The HTML each region last got. */
 const shown = new Map();
 
-/**
- * Replace a region's HTML only when it changed; a region that is rebuilt on every poll loses
- * the focus, selection and scroll position inside it. Returns whether it was replaced.
- */
+/** Replace a region only when it changed: a rebuilt one loses its focus, selection and scroll. */
 function setHtml(id, html) {
-  if (shown.get(id) === html) return false;
+  if (shown.get(id) === html) return;
   shown.set(id, html);
+  const left = byId(id).querySelector(".table-scroll")?.scrollLeft ?? 0;
   byId(id).innerHTML = html;
-  return true;
+  const scroller = byId(id).querySelector(".table-scroll");
+  if (scroller && left > 0) scroller.scrollLeft = left;
 }
 
-/** Render the reliability summary and table, keeping a scrolled-over table where it was. */
-function drawReliability() {
-  const region = byId("reliability");
-  const scroller = region.querySelector(".table-scroll");
-  const left = scroller ? scroller.scrollLeft : 0;
-  if (!setHtml("reliability", renderReliability(latest, reliabilityWindow))) return;
-  const next = region.querySelector(".table-scroll");
-  if (next && left > 0) next.scrollLeft = left;
-}
-
-/** Render the latest successful snapshot using the current failed-call filter. */
 function draw() {
-  const errorsOnly = byId("errors-only").checked;
-  setHtml("header", renderHeader(latest));
-  setHtml("files", renderFiles(latest));
-  setHtml("activity", renderActivity(latest, { errorsOnly }));
-  drawReliability();
-  setHtml("followers", renderFollowers(latest));
+  if (!latest) return;
+  setHtml("header", page.renderHeader(latest));
+  setHtml("files", page.renderFiles(latest));
+  setHtml("activity", page.renderActivity(latest, { errorsOnly: byId("errors-only").checked }));
+  setHtml("reliability", page.renderReliability(latest, reliabilityWindow));
+  setHtml("followers", page.renderFollowers(latest));
 }
 
-/**
- * Fetch one uncached snapshot and schedule the next attempt after it settles.
- * Preserve the last view on failure; clear the offline banner when any leader answers again.
- */
+/** One snapshot at a time. A failure keeps the last view under the offline banner. */
 async function poll() {
   try {
     const res = await fetch("/api/status", { cache: "no-store" });
@@ -64,15 +42,12 @@ async function poll() {
   }
 }
 
-byId("errors-only").addEventListener("change", () => {
-  if (latest) draw();
-});
-// The switch is static HTML, so these listeners are attached once and never replaced.
+byId("errors-only").addEventListener("change", draw);
 for (const radio of document.querySelectorAll('input[name="reliability-window"]')) {
   radio.addEventListener("change", () => {
     if (!radio.checked) return;
-    reliabilityWindow = radio.value === "week" ? "week" : "session";
-    if (latest) draw();
+    reliabilityWindow = radio.value;
+    draw();
   });
 }
 poll();

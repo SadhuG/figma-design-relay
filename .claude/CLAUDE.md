@@ -33,20 +33,20 @@ This file holds only what applies to every task. The rest loads when it is relev
 
 **Bun everywhere — never `npm` or `yarn`.**
 
-| Where     | Command                                   | Notes                                                                                                                                                                                                                                                                                                                                                                                                   |
-| --------- | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| root      | `bun install`                             | installs Husky's pre-commit hook (Prettier via lint-staged)                                                                                                                                                                                                                                                                                                                                             |
-| root      | `bun run format` / `bun run format:check` | Prettier 3.9.6 over everything                                                                                                                                                                                                                                                                                                                                                                          |
-| root      | `bun scripts/check-version.mjs`           | server + plugin versions agree and have a changelog entry                                                                                                                                                                                                                                                                                                                                               |
-| root      | `bun test ./scripts`                      | 45 tests for the repo scripts (`package-release.mjs`, `notice-banner.mjs`, `node-smoke.mjs` helpers, the docs' `build-folder-plan.mjs`); CI runs them                                                                                                                                                                                                                                                   |
-| root      | `bun run smoke`                           | `node scripts/node-smoke.mjs server`: starts the built relay under Node and calls `process_image` over MCP stdio; CI runs it on Node 20 and 24                                                                                                                                                                                                                                                          |
-| root      | `bun scripts/package-release.mjs <dir>`   | stage the release archive's folder from both builds; refuses a dev-slot build                                                                                                                                                                                                                                                                                                                           |
-| root      | `bun scripts/dev-slot.mjs [name]`         | in a feature worktree: claim its dev plugin name and port (1995–2019)                                                                                                                                                                                                                                                                                                                                   |
-| `server/` | `bun run build`                           | `tsc` → `dist/`; this is the server's type-check                                                                                                                                                                                                                                                                                                                                                        |
-| `server/` | `bun test`                                | 1860 tests (4 Windows skips): schemas, call history and per-call records, HTML images and report, image cache, the html-to-figma serializer, paged reads, jobs, get_job and cancel_job, instructions, versions, screenshot results, transport, file safety, SVG loader, follower round trips, codegen, assets, Code Connect, Mermaid, dashboard, relay-status, image runner, codecs and fetch, `fields` |
-| `plugin/` | `bun run typecheck`                       | `tsc --noEmit`; must stay at zero errors                                                                                                                                                                                                                                                                                                                                                                |
-| `plugin/` | `bun run build`                           | typecheck, then two Vite passes: UI, then `main`                                                                                                                                                                                                                                                                                                                                                        |
-| `plugin/` | `bun test`                                | 705 tests: scripts, saved helpers, image fills, HTML import, paged reads, free space, notes, plan limits, script guard, plugin jobs, edit queue, change records, error hints, retries, undo steps, file identity, fonts, layout check, screenshot budget, serializer, read progress, capability table, library tools, diagrams, prototypes, layout, batches, dispatch, HTML images, panel and theme     |
+| Where     | Command                                   | Notes                                                                                                                                                                                                                                                                                                                                                                                                  |
+| --------- | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| root      | `bun install`                             | installs Husky's pre-commit hook (Prettier via lint-staged)                                                                                                                                                                                                                                                                                                                                            |
+| root      | `bun run format` / `bun run format:check` | Prettier 3.9.6 over everything                                                                                                                                                                                                                                                                                                                                                                         |
+| root      | `bun scripts/check-version.mjs`           | server + plugin versions agree and have a changelog entry                                                                                                                                                                                                                                                                                                                                              |
+| root      | `bun test ./scripts`                      | 45 tests for the repo scripts (`package-release.mjs`, `notice-banner.mjs`, `node-smoke.mjs` helpers, the docs' `build-folder-plan.mjs`); CI runs them                                                                                                                                                                                                                                                  |
+| root      | `bun run smoke`                           | `node scripts/node-smoke.mjs server`: starts the built relay under Node and calls `process_image` over MCP stdio; CI runs it on Node 20 and 24                                                                                                                                                                                                                                                         |
+| root      | `bun scripts/package-release.mjs <dir>`   | stage the release archive's folder from both builds; refuses a dev-slot build                                                                                                                                                                                                                                                                                                                          |
+| root      | `bun scripts/dev-slot.mjs [name]`         | in a feature worktree: claim its dev plugin name and port (1995–2019)                                                                                                                                                                                                                                                                                                                                  |
+| `server/` | `bun run build`                           | `tsc` → `dist/`; this is the server's type-check                                                                                                                                                                                                                                                                                                                                                       |
+| `server/` | `bun test`                                | 1248 tests (1 Windows skip): schemas, call history and per-call records, HTML images and report, image cache, the html-to-figma serializer, paged reads, jobs, get_job and cancel_job, instructions, versions, screenshot results, transport, file safety, SVG loader, follower round trips, codegen, assets, Code Connect, Mermaid, dashboard, relay-status, image runner, codecs and fetch, `fields` |
+| `plugin/` | `bun run typecheck`                       | `tsc --noEmit`; must stay at zero errors                                                                                                                                                                                                                                                                                                                                                               |
+| `plugin/` | `bun run build`                           | typecheck, then two Vite passes: UI, then `main`                                                                                                                                                                                                                                                                                                                                                       |
+| `plugin/` | `bun test`                                | 705 tests: scripts, saved helpers, image fills, HTML import, paged reads, free space, notes, plan limits, script guard, plugin jobs, edit queue, change records, error hints, retries, undo steps, file identity, fonts, layout check, screenshot budget, serializer, read progress, capability table, library tools, diagrams, prototypes, layout, batches, dispatch, HTML images, panel and theme    |
 
 Tests live beside the code as `*.test.ts` (excluded from both tsconfigs). CI (`.github/workflows/ci.yml`)
 runs all of the above on every push to every branch.
@@ -60,18 +60,23 @@ server/src/
   node.ts       leader/follower router — every tool call goes through node.send / sendWithParams
   leader.ts     HTTP + WebSocket host, and the dashboard     follower.ts  proxies to leader over /rpc
   jobs.ts       job store for tracked tools (run_script and friends): states, wait limit, eviction
-  bridge.ts     socket registry keyed by fileKey; 180 s per-request timeout; logs every call;
+  job-messages.ts what the relay says about a job: running, lost, expired, cancelled, duplicate
+  bridge.ts     requests to the plugins, tracked jobs included; 180 s per-request timeout; logs every
+                call; `exact` follow-ups go only to the answering key and plugin session (a follower
+                sends them on /rpc/pinned, which only a current leader serves)
+  connections.ts the socket registry keyed by fileKey, and which file a call reaches:
                 re-keys a live duplicate; refuses an unknown relay- key; remembers disconnected
                 files: a durable or -w key only by itself, any other key's reads to its likely
-                relaunch (relaunchCandidates); forgives a wrong key for reads.ts reads only;
-                `exact` follow-ups go only to the answering key and plugin session (a follower
-                sends them on /rpc/pinned, which only a current leader serves)
+                relaunch; forgives a wrong key for reads.ts reads only
   activity.ts   call log + follower registry the dashboard reads
   history.ts    the call history file (~/.figma-design-relay/history.jsonl, per port) + classifyError
   dashboard-http.ts guard, headers and file table for the status page
   election.ts   leader election
   schema.ts     Zod input schemas + the RPC validation layer
-  tools.ts      all 101 MCP tool registrations
+  tools.ts      registers all 101 MCP tools: a handler where one is needed, else forwarded as it is
+  tool-descriptions.ts what each tool says about itself
+  design-context.ts, create-image.ts, save-files.ts, process-image.ts the larger tools' handlers
+  same-file.ts  pins a tool's follow-up requests to the file that answered its first one
   fields.ts     the opt-in `fields` filter the JSON read tools apply to their replies
   content.ts    typed MCP content blocks (text + image) for tool results
   screenshot-result.ts get_screenshot's image blocks, tile labels and the per-call budget
@@ -81,7 +86,6 @@ server/src/
   workspace-path.ts shared filesystem containment checks for file tools and assets
   svg.ts        create_svg's source loader: inline markup or one bounded, contained file read
   instructions.ts the rules every agent receives on connect (MCP `instructions`), under 2,500 characters
-  image-source.ts process_image's source loader and result checks: one source, byte and pixel limits
   image-cache.ts create_image's per-file cache of uploaded image hashes, keyed by path, url or bytes
   image-size.ts reads width, height and format from PNG, JPEG, GIF and WebP headers alone
   image-fetch.ts DNS-pinned remote image downloads with redirect and address checks;
@@ -91,7 +95,6 @@ server/src/
   image-worker.ts the helper process entry: one step per fork, answers, exits
   image-runner.ts forks one helper per step, one call at a time, 150 s limit, memory-hint errors
   image-prepare.ts create_image's header check, refusals and shrink over 4096 px
-  image-orientation.ts EXIF orientation for images the relay shrinks
   html-images.ts loads an HTML import's image fills into the root's relayImages table (pool, deadline)
   html-report.ts the relay's half of import_html_layers' skipped/notes report, sent with the request
   png-colour.ts carries a source PNG's iCCP / sRGB / gAMA / cHRM chunks into a re-encoded PNG
@@ -102,10 +105,12 @@ server/src/
   search/       search_design_system across open files: select-files.ts, merge.ts, index.ts (fan-out)
   types.ts      shared types; LOOPBACK_HOST lives here
   reads.ts      the read allowlist: the only requests a stale key or a file name may reach
+  testing/      the tests' harness (fake node, fake plugin, real relay), a relay per test on a clock
+                the test moves (live.ts) and image builders; not built
 server/dashboard/ the leader's status page: index.html, render.js (tested), dashboard.js/.css,
                 with the Reliability table
-server/html-to-figma/ the relay's patched copy of html-figma's browser serializer (NOTICE.md lists
-                the patches); built into dist/html-to-figma.js and served at /html-to-figma.js
+server/html-to-figma/ the relay's page serializer, condensed from html-figma's (NOTICE.md says how
+                it differs); built into dist/html-to-figma.js and served at /html-to-figma.js
   agent.ts      cleans the MCP client name that rides on each request to the panel
 server/.smoke/  live harness: probe.mjs (run_script), call.mjs (any tool), jobs-live.mjs (the job
                 paths; --manual for what needs a person) — see its README
