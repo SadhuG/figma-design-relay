@@ -5,9 +5,10 @@ simulated rather than real.
 
 ## Setup
 
-- **Candidate:** branch `feat/script-lookup-retries` at `e38352f`, after the first review round's
-  fixes. All cases ran on that code; the first run, on `b495f16`, passed too, without the case where the script ends. `plugin/dist/code.js` has SHA-256
-  `785a7ca5f0aa7bfbe8eb7799b611d2da790b4b10972bb4e4ce578e309d629947`.
+- **Candidate:** branch `feat/script-lookup-retries` at `2c33a41`, after two review rounds' fixes.
+  Every case below ran on that code; earlier runs on `b495f16` and `e38352f` passed the cases they
+  had. `plugin/dist/code.js` has SHA-256
+  `2cdbe91e9e331659c61a8a15f797d57c2bc71bbd813309e7c544194850a5661f`.
 - **Relay:** the candidate's own leader on 127.0.0.1:1999, every call through a follower. The Dev
   plugin (**Dev: script-lookup-retries, port 1999**) was started in each file.
 - **Figma:** the desktop app on a Starter plan, with scratch files only: **DS** (design), an untitled
@@ -15,13 +16,13 @@ simulated rather than real.
 
 ## Normal use
 
-| Case                                                      | Result | What was seen                                                                                                    |
-| --------------------------------------------------------- | ------ | ---------------------------------------------------------------------------------------------------------------- |
-| Every retried lookup, called for real                     | PASS   | Each answers in each editor that has it. A missing font still fails at once with Figma's own words               |
-| `jobs-live.mjs`, 11 script and cancel scenarios in design | PASS   | 11 of 11                                                                                                         |
-| `jobs-live.mjs`, the 3 guard scenarios in FigJam, Slides  | PASS   | 3 of 3 in each                                                                                                   |
-| 200 lookups in one `Promise.all`, against 0.15.3          | PASS   | Too quick to tell apart (4 to 7 ms now, 3 to 5 before)                                                           |
-| 4,000 lookups in 20 batches, against 0.15.3               | Slower | 66–73 ms before; 89–97 ms now, apart from one Slides run of three at 122 ms: about 0.006 ms more for each lookup |
+| Case                                                      | Result | What was seen                                                                                      |
+| --------------------------------------------------------- | ------ | -------------------------------------------------------------------------------------------------- |
+| Every retried lookup, called for real                     | PASS   | Each answers in each editor that has it. A missing font still fails at once with Figma's own words |
+| `jobs-live.mjs`, 11 script and cancel scenarios in design | PASS   | 11 of 11                                                                                           |
+| `jobs-live.mjs`, the 3 guard scenarios in FigJam, Slides  | PASS   | 3 of 3 in each                                                                                     |
+| 200 lookups in one `Promise.all`, against 0.15.3          | PASS   | Too quick to tell apart (4 to 7 ms now, 3 to 5 before)                                             |
+| 4,000 lookups in 20 batches, against 0.15.3               | Slower | 66–73 ms before, 83–91 ms now: about 0.005 ms more for each lookup                                 |
 
 ## A lost connection
 
@@ -38,6 +39,7 @@ committed source, with the same SHA-256 as above.
 | The connection stays down               | PASS   | Tried at 0, 2.0 and 7.0 s, then Figma's error, "after 3 attempts", and the next step |
 | `createFrame` fails                     | PASS   | Tried once, no wait; the error has the next step                                     |
 | The script ends while a lookup waits    | PASS   | 3 s later the lookup had been tried once, and nothing after it had run               |
+| The script ends during the second try   | PASS   | The try, slowed to 1.5 s, ended after the script did, and nothing after it had run   |
 | The script is cancelled during the wait | PASS   | Ended as cancelled when the 2 s wait ended, with no second try                       |
 
 ## Not run
