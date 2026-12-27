@@ -596,9 +596,9 @@
       <nav>
         <b>This plan</b><a class="" href="00-overview.html"><span>Overview</span></a
         ><a class="" href="01-lookup-retries.html"
-          ><span>1 · Lookup retries</span><small>14/16</small></a
+          ><span>1 · Lookup retries</span><small>15/16</small></a
         ><a class="cur" href="02-edit-and-see.html"
-          ><span>2 · Edit and see</span><small>0/14</small></a
+          ><span>2 · Edit and see</span><small>11/14</small></a
         ><a class="" href="03-find-layers.html"><span>3 · Find layers</span><small>0/16</small></a
         ><b>Spec</b
         ><a href="../../specs/2026-12-27-agent-daily-loop-requirements.html">Requirements</a>
@@ -612,22 +612,22 @@
             version.
           </p>
           <div class="meta">
-            <span class="chip s-todo">not started</span><span class="chip">3 tasks</span
-            ><span class="chip">0 of 14 steps done</span
+            <span class="chip s-prog">in progress</span><span class="chip">3 tasks</span
+            ><span class="chip">11 of 14 steps done</span
             ><a
-              class="rq p-"
+              class="rq p-must"
               href="../../specs/2026-12-27-agent-daily-loop-requirements.html#R-LOOP-03"
-              title="See the result in the reply ()"
+              title="See the result in the reply (must)"
               >R-LOOP-03</a
             >
             <a
-              class="rq p-"
+              class="rq p-must"
               href="../../specs/2026-12-27-agent-daily-loop-requirements.html#R-LOOP-04"
-              title="A picture never costs the edit ()"
+              title="A picture never costs the edit (must)"
               >R-LOOP-04</a
             >
           </div>
-          <div class="sun todo" aria-hidden="true"></div>
+          <div class="sun half" aria-hidden="true"></div>
         </div>
         <section class="viz">
           <h4>Where this phase works</h4>
@@ -681,14 +681,14 @@ docs/guides/agent-guide.md"
               class="seg"
               href="#task-1"
               style="flex: 5"
-              title="Task 1: Which layers to show · 0/5 steps"
-              ><i style="width: 0%"></i><span>T1</span></a
+              title="Task 1: Which layers to show · 5/5 steps"
+              ><i style="width: 100%"></i><span>T1</span></a
             ><a
               class="seg"
               href="#task-2"
               style="flex: 6"
-              title="Task 2: Add the pictures · 0/6 steps"
-              ><i style="width: 0%"></i><span>T2</span></a
+              title="Task 2: Add the pictures · 6/6 steps"
+              ><i style="width: 100%"></i><span>T2</span></a
             ><a
               class="seg"
               href="#task-3"
@@ -717,15 +717,15 @@ docs/guides/agent-guide.md"
             <li>
               <strong>In:</strong>
               <a
-                class="rq p-"
+                class="rq p-must"
                 href="../../specs/2026-12-27-agent-daily-loop-requirements.html#R-LOOP-03"
-                title="See the result in the reply ()"
+                title="See the result in the reply (must)"
                 >R-LOOP-03</a
               >,
               <a
-                class="rq p-"
+                class="rq p-must"
                 href="../../specs/2026-12-27-agent-daily-loop-requirements.html#R-LOOP-04"
-                title="A picture never costs the edit ()"
+                title="A picture never costs the edit (must)"
                 >R-LOOP-04</a
               >, for <code>run_script</code>.
             </li>
@@ -744,9 +744,9 @@ docs/guides/agent-guide.md"
             <li>
               <strong
                 ><a
-                  class="rq p-"
+                  class="rq p-must"
                   href="../../specs/2026-12-27-agent-daily-loop-requirements.html#R-LOOP-03"
-                  title="See the result in the reply ()"
+                  title="See the result in the reply (must)"
                   >R-LOOP-03</a
                 ></strong
               >
@@ -755,9 +755,9 @@ docs/guides/agent-guide.md"
             <li>
               <strong
                 ><a
-                  class="rq p-"
+                  class="rq p-must"
                   href="../../specs/2026-12-27-agent-daily-loop-requirements.html#R-LOOP-04"
-                  title="A picture never costs the edit ()"
+                  title="A picture never costs the edit (must)"
                   >R-LOOP-04</a
                 ></strong
               >
@@ -771,16 +771,16 @@ docs/guides/agent-guide.md"
         </section>
         <section>
           <h2 id="tasks">Tasks</h2>
-          <article class="task" id="task-1">
+          <article class="task complete" id="task-1">
             <header>
               <span class="tn">TASK 1</span>
               <h3>Which layers to show</h3>
               <a
-                class="rq p-"
+                class="rq p-must"
                 href="../../specs/2026-12-27-agent-daily-loop-requirements.html#R-LOOP-03"
-                title="See the result in the reply ()"
+                title="See the result in the reply (must)"
                 >R-LOOP-03</a
-              ><span class="count">0/5 steps</span>
+              ><span class="count">5/5 steps</span>
             </header>
             <h4 class="lab">Files</h4>
             <ul>
@@ -799,7 +799,7 @@ docs/guides/agent-guide.md"
               </li>
             </ul>
             <ul>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 1: Write the failing tests.</strong>
@@ -820,7 +820,7 @@ docs/guides/agent-guide.md"
                   result, gives a note that says so.
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 2: Run them.</strong> Run:
@@ -828,7 +828,7 @@ docs/guides/agent-guide.md"
                   Expected: FAIL, no such module.
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 3: Implement <code>screenshotTargets</code></strong
@@ -839,11 +839,11 @@ docs/guides/agent-guide.md"
                   follow the result, so no get_screenshot call is needed.&quot;
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div><strong>Step 4: Run them again.</strong> Expected: PASS.</div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 5: Commit</strong>
@@ -852,22 +852,22 @@ docs/guides/agent-guide.md"
               </li>
             </ul>
           </article>
-          <article class="task" id="task-2">
+          <article class="task complete" id="task-2">
             <header>
               <span class="tn">TASK 2</span>
               <h3>Add the pictures</h3>
               <a
-                class="rq p-"
+                class="rq p-must"
                 href="../../specs/2026-12-27-agent-daily-loop-requirements.html#R-LOOP-03"
-                title="See the result in the reply ()"
+                title="See the result in the reply (must)"
                 >R-LOOP-03</a
               >
               <a
-                class="rq p-"
+                class="rq p-must"
                 href="../../specs/2026-12-27-agent-daily-loop-requirements.html#R-LOOP-04"
-                title="A picture never costs the edit ()"
+                title="A picture never costs the edit (must)"
                 >R-LOOP-04</a
-              ><span class="count">0/6 steps</span>
+              ><span class="count">6/6 steps</span>
             </header>
             <h4 class="lab">Files</h4>
             <ul>
@@ -889,7 +889,7 @@ docs/guides/agent-guide.md"
               </li>
             </ul>
             <ul>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 1: Write the failing tests</strong>, on the harness with a fake
@@ -906,14 +906,14 @@ docs/guides/agent-guide.md"
                   it again through a follower.
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 2: Run them and see them fail.</strong> Run:
                   <code>cd server &amp;&amp; bun test src/tools.test.ts src/rpc.test.ts</code>.
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 3: Implement.</strong> Take the image slot
@@ -925,7 +925,7 @@ docs/guides/agent-guide.md"
                   >
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 4: Tell agents.</strong> In <code>run_script</code>'s description
@@ -934,7 +934,7 @@ docs/guides/agent-guide.md"
                   stay under 2,500 characters (<code>instructions</code> test).
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 5: Run</strong>
@@ -942,7 +942,7 @@ docs/guides/agent-guide.md"
                   fail.
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 6: Commit</strong>

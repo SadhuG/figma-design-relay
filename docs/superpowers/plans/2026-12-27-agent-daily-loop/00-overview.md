@@ -67,6 +67,6 @@ every `R-LOOP-…` id here.
 
 | #   | Phase                                  | Summary                                                                                              | Release | Status      |
 | --- | -------------------------------------- | ---------------------------------------------------------------------------------------------------- | ------- | ----------- |
-| 1   | [Lookup retries](01-lookup-retries.md) | Script lookups wait out a short connection loss; the error that remains says what to do.             | 1       | in progress |
-| 2   | [Edit and see](02-edit-and-see.md)     | `run_script`'s `screenshot` returns pictures of the layers it names, and never costs the edit.       | 2       | not started |
+| 1   | [Lookup retries](01-lookup-retries.md) | Script lookups wait out a short connection loss; the error that remains says what to do.             | 1       | done        |
+| 2   | [Edit and see](02-edit-and-see.md)     | `run_script`'s `screenshot` returns pictures of the layers it names, and never costs the edit.       | 2       | in progress |
 | 3   | [Find layers](03-find-layers.md)       | One read tool that finds or outlines layers by name, text and type, with styling details on request. | 3       | not started |

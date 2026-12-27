@@ -596,8 +596,9 @@
       <nav>
         <b>This plan</b><a class="cur" href="00-overview.html"><span>Overview</span></a
         ><a class="" href="01-lookup-retries.html"
-          ><span>1 · Lookup retries</span><small>14/16</small></a
-        ><a class="" href="02-edit-and-see.html"><span>2 · Edit and see</span><small>0/14</small></a
+          ><span>1 · Lookup retries</span><small>15/16</small></a
+        ><a class="" href="02-edit-and-see.html"
+          ><span>2 · Edit and see</span><small>11/14</small></a
         ><a class="" href="03-find-layers.html"><span>3 · Find layers</span><small>0/16</small></a
         ><b>Spec</b
         ><a href="../../specs/2026-12-27-agent-daily-loop-requirements.html">Requirements</a>
@@ -612,7 +613,7 @@
           </p>
           <div class="meta">
             <span class="chip">3 phases</span><span class="chip">10 tasks</span
-            ><span class="chip">14 of 46 steps done</span
+            ><span class="chip">26 of 46 steps done</span
             ><span class="chip">6 of 6 requirements placed</span>
           </div>
           <div class="sun half" aria-hidden="true"></div>
@@ -626,31 +627,31 @@
           <div class="road">
             <div class="rel">
               <b>Release 1</b><small>0.16.0 · 16 steps</small
-              ><a class="card s-prog" href="01-lookup-retries.html"
+              ><a class="card s-done" href="01-lookup-retries.html"
                 ><span class="id">1</span><b>Lookup retries</b>
                 <div class="bar"><i style="width: 100%"></i></div>
-                <small>3 tasks · 16 steps · in progress</small>
+                <small>3 tasks · 16 steps · done</small>
                 <div class="dots">
                   <span
-                    class="dot p-"
+                    class="dot p-must"
                     title="R-LOOP-01 · A script's lookups survive a short connection loss"
                   ></span
                   ><span
-                    class="dot p-"
+                    class="dot p-must"
                     title="R-LOOP-02 · A connection failure says what to do"
                   ></span></div
               ></a>
             </div>
             <div class="rel">
               <b>Release 2</b><small>0.17.0 · 14 steps</small
-              ><a class="card s-todo" href="02-edit-and-see.html"
+              ><a class="card s-prog" href="02-edit-and-see.html"
                 ><span class="id">2</span><b>Edit and see</b>
                 <div class="bar"><i style="width: 87.5%"></i></div>
-                <small>3 tasks · 14 steps · not started</small>
+                <small>3 tasks · 14 steps · in progress</small>
                 <div class="dots">
-                  <span class="dot p-" title="R-LOOP-03 · See the result in the reply"></span
+                  <span class="dot p-must" title="R-LOOP-03 · See the result in the reply"></span
                   ><span
-                    class="dot p-"
+                    class="dot p-must"
                     title="R-LOOP-04 · A picture never costs the edit"
                   ></span></div
               ></a>
@@ -662,8 +663,8 @@
                 <div class="bar"><i style="width: 100%"></i></div>
                 <small>4 tasks · 16 steps · not started</small>
                 <div class="dots">
-                  <span class="dot p-" title="R-LOOP-05 · Find layers without a script"></span
-                  ><span class="dot p-" title="R-LOOP-06 · Details on request"></span></div
+                  <span class="dot p-must" title="R-LOOP-05 · Find layers without a script"></span
+                  ><span class="dot p-should" title="R-LOOP-06 · Details on request"></span></div
               ></a>
             </div>
           </div>
@@ -683,25 +684,31 @@
           </p>
           <div class="cover">
             <a
-              class="p-"
+              class="p-must"
               href="01-lookup-retries.html"
               title="A script's lookups survive a short connection loss → phase 1"
               >LOOP-01</a
             ><a
-              class="p-"
+              class="p-must"
               href="01-lookup-retries.html"
               title="A connection failure says what to do → phase 1"
               >LOOP-02</a
-            ><a class="p-" href="02-edit-and-see.html" title="See the result in the reply → phase 2"
+            ><a
+              class="p-must"
+              href="02-edit-and-see.html"
+              title="See the result in the reply → phase 2"
               >LOOP-03</a
             ><a
-              class="p-"
+              class="p-must"
               href="02-edit-and-see.html"
               title="A picture never costs the edit → phase 2"
               >LOOP-04</a
-            ><a class="p-" href="03-find-layers.html" title="Find layers without a script → phase 3"
+            ><a
+              class="p-must"
+              href="03-find-layers.html"
+              title="Find layers without a script → phase 3"
               >LOOP-05</a
-            ><a class="p-" href="03-find-layers.html" title="Details on request → phase 3"
+            ><a class="p-should" href="03-find-layers.html" title="Details on request → phase 3"
               >LOOP-06</a
             >
           </div>
@@ -777,9 +784,9 @@
                     <code>getMainComponentAsync</code>): scripts get Figma's real node objects, and
                     wrapping those would slow and risk every script.
                     <a
-                      class="rq p-"
+                      class="rq p-must"
                       href="../../specs/2026-12-27-agent-daily-loop-requirements.html#R-LOOP-02"
-                      title="A connection failure says what to do ()"
+                      title="A connection failure says what to do (must)"
                       >R-LOOP-02</a
                     >
                     covers them.
@@ -889,7 +896,7 @@
                     what to do.
                   </td>
                   <td>1</td>
-                  <td>in progress</td>
+                  <td>done</td>
                 </tr>
                 <tr>
                   <td>2</td>
@@ -899,7 +906,7 @@
                     it names, and never costs the edit.
                   </td>
                   <td>2</td>
-                  <td>not started</td>
+                  <td>in progress</td>
                 </tr>
                 <tr>
                   <td>3</td>

@@ -26,36 +26,48 @@ script that failed, and changing how `get_document` or `get_screenshot` answer.
 
 ### R-LOOP-01 · A script's lookups survive a short connection loss
 
-**Must.** Inside `run_script`, a `figma.*` lookup that fails with "Unable to establish connection to
+Release 1 · Must
+
+Inside `run_script`, a `figma.*` lookup that fails with "Unable to establish connection to
 Figma" is tried again after 2 s and after 5 s, as image uploads are. Only calls that read are tried
 again. All retries of one script end within 60 s of its first such failure. A cancelled script stops
 at the next retry. Other errors pass through unchanged and at once.
 
 ### R-LOOP-02 · A connection failure says what to do
 
-**Must.** When the error still reaches the agent, from any tool, a next step says that the script's
+Release 1 · Must
+
+When the error still reaches the agent, from any tool, a next step says that the script's
 code isn't the cause, that a hidden or minimised Figma window is a common one, and to check what the
 script already changed before running it again.
 
 ### R-LOOP-03 · See the result in the reply
 
-**Must.** `run_script` takes `screenshot`: one to three entries, each a node id or the name of a key
+Release 2 · Must
+
+`run_script` takes `screenshot`: one to three entries, each a node id or the name of a key
 in the object the script returned. Its reply then carries those layers' pictures after the script's
 result, sized as `get_screenshot` sizes them.
 
 ### R-LOOP-04 · A picture never costs the edit
 
-**Must.** When a picture can't be made, the script's reply still reads as a success and one line says
+Release 2 · Must
+
+When a picture can't be made, the script's reply still reads as a success and one line says
 why and what to call. A call without `screenshot` answers exactly as before. A failed, running or
 queued script gets no picture. The pictures come from the file and plugin session that ran the script.
 
 ### R-LOOP-05 · Find layers without a script
 
-**Must.** A read-only tool, `find_layers`, searches a layer, a page or every page by name, text and
+Release 3 · Must
+
+A read-only tool, `find_layers`, searches a layer, a page or every page by name, text and
 type. It returns one short entry per match with its id, type, name, path, position, size and text.
 Without a filter it outlines the layers under a root to a chosen depth. It works in every editor.
 
 ### R-LOOP-06 · Details on request
 
-**Should.** `find_layers` with `details: true` adds each layer's font, fill, auto layout and main
+Release 3 · Should
+
+`find_layers` with `details: true` adds each layer's font, fill, auto layout and main
 component in words short enough to scan.

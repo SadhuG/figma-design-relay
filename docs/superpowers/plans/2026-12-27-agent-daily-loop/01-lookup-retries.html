@@ -596,8 +596,9 @@
       <nav>
         <b>This plan</b><a class="" href="00-overview.html"><span>Overview</span></a
         ><a class="cur" href="01-lookup-retries.html"
-          ><span>1 · Lookup retries</span><small>14/16</small></a
-        ><a class="" href="02-edit-and-see.html"><span>2 · Edit and see</span><small>0/14</small></a
+          ><span>1 · Lookup retries</span><small>15/16</small></a
+        ><a class="" href="02-edit-and-see.html"
+          ><span>2 · Edit and see</span><small>11/14</small></a
         ><a class="" href="03-find-layers.html"><span>3 · Find layers</span><small>0/16</small></a
         ><b>Spec</b
         ><a href="../../specs/2026-12-27-agent-daily-loop-requirements.html">Requirements</a>
@@ -611,22 +612,22 @@
             docs.
           </p>
           <div class="meta">
-            <span class="chip s-prog">in progress</span><span class="chip">3 tasks</span
-            ><span class="chip">14 of 16 steps done</span
+            <span class="chip s-done">done</span><span class="chip">3 tasks</span
+            ><span class="chip">15 of 16 steps done</span
             ><a
-              class="rq p-"
+              class="rq p-must"
               href="../../specs/2026-12-27-agent-daily-loop-requirements.html#R-LOOP-01"
-              title="A script's lookups survive a short connection loss ()"
+              title="A script's lookups survive a short connection loss (must)"
               >R-LOOP-01</a
             >
             <a
-              class="rq p-"
+              class="rq p-must"
               href="../../specs/2026-12-27-agent-daily-loop-requirements.html#R-LOOP-02"
-              title="A connection failure says what to do ()"
+              title="A connection failure says what to do (must)"
               >R-LOOP-02</a
             >
           </div>
-          <div class="sun half" aria-hidden="true"></div>
+          <div class="sun" aria-hidden="true"></div>
         </div>
         <section class="viz">
           <h4>Where this phase works</h4>
@@ -691,8 +692,8 @@ docs/guides/agent-guide.md"
               class="seg"
               href="#task-3"
               style="flex: 4"
-              title="Task 3: Live check and ship · 2/4 steps"
-              ><i style="width: 50%"></i><span>T3</span></a
+              title="Task 3: Live check and ship · 3/4 steps"
+              ><i style="width: 75%"></i><span>T3</span></a
             >
           </div>
         </section>
@@ -718,15 +719,15 @@ docs/guides/agent-guide.md"
             <li>
               <strong>In:</strong>
               <a
-                class="rq p-"
+                class="rq p-must"
                 href="../../specs/2026-12-27-agent-daily-loop-requirements.html#R-LOOP-01"
-                title="A script's lookups survive a short connection loss ()"
+                title="A script's lookups survive a short connection loss (must)"
                 >R-LOOP-01</a
               >,
               <a
-                class="rq p-"
+                class="rq p-must"
                 href="../../specs/2026-12-27-agent-daily-loop-requirements.html#R-LOOP-02"
-                title="A connection failure says what to do ()"
+                title="A connection failure says what to do (must)"
                 >R-LOOP-02</a
               >.
             </li>
@@ -745,9 +746,9 @@ docs/guides/agent-guide.md"
             <li>
               <strong
                 ><a
-                  class="rq p-"
+                  class="rq p-must"
                   href="../../specs/2026-12-27-agent-daily-loop-requirements.html#R-LOOP-01"
-                  title="A script's lookups survive a short connection loss ()"
+                  title="A script's lookups survive a short connection loss (must)"
                   >R-LOOP-01</a
                 ></strong
               >
@@ -757,9 +758,9 @@ docs/guides/agent-guide.md"
             <li>
               <strong
                 ><a
-                  class="rq p-"
+                  class="rq p-must"
                   href="../../specs/2026-12-27-agent-daily-loop-requirements.html#R-LOOP-02"
-                  title="A connection failure says what to do ()"
+                  title="A connection failure says what to do (must)"
                   >R-LOOP-02</a
                 ></strong
               >
@@ -778,9 +779,9 @@ docs/guides/agent-guide.md"
               <span class="tn">TASK 1</span>
               <h3>Retry the lookups</h3>
               <a
-                class="rq p-"
+                class="rq p-must"
                 href="../../specs/2026-12-27-agent-daily-loop-requirements.html#R-LOOP-01"
-                title="A script's lookups survive a short connection loss ()"
+                title="A script's lookups survive a short connection loss (must)"
                 >R-LOOP-01</a
               ><span class="count">7/7 steps</span>
             </header>
@@ -894,9 +895,9 @@ docs/guides/agent-guide.md"
               <span class="tn">TASK 2</span>
               <h3>Say what the error means</h3>
               <a
-                class="rq p-"
+                class="rq p-must"
                 href="../../specs/2026-12-27-agent-daily-loop-requirements.html#R-LOOP-02"
-                title="A connection failure says what to do ()"
+                title="A connection failure says what to do (must)"
                 >R-LOOP-02</a
               ><span class="count">5/5 steps</span>
             </header>
@@ -957,7 +958,7 @@ docs/guides/agent-guide.md"
             <header>
               <span class="tn">TASK 3</span>
               <h3>Live check and ship</h3>
-              <span class="count">2/4 steps</span>
+              <span class="count">3/4 steps</span>
             </header>
             <ul>
               <li class="step done">
@@ -987,7 +988,7 @@ docs/guides/agent-guide.md"
                   script answers normally after the network returns.
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 4: <code>finish-task</code></strong> for 0.16.0.
