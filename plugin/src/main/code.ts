@@ -608,6 +608,8 @@ const runScriptRequest: Handler = async ({ params, requestId }, job) => {
     figma.root,
     names.filter((name) => typeof name === "string")
   );
+  // A lookup the script no longer waits for must not reach Figma during someone else's edit.
+  let ended = false;
   const run = (source: string) =>
     job
       ? runScript(source, undefined, {
@@ -615,7 +617,7 @@ const runScriptRequest: Handler = async ({ params, requestId }, job) => {
             figma,
             job,
             (page) => activeTracker?.visit(page as PageNode),
-            lookupRetry()
+            lookupRetry({ ended: () => ended })
           ),
           relay: {
             progress: scriptProgress((progress) => postJobProgress(requestId, progress)),
@@ -631,7 +633,9 @@ const runScriptRequest: Handler = async ({ params, requestId }, job) => {
   const load = (font: FontName) => figma.loadFontAsync(font);
   const deps = { load, catalogue: fontCatalogue, run };
   const wanted = Array.isArray(fonts) ? fonts : [];
-  return runScriptWithFonts(code, wanted, params.fontsOptional === true, deps);
+  return runScriptWithFonts(code, wanted, params.fontsOptional === true, deps).finally(
+    () => void (ended = true)
+  );
 };
 
 /** Every request type, and what answers it. A handler returns the reply's data or throws. */

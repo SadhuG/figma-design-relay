@@ -806,8 +806,8 @@ docs/guides/agent-guide.md"
                 <code>isLookup(key: string | symbol): boolean</code>;
                 <code
                   >lookupRetry(limits?: { now?: () =&gt; number; sleep?: (ms: number) =&gt;
-                  Promise&lt;void&gt; }): &lt;T&gt;(run: () =&gt; T | Promise&lt;T&gt;) =&gt;
-                  Promise&lt;T&gt;</code
+                  Promise&lt;void&gt;; ended?: () =&gt; boolean }): &lt;T&gt;(run: () =&gt; T |
+                  Promise&lt;T&gt;) =&gt; T | Promise&lt;T&gt;</code
                 >, one per script.
                 <code>guardFigma(figma, token, onSetCurrentPage?, retryLookup?)</code>.
               </li>
@@ -829,7 +829,10 @@ docs/guides/agent-guide.md"
                   <code>setCurrentPageAsync</code>, <code>createNodeFromJSXAsync</code>,
                   <code>importComponentByKeyAsync</code> and <code>createFrame</code>. With a fake
                   clock: 100 lookups that each fail once together all succeed after one 2 s wait; a
-                  lookup that first fails 59 s after the script's first failure is not tried again.
+                  lookup that first fails 49 s after the script's first failure is not tried again,
+                  since Figma's own 10 s would end past the minute; a lookup still waiting when its
+                  script ends never calls Figma again; any other error thrown at once is still
+                  thrown at once.
                 </div>
               </li>
               <li class="step done">

@@ -26,4 +26,6 @@ test.each([
 
 test("an unknown message is unchanged", () => {
   expect(withHint("Something else broke")).toBe("Something else broke");
+  const own = "Unable to establish connection to Figma: local fixture missing";
+  expect(withHint(own)).toBe(own);
 });

@@ -12,7 +12,9 @@ const fakeClock = () => {
     await Promise.resolve();
     clock.at = Math.max(clock.at, wake);
   };
-  return { clock, retry: lookupRetry({ now: () => clock.at, sleep }) };
+  const script = { ended: false };
+  const retry = lookupRetry({ now: () => clock.at, sleep, ended: () => script.ended });
+  return { clock, script, retry };
 };
 
 /** A lookup that fails with Figma's connection error `times` times, then answers. */
@@ -69,14 +71,43 @@ test("a lookup waits 2 s, then 5 s, then fails with Figma's error", async () => 
   expect([lookup.calls, clock.waits]).toEqual([3, [2000, 5000]]);
 });
 
-test("the minute starts at the script's first failure, not at its start", async () => {
+test("the minute starts at the first failure, and holds the last try's own 10 s", async () => {
   const { clock, retry } = fakeClock();
-  clock.at = 10 * RETRY_WINDOW_MS;
+  const start = 10 * RETRY_WINDOW_MS;
+  clock.at = start;
   expect(await retry(failing(1).run)).toBe("found");
-  clock.at = 10 * RETRY_WINDOW_MS + 59_000;
+  clock.at = start + 47_999;
+  expect(await retry(failing(1).run)).toBe("found");
+  clock.at = start + 48_001;
   const late = failing(1);
   await expect(retry(late.run)).rejects.toThrow("past the deadline");
   expect(late.lookup.calls).toBe(1);
+});
+
+test("a lookup still waiting when its script ends never calls Figma again, nor settles", async () => {
+  const { script, retry } = fakeClock();
+  const { lookup, run } = failing(1);
+  let settled = false;
+  const mark = () => void (settled = true);
+  retry(run).then(mark, mark);
+  script.ended = true;
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  expect([lookup.calls, settled]).toEqual([1, false]);
+});
+
+test("an error thrown at once is still thrown at once, as it was", () => {
+  const { retry } = fakeClock();
+  const error = new Error("Expected a string");
+  const bad = () => {
+    throw error;
+  };
+  let thrown: unknown;
+  try {
+    void retry(bad).catch(() => {});
+  } catch (caught) {
+    thrown = caught;
+  }
+  expect(thrown).toBe(error);
 });
 
 test("any other error is thrown at once, and starts no minute", async () => {

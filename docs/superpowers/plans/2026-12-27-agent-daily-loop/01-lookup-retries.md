@@ -42,7 +42,7 @@ From the [spec](../../specs/2026-12-27-agent-daily-loop-requirements.md):
 
 - Consumes: `retryTransient(run, spend, { deadline, sleep })` from `retry.ts`.
 - Produces: `RETRY_WINDOW_MS = 60_000`; `isLookup(key: string | symbol): boolean`;
-  `lookupRetry(limits?: { now?: () => number; sleep?: (ms: number) => Promise<void> }): <T>(run: () => T | Promise<T>) => Promise<T>`,
+  `lookupRetry(limits?: { now?: () => number; sleep?: (ms: number) => Promise<void>; ended?: () => boolean }): <T>(run: () => T | Promise<T>) => T | Promise<T>`,
   one per script. `guardFigma(figma, token, onSetCurrentPage?, retryLookup?)`.
 
 - [x] **Step 1: Write the failing tests** in `lookup-retry.test.ts`: `isLookup` is true for exactly
@@ -52,7 +52,9 @@ From the [spec](../../specs/2026-12-27-agent-daily-loop-requirements.md):
       `getLocalVariablesAsync` and `getLocalVariableCollectionsAsync`, and false for
       `setCurrentPageAsync`, `createNodeFromJSXAsync`, `importComponentByKeyAsync` and `createFrame`.
       With a fake clock: 100 lookups that each fail once together all succeed after one 2 s wait; a
-      lookup that first fails 59 s after the script's first failure is not tried again.
+      lookup that first fails 49 s after the script's first failure is not tried again, since Figma's own 10 s would end past
+      the minute; a lookup still waiting when its script ends never calls Figma again; any other error
+      thrown at once is still thrown at once.
 - [x] **Step 2: Run them.** Run: `cd plugin && bun test src/main/lookup-retry.test.ts`. Expected:
       FAIL, no such module.
 - [x] **Step 3: Implement `lookup-retry.ts`.** The deadline starts at the first failure: give

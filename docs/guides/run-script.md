@@ -186,7 +186,8 @@ up to a minute from the script's first such failure:
 - on `figma.variables`: `getVariableByIdAsync`, `getVariableCollectionByIdAsync`,
   `getLocalVariablesAsync` and `getLocalVariableCollectionsAsync`.
 
-So a script that meets a connection loss can take about a minute longer. Methods on a layer or page
+So a script that meets a connection loss can take up to a minute longer. A lookup the script no longer
+waits for when it ends is not tried again. Methods on a layer or page
 (`page.loadAsync()`, `instance.getMainComponentAsync()`), calls that change something, the `fonts`
 option's own loading and a script that declares its own `figma` are not retried. If the error still
 reaches you, the script's code is not the cause: ask the user to bring Figma to the front (or to

@@ -989,6 +989,26 @@ test("a call that arrives past its deadline never runs; one in time does", async
   expect(imported).toContain("import_html_layers never started: its 150 s deadline passed");
 });
 
+test("a lookup left waiting to be retried when its script ends never reaches Figma again", async () => {
+  usePage();
+  const waits: Array<() => void> = [];
+  globalThis.setTimeout = ((run: () => void, ms?: number) =>
+    ms === 2000 ? waits.push(run) : realTimeout(run, ms)) as typeof setTimeout;
+  cleanups.push(() => void (globalThis.setTimeout = realTimeout));
+  let calls = 0;
+  api.getNodeByIdAsync = async () => {
+    calls++;
+    throw new Error("Unable to establish connection to Figma after 10 seconds");
+  };
+  const look = `figma.getNodeByIdAsync("1:2").finally(() => { relayTest.after = true; })`;
+  const code = `return Promise.race([${look}, new Promise((r) => setTimeout(() => r("gave up"), 5))]);`;
+  expect((await ok("run_script", { code })).value).toBe("gave up");
+  expect([waits.length, calls]).toEqual([1, 1]);
+  waits[0]();
+  await pause(5);
+  expect([calls, g.after]).toEqual([1, undefined]);
+});
+
 test("a script whose snapshot or fonts outlast the deadline never runs its body", async () => {
   const advance = lateClock();
   const bold = { family: "Inter", style: "Bold" };

@@ -2,6 +2,7 @@ import { messageOf } from "./util";
 
 /** Figma's transient upload failure, e.g. "Unable to establish connection to Figma after 10 seconds". */
 const TRANSIENT = /Unable to establish connection to Figma/;
+export const isTransient = (error: unknown): boolean => TRANSIENT.test(messageOf(error));
 const DELAYS_MS = [2000, 5000];
 
 /**
@@ -47,7 +48,7 @@ export async function retryTransient<T>(
     try {
       return await run();
     } catch (error) {
-      if (!TRANSIENT.test(messageOf(error))) throw error;
+      if (!isTransient(error)) throw error;
       const stopIf = (stop: boolean, why = "", reason: Partial<RetrySpend> = {}) => {
         if (!stop) return;
         Object.assign(spend, { exhausted: true, ...reason });
