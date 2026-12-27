@@ -26,7 +26,8 @@ export const isLookup = (key: string | symbol): boolean => LOOKUPS.has(key);
 const timer = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 const never = <T>() => new Promise<T>(() => {});
 
-export type RetryLookup = <T>(run: () => T | Promise<T>) => T | Promise<T>;
+/** Runs a lookup, perhaps again. `check` throws once the script is cancelled. */
+export type RetryLookup = <T>(run: () => T | Promise<T>, check?: () => void) => T | Promise<T>;
 
 interface Limits {
   now?: () => number;
@@ -38,8 +39,9 @@ interface Limits {
 /**
  * Retries one script's lookups on Figma's connection error. All of them share one deadline, set by
  * the first failure, so 100 lookups that fail together also wait together. Once a lookup has waited,
- * it never settles after its script has ended, so a retry can't run the script on into someone else's
- * edit. Any other error a call throws at once is thrown at once.
+ * it never settles after its script has ended, and after a cancel it only ever throws the cancel: by
+ * then someone else's edit may be running, and a retry must not run the script on into it. Any other
+ * error a call throws at once is thrown at once.
  */
 export const lookupRetry = ({ now = Date.now, sleep = timer, ended }: Limits = {}): RetryLookup => {
   let firstFailure: number | undefined;
@@ -51,7 +53,7 @@ export const lookupRetry = ({ now = Date.now, sleep = timer, ended }: Limits = {
       return (firstFailure ??= now()) + RETRY_WINDOW_MS - FIGMA_TIMEOUT_MS;
     },
   };
-  return <T>(run: () => T | Promise<T>) => {
+  return <T>(run: () => T | Promise<T>, check?: () => void) => {
     let first: T | Promise<T>;
     try {
       first = run();
@@ -71,7 +73,12 @@ export const lookupRetry = ({ now = Date.now, sleep = timer, ended }: Limits = {
         return sleep(ms);
       };
       const outcome = retryTransient(attempt, undefined, { deadline, sleep: wait });
-      const abandoned = () => waited && ended?.();
+      const abandoned = () => {
+        if (!waited) return false;
+        if (ended?.()) return true;
+        check?.();
+        return false;
+      };
       try {
         const found = await outcome;
         return abandoned() ? await never<T>() : found;

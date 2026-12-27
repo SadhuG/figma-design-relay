@@ -338,6 +338,35 @@ describe("guardFigma with retried lookups", () => {
     expect(calls).toEqual(["node"]);
   });
 
+  test("a cancel during a later try ends the lookup as cancelled, whatever that try answers", async () => {
+    for (const last of [() => Promise.resolve("node"), () => Promise.reject(new Error("Gone"))]) {
+      const token: CancelToken = { cancelled: false };
+      let calls = 0;
+      const getNodeByIdAsync = (): Promise<string> => {
+        if (++calls === 1) return Promise.reject(new Error(BLIP));
+        token.cancelled = true;
+        return last();
+      };
+      const lookup = guardFigma({ getNodeByIdAsync }, token, undefined, retry()).getNodeByIdAsync();
+      expect(await lookup.catch((error: unknown) => error)).toBeInstanceOf(CancelledError);
+      expect(calls).toBe(2);
+    }
+  });
+
+  test("a cancel during a wait that outlasts the minute still ends the lookup as cancelled", async () => {
+    const { figma, calls } = blippyFigma();
+    const token: CancelToken = { cancelled: false };
+    let at = 0;
+    const sleep = async () => {
+      token.cancelled = true;
+      at = 120_000;
+    };
+    const late = lookupRetry({ now: () => at, sleep });
+    const lookup = guardFigma(figma, token, undefined, late).getNodeByIdAsync("1:2");
+    expect(await lookup.catch((error: unknown) => error)).toBeInstanceOf(CancelledError);
+    expect(calls).toEqual(["node"]);
+  });
+
   test("without a retry the error reaches the script", () => {
     const { figma, calls } = blippyFigma();
     expect(() => guardFigma(figma, { cancelled: false }).getNodeByIdAsync("1:2")).toThrow(BLIP);

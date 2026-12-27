@@ -44,7 +44,7 @@ const isNamespace = (value: unknown): value is object => {
  * @param onSetCurrentPage - Called with the real page before a page switch runs. A rejection never
  *   stops the script.
  * @param retryLookup - Runs each call that only looks something up, and may run it again. Every try
- *   checks the token first.
+ *   checks the token first, and so does the answer of a call that was retried.
  */
 export const guardFigma = <T extends object>(
   figma: T,
@@ -71,7 +71,7 @@ export const guardFigma = <T extends object>(
     checked((...args: unknown[]): unknown => {
       const given = args.map((arg) => (Array.isArray(arg) ? arg.map(unwrap) : unwrap(arg)));
       const call = () => method.apply(real, given) as unknown;
-      if (retryLookup && isLookup(key)) return retryLookup(checked(call));
+      if (retryLookup && isLookup(key)) return retryLookup(checked(call), check);
       if (!onSetCurrentPage || real !== figma || key !== "setCurrentPageAsync") return call();
       return Promise.resolve()
         .then(() => onSetCurrentPage(given[0]))
