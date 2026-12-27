@@ -38,6 +38,7 @@ import { CAPABILITIES, assertEditorSupports, type EditorType } from "./capabilit
 import * as queue from "./edit-queue";
 import { isEditingRequest, withUndoStep } from "./undo";
 import * as changes from "./change-record";
+import { lookupRetry } from "./lookup-retry";
 import { newRetrySpend, retryTransient, withSpentRetries } from "./retry";
 import * as diagram from "./diagram";
 import { describeForCodeConnect } from "./node-fields";
@@ -610,7 +611,12 @@ const runScriptRequest: Handler = async ({ params, requestId }, job) => {
   const run = (source: string) =>
     job
       ? runScript(source, undefined, {
-          figma: guardFigma(figma, job, (page) => activeTracker?.visit(page as PageNode)),
+          figma: guardFigma(
+            figma,
+            job,
+            (page) => activeTracker?.visit(page as PageNode),
+            lookupRetry()
+          ),
           relay: {
             progress: scriptProgress((progress) => postJobProgress(requestId, progress)),
             cancelled: () => job.cancelled,

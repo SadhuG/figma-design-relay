@@ -8,6 +8,12 @@ test.each([
   ["https://x.test/a.png does not satisfy the allowedDomains", ["create_image"]],
   ["Image is too large", ["4096"]],
   [
+    "Unable to establish connection to Figma after 10 seconds. Please check your internet connection.",
+    [
+      "Figma could not reach its own servers for a moment; the code is not the cause. Ask the user to bring the Figma window to the front, or to minimise and restore it if it already is (Figma slows down when it is hidden), and to check their connection. If this was a script, inspect what it already changed, then run it again.",
+    ],
+  ],
+  [
     'Cannot write to node with unloaded font "Inter Bold"',
     ["Load Inter Bold", "loadFontAsync", "run_script's `fonts`"],
   ],

@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { guardFigma, type CancelToken } from "./script-guard";
+import { lookupRetry } from "./lookup-retry";
+import { CancelledError, guardFigma, type CancelToken } from "./script-guard";
 
 const makeFigma = () => {
   const mixed = Symbol("mixed");
@@ -288,5 +289,58 @@ describe("guardFigma", () => {
     });
     await guarded.setCurrentPageAsync({ id: "0:5" });
     expect(switched).toBe(true);
+  });
+});
+
+describe("guardFigma with retried lookups", () => {
+  const BLIP = "Unable to establish connection to Figma after 10 seconds";
+  /** Figma whose every method fails once with its connection error, then answers its name. */
+  const blippyFigma = () => {
+    const calls: string[] = [];
+    const once =
+      (name: string) =>
+      (id?: string): Promise<string> => {
+        calls.push(name);
+        if (calls.filter((call) => call === name).length === 1) throw new Error(BLIP);
+        return Promise.resolve(`${name} ${id}`);
+      };
+    const figma = {
+      getNodeByIdAsync: once("node"),
+      createFrame: once("frame"),
+      variables: { getVariableByIdAsync: once("variable"), createVariable: once("new") },
+    };
+    return { figma, calls };
+  };
+  const retry = (onWait = () => {}) => lookupRetry({ sleep: async () => onWait() });
+
+  test("a lookup on figma or a namespace is tried again", async () => {
+    const { figma, calls } = blippyFigma();
+    const guarded = guardFigma(figma, { cancelled: false }, undefined, retry());
+    expect(await guarded.getNodeByIdAsync("1:2")).toBe("node 1:2");
+    expect(await guarded.variables.getVariableByIdAsync("V:1")).toBe("variable V:1");
+    expect(calls).toEqual(["node", "node", "variable", "variable"]);
+  });
+
+  test("a call that writes runs once and throws at once", () => {
+    const { figma, calls } = blippyFigma();
+    const guarded = guardFigma(figma, { cancelled: false }, undefined, retry());
+    expect(() => guarded.createFrame()).toThrow(BLIP);
+    expect(() => guarded.variables.createVariable()).toThrow(BLIP);
+    expect(calls).toEqual(["frame", "new"]);
+  });
+
+  test("a cancel during the wait ends the lookup without calling Figma again", async () => {
+    const { figma, calls } = blippyFigma();
+    const token: CancelToken = { cancelled: false };
+    const cancel = retry(() => void (token.cancelled = true));
+    const lookup = guardFigma(figma, token, undefined, cancel).getNodeByIdAsync("1:2");
+    expect(await lookup.catch((error: unknown) => error)).toBeInstanceOf(CancelledError);
+    expect(calls).toEqual(["node"]);
+  });
+
+  test("without a retry the error reaches the script", () => {
+    const { figma, calls } = blippyFigma();
+    expect(() => guardFigma(figma, { cancelled: false }).getNodeByIdAsync("1:2")).toThrow(BLIP);
+    expect(calls).toEqual(["node"]);
   });
 });
