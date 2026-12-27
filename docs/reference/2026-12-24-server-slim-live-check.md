@@ -1,6 +1,7 @@
 # Server slim-down (0.15.3) live check: 2026-12-24
 
-**Status: passed**, in a design file, a FigJam board and a Slides deck. 0.15.3 halves the server's
+**Status: passed**, in a design file, a FigJam board and a Slides deck, and again on the final build
+on 2026-12-28 ([below](#the-final-build-2026-12-28)). 0.15.3 halves the server's
 source and tests and should change nothing a user sees, so the check runs all of the relay's tools
 rather than one new feature.
 
@@ -50,3 +51,28 @@ all 38.
 - **Dev Mode:** it needs a paid seat, as in earlier releases. Unit tests cover its refusals.
 - **By hand:** the manual steps `jobs-live.mjs` lists, such as closing the plugin during a job or two
   windows on one file.
+
+## The final build: 2026-12-28
+
+Run again on `b7c4c22`, which adds the merges of `dev` and `main` (0.15.2 as released), the order of
+the files a search leaves out, and test-only fixes. Same files, plugin slot and Starter plan, with
+the plugin started again in each file and every call through a follower.
+
+| Run                                      | Passed     | Notes                                                                                                                                                          |
+| ---------------------------------------- | ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `server/.smoke/upstream-live.mjs`        | 40 of 40   | All three editors                                                                                                                                              |
+| The other tools, design                  | 100 of 100 | One case is new: `search_design_system` given a missing file, the FigJam board and **DS** searches **DS** and lists the other two in the order they were named |
+| The other tools, FigJam                  | 30 of 31   | `get_document` answered that the page had changed while it read, as on 2026-12-24                                                                              |
+| The other tools, Slides                  | 18 of 18   |                                                                                                                                                                |
+| Motion, by hand                          | 7 of 7     |                                                                                                                                                                |
+| `server/.smoke/jobs-live.mjs --follower` | 19 of 19   | The quick-call overhead case was skipped again                                                                                                                 |
+| Page serializer                          | Passed     | 38 layers exported in headless Chrome and built in Figma                                                                                                       |
+| Relay stopped, started again             | Passed     | All three files were back within 2 seconds with the same keys                                                                                                  |
+| Dashboard                                | Passed     | The page loads, and its data has the version and the three files                                                                                               |
+
+**The FigJam read.** With the board's tab hidden, `get_document` was refused once more about a minute
+later, then passed twice, slowly. With the tab in front it took about 2 seconds and passed three times
+out of three, once right after an edit. That points to Figma holding back a hidden tab's change
+notices. The plugin's code is the same as `dev`'s, so the slim-down did not cause it.
+
+**Not run again:** killing the relay during a script.
