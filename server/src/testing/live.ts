@@ -21,10 +21,11 @@ function handClock() {
   let now = 0;
   const moveTo = (time: number) => setSystemTime((now = time));
   moveTo(Date.now());
-  globalThis.setTimeout = ((run: () => void, ms = 0, ...rest: []) => {
-    if (ms < LONG_MS) return setTimeout(run, ms, ...rest);
+  globalThis.setTimeout = ((run: (...args: unknown[]) => void, ms = 0, ...args: unknown[]) => {
+    if (ms < LONG_MS) return setTimeout(run, ms, ...args);
     const handle = { unref: () => handle, ref: () => handle, refresh: () => handle };
-    timers.set(handle, { at: now + ms, run });
+    // Bun's WebSocket passes itself to its timers this way.
+    timers.set(handle, { at: now + ms, run: () => run(...args) });
     return handle;
   }) as typeof setTimeout;
   globalThis.clearTimeout = ((handle: any) => {
