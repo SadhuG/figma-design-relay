@@ -7,13 +7,18 @@ paths:
 
 ## Landmarks
 
-- `server/src/schema.ts:2027` — `toolInputSchemas`, the advertised MCP input shapes.
-- `server/src/schema.ts:2986` — `rpcToArgs`, typed `Record<ToolName, …>`. **Adding a key to
-  `toolInputSchemas` without its mapper here is a compile error.** That is deliberate; do not work
-  around it.
-- `server/src/schema.ts:3165` — `validateRpc`, the follower → leader guard.
-- `server/src/tools.ts:669` — `registerTools`; `:2897` — `renderResponse`, the shared handler
-  wrapper that turns a `BridgeResponse.error` into an MCP error result.
+- `server/src/schema.ts:672` — `toolInputSchemas`, the advertised MCP input shapes. Its keys are
+  `ToolName`: a tool without a line in `TOOL_DESCRIPTIONS` (`tool-descriptions.ts`) is a compile
+  error.
+- `server/src/schema.ts:1763` — `wireSchemas`, for the tools whose handlers rewrite the agent's input;
+  `:1849` — `validateRpc`, the follower → leader guard.
+- `server/src/tools.ts:89` — `registerTools`. A tool with no entry in its `handlers` table is
+  forwarded to the plugin as it is (`forward`); `renderResponse` turns a `BridgeResponse.error` into
+  an MCP error result.
+- `server/src/testing/harness.ts` — the tests' fake node, fake plugin and real relay on a free port.
+  Use it rather than writing sockets by hand.
+  `testing/live.ts` adds a relay per test on a clock the test moves. For a call that waits on a live
+  socket use the harness's `errorOf`, not `expect().rejects`, which crashes Bun 1.4.
 
 Adding a tool? Use the `add-mcp-tool` skill — it is a checklist across both packages.
 
@@ -38,7 +43,7 @@ Adding a tool? Use the `add-mcp-tool` skill — it is a checklist across both pa
   from params for every tool, because both are folds of the transport ids the leader forwards
   separately. A tool that needs a real node id sends it on `nodeIds` and the plugin reads
   `request.nodeIds`. Ids of other roles (`parentId`, `relativeToId`, connector endpoints) stay in
-  params. `src/upstream-tools.test.ts` runs every new handler through `validateRpc` to simulate the
+  params. `src/rpc.test.ts` runs every tool's call through `validateRpc` to simulate the
   hop, but a new node-addressed tool still needs one live probe through a follower.
 - **`relay-settled { jobId }` goes only to panels that dialled `settledAcks=1`.** The panel keeps
   each tracked job's answer (before sending it) until this frame says the relay settled the
@@ -54,12 +59,12 @@ Adding a tool? Use the `add-mcp-tool` skill — it is a checklist across both pa
   `run_script` with `fonts` is sent as `RUN_SCRIPT_FONTS` (`run_script_fonts`): an older plugin
   refuses it ("Unknown request type", with the older-plugin advice) before running anything,
   and an older leader forwards it untouched. `validateRpc` checks it with `run_script`'s schema
-  (`RPC_SCHEMA_ALIASES`); `reads.ts` and the plugin's capability table list it.
+  (`publicToolName`); `reads.ts` and the plugin's capability table list it.
 - **Handlers that rewrite their payload validate a wire schema.** `create_image`, `import_html_layers`
   and `create_svg` resolve `source` on the server and send `imageBase64` / `layers` / `svgText`;
-  `rpcInputSchemas` checks that shape. `create_svg` goes through `src/svg.ts`: workspace-contained,
+  `wireSchemas` checks that shape. `create_svg` goes through `src/svg.ts`: workspace-contained,
   one descriptor, at most `MAX_SVG_BYTES` (2 MiB) read, never a URL. `process_image`'s
-  `source.path` reads the same way (`readImageFile` in `src/image-source.ts`): one open, an
+  `source.path` reads the same way (both use `readWorkspaceFile` in `src/workspace-path.ts`): one open, an
   identity check after it, a read bounded by the descriptor's size under the 64 MiB cap, and a
   re-check of the path after the read (dev/ino, size, mtime). Node has no openat/O_BENEATH, so a
   directory swapped and swapped back around the read is the residual, accepted race.
@@ -78,7 +83,7 @@ Adding a tool? Use the `add-mcp-tool` skill — it is a checklist across both pa
   holds it and the leader does not remember re-keying that run (a replacement leader forgets) —
   no public plugin API can tell them apart. Anything needing
   the real key (a Code Connect URL, matching a mapping) treats `relay-…` as unknown
-  (`pickFigmaFileKey`) and lets the caller pass the key from the file's URL, as
+  (`answeringScope` in `src/code-connect/file-key.ts`) and lets the caller pass the key from the file's URL, as
   `add_code_connect_map`'s `figmaFileKey` does.
 - The bridge times out a request after **180 seconds** (`src/bridge.ts`).
 - **The bridge forgives a wrong key for reads only, and never a departed or unknown `relay-`
@@ -89,8 +94,8 @@ Adding a tool? Use the `add-mcp-tool` skill — it is a checklist across both pa
   fileKey with one file open; any other key — a stale or forgotten `unsaved-…` one included — is
   refused with the connected files listed. For a read, an unknown `fileKey` goes to the only
   connected file or the one whose name matches (`matchFile`), with a notice, except an unknown
-  `relay-…` key, which is refused. The key of a file that disconnected (`DepartedFiles`: last 64,
-  one hour) depends on how it was made (`relaunchCandidates`). A durable key or a `<key>-w…` key
+  `relay-…` key, which is refused. The key of a file that disconnected (`Connections` in `src/connections.ts`: last 64,
+  one hour) depends on how it was made (`relaunched`). A durable key or a `<key>-w…` key
   is answered only by that exact key reconnecting, never by each other and never rerouted, not
   even for a read: the `-w` suffix goes to any second session holding the same stored id, a
   second window **or a copy**, so it proves nothing about the document. Any other key
@@ -110,7 +115,7 @@ Adding a tool? Use the `add-mcp-tool` skill — it is a checklist across both pa
   never a Figma file key. `list_files` over `/rpc` carries `departedKeys` beside `data`, so Code
   Connect can tell a departed key (an `unsaved-` session key by `SESSION_KEY_PATTERN`, or a
   `relay-…`/`-w…` key, asks for the URL key; a real key scopes to itself) from an unknown one;
-  an unknown relay-made key (`isRelayMadeKey` in `src/types.ts`) is `unknownSession`, never the
+  an unknown relay-made key (`isRelayMadeKey` in `src/types.ts`) is `unknown-session`, never the
   only open file. A durable `relay-…` key is not a session key. **Every key lookup and
   comparison uses the trimmed key** — the bridge's connected, departed, relaunch and exact
   lookups, Code Connect's filter and answering scope, `pinMismatch` and `unconfirmedAnswer` —
@@ -121,18 +126,18 @@ Adding a tool? Use the `add-mcp-tool` skill — it is a checklist across both pa
   **Only a tool's first request may be
   forgiven.** Every later one goes to the answering key with `{ exact: true }` (`SendOptions`;
   `exact` rides beside the params on `/rpc`, never to the plugin), which refuses before any
-  reroute, `relaunchCandidates` included: `sameFileSender` (save_screenshots, Code Connect
+  reroute, the relaunch guess included: `sameFileSender` (save_screenshots, Code Connect
   suggestions), `get_design_context`'s assets and screenshot, and search's fan-out over the keys
   it listed. Errors name the file they reached too (`withFile`/`fileOfError`, carried on `/rpc`
   error replies), so a failed first request still pins. Answers and errors also carry the
-  answering connection's plugin `session`, and a follow-up pins it (`exactTo(session)`; `session`
+  answering connection's plugin `session`, and a follow-up pins it (`{ exact: true, session }`; `session`
   rides beside the params on `/rpc` like `exact`): a key that passed to another session since
   (the original closed, a copy holding the same id connected) is refused. A follower sends a
   pinned request to `PINNED_RPC_PATH` (`/rpc/pinned`, exact + session only), never `/rpc`: an
   older leader elected mid-batch has no such route (404) and would ignore `session` on `/rpc`.
   Every pinned answer is also checked for its key and session before use (`pinMismatch`: in the
   follower, `sameFileSender` and search's fan-out). A `save_screenshots` on `/rpc/pinned` holds
-  the request's session from its first export (`sameFileSender`'s `firstSession`). **A follow-up needs both the key and the
+  the request's session from its first export (`sameFileSender`). **A follow-up needs both the key and the
   session** (`followUpBlocker`): if the first answer lacks either (a 0.11 leader names no file,
   a 0.12 one no session), the rest are not sent ("Not sent: …"), and `get_design_context`
   returns the tree without its screenshot or assets (its Code Connect mapping still uses the
@@ -157,7 +162,7 @@ Adding a tool? Use the `add-mcp-tool` skill — it is a checklist across both pa
   `get_screenshot` before asking the plugin, `get_design_context` before its screenshot. Each
   queued call holds its whole image in the relay, so the places (`MAX_IMAGE_JOBS`) bound that
   memory; past them the call is refused as busy. A new runner path must do the same.
-  `process_image` info reads a path or base64 header only (`loadImageHeader`, 256 KB) and takes
+  `process_image` info reads a path or base64 header only (`loadImage`'s `headBytes`, 256 KB) and takes
   no place. Base64 is always decoded from `compactBase64` (its data characters only): Node sizes
   a decode's buffer from the string it gets, whitespace included. A step forks its helper only after the previous helper's process exits; only a
   helper with no pid (it never started) ends that wait early. Past `HELPER_EXIT_GRACE_MS` the
@@ -213,8 +218,8 @@ lost?, version }`, never params, results or error text — to `~/.figma-design-r
   and a failed trim is retried at most once a minute (appends keep landing meanwhile). A failed
   read is its own warning: it stays until a read succeeds (retried at most once a minute) and no
   rewrite happens while the file is unread. A file deleted while the relay runs (README says
-  the user may) is noticed by the next call or dashboard poll (`noticeDeletion`, one
-  `existsSync`), and the in-memory history starts over with it. A tracked call answered `running` writes a
+  the user may) is noticed by the next call or dashboard poll (one `existsSync`
+  in `load`), and the in-memory history starts over with it. A tracked call answered `running` writes a
   `running: true` line, then one more when its job ends (`CallFinish.jobEnded`), timed from the
   call's start; a job that ends lost carries `lost: true`, even if its late answer arrives. A
   relay that stops while a job runs leaves its `running` line with no closing line. Cancelled
@@ -229,8 +234,8 @@ lost?, version }`, never params, results or error text — to `~/.figma-design-r
     `historyAs`, so its tools still count per request until it restarts. `windows()` caches its answer until a call is recorded or the minute turns.
   - **One outcome per user call, failures before dispatch included** (`src/call-record.ts`).
     The SDK's own schema refusal (`create_image {}`) happens before any handler, so
-    `recordSchemaRefusals` wraps the SDK server's `validateToolInput` and records it as
-    `validation`; `call-record.test.ts` drives a real SDK server and fails if that method moves.
+    `hookSchemaRefusals` wraps the SDK server's `validateToolInput` and records it as
+    `validation`; `outcomes.test.ts` drives a real SDK server and fails if that method moves.
     `registerTools` wraps every handler: a call that ends in an error with no recorded send
     (bad arguments, a missing image source, a version refusal, a failed `save_screenshots`
     whose every item is refused before its export, on the leader's own `/rpc` too) is recorded once under the tool's name, with `localErrorKind`
@@ -262,10 +267,10 @@ lost?, version }`, never params, results or error text — to `~/.figma-design-r
   schema drops it and an older plugin ignores it, so the "next part" would quietly be the first
   part; the bridge refuses it on an older socket (read again without a cursor, or relaunch).
   A follower sends every call with such a parameter (`requiredFeature`)
-  on `/rpc/v15` (`GUARDED_RPC_PATH`), which a current leader serves exactly like `/rpc` and a
-  0.14 or older leader answers 404 before dispatch, so a leader swap between the lookup and the
+  on `/rpc/v15` (`GUARDED_RPC_PATH`), or `/rpc/v15.2` for one added in 0.15.2, which a current leader serves exactly like `/rpc` and a
+  leader older than that answers 404 before dispatch, so a leader swap between the lookup and the
   send can't strip the parameter; the follower turns the 404 into a `validation` refusal.
-  (Release 3's `/rpc/jobs` stays for 0.14 keyed calls when its branch merges.) A checked call goes to the checked file's own key (`boundKey`), and
+  (Release 3's `/rpc/jobs` stays for 0.14 keyed calls when its branch merges.) A checked call goes to the checked file's own key, and
   the bridge refuses it again on the socket itself when that plugin is too old
   (`socketRefusal`, a `validation` rejection before dispatch).
   - **"Lost (last 30 min)" on the dashboard** is the number of jobs the relay still holds in the
@@ -286,7 +291,7 @@ lost?, version }`, never params, results or error text — to `~/.figma-design-r
   so the route keeps the dashboard's Host and Origin checks but skips the `Sec-Fetch-Site` one.
   Accepted cost: any web page can tell that a relay is running by probing 127.0.0.1:1994–2019
   for the script. The file is static and reads nothing from the relay; every other route stays
-  same-origin. A refusal says to use a script tag, not fetch (`serializerRefusal`).
+  same-origin. A refusal says to use a script tag, not fetch (`dashboard-http.ts`).
 - **Follower telemetry is bounded to 256 labels.** Every heartbeat or RPC observation expires
   labels silent for over 60 seconds, then refreshes the current label. At capacity, the least
   recently observed label is evicted (observation order breaks clock ties). The registry prunes on

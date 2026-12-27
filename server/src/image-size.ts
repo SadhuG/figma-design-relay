@@ -1,4 +1,4 @@
-import { readJpegOrientation } from "./image-orientation.js";
+import { afterProlog } from "./svg.js";
 
 export type ImageHeaderFormat = "png" | "jpeg" | "gif" | "webp";
 
@@ -8,147 +8,127 @@ export interface ImageHeaderSize {
   format: ImageHeaderFormat;
 }
 
-const ascii = (bytes: Uint8Array, start: number, text: string): boolean =>
-  text.length + start <= bytes.length &&
-  [...text].every((c, i) => bytes[start + i] === c.charCodeAt(0));
+type Size = [width: number, height: number];
 
-const u16le = (b: Uint8Array, i: number) => b[i] | (b[i + 1] << 8);
-const u16be = (b: Uint8Array, i: number) => (b[i] << 8) | b[i + 1];
-const u24le = (b: Uint8Array, i: number) => b[i] | (b[i + 1] << 8) | (b[i + 2] << 16);
-const u32be = (b: Uint8Array, i: number) =>
-  ((b[i] << 24) | (b[i + 1] << 16) | (b[i + 2] << 8) | b[i + 3]) >>> 0;
+const ascii = (b: Buffer, start: number, text: string): boolean =>
+  b.toString("latin1", start, start + text.length) === text;
 
-function readPng(b: Uint8Array): ImageHeaderSize | null {
-  // 8-byte signature, then the IHDR chunk: length, "IHDR", width, height.
-  if (b.length < 24 || !ascii(b, 12, "IHDR")) return null;
-  const width = u32be(b, 16);
-  const height = u32be(b, 20);
-  // The PNG spec requires both to be at least 1.
-  if (width === 0 || height === 0) return null;
-  return { width, height, format: "png" };
-}
-
-function readGif(b: Uint8Array): ImageHeaderSize | null {
-  if (b.length < 10) return null;
-  return { width: u16le(b, 6), height: u16le(b, 8), format: "gif" };
-}
-
-function readJpeg(b: Uint8Array): ImageHeaderSize | null {
-  let i = 2;
-  while (i + 3 < b.length) {
-    if (b[i] !== 0xff) {
-      i += 1;
-      continue;
-    }
+/** A JPEG's metadata blocks, up to its pixels: each one's marker, and where its data lies. */
+function* jpegSegments(b: Buffer): Generator<{ marker: number; from: number; to: number }> {
+  for (let i = 2; i + 3 < b.length;) {
     const marker = b[i + 1];
-    if (marker === 0xff) {
-      i += 1;
-      continue;
-    }
+    if (b[i] !== 0xff || marker === 0xff) i += 1;
     // Standalone markers carry no length.
-    if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd9)) {
-      i += 2;
-      continue;
+    else if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd9)) i += 2;
+    else {
+      const to = i + 2 + b.readUInt16BE(i + 2);
+      yield { marker, from: i + 4, to };
+      i = Math.max(to, i + 2);
     }
+  }
+}
+
+/**
+ * A JPEG's EXIF orientation, 1-8: how a photo stored sideways is turned upright. 1 is as stored,
+ * and so is anything missing or damaged.
+ */
+export function readJpegOrientation(bytes: Uint8Array): number {
+  const b = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (b.length < 4 || b.readUInt16BE(0) !== 0xffd8) return 1;
+  for (const { marker, from, to } of jpegSegments(b)) {
+    if (marker === 0xda) return 1;
+    if (marker === 0xe1 && ascii(b, from, "Exif\0\0")) {
+      try {
+        return orientationInTiff(b.subarray(from + 6, to));
+      } catch {
+        return 1; // Reads past the end of a damaged block.
+      }
+    }
+  }
+  return 1;
+}
+
+function orientationInTiff(b: Buffer): number {
+  const little = ascii(b, 0, "II");
+  if (!little && !ascii(b, 0, "MM")) return 1;
+  const u16 = (i: number) => (little ? b.readUInt16LE(i) : b.readUInt16BE(i));
+  const u32 = (i: number) => (little ? b.readUInt32LE(i) : b.readUInt32BE(i));
+  if (u16(2) !== 42) return 1;
+  const directory = u32(4);
+  for (let n = 0; n < u16(directory); n++) {
+    const entry = directory + 2 + n * 12;
+    if (u16(entry) !== 0x0112) continue;
+    // One SHORT (type 3) sits in the entry itself.
+    const value = u16(entry + 2) === 3 && u32(entry + 4) >= 1 ? u16(entry + 8) : 1;
+    return value >= 1 && value <= 8 ? value : 1;
+  }
+  return 1;
+}
+
+function jpegSize(b: Buffer): Size | null {
+  for (const { marker, from } of jpegSegments(b)) {
     // Start-of-frame markers, except DHT (C4), JPG (C8) and DAC (CC).
-    if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) {
-      if (i + 9 > b.length) return null;
-      const width = u16be(b, i + 7);
-      const height = u16be(b, i + 5);
-      // A photo stored sideways (EXIF orientation 5-8) is upright once decoded: report that size.
-      return readJpegOrientation(b) >= 5
-        ? { width: height, height: width, format: "jpeg" }
-        : { width, height, format: "jpeg" };
-    }
-    i += 2 + u16be(b, i + 2);
+    if (marker < 0xc0 || marker > 0xcf || [0xc4, 0xc8, 0xcc].includes(marker)) continue;
+    const size: Size = [b.readUInt16BE(from + 3), b.readUInt16BE(from + 1)];
+    // Orientations 5-8 swap the sides once decoded.
+    return readJpegOrientation(b) >= 5 ? [size[1], size[0]] : size;
   }
   return null;
 }
 
-function readWebp(b: Uint8Array): ImageHeaderSize | null {
-  if (b.length < 25 || !ascii(b, 0, "RIFF") || !ascii(b, 8, "WEBP")) return null;
-  if (ascii(b, 12, "VP8 ")) {
-    // Lossy: frame tag (3 bytes), start code 9d 01 2a, then 14-bit width and height.
-    if (b.length < 30 || b[23] !== 0x9d || b[24] !== 0x01 || b[25] !== 0x2a) return null;
-    return { width: u16le(b, 26) & 0x3fff, height: u16le(b, 28) & 0x3fff, format: "webp" };
-  }
-  if (ascii(b, 12, "VP8L")) {
-    if (b[20] !== 0x2f) return null;
-    const bits = (b[21] | (b[22] << 8) | (b[23] << 16) | (b[24] << 24)) >>> 0;
-    return { width: (bits & 0x3fff) + 1, height: ((bits >>> 14) & 0x3fff) + 1, format: "webp" };
-  }
-  if (ascii(b, 12, "VP8X")) {
-    if (b.length < 30) return null;
-    return { width: u24le(b, 24) + 1, height: u24le(b, 27) + 1, format: "webp" };
-  }
-  return null;
-}
-
-/** A format `sniffImageFormat` recognises: the four readImageSize reads, plus two Figma refuses. */
-export type SniffedFormat = ImageHeaderFormat | "svg" | "avif";
-
-/** AVIF's ISO-BMFF brands (still image and sequence). */
-const AVIF_BRANDS = new Set(["avif", "avis"]);
-
-/** An ISO-BMFF `ftyp` box naming an AVIF brand, as its major brand or a compatible one. */
-function isAvif(b: Uint8Array): boolean {
-  if (b.length < 16 || !ascii(b, 4, "ftyp")) return false;
-  const boxEnd = Math.min(u32be(b, 0), b.length);
-  const brandAt = (i: number) => String.fromCharCode(b[i], b[i + 1], b[i + 2], b[i + 3]);
-  if (AVIF_BRANDS.has(brandAt(8))) return true;
-  // Major brand, minor version, then compatible brands to the end of the box.
-  for (let i = 16; i + 4 <= boxEnd; i += 4) if (AVIF_BRANDS.has(brandAt(i))) return true;
-  return false;
-}
-
-/**
- * SVG markup: after an optional BOM, whitespace, XML prolog, comments and doctype, the first
- * element is `<svg`. Only the first 4 KB are read.
- */
-function isSvg(b: Uint8Array): boolean {
-  let text = Buffer.from(b.subarray(0, 4096)).toString("utf8");
-  if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
-  for (;;) {
-    text = text.trimStart();
-    if (text.startsWith("<?")) {
-      const end = text.indexOf("?>");
-      if (end < 0) return false;
-      text = text.slice(end + 2);
-    } else if (text.startsWith("<!--")) {
-      const end = text.indexOf("-->");
-      if (end < 0) return false;
-      text = text.slice(end + 3);
-    } else if (text.startsWith("<!")) {
-      const end = text.indexOf(">");
-      if (end < 0) return false;
-      text = text.slice(end + 1);
-    } else {
-      break;
+function webpSize(b: Buffer): Size | null {
+  const bits = b.readUInt32LE(21);
+  switch (b.toString("latin1", 8, 16)) {
+    case "WEBPVP8 ": {
+      const started = b.readUIntBE(23, 3) === 0x9d012a;
+      return started ? [b.readUInt16LE(26) & 0x3fff, b.readUInt16LE(28) & 0x3fff] : null;
     }
+    case "WEBPVP8L":
+      return b[20] === 0x2f ? [(bits & 0x3fff) + 1, ((bits >>> 14) & 0x3fff) + 1] : null;
+    case "WEBPVP8X":
+      return [b.readUIntLE(24, 3) + 1, b.readUIntLE(27, 3) + 1];
+    default:
+      return null;
   }
-  if (!text.toLowerCase().startsWith("<svg")) return false;
-  const after = text.charAt(4);
-  return after === "" || after === ">" || after === "/" || after.trim() === "";
 }
 
-/**
- * The image format by its first bytes: PNG, JPEG, GIF and WebP as readImageSize reads them, SVG
- * markup, or AVIF; null for anything else.
- */
-export function sniffImageFormat(bytes: Uint8Array): SniffedFormat | null {
+/** The format the first bytes name, whatever follows them. */
+export function headerFormat(bytes: Uint8Array): ImageHeaderFormat | undefined {
+  const head = Buffer.from(bytes.subarray(0, 12)).toString("latin1");
+  if (head.startsWith("\x89PNG")) return "png";
+  if (head.startsWith("\xff\xd8")) return "jpeg";
+  if (head.startsWith("GIF8")) return "gif";
+  if (head.startsWith("RIFF") && head.endsWith("WEBP")) return "webp";
+  return undefined;
+}
+
+/** Width, height and format from the header alone; a JPEG's as shown upright. */
+export function readImageSize(bytes: Uint8Array): ImageHeaderSize | null {
+  const b = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const format = headerFormat(b);
+  if (!format) return null;
+  let size: Size | null = null;
+  try {
+    if (format === "jpeg") size = jpegSize(b);
+    else if (format === "webp") size = webpSize(b);
+    else if (format === "gif") size = [b.readUInt16LE(6), b.readUInt16LE(8)];
+    else if (ascii(b, 12, "IHDR")) size = [b.readUInt32BE(16), b.readUInt32BE(20)];
+  } catch {
+    return null; // The header is cut short.
+  }
+  if (!size || (format === "png" && size.includes(0))) return null;
+  return { width: size[0], height: size[1], format };
+}
+
+/** The format by its first bytes, with two that Figma refuses; null for anything else. */
+export function sniffImageFormat(bytes: Uint8Array): ImageHeaderFormat | "svg" | "avif" | null {
   const header = readImageSize(bytes);
   if (header) return header.format;
-  if (isAvif(bytes)) return "avif";
-  if (isSvg(bytes)) return "svg";
-  return null;
-}
-
-/** Reads width, height and format from the file header alone; a JPEG with an EXIF turn of 5-8 reports its upright size. Null when the bytes are not PNG, JPEG, GIF or WebP. */
-export function readImageSize(bytes: Uint8Array): ImageHeaderSize | null {
-  const b = bytes;
-  if (b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47) return readPng(b);
-  if (b[0] === 0xff && b[1] === 0xd8) return readJpeg(b);
-  if (ascii(b, 0, "GIF8")) return readGif(b);
-  if (ascii(b, 0, "RIFF")) return readWebp(b);
-  return null;
+  const b = Buffer.from(bytes.subarray(0, 4096));
+  if (b.length >= 16 && ascii(b, 4, "ftyp")) {
+    // The major brand, a version, then the compatible brands to the end of the box.
+    const brands = b.toString("latin1", 8, Math.max(12, b.readUInt32BE(0))).match(/[^]{4}/g) ?? [];
+    if (brands.some((brand, i) => i !== 1 && /^avi[fs]$/.test(brand))) return "avif";
+  }
+  return /^<svg(?:[\s/>]|$)/i.test(afterProlog(b.toString("utf8"))) ? "svg" : null;
 }

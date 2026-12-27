@@ -22,6 +22,30 @@ with `0.15.2`, whose link compares with `0.15.0`.
 
 ## [Unreleased]
 
+## [0.15.3] - 2026-12-27
+
+The relay server does the same work in half the lines, with the same 101 tools. The plugin is
+unchanged.
+
+### Changed
+
+- The server's source went from 24,163 lines to 14,212 and its tests from 29,180 to 12,425: half
+  in all (41% of the source, 58% of the tests). In a sample of 318 planted bugs in the code that
+  connects to Figma, the shorter test suite catches 81%, the same as the longer one.
+- The browser serializer at `/html-to-figma.js` is a third smaller (48 kB to 30 kB).
+- `process_image` and `create_connector` describe every parameter in full, for clients that can't
+  follow references inside a schema.
+- A few error messages read differently: an image, SVG or layers file outside the project folder, a
+  file that is a broken link, a Code Connect file that is a link. When a plugin answers one node of
+  `get_code_connect_suggestions` badly, the other nodes still get their suggestions.
+- Some rare cases behave differently, such as a cancel sent twice for a job the relay lost. The pull
+  request lists them all.
+
+### Fixed
+
+- An SVG or layers file that changes while the relay reads it is refused, as images already were.
+- Web images: more unusual spellings of private network addresses are refused.
+
 ## [0.15.2] - 2026-12-25
 
 Brings the relay level with upstream v0.0.31 (`gethopp/figma-mcp-bridge`, 17 commits since
@@ -847,7 +871,8 @@ Phase 1: `run_script`, the Plugin API escape hatch (R1–R10). The first version
 
 The upstream `@gethopp/figma-mcp-bridge` code this fork started from.
 
-[Unreleased]: https://github.com/SadhuG/figma-design-relay/compare/v0.15.2...HEAD
+[Unreleased]: https://github.com/SadhuG/figma-design-relay/compare/v0.15.3...HEAD
+[0.15.3]: https://github.com/SadhuG/figma-design-relay/compare/v0.15.2...v0.15.3
 [0.15.2]: https://github.com/SadhuG/figma-design-relay/compare/v0.15.0...v0.15.2
 [0.15.0]: https://github.com/SadhuG/figma-design-relay/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/SadhuG/figma-design-relay/compare/v0.13.0...v0.14.0
