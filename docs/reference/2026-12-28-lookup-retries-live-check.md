@@ -6,7 +6,7 @@ simulated rather than real.
 ## Setup
 
 - **Candidate:** branch `feat/script-lookup-retries` at `e38352f`, after the first review round's
-  fixes. All cases ran on that code; the first run, on `b495f16`, gave the same results. `plugin/dist/code.js` has SHA-256
+  fixes. All cases ran on that code; the first run, on `b495f16`, passed too, without the case where the script ends. `plugin/dist/code.js` has SHA-256
   `785a7ca5f0aa7bfbe8eb7799b611d2da790b4b10972bb4e4ce578e309d629947`.
 - **Relay:** the candidate's own leader on 127.0.0.1:1999, every call through a follower. The Dev
   plugin (**Dev: script-lookup-retries, port 1999**) was started in each file.
@@ -44,5 +44,5 @@ committed source, with the same SHA-256 as above.
 
 - A real network loss.
 - A cancel during the 5 s wait: like the 2 s one, it takes effect when the wait ends.
-- A lookup that Figma refuses at once: no argument tried made it do so. A unit test covers it.
+- A lookup that Figma refuses at once: the one wrong argument tried was accepted. A unit test covers it.
 - The simulated loss in FigJam and Slides. The code is the same in every editor.
