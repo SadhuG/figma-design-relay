@@ -133,6 +133,8 @@ These tools run in design files only, except `set_image_fill` (also FigJam) and 
 - **`set_reactions` replaces every reaction on the layer.** Send back the ones to keep, read
   with `get_prototype_connections`. Leave out one whose destination reads `missing`: Figma has no
   layer to link it to, so the call is refused. The reply returns what was there before.
+- **An extended collection takes its modes from its parent.** Add or remove a mode in the parent;
+  the call is refused, naming it, before anything changes.
 - **A plan can cap the modes in a collection.** Figma's refusal says so, and `whoami` then
   remembers the limit.
 

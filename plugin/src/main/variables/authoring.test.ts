@@ -26,7 +26,7 @@ type FakeCollection = {
   name: string;
   defaultModeId: string;
   hiddenFromPublishing: boolean;
-  modes: { modeId: string; name: string }[];
+  modes: { modeId: string; name: string; parentModeId?: string }[];
   readonly variableIds: string[];
   renameMode(modeId: string, name: string): void;
   addMode(name: string): string;
@@ -381,6 +381,120 @@ describe("update_variable_collection", () => {
     ).rejects.toThrow("in renameMode: refused. Nothing was changed.");
     expect(theme.name).toBe("Theme");
     expect(theme.modes.map((mode) => mode.name)).toEqual(["Light", "Dark"]);
+  });
+
+  describe("on an extended collection", () => {
+    /** "Brand" extends "Theme": Light and Dark are inherited, Old's parent mode is gone. */
+    const brand = async () => {
+      const theme = await themeWithModes();
+      const child = createCollection("Brand");
+      child.modes = [
+        ...theme.modes.map((mode) => ({
+          modeId: `${child.id}/${mode.modeId}`,
+          name: mode.name,
+          parentModeId: mode.modeId,
+        })),
+        { modeId: `${child.id}/old`, name: "Old", parentModeId: "9:9" },
+      ];
+      return Object.assign(child, {
+        isExtension: true,
+        parentVariableCollectionId: theme.id,
+        addMode: undefined,
+      });
+    };
+    const update = (params: object) =>
+      updateVariableCollection({ nodeIds: [], params: { collection: "Brand", ...params } });
+
+    test("refuses to remove an inherited mode before renaming anything", async () => {
+      const child = await brand();
+      await expect(
+        update({ name: "Renamed", removeModes: ["Old", "Dark"], confirm: true })
+      ).rejects.toThrow(
+        'update_variable_collection: "Brand" extends "Theme", so mode "Dark" can only be removed there. Nothing was changed.'
+      );
+      expect(child.name).toBe("Brand");
+      expect(child.modes.map((mode) => mode.name)).toEqual(["Light", "Dark", "Old"]);
+    });
+
+    test("refuses to add a mode, naming the parent", async () => {
+      const child = await brand();
+      await expect(update({ name: "Renamed", addModes: ["Dim"] })).rejects.toThrow(
+        'update_variable_collection: "Brand" extends "Theme", so modes can only be added there. Nothing was changed.'
+      );
+      expect(child.name).toBe("Brand");
+    });
+
+    test("still removes a mode the parent no longer has", async () => {
+      const child = await brand();
+      await update({ name: "Renamed", removeModes: ["Old"], confirm: true });
+      expect(child.name).toBe("Renamed");
+      expect(child.modes.map((mode) => mode.name)).toEqual(["Light", "Dark"]);
+    });
+  });
+
+  test("puts the names back when Figma refuses the first mode change", async () => {
+    const theme = await themeWithModes();
+    theme.removeMode = () => {
+      throw new Error("in removeMode: refused");
+    };
+    await expect(
+      updateVariableCollection({
+        nodeIds: [],
+        params: {
+          collection: "Theme",
+          name: "Renamed",
+          renameModes: [{ from: "Light", to: "Day" }],
+          removeModes: ["Dark"],
+          confirm: true,
+        },
+      })
+    ).rejects.toThrow("in removeMode: refused. Nothing was changed.");
+    expect(theme.name).toBe("Theme");
+    expect(theme.modes.map((mode) => mode.name)).toEqual(["Light", "Dark"]);
+  });
+
+  test("takes back added modes when a later one is refused", async () => {
+    const theme = await themeWithModes();
+    const add = theme.addMode;
+    theme.addMode = function (name) {
+      if (name === "Bad") throw new Error("in addMode: refused");
+      return add.call(this, name);
+    };
+    await expect(
+      updateVariableCollection({
+        nodeIds: [],
+        params: { collection: "Theme", name: "Renamed", addModes: ["Dim", "Bad"] },
+      })
+    ).rejects.toThrow("Nothing was changed.");
+    expect(theme.name).toBe("Theme");
+    expect(theme.modes.map((mode) => mode.name)).toEqual(["Light", "Dark"]);
+  });
+
+  test("keeps a mode a file over its plan's limit could not replace", async () => {
+    const theme = await themeWithModes();
+    modeLimit = 1;
+    await expect(
+      updateVariableCollection({
+        nodeIds: [],
+        params: { collection: "Theme", addModes: ["Dim"], removeModes: ["Dark"], confirm: true },
+      })
+    ).rejects.toThrow(/refused to add "Dim".*Nothing was changed\./);
+    expect(theme.modes.map((mode) => mode.name)).toEqual(["Light", "Dark"]);
+  });
+
+  test("says what was lost when Figma refuses a mode after a removal", async () => {
+    const theme = await themeWithModes();
+    const add = theme.addMode;
+    theme.addMode = function (name) {
+      if (name === "Bad") throw new Error("in addMode: refused");
+      return add.call(this, name);
+    };
+    await expect(
+      updateVariableCollection({
+        nodeIds: [],
+        params: { collection: "Theme", addModes: ["Bad"], removeModes: ["Dark"], confirm: true },
+      })
+    ).rejects.toThrow('The collection was partly updated; removed modes and their values: "Dark".');
   });
 });
 

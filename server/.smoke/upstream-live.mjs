@@ -85,14 +85,17 @@ let secondMode = false;
 
 // Styles and variables belong to the whole file, and some calls name them. The suite changes and
 // deletes its own by id, and a file that already has one of its names is left alone.
-const taken = await read(
-  `const s = [...await figma.getLocalPaintStylesAsync(), ...await figma.getLocalTextStylesAsync(), ...await figma.getLocalEffectStylesAsync()]; const c = await figma.variables.getLocalVariableCollectionsAsync(); const v = await figma.variables.getLocalVariablesAsync(); return [...s.filter(s => s.name.startsWith("Live/")), ...c.filter(c => /^Live (Theme|Tokens|Flags)$/.test(c.name)), ...v.filter(v => v.name.startsWith("live/") || v.name === "live-flag")].map(x => x.name)`
-);
-if (taken.length > 0) {
-  console.error(`This file already has ${taken.join(", ")}. Remove them or name another file.`);
+const quit = async (message) => {
+  console.error(message);
   await client.close().catch(() => {});
   rmSync(work, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   process.exit(2);
+};
+const taken = await read(
+  `const s = [...await figma.getLocalPaintStylesAsync(), ...await figma.getLocalTextStylesAsync(), ...await figma.getLocalEffectStylesAsync()]; const c = await figma.variables.getLocalVariableCollectionsAsync(); const v = await figma.variables.getLocalVariablesAsync(); return [...s.filter(s => s.name.startsWith("Live/")), ...c.filter(c => /^Live (Theme|Tokens|Flags)$/.test(c.name)), ...v.filter(v => v.name.startsWith("live/") || v.name === "live-flag")].map(x => x.name)`
+).catch((error) => quit(error.message));
+if (taken.length > 0) {
+  await quit(`This file already has ${taken.join(", ")}. Remove them or name another file.`);
 }
 try {
   await test("setup: a page with layers to work on", async () => {
