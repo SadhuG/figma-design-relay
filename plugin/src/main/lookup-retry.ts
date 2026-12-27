@@ -23,6 +23,9 @@ const LOOKUPS = new Set<string | symbol>([
 ]);
 export const isLookup = (key: string | symbol): boolean => LOOKUPS.has(key);
 
+const timer = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+const never = <T>() => new Promise<T>(() => {});
+
 export type RetryLookup = <T>(run: () => T | Promise<T>) => T | Promise<T>;
 
 interface Limits {
@@ -34,11 +37,11 @@ interface Limits {
 
 /**
  * Retries one script's lookups on Figma's connection error. All of them share one deadline, set by
- * the first failure, so 100 lookups that fail together also wait together. A lookup the script left
- * waiting when it ended never settles, so nothing of the script runs on from here. Any other error a
- * call throws at once is thrown at once.
+ * the first failure, so 100 lookups that fail together also wait together. Once a lookup has waited,
+ * it never settles after its script has ended, so a retry can't run the script on into someone else's
+ * edit. Any other error a call throws at once is thrown at once.
  */
-export const lookupRetry = ({ now = Date.now, sleep, ended }: Limits = {}): RetryLookup => {
+export const lookupRetry = ({ now = Date.now, sleep = timer, ended }: Limits = {}): RetryLookup => {
   let firstFailure: number | undefined;
   const deadline = {
     now,
@@ -49,18 +52,33 @@ export const lookupRetry = ({ now = Date.now, sleep, ended }: Limits = {}): Retr
     },
   };
   return <T>(run: () => T | Promise<T>) => {
-    let first: T | Promise<T> | undefined;
+    let first: T | Promise<T>;
     try {
       first = run();
     } catch (error) {
       if (!isTransient(error)) throw error;
       first = Promise.reject(error);
     }
-    let tries = 0;
-    const attempt = () => {
-      if (tries++ === 0) return first as T | Promise<T>;
-      return ended?.() ? new Promise<T>(() => {}) : run();
-    };
-    return retryTransient(attempt, undefined, { deadline, sleep });
+    return Promise.resolve(first).catch(async (error: unknown): Promise<T> => {
+      let tries = 0;
+      const attempt = () => {
+        if (tries++ === 0) throw error;
+        return ended?.() ? never<T>() : run();
+      };
+      let waited = false;
+      const wait = (ms: number) => {
+        waited = true;
+        return sleep(ms);
+      };
+      const outcome = retryTransient(attempt, undefined, { deadline, sleep: wait });
+      const abandoned = () => waited && ended?.();
+      try {
+        const found = await outcome;
+        return abandoned() ? await never<T>() : found;
+      } catch (last) {
+        if (abandoned()) return never<T>();
+        throw last;
+      }
+    });
   };
 };

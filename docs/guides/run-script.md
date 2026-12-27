@@ -186,8 +186,8 @@ up to a minute from the script's first such failure:
 - on `figma.variables`: `getVariableByIdAsync`, `getVariableCollectionByIdAsync`,
   `getLocalVariablesAsync` and `getLocalVariableCollectionsAsync`.
 
-So a script that meets a connection loss can take up to a minute longer. A lookup the script no longer
-waits for when it ends is not tried again. A cancel
+So a script that meets a connection loss can take up to a minute longer. If the script ends while
+a lookup is being tried again, that lookup is dropped: code waiting for it does not run. A cancel
 takes effect when the wait ends, so after up to 5 s. Methods on a layer or page
 (`page.loadAsync()`, `instance.getMainComponentAsync()`), calls that change something, the `fonts`
 option's own loading and a script that declares its own `figma` are not retried. If the error still
