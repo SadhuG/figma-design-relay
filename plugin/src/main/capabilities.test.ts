@@ -11,7 +11,7 @@ const READS = words(`get_document get_selection get_layout_tree get_node get_pro
   trace_prototype_flow get_styles get_metadata get_design_context get_variable_defs get_screenshot
   set_selection scroll_and_zoom_into_view get_motion_styles get_node_motion
   get_context_for_code_connect whoami cancel_job get_libraries search_design_system list_fonts
-  check_layout find_free_space`);
+  check_layout find_free_space find_layers`);
 /** Reads a design file and Dev Mode have, and boards and decks do not. */
 const PROTOTYPE_READS = words("get_node_prototype get_prototype_connections trace_prototype_flow");
 /** Adding to one of these lists is a decision: nothing narrows by accident. */
@@ -52,7 +52,7 @@ const editorsOf = (tool: string) =>
   });
 
 test("each request type runs exactly where it should", () => {
-  expect(requestTypes).toHaveLength(95);
+  expect(requestTypes).toHaveLength(96);
   const expected = (tool: string) => {
     if (PROTOTYPE_READS.includes(tool)) return ["figma", "dev"];
     if (READS.includes(tool)) return ["figma", "figjam", "slides", "dev"];

@@ -22,7 +22,13 @@ import {
   type SerializedNode,
 } from "./serializer";
 import * as paged from "./paged-read";
-import { countNodes, progressReporter, scriptProgress, type Countable } from "./read-progress";
+import {
+  countNodes,
+  progressReporter,
+  scriptProgress,
+  SLOW_PAUSE_MS,
+  type Countable,
+} from "./read-progress";
 import { addLayerToFrame, type HtmlLayer } from "../html-figma/figma";
 import { HTML_IMPORT_DEADLINE_MS, HtmlImport } from "../html-figma/figma/images";
 import { buildImportReport, countLayers, takeRelayFields } from "./html-import";
@@ -31,6 +37,7 @@ import { cancelJob, PluginJobs, readProgressMessages, TRACKED_TOOLS, type Job } 
 import { CancelledError, guardFigma } from "./script-guard";
 import { FontCatalogue, listFonts, runScriptWithFonts } from "./fonts";
 import { findFreeSpaceInFile } from "./free-space";
+import { findLayers } from "./find-layers";
 import { hasNotes, readNotes, writeNote } from "./file-notes";
 import { deleteHelper, listHelpers, loadHelpers, saveHelper } from "./helpers-store";
 import { loadColourSources, loadOwningPage, runLayoutCheck } from "./layout-check";
@@ -1321,6 +1328,31 @@ const handlers = {
   find_free_space: ({ params }) => {
     const prefer = ["below", "right"].includes(params.prefer) ? params.prefer : undefined;
     return findFreeSpaceInFile({ ...params, gap: num(params.gap), prefer }, figma);
+  },
+  find_layers: async ({ nodeIds: [nodeId], params }) => {
+    const pages = figma.root.children;
+    let root: PageNode | SceneNode = figma.currentPage;
+    if (nodeId) {
+      const advice = "find_layers without nodeId, or get_metadata for the pages.";
+      const found = await findNode(nodeId, advice);
+      const isRoot = `${nodeId} is the whole document. Leave nodeId out and pass allPages: true with a filter, or pass a page id (see get_metadata).`;
+      if (found.type === "DOCUMENT") return fail(isRoot);
+      root = found as PageNode | SceneNode;
+    }
+    const all = params.allPages === true;
+    // One long pause means the tab is in the background: the walk goes on without any.
+    let throttled = false;
+    const pause = async () => {
+      if (throttled) return;
+      const from = Date.now();
+      await new Promise<void>((resume) => setTimeout(resume, 0));
+      throttled = Date.now() - from > SLOW_PAUSE_MS;
+    };
+    const found = await findLayers(all ? pages : [root], params, pause);
+    const where = all
+      ? { pageCount: pages.length }
+      : { root: { id: root.id, name: root.name, type: root.type } };
+    return { ...where, ...found };
   },
   check_layout: async ({ nodeIds: [nodeId], params }) => {
     let roots = selectionOrPage();

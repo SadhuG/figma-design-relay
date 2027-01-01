@@ -115,6 +115,8 @@ const FORWARDED: Array<[string, object, string[]?, object?, string?]> = [
   ["create_sticky", { characters: "Idea" }, undefined, { text: "Idea" }],
   ["create_connector", { startX: 0, startY: 0, endNodeId: "1:2", text: "go" }],
   ["find_free_space", space],
+  ["find_layers", { nodeId: "1:2", text: "Get" }, ["1:2"], { text: "Get" }],
+  ["find_layers", { allPages: true, types: ["TEXT"], details: true }],
   ["file_notes", { action: "append", text: "left: footer" }],
   ["list_fonts", { family: "int", refresh: true }],
   [
@@ -505,9 +507,9 @@ describe("list_files", () => {
 describe("what an agent is told", () => {
   const sentences = (text: string) => text.split(/(?<=\.)\s+(?=[A-Z`])/);
 
-  test("all 101 tools are registered, each with its description", () => {
+  test("all 102 tools are registered, each with its description", () => {
     expect([...tools.keys()].sort()).toEqual(Object.keys(TOOL_DESCRIPTIONS).sort());
-    expect(tools.size).toBe(101);
+    expect(tools.size).toBe(102);
     for (const { description } of tools.values()) expect(description.length).toBeGreaterThan(20);
   });
 
@@ -556,7 +558,14 @@ describe("what an agent is told", () => {
   test("the instructions sent on connect hold the core rules, in 2,500 characters", () => {
     expect(RELAY_INSTRUCTIONS.length).toBeLessThanOrEqual(2500);
     for (const phrase of [
-      ...["list_files", "check_layout", "create_image", "save_screenshots", "minimised"],
+      ...[
+        "list_files",
+        "call find_layers",
+        "check_layout",
+        "create_image",
+        "save_screenshots",
+        "minimised",
+      ],
       ...["load fonts once", "still running", "docs/guides/agent-guide.md", "hasNotes: true"],
       "before a re-run, make sure it ended and the open file is no copy, then inspect",
       ...["before re-sending", "whose relay plugin is connected", "can take that file's key"],

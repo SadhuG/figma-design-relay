@@ -6,14 +6,15 @@ START
 - hasNotes: true in list_files: read file_notes first; at the end append what you built and what is left.
 
 TOOLS
-- Prefer a dedicated tool (create_frame, set_auto_layout, set_text_content, ...) over run_script.
+- To look something up, call find_layers instead of writing a script.
+- Prefer a dedicated tool (create_frame, set_text_content, ...) over run_script.
 - For web images use create_image. figma.createImageAsync(url) is blocked inside run_script.
-- See an edit in the same call: run_script's screenshot. get_screenshot fits images to the reply (a tall PNG as tiles); save_screenshots is only for full-resolution files.
+- See an edit in the same call: run_script's screenshot. get_screenshot fits images to the reply; save_screenshots is only for full-resolution files.
 - After edits, run check_layout first.
 
 SCRIPTS
 - Collect every font the script needs, dedupe by family and style, and load fonts once with Promise.all before any edit, or pass them in run_script's fonts option.
-- Do not await once per item in a loop over many nodes. Batch the lookups, then edit.
+- Do not await once per item in a loop. Batch the lookups, then edit.
 - Return the ids of every node you create or change. console.log is discarded.
 - Scripts are not atomic. If one throws halfway, its earlier changes stay. Results and errors list what was created or removed (changes).
 - Figma runs scripts slower when its window is minimised or hidden. Ask the user to keep it restored for long ones.
@@ -24,4 +25,4 @@ JOBS
 - To cancel (cancel_job), a script must pause about 20 ms between batches and then call figma; without pauses it runs to the end: wait with get_job. stalled means not reporting. lost: read its reason; before a re-run, make sure it ended and the open file is no copy, then inspect.
 
 MORE
-- Workflow guide and gotchas: docs/guides/agent-guide.md in the figma-design-relay repository.`;
+- Workflow guide: docs/guides/agent-guide.md in the figma-design-relay repository.`;
