@@ -1,5 +1,5 @@
 /** find_layers: layers by name, text or type, or an outline of what is under a root. Reads only. */
-import { compact, isNumber, type Layer } from "./util";
+import { compact, isNumber, orNothing, toHex, type Layer } from "./util";
 
 export interface LayerQuery {
   name?: string;
@@ -26,6 +26,18 @@ export interface FoundLayer {
   hidden?: true;
   /** How many layers are directly inside one that was listed but not entered. */
   childCount?: number;
+  details?: LayerDetails;
+}
+
+/** How a layer looks, in words short enough to scan. */
+export interface LayerDetails {
+  /** "Inter Semi Bold 16/24": family, style, size and line height. */
+  font?: string;
+  fill?: string;
+  /** "VERTICAL gap 16 padding 24 16 24 16": top, right, bottom, left. */
+  layout?: string;
+  /** An instance's main component, after its set's name when it is a variant. */
+  component?: string;
 }
 
 export interface LayerSearch {
@@ -88,6 +100,64 @@ const placeIn = (root: Layer): ((node: Layer) => { x?: number; y?: number }) => 
   };
 };
 
+const tidy = (value: number): number => Math.round(value * 100) / 100;
+
+const fontOf = ({ fontName, fontSize, lineHeight }: TextNode): string | undefined => {
+  const values: unknown[] = [fontName, fontSize, lineHeight];
+  if (values.some((value) => typeof value === "symbol")) return "mixed";
+  if (!values.every(Boolean)) return undefined;
+  const { family, style } = fontName as FontName;
+  const line = lineHeight as LineHeight;
+  const height =
+    line.unit === "AUTO" ? "auto" : `${tidy(line.value)}${line.unit === "PERCENT" ? "%" : ""}`;
+  return `${family} ${style} ${tidy(fontSize as number)}/${height}`;
+};
+
+const fillOf = (fills: readonly Paint[] | symbol | undefined): string | undefined => {
+  if (typeof fills === "symbol") return "mixed";
+  const shown = (fills ?? []).filter(({ visible }) => visible !== false);
+  const words = shown.map((paint) => {
+    const { type, opacity = 1 } = paint;
+    const colour = type === "SOLID" ? toHex(paint.color) : type;
+    return opacity < 1 ? `${colour} ${Math.round(opacity * 100)}%` : colour;
+  });
+  return words.join(", ") || undefined;
+};
+
+const layoutOf = (node: Layer): string | undefined => {
+  if (!node.layoutMode || node.layoutMode === "NONE") return undefined;
+  const gap =
+    node.layoutMode === "GRID"
+      ? `${tidy(node.gridRowGap)} ${tidy(node.gridColumnGap)}`
+      : node.primaryAxisAlignItems === "SPACE_BETWEEN"
+        ? "auto"
+        : tidy(node.itemSpacing);
+  const sides = [node.paddingTop, node.paddingRight, node.paddingBottom, node.paddingLeft];
+  const wrap = node.layoutWrap === "WRAP" ? " wrap" : "";
+  return `${node.layoutMode}${wrap} gap ${gap} padding ${sides.map(tidy).join(" ")}`;
+};
+
+const describe = (node: Layer): LayerDetails => {
+  const isText = node.type === "TEXT" || node.type === "TEXT_PATH";
+  const words = isText ? node : (node as unknown as Partial<StickyNode>).text;
+  return compact({
+    font: words ? fontOf(words as TextNode) : undefined,
+    fill: fillOf(node.fills as readonly Paint[] | symbol),
+    layout: layoutOf(node),
+  });
+};
+
+/** An instance's main component by name; nothing when Figma can't say. */
+const componentOf = async (node: Layer): Promise<string | undefined> => {
+  try {
+    const main = await (node as unknown as InstanceNode).getMainComponentAsync();
+    const set = main?.parent?.type === "COMPONENT_SET" ? `${main.parent.name} / ` : "";
+    return main ? `${set}${main.name}` : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
 const isHidden = (node: BaseNode | null): boolean =>
   node !== null && ((node as SceneNode).visible === false || isHidden(node.parent ?? null));
 
@@ -115,8 +185,21 @@ export async function findLayers(
   const maxDepth = query.maxDepth ?? (searching ? Infinity : OUTLINE_DEPTH);
   const limit = Math.min(query.limit ?? DEFAULT_LIMIT, MAX_LIMIT);
   const layers: FoundLayer[] = [];
+  /** The instances among them, whose main components are looked up together at the end. */
+  const instances: Array<{ found: FoundLayer; node: Layer }> = [];
   let total = 0;
   let walked = 0;
+
+  const finish = async (stoppedAt?: number): Promise<LayerSearch> => {
+    await Promise.all(
+      instances.map(async ({ found, node }) => {
+        const component = await componentOf(node);
+        if (component) found.details = { ...found.details, component };
+      })
+    );
+    const truncated = stoppedAt !== undefined || total > layers.length;
+    return compact({ layers, total, truncated, stoppedAt });
+  };
 
   for (const root of roots) {
     if (root.type === "PAGE") await root.loadAsync();
@@ -131,7 +214,7 @@ export async function findLayers(
     };
     enter(root, 1, "", isHidden(root));
     for (let step = steps.pop(); step; step = steps.pop()) {
-      if (walked === MAX_WALKED) return { layers, total, truncated: true, stoppedAt: MAX_WALKED };
+      if (walked === MAX_WALKED) return finish(MAX_WALKED);
       walked++;
       const { node, depth, path } = step;
       // Deleted while the walk paused: reading it would throw.
@@ -148,22 +231,23 @@ export async function findLayers(
         if (matches && ++total <= limit) {
           const words = textOf(node);
           const inside = entered ? 0 : (node.children?.length ?? 0);
-          layers.push(
-            compact({
-              ...{ id: node.id, type: node.type, name: node.name, path },
-              page: roots.length > 1 ? root.name : undefined,
-              ...place(node),
-              width: whole(node.width),
-              height: whole(node.height),
-              text: words ? shortened(words) : undefined,
-              hidden: hidden ? (true as const) : undefined,
-              childCount: inside || undefined,
-            })
-          );
+          const found: FoundLayer = compact({
+            ...{ id: node.id, type: node.type, name: node.name, path },
+            page: roots.length > 1 ? root.name : undefined,
+            ...place(node),
+            width: whole(node.width),
+            height: whole(node.height),
+            text: words ? shortened(words) : undefined,
+            hidden: hidden ? (true as const) : undefined,
+            childCount: inside || undefined,
+            details: query.details ? orNothing(describe(node)) : undefined,
+          });
+          layers.push(found);
+          if (query.details && node.type === "INSTANCE") instances.push({ found, node });
         }
       }
       if (walked % PAUSE_EVERY === 0) await pause?.();
     }
   }
-  return { layers, total, truncated: total > layers.length };
+  return finish();
 }

@@ -179,3 +179,95 @@ test("several pages are loaded as they are reached, and each entry names its pag
     ["B", "B"],
   ]);
 });
+
+describe("details", () => {
+  const MIXED = Symbol("mixed");
+  const details = async (extra: object) =>
+    (await find(page([layer("n", extra)]), { details: true })).layers[0].details;
+  const white = { r: 1, g: 1, b: 1 };
+  const solid = { type: "SOLID", color: { r: 0x1a / 255, g: 0x2b / 255, b: 0x3c / 255 } };
+
+  test("only when asked for, and only what a layer has", async () => {
+    expect((await find(page([layer("n", { fills: [solid] })]))).layers[0]).not.toHaveProperty(
+      "details"
+    );
+    expect(await details({ layoutMode: "NONE", fills: [] })).toBeUndefined();
+  });
+
+  test("font", async () => {
+    const type = {
+      ...{ type: "TEXT", characters: "Hi", fontSize: 16 },
+      ...{ fontName: { family: "Inter", style: "Semi Bold" } },
+    };
+    const font = async (extra: object) => (await details({ ...type, ...extra }))?.font;
+    const px = { unit: "PIXELS", value: 24 };
+    expect(await font({ lineHeight: px })).toBe("Inter Semi Bold 16/24");
+    expect(await font({ lineHeight: { unit: "PERCENT", value: 150.0001 } })).toBe(
+      "Inter Semi Bold 16/150%"
+    );
+    expect(await font({ lineHeight: { unit: "AUTO" } })).toBe("Inter Semi Bold 16/auto");
+    expect(await font({ lineHeight: px, fontSize: MIXED })).toBe("mixed");
+    expect(await font({ lineHeight: px, fontName: MIXED })).toBe("mixed");
+    expect(await font({ lineHeight: MIXED })).toBe("mixed");
+    const label = { ...type, type: undefined, lineHeight: px };
+    expect(await details({ type: "STICKY", text: label })).toEqual({
+      font: "Inter Semi Bold 16/24",
+    });
+  });
+
+  test("fill", async () => {
+    const fill = async (fills: unknown) => (await details({ fills }))?.fill;
+    expect(await fill([solid])).toBe("#1a2b3c");
+    expect(await fill([{ ...solid, opacity: 0.5 }])).toBe("#1a2b3c 50%");
+    expect(await fill([{ type: "IMAGE" }, { type: "GRADIENT_LINEAR", opacity: 1 }])).toBe(
+      "IMAGE, GRADIENT_LINEAR"
+    );
+    expect(await fill([{ type: "SOLID", color: white, visible: false }])).toBeUndefined();
+    expect(await fill(MIXED)).toBe("mixed");
+  });
+
+  test("auto layout", async () => {
+    const padding = { paddingTop: 24, paddingRight: 16, paddingBottom: 24, paddingLeft: 16 };
+    const none = { paddingTop: 0, paddingRight: 0, paddingBottom: 0, paddingLeft: 0 };
+    const row = { layoutMode: "HORIZONTAL", itemSpacing: 8, ...none };
+    const layout = async (extra: object) => (await details({ ...row, ...extra }))?.layout;
+    expect(await layout({ layoutMode: "VERTICAL", itemSpacing: 16, ...padding })).toBe(
+      "VERTICAL gap 16 padding 24 16 24 16"
+    );
+    expect(await layout({ layoutWrap: "WRAP" })).toBe("HORIZONTAL wrap gap 8 padding 0 0 0 0");
+    expect(await layout({ primaryAxisAlignItems: "SPACE_BETWEEN" })).toBe(
+      "HORIZONTAL gap auto padding 0 0 0 0"
+    );
+    const grid = { layoutMode: "GRID", gridRowGap: 4, gridColumnGap: 12 };
+    expect(await layout(grid)).toBe("GRID gap 4 12 padding 0 0 0 0");
+  });
+
+  test("main component, looked up for the layers returned only, together", async () => {
+    const set = { type: "COMPONENT_SET", name: "Button" };
+    const mains: Record<string, () => Promise<object | null>> = {
+      a: async () => ({ name: "State=Hover", parent: set }),
+      b: async () => ({ name: "Icon", parent: null }),
+      c: () => Promise.reject(new Error("offline")),
+      d: async () => null,
+    };
+    let waiting = 0;
+    let most = 0;
+    const instance = (id: string) =>
+      layer(id, {
+        type: "INSTANCE",
+        async getMainComponentAsync() {
+          most = Math.max(most, ++waiting);
+          await Promise.resolve();
+          waiting--;
+          return mains[id]();
+        },
+      });
+    const root = page(["a", "b", "c", "d", "past the limit"].map(instance));
+    const { layers, total } = await find(root, { details: true, limit: 4 });
+    expect(layers.map((found) => found.details?.component)).toEqual([
+      ...["Button / State=Hover", "Icon", undefined, undefined],
+    ]);
+    expect([total, most]).toEqual([5, 4]);
+    expect(layers[2]).not.toHaveProperty("details");
+  });
+});
