@@ -48,8 +48,9 @@ export type Pictures = ToolResult & { shown?: string[] };
 
 /**
  * What follows a script's result when it asked for pictures. The edit is done by now, so nothing
- * here is an error: a picture that fails, or isn't ready in `timeLeftMs`, is one line of text. No
- * line may lead to a second run, and each names the script's file, as node ids repeat across files.
+ * here is an error, and no line may lead to a second run: a picture that fails, or isn't ready in
+ * `timeLeftMs`, is one line without the reason, as the relay's are written for a call that did
+ * nothing ("send the call again"). Each line names the script's file: ids repeat across files.
  */
 export async function scriptPictures(
   wanted: readonly string[],
@@ -58,42 +59,38 @@ export async function scriptPictures(
   timeLeftMs: number,
   fileKey?: string
 ): Promise<ContentBlock[]> {
-  const file = fileKey === undefined ? "" : `fileKey ${JSON.stringify(fileKey)}`;
-  const withFile = (also: string) => `with ${file && `${file} and `}${also}`;
+  const file =
+    fileKey === undefined
+      ? "the fileKey of the file it ran in (check it with list_files)"
+      : `fileKey ${JSON.stringify(fileKey)}`;
   if ((data as ScriptData | null)?.ok !== true) {
-    const line = `No picture yet: the script is still running. When get_job shows it done, call get_screenshot${file && ` with ${file}`}.`;
+    const line = `No picture yet: the script is still running. When get_job shows it done, call get_screenshot with ${file}.`;
     return [textBlock(line)];
   }
   const { ids, notes } = screenshotTargets(wanted, data);
-  const advice = `The script ran. To see a layer, call get_screenshot ${withFile("its id")}; changes lists the layers it created. Do not run the script again.`;
+  const advice = `The script ran. To see a layer, call get_screenshot with ${file} and its id; changes lists the layers it created. Do not run the script again.`;
   const missing = notes.length > 0 ? [textBlock([...notes, advice].join("\n"))] : [];
   if (ids.length === 0) return missing;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<Pictures>((resolve) => {
-    const answer = errorResult("it was not ready within this call's time.");
-    timer = setTimeout(() => resolve(answer), Math.max(0, timeLeftMs));
+    timer = setTimeout(() => resolve(errorResult("Too late.")), Math.max(0, timeLeftMs));
   });
   const failed = (err: unknown): Pictures => errorResult(errorText(err));
   const { content, isError, shown = ids } = await Promise.race([take(ids).catch(failed), late]);
   clearTimeout(timer);
-  const said = content.map((block) => ("text" in block ? block.text : "")).join(" ");
   // The plugin's words when it found none of the layers.
-  const noneFound = isError && said.startsWith("No nodes to export.");
+  const noneFound =
+    isError &&
+    content.some((block) => "text" in block && block.text.startsWith("No nodes to export."));
   if (isError && !noneFound) {
-    const next = `call get_screenshot ${withFile(`nodeIds ${JSON.stringify(ids).replaceAll(",", ", ")}`)}`;
-    // Advice written for a call that did nothing, or for a script, must not have the edit run twice.
-    const reason = said
-      .replace(/ If this was a script,[^.]*\./, "")
-      .replaceAll("call the tool again", next)
-      .replace(/[.!?]?$/, (end) => end || ".");
-    const then = reason.includes(next) ? "" : ` C${next.slice(1)}.`;
-    const line = `The script ran. Its picture could not be taken: ${reason}${then} Do not run the script again.`;
+    const nodeIds = JSON.stringify(ids).replaceAll(",", ", ");
+    const line = `The script ran. Its picture could not be taken in this call. For the picture alone, call get_screenshot with ${file} and nodeIds ${nodeIds}. Do not run the script again.`;
     return [textBlock(line), ...missing];
   }
   const gone = noneFound ? ids : ids.filter((id) => !shown.includes(id));
   const lines = gone.map(
     (id) =>
-      `The script ran. No picture of ${id}: Figma found no such layer to export; it may have been deleted. Check it with get_node${file && ` and ${file}`}.`
+      `The script ran. No picture of ${id}: Figma found no such layer to export; it may have been deleted. Check it with get_node and ${file}.`
   );
   return [...(noneFound ? [] : content), ...lines.map(textBlock), ...missing];
 }

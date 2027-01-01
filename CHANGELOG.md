@@ -30,7 +30,7 @@ See an edit in the reply that made it.
 
 - `run_script` takes `screenshot`: up to three node ids, or keys of the object the script returns.
   Pictures of those layers follow the result, so an agent no longer needs a second call to see its
-  change. If a picture can't be taken, one line says why, and the edit still reads as done.
+  change. If a picture can't be taken, one line says so and what to call, and the edit still reads as done.
 
 ## [0.16.0] - 2026-12-28
 

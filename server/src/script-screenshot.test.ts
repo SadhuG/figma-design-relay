@@ -1,5 +1,4 @@
 import { beforeEach, describe, expect, test } from "bun:test";
-import { withHint } from "../../plugin/src/main/error-hints";
 import { errorResult, type ToolResult } from "./content.js";
 import { scriptPictures, screenshotTargets } from "./script-screenshot.js";
 import { callTool, fakeNode, startRelay, textOf, toolsOver, type Sent } from "./testing/harness.js";
@@ -46,19 +45,18 @@ describe("which layers a script's screenshot names", () => {
 
 describe("a script's pictures", () => {
   const shown: ToolResult = { content: [{ type: "text", text: "a picture" }] };
-  const lost = (reason: string) =>
-    `The script ran. Its picture could not be taken: ${reason} Call get_screenshot with fileKey "k" and nodeIds ["1:2"]. Do not run the script again.`;
+  const lost =
+    'The script ran. Its picture could not be taken in this call. For the picture alone, call get_screenshot with fileKey "k" and nodeIds ["1:2"]. Do not run the script again.';
   const text = async (take: () => Promise<ToolResult>, ms = 1000) =>
     textOf({ content: await scriptPictures(["1:2"], ran(), take, ms, "k") });
 
-  test("follow, or give one line saying why not", async () => {
+  // A reason is left out: the relay's are written for a call that did nothing, and say to send it
+  // again. get_screenshot gives its own.
+  test("follow, or give one line without the relay's words", async () => {
     expect(await text(async () => shown)).toBe("a picture");
-    expect(await text(async () => errorResult("Node not found: 1:2"))).toBe(
-      lost("Node not found: 1:2.")
-    );
-    expect(await text(() => Promise.reject(new Error("Busy.")))).toBe(lost("Busy."));
-    const never = () => new Promise<ToolResult>(() => {});
-    expect(await text(never, 5)).toBe(lost("it was not ready within this call's time."));
+    expect(await text(async () => errorResult("Call the tool again."))).toBe(lost);
+    expect(await text(() => Promise.reject(new Error("Send the call again.")))).toBe(lost);
+    expect(await text(() => new Promise<ToolResult>(() => {}), 5)).toBe(lost);
   });
 });
 
@@ -137,40 +135,27 @@ describe("run_script with screenshot", () => {
     });
   });
 
-  test("a relay that can't say which session answered gets no picture request", async () => {
-    const { result, text, sent } = await run({ screenshot: ["1:2"] }, (sent) => ({
-      ...answer(sent),
-      session: undefined,
-    }));
-    expect(sent).toHaveLength(1);
-    expect(result.isError).toBeUndefined();
-    expect(text).toContain("The script ran. Its picture could not be taken: the relay did not say");
-    // The relay's own advice is to call the tool again, which would run the edit twice.
-    expect(text).not.toContain("call the tool again");
-    expect(text).toContain(
-      'relaunch the plugin, then call get_screenshot with fileKey "k" and nodeIds ["1:2"].'
-    );
-    expect(text).toEndWith("Do not run the script again.");
+  test("a relay that can't say which file or session answered gets no picture request", async () => {
+    for (const [unknown, file] of [
+      [{ session: undefined }, 'fileKey "k"'],
+      [{ fileKey: undefined }, "the fileKey of the file it ran in (check it with list_files)"],
+    ] as const) {
+      const reply = (sent: Sent) => ({ ...answer(sent), ...unknown });
+      const { result, text, sent } = await run({ screenshot: ["1:2"] }, reply);
+      expect([sent.length, result.isError]).toEqual([1, undefined]);
+      expect(text).toEndWith(
+        `\nThe script ran. Its picture could not be taken in this call. For the picture alone, call get_screenshot with ${file} and nodeIds ["1:2"]. Do not run the script again.`
+      );
+    }
   });
 
   test("a refused picture leaves the edit a success", async () => {
     picture = () => ({ error: "Node not found: 3:4" });
     const { result, text } = await run({ screenshot: ["card"] });
     expect(result.isError).toBeUndefined();
-    expect(text).toContain(
-      'The script ran. Its picture could not be taken: Node not found: 3:4. Call get_screenshot with fileKey "k" and nodeIds ["3:4"]. Do not run the script again.'
+    expect(text).toEndWith(
+      '\nThe script ran. Its picture could not be taken in this call. For the picture alone, call get_screenshot with fileKey "k" and nodeIds ["3:4"]. Do not run the script again.'
     );
-  });
-
-  test("a lost connection's advice is kept, but not its advice to run a script again", async () => {
-    const hint = withHint(
-      "Unable to establish connection to Figma after 10 seconds. Please check your internet connection."
-    );
-    expect(hint).toContain("If this was a script,");
-    picture = () => ({ error: hint });
-    const { text } = await run({ screenshot: ["card"] });
-    expect(text).toContain("and to check their connection. Call get_screenshot with fileKey");
-    expect(text).not.toContain("run it again");
   });
 
   test("a layer the plugin left out, such as a deleted one, gets a line of its own", async () => {
