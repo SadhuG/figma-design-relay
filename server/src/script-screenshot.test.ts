@@ -46,7 +46,7 @@ describe("which layers a script's screenshot names", () => {
 describe("a script's pictures", () => {
   const shown: ToolResult = { content: [{ type: "text", text: "a picture" }] };
   const lost =
-    'The script ran. Its picture could not be taken in this call. For the picture alone, call get_screenshot with fileKey "k" and nodeIds ["1:2"]. Do not run the script again.';
+    'The script ran. Its picture could not be taken in this call. For the picture alone, call get_screenshot with fileKey "k" and nodeIds ["1:2"]. First check that the same file is open: a copy of it can take its key. Do not run the script again.';
   const text = async (take: () => Promise<ToolResult>, ms = 1000) =>
     textOf({ content: await scriptPictures(["1:2"], ran(), take, ms, "k") });
 
@@ -144,7 +144,7 @@ describe("run_script with screenshot", () => {
       const { result, text, sent } = await run({ screenshot: ["1:2"] }, reply);
       expect([sent.length, result.isError]).toEqual([1, undefined]);
       expect(text).toEndWith(
-        `\nThe script ran. Its picture could not be taken in this call. For the picture alone, call get_screenshot with ${file} and nodeIds ["1:2"]. Do not run the script again.`
+        `\nThe script ran. Its picture could not be taken in this call. For the picture alone, call get_screenshot with ${file} and nodeIds ["1:2"]. First check that the same file is open: a copy of it can take its key. Do not run the script again.`
       );
     }
   });
@@ -154,7 +154,7 @@ describe("run_script with screenshot", () => {
     const { result, text } = await run({ screenshot: ["card"] });
     expect(result.isError).toBeUndefined();
     expect(text).toEndWith(
-      '\nThe script ran. Its picture could not be taken in this call. For the picture alone, call get_screenshot with fileKey "k" and nodeIds ["3:4"]. Do not run the script again.'
+      '\nThe script ran. Its picture could not be taken in this call. For the picture alone, call get_screenshot with fileKey "k" and nodeIds ["3:4"]. First check that the same file is open: a copy of it can take its key. Do not run the script again.'
     );
   });
 
