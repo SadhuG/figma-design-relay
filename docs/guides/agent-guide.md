@@ -245,6 +245,9 @@ These tools run in design files only, except `set_image_fill` (also FigJam) and 
   reply carries a preview. The preview is the first image, shrunk to fit if needed; if the first
   cannot be shrunk, it is the first later image that already fits, at its own size (the reply
   names it); and if none fits, no preview is attached and the reply says so. _fixed in v0.13.0_
+- **See a script's edit in its own reply.** `run_script` with `screenshot: ["card"]` and `return {
+card }` shows that layer after the result, so no second call is needed. It takes up to three node ids
+  or returned keys. A missing picture is a line of text, never a failed edit. _new in v0.17.0_
 - **Confirm edits with `check_layout`, then take a screenshot.** `check_layout` reads the layout
   directly and reports clipped or overflowing text, overlaps, missing fonts and hard-coded
   colours, which is faster than judging a picture. Checking one selected frame still counts the

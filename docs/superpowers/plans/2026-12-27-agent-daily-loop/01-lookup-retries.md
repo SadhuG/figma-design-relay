@@ -98,7 +98,7 @@ From the [spec](../../specs/2026-12-27-agent-daily-loop-requirements.md):
 - [ ] **Step 3: Real connection loss,** when the network can be switched off without interrupting
       other work: start a script that waits 5 s and then looks up a style, and switch the network off
       for about 12 s as it starts. Expected: the script answers normally after the network returns.
-- [ ] **Step 4: `finish-task`** for 0.16.0.
+- [x] **Step 4: `finish-task`** for 0.16.0.
 
 ## Acceptance
 

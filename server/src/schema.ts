@@ -42,11 +42,12 @@ const color = () =>
 const hex = (about: string) => color().optional().describe(about);
 
 /** A node id: "4029:12345", or "I12740:17806;12740:17793" (and deeper) inside an instance. */
+export const NODE_ID = /^(\d+:\d+|I\d+:\d+(;\d+:\d+)+)$/;
 const id = () =>
   z
     .string()
     .regex(
-      /^(\d+:\d+|I\d+:\d+(;\d+:\d+)+)$/,
+      NODE_ID,
       "Node ID must use colon format, e.g. '4029:12345', or instance-child format 'I12740:17806;12740:17793'"
     );
 const nodeId = (about: string) => id().describe(about);
@@ -1495,6 +1496,14 @@ export const toolInputSchemas = {
       .optional()
       .describe(
         "Names of saved helpers (script_helpers) to run first. Each helper's returned object keys become extra variables in the script. At most 5; they cannot export the same name, and the script can't declare its own `figma`."
+      ),
+    screenshot: z
+      .array(z.string().min(1, "screenshot entries must not be empty").max(200))
+      .min(1, "screenshot must name at least one layer")
+      .max(3, "screenshot can name at most 3 layers")
+      .optional()
+      .describe(
+        'Layers to show after the script: up to 3 node ids, or keys of the object the script returns that hold a node or its id (return { card }, screenshot: ["card"]). Their images follow the result, so no get_screenshot call is needed.'
       ),
     requestKey: requestKey(),
   }),
