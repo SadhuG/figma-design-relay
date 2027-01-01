@@ -29,9 +29,9 @@ export function screenshotTargets(
   );
   const listed = [...returned.keys()].slice(0, 20).join(", ") + (returned.size > 20 ? ", …" : "");
   const why = truncated
-    ? "the script's result was too long to read its keys. Return less, or pass node ids."
+    ? "the script's result was too long to read its keys."
     : returned.size === 0
-      ? "the script returned no object with keys. Return one, such as { card: node }."
+      ? "the script returned no object with keys."
       : `the script returned no layer under that key. Keys returned: ${listed}.`;
   const ids = new Set<string>();
   const notes: string[] = [];
@@ -48,21 +48,25 @@ export type Pictures = ToolResult & { shown?: string[] };
 
 /**
  * What follows a script's result when it asked for pictures. The edit is done by now, so nothing
- * here is an error: a picture that fails, or isn't ready in `timeLeftMs`, is one line of text.
+ * here is an error: a picture that fails, or isn't ready in `timeLeftMs`, is one line of text. No
+ * line may lead to a second run, and each names the script's file, as node ids repeat across files.
  */
 export async function scriptPictures(
   wanted: readonly string[],
   data: unknown,
   take: (ids: string[]) => Promise<Pictures>,
-  timeLeftMs: number
+  timeLeftMs: number,
+  fileKey?: string
 ): Promise<ContentBlock[]> {
+  const file = fileKey === undefined ? "" : `fileKey ${JSON.stringify(fileKey)}`;
+  const withFile = (also: string) => `with ${file && `${file} and `}${also}`;
   if ((data as ScriptData | null)?.ok !== true) {
-    const line =
-      "No picture yet: the script is still running. When get_job shows it done, call get_screenshot.";
+    const line = `No picture yet: the script is still running. When get_job shows it done, call get_screenshot${file && ` with ${file}`}.`;
     return [textBlock(line)];
   }
   const { ids, notes } = screenshotTargets(wanted, data);
-  const missing = notes.map(textBlock);
+  const advice = `The script ran. To see a layer, call get_screenshot ${withFile("its id")}; changes lists the layers it created. Do not run the script again.`;
+  const missing = notes.length > 0 ? [textBlock([...notes, advice].join("\n"))] : [];
   if (ids.length === 0) return missing;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<Pictures>((resolve) => {
@@ -76,7 +80,7 @@ export async function scriptPictures(
   // The plugin's words when it found none of the layers.
   const noneFound = isError && said.startsWith("No nodes to export.");
   if (isError && !noneFound) {
-    const next = `call get_screenshot with nodeIds ${JSON.stringify(ids).replaceAll(",", ", ")}`;
+    const next = `call get_screenshot ${withFile(`nodeIds ${JSON.stringify(ids).replaceAll(",", ", ")}`)}`;
     // A refusal written for a tool that did nothing must not have the edit run twice.
     const reason = said
       .replaceAll("call the tool again", next)
@@ -88,7 +92,7 @@ export async function scriptPictures(
   const gone = noneFound ? ids : ids.filter((id) => !shown.includes(id));
   const lines = gone.map(
     (id) =>
-      `The script ran. No picture of ${id}: Figma found no such layer to export; it may have been deleted. Check it with get_node.`
+      `The script ran. No picture of ${id}: Figma found no such layer to export; it may have been deleted. Check it with get_node${file && ` and ${file}`}.`
   );
   return [...(noneFound ? [] : content), ...lines.map(textBlock), ...missing];
 }

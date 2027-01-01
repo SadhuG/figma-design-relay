@@ -73,12 +73,12 @@ Phase 1 merged into `dev`.
       same `requestKey` with and without it returns the first job; the picture request carries the key and
       session that ran the script; a script that failed, is `running` or is `queued` sends no picture
       request; a refused or failed picture leaves `isError` unset and adds
-      `The script ran. Its picture could not be taken: <reason> Call get_screenshot with nodeIds ["3:4"]. Do not run the script again.`;
+      `The script ran. Its picture could not be taken: <reason> Call get_screenshot with fileKey "k" and nodeIds ["3:4"]. Do not run the script again.`;
       a call without `screenshot` gives the same bytes as before; all of it again through a follower.
 - [x] **Step 2: Run them and see them fail.** Run: `cd server && bun test src/tools.test.ts src/rpc.test.ts`.
 - [x] **Step 3: Implement.** Take the image slot (`runner.reserve()`) only once the script has
       answered, so a long script never holds it. For `running` and `queued`, add
-      `No picture yet: the script is still running. When get_job shows it done, call get_screenshot.`
+      `No picture yet: the script is still running. When get_job shows it done, call get_screenshot with fileKey "k".`
 - [x] **Step 4: Tell agents.** In `run_script`'s description under RESULT, and in the instructions'
       TOOLS section: pass `screenshot` to see an edit in the same call. Check the instructions stay
       under 2,500 characters (`instructions` test).

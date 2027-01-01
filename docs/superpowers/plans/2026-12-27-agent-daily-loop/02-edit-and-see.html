@@ -901,8 +901,8 @@ docs/guides/agent-guide.md"
                   or failed picture leaves <code>isError</code> unset and adds
                   <code
                     >The script ran. Its picture could not be taken: &lt;reason&gt; Call
-                    get_screenshot with nodeIds [&quot;3:4&quot;]. Do not run the script
-                    again.</code
+                    get_screenshot with fileKey &quot;k&quot; and nodeIds [&quot;3:4&quot;]. Do not
+                    run the script again.</code
                   >; a call without <code>screenshot</code> gives the same bytes as before; all of
                   it again through a follower.
                 </div>
@@ -922,7 +922,7 @@ docs/guides/agent-guide.md"
                   script never holds it. For <code>running</code> and <code>queued</code>, add
                   <code
                     >No picture yet: the script is still running. When get_job shows it done, call
-                    get_screenshot.</code
+                    get_screenshot with fileKey &quot;k&quot;.</code
                   >
                 </div>
               </li>

@@ -331,7 +331,8 @@ export function registerTools(
         );
         return { ...result, shown };
       };
-      const pictures = await scriptPictures(screenshot, resp.data, take, answerBy - Date.now());
+      const timeLeft = answerBy - Date.now();
+      const pictures = await scriptPictures(screenshot, resp.data, take, timeLeft, resp.fileKey);
       return { content: [...result.content, ...pictures] };
     },
 

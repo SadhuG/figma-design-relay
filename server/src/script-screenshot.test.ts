@@ -36,9 +36,7 @@ describe("which layers a script's screenshot names", () => {
     for (const returned of [undefined, null, "3:4", [card], {}]) {
       const { ids, notes } = screenshotTargets(["card", "1:2"], ran(returned));
       expect(ids).toEqual(["1:2"]);
-      expect(notes).toEqual([
-        'No picture of "card": the script returned no object with keys. Return one, such as { card: node }.',
-      ]);
+      expect(notes).toEqual(['No picture of "card": the script returned no object with keys.']);
     }
     const cut = { ok: true, truncated: true, valuePreview: '{"card":' };
     expect(screenshotTargets(["card"], cut).notes[0]).toContain("too long to read its keys");
@@ -48,9 +46,9 @@ describe("which layers a script's screenshot names", () => {
 describe("a script's pictures", () => {
   const shown: ToolResult = { content: [{ type: "text", text: "a picture" }] };
   const lost = (reason: string) =>
-    `The script ran. Its picture could not be taken: ${reason} Call get_screenshot with nodeIds ["1:2"]. Do not run the script again.`;
+    `The script ran. Its picture could not be taken: ${reason} Call get_screenshot with fileKey "k" and nodeIds ["1:2"]. Do not run the script again.`;
   const text = async (take: () => Promise<ToolResult>, ms = 1000) =>
-    textOf({ content: await scriptPictures(["1:2"], ran(), take, ms) });
+    textOf({ content: await scriptPictures(["1:2"], ran(), take, ms, "k") });
 
   test("follow, or give one line saying why not", async () => {
     expect(await text(async () => shown)).toBe("a picture");
@@ -148,7 +146,9 @@ describe("run_script with screenshot", () => {
     expect(text).toContain("The script ran. Its picture could not be taken: the relay did not say");
     // The relay's own advice is to call the tool again, which would run the edit twice.
     expect(text).not.toContain("call the tool again");
-    expect(text).toContain('relaunch the plugin, then call get_screenshot with nodeIds ["1:2"].');
+    expect(text).toContain(
+      'relaunch the plugin, then call get_screenshot with fileKey "k" and nodeIds ["1:2"].'
+    );
     expect(text).toEndWith("Do not run the script again.");
   });
 
@@ -157,7 +157,7 @@ describe("run_script with screenshot", () => {
     const { result, text } = await run({ screenshot: ["card"] });
     expect(result.isError).toBeUndefined();
     expect(text).toContain(
-      'The script ran. Its picture could not be taken: Node not found: 3:4. Call get_screenshot with nodeIds ["3:4"]. Do not run the script again.'
+      'The script ran. Its picture could not be taken: Node not found: 3:4. Call get_screenshot with fileKey "k" and nodeIds ["3:4"]. Do not run the script again.'
     );
   });
 
@@ -167,8 +167,23 @@ describe("run_script with screenshot", () => {
     expect(result.isError).toBeUndefined();
     expect(result.content.map(({ type }) => type).join()).toBe("text,text,image,text");
     expect(text).toContain(
-      "The script ran. No picture of 1:2: Figma found no such layer to export; it may have been deleted."
+      'The script ran. No picture of 1:2: Figma found no such layer to export; it may have been deleted. Check it with get_node and fileKey "k".'
     );
+  });
+
+  test("a name that gives no layer says how to see the edit without repeating it", async () => {
+    const cut = { ok: true, truncated: true, valuePreview: '{"card":' };
+    for (const data of [ran(), ran(value), cut]) {
+      script = { data };
+      const { result, text, sent } = await run({ screenshot: ["nope", "none"] });
+      expect([sent.length, result.isError]).toEqual([1, undefined]);
+      expect(result.content).toHaveLength(2);
+      expect(text).toContain('No picture of "nope": ');
+      expect(text).toContain('No picture of "none": ');
+      expect(text).toEndWith(
+        '\nThe script ran. To see a layer, call get_screenshot with fileKey "k" and its id; changes lists the layers it created. Do not run the script again.'
+      );
+    }
   });
 
   test("with every layer gone, each gets that line, not advice for get_screenshot", async () => {
@@ -192,7 +207,7 @@ describe("run_script with screenshot", () => {
       const { sent, text } = await run({ screenshot: ["1:2"] });
       expect(sent).toHaveLength(1);
       expect(text).toContain(
-        "No picture yet: the script is still running. When get_job shows it done, call get_screenshot."
+        'No picture yet: the script is still running. When get_job shows it done, call get_screenshot with fileKey "k".'
       );
     }
   });
