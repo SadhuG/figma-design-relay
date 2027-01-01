@@ -33,7 +33,7 @@ const slug = (s) =>
 const toHtmlHref = (u) => {
   const html = u.replace(/\.md(?=#|$)/, ".html");
   const there = (href) => existsSync(join(folder, href.split("#")[0]));
-  const built = /^\d+-[^/]*\.html(#|$)/.test(html);
+  const built = /^(\.\/)?\d+-[^/]*\.html(#|$)/.test(html);
   return /^[a-z]+:/i.test(u) || (!built && !there(html) && there(u)) ? u : html;
 };
 

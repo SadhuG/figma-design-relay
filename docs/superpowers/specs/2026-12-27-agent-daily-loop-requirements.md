@@ -54,7 +54,7 @@ result, sized as `get_screenshot` sizes them.
 Release 2 · Must
 
 When a picture can't be made, the script's reply still reads as a success and one line says
-so and what to call; that call gives the reason. A call without `screenshot` answers exactly as before. A failed, running or
+so and what to call; that call gives its own reason if it fails too. A call without `screenshot` answers exactly as before. A failed, running or
 queued script gets no picture. The pictures come from the file and plugin session that ran the script.
 
 ### R-LOOP-05 · Find layers without a script
