@@ -1568,7 +1568,7 @@ export const toolInputSchemas = {
       "The layer or page to look inside; the layer itself is not listed. Omit it for the current page."
     ),
     allPages: flag(
-      "Look in every page of the file; needs name, text or types. Each match then names its page."
+      "Look in every page of the file; needs name, text or types. When there are several, each match names its page."
     ),
     name: z
       .string()

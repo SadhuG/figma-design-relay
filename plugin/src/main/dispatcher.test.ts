@@ -1593,6 +1593,25 @@ test("find_layers says how to find a real id, and refuses the whole document as 
   expect(await refusal("find_layers", {}, ["0:0"])).toContain("allPages");
 });
 
+test("find_layers sees hidden layers inside instances, which Dev Mode skips", async () => {
+  api.skipInvisibleInstanceChildren = true;
+  const inner = layer("7:3", "TEXT", { visible: false, characters: "Get started" });
+  const instance = layer("7:2", "INSTANCE");
+  Object.defineProperty(instance, "children", {
+    get: () => (api.skipInvisibleInstanceChildren ? [] : [inner]),
+  });
+  usePage("7:0", { children: [instance] });
+  api.getNodeByIdAsync = async () => (api.skipInvisibleInstanceChildren ? null : inner);
+  // Two at once: the first to end must not hide the layers from the other.
+  const answers = await Promise.all([
+    ok("find_layers", { text: "get" }),
+    ok("find_layers", { text: "get" }),
+  ]);
+  expect(answers.map(({ total }) => total)).toEqual([1, 1]);
+  expect((await ok("find_layers", {}, ["7:3"])).root.id).toBe("7:3");
+  expect(api.skipInvisibleInstanceChildren).toBe(true);
+});
+
 test("find_layers answers while a script still runs", async () => {
   usePage("7:0", { children: [layer("7:1")] });
   const running = script("busy", HOLD("release"));

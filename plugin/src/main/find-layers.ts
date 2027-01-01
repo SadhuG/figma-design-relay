@@ -161,6 +161,25 @@ const componentOf = async (node: Layer): Promise<string | undefined> => {
 const isHidden = (node: BaseNode | null): boolean =>
   node !== null && ((node as SceneNode).visible === false || isHidden(node.parent ?? null));
 
+let searches = 0;
+let skippedBefore = false;
+/**
+ * Runs `work` with hidden layers inside instances readable: Dev Mode leaves them out otherwise.
+ * Searches can overlap, so the last one to end puts the setting back.
+ */
+export async function withHiddenLayers<T>(
+  host: Pick<PluginAPI, "skipInvisibleInstanceChildren">,
+  work: () => Promise<T>
+): Promise<T> {
+  if (searches++ === 0) skippedBefore = host.skipInvisibleInstanceChildren;
+  host.skipInvisibleInstanceChildren = false;
+  try {
+    return await work();
+  } finally {
+    if (--searches === 0) host.skipInvisibleInstanceChildren = skippedBefore;
+  }
+}
+
 /** One layer still to visit, with what its parents say about it. */
 interface Step {
   node: Layer;

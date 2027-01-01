@@ -7,7 +7,7 @@ paths:
 
 ## Landmarks
 
-- `plugin/src/main/code.ts:649` — `handlers`, one entry per request type; `handleRequest` (`:1411`)
+- `plugin/src/main/code.ts:649` — `handlers`, one entry per request type; `handleRequest` (`:1412`)
   calls `assertEditorSupports` before any of them runs. Two tests read the
   table's keys from the source, so keep its first and last lines: `server/src/reads.test.ts` parses
   `const handlers`, and `capabilities.test.ts` takes what lies between `const handlers = {` and
@@ -32,7 +32,7 @@ paths:
   unresolved promise. Its `figma` lookups live at `:43`; `node-fields.ts`, which reads what needs
   no waiting, never names the global.
   `docs/reference/serialized-nodes.md` documents the emitted shape — update it with the serializer.
-- `plugin/src/main/code.ts:1436` — the UI block: window sizing, the `ui-collapsed` and `theme-override` `figma.clientStorage` keys, and the
+- `plugin/src/main/code.ts:1437` — the UI block: window sizing, the `ui-collapsed` and `theme-override` `figma.clientStorage` keys, and the
   `request-ui-state` / `set-ui-collapsed` / `set-theme-override` messages. `figma.showUI` runs
   with `visible: false` and the panel is shown only once both stored values resolve, so anything
   that returns early before `figma.ui.show()` leaves the window invisible. Came from upstream

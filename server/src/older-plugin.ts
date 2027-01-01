@@ -10,7 +10,7 @@ export const OLD_PLUGIN_ADVICE =
  * Add a new request type here when an older plugin cannot know it.
  */
 export const TYPES_OLDER_PLUGINS_LACK = new Set([
-  ...["check_layout", "list_fonts", "cancel_job", RUN_SCRIPT_FONTS],
+  ...["check_layout", "list_fonts", "cancel_job", "find_layers", RUN_SCRIPT_FONTS],
   // The design system tools, in 0.15.2.
   ...`add_component_property apply_effect_style apply_paint_style apply_text_style bind_variables
   clear_paints combine_as_variants create_component_from_node create_effect_style
