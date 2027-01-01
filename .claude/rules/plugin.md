@@ -67,6 +67,12 @@ paths:
   (`dispatcher.test.ts`'s and `panel-state.test.ts`'s stable cases), not the bundle text. A dev build opens at 169 px
   instead of 145 for its Theme row (`UI_EXPANDED_HEIGHT` in `code.ts`); change both if the panel's rows
   change.
+- **`skipInvisibleInstanceChildren` belongs to the scripts.** Turn it off only around reading that
+  doesn't wait, and put it back (`withHiddenLayers`, `find-layers.ts`): a script may run beside a read.
+  It can't be lifted for `getNodeByIdAsync`, which reads it after the call has returned (seen live
+  2027-01-02); find the layer through its instance instead.
+- **A FigJam table lists its cells as `children`, and a cell has no `name`** (seen live 2027-01-02).
+  Code that walks layers and reads names must not enter a `TABLE`.
 - **The main thread delivers messages to the panel only when it yields.** A walk of resolved
   promises (the serializer) never does, so its `figma.ui.postMessage` calls all arrive with the
   response. Long reads pass `readOptions` (`code.ts`) to `serializeNode`: the reporter in

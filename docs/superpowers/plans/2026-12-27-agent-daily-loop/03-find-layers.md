@@ -100,12 +100,12 @@ Phase 2 merged into `dev`. Follow the `add-mcp-tool` skill.
 
 ### Task 4: Live check and ship
 
-- [ ] **Step 1:** through a follower, in design, FigJam and Slides: by name, by text, by type, an
+- [x] **Step 1:** through a follower, in design, FigJam and Slides: by name, by text, by type, an
       outline, every page. In the largest file open, record the time and the reply's size beside the same
-      question asked with `run_script`.
-- [ ] **Step 2:** docs: README row and total (102), `docs/guides/agent-guide.md`, CLAUDE.md's tool
+      question asked with `run_script`. Recorded in `docs/reference/2027-01-02-find-layers-live-check.md`.
+- [x] **Step 2:** docs: README row and total (102), `docs/guides/agent-guide.md`, CLAUDE.md's tool
       count and Layout, `.claude/rules/plugin.md`.
-- [ ] **Step 3: `finish-task`** for 0.18.0.
+- [x] **Step 3: `finish-task`** for 0.18.0.
 
 ## Acceptance
 
