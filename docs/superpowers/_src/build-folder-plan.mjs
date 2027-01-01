@@ -29,12 +29,14 @@ const slug = (s) =>
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-|-$/g, "");
+/** The Phases table's rows: with the overview, the files that become pages. */
+const phaseRows = [];
 /** A Markdown link's page: one built here or there already. A file with no page keeps its link. */
 const toHtmlHref = (u) => {
   const html = u.replace(/\.md(?=#|$)/, ".html");
-  const there = (href) => existsSync(join(folder, href.split("#")[0]));
-  const built = /^(\.\/)?\d+-[^/]*\.html(#|$)/.test(html);
-  return /^[a-z]+:/i.test(u) || (!built && !there(html) && there(u)) ? u : html;
+  const at = (href) => resolve(folder, href.split("#")[0]);
+  const built = ["00-overview.md", ...phaseRows.map((r) => r.file)].some((f) => at(f) === at(u));
+  return /^[a-z]+:/i.test(u) || (!built && !existsSync(at(html)) && existsSync(at(u))) ? u : html;
 };
 
 // Every markdown file in the folder: the Phases table chooses which become pages, and every
@@ -68,7 +70,6 @@ const cells = (r) =>
     .slice(1, -1)
     .split(/(?<!\\)\|/)
     .map((c) => c.trim());
-const phaseRows = [];
 {
   // The first table of the "## Phases" section, read in one pass that skips fenced code: a
   // fence closes only on the same character repeated at least as often as it opened, so a "#",
