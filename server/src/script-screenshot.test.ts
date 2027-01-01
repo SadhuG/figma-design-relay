@@ -48,7 +48,7 @@ describe("which layers a script's screenshot names", () => {
 describe("a script's pictures", () => {
   const shown: ToolResult = { content: [{ type: "text", text: "a picture" }] };
   const lost = (reason: string) =>
-    `The script ran. Its picture could not be taken: ${reason} Call get_screenshot with nodeIds ["1:2"].`;
+    `The script ran. Its picture could not be taken: ${reason} Call get_screenshot with nodeIds ["1:2"]. Do not run the script again.`;
   const text = async (take: () => Promise<ToolResult>, ms = 1000) =>
     textOf({ content: await scriptPictures(["1:2"], ran(), take, ms) });
 
@@ -146,6 +146,10 @@ describe("run_script with screenshot", () => {
     expect(sent).toHaveLength(1);
     expect(result.isError).toBeUndefined();
     expect(text).toContain("The script ran. Its picture could not be taken: the relay did not say");
+    // The relay's own advice is to call the tool again, which would run the edit twice.
+    expect(text).not.toContain("call the tool again");
+    expect(text).toContain('relaunch the plugin, then call get_screenshot with nodeIds ["1:2"].');
+    expect(text).toEndWith("Do not run the script again.");
   });
 
   test("a refused picture leaves the edit a success", async () => {
@@ -153,7 +157,7 @@ describe("run_script with screenshot", () => {
     const { result, text } = await run({ screenshot: ["card"] });
     expect(result.isError).toBeUndefined();
     expect(text).toContain(
-      'The script ran. Its picture could not be taken: Node not found: 3:4. Call get_screenshot with nodeIds ["3:4"].'
+      'The script ran. Its picture could not be taken: Node not found: 3:4. Call get_screenshot with nodeIds ["3:4"]. Do not run the script again.'
     );
   });
 

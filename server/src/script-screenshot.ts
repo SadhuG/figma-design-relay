@@ -76,8 +76,13 @@ export async function scriptPictures(
   // The plugin's words when it found none of the layers.
   const noneFound = isError && said.startsWith("No nodes to export.");
   if (isError && !noneFound) {
-    const reason = /[.!?]$/.test(said) ? said : `${said}.`;
-    const line = `The script ran. Its picture could not be taken: ${reason} Call get_screenshot with nodeIds ${JSON.stringify(ids).replaceAll(",", ", ")}.`;
+    const next = `call get_screenshot with nodeIds ${JSON.stringify(ids).replaceAll(",", ", ")}`;
+    // A refusal written for a tool that did nothing must not have the edit run twice.
+    const reason = said
+      .replaceAll("call the tool again", next)
+      .replace(/[.!?]?$/, (end) => end || ".");
+    const then = reason.includes(next) ? "" : ` C${next.slice(1)}.`;
+    const line = `The script ran. Its picture could not be taken: ${reason}${then} Do not run the script again.`;
     return [textBlock(line), ...missing];
   }
   const gone = noneFound ? ids : ids.filter((id) => !shown.includes(id));
