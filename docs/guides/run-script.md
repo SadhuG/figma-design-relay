@@ -40,6 +40,24 @@ other symbol → `"mixed"`; circular references → `"[circular]"`; functions �
 `"[function]"`; nesting deeper than 12 → `"[max depth]"`; arrays longer than
 500 items are cut with a `"[+N more]"` marker.
 
+## See the result
+
+Pass `screenshot` to get pictures of up to three layers after the result, with no second call. Name
+each one by its node id, or by the key it has in the object you return:
+
+```js
+const card = figma.createFrame();
+card.name = "Card";
+return { card }; // call with screenshot: ["card"]
+```
+
+The pictures are sized, tiled or saved as files just as `get_screenshot` does it. The script has
+already run by then, so a picture never turns the call into an error: a layer that can't be shown, or
+a picture that isn't ready in the time one call may take (script included: 170 s, or what
+`FIGMA_DESIGN_RELAY_WAIT_MS` lowers it to), is a line of text instead. Don't run the script again for
+it; call `get_screenshot`, which gives the reason if it fails too. A script that answers `running` or
+`queued` has no picture yet, and `get_job` doesn't add one.
+
 ## Limits
 
 - Source: 100000 characters.

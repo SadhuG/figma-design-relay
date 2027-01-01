@@ -8,8 +8,8 @@ START
 TOOLS
 - Prefer a dedicated tool (create_frame, set_auto_layout, set_text_content, ...) over run_script.
 - For web images use create_image. figma.createImageAsync(url) is blocked inside run_script.
-- get_screenshot returns images sized to fit; a very tall or large PNG can come as tiles. Use save_screenshots only for full-resolution files.
-- After edits, run check_layout before taking a screenshot.
+- See an edit in the same call: run_script's screenshot. get_screenshot fits images to the reply (a tall PNG as tiles); save_screenshots is only for full-resolution files.
+- After edits, run check_layout first.
 
 SCRIPTS
 - Collect every font the script needs, dedupe by family and style, and load fonts once with Promise.all before any edit, or pass them in run_script's fonts option.

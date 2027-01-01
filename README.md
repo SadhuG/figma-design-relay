@@ -243,7 +243,7 @@ Your AI tool picks these itself; you don't need to know their names. There are 1
 | Images outside Figma | `process_image`                                                                                                                                                                                                                                                  |
 | Long jobs            | `get_job` (check on one, or list them), `cancel_job` (stop a script)                                                                                                                                                                                             |
 | Notes in the file    | `file_notes` (short notes AI tools leave for each other)                                                                                                                                                                                                         |
-| Anything else        | `run_script`, `script_helpers` (scripts saved in the file to reuse)                                                                                                                                                                                              |
+| Anything else        | `run_script` (can show the layers it changed), `script_helpers` (scripts saved in the file to reuse)                                                                                                                                                             |
 
 ## Updating
 

@@ -18,20 +18,22 @@ import { resolveImageSource } from "./image-cache.js";
 import { fetchImageBytes } from "./image-fetch.js";
 import { prepareImage } from "./image-prepare.js";
 import { imageRunner, type ImageRunner } from "./image-runner.js";
-import { canonicalParamsHash, RELAY_PARAMS_HASH } from "./jobs.js";
+import { canonicalParamsHash, RELAY_PARAMS_HASH, resolveWaitLimit } from "./jobs.js";
 import { layoutDiagram } from "./mermaid/layout.js";
 import { parseMermaid } from "./mermaid/parse.js";
 import type { Node } from "./node.js";
 import { processImage } from "./process-image.js";
-import { sameFileSender } from "./same-file.js";
+import { followUpBlocker, sameFileSender, type FileSender } from "./same-file.js";
 import { executeSaveScreenshots, writeScreenshotFile } from "./save-files.js";
 import { describeIssue, shapeOf, toolInputSchemas, type ToolName } from "./schema.js";
 import {
   IMAGE_BYTES_BUDGET,
   screenshotResult,
+  type ScreenshotExport,
   type ShrinkImage,
   type SizedImage,
 } from "./screenshot-result.js";
+import { scriptPictures } from "./script-screenshot.js";
 import { searchAcrossFiles } from "./search/index.js";
 import { loadSvgSource } from "./svg.js";
 import { TOOL_DESCRIPTIONS } from "./tool-descriptions.js";
@@ -139,20 +141,48 @@ export function registerTools(
     requestType: string,
     params: Params,
     fileKey?: string
-  ): Promise<ToolResult> => {
+  ): Promise<BridgeResponse> => {
     const target = await resolveTarget(fileKey);
     const refused = unsupportedRefusal(target, feature);
     if (!refused) {
       const key = target.file?.fileKey ?? fileKey;
-      return renderResponse(await node.sendWithParams(requestType, undefined, params, key));
+      return node.sendWithParams(requestType, undefined, params, key);
     }
     if (params.requestKey !== undefined && fileKey !== undefined) {
       const stored = await node
         .sendWithParams(requestType, undefined, params, fileKey, { exact: true, storedOnly: true })
         .catch(() => undefined);
-      if (stored && stored.code !== NO_STORED_JOB_CODE) return renderResponse(stored);
+      if (stored && stored.code !== NO_STORED_JOB_CODE) return stored;
     }
-    return errorResult(refused);
+    return { type: requestType, requestId: "", error: refused };
+  };
+
+  /** Images of layers, sized to fit a reply; `send` picks the file. */
+  const takeScreenshot = async (
+    send: FileSender["sendWithParams"],
+    nodeIds: string[] | undefined,
+    params: Params
+  ): Promise<ToolResult> => {
+    // The export waits in relay memory for the image helper, so it takes a place before the
+    // plugin is asked. An SVG or PDF never goes there.
+    const { format } = params;
+    const slot = format === "SVG" || format === "PDF" ? undefined : runner.reserve();
+    try {
+      const resp = await send("get_screenshot", nodeIds, { ...params, fit: "tiles" });
+      if (resp.error) return errorResult(resp.error);
+      const result = await screenshotResult(resp.data, {
+        dir: path.join(process.cwd(), "figma-screenshots"),
+        write: writeScreenshotFile,
+        cutTiles: async (png, tiles) => {
+          const op = { kind: "tiles", tiles, maxBytes: IMAGE_BYTES_BUDGET } as const;
+          return (await runner.run<{ tiles: SizedImage[] }>(new Uint8Array(png), op)).tiles;
+        },
+        shrink: shrinkImage,
+      });
+      return { ...result, content: appendNotice(result.content, resp.notice) };
+    } finally {
+      slot?.release();
+    }
   };
 
   /** The common case: ids beside the params, and `fields` applied to the answer here. */
@@ -180,26 +210,11 @@ export function registerTools(
     async get_screenshot({ nodeIds, raw, scale, fileKey, ...rest }) {
       const params: Params = { ...rest, ...(scale && scale > 0 && { scale }) };
       if (raw) return forward("get_screenshot", { ...params, nodeIds, fileKey });
-      params.fit = "tiles";
-      // The export waits in relay memory for the image helper, so it takes a place before the
-      // plugin is asked. An SVG or PDF never goes there.
-      const slot = rest.format === "SVG" || rest.format === "PDF" ? undefined : runner.reserve();
-      try {
-        const resp = await node.sendWithParams("get_screenshot", nodeIds, params, fileKey);
-        if (resp.error) return errorResult(resp.error);
-        const result = await screenshotResult(resp.data, {
-          dir: path.join(process.cwd(), "figma-screenshots"),
-          write: writeScreenshotFile,
-          cutTiles: async (png, tiles) => {
-            const op = { kind: "tiles", tiles, maxBytes: IMAGE_BYTES_BUDGET } as const;
-            return (await runner.run<{ tiles: SizedImage[] }>(new Uint8Array(png), op)).tiles;
-          },
-          shrink: shrinkImage,
-        });
-        return { ...result, content: appendNotice(result.content, resp.notice) };
-      } finally {
-        slot?.release();
-      }
+      return takeScreenshot(
+        (type, ids, sent) => node.sendWithParams(type, ids, sent, fileKey),
+        nodeIds,
+        params
+      );
     },
 
     async create_image({ source, fileKey, downscale = true, ...params }) {
@@ -272,7 +287,9 @@ export function registerTools(
         request[RELAY_PARAMS_HASH] = canonicalParamsHash({ ...params, source, sourceSha256 });
       }
       return hasImageTable(layers)
-        ? sendGuarded("htmlImageTable", "import_html_layers", request, fileKey)
+        ? renderResponse(
+            await sendGuarded("htmlImageTable", "import_html_layers", request, fileKey)
+          )
         : forward("import_html_layers", { ...request, fileKey });
     },
 
@@ -287,12 +304,36 @@ export function registerTools(
       return { content: appendNotice([textBlock(JSON.stringify(result))], sender.notice) };
     },
 
-    run_script: (input) => {
-      const type = input.fonts?.length ? RUN_SCRIPT_FONTS : "run_script";
-      const { fileKey, ...params } = input;
-      return params.use?.length
-        ? sendGuarded("scriptUse", type, params, fileKey)
-        : forward(type, input);
+    async run_script({ fileKey, screenshot, ...params }) {
+      // The pictures must fit in the time one call may take, or the client gives up on the edit.
+      const answerBy = Date.now() + resolveWaitLimit(process.env, () => {});
+      const type = params.fonts?.length ? RUN_SCRIPT_FONTS : "run_script";
+      const resp = params.use?.length
+        ? await sendGuarded("scriptUse", type, params, fileKey)
+        : await node.sendWithParams(type, undefined, params, fileKey);
+      const result = renderResponse(resp);
+      if (!screenshot || result.isError) return result;
+      const take = async (ids: string[]) => {
+        const blocked = followUpBlocker(resp);
+        if (blocked) return errorResult(blocked);
+        const send = node.sendWithParams.bind(node);
+        const sender = sameFileSender(send, resp.fileKey, true, resp.session);
+        let shown: string[] | undefined;
+        const result = await takeScreenshot(
+          async (...request) => {
+            const exported = await sender.sendWithParams(...request);
+            const { exports } = (exported.data ?? {}) as { exports?: ScreenshotExport[] };
+            shown = exports?.map(({ nodeId }) => nodeId);
+            return exported;
+          },
+          ids,
+          {}
+        );
+        return { ...result, shown };
+      };
+      const timeLeft = answerBy - Date.now();
+      const pictures = await scriptPictures(screenshot, resp.data, take, timeLeft, resp.fileKey);
+      return { content: [...result.content, ...pictures] };
     },
 
     async generate_diagram({ mermaid, ...input }) {

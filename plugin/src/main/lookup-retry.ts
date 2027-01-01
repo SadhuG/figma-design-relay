@@ -39,7 +39,7 @@ interface Limits {
 /**
  * Retries one script's lookups on Figma's connection error. All of them share one deadline, set by
  * the first failure, so 100 lookups that fail together also wait together. Once a lookup has waited,
- * it never settles after its script has ended, and after a cancel it only ever throws the cancel: by
+ * it is dropped if its script has ended (an answer in the same few microtasks can still arrive), and after a cancel it only ever throws the cancel: by
  * then someone else's edit may be running, and a retry must not run the script on into it. Any other
  * error a call throws at once is thrown at once.
  */

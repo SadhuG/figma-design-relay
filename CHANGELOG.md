@@ -22,6 +22,16 @@ with `0.15.2`, whose link compares with `0.15.0`.
 
 ## [Unreleased]
 
+## [0.17.0] - 2027-01-02
+
+See an edit in the reply that made it.
+
+### Added
+
+- `run_script` takes `screenshot`: up to three node ids, or keys of the object the script returns.
+  Pictures of those layers follow the result, so an agent no longer needs a second call to see its
+  change. If a picture can't be taken, one line says so and what to call, and the edit still reads as done.
+
 ## [0.16.0] - 2026-12-28
 
 Scripts ride out a short connection loss.
@@ -887,7 +897,8 @@ Phase 1: `run_script`, the Plugin API escape hatch (R1–R10). The first version
 
 The upstream `@gethopp/figma-mcp-bridge` code this fork started from.
 
-[Unreleased]: https://github.com/SadhuG/figma-design-relay/compare/v0.16.0...HEAD
+[Unreleased]: https://github.com/SadhuG/figma-design-relay/compare/v0.17.0...HEAD
+[0.17.0]: https://github.com/SadhuG/figma-design-relay/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/SadhuG/figma-design-relay/compare/v0.15.3...v0.16.0
 [0.15.3]: https://github.com/SadhuG/figma-design-relay/compare/v0.15.2...v0.15.3
 [0.15.2]: https://github.com/SadhuG/figma-design-relay/compare/v0.15.0...v0.15.2
