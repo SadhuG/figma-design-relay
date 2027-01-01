@@ -362,6 +362,20 @@ const findNode = async (nodeId: string, advice: string): Promise<BaseNode> =>
   (await figma.getNodeByIdAsync(nodeId).catch(() => null)) ??
   fail(`Node ${nodeId} not found in this file. Check the id with ${advice}`);
 
+/**
+ * A layer inside an instance, looked for through the instance when Figma skips hidden ones (Dev
+ * Mode's default): getNodeByIdAsync reads that setting late, so it can't be lifted for the call.
+ */
+const findSkipped = async (
+  nodeId: string,
+  read: <T>(work: () => T) => T
+): Promise<SceneNode | null> => {
+  const outer = /^I(\d+:\d+);/.exec(nodeId)?.[1];
+  if (!outer || !figma.skipInvisibleInstanceChildren) return null;
+  const instance = (await figma.getNodeByIdAsync(outer).catch(() => null)) as InstanceNode | null;
+  return read(() => instance?.findOne(({ id }) => id === nodeId) ?? null);
+};
+
 const findPrototypeNode = (nodeId: string): Promise<BaseNode> =>
   findNode(nodeId, "get_document or get_selection, and the fileKey with list_files.");
 
@@ -1335,7 +1349,7 @@ const handlers = {
     let root: PageNode | SceneNode = figma.currentPage;
     if (nodeId) {
       const advice = "find_layers without nodeId, or get_metadata for the pages.";
-      const found = await read(() => findNode(nodeId, advice));
+      const found = (await findSkipped(nodeId, read)) ?? (await findNode(nodeId, advice));
       const isRoot = `${nodeId} is the whole document. Leave nodeId out and pass allPages: true with a filter, or pass a page id (see get_metadata).`;
       if (read(() => found.type) === "DOCUMENT") return fail(isRoot);
       root = found as PageNode | SceneNode;

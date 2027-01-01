@@ -1595,7 +1595,7 @@ test("find_layers says how to find a real id, and refuses the whole document as 
 
 test("find_layers sees hidden layers inside instances, which Dev Mode skips", async () => {
   api.skipInvisibleInstanceChildren = true;
-  const hiddenText = layer("7:3", "TEXT", { visible: false, characters: "Get started" });
+  const hiddenText = layer("I7:2;7:3", "TEXT", { visible: false, characters: "Get started" });
   // As in Figma, reading anything on a skipped layer throws. (`then` is the await's own check.)
   const inner = new Proxy(hiddenText, {
     get: (node, key) =>
@@ -1608,7 +1608,9 @@ test("find_layers sees hidden layers inside instances, which Dev Mode skips", as
     get: () => (api.skipInvisibleInstanceChildren ? [] : [inner]),
   });
   usePage("7:0", { children: [instance] });
-  api.getNodeByIdAsync = async () => (api.skipInvisibleInstanceChildren ? null : inner);
+  instance.findOne = (wanted: (node: any) => boolean) => instance.children.find(wanted) ?? null;
+  // Figma's own lookup reads the setting after the call has returned, so it never finds the layer.
+  api.getNodeByIdAsync = async (id: string) => (id === "7:2" ? instance : null);
   // A script running beside it keeps its own setting whenever the search waits for Figma.
   const seen: boolean[] = [];
   const note = async () => void seen.push(await Promise.resolve(api.skipInvisibleInstanceChildren));
@@ -1624,7 +1626,9 @@ test("find_layers sees hidden layers inside instances, which Dev Mode skips", as
   expect((await ok("find_layers", { text: "get" })).total).toBe(1);
   await ok("find_layers", { types: ["INSTANCE"], details: true });
   expect(seen).toEqual([true, true, true]);
-  expect((await ok("find_layers", {}, ["7:3"])).root.id).toBe("7:3");
+  const { root } = await ok("find_layers", {}, ["I7:2;7:3"]);
+  expect(root).toMatchObject({ id: "I7:2;7:3", type: "TEXT" });
+  expect(await refusal("find_layers", {}, ["I7:2;9:9"])).toContain("I7:2;9:9 not found");
   expect(api.skipInvisibleInstanceChildren).toBe(true);
 });
 
