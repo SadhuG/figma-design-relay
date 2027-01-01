@@ -75,6 +75,10 @@ const textOf = (layer: Layer): string | undefined => {
   return (node as Partial<StickyNode>).text?.characters;
 };
 
+/** The layers directly inside. A table's cells are not layers: they have no name, and its text has theirs. */
+const childrenOf = (node: Pick<Layer, "type"> & Partial<ChildrenMixin>): readonly SceneNode[] =>
+  (node.type !== "TABLE" && node.children) || [];
+
 /** Cut without leaving half an emoji. */
 const shortened = (text: string): string =>
   text.length <= MAX_TEXT
@@ -224,10 +228,10 @@ export async function findLayers(
     const place = read(() => placeIn(root as unknown as Layer));
     // A list of steps, not recursion: a deep file would overflow the call stack.
     const steps: Step[] = [];
-    const enter = (parent: object, depth: number, path: string, hidden: boolean) => {
-      const { children = [] } = parent as { children?: readonly unknown[] };
+    const enter = (parent: Layer, depth: number, path: string, hidden: boolean) => {
+      const children = childrenOf(parent);
       for (let i = children.length - 1; i >= 0; i--) {
-        steps.push({ node: children[i] as Layer, depth, path, hidden });
+        steps.push({ node: children[i] as unknown as Layer, depth, path, hidden });
       }
     };
     const visit = (step: Step) => {
@@ -245,7 +249,7 @@ export async function findLayers(
         (text === undefined || folded(textOf(node) ?? "").includes(text));
       if (matches && ++total <= limit) {
         const words = textOf(node);
-        const inside = entered ? 0 : (node.children?.length ?? 0);
+        const inside = entered ? 0 : childrenOf(node).length;
         const found: FoundLayer = compact({
           ...{ id: node.id, type: node.type, name: node.name, path },
           page: roots.length > 1 ? root.name : undefined,
@@ -268,7 +272,7 @@ export async function findLayers(
         walked++;
       } while (steps.length > 0 && walked % PAUSE_EVERY !== 0);
     };
-    read(() => enter(root, 1, "", isHidden(root)));
+    read(() => enter(root as unknown as Layer, 1, "", isHidden(root)));
     while (steps.length > 0) {
       if (walked === MAX_WALKED) return finish(MAX_WALKED);
       read(visitSome);

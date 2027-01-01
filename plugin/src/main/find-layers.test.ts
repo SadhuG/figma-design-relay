@@ -80,11 +80,16 @@ test("the text on a sticky, a code block and in a table is found", async () => {
     layer("code", { type: "CODE_BLOCK", code: "const idea = 1" }),
     layer("table", {
       ...{ type: "TABLE", numRows: 1, numColumns: 2 },
+      // Figma lists the cells as children, without a name.
+      children: [{ type: "TABLE_CELL" }, { type: "TABLE_CELL" }],
       cellAt: (row: number, column: number) => ({ text: { characters: cells[row][column] } }),
     }),
   ]);
   expect(await ids(root, { text: "idea" })).toEqual(["sticky", "code"]);
   expect((await find(root, { text: "price" })).layers[0].text).toBe("Plan | Price");
+  expect(await ids(root, { name: "table" })).toEqual(["table"]);
+  const { layers, total } = await find(root, { maxDepth: 1 });
+  expect([total, layers[2].childCount]).toEqual([3, undefined]);
 });
 
 test("a long text is cut to 200 characters, and says so", async () => {
