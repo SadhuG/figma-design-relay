@@ -4,9 +4,9 @@
 
 ## Setup
 
-- **Candidate:** branch `feat/script-screenshot` at `962ea4f`, after five review rounds' fixes and
+- **Candidate:** branch `feat/script-screenshot` at `3d3c63d`, after six review rounds' fixes and
   CodeRabbit's. The first 12 cases and the last ran on that code. The times, and the case that runs
-  out of time, are from `8c8717f`: only the line for a script still running differs. Earlier runs on
+  out of time, are from `8c8717f`, which differs in two lines of advice only. Earlier runs on
   `53f8bdc`, `c0a2e9d`, `e217fec` and `ab09575` passed the same 12 cases.
   `plugin/dist/code.js` has SHA-256
   `9382f3c1cdec767f0a1e545d501f36d7838a227093ab43210caa06687b3f5aaf`.
