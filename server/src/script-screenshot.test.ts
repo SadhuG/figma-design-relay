@@ -201,10 +201,10 @@ describe("run_script with screenshot", () => {
     ]);
     for (const state of ["running", "queued"]) {
       script = { data: { state, jobId: "j" } };
-      const { sent, text } = await run({ screenshot: ["1:2"] });
+      const { sent, text } = await run({ screenshot: ["1:2", "card"] });
       expect(sent).toHaveLength(1);
-      expect(text).toContain(
-        'No picture yet: the script is still running. When get_job shows it done, call get_screenshot with fileKey "k".'
+      expect(text).toEndWith(
+        'No picture yet: the script is still running. When get_job shows it done, call get_screenshot with fileKey "k" and as nodeIds "1:2" and the id its result has under "card".'
       );
     }
   });

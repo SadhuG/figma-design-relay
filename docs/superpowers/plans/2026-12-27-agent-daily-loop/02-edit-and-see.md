@@ -78,7 +78,7 @@ Phase 1 merged into `dev`.
 - [x] **Step 2: Run them and see them fail.** Run: `cd server && bun test src/tools.test.ts src/rpc.test.ts`.
 - [x] **Step 3: Implement.** Take the image slot (`runner.reserve()`) only once the script has
       answered, so a long script never holds it. For `running` and `queued`, add
-      `No picture yet: the script is still running. When get_job shows it done, call get_screenshot with fileKey "k".`
+      `No picture yet: the script is still running. When get_job shows it done, call get_screenshot with fileKey "k" and as nodeIds "3:4".`
 - [x] **Step 4: Tell agents.** In `run_script`'s description under RESULT, and in the instructions'
       TOOLS section: pass `screenshot` to see an edit in the same call. Check the instructions stay
       under 2,500 characters (`instructions` test).

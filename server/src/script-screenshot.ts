@@ -69,7 +69,10 @@ export async function scriptPictures(
       : `fileKey ${JSON.stringify(fileKey)}`;
   const { ok, state } = (data ?? {}) as ScriptData;
   if (ok !== true && state !== "done") {
-    const line = `No picture yet: the script is still running. When get_job shows it done, call get_screenshot with ${file}.`;
+    const named = wanted.map((name) =>
+      isLayerId(name) ? JSON.stringify(name) : `the id its result has under ${JSON.stringify(name)}`
+    );
+    const line = `No picture yet: the script is still running. When get_job shows it done, call get_screenshot with ${file} and as nodeIds ${named.join(" and ")}.`;
     return [textBlock(line)];
   }
   const { ids, notes } = screenshotTargets(wanted, data);
