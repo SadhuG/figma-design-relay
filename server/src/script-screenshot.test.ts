@@ -216,7 +216,9 @@ describe("run_script with screenshot", () => {
     const byKey = await run({ screenshot: ["card"] });
     expect(byKey.sent).toHaveLength(1);
     expect(byKey.text).toContain('No picture of "card": the relay no longer keeps the result.');
-    expect(byKey.text).not.toContain("still running");
+    expect(byKey.text).toEndWith(
+      'call get_screenshot with fileKey "k" and its id; inspect the file to find it. Do not run the script again.'
+    );
   });
 
   test("with fonts and with helpers too", async () => {

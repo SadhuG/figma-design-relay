@@ -67,7 +67,7 @@ export async function scriptPictures(
     fileKey === undefined
       ? "the fileKey of the file it ran in (check it with list_files)"
       : `fileKey ${JSON.stringify(fileKey)}`;
-  const { ok, state } = (data ?? {}) as ScriptData;
+  const { ok, state, resultDropped } = (data ?? {}) as ScriptData;
   if (ok !== true && state !== "done") {
     const named = wanted.map((name) =>
       isLayerId(name) ? JSON.stringify(name) : `the id its result has under ${JSON.stringify(name)}`
@@ -76,7 +76,10 @@ export async function scriptPictures(
     return [textBlock(line)];
   }
   const { ids, notes } = screenshotTargets(wanted, data);
-  const advice = `The script ran. To see a layer, call get_screenshot with ${file} and its id; changes lists the layers it created. Do not run the script again.`;
+  const where = resultDropped
+    ? "inspect the file to find it"
+    : "changes lists the layers it created";
+  const advice = `The script ran. To see a layer, call get_screenshot with ${file} and its id; ${where}. Do not run the script again.`;
   const missing = notes.length > 0 ? [textBlock([...notes, advice].join("\n"))] : [];
   if (ids.length === 0) return missing;
   let timer: ReturnType<typeof setTimeout> | undefined;
