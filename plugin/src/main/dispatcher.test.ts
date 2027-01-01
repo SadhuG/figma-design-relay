@@ -1595,7 +1595,14 @@ test("find_layers says how to find a real id, and refuses the whole document as 
 
 test("find_layers sees hidden layers inside instances, which Dev Mode skips", async () => {
   api.skipInvisibleInstanceChildren = true;
-  const inner = layer("7:3", "TEXT", { visible: false, characters: "Get started" });
+  const hiddenText = layer("7:3", "TEXT", { visible: false, characters: "Get started" });
+  // As in Figma, reading anything on a skipped layer throws. (`then` is the await's own check.)
+  const inner = new Proxy(hiddenText, {
+    get: (node, key) =>
+      api.skipInvisibleInstanceChildren && key !== "then"
+        ? expect.unreachable("skipped layer")
+        : node[key],
+  });
   const instance = layer("7:2", "INSTANCE");
   Object.defineProperty(instance, "children", {
     get: () => (api.skipInvisibleInstanceChildren ? [] : [inner]),

@@ -220,7 +220,7 @@ export async function findLayers(
   };
 
   for (const root of roots) {
-    if (root.type === "PAGE") await root.loadAsync();
+    if (read(() => root.type) === "PAGE") await (root as PageNode).loadAsync();
     const place = read(() => placeIn(root as unknown as Layer));
     // A list of steps, not recursion: a deep file would overflow the call stack.
     const steps: Step[] = [];

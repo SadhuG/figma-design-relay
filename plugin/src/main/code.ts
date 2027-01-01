@@ -1337,7 +1337,7 @@ const handlers = {
       const advice = "find_layers without nodeId, or get_metadata for the pages.";
       const found = await read(() => findNode(nodeId, advice));
       const isRoot = `${nodeId} is the whole document. Leave nodeId out and pass allPages: true with a filter, or pass a page id (see get_metadata).`;
-      if (found.type === "DOCUMENT") return fail(isRoot);
+      if (read(() => found.type) === "DOCUMENT") return fail(isRoot);
       root = found as PageNode | SceneNode;
     }
     const all = params.allPages === true;
