@@ -22,7 +22,7 @@ with `0.15.2`, whose link compares with `0.15.0`.
 
 ## [Unreleased]
 
-## [0.17.0] - 2026-12-28
+## [0.17.0] - 2027-01-02
 
 See an edit in the reply that made it.
 

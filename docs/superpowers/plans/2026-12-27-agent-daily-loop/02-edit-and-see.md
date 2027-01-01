@@ -87,10 +87,11 @@ Phase 1 merged into `dev`.
 
 ### Task 3: Live check and ship
 
-- [ ] **Step 1:** through a follower, in design, FigJam and Slides: a new layer by key, an existing
+- [x] **Step 1:** through a follower, in design, FigJam and Slides: a new layer by key, an existing
       layer by id, three layers at once, a 9,000 px tall frame (tiles or files, as `get_screenshot`), a
-      deleted layer's id (one line, no error).
-- [ ] **Step 2:** docs: `docs/guides/run-script.md`, `docs/guides/agent-guide.md`, README's row.
+      deleted layer's id (one line, no error). Recorded in
+      [the live check](../../../reference/2027-01-02-script-screenshot-live-check.md).
+- [x] **Step 2:** docs: `docs/guides/run-script.md`, `docs/guides/agent-guide.md`, README's row.
 - [ ] **Step 3: `finish-task`** for 0.17.0.
 
 ## Acceptance
