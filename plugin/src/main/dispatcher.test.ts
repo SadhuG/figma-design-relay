@@ -1629,6 +1629,9 @@ test("find_layers sees hidden layers inside instances, which Dev Mode skips", as
   const { root } = await ok("find_layers", {}, ["I7:2;7:3"]);
   expect(root).toMatchObject({ id: "I7:2;7:3", type: "TEXT" });
   expect(await refusal("find_layers", {}, ["I7:2;9:9"])).toContain("I7:2;9:9 not found");
+  // An id from another file can start with the id of a layer that is no instance here.
+  api.getNodeByIdAsync = async (id: string) => (id === "7:9" ? layer("7:9") : null);
+  expect(await refusal("find_layers", {}, ["I7:9;7:3"])).toContain("I7:9;7:3 not found");
   expect(api.skipInvisibleInstanceChildren).toBe(true);
 });
 

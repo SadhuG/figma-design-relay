@@ -372,8 +372,9 @@ const findSkipped = async (
 ): Promise<SceneNode | null> => {
   const outer = /^I(\d+:\d+);/.exec(nodeId)?.[1];
   if (!outer || !figma.skipInvisibleInstanceChildren) return null;
-  const instance = (await figma.getNodeByIdAsync(outer).catch(() => null)) as InstanceNode | null;
-  return read(() => instance?.findOne(({ id }) => id === nodeId) ?? null);
+  const instance = await figma.getNodeByIdAsync(outer).catch(() => null);
+  if (instance?.type !== "INSTANCE") return null;
+  return read(() => instance.findOne(({ id }) => id === nodeId));
 };
 
 const findPrototypeNode = (nodeId: string): Promise<BaseNode> =>
