@@ -1329,32 +1329,32 @@ const handlers = {
     const prefer = ["below", "right"].includes(params.prefer) ? params.prefer : undefined;
     return findFreeSpaceInFile({ ...params, gap: num(params.gap), prefer }, figma);
   },
-  find_layers: ({ nodeIds: [nodeId], params }) =>
-    withHiddenLayers(figma, async () => {
-      const pages = figma.root.children;
-      let root: PageNode | SceneNode = figma.currentPage;
-      if (nodeId) {
-        const advice = "find_layers without nodeId, or get_metadata for the pages.";
-        const found = await findNode(nodeId, advice);
-        const isRoot = `${nodeId} is the whole document. Leave nodeId out and pass allPages: true with a filter, or pass a page id (see get_metadata).`;
-        if (found.type === "DOCUMENT") return fail(isRoot);
-        root = found as PageNode | SceneNode;
-      }
-      const all = params.allPages === true;
-      // One long pause means the tab is in the background: the walk goes on without any.
-      let throttled = false;
-      const pause = async () => {
-        if (throttled) return;
-        const from = Date.now();
-        await new Promise<void>((resume) => setTimeout(resume, 0));
-        throttled = Date.now() - from > SLOW_PAUSE_MS;
-      };
-      const found = await findLayers(all ? pages : [root], params, pause);
-      const where = all
-        ? { pageCount: pages.length }
-        : { root: { id: root.id, name: root.name, type: root.type } };
-      return { ...where, ...found };
-    }),
+  find_layers: async ({ nodeIds: [nodeId], params }) => {
+    const read = <T>(work: () => T): T => withHiddenLayers(figma, work);
+    const pages = figma.root.children;
+    let root: PageNode | SceneNode = figma.currentPage;
+    if (nodeId) {
+      const advice = "find_layers without nodeId, or get_metadata for the pages.";
+      const found = await read(() => findNode(nodeId, advice));
+      const isRoot = `${nodeId} is the whole document. Leave nodeId out and pass allPages: true with a filter, or pass a page id (see get_metadata).`;
+      if (found.type === "DOCUMENT") return fail(isRoot);
+      root = found as PageNode | SceneNode;
+    }
+    const all = params.allPages === true;
+    // One long pause means the tab is in the background: the walk goes on without any.
+    let throttled = false;
+    const pause = async () => {
+      if (throttled) return;
+      const from = Date.now();
+      await new Promise<void>((resume) => setTimeout(resume, 0));
+      throttled = Date.now() - from > SLOW_PAUSE_MS;
+    };
+    const found = await findLayers(all ? pages : [root], params, pause, read);
+    const where = all
+      ? { pageCount: pages.length }
+      : { root: read(() => ({ id: root.id, name: root.name, type: root.type })) };
+    return { ...where, ...found };
+  },
   check_layout: async ({ nodeIds: [nodeId], params }) => {
     let roots = selectionOrPage();
     if (nodeId) {

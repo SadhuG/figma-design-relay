@@ -1602,12 +1602,21 @@ test("find_layers sees hidden layers inside instances, which Dev Mode skips", as
   });
   usePage("7:0", { children: [instance] });
   api.getNodeByIdAsync = async () => (api.skipInvisibleInstanceChildren ? null : inner);
-  // Two at once: the first to end must not hide the layers from the other.
-  const answers = await Promise.all([
-    ok("find_layers", { text: "get" }),
-    ok("find_layers", { text: "get" }),
-  ]);
-  expect(answers.map(({ total }) => total)).toEqual([1, 1]);
+  // A script running beside it keeps its own setting whenever the search waits for Figma.
+  const seen: boolean[] = [];
+  const note = async () => void seen.push(await Promise.resolve(api.skipInvisibleInstanceChildren));
+  api.currentPage.loadAsync = async () => {
+    await null;
+    await note();
+  };
+  instance.getMainComponentAsync = async () => {
+    await null;
+    await note();
+    return null;
+  };
+  expect((await ok("find_layers", { text: "get" })).total).toBe(1);
+  await ok("find_layers", { types: ["INSTANCE"], details: true });
+  expect(seen).toEqual([true, true, true]);
   expect((await ok("find_layers", {}, ["7:3"])).root.id).toBe("7:3");
   expect(api.skipInvisibleInstanceChildren).toBe(true);
 });

@@ -161,22 +161,20 @@ const componentOf = async (node: Layer): Promise<string | undefined> => {
 const isHidden = (node: BaseNode | null): boolean =>
   node !== null && ((node as SceneNode).visible === false || isHidden(node.parent ?? null));
 
-let searches = 0;
-let skippedBefore = false;
 /**
- * Runs `work` with hidden layers inside instances readable: Dev Mode leaves them out otherwise.
- * Searches can overlap, so the last one to end puts the setting back.
+ * Runs `work` with hidden layers inside instances readable, as Dev Mode leaves them out. Only for
+ * work that doesn't wait: a script running beside it must find the setting as it left it.
  */
-export async function withHiddenLayers<T>(
+export function withHiddenLayers<T>(
   host: Pick<PluginAPI, "skipInvisibleInstanceChildren">,
-  work: () => Promise<T>
-): Promise<T> {
-  if (searches++ === 0) skippedBefore = host.skipInvisibleInstanceChildren;
+  work: () => T
+): T {
+  const before = host.skipInvisibleInstanceChildren;
   host.skipInvisibleInstanceChildren = false;
   try {
-    return await work();
+    return work();
   } finally {
-    if (--searches === 0) host.skipInvisibleInstanceChildren = skippedBefore;
+    host.skipInvisibleInstanceChildren = before;
   }
 }
 
@@ -190,12 +188,14 @@ interface Step {
 
 /**
  * Walks what is under each root, in layer order. With a filter it goes to every depth and into
- * instances; without one it is an outline. `pause` lets Figma breathe on a long walk.
+ * instances; without one it is an outline. `pause` lets Figma breathe on a long walk, and `read` runs
+ * each stretch of reading between two waits.
  */
 export async function findLayers(
   roots: readonly (PageNode | SceneNode)[],
   query: LayerQuery,
-  pause?: () => Promise<void>
+  pause?: () => Promise<void>,
+  read: <T>(work: () => T) => T = (work) => work()
 ): Promise<LayerSearch> {
   const name = query.name === undefined ? undefined : folded(query.name);
   const text = query.text === undefined ? undefined : folded(query.text);
@@ -210,19 +210,18 @@ export async function findLayers(
   let walked = 0;
 
   const finish = async (stoppedAt?: number): Promise<LayerSearch> => {
-    await Promise.all(
-      instances.map(async ({ found, node }) => {
-        const component = await componentOf(node);
-        if (component) found.details = { ...found.details, component };
-      })
-    );
+    const lookUp = async ({ found, node }: (typeof instances)[number]) => {
+      const component = await componentOf(node);
+      if (component) found.details = { ...found.details, component };
+    };
+    await Promise.all(read(() => instances.map(lookUp)));
     const truncated = stoppedAt !== undefined || total > layers.length;
     return compact({ layers, total, truncated, stoppedAt });
   };
 
   for (const root of roots) {
     if (root.type === "PAGE") await root.loadAsync();
-    const place = placeIn(root as unknown as Layer);
+    const place = read(() => placeIn(root as unknown as Layer));
     // A list of steps, not recursion: a deep file would overflow the call stack.
     const steps: Step[] = [];
     const enter = (parent: object, depth: number, path: string, hidden: boolean) => {
@@ -231,40 +230,48 @@ export async function findLayers(
         steps.push({ node: children[i] as Layer, depth, path, hidden });
       }
     };
-    enter(root, 1, "", isHidden(root));
-    for (let step = steps.pop(); step; step = steps.pop()) {
-      if (walked === MAX_WALKED) return finish(MAX_WALKED);
-      walked++;
+    const visit = (step: Step) => {
       const { node, depth, path } = step;
       // Deleted while the walk paused: reading it would throw.
-      if (!node.removed) {
-        const hidden = step.hidden || node.visible === false;
-        const entered = depth < maxDepth && (searching || node.type !== "INSTANCE");
-        if (entered && "children" in node) {
-          enter(node, depth + 1, path ? `${path} / ${node.name}` : node.name, hidden);
-        }
-        const matches =
-          (!types || types.includes(node.type)) &&
-          (name === undefined || folded(node.name).includes(name)) &&
-          (text === undefined || folded(textOf(node) ?? "").includes(text));
-        if (matches && ++total <= limit) {
-          const words = textOf(node);
-          const inside = entered ? 0 : (node.children?.length ?? 0);
-          const found: FoundLayer = compact({
-            ...{ id: node.id, type: node.type, name: node.name, path },
-            page: roots.length > 1 ? root.name : undefined,
-            ...place(node),
-            width: whole(node.width),
-            height: whole(node.height),
-            text: words ? shortened(words) : undefined,
-            hidden: hidden ? (true as const) : undefined,
-            childCount: inside || undefined,
-            details: query.details ? orNothing(describe(node)) : undefined,
-          });
-          layers.push(found);
-          if (query.details && node.type === "INSTANCE") instances.push({ found, node });
-        }
+      if (node.removed) return;
+      const hidden = step.hidden || node.visible === false;
+      const entered = depth < maxDepth && (searching || node.type !== "INSTANCE");
+      if (entered && "children" in node) {
+        enter(node, depth + 1, path ? `${path} / ${node.name}` : node.name, hidden);
       }
+      const matches =
+        (!types || types.includes(node.type)) &&
+        (name === undefined || folded(node.name).includes(name)) &&
+        (text === undefined || folded(textOf(node) ?? "").includes(text));
+      if (matches && ++total <= limit) {
+        const words = textOf(node);
+        const inside = entered ? 0 : (node.children?.length ?? 0);
+        const found: FoundLayer = compact({
+          ...{ id: node.id, type: node.type, name: node.name, path },
+          page: roots.length > 1 ? root.name : undefined,
+          ...place(node),
+          width: whole(node.width),
+          height: whole(node.height),
+          text: words ? shortened(words) : undefined,
+          hidden: hidden ? (true as const) : undefined,
+          childCount: inside || undefined,
+          details: query.details ? orNothing(describe(node)) : undefined,
+        });
+        layers.push(found);
+        if (query.details && node.type === "INSTANCE") instances.push({ found, node });
+      }
+    };
+    /** Visits layers up to the next pause. */
+    const visitSome = () => {
+      do {
+        visit(steps.pop()!);
+        walked++;
+      } while (steps.length > 0 && walked % PAUSE_EVERY !== 0);
+    };
+    read(() => enter(root, 1, "", isHidden(root)));
+    while (steps.length > 0) {
+      if (walked === MAX_WALKED) return finish(MAX_WALKED);
+      read(visitSome);
       if (walked % PAUSE_EVERY === 0) await pause?.();
     }
   }
