@@ -53,9 +53,10 @@ return { card }; // call with screenshot: ["card"]
 
 The pictures are sized, tiled or saved as files just as `get_screenshot` does it. The script has
 already run by then, so a picture never turns the call into an error: a layer that can't be shown, or
-a picture that isn't ready in the time one call may take (170 s, script included), is a line of text
-instead. Don't run the script again for it; call `get_screenshot`, which gives the reason if it fails
-too. A script that answers `running` or `queued` has no picture yet, and `get_job` doesn't add one.
+a picture that isn't ready in the time one call may take (script included: 170 s, or what
+`FIGMA_DESIGN_RELAY_WAIT_MS` lowers it to), is a line of text instead. Don't run the script again for
+it; call `get_screenshot`, which gives the reason if it fails too. A script that answers `running` or
+`queued` has no picture yet, and `get_job` doesn't add one.
 
 ## Limits
 

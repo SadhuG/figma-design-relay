@@ -2,8 +2,10 @@ import { errorResult, textBlock, type ContentBlock, type ToolResult } from "./co
 import { NODE_ID } from "./schema.js";
 import { errorText } from "./types.js";
 
-/** A script's reply, as the plugin sends it once the script has ended. */
+/** A script's reply, as the plugin sends it once the script has ended, or the relay's job record. */
 interface ScriptData {
+  state?: string;
+  resultDropped?: boolean;
   ok?: boolean;
   value?: unknown;
   truncated?: boolean;
@@ -23,16 +25,18 @@ export function screenshotTargets(
   wanted: readonly string[],
   data: unknown
 ): { ids: string[]; notes: string[] } {
-  const { value, truncated } = data as ScriptData;
+  const { value, truncated, resultDropped } = data as ScriptData;
   const returned = new Map(
     value && typeof value === "object" && !Array.isArray(value) ? Object.entries(value) : []
   );
   const listed = [...returned.keys()].slice(0, 20).join(", ") + (returned.size > 20 ? ", …" : "");
-  const why = truncated
-    ? "the script's result was too long to read its keys."
-    : returned.size === 0
-      ? "the script returned no object with keys."
-      : `the script returned no layer under that key. Keys returned: ${listed}.`;
+  const why = resultDropped
+    ? "the relay no longer keeps the result."
+    : truncated
+      ? "the script's result was too long to read its keys."
+      : returned.size === 0
+        ? "the script returned no object with keys."
+        : `the script returned no layer under that key. Keys returned: ${listed}.`;
   const ids = new Set<string>();
   const notes: string[] = [];
   for (const name of wanted) {
@@ -63,7 +67,8 @@ export async function scriptPictures(
     fileKey === undefined
       ? "the fileKey of the file it ran in (check it with list_files)"
       : `fileKey ${JSON.stringify(fileKey)}`;
-  if ((data as ScriptData | null)?.ok !== true) {
+  const { ok, state } = (data ?? {}) as ScriptData;
+  if (ok !== true && state !== "done") {
     const line = `No picture yet: the script is still running. When get_job shows it done, call get_screenshot with ${file}.`;
     return [textBlock(line)];
   }

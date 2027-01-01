@@ -209,6 +209,16 @@ describe("run_script with screenshot", () => {
     }
   });
 
+  test("a finished run whose result is no longer kept still gives pictures by id", async () => {
+    script = { data: { state: "done", jobId: "j", resultDropped: true, duplicate: true } };
+    const byId = await run({ screenshot: ["1:2"] });
+    expect(byId.result.content.map(({ type }) => type).join()).toBe("text,text,image");
+    const byKey = await run({ screenshot: ["card"] });
+    expect(byKey.sent).toHaveLength(1);
+    expect(byKey.text).toContain('No picture of "card": the relay no longer keeps the result.');
+    expect(byKey.text).not.toContain("still running");
+  });
+
   test("with fonts and with helpers too", async () => {
     const files = [{ ...query, editorType: "figma" }] as any;
     const node = fakeNode((sent) => ({ ...at, ...answer(sent) }), files);

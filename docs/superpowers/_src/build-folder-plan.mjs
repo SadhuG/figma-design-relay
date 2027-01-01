@@ -29,7 +29,13 @@ const slug = (s) =>
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-|-$/g, "");
-const toHtmlHref = (u) => (/^[a-z]+:/i.test(u) ? u : u.replace(/\.md(?=#|$)/, ".html"));
+/** A Markdown link's page: one built here or there already. A file with no page keeps its link. */
+const toHtmlHref = (u) => {
+  const html = u.replace(/\.md(?=#|$)/, ".html");
+  const there = (href) => existsSync(join(folder, href.split("#")[0]));
+  const built = /^\d+-[^/]*\.html(#|$)/.test(html);
+  return /^[a-z]+:/i.test(u) || (!built && !there(html) && there(u)) ? u : html;
+};
 
 // Every markdown file in the folder: the Phases table chooses which become pages, and every
 // other one (numbered or not, such as notes.md) is reported as skipped rather than ignored.

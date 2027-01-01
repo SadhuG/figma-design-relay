@@ -200,3 +200,15 @@ test("an unnumbered markdown file is reported as skipped too", () => {
   expect(run.stdout).not.toContain("skipped 00-overview.md");
   expect(run.stdout).not.toContain("skipped 01-first.md");
 }, 20_000);
+
+// A link to a record that exists only as Markdown pointed at a page nobody builds.
+test("a link follows a file to its page only where there is one", () => {
+  for (const name of ["record.md", "paged.md", "paged.html"])
+    writeFileSync(join(folder, name), "x");
+  overview(["# Test plan: overview", "", "[a](record.md#top) [b](paged.md) [c](01-first.md)"]);
+  expect(build().status).toBe(0);
+  const html = readFileSync(join(folder, "00-overview.html"), "utf8");
+  for (const href of ["record.md#top", "paged.html", "01-first.html"]) {
+    expect(html).toContain(`href="${href}"`);
+  }
+}, 20_000);
