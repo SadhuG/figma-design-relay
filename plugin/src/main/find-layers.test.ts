@@ -38,10 +38,18 @@ describe("with a filter", () => {
   const card = layer("card", { name: "Card", x: 100.4, y: 50, children: [button] });
   const root = page([layer("hero", { name: "Hero", children: [card] }), text("t", "get going")]);
 
-  test("name and text match any part, ignoring case and line breaks, at every depth", async () => {
+  test("name and text match any part, ignoring case, and text its line breaks, at every depth", async () => {
     expect(await ids(root, { name: "PRIMARY" })).toEqual(["button"]);
     expect(await ids(root, { text: "get started" })).toEqual(["label"]);
     expect(await ids(root, { text: "GET" })).toEqual(["label", "t"]);
+  });
+
+  test("a name's spaces count", async () => {
+    const names = page([
+      layer("one", { name: "Card Header" }),
+      layer("two", { name: "Card  Header" }),
+    ]);
+    expect(await ids(names, { name: "card  header" })).toEqual(["two"]);
   });
 
   test("several filters must all match", async () => {

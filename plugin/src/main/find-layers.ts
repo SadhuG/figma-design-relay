@@ -197,7 +197,7 @@ export async function findLayers(
   pause?: () => Promise<void>,
   read: <T>(work: () => T) => T = (work) => work()
 ): Promise<LayerSearch> {
-  const name = query.name === undefined ? undefined : folded(query.name);
+  const name = query.name === undefined ? undefined : query.name.toLowerCase();
   const text = query.text === undefined ? undefined : folded(query.text);
   const { types } = query;
   const searching = name !== undefined || text !== undefined || types !== undefined;
@@ -241,7 +241,7 @@ export async function findLayers(
       }
       const matches =
         (!types || types.includes(node.type)) &&
-        (name === undefined || folded(node.name).includes(name)) &&
+        (name === undefined || node.name.toLowerCase().includes(name)) &&
         (text === undefined || folded(textOf(node) ?? "").includes(text));
       if (matches && ++total <= limit) {
         const words = textOf(node);
