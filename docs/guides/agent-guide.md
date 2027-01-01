@@ -204,6 +204,13 @@ These tools run in design files only, except `set_image_fill` (also FigJam) and 
 
 ## Reading large files
 
+- **Look things up with `find_layers`, not a script.** "Every text that says Get started" is
+  `{ text: "get started", allPages: true }`; "what is in this section" is `{ nodeId }`. Filters are
+  `name`, `text` and `types`, and all must match. A search goes to every level and into instances. An
+  outline, with no filter, goes three levels deep and doesn't enter instances: `childCount` says what is
+  left inside. `details: true` adds the font, fill, auto layout and main component. At most 200 layers
+  come back unless `limit` says more; `total` counts them all, and `truncated` says some are missing.
+  Use `get_node` for everything else about one layer. _new in v0.18.0_
 - **Ask only for the keys you need.** `get_document`, `get_node`, `get_selection`,
   `get_layout_tree`, `get_variable_defs` and `get_styles` take up to 30 key names, such as
   `fields: ["id","name","type"]`. Each object keeps only those keys, at every depth, plus

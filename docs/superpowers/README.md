@@ -164,4 +164,4 @@ Drive it with `superpowers:subagent-driven-development` or `superpowers:executin
   lookups that survive a short connection loss, a picture of the result in `run_script`'s reply, and
   `find_layers`, in three releases (0.16.0–0.18.0) after 0.15.3. It implements
   [`specs/2026-12-27-agent-daily-loop-requirements.md`](specs/2026-12-27-agent-daily-loop-requirements.md),
-  drawn from 4,103 recorded relay calls. A folder plan with linked HTML pages; 0.16.0 is released, 0.17.0 in progress, 0.18.0 not started.
+  drawn from 4,103 recorded relay calls. A folder plan with linked HTML pages; 0.16.0 and 0.17.0 are released, 0.18.0 in progress.

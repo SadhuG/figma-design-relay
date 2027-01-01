@@ -22,6 +22,22 @@ with `0.15.2`, whose link compares with `0.15.0`.
 
 ## [Unreleased]
 
+## [0.18.0] - 2027-01-02
+
+Look things up without a script.
+
+### Added
+
+- `find_layers` finds layers by name, text or type, in one layer, a page or every page. Without a filter
+  it outlines what is inside a layer or page. Each layer comes as one short entry: its id, type, name,
+  path, position, size and text, and, with `details: true`, its font, fill, auto layout and main component. It
+  only reads, so it works in every editor and doesn't wait behind a running script.
+
+### Changed
+
+- When `run_script` can't take a picture, its line now also says to check that the same file is open: a
+  copy of it can take its key.
+
 ## [0.17.0] - 2027-01-02
 
 See an edit in the reply that made it.
@@ -897,7 +913,8 @@ Phase 1: `run_script`, the Plugin API escape hatch (R1–R10). The first version
 
 The upstream `@gethopp/figma-mcp-bridge` code this fork started from.
 
-[Unreleased]: https://github.com/SadhuG/figma-design-relay/compare/v0.17.0...HEAD
+[Unreleased]: https://github.com/SadhuG/figma-design-relay/compare/v0.18.0...HEAD
+[0.18.0]: https://github.com/SadhuG/figma-design-relay/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/SadhuG/figma-design-relay/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/SadhuG/figma-design-relay/compare/v0.15.3...v0.16.0
 [0.15.3]: https://github.com/SadhuG/figma-design-relay/compare/v0.15.2...v0.15.3

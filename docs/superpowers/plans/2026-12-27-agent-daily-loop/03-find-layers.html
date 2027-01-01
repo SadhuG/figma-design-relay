@@ -598,9 +598,9 @@
         ><a class="" href="01-lookup-retries.html"
           ><span>1 · Lookup retries</span><small>15/16</small></a
         ><a class="" href="02-edit-and-see.html"
-          ><span>2 · Edit and see</span><small>13/14</small></a
+          ><span>2 · Edit and see</span><small>14/14</small></a
         ><a class="cur" href="03-find-layers.html"
-          ><span>3 · Find layers</span><small>0/16</small></a
+          ><span>3 · Find layers</span><small>13/16</small></a
         ><b>Spec</b
         ><a href="../../specs/2026-12-27-agent-daily-loop-requirements.html">Requirements</a>
       </nav>
@@ -610,8 +610,8 @@
           <h1>Find layers</h1>
           <p>Release 0.18.0, branch <code>feat/find-layers</code>. One new read-only tool.</p>
           <div class="meta">
-            <span class="chip s-todo">not started</span><span class="chip">4 tasks</span
-            ><span class="chip">0 of 16 steps done</span
+            <span class="chip s-prog">in progress</span><span class="chip">4 tasks</span
+            ><span class="chip">13 of 16 steps done</span
             ><a
               class="rq p-must"
               href="../../specs/2026-12-27-agent-daily-loop-requirements.html#R-LOOP-05"
@@ -625,7 +625,7 @@
               >R-LOOP-06</a
             >
           </div>
-          <div class="sun todo" aria-hidden="true"></div>
+          <div class="sun half" aria-hidden="true"></div>
         </div>
         <section class="viz">
           <h4>Where this phase works</h4>
@@ -639,7 +639,7 @@
               title="plugin/src/main/find-layers.ts
 plugin/src/main/find-layers.test.ts
 plugin/src/main/code.ts
-plugin/src/main/code.test.ts"
+plugin/src/main/dispatcher.test.ts"
             >
               <span class="n">4</span><b>Plugin in Figma</b><small>4 files</small>
             </div>
@@ -679,12 +679,12 @@ server/src/rpc.test.ts"
             are ticked. Click to jump.
           </p>
           <div class="strip">
-            <a class="seg" href="#task-1" style="flex: 5" title="Task 1: The walk · 0/5 steps"
-              ><i style="width: 0%"></i><span>T1</span></a
-            ><a class="seg" href="#task-2" style="flex: 3" title="Task 2: Details · 0/3 steps"
-              ><i style="width: 0%"></i><span>T2</span></a
-            ><a class="seg" href="#task-3" style="flex: 5" title="Task 3: The tool · 0/5 steps"
-              ><i style="width: 0%"></i><span>T3</span></a
+            <a class="seg" href="#task-1" style="flex: 5" title="Task 1: The walk · 5/5 steps"
+              ><i style="width: 100%"></i><span>T1</span></a
+            ><a class="seg" href="#task-2" style="flex: 3" title="Task 2: Details · 3/3 steps"
+              ><i style="width: 100%"></i><span>T2</span></a
+            ><a class="seg" href="#task-3" style="flex: 5" title="Task 3: The tool · 5/5 steps"
+              ><i style="width: 100%"></i><span>T3</span></a
             ><a
               class="seg"
               href="#task-4"
@@ -767,7 +767,7 @@ server/src/rpc.test.ts"
         </section>
         <section>
           <h2 id="tasks">Tasks</h2>
-          <article class="task" id="task-1">
+          <article class="task complete" id="task-1">
             <header>
               <span class="tn">TASK 1</span>
               <h3>The walk</h3>
@@ -776,7 +776,7 @@ server/src/rpc.test.ts"
                 href="../../specs/2026-12-27-agent-daily-loop-requirements.html#R-LOOP-05"
                 title="Find layers without a script (must)"
                 >R-LOOP-05</a
-              ><span class="count">0/5 steps</span>
+              ><span class="count">5/5 steps</span>
             </header>
             <h4 class="lab">Files</h4>
             <ul>
@@ -806,7 +806,7 @@ server/src/rpc.test.ts"
               </li>
             </ul>
             <ul>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 1: Write the failing tests.</strong> <code>name</code> and
@@ -824,7 +824,7 @@ server/src/rpc.test.ts"
                   <code>pause</code> every 1,000 layers.
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 2: Run them.</strong> Run:
@@ -832,18 +832,18 @@ server/src/rpc.test.ts"
                   FAIL, no such module.
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 3: Implement</strong>, with an explicit stack, so a deep file can't
                   overflow the call stack.
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div><strong>Step 4: Run them again.</strong> Expected: PASS.</div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 5: Commit</strong>
@@ -852,7 +852,7 @@ server/src/rpc.test.ts"
               </li>
             </ul>
           </article>
-          <article class="task" id="task-2">
+          <article class="task complete" id="task-2">
             <header>
               <span class="tn">TASK 2</span>
               <h3>Details</h3>
@@ -861,7 +861,7 @@ server/src/rpc.test.ts"
                 href="../../specs/2026-12-27-agent-daily-loop-requirements.html#R-LOOP-06"
                 title="Details on request (should)"
                 >R-LOOP-06</a
-              ><span class="count">0/3 steps</span>
+              ><span class="count">3/3 steps</span>
             </header>
             <h4 class="lab">Files</h4>
             <ul>
@@ -869,7 +869,7 @@ server/src/rpc.test.ts"
               <li>Test: <code>plugin/src/main/find-layers.test.ts</code></li>
             </ul>
             <ul>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 1: Write the failing tests.</strong> Text:
@@ -882,7 +882,7 @@ server/src/rpc.test.ts"
                   <code>Promise.all</code>; a failed lookup leaves the field out.
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 2: Implement and run.</strong> Run:
@@ -890,7 +890,7 @@ server/src/rpc.test.ts"
                   PASS.
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 3: Commit</strong>
@@ -899,7 +899,7 @@ server/src/rpc.test.ts"
               </li>
             </ul>
           </article>
-          <article class="task" id="task-3">
+          <article class="task complete" id="task-3">
             <header>
               <span class="tn">TASK 3</span>
               <h3>The tool</h3>
@@ -914,7 +914,7 @@ server/src/rpc.test.ts"
                 href="../../specs/2026-12-27-agent-daily-loop-requirements.html#R-LOOP-06"
                 title="Details on request (should)"
                 >R-LOOP-06</a
-              ><span class="count">0/5 steps</span>
+              ><span class="count">5/5 steps</span>
             </header>
             <h4 class="lab">Files</h4>
             <ul>
@@ -925,7 +925,7 @@ server/src/rpc.test.ts"
               </li>
               <li>
                 Test: <code>server/src/schema.test.ts</code>, <code>server/src/rpc.test.ts</code>,
-                <code>plugin/src/main/code.test.ts</code>
+                <code>plugin/src/main/dispatcher.test.ts</code>
               </li>
             </ul>
             <h4 class="lab">Interfaces</h4>
@@ -939,7 +939,7 @@ server/src/rpc.test.ts"
               </li>
             </ul>
             <ul>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 1: Write the failing tests:</strong> every parameter survives the
@@ -949,7 +949,7 @@ server/src/rpc.test.ts"
                   it runs in Dev Mode and doesn't wait behind a script.
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 2: Wire it.</strong> Description's first sentence: &quot;Find layers
@@ -958,20 +958,20 @@ server/src/rpc.test.ts"
                   those).&quot;
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 3: Instructions:</strong> in TOOLS, &quot;To look something up, call
                   find_layers instead of writing a script.&quot; Stay under 2,500 characters.
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 4: Run</strong> both suites and both builds. Expected: 0 fail.
                 </div>
               </li>
-              <li class="step">
+              <li class="step done">
                 <span class="box" aria-hidden="true"></span>
                 <div>
                   <strong>Step 5: Commit</strong>
