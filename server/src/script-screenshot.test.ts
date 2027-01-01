@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, test } from "bun:test";
+import { withHint } from "../../plugin/src/main/error-hints";
 import { errorResult, type ToolResult } from "./content.js";
 import { scriptPictures, screenshotTargets } from "./script-screenshot.js";
 import { callTool, fakeNode, startRelay, textOf, toolsOver, type Sent } from "./testing/harness.js";
@@ -159,6 +160,17 @@ describe("run_script with screenshot", () => {
     expect(text).toContain(
       'The script ran. Its picture could not be taken: Node not found: 3:4. Call get_screenshot with fileKey "k" and nodeIds ["3:4"]. Do not run the script again.'
     );
+  });
+
+  test("a lost connection's advice is kept, but not its advice to run a script again", async () => {
+    const hint = withHint(
+      "Unable to establish connection to Figma after 10 seconds. Please check your internet connection."
+    );
+    expect(hint).toContain("If this was a script,");
+    picture = () => ({ error: hint });
+    const { text } = await run({ screenshot: ["card"] });
+    expect(text).toContain("and to check their connection. Call get_screenshot with fileKey");
+    expect(text).not.toContain("run it again");
   });
 
   test("a layer the plugin left out, such as a deleted one, gets a line of its own", async () => {

@@ -81,8 +81,9 @@ export async function scriptPictures(
   const noneFound = isError && said.startsWith("No nodes to export.");
   if (isError && !noneFound) {
     const next = `call get_screenshot ${withFile(`nodeIds ${JSON.stringify(ids).replaceAll(",", ", ")}`)}`;
-    // A refusal written for a tool that did nothing must not have the edit run twice.
+    // Advice written for a call that did nothing, or for a script, must not have the edit run twice.
     const reason = said
+      .replace(/ If this was a script,[^.]*\./, "")
       .replaceAll("call the tool again", next)
       .replace(/[.!?]?$/, (end) => end || ".");
     const then = reason.includes(next) ? "" : ` C${next.slice(1)}.`;
