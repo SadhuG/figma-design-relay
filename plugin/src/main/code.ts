@@ -22,7 +22,13 @@ import {
   type SerializedNode,
 } from "./serializer";
 import * as paged from "./paged-read";
-import { countNodes, progressReporter, scriptProgress, type Countable } from "./read-progress";
+import {
+  countNodes,
+  progressReporter,
+  scriptProgress,
+  SLOW_PAUSE_MS,
+  type Countable,
+} from "./read-progress";
 import { addLayerToFrame, type HtmlLayer } from "../html-figma/figma";
 import { HTML_IMPORT_DEADLINE_MS, HtmlImport } from "../html-figma/figma/images";
 import { buildImportReport, countLayers, takeRelayFields } from "./html-import";
@@ -31,6 +37,7 @@ import { cancelJob, PluginJobs, readProgressMessages, TRACKED_TOOLS, type Job } 
 import { CancelledError, guardFigma } from "./script-guard";
 import { FontCatalogue, listFonts, runScriptWithFonts } from "./fonts";
 import { findFreeSpaceInFile } from "./free-space";
+import { findLayers, withHiddenLayers } from "./find-layers";
 import { hasNotes, readNotes, writeNote } from "./file-notes";
 import { deleteHelper, listHelpers, loadHelpers, saveHelper } from "./helpers-store";
 import { loadColourSources, loadOwningPage, runLayoutCheck } from "./layout-check";
@@ -354,6 +361,21 @@ const editor = (): EditorType => figma.editorType as EditorType;
 const findNode = async (nodeId: string, advice: string): Promise<BaseNode> =>
   (await figma.getNodeByIdAsync(nodeId).catch(() => null)) ??
   fail(`Node ${nodeId} not found in this file. Check the id with ${advice}`);
+
+/**
+ * A layer inside an instance, looked for through the instance. getNodeByIdAsync misses a hidden one
+ * when Figma skips those (Dev Mode's default), and reads that setting too late to lift it for the call.
+ */
+const findSkipped = async (
+  nodeId: string,
+  read: <T>(work: () => T) => T
+): Promise<SceneNode | null> => {
+  const outer = /^I(\d+:\d+);/.exec(nodeId)?.[1];
+  if (!outer) return null;
+  const instance = await figma.getNodeByIdAsync(outer).catch(() => null);
+  if (instance?.type !== "INSTANCE") return null;
+  return read(() => instance.findOne(({ id }) => id === nodeId));
+};
 
 const findPrototypeNode = (nodeId: string): Promise<BaseNode> =>
   findNode(nodeId, "get_document or get_selection, and the fileKey with list_files.");
@@ -1321,6 +1343,32 @@ const handlers = {
   find_free_space: ({ params }) => {
     const prefer = ["below", "right"].includes(params.prefer) ? params.prefer : undefined;
     return findFreeSpaceInFile({ ...params, gap: num(params.gap), prefer }, figma);
+  },
+  find_layers: async ({ nodeIds: [nodeId], params }) => {
+    const read = <T>(work: () => T): T => withHiddenLayers(figma, work);
+    const pages = figma.root.children;
+    let root: PageNode | SceneNode = figma.currentPage;
+    if (nodeId) {
+      const advice = "find_layers without nodeId, or get_metadata for the pages.";
+      const found = (await findSkipped(nodeId, read)) ?? (await findNode(nodeId, advice));
+      const isRoot = `${nodeId} is the whole document. Leave nodeId out and pass allPages: true with a filter, or pass a page id (see get_metadata).`;
+      if (read(() => found.type) === "DOCUMENT") return fail(isRoot);
+      root = found as PageNode | SceneNode;
+    }
+    const all = params.allPages === true;
+    // One long pause means the tab is in the background: the walk goes on without any.
+    let throttled = false;
+    const pause = async () => {
+      if (throttled) return;
+      const from = Date.now();
+      await new Promise<void>((resume) => setTimeout(resume, 0));
+      throttled = Date.now() - from > SLOW_PAUSE_MS;
+    };
+    const found = await findLayers(all ? pages : [root], params, pause, read);
+    const where = all
+      ? { pageCount: pages.length }
+      : { root: read(() => ({ id: root.id, name: root.name, type: root.type })) };
+    return { ...where, ...found };
   },
   check_layout: async ({ nodeIds: [nodeId], params }) => {
     let roots = selectionOrPage();

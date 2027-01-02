@@ -218,12 +218,12 @@ The plugin does not run in Dev Mode. Editing needs edit access to the file.
 
 ## Available tools
 
-Your AI tool picks these itself; you don't need to know their names. There are 101.
+Your AI tool picks these itself; you don't need to know their names. There are 102.
 
 | For                  | Tools                                                                                                                                                                                                                                                            |
 | -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Finding your files   | `list_files`, `get_metadata`, `whoami`                                                                                                                                                                                                                           |
-| Reading designs      | `get_document`, `get_selection`, `get_node`, `get_layout_tree`, `get_styles`, `get_variable_defs`, `list_fonts`                                                                                                                                                  |
+| Reading designs      | `get_document`, `get_selection`, `get_node`, `find_layers`, `get_layout_tree`, `get_styles`, `get_variable_defs`, `list_fonts`                                                                                                                                   |
 | Design to code       | `get_design_context`                                                                                                                                                                                                                                             |
 | Screenshots          | `get_screenshot`, `save_screenshots`                                                                                                                                                                                                                             |
 | Checking layouts     | `check_layout`, `find_free_space`                                                                                                                                                                                                                                |

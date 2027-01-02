@@ -4,6 +4,7 @@ import type {
   DirectionalTransition,
   Easing,
   Navigation,
+  SceneNode,
   ShapeWithTextNode,
   SimpleTransition,
   Trigger,
@@ -153,6 +154,11 @@ const allShapesListed: SameWords<
   ShapeWithTextNode["shapeType"]
 > = true;
 void allShapesListed;
+
+const LAYER_TYPES =
+  "BOOLEAN_OPERATION CODE_BLOCK COMPONENT COMPONENT_SET CONNECTOR ELLIPSE EMBED FRAME GROUP HIGHLIGHT INSTANCE INTERACTIVE_SLIDE_ELEMENT LINE LINK_UNFURL MEDIA POLYGON RECTANGLE SECTION SHAPE_WITH_TEXT SLICE SLIDE SLIDE_GRID SLIDE_ROW SLOT STAMP STAR STICKY TABLE TEXT TEXT_PATH TRANSFORM_GROUP VECTOR WASHI_TAPE WIDGET";
+const allLayerTypesListed: SameWords<Words<typeof LAYER_TYPES>, SceneNode["type"]> = true;
+void allLayerTypesListed;
 
 const EXPORT_FORMATS = "PNG SVG JPG PDF";
 const NODE_ID_FORMS =
@@ -1557,6 +1563,40 @@ export const toolInputSchemas = {
       "Most findings to return (default 200); `total` still counts all of them."
     ),
   }),
+  find_layers: tool({
+    nodeId: optionalId(
+      "The layer or page to look inside; the layer itself is not listed. Omit it for the current page."
+    ),
+    allPages: flag(
+      "Look in every page of the file; needs name, text or types. When there are several, each match names its page."
+    ),
+    name: z
+      .string()
+      .min(1)
+      .optional()
+      .describe("Keep layers whose name contains this, ignoring case."),
+    text: z
+      .string()
+      .min(1)
+      .optional()
+      .describe("Keep layers whose own text contains this, ignoring case and line breaks."),
+    types: z
+      .array(words(LAYER_TYPES))
+      .min(1)
+      .optional()
+      .describe("Keep layers of these types. Every filter given must match."),
+    maxDepth: count(
+      1000,
+      "How many levels down to go (1 is the direct children). Default: 3 for an outline, every level with a filter."
+    ),
+    limit: count(1000, "Most layers to list (default 200); `total` counts every match."),
+    details: flag("Add each layer's font, fill, auto layout and main component, in short words."),
+  })
+    .refine((value) => !(value.nodeId && value.allPages), "Pass nodeId or allPages, not both")
+    .refine(
+      (value) => !value.allPages || value.name || value.text || value.types,
+      "allPages needs a filter: pass name, text or types. To outline one page, pass its id as nodeId"
+    ),
   find_free_space: tool({
     pageId: optionalId("The page to search. Omit it to search the current page."),
     sectionId: optionalId(

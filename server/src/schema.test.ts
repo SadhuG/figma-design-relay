@@ -255,6 +255,31 @@ const RPC: Array<{
       ...[{ width: 100_001 }, { gap: -1 }, { gap: 2001 }, { prefer: "above" }],
     ],
   },
+  {
+    tool: "find_layers",
+    keeps: [
+      { allPages: true, name: "Card" },
+      { allPages: true, text: "Get started" },
+      { allPages: true, types: ["TEXT", "SLIDE"] },
+    ],
+    refuses: [
+      ...[{ name: "" }, { text: "" }, { types: [] }, { types: ["BUTTON"] }],
+      ...[{ maxDepth: 0 }, { limit: 0 }, { limit: 1001 }],
+      [{ allPages: true }, "name, text or types"],
+      [{ allPages: true, maxDepth: 2 }, "name, text or types"],
+    ],
+  },
+  {
+    tool: "find_layers",
+    ids: ["1:2"],
+    keeps: [
+      {
+        ...{ name: "Card", text: "Get", types: ["FRAME"] },
+        ...{ maxDepth: 2, limit: 1000, details: true, allPages: false },
+      },
+    ],
+    refuses: [[{ allPages: true, name: "Card" }, "nodeId or allPages, not both"]],
+  },
   // The relay answers this one itself, from an old follower too.
   {
     tool: "process_image",
